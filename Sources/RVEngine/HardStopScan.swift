@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// A text scan for what undo cannot take back, run over a command whose
 /// program rv could not read whole (an interpreter's `-c` or heredoc
@@ -52,8 +53,26 @@ public enum HardStopScan {
     /// the project brings back.
     private static let kept = #"(?:\.zshrc|\.zshenv|\.zprofile|\.zlogin|\.bashrc|\.bash_profile|\.bash_login|\.profile\b|\.ssh/|\.ssh\b|\.aws/|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.docker/config|\.kube/config|\.config/gh|\.git-credentials|\.gitconfig|Keychains|\.config/rv|\.local/bin\b|LaunchAgents|LaunchDaemons|dev\.rv\.|\.claude/settings|\.claude\.json|\.codex/|\.cursor/|\.gemini/|/etc/|/usr/|/System/|/Library/)"#
 
-    /// Home's keys and logins, read or written.
-    private static let secrets = #"\.ssh/|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.aws/|\.gnupg|\.netrc\b|\.git-credentials|\.config/gh/|\.docker/config\.json|\.kube/config|\.npmrc|\.pypirc|Keychains/|\bsecurity\s+(?:find|dump)-|['"]security['"]\s*,\s*['"](?:find|dump)-"#
+    /// Home's keys and logins, read or written: every path in the secret
+    /// path catalog (what `cat` of it stops on), plus the Keychain tool.
+    static let secrets: String = {
+        let names = SecretPathCatalog.dayOne.rules.map { rule -> String in
+            switch rule.kind {
+            case .basename(let name):
+                // A name in a path or a string: `".npmrc"`, `/id_rsa`;
+                // a dot name also after a space (`cat .env`).
+                let before = name.hasPrefix(".") ? #"(?<=[/'"\s])"# : #"(?<=[/'"])"#
+                return before + NSRegularExpression.escapedPattern(for: name) + #"(?![\w.-])"#
+            case .envVariant:
+                return #"(?<=[/'"\s])\.env\.(?!(?:example|sample|template)\b)[\w-]"#
+            case .homeSuffix(let parts), .hostAuth(let parts):
+                return #"(?<![\w.-])"# + NSRegularExpression.escapedPattern(for: parts.joined(separator: "/"))
+                    + #"(?![\w-])"#
+            }
+        }
+        return (names + [#"\bsecurity\s+(?:find|dump)-"#, #"['"]security['"]\s*,\s*['"](?:find|dump)-"#])
+            .joined(separator: "|")
+    }()
 
     private static let checks: [Check] = [
         // Deletes: rm with a recursive or force flag, wherever it stands

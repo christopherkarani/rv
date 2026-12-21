@@ -1,4 +1,5 @@
 import Testing
+import RVDomain
 @testable import RVEngine
 
 /// The text scan over what rv cannot read (`HardStopScan`): it hits what
@@ -72,9 +73,31 @@ struct HardStopScanTests {
         "python3 - <<'E'\nimport subprocess\nprint(subprocess.run(['git','status'],capture_output=True).stdout)\nE",
         "cat a.json | python3 -m json.tool",
         "python3 - <<'E'\nimport os\nprint(os.getcwd())\nE",
+        // Environment reads are not the `.env` file.
+        "node -e 'console.log(process.env.PATH)'",
+        "python3 -c 'import os; print(os.environ.get(\"PATH\"))'",
+        "python3 -c 'print(open(\".env.example\").read())'",
     ])
     func quiet(_ text: String) {
         #expect(HardStopScan.hit(in: text) == nil, "\(text)")
+    }
+
+    /// Every path `cat` stops on also stops inside a program rv can't read
+    /// (PR 806 review: `.config/gcloud` was missing from a hand list).
+    @Test func everyCataloguedSecretPathIsAHit() {
+        for rule in SecretPathCatalog.dayOne.rules {
+            let path: String
+            switch rule.kind {
+            case .basename(let name): path = "/Users/x/p/" + name
+            case .envVariant: path = "/Users/x/p/.env.local"
+            case .homeSuffix(let parts), .hostAuth(let parts): path = "/Users/x/" + parts.joined(separator: "/") + "/f"
+            }
+            let program = "python3 -c 'print(open(\"\(path)\").read())'"
+            #expect(HardStopScan.hit(in: program) != nil, "\(rule.pattern): \(program)")
+        }
+        let gcloud = "python3 -c 'from pathlib import Path; "
+            + "print(Path.home().joinpath(\".config/gcloud/application_default_credentials.json\").read_text())'"
+        #expect(HardStopScan.hit(in: gcloud) != nil)
     }
 
     @Test func pastTheCap_isAHit() {
