@@ -75,7 +75,8 @@ extension TermRunScreen {
             if totals.failed > 0 { out.append(TermSpan(" (\(totals.failed) failed)", .mute)) }
         }
         dot()
-        out.append(TermSpan("✕ \(run.stops) stopped", run.stops > 0 ? .stop : .ghost))
+        // No ✕ beside a zero: a red mark reads as a stop even in grey.
+        out.append(run.stops > 0 ? TermSpan("✕ \(run.stops) stopped", .stop) : TermSpan("nothing stopped", .mute))
         let would = run.lines.filter { $0.verdict == .wouldStop }.count
         if would > 0 {
             dot()

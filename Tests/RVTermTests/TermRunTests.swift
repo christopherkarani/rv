@@ -169,7 +169,7 @@ struct TermRunTests {
         #expect(page[0].contains("Glance    Stream    ›  run 1"))
         #expect(!page.contains { $0.contains("cc8a1") })
         #expect(page.contains { $0.hasPrefix("   run 1  ⠋ claude is working in ~/code/app") && $0.hasSuffix("turn 4 · 12m 04s") })
-        #expect(page.contains { $0 == "   ✕ 0 stopped  ·  10 files so far  ·  1 key used" })
+        #expect(page.contains { $0 == "   nothing stopped  ·  10 files so far  ·  1 key used" })
         #expect(page.contains { $0.contains("▸ ✓ turn 2  1 file · Package.swift") && $0.hasSuffix("[50s]") })
         #expect(page.contains { $0.contains("turn 4  working · 4 files so far") })
         #expect(page.contains { $0.contains("Left the box") && $0.hasSuffix("● live") })

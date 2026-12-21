@@ -18,6 +18,9 @@ public struct TermRunLedger: Equatable, Sendable {
     public private(set) var steps: [String: [TermStep]] = [:]
     /// What came home from each project's box (`box-landings.jsonl`).
     public private(set) var landings: [String: [TermLanding]] = [:]
+    /// When each box (workspace) was closed (`workspace.closed`): a run in
+    /// a closed box didn't strand anything, so it never offers to land.
+    public private(set) var closedBoxes: [String: Date] = [:]
 
     public init() {}
 
@@ -35,6 +38,9 @@ public struct TermRunLedger: Equatable, Sendable {
             case .runtimeEnded:
                 guard let runtime = event.runtime?.lowercased(), facts[runtime] != nil else { continue }
                 facts[runtime]?.ended = event.time
+            case .workspace("closed"):
+                guard let workspace = event.workspace?.lowercased() else { continue }
+                closedBoxes[workspace] = max(closedBoxes[workspace] ?? event.time, event.time)
             default:
                 // A line with no box id (rv's proxy denial log) stays under
                 // no box: Stream shows it, no run page claims it.
@@ -115,7 +121,9 @@ public struct TermRunLedger: Equatable, Sendable {
                 .sorted { $0.time < $1.time }
             if fact.ended == nil, !live.contains(fact.runtime) {
                 fact.ended = max(lines.last?.time ?? fact.started, fact.turns.last?.ended ?? fact.started)
-                fact.stranded = true
+                // A box closed since then holds nothing to land.
+                let closed = fact.workspace.flatMap { closedBoxes[$0] }.map { $0 >= fact.started } ?? false
+                fact.stranded = !closed
             }
             var run = TermRun(facts: fact, lines: lines)
             run.steps = Self.steps(for: fact, in: steps[fact.project] ?? [], now: now)
