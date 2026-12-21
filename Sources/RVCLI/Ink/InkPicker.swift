@@ -45,10 +45,8 @@ struct InkPicker {
         guard tcgetattr(STDIN_FILENO, &original) == 0 else { return nil }
         var raw = original
         raw.c_lflag &= ~tcflag_t(ICANON | ECHO | ISIG)
-        withUnsafeMutableBytes(of: &raw.c_cc) { cc in
-            cc[Int(VMIN)] = 1
-            cc[Int(VTIME)] = 0
-        }
+        MCPTerminalPicker.setControl(&raw, VMIN, 1)
+        MCPTerminalPicker.setControl(&raw, VTIME, 0)
         guard tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 else { return nil }
         defer { _ = tcsetattr(STDIN_FILENO, TCSANOW, &original) }
         let write: (String) -> Void = { FileHandle.standardOutput.write(Data($0.utf8)) }
@@ -157,7 +155,7 @@ struct InkPicker {
 
     private static func readKey() -> Key {
         var buffer = [UInt8](repeating: 0, count: 16)
-        let count = buffer.withUnsafeMutableBytes { read(STDIN_FILENO, $0.baseAddress, 16) }
+        let count = read(STDIN_FILENO, &buffer, buffer.count)
         guard count > 0 else { return .cancel }
         return key(Array(buffer.prefix(count)))
     }

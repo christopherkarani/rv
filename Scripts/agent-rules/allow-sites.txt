@@ -6,6 +6,7 @@
 # HardPolicyDecision.packProjected maps an indeterminate evaluate result to a
 # quiet review boundary (the evaluate decision itself stays indeterminate).
 Sources/RVCLI/Commands/PolicyDraftPreview.swift 1 | glyph and colour for a draft rule whose verdict is allow; display only
+Sources/RVCLI/Service/ServiceClient.swift 2 | `rv observe on` (HookObserveAll): the owner chose observe mode where nothing stops and a down rvd fails open (Chris, 18 Dec); each allow is logged as a miss note, and off by default
 Sources/RVDomain/ActionPolicyEngine.swift 1 | allow outcome built only from a matched owner allow rule; carries its rule id
 Sources/RVDomain/EvaluationResult.swift 1 | scan finished and nothing hit (quick reject, plain, safe-only, non-deny hit): unknown is allow
 Sources/RVDomain/ExplainStep.swift 4 | rv explain display steps describing an allow already decided; not a verdict
