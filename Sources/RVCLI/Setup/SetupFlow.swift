@@ -3,6 +3,7 @@ import RVIsolation
 import RVPolicy
 import RVPresentation
 import RVService
+import RVDomain
 
 /// Which lifecycle operation an intent asks for. Selects the orchestration
 /// path and the failure-output prefix (`setup` vs `uninstall`).

@@ -1,5 +1,6 @@
 #if canImport(Darwin)
 import Darwin
+import Network
 #endif
 import Foundation
 import RVDomain

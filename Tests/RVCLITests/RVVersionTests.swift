@@ -1,5 +1,6 @@
 import Testing
 @testable import RVCLI
+import ArgumentParser
 
 struct RVVersionTests {
     @Test func rvVersion() {

@@ -9,6 +9,7 @@ import RVHooks
 import RVPacks
 import RVPolicy
 import Synchronization
+import RVHistory
 
 extension OwnerName {
     /// This account's first name from its passwd full name (gecos), read

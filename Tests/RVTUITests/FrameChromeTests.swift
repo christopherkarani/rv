@@ -2,6 +2,7 @@ import Testing
 import RVPresentation
 import RVTheme
 @testable import RVTUI
+import Foundation
 
 @Test func paint_emptySlotIsIdentity() {
     #expect(paint("core.git", slot: "", reset: "X") == "core.git")

@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import ArgumentParser
 
 @Suite("PolicyCommand")
 struct PolicyCommandTests {

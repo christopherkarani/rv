@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Text a person reads in a terminal before they approve. Control characters
 /// stay inside the field, so a value cannot redraw the screen or start a line.
