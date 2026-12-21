@@ -126,7 +126,7 @@ struct WeekCommandTests {
         #expect(report.cardFileName == "rv-week-2026-11-28.svg")
         let svg = report.card
         #expect(svg.hasPrefix("<svg xmlns=\"http://www.w3.org/2000/svg\""))
-        #expect(svg.contains("◆ rv week · Nov 22 – 28"))
+        #expect(svg.contains("◆</tspan> rv week · Nov 22 – 28"))
         #expect(svg.contains("3,912"))
         #expect(svg.contains("echo &lt;b&gt;&amp;&quot;x&quot;"))
         #expect(svg.contains("<b>") == false)

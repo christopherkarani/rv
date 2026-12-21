@@ -86,7 +86,7 @@ struct MCPGlanceTests {
         let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
         #expect(text.hasPrefix("◆ rv mcp · 2 servers through rv\n"))
         #expect(text.contains("● github") && text.contains("● wax"))
-        #expect(text.contains(" rv ") == false)
+        #expect(text.split(separator: "\n").dropFirst().contains { $0.contains(" rv ") } == false)
     }
 
     @Test func nothingYetPointsAtAdd() {

@@ -66,7 +66,7 @@ struct ProtectCommandTests {
             try await Protect.parse(["redis"]).run()
         }
         #expect(Self.untimed(capture.stdout) == """
-        rv protect
+        ◆ rv protect
 
         ✓ Turned on Redis 13 checks
           covers Valkey too
@@ -150,7 +150,7 @@ struct ProtectCommandTests {
         let approved = ""
         #endif
         #expect(Self.untimed(capture.stdout) == """
-         rv   protect
+        ◆ rv protect
 
           Agents will be able to run redis-cli FLUSHALL, redis-cli DEBUG SEGFAULT and 11 more.
 
@@ -277,7 +277,7 @@ struct ProtectCommandTests {
         ) {
             try await Protect.parse(["reddis"]).run()
         }
-        #expect(Self.untimed(capture.stdout) == "? Did you mean Redis? (Y/n)  rv   protect\n" + Self.redisSteps)
+        #expect(Self.untimed(capture.stdout) == "? Did you mean Redis? (Y/n) ◆ rv protect\n" + Self.redisSteps)
     }
 
     @Test func typo_atATerminal_noDeclines() async throws {
@@ -451,7 +451,7 @@ struct ProtectRuleTests {
         let result = try await Self.run(home, ["never force-push main"], probe: Self.stops)
         #expect(result.exit == 0)
         #expect(result.stdout == """
-        rv protect
+        ◆ rv protect
 
         ✓ Understood: stop git push --force → main
         ✓ Tested on 4 commands

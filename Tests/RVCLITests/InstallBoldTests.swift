@@ -107,7 +107,7 @@ import Testing
         painted.right = "macOS 27 · Apple Silicon"
         let ink = Ink(colorOffPalette)
         let line = painted.header(ink: ink, pill: .on)
-        #expect(line.hasPrefix("rv  install  0.4.0  on "), "\(line)")
+        #expect(line.hasPrefix("◆ rv install  0.4.0  on "), "\(line)")
         #expect(line.hasSuffix("macOS 27 · Apple Silicon"))
         #expect(Ink.visibleWidth(line) == 66)
     }
