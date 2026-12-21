@@ -4,6 +4,7 @@ import RVDomain
 import RVEngine
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// "Your agents can never leak your keys": an agent's read of a secret file
 /// and its switching off of the commit check stop in every mode, as rv's

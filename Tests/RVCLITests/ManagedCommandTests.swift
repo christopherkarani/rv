@@ -4,6 +4,7 @@ import RVMCP
 import RVPolicy
 import Testing
 @testable import RVCLI
+import Synchronization
 
 @Suite("rv managed / rv report / org policy in the CLI")
 struct ManagedCommandTests {

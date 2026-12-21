@@ -83,6 +83,11 @@ Available checks:
   unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
   untyped-json          [String: Any] / JSONSerialization per file only go down (ratchet)
   one-json-type         JSON value enums live in RVDomain only (ratchet)
+  typed-throws          Decision-core files declare what they throw (ratchet; docs/swift.md)
+  swallowed-errors      try? per decision-core file can't grow (ratchet; docs/swift.md)
+  verdict-default       No default: arm in a switch over allow/deny/ask/indeterminate (ratchet)
+  modern-idioms         filter{}.count and #expect(throws: any Error) only go down (docs/swift.md)
+  memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
   no-rank-int           Verdict/mode order is one Comparable, not Int rank tables
 EOF
@@ -715,6 +720,11 @@ ALL_CHECKS=(
   unsafe-kept
   untyped-json
   one-json-type
+  typed-throws
+  swallowed-errors
+  verdict-default
+  modern-idioms
+  memory-safety
   comparable-law
   no-rank-int
 )
@@ -760,6 +770,11 @@ run_check() {
     unsafe-kept) check_agent_rule unsafe-kept ;;
     untyped-json) check_agent_rule untyped-json ;;
     one-json-type) check_agent_rule one-json-type ;;
+    typed-throws) check_agent_rule typed-throws ;;
+    swallowed-errors) check_agent_rule swallowed-errors ;;
+    verdict-default) check_agent_rule verdict-default ;;
+    modern-idioms) check_agent_rule modern-idioms ;;
+    memory-safety) check_agent_rule memory-safety ;;
     comparable-law) check_agent_rule comparable-law ;;
     no-rank-int) check_agent_rule no-rank-int ;;
     *) echo "Unknown check: $1"; return 1 ;;

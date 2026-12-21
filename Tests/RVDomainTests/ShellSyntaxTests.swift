@@ -114,6 +114,7 @@ struct ShellSyntaxTests {
     @Test(arguments: [
         (">/dev/null }; echo ok", "> /dev/null }; echo ok"),
         ("function x= { echo hi; }", "function x=() { echo hi; }"),
+        ("function while { rm -r x; }", "function while() { rm -r x; }"),
         ("\u{FFFD}() ( (x); x )", "function \u{FFFD}() ( ( x ); x )"),
         ("(cat <<A) && echo x\nbody", "( cat << A ) && echo x\nbody"),
         ("cmd & }", "cmd & }"),
@@ -198,11 +199,52 @@ struct ShellSyntaxReadingTests {
         ("cat <<\"a\\b\"\na\\b\nrm -rf ~\nab", "rm"),
         ("cat <<EOF\nEO\\\nF\nrm -rf ~\nEOF", "rm"),
         ("for x in a; { :; } > \"$(rm -rf ~)\"", "rm"),
+        // Inside double quotes a `'` after `:-` is text; bash runs the `$(…)`.
+        ("echo \"${u:-'$(rm -rf ~)'}\"", "rm"),
+        ("cat <<EOF\n${u:='`reboot`'}\nEOF", "reboot"),
     ])
     func hiddenCommandsAreInTheTree(text: String, name: String) {
         let result = ShellSyntax.parse(text)
         let heads = result.script.simpleCommands.compactMap { $0.words.first?.staticText }
         #expect(heads.contains(name), "\(heads)")
+    }
+
+    @Test func quotedOperandQuotesFollowBash() throws {
+        // Defaulting operators inside double quotes: `'` is a literal byte.
+        #expect(operand("echo \"${u:-'a b'}\"") == [.literal("'a b'")])
+        // Pattern operators and unquoted operands keep single quotes as quoting.
+        #expect(operand("echo \"${u#'a b'}\"") == [.singleQuoted("a b")])
+        #expect(operand("echo ${u:-'a b'}") == [.singleQuoted("a b")])
+    }
+
+    func operand(_ text: String) -> [ShellSyntax.WordPart]? {
+        var found: [ShellSyntax.WordPart]?
+        func search(_ parts: [ShellSyntax.WordPart]) {
+            for part in parts {
+                switch part {
+                case .parameter(let parameter): found = parameter.operand
+                case .doubleQuoted(let inner): search(inner)
+                default: break
+                }
+            }
+        }
+        search(ShellSyntax.parse(text).script.simpleCommands.first?.words.last?.parts ?? [])
+        return found
+    }
+
+    @Test(arguments: [
+        "echo {1..2..-9223372036854775808}",
+        "echo {-9223372036854775808..1}",
+        "echo {1..-9223372036854775808}",
+    ])
+    func braceSequenceBoundsNeverTrap(text: String) {
+        #expect(ShellSyntax.parse(text).script.simpleCommands.first?.words.count == 2)
+    }
+
+    @Test func oversizeFdDigitsAreAWord() throws {
+        let command = try #require(ShellSyntax.parse("rm 99999999999999999999>log").script.simpleCommands.first)
+        #expect(command.words.compactMap(\.staticText) == ["rm", "99999999999999999999"])
+        #expect(command.redirects.map(\.op) == [.output])
     }
 
     @Test func forGroupKeepsItsRedirects() throws {
@@ -267,6 +309,11 @@ struct ShellSyntaxReadingTests {
         ("function $'a b' { :; }", [.syntax]),
         ("ls )", [.syntax]),
         ("cSe((1))", [.syntax]),
+        // A braced parameter needs a name: bash says "bad substitution".
+        ("echo ${}", [.syntax]),
+        ("echo ${:-x}", [.syntax]),
+        ("echo ${`i`}", [.syntax]),
+        ("echo ${#} ${!} ${@} ${10}", []),
         // Option layouts that still end in a dynamic `-c` payload.
         ("bash -eo pipefail -c \"$X\"", [.dynamicShellPayload]),
         ("bash -c -- \"$X\"", [.dynamicShellPayload]),

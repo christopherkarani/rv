@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import RVDomain
 @testable import RVService
+import RVIPC
 
 @Test(arguments: [
     (FileToolKind.read, "read file"),

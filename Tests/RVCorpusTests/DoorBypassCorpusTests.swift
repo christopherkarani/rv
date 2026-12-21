@@ -26,12 +26,40 @@ struct DoorBypassCorpusTests {
         let harness = try StressHarness.dayOne()
         let rows = try loadStressCorpus("door-bypass.json").filter { $0.expected == "allow" }
         #expect(rows.isEmpty == false)
+        var flipped: Set<String> = []
         for row in rows {
             guard let command = row.command else { continue }
             let result = door(harness, command)
             if result.decision != .allow {
-                Issue.record("\(row.id) must allow, got \(describeDecision(result)): \(command)")
+                flipped.insert("door-bypass.json#\(row.id)")
+                guard ShellParseKnownDifferences.doorAllowRowFlips.contains("door-bypass.json#\(row.id)") else {
+                    Issue.record("\(row.id) must allow, got \(describeDecision(result)): \(command)")
+                    continue
+                }
             }
+        }
+        #expect(ShellParseKnownDifferences.doorAllowRowFlips.subtracting(flipped).isEmpty, "listed but gone: remove them")
+    }
+
+    /// The listed flip is the corpus door's missing working directory, not
+    /// the brace form: with one, as in a session, both spellings allow.
+    @Test func braceCopyAllowsWithAWorkingDirectory() throws {
+        let harness = try StressHarness.dayOne()
+        let context = FilesystemAnalysisContext(
+            workingDirectory: WorkingDirectory(validating: "/repo"),
+            repositoryRoot: RepositoryRoot(validating: "/repo"),
+            homeDirectory: HomePath(validating: "/isolated-home")
+        )
+        for command in ["cp f{,.bak}", "cp f f.bak"] {
+            let result = evaluateWithSemantics(
+                EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: dayOnePackIDs),
+                packs: harness.packs,
+                engine: harness.engine,
+                compiled: harness.compiled,
+                workingDirectory: WorkingDirectory(validating: "/repo"),
+                filesystemProbe: { _ in .probed(context) }
+            )
+            #expect(result.decision == .allow, "\(command): \(describeDecision(result))")
         }
     }
 

@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVPolicy
 import RVTheme
+import ArgumentParser
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)

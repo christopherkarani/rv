@@ -1,5 +1,6 @@
 import Foundation
 import RVPolicy
+import RVDomain
 
 struct AllowOnceRobotRow: Equatable, Sendable, Encodable {
     var kind: AllowOnceRecord.Kind

@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVIPC
 
 private func pendingProposalID(home: HomeDirectory) async throws -> String {
     let store = EgressReviewRun.store(home: home)

@@ -3,6 +3,7 @@ import RVDomain
 import RVPresentation
 import RVTheme
 @testable import RVTUI
+import Foundation
 
 @Test func testRenderer_colorOff_hasNoEscape() {
     let vm = testViewModel(

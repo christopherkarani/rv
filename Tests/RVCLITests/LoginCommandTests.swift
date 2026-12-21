@@ -2,6 +2,8 @@ import Foundation
 import RVIsolation
 import Testing
 @testable import RVCLI
+import ArgumentParser
+import Synchronization
 
 @Suite("LoginCommand")
 struct LoginCommandTests {

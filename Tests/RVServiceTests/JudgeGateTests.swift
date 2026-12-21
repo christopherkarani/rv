@@ -3,6 +3,7 @@ import Testing
 @testable import RVService
 import RVDomain
 import RVLaya
+import RVIPC
 
 @Suite("Judge gate")
 struct JudgeGateTests {

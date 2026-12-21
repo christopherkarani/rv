@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Pure filesystem classifier. Unknown or unsupported syntax is `.unknown`.
 /// Moving, deleting or chmod-ing a directory that holds rv's wiring
@@ -69,7 +70,7 @@ public func analyzeFilesystem(
     _ command: ExecutingCommand,
     context: FilesystemAnalysisContext = .empty
 ) -> SemanticAnalysis {
-    let view = Normalize.matchingView(of: command.rawValue).rawValue
+    let view = ShellPipeline.analysisView(of: command.rawValue)
     if view.isEmpty { return .unknown }
     guard let single = singleEffectiveSegment(view) else { return .unknown }
     let tokens = tokenizeFilesystemWords(single)
@@ -224,7 +225,7 @@ public func analyzeFilesystem(
 
 /// Apparent path operands for a parseable filesystem command. Empty if unsupported.
 public func filesystemApparentPaths(_ command: ShellCommand) -> [String] {
-    let view = Normalize.matchingView(of: command).rawValue
+    let view = ShellPipeline.analysisView(of: command.rawValue)
     if view.isEmpty { return [] }
     guard let single = singleEffectiveSegment(view) else { return [] }
     let tokens = tokenizeFilesystemWords(single)

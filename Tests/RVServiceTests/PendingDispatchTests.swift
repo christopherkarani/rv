@@ -4,6 +4,7 @@ import RVDomain
 import RVIPC
 import RVPolicy
 @testable import RVService
+import RVPacks
 
 struct PendingDispatchTests {
     private let now = Date(timeIntervalSince1970: 1_700_000_000)

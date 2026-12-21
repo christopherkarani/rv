@@ -192,7 +192,7 @@ extension HTTPAddressClass {
 /// instead of inventing a hash scheme.
 public enum RVDigest {
     public static func sha256Hex(_ bytes: [UInt8]) -> String {
-        sha256(bytes).map { String(format: "%02x", $0) }.joined()
+        sha256(bytes).map { $0.paddedDigits(width: 2, radix: 16) }.joined()
     }
 
     public static func sha256(_ bytes: [UInt8]) -> [UInt8] {
@@ -229,7 +229,7 @@ public enum RVDigest {
             guard maxBytes.map({ total <= $0 }) ?? true else { return nil }
             hash.update([UInt8](chunk))
         }
-        return hash.digest().map { String(format: "%02x", $0) }.joined()
+        return hash.digest().map { $0.paddedDigits(width: 2, radix: 16) }.joined()
     }
 }
 
