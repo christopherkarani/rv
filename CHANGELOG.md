@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-21
+
+The first published release since 0.3.0: it also carries everything listed under 0.3.2 and 0.3.1, which were tagged but never published.
+
 The box release. Your agents run in their own small Linux VM on your Mac with your logins, rv stops only what it can't take back, and everything else runs after a copy you can restore with `rv undo`.
 
 ### Added
@@ -41,7 +45,7 @@ The box release. Your agents run in their own small Linux VM on your Mac with yo
 
 ## [0.3.2] - 2026-12-13
 
-The first published release since 0.3.0: it also carries everything listed under 0.3.1.
+Tagged but never published (its release build failed its Linux smoke test); these changes ship in 0.3.3, with everything listed under 0.3.1.
 
 ### Added
 
@@ -80,7 +84,7 @@ The first published release since 0.3.0: it also carries everything listed under
 
 ## [0.3.1] - 2026-12-12
 
-Tagged but never published (its release build failed on slow-runner tests); these changes ship in 0.3.2.
+Tagged but never published (its release build failed on slow-runner tests); these changes ship in 0.3.3.
 
 ### Changed
 
@@ -687,7 +691,8 @@ Tagged but never published (its release build failed on slow-runner tests); thes
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/christopherkarani/rv/compare/v0.3.0...v0.3.3
 [0.3.2]: https://github.com/christopherkarani/rv/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/christopherkarani/rv/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
