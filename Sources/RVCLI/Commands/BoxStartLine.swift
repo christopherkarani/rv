@@ -49,6 +49,8 @@ struct BoxStartSummary: Equatable, Sendable {
     var sharing: String? = nil
     /// Add-ons attached to the box (`swift 6.4`, ``BoxAddons/readyWord(_:)``).
     var addons: [String] = []
+    /// What the box starts without, named under Ready.
+    var leftOut: [BoxLeftOut] = []
 }
 
 enum BoxStartLine {
@@ -179,7 +181,8 @@ enum BoxStartLine {
     ///       Ctrl-] d steps away · rv undo rewinds a turn
     ///
     /// `folder` names the boxed folder (a start that showed its steps);
-    /// `next` is one more step when the box still needs one.
+    /// `next` is one more step when the box still needs one. What the box
+    /// starts without comes last (``BoxLeftOut``).
     /// `with claude, same files`, or `with claude · own branch rv/codex-1`.
     static func sharing(others: [String], branch: String?) -> String? {
         guard others.isEmpty == false else { return nil }
@@ -205,6 +208,7 @@ enum BoxStartLine {
         let away = wall == .linux ? "Ctrl-] d steps away · " : ""
         lines.append("  " + ink.detail(away + "rv undo rewinds a turn"))
         if let next { lines.append("  \(ink.hintMark) \(next)") }
+        lines += BoxLeftOut.lines(summary.leftOut, columns: columns, ink: ink)
         return lines.joined(separator: "\r\n") + "\r\n"
     }
 }

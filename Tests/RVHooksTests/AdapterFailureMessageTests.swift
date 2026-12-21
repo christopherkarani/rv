@@ -139,7 +139,7 @@ let cRetryAgain = "rv is restarting itself. Run the same command again in about 
 /// rule id (`rule` stays for the caller's records); a down or slow rvd
 /// asks for one retry first.
 func cDownStop(_ rule: String, why: String, fix: String, owner: String = "your user", again: String? = nil) -> String {
-    "✕ Stopped · \(why)\n"
+    "✕ rv stopped this · \(why)\n"
         + (again.map { "\($0) If it stops again, ask \(owner) to run  \(fix)." }
             ?? "Don't retry it yet. Ask \(owner) to run  \(fix).")
 }

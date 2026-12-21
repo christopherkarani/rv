@@ -212,7 +212,7 @@ struct LocalHookJudgeTests {
         #expect(rvd != packsOnly, "rvd must not give the packs-only answer for a broken bundle")
         // The why names the broken judge; the one step is the minted code
         // (or, with none, the `rv doctor` the refusal names).
-        #expect(rvd.stdout.contains("✕ Stopped · laya judge pool could not load the model\\n"), "\(rvd.stdout)")
+        #expect(rvd.stdout.contains("✕ rv stopped this · laya judge pool could not load the model\\n"), "\(rvd.stdout)")
         #expect(rvd.stdout.contains("\\n  You    "), "\(rvd.stdout)")
     }
 

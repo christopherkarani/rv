@@ -113,7 +113,7 @@ struct PendingHostAskServiceTests {
             JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any]
         )
         #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("✕ Stopped"))
+        #expect(reply.stdout.contains("✕ rv stopped this"))
         #expect(reply.stdout.contains("unlock") == false)
         #expect(reply.stdout.contains("\"decision\":\"allow\"") == false)
         #expect(reply.stdout.contains("\"decision\":\"ask\"") == false)

@@ -16,10 +16,10 @@ import RVTheme
 /// a tool's definition changes.
 enum BoxMCPPickup {
     static let declinedFileName = "box-mcp-declined.json"
-    /// The servers off in boxes this time: the "off in boxes" line shows
-    /// once per set, and the launch bridges none of them
-    /// (``BoxMCPBridge/offFileName``).
-    static let untrustedShownFileName = BoxMCPBridge.offFileName
+    /// The servers off in boxes this time: the launch bridges none of them.
+    static let offFileName = BoxMCPBridge.offFileName
+    /// The off servers already named under Ready: said once per set.
+    static let offSaidFileName = "box-mcp-off-said.json"
 
     /// What the pickup would do, before anything is written.
     enum Step: Equatable {
@@ -106,22 +106,35 @@ enum BoxMCPPickup {
         return plan
     }
 
-    /// Runs the pickup at a terminal. Lines go to `say`; never fails the
+    /// The servers an untrusted mcp.json keeps out of every box, as a note
+    /// under Ready; nil when it was said for this same set.
+    static func offNote(_ off: [String], configDirectory: URL) -> BoxLeftOut? {
+        let url = configDirectory.appendingPathComponent(offSaidFileName, isDirectory: false)
+        guard off.isEmpty == false, readDeclined(url) != Set(off) else { return nil }
+        return BoxLeftOut(
+            name: BoxLeftOut.listed(off.map { DisplayedText.field($0) }), why: "off · turn \(off.count == 1 ? "it" : "them") on",
+            command: "rv mcp trust", said: BoxLeftOut.Said(url: url, names: Set(off)))
+    }
+
+    /// Runs the pickup at a terminal. Lines go to `say`, servers the box
+    /// starts without to `leftOut` (shown under Ready); never fails the
     /// launch: a server not picked up stays out of the box. Returns the
     /// servers that are off in boxes this time, so nothing names them as in.
     @discardableResult
     static func run(
         environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette,
-        say: @escaping @Sendable (String) -> Void
+        say: @escaping @Sendable (String) -> Void, leftOut: (BoxLeftOut) -> Void
     ) async -> [String] {
         guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return [] }
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         let inventory = userEntries(environment, agent: agent)
         if integrity.isTrusted {
-            // Untrusted again later: the line shows again.
-            try? FileManager.default.removeItem(
-                at: environment.configDirectory.appendingPathComponent(untrustedShownFileName, isDirectory: false))
+            // Untrusted again later: the note shows again.
+            for name in [offFileName, offSaidFileName] {
+                try? FileManager.default.removeItem(
+                    at: environment.configDirectory.appendingPathComponent(name, isDirectory: false))
+            }
         }
         let declinedURL = environment.configDirectory.appendingPathComponent(declinedFileName, isDirectory: false)
         let declined = readDeclined(declinedURL)
@@ -140,12 +153,9 @@ enum BoxMCPPickup {
             // ID that isn't truly needed): the servers start off, said once
             // per set of servers, and `rv mcp trust` turns them on.
             let off = configured.union(names).sorted()
-            let shownURL = environment.configDirectory.appendingPathComponent(untrustedShownFileName, isDirectory: false)
-            if readDeclined(shownURL) != Set(off) {
-                let them = off.count == 1 ? "it" : "them"
-                say(dim(palette, "  \(off.joined(separator: ", ")) off in boxes · rv mcp trust turns \(them) on") + "\n")
-                writeDeclined(Set(off), to: shownURL)
-            }
+            let offURL = environment.configDirectory.appendingPathComponent(offFileName, isDirectory: false)
+            if readDeclined(offURL) != Set(off) { writeDeclined(Set(off), to: offURL) }
+            if let note = offNote(off, configDirectory: environment.configDirectory) { leftOut(note) }
             return off
         case .offer(let names):
             guard environment.hasTerminal() else { return names }
@@ -156,7 +166,10 @@ enum BoxMCPPickup {
                 await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
             case .failure(let failure):
                 writeDeclined(declined.union(names), to: declinedURL)
-                say(dim(palette, "  \(names.joined(separator: ", ")) stays on your Mac (\(failure.message)) · rv mcp import --host \(source.host.rawValue) adds it later") + "\n")
+                leftOut(BoxLeftOut(
+                    name: BoxLeftOut.listed(names.map { DisplayedText.field($0) }),
+                    why: "\(names.count == 1 ? "stays" : "stay") on your Mac (\(failure.message)) · add \(names.count == 1 ? "it" : "them") later",
+                    command: "rv mcp import --host \(source.host.rawValue)"))
                 return names
             }
         }

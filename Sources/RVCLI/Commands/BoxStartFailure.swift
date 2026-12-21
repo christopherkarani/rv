@@ -175,19 +175,34 @@ enum BoxStartFailure {
         if let staleHostPID, mayBeTrust(trimmed) { return staleHost(pid: staleHostPID) }
         if hostTrustReason != nil, mayBeTrust(trimmed) { return trustPin }
         if let secret = secretRefusal(trimmed) { return secret }
-        if trimmed.hasPrefix("invalid workspace request"), trimmed.contains("seatbeltNotEstablished") {
-            return notReadyInTime
-        }
+        if neverCheckedIn(trimmed) { return notReadyInTime }
         if let entry = entries.first(where: { trimmed.hasPrefix($0.prefix) }) { return entry.refusal }
         return fallback
     }
 
+    /// A box that stopped while starting and left its reason
+    /// (``BoxStartFailureNote``): plain words on the first line, the box's
+    /// own words on the next, and a fresh start as the fix.
+    static func stoppedWhileStarting(_ reason: String) -> (refusal: BoxRefusal, detail: String) {
+        if reason.contains("did not answer on") { return (notReadyInTime, "") }
+        return (BoxRefusal(why: "The box stopped while it was starting.", fix: "start it again: rv box"),
+         "  box said: \(DisplayedText.field(reason))\n")
+    }
+
+    /// Whether `message` is the host's word for a box that never checked
+    /// in: the case a note from the box explains.
+    static func neverCheckedIn(_ message: String) -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("invalid workspace request") && trimmed.contains("seatbeltNotEstablished")
+    }
+
     /// The box's own start never checked in with the helper
-    /// (`apply(seatbeltNotEstablished)`): on a Mac busy with other work the
-    /// box can miss its moment. Nothing is wrong with rv, so the fix is to
-    /// start again, not `rv doctor`.
+    /// (`apply(seatbeltNotEstablished)`) and left no reason, or its
+    /// holder never answered: on a Mac busy with other work the box can
+    /// miss its moment, so the fix is to start again, not `rv doctor`.
+    /// It does not claim the Mac was busy: on 21 Dec that guess was wrong.
     static let notReadyInTime = BoxRefusal(
-        why: "The box didn't get going in time, likely because your Mac was busy.",
+        why: "The box didn't get going in time.",
         fix: "start it again: rv box")
 
     static let outdatedProfile = BoxRefusal(

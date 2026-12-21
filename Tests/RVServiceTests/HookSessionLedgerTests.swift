@@ -129,7 +129,7 @@ import RVPolicy
         let pending = FakePendingApprovals()
         let reply = try await env.run(Self.codexStdin([:]), host: .codex, pending: pending)
         #expect(await pending.createCalls.isEmpty)
-        #expect(reply.stderr.contains("✕ Stopped"))
+        #expect(reply.stderr.contains("✕ rv stopped this"))
         #expect(reply.stderr.contains("unlock") == false)
     }
 
@@ -139,7 +139,7 @@ import RVPolicy
         let env = try Env()
         defer { env.tearDown() }
         let reply = try await env.run(Self.codexStdin(["session_id": Self.session]), host: .codex, pending: nil)
-        #expect(reply.stderr.contains("✕ Stopped"))
+        #expect(reply.stderr.contains("✕ rv stopped this"))
         #expect(reply.stderr.contains("unlock") == false)
     }
 
@@ -151,7 +151,7 @@ import RVPolicy
         let pending = FakePendingApprovals()
         let reply = try await env.run(Self.codexStdin(["turn_id": "turn_main"]), host: .codex, pending: pending)
         #expect(await pending.createCalls.isEmpty)
-        #expect(reply.stderr.contains("✕ Stopped"))
+        #expect(reply.stderr.contains("✕ rv stopped this"))
         let block = try #require(env.blocks().last)
         #expect(block.session == nil)
     }

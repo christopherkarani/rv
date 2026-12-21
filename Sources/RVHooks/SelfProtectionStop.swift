@@ -6,7 +6,7 @@ import Foundation
 // A command that would weaken rv (`rv uninstall`, `rv secrets set`, `rv
 // host mode claude observe`, ...) is rv protecting itself:
 //
-//     ✕ Stopped · agents can't change rv's settings
+//     ✕ rv stopped this · agents can't change rv's settings
 //       rv secrets set STRIPE_KEY
 //
 //       You    run it yourself:  rv secrets set STRIPE_KEY
