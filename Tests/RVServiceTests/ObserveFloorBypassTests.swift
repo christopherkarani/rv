@@ -890,7 +890,10 @@ struct ObserveFloorBypassTests {
     /// The floor is observe-only: an enforced host gets exactly the verdict
     /// it had, which never allows these rows and never carries the observe
     /// label.
-    @Test("enforce host: the adversarial rows keep their enforce verdict", arguments: Array(unanalyzableRows.prefix(9)))
+    /// Build 29 ("Packs are the stop list", Cut: can't-read verdicts): on
+    /// the host's lean list these encoded programs run and are logged; the
+    /// engine's verdict is unchanged and `guard.stops: full` still stops them.
+    @Test("enforce host: the adversarial rows run on the host stop list (build 29)", arguments: Array(unanalyzableRows.prefix(9)))
     func enforceVerdictUnchanged(command: String) async throws {
         let home = try guardHome(mode: nil)
         defer { remove(home) }
@@ -899,7 +902,7 @@ struct ObserveFloorBypassTests {
             grants: EphemeralAllowOnceTable(), now: Self.now,
             allowlist: { .empty }, host: .hook(.claude)
         )
-        #expect(result.decision != .allow, "\(command)")
+        #expect(result.decision == .allow, "\(command) runs under lean")
         #expect(result.decision != .indeterminate(.observeUnanalyzable), "\(command)")
     }
 

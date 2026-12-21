@@ -33,6 +33,7 @@ public enum RuleWords {
         case "nested-agent-bypass": return "an agent with prompts off"
         case "secret-request-approval": return "asking for a secret"
         case "laya-block", "laya-review": return "the judge called it risky"
+        case "not-read": return "the judge didn't read it"
         case "reset-hard": return "rewriting git history"
         default: break
         }

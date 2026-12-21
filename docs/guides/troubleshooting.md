@@ -33,11 +33,12 @@ keystrokes) can answer it too. Choosing "Yes, don't ask again" writes a
 persistent Claude Code allow rule; rv's deny still wins once `rvd`
 answers again.
 
-Since the lean-defaults release this prompt is opt-in. By default a call
-rv cannot check is stopped, because an agent can cause the failure by
-stopping or overloading `rvd`. Set `RV_HOOK_WHEN_DOWN=ask` to get the
-prompt back, and then only when `rvd` is absent (a slow or dropped
-connection still stops).
+This prompt is opt-in. By default (build 29) a call rv cannot check
+because `rvd` is down or hung runs, and rv writes a miss note to
+`~/.config/rv/hook-misses.jsonl` so `rv doctor` can show how long it
+wasn't checking. Set `RV_HOOK_WHEN_DOWN=deny` to stop those calls
+instead, or `RV_HOOK_WHEN_DOWN=ask` to get this prompt, and then only
+when `rvd` is absent (a slow or dropped connection stops).
 
 To never get this prompt, add `"hookAskWhenDown": false` at the top level
 of `~/.config/rv/config.json`, or set `RV_HOOK_WHEN_DOWN=deny`. rv reads
@@ -74,9 +75,12 @@ The host got a block with no reason; rv puts this text in when a reason
 is empty. Run `rv doctor` and look at the Problems section.
 
 **`✕ Stopped   (rv.hook/unreachable)` · `why     rv's daemon was down, so this command was stopped.`**
-`rvd` is not running. The stop's `again` line tells the agent to run the
+`rvd` is not running and you set `RV_HOOK_WHEN_DOWN=deny` (or `ask`, on
+a host without a prompt). Without that setting the call runs instead,
+with `rv did not check this: rvd did not answer, so it ran unchecked.`
+on stderr. The stop's `again` line tells the agent to run the
 same command again in about 5 seconds, while rvd's supervisor brings it
-back. Each such stop is noted (time, agent, reason; never the command) in
+back. Each such stop or unchecked run is noted (time, agent, reason; never the command) in
 `~/.config/rv/hook-misses.jsonl`, and `rv doctor` counts them.
 
 ```bash
@@ -89,13 +93,13 @@ rv setup
 
 On Linux without a systemd user manager, `rvd` stops at logout or
 reboot; `rv setup` says so and names the line to add to your shell
-profile (`rv service start >/dev/null`). In observe mode a host lets the
-call run unchecked instead, with a notice on stderr.
+profile (`rv service start >/dev/null`).
 
 **`✕ Stopped   (rv.hook/timeout)` · `why     rv's daemon was slow, so this command was stopped.`**
 **`rv did not answer within 15s; the daemon may be busy or stopped. Run `rv doctor`.`**
-`rvd` is busy or hung. The command was stopped, and the agent is told to
-retry in about 5 seconds. If it keeps happening, `rv doctor` times rvd
+`rvd` is busy or hung, and `RV_HOOK_WHEN_DOWN` is `ask` or `deny` (by
+default such a call runs, noted). The command was stopped, and the agent
+is told to retry in about 5 seconds. If it keeps happening, `rv doctor` times rvd
 (20 checks shaped like a hook call) and offers a restart; `rv doctor
 --report` writes a redacted bundle to send us. Or:
 

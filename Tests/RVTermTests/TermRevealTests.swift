@@ -118,7 +118,7 @@ struct TermActivityTests {
         var state = TermScreenTests.watchingDay()
         state.absorb(decisions: [TermScreenTests.decision(-3, "cd ~/CodingProjects/.rv-wave1/rv-term-box-combined && swift build -c release --product rv")],
                      now: TermScreenTests.now, calendar: TermScreenTests.calendar)
-        state.absorb(audit: [TermScreenTests.observed(-3, "core.fs:redirect-truncate-dynamic-path")],
+        state.absorb(audit: [TermScreenTests.observed(-3, "core.fs:mv-dynamic-path")],
                      now: TermScreenTests.now, calendar: TermScreenTests.calendar)
         let lines = TermScreenTests.text(state)
         // The headline names the newest would-stop, with its key, at 80.

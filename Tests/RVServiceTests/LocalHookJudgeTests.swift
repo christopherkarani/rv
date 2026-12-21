@@ -179,7 +179,9 @@ struct LocalHookJudgeTests {
 
     /// The hook-local evaluator selects bundles as rvd does: a bundle dir
     /// that is there but broken (empty here) is selected, so the call asks
-    /// the pool, whose load refusal escalates; rvd then refuses (review).
+    /// the pool, whose load refusal escalates. On the lean stop list (the
+    /// default) rvd runs it and logs that the judge did not read it (Chris,
+    /// 21 Dec 2026); under `guard.stops: full` rvd refuses (review).
     /// Only an absent bundle dir takes the packs-only floor locally.
     @Test func aBrokenBundleDirEscalatesAndOnlyAnAbsentOneIsPacksOnly() async throws {
         let refused = ScoredPoolClient(.outcome(.loadFailed(LoadFailure(kind: .badBundle, message: "tokenizer.json missing"))))
@@ -197,6 +199,15 @@ struct LocalHookJudgeTests {
         let local = await fixture.decider.decide(host: .claude, stdin: stdin)
         #expect(local == .escalate(.judge))
         #expect(refused.count == 1, "the broken bundle is selected and the pool asked")
+        let lean = try await fixture.rvdReply(host: .claude, stdin: stdin)
+        #expect(lean.stdout.contains("✕ Stopped") == false, "\(lean.stdout)")
+        let row = try #require(try judgeLog(fixture.home).last)
+        #expect((row["note"] as? String)?.hasPrefix("not-read; judge-refused") == true, "\(row)")
+        #expect(row["live"] as? String == "allow")
+        #expect(row["wouldBeRule"] as? String == "core.judge:not-read")
+
+        try Data(#"{"judge":{"mode":"live"},"guard":{"stops":"full"}}"#.utf8).write(
+            to: RVPolicyPaths.configDirectory(home: fixture.home).appendingPathComponent("config.json"))
         let rvd = try await fixture.rvdReply(host: .claude, stdin: stdin)
         #expect(rvd != packsOnly, "rvd must not give the packs-only answer for a broken bundle")
         // The why names the broken judge; the one step is the minted code

@@ -241,6 +241,19 @@ private func assertPinAndDoor(
     }
 }
 
+/// "Packs are the stop list" (Chris, 21 Dec 2026): each pack fix both ways,
+/// and stopping rvd by hand. Its own file, so the metamorphic seed rows
+/// (`deny.json`) stay as they were.
+@Test func corpus_stopList() throws {
+    let harness = try DayOneHarness.load()
+    let rows = try loadCases("stop-list.json")
+    #expect(rows.filter { $0.expected == "deny" }.count >= 20)
+    #expect(rows.filter { $0.expected == "allow" }.count >= 20)
+    for row in rows {
+        try assertPinAndDoor(row, using: harness)
+    }
+}
+
 @Test func corpus_nearMiss() throws {
     let harness = try DayOneHarness.load()
     let rows = try loadCases("near-miss.json")

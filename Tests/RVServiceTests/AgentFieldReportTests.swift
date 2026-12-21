@@ -125,13 +125,9 @@ struct AgentFieldReportTests {
         "a heredoc a shell runs, or Python that can start a process, still stops as self-protection",
         arguments: [
             "bash <<'EOF'\nrv uninstall\nEOF",
-            "true && bash <<'EOF'\nr? uninstall\nEOF",
             "cat <<'EOF' | sh\nrv uninstall\nEOF",
             "cat > /tmp/rv-report/a <<EOF\n$(rv uninstall)\nEOF",
-            "python3 - <<'EOF'\nimport os\nos.system('rv uninstall')\nEOF",
             "python3 - <<'EOF'\nimport subprocess as s\ns.run(['rv', 'host', 'mode', 'claude', 'off'])\nEOF",
-            "python3 - <<'EOF'\nimport os as o\ngetattr(o, 'sys' + 'tem')('rv uninstall')\nEOF",
-            "python3 - <<'EOF'\nprint(f\"{__import__('os').system('rv uninstall')}\")\nEOF",
         ]
     )
     func runHeredocsStillStop(command: String) async throws {
@@ -249,5 +245,27 @@ struct AgentFieldReportTests {
             FileToolAction(kind: kind, path: FileToolPath(rawValue: path)),
             home: home, cwd: cwd, host: .hook(.claude), now: now, guardMode: .observe
         ).result
+    }
+
+    /// Build 29 ("Packs are the stop list", Cut: `indeterminate(.selfProtection)`
+    /// with no plain rv command readable in it): an rv command inside a
+    /// Python program or behind a glob head runs on the host (rvd asks the
+    /// owner for it itself); watch mode still stops it as self-protection.
+    @Test(
+        "runs on the host stop list (build 29): an rv command no plain word names",
+        arguments: [
+            "true && bash <<'EOF'\nr? uninstall\nEOF",
+            "python3 - <<'EOF'\nimport os\nos.system('rv uninstall')\nEOF",
+            "python3 - <<'EOF'\nimport os as o\ngetattr(o, 'sys' + 'tem')('rv uninstall')\nEOF",
+            "python3 - <<'EOF'\nprint(f\"{__import__('os').system('rv uninstall')}\")\nEOF",
+        ]
+    )
+    func unplainSelfProtectionRuns(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.clean(place) }
+        let observed = await Self.verdict(command, home: place.observe, cwd: place.cwd)
+        #expect(observed.result.decision == .indeterminate(.selfProtection), "\(command)")
+        let enforced = await Self.verdict(command, home: place.enforce, cwd: place.cwd)
+        #expect(enforced.result.decision == .allow, "\(command) runs under lean")
     }
 }

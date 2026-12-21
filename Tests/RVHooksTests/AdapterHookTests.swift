@@ -399,7 +399,8 @@ func cursorWrapper_emptyOrWhitespaceStdoutExitZeroIsDenyNotAllow(_ stubStdout: S
             "hook_event_name": "beforeShellExecution",
             "command": "git reset --hard",
         ],
-        stub: .missing
+        stub: .missing,
+        whenDown: "deny"
     )
     let json = try #require(
         JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
@@ -425,7 +426,8 @@ func cursorWrapper_preToolUseFileToolMissingRvDenies(_ tool: String) async throw
             "tool_input": ["path": "/tmp/ws/.env"],
             "cwd": "/tmp/ws",
         ],
-        stub: .missing
+        stub: .missing,
+        whenDown: "deny"
     )
     let json = try #require(
         JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
@@ -485,7 +487,8 @@ func cursorWrapper_preToolUseForeignMissingRvAllows(_ tool: String) async throws
             "tool_input": ["path": "/tmp/ws/.env"],
             "cwd": "/tmp/ws",
         ],
-        stub: .missing
+        stub: .missing,
+        whenDown: "deny"
     )
     let json = try #require(
         JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
@@ -501,7 +504,8 @@ func cursorWrapper_preToolUseForeignMissingRvAllows(_ tool: String) async throws
             "hook_event_name": "beforeReadFile",
             "file_path": "/tmp/ws/.env",
         ],
-        stub: .missing
+        stub: .missing,
+        whenDown: "deny"
     )
     let json = try #require(
         JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
@@ -615,7 +619,8 @@ func antigravityWrapper_emptyOrAskStdoutIsDenyNotAllow(_ stubStdout: String) asy
             ],
             "workspacePaths": ["/tmp/ws"],
         ],
-        stub: .missing
+        stub: .missing,
+        whenDown: "deny"
     )
     let json = try #require(
         JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
@@ -641,7 +646,8 @@ func antigravityWrapper_fileToolMissingRvDenies(_ tool: String) async throws {
             ],
             "workspacePaths": ["/tmp/ws"],
         ],
-        stub: .missing
+        stub: .missing,
+        whenDown: "deny"
     )
     let json = try #require(
         JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
@@ -806,10 +812,12 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 }
 
 @Test func piAdapter_missingRvBinaryFailsClosed() async throws {
-    // The spawn of rv throws (ENOENT); the handler must block, not pass.
+    // The spawn of rv throws (ENOENT); under the owner's
+    // RV_HOOK_WHEN_DOWN=deny the handler must block, not pass.
     let result = try await runPiAdapter(
         event: ["toolName": "bash", "input": ["command": "git status"]],
-        stub: .missing
+        stub: .missing,
+        whenDown: "deny"
     )
     #expect(result.block == true)
     #expect(result.reason?.isEmpty == false)
@@ -1494,7 +1502,8 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 @Test func adapters_missingRvBlocksWithRvMissing() async throws {
     let pi = try await runPiAdapter(
         event: ["toolName": "bash", "input": ["command": "git status"]],
-        stub: .missing
+        stub: .missing,
+        whenDown: "deny"
     )
     #expect(pi.block == true)
     #expect(pi.reason?.hasPrefix("rv is not installed at ") == true)
@@ -1502,7 +1511,8 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
     let openCode = try await runOpenCodeAdapter(
         event: ["tool": "bash", "args": ["command": "git status"]],
-        stub: .missing
+        stub: .missing,
+        whenDown: "deny"
     )
     #expect(openCode.threw?.hasPrefix("rv is not installed at ") == true)
     #expect(openCode.toastTitle == "✕ Stopped")
@@ -1510,6 +1520,32 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(missingMessage.contains("Why"))
     #expect(missingMessage.contains("rv is not installed at"))
     #expect(missingMessage.contains("Cmd"))
+}
+
+/// SPEC build 29 ("rvd down or hung"): by default a missing or hung rv runs
+/// the call (with a miss note); RV_HOOK_WHEN_DOWN=ask keeps the stop. Output
+/// rv did write but that is unusable still stops.
+@Test func adapters_missingOrHungRvRunsByDefault() async throws {
+    for stub in [StubRV.missing, .sleep(seconds: 1)] {
+        let pi = try await runPiAdapter(
+            event: ["toolName": "bash", "input": ["command": "git status"]],
+            stub: stub, timeoutMs: 50)
+        #expect(pi.block == nil, "\(stub)")
+        let openCode = try await runOpenCodeAdapter(
+            event: ["tool": "bash", "args": ["command": "git status"]],
+            stub: stub, timeoutMs: 50)
+        #expect(openCode.threw == nil, "\(stub)")
+        #expect(openCode.toastCount == 0, "\(stub)")
+    }
+    let askedPi = try await runPiAdapter(
+        event: ["toolName": "bash", "input": ["command": "git status"]], stub: .missing, whenDown: "ask")
+    #expect(askedPi.block == true)
+    let askedOpenCode = try await runOpenCodeAdapter(
+        event: ["tool": "bash", "args": ["command": "git status"]], stub: .missing, whenDown: "ask")
+    #expect(askedOpenCode.threw?.hasPrefix("rv is not installed at ") == true)
+    let crashed = try await runOpenCodeAdapter(
+        event: ["tool": "bash", "args": ["command": "git status"]], stub: .stdout("not-json", exit: 99))
+    #expect(crashed.threw == "rv exited with code 99 without a usable decision. Run `rv doctor`.")
 }
 
 @Test func adapters_honorDenyJSONRegardlessOfExitIncludingIndeterminate() async throws {
@@ -1545,7 +1581,8 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     let timedOut = try await runOpenCodeAdapter(
         event: ["tool": "bash", "args": ["command": "git status"]],
         stub: .sleep(seconds: 1),
-        timeoutMs: 50
+        timeoutMs: 50,
+        whenDown: "deny"
     )
     #expect(
         timedOut.threw
@@ -1583,7 +1620,8 @@ func adapters_mapRvHookResultMatrix(host: String, kind: String) async throws {
         let result = try await runPiAdapter(
             event: ["toolName": "bash", "input": ["command": "git status"]],
             stub: stub,
-            timeoutMs: timeoutMs
+            timeoutMs: timeoutMs,
+            whenDown: "deny"
         )
         if kind != "timeout" {
             #expect(result.spawned == true, Comment(rawValue: "\(host) \(kind)"))
@@ -1601,7 +1639,8 @@ func adapters_mapRvHookResultMatrix(host: String, kind: String) async throws {
     let result = try await runOpenCodeAdapter(
         event: ["tool": "bash", "args": ["command": "git status"]],
         stub: stub,
-        timeoutMs: timeoutMs
+        timeoutMs: timeoutMs,
+        whenDown: "deny"
     )
     if kind != "timeout" {
         #expect(result.spawned == true, Comment(rawValue: "\(host) \(kind)"))
@@ -1717,7 +1756,8 @@ private func runPiAdapter(
     sendMessageThrows: Bool = false,
     confirmYes: Bool = false,
     hasUI: Bool = true,
-    secondStub: StubRV? = nil
+    secondStub: StubRV? = nil,
+    whenDown: String? = nil
 ) async throws -> PiAdapterRun {
     let payload = try await runAdapter(
         host: .pi,
@@ -1727,7 +1767,8 @@ private func runPiAdapter(
         sendMessageThrows: sendMessageThrows,
         confirmYes: confirmYes,
         hasUI: hasUI,
-        secondStub: secondStub
+        secondStub: secondStub,
+        whenDown: whenDown
     )
     let object = try harnessObject(payload.text)
     let result = object["result"] as? [String: Any]
@@ -1798,7 +1839,8 @@ private func runOpenCodeAdapter(
     permissionLateMs: Int? = nil,
     askTimeoutMs: Int? = nil,
     secondStub: StubRV? = nil,
-    sessionMessages: [String: Any]? = nil
+    sessionMessages: [String: Any]? = nil,
+    whenDown: String? = nil
 ) async throws -> OpenCodeAdapterRun {
     let payload = try await runAdapter(
         host: .opencode,
@@ -1817,7 +1859,8 @@ private func runOpenCodeAdapter(
         permissionLateMs: permissionLateMs,
         askTimeoutMs: askTimeoutMs,
         secondStub: secondStub,
-        sessionMessages: sessionMessages
+        sessionMessages: sessionMessages,
+        whenDown: whenDown
     )
     let object = try harnessObject(payload.text)
     let toast = firstToast(object)
@@ -1856,7 +1899,8 @@ private struct CodexWrapperRun {
 
 private func runCodexWrapper(
     event: [String: Any],
-    stub: StubRV
+    stub: StubRV,
+    whenDown: String? = nil
 ) async throws -> CodexWrapperRun {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-codex-\(UUID().uuidString)", isDirectory: true)
@@ -1890,6 +1934,8 @@ private func runCodexWrapper(
 
     var environment = ProcessInfo.processInfo.environment
     environment["HOME"] = root.path
+    // Pinned per test: never the RV_HOOK_WHEN_DOWN of the shell running them.
+    environment["RV_HOOK_WHEN_DOWN"] = whenDown
     switch stub {
     case .stdout(let stdout, let exitCode):
         environment["RV_STUB_STDOUT"] = stdout
@@ -1923,7 +1969,8 @@ private func runCodexWrapper(
 
 private func runCursorWrapper(
     event: [String: Any],
-    stub: StubRV
+    stub: StubRV,
+    whenDown: String? = nil
 ) async throws -> CodexWrapperRun {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-cursor-\(UUID().uuidString)", isDirectory: true)
@@ -1957,6 +2004,8 @@ private func runCursorWrapper(
 
     var environment = ProcessInfo.processInfo.environment
     environment["HOME"] = root.path
+    // Pinned per test: never the RV_HOOK_WHEN_DOWN of the shell running them.
+    environment["RV_HOOK_WHEN_DOWN"] = whenDown
     switch stub {
     case .stdout(let stdout, let exitCode):
         environment["RV_STUB_STDOUT"] = stdout
@@ -1990,7 +2039,8 @@ private func runCursorWrapper(
 
 private func runAntigravityWrapper(
     event: [String: Any],
-    stub: StubRV
+    stub: StubRV,
+    whenDown: String? = nil
 ) async throws -> CodexWrapperRun {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-antigravity-\(UUID().uuidString)", isDirectory: true)
@@ -2024,6 +2074,8 @@ private func runAntigravityWrapper(
 
     var environment = ProcessInfo.processInfo.environment
     environment["HOME"] = root.path
+    // Pinned per test: never the RV_HOOK_WHEN_DOWN of the shell running them.
+    environment["RV_HOOK_WHEN_DOWN"] = whenDown
     switch stub {
     case .stdout(let stdout, let exitCode):
         environment["RV_STUB_STDOUT"] = stdout
@@ -2080,7 +2132,8 @@ private func runAdapter(
     permissionLateMs: Int? = nil,
     askTimeoutMs: Int? = nil,
     secondStub: StubRV? = nil,
-    sessionMessages: [String: Any]? = nil
+    sessionMessages: [String: Any]? = nil,
+    whenDown: String? = nil
 ) async throws -> AdapterPayload {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-t5-\(UUID().uuidString)", isDirectory: true)
@@ -2153,6 +2206,8 @@ private func runAdapter(
     var environment = ProcessInfo.processInfo.environment
     environment["HOME"] = root.path
     environment["RV_STUB_DIR"] = stubDir.path
+    // Pinned per test: never the RV_HOOK_WHEN_DOWN of the shell running them.
+    environment["RV_HOOK_WHEN_DOWN"] = whenDown
     if sendMessageThrows {
         environment["RV_SEND_MESSAGE_THROWS"] = "1"
     }

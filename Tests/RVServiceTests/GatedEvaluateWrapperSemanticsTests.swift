@@ -60,7 +60,11 @@ struct GatedEvaluateWrapperSemanticsTests {
     }
 
     @Test func pythonDollarPayload_isUnwrapLimited() async throws {
-        let result = try await peek(#"python3 -c "$CMD""#)
+        // Build 29: the host's lean list runs this; the engine's honest
+        // verdict is read on the full list (`guard.stops: full`).
+        let fullStops = try stopsHome("full")
+        defer { remove(fullStops) }
+        let result = try await peek(#"python3 -c "$CMD""#, home: fullStops)
         guard case .deny(let deny) = result.decision else {
             Issue.record("python -c $ payload must deny, got \(result.decision)")
             return
@@ -79,14 +83,18 @@ struct GatedEvaluateWrapperSemanticsTests {
     }
 
     @Test func unquotedAndDollarDashC_neverSilentAllow() async throws {
-        let unquoted = try await peek("bash -c git reset --hard")
+        // Build 29: the host's lean list runs this; the engine's honest
+        // verdict is read on the full list (`guard.stops: full`).
+        let fullStops = try stopsHome("full")
+        defer { remove(fullStops) }
+        let unquoted = try await peek("bash -c git reset --hard", home: fullStops)
         guard case .deny = unquoted.decision else {
             Issue.record("unquoted -c must deny, got \(unquoted.decision)")
             return
         }
         #expect(unquoted.analysis.innermost == .unwrapLimited)
 
-        let dollar = try await peek("bash -c $CMD")
+        let dollar = try await peek("bash -c $CMD", home: fullStops)
         guard case .deny(let deny) = dollar.decision else {
             Issue.record("$ -c must deny, got \(dollar.decision)")
             return
@@ -106,8 +114,12 @@ struct GatedEvaluateWrapperSemanticsTests {
     }
 
     @Test func deepWrapperChain_asksOrDenies() async throws {
+        // Build 29: the host's lean list runs this; the engine's honest
+        // verdict is read on the full list (`guard.stops: full`).
+        let fullStops = try stopsHome("full")
+        defer { remove(fullStops) }
         let command = "sudo env command sudo env command sudo env command bash -c 'echo hello'"
-        let result = try await peek(command)
+        let result = try await peek(command, home: fullStops)
         guard case .deny(let deny) = result.decision else {
             Issue.record("deep wrappers must not silent-allow, got \(result.decision)")
             return
@@ -117,10 +129,11 @@ struct GatedEvaluateWrapperSemanticsTests {
     }
 }
 
-private func peek(_ command: String) async throws -> EvaluationResult {
+private func peek(_ command: String, home: HomeDirectory? = nil) async throws -> EvaluationResult {
     return await GatedEvaluate().peek(
         EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: dayOnePackIDs),
         cwd: WorkingDirectory(validating: "/tmp/ws"),
+        home: home,
         grants: EphemeralAllowOnceTable(),
         now: Date(timeIntervalSince1970: 1_700_000_000),
         allowlist: { .empty }

@@ -26,8 +26,12 @@ struct GatedEvaluateFilesystemSemanticsTests {
     }
 
     @Test func parentTraversal_isOutsideRepository() async throws {
+        // Build 29: the host's lean list runs this; the engine's honest
+        // verdict is read on the full list (`guard.stops: full`).
+        let fullStops = try stopsHome("full")
+        defer { remove(fullStops) }
         let repo = try makeFilesystemRepo()
-        let result = try await peek("rm ../outside-file", cwd: repo)
+        let result = try await peek("rm ../outside-file", cwd: repo, home: fullStops)
         guard case .deny(let deny) = result.decision else {
             Issue.record("out-of-repo write must deny, got \(result.decision)")
             return
@@ -42,6 +46,10 @@ struct GatedEvaluateFilesystemSemanticsTests {
     }
 
     @Test func symlinkEscape_usesResolvedTarget() async throws {
+        // Build 29: the host's lean list runs this; the engine's honest
+        // verdict is read on the full list (`guard.stops: full`).
+        let fullStops = try stopsHome("full")
+        defer { remove(fullStops) }
         let repo = try makeFilesystemRepo()
         let outside = repo.deletingLastPathComponent().appendingPathComponent("outside-target-\(UUID().uuidString)")
         try "secret".write(to: outside, atomically: true, encoding: .utf8)
@@ -50,7 +58,7 @@ struct GatedEvaluateFilesystemSemanticsTests {
             atPath: link.path,
             withDestinationPath: outside.path
         )
-        let result = try await peek("rm escape-link", cwd: repo)
+        let result = try await peek("rm escape-link", cwd: repo, home: fullStops)
         guard case .deny(let deny) = result.decision else {
             Issue.record("symlink escape must deny, got \(result.decision)")
             return

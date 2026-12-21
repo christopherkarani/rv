@@ -267,11 +267,14 @@ struct ObserveCommandTests {
 
     @Test func noDaemon_runsUnderObserveAll_andStopsWithout() async {
         let client = ServiceClient(transport: nil)
-        let observing = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .stop, observesAll: true)
+        let observing = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .deny, observesAll: true)
         #expect(observing.exitCode == 0)
         #expect(observing.stdout.isEmpty)
-        let guarding = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .stop)
+        let guarding = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .deny)
         #expect(guarding.stdout.contains(#""permissionDecision":"deny""#))
+        // The default runs a call rvd could not answer, observing or not.
+        let unchecked = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .allow)
+        #expect(unchecked.exitCode == 0 && unchecked.stdout.isEmpty)
     }
 
     private func store(_ home: URL) -> HostModeStore {

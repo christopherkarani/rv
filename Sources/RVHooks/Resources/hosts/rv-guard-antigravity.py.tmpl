@@ -6,8 +6,9 @@ Live deny is the official honor path ``{"decision":"deny","reason":...}``
 on stdout and process exit 0; deny wins even with
 --dangerously-skip-permissions. Allow is explicit
 ``{"decision":"allow"}`` — empty or garbage stdout fails unmarshal and
-blocks. Missing rv / timeout / crash / non-JSON fail closed the same
-way. Never emit leftover Ask JSON.
+blocks. Crash / non-JSON fail closed the same way; a missing rv, a spawn
+failure or a timeout runs the call with a miss note (_down_allows) unless
+the owner set RV_HOOK_WHEN_DOWN=ask or deny. Never emit leftover Ask JSON.
 """
 
 import json
@@ -109,6 +110,31 @@ _OBSERVE_CONFIG_PATH = None
 _OBSERVE_ALL_NOTE = "rv is observing: this ran unchecked or past a stop rv would make. rv log and rv doctor show why."
 _OBSERVE_CONFIG_MAX = 1024 * 1024
 _OBSERVE_MAX_DEPTH = 64
+
+# rv missing, failing to start or hung past RV_HOOK_TIMEOUT_S: the call
+# runs and leaves a miss note, the way observe does (SPEC build 29, "rvd
+# down or hung"; the C hook does the same for a down rvd). A missing rv and
+# a down rvd stay distinct notes (rv.hook/rv-missing, rv.hook/rv-failed,
+# rv.hook/timeout here; rv.hook/unreachable and friends from the C hook).
+# Garbled host input, output rv did not write and adapter errors still
+# stop. The owner's RV_HOOK_WHEN_DOWN=ask or deny opts back into the stop;
+# any other value is this default, already the loosest.
+_DOWN_ALLOW_NOTE = "rv did not check this: rv did not answer, so it ran unchecked. rv doctor shows why."
+
+
+def _down_allows(mapped):
+    # Single-quoted: this wrapper never emits an ask decision; the strings
+    # name the owner's stricter RV_HOOK_WHEN_DOWN values only.
+    return bool(mapped.get("miss")) and os.environ.get("RV_HOOK_WHEN_DOWN") not in ('ask', 'deny')
+
+
+def _down_note(agent, miss):
+    try:
+        sys.stderr.write(_DOWN_ALLOW_NOTE + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+    _observe_miss(agent, miss)
 
 
 def _observe_refuse(value):
@@ -293,6 +319,9 @@ def main():
         mapped = _guard(raw)
         if mapped["action"] == "block" and _observes_all() and not _proof_call(raw):
             _observe_note("antigravity", mapped.get("miss"))
+            _emit_allow()
+        elif mapped["action"] == "block" and _down_allows(mapped) and not _proof_call(raw):
+            _down_note("antigravity", mapped["miss"])
             _emit_allow()
         elif mapped["action"] == "block":
             _emit_deny(mapped["reason"])

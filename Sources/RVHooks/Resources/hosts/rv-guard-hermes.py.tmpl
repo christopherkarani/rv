@@ -5,7 +5,9 @@ Step 8B: host dialogs never authorize. rv has no approvals: the person
 runs a stopped command in their own terminal. A legacy `ask`
 decision blocks like a deny. Allow is None (the tool runs).
 Never leftover host-gate approve as the allow path.
-Missing rv / timeout / crash / non-JSON deny. Exceptions never escape — Hermes
+Crash / non-JSON deny; a missing rv, a spawn failure or a timeout runs
+with a miss note (_down_allows) unless the owner set RV_HOOK_WHEN_DOWN=ask
+or deny. Exceptions never escape — Hermes
 isolates hook errors and would otherwise fail open.
 """
 
@@ -56,6 +58,29 @@ _OBSERVE_CONFIG_PATH = None
 _OBSERVE_ALL_NOTE = "rv is observing: this ran unchecked or past a stop rv would make. rv log and rv doctor show why."
 _OBSERVE_CONFIG_MAX = 1024 * 1024
 _OBSERVE_MAX_DEPTH = 64
+
+# rv missing, failing to start or hung past RV_HOOK_TIMEOUT_S: the call
+# runs and leaves a miss note, the way observe does (SPEC build 29, "rvd
+# down or hung"; the C hook does the same for a down rvd). A missing rv and
+# a down rvd stay distinct notes (rv.hook/rv-missing, rv.hook/rv-failed,
+# rv.hook/timeout here; rv.hook/unreachable and friends from the C hook).
+# Garbled host input, output rv did not write and adapter errors still
+# stop. The owner's RV_HOOK_WHEN_DOWN=ask or deny opts back into the stop;
+# any other value is this default, already the loosest.
+_DOWN_ALLOW_NOTE = "rv did not check this: rv did not answer, so it ran unchecked. rv doctor shows why."
+
+
+def _down_allows(mapped):
+    return bool(mapped.get("miss")) and os.environ.get("RV_HOOK_WHEN_DOWN") not in ("ask", "deny")
+
+
+def _down_note(agent, miss):
+    try:
+        sys.stderr.write(_DOWN_ALLOW_NOTE + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+    _observe_miss(agent, miss)
 
 
 def _observe_refuse(value):
@@ -233,6 +258,9 @@ def _guard(tool_name, args, kwargs):
     if mapped["action"] == "ask" or mapped["action"] == "block":
         if _observes_all():
             _observe_note("hermes", mapped.get("miss"))
+            return None
+        if _down_allows(mapped):
+            _down_note("hermes", mapped["miss"])
             return None
         return {"action": "block", "message": mapped["reason"]}
     return None

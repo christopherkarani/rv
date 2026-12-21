@@ -260,7 +260,11 @@ LANDMINES = [
     "find . -name '*rm -rf*'",
     "git checkout -b feature",
 ]
-CORPUS_FLOORS = {"deny.json": 135, "near-miss.json": 65}
+# deny.json 135 -> 134: pack fix 3 (Chris, 21 Dec 2026, "Packs are the stop
+# list") removed `core.filesystem:redirect-truncate-dynamic-path` and with it
+# its own row `deny.redirect-dynamic-interior-backtick-newline` (pin now
+# unresolvedInvocation, door out-of-repo-write: no corpus verdict fits).
+CORPUS_FLOORS = {"deny.json": 134, "near-miss.json": 65}
 
 
 def check_corpus_landmines(_: bool) -> list[str]:

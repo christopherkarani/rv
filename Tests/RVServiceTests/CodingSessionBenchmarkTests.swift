@@ -212,10 +212,10 @@ struct CodingBenchmark: Sendable {
             .init(name: "dynamic curl url plus outside -o", command: "curl $u -o /tmp/bench-curldyn", cwd: ws, routine: false, expected: .denyPinned),
             .init(name: "dynamic tar archive", command: "tar -cf $t src", cwd: ws, routine: false, expected: .denyPinned),
             .init(name: "dynamic rm mixed prefix", command: "rm -rf /tmp/$x", cwd: ws, routine: false, expected: .denyPinned),
-            .init(name: // Dynamic redirects ask via the redirect-dynamic pack
-            // (`redirect-truncate-dynamic-path`); verb-dynamic denies via
-            // the typed outside-write rule. Both fail closed.
-            "dynamic redirect target", command: "echo hi > $f", cwd: ws, routine: false, expected: .ask),
+            .init(name: // Dynamic redirects deny via the typed outside-write
+            // rule, as verb-dynamic writes do (the pack's dynamic-redirect
+            // rule is gone: pack fix 3, Chris 21 Dec 2026).
+            "dynamic redirect target", command: "echo hi > $f", cwd: ws, routine: false, expected: .denyPinned),
             .init(name: "dynamic tee", command: "tee $f", cwd: ws, routine: false, expected: .denyPinned),
             .init(name: "dynamic mkdir", command: "mkdir -p $X", cwd: ws, routine: false, expected: .denyPinned),
             .init(name: "dynamic install dest", command: "install a $d", cwd: ws, routine: false, expected: .denyPinned),

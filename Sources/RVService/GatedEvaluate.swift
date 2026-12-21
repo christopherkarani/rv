@@ -940,18 +940,13 @@ public struct GatedEvaluate: Sendable {
             effects.append(.judgeLog(observed.log))
             let basis: WouldBeBasis = observed.floorsWouldBe ? .packsOnly : .judged
             return .observed(observed.result, wouldBe: observed.wouldBe, basis: basis)
-        case .shellLeanCandidate, .shellEnforce, .fileObserve, .fileEnforce:
-            // Lean stop list (the default): a cut deny runs and is logged as would-stop, with a copy kept
-            // first, exactly as watch mode logs it, and only when the observe floor would let it run too
-            // (rv's own files, catastrophes, programs rv cannot see). Unconfirmed (`leanWatched` nil; any
-            // judge log it wrote stays), it runs as enforce, as does a file tier, which a shell door never gets.
-            if route == .shellLeanCandidate,
-               let watched = leanWatched(
-                   result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek, host: host,
-                   effects: &effects)
-            {
-                return watched
-            }
+        case .shellLeanCandidate:
+            // The host's stop list (the default): only it stops; the rest runs and is logged.
+            return leanPosture(
+                result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek, host: host,
+                effects: &effects)
+        case .shellEnforce, .fileObserve, .fileEnforce:
+            // `guard.stops: full`, or a file tier, which a shell door never gets.
             let screened = scriptScreen(
                 result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects)
             if screened.scriptDenied {
@@ -965,12 +960,6 @@ public struct GatedEvaluate: Sendable {
             if let log = judged.log {
                 effects.append(.judgeLog(log))
             }
-            if route == .shellLeanCandidate, let ran = leanUnreadProgram(
-                result, judged: judged.result, request: request, inputs: inputs, cwd: cwd, home: home, now: now,
-                isPeek: isPeek, host: host)
-            {
-                return ran
-            }
             return .enforced(judged.result, floor: floor)
         }
     }
@@ -979,7 +968,7 @@ public struct GatedEvaluate: Sendable {
     /// `result` is an ask-tier deny (`AskTier.ask`) of a command made of
     /// several parts (chained segments, launched commands, shell payloads,
     /// each read by `segmentVerdict`). A part counts when it allows, is ask
-    /// tier too, or is a stop the lean list cuts. Nil: the ask stands.
+    /// tier too, or is off the host's stop list. Nil: the ask stands.
     private func stopTierSegment(
         _ result: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
         cwd: WorkingDirectory?, home: HomeDirectory?, now: Date
@@ -988,18 +977,14 @@ public struct GatedEvaluate: Sendable {
               let read = segmentVerdict(.shell(request, inputs: inputs, isPeek: false), cwd: cwd, home: home, now: now)
         else { return nil }
         let segments = ObserveFloor.catastropheSegments(request.command, inTime: { true }) ?? []
+        let lean = HostStopList.Reader(cwd: cwd, home: home, segmentVerdict: read, command: request.command.rawValue)
         for segment in segments where segment != request.command.rawValue {
             let verdict = read(ShellCommand(rawValue: segment))
-            switch verdict.decision {
-            case .allow:
-                continue
-            case .indeterminate:
-                return verdict
-            case .deny:
-                if AskTier.of(verdict) == .ask { continue }
-                if inputs.stops == .lean, LeanStops.isCut(verdict, command: segment, cwd: cwd) { continue }
-                return verdict
-            }
+            if case .allow = verdict.decision { continue }
+            if case .deny = verdict.decision, AskTier.of(verdict) == .ask { continue }
+            // On the host's stop list only its own stops count.
+            if inputs.stops == .lean, HostStopList.stops(verdict, part: segment, reader: lean) == false { continue }
+            return verdict
         }
         return nil
     }

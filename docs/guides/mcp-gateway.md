@@ -125,6 +125,11 @@ ignored: a tool no rule names is always denied.
   the call left out.
 - An organization policy can only make a decision stricter.
 - A tool rv has not pinned (see "Trust") always asks, even if allowed.
+- Your own `ask` rule runs the call and logs it (`mcp.call`, policy
+  `ask`, reason `ask: ran without asking; logged`); nobody is prompted.
+  An `ask` still goes to a person when the tool is not pinned, when the
+  config file was not written through rv, or when it comes from an
+  organization policy. `deny` always refuses.
 
 ### The cage (`sandbox`)
 
@@ -207,8 +212,8 @@ rv mcp add
   server runs as `rv mcp serve --server <name>`; `--undo` restores the
   entries it changed. Restart the host afterwards.
 - `rv mcp onboard --host <host>` does both for one host.
-- Imported servers start with every tool on **ask**. Add `allow` rules
-  as you review them.
+- Imported servers start with every tool on **ask**: their calls run and
+  are logged. Add `allow` or `deny` rules as you review them.
 - Imported local servers are **sealed**: `"sandbox": {"network": false}`,
   plus the package registry of a launcher named bare (`npx`) or by a path
   in `/bin`, `/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin` or
@@ -303,7 +308,9 @@ It never stops serving because of that.
 
 ## Approvals
 
-A call to a tool on `ask` (or an unpinned tool) is held for a person.
+A call that needs a person (an unpinned tool, an `ask` from an
+organization policy or from a config file rv did not write) is held for
+one. Your own `ask` rules run and are logged instead (see "Tool policy").
 
 **In the client**, when it supports MCP elicitation, the agent's host
 shows rv's prompt with the exact arguments:

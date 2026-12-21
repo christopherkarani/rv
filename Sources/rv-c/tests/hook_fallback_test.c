@@ -17,7 +17,7 @@ static const char *const kHosts[] = {
 };
 #define HOST_COUNT (sizeof kHosts / sizeof kHosts[0])
 
-/* Absent, slow or dropped daemon: RV_HOOK_WHEN_DOWN decides. */
+/* rvd down or hung (absent, slow, dropped, stopped): RV_HOOK_WHEN_DOWN decides. */
 static const enum RvHookFailure kDown[] = {
     RV_HOOK_FAIL_UNREACHABLE,
     RV_HOOK_FAIL_TIMEOUT,
@@ -33,7 +33,7 @@ static const enum RvHookFailure kHard[] = {
     RV_HOOK_FAIL_PROTOCOL,
 };
 #define HARD_COUNT (sizeof kHard / sizeof kHard[0])
-static const enum RvWhenDown kModes[] = { RV_WHEN_DOWN_ASK, RV_WHEN_DOWN_DENY, RV_WHEN_DOWN_STOP };
+static const enum RvWhenDown kModes[] = { RV_WHEN_DOWN_ASK, RV_WHEN_DOWN_DENY, RV_WHEN_DOWN_ALLOW };
 #define MODE_COUNT (sizeof kModes / sizeof kModes[0])
 
 static int deny_exit(const char *host) {
@@ -87,19 +87,21 @@ static void expect_exact(
 }
 
 static void test_mode_parse(void) {
-    /* Unset is a stop: a down daemon never falls back to the requester's prompt. */
-    if (rv_when_down_parse(NULL) != RV_WHEN_DOWN_STOP) fail("parse_null", "not stop");
-    if (rv_when_down_parse("") != RV_WHEN_DOWN_STOP) fail("parse_empty", "not stop");
+    /* Unset is the default allow (SPEC build 29: rvd down or hung runs, noted). */
+    if (rv_when_down_parse(NULL) != RV_WHEN_DOWN_ALLOW) fail("parse_null", "not allow");
+    if (rv_when_down_parse("") != RV_WHEN_DOWN_ALLOW) fail("parse_empty", "not allow");
+    /* Only the exact stricter values opt in. */
     if (rv_when_down_parse("ask") != RV_WHEN_DOWN_ASK) fail("parse_ask", "not ask");
     if (rv_when_down_parse("deny") != RV_WHEN_DOWN_DENY) fail("parse_deny", "not deny");
-    /* No bypass value exists: "allow" can come from agent-writable config. */
-    if (rv_when_down_parse("allow") != RV_WHEN_DOWN_STOP) fail("parse_allow", "not stop");
-    if (rv_when_down_parse("ALLOW") != RV_WHEN_DOWN_STOP) fail("parse_upper", "not stop");
-    if (rv_when_down_parse("allow ") != RV_WHEN_DOWN_STOP) fail("parse_space", "not stop");
-    if (rv_when_down_parse("ASK") != RV_WHEN_DOWN_STOP) fail("parse_ask_upper", "not stop");
-    if (rv_when_down_parse("1") != RV_WHEN_DOWN_STOP) fail("parse_junk", "not stop");
+    /* Anything else is the default, already the loosest rendering. */
+    if (rv_when_down_parse("allow") != RV_WHEN_DOWN_ALLOW) fail("parse_allow", "not allow");
+    if (rv_when_down_parse("ALLOW") != RV_WHEN_DOWN_ALLOW) fail("parse_upper", "not allow");
+    if (rv_when_down_parse("allow ") != RV_WHEN_DOWN_ALLOW) fail("parse_space", "not allow");
+    if (rv_when_down_parse("ASK") != RV_WHEN_DOWN_ALLOW) fail("parse_ask_upper", "not allow");
+    if (rv_when_down_parse("DENY") != RV_WHEN_DOWN_ALLOW) fail("parse_deny_upper", "not allow");
+    if (rv_when_down_parse("1") != RV_WHEN_DOWN_ALLOW) fail("parse_junk", "not allow");
     /* Observe comes only from the owner's config file, never the environment. */
-    if (rv_when_down_parse("observe") != RV_WHEN_DOWN_STOP) fail("parse_observe", "not stop");
+    if (rv_when_down_parse("observe") != RV_WHEN_DOWN_ALLOW) fail("parse_observe", "not allow");
 }
 
 static void test_messages(void) {
@@ -363,6 +365,20 @@ static void test_exact_wires(void) {
     }
 }
 
+static const char kDownAllowErr[] =
+    "rv did not check this: rvd did not answer, so it ran unchecked. rv doctor shows why.\n";
+
+/* The host's own allow wire (HostCodec.encodeAllow). */
+static const char *allow_out(const char *host) {
+    if (strcmp(host, "cursor") == 0) {
+        return "{\"permission\":\"allow\"}\n";
+    }
+    if (strcmp(host, "antigravity") == 0) {
+        return "{\"decision\":\"allow\"}\n";
+    }
+    return "";
+}
+
 static void test_matrix(void) {
     size_t h;
     size_t f;
@@ -386,12 +402,10 @@ static void test_matrix(void) {
                 fail(name, "codex deny needs stderr");
             }
 
-            snprintf(name, sizeof name, "%s_stop_%d", host, (int)kDown[f]);
-            render(name, host, kDown[f], RV_WHEN_DOWN_STOP, &r);
-            if (r.exit_code != deny_exit(host) || strstr(r.out, msg) == NULL
-                || strstr(r.out, "\"ask\"") != NULL) {
-                fail(name, "unset mode must stop");
-            }
+            /* Default (unset): rvd down or hung runs on the host's allow
+             * wire, with the down notice on stderr (SPEC build 29). */
+            snprintf(name, sizeof name, "%s_allow_%d", host, (int)kDown[f]);
+            expect_exact(name, host, kDown[f], RV_WHEN_DOWN_ALLOW, allow_out(host), kDownAllowErr, 0);
 
             snprintf(name, sizeof name, "%s_ask_%d", host, (int)kDown[f]);
             render(name, host, kDown[f], RV_WHEN_DOWN_ASK, &r);
@@ -427,16 +441,6 @@ static void test_matrix(void) {
 static const char kObserveErr[] =
     "RV observe mode: daemon unavailable, so this call was allowed without being checked or logged. Run `rv doctor`.\n";
 
-/* The host's own allow wire (HostCodec.encodeAllow): rv steps aside. */
-static const char *observe_allow_out(const char *host) {
-    if (strcmp(host, "cursor") == 0) {
-        return "{\"permission\":\"allow\"}\n";
-    }
-    if (strcmp(host, "antigravity") == 0) {
-        return "{\"decision\":\"allow\"}\n";
-    }
-    return "";
-}
 
 static void test_observe(void) {
     size_t h;
@@ -448,7 +452,7 @@ static void test_observe(void) {
         struct RvHookFallback ask;
         snprintf(name, sizeof name, "%s_observe_unreachable", host);
         expect_exact(name, host, RV_HOOK_FAIL_UNREACHABLE, RV_WHEN_DOWN_OBSERVE,
-                     observe_allow_out(host), kObserveErr, 0);
+                     allow_out(host), kObserveErr, 0);
         /* A live but slow daemon would have applied rv's self-protection, and
          * an agent can make it slow: a timeout keeps the default ask render. */
         snprintf(name, sizeof name, "%s_observe_timeout", host);
@@ -497,22 +501,24 @@ static void test_bad_args(void) {
     if (rv_hook_fallback_render("claude", RV_HOOK_FAIL_TIMEOUT, RV_WHEN_DOWN_ASK, NULL) == 0) {
         fail("null_out", "accepted");
     }
-    /* Unknown mode value is treated like the default (ask), never allow. */
+    /* An out-of-range mode value renders the deny shape: only the exact
+     * ALLOW (or OBSERVE) value allows. */
     render("unknown_mode", "grok", RV_HOOK_FAIL_TIMEOUT, (enum RvWhenDown)42, &r);
     if (r.out[0] == '\0' || strstr(r.out, "\"deny\"") == NULL) {
         fail("unknown_mode", "must not allow");
     }
 }
 
-/* A stop rvd caused leaves a miss note; bad input, the observe
- * step-aside and a native ask (the person decides) do not. */
+/* A stop or unchecked run rvd caused leaves a miss note; bad input, the
+ * observe step-aside and a native ask (the person decides) do not. */
 static void test_notes_miss(void) {
     size_t h;
     for (h = 0; h < HOST_COUNT; h++) {
         const char *host = kHosts[h];
         int ask_host = strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0;
         size_t m;
-        if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_INPUT, RV_WHEN_DOWN_STOP)) {
+        size_t f;
+        if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_INPUT, RV_WHEN_DOWN_ALLOW)) {
             fail("notes_miss_input", host);
         }
         if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_UNREACHABLE, RV_WHEN_DOWN_OBSERVE)) {
@@ -528,8 +534,12 @@ static void test_notes_miss(void) {
                 fail("notes_miss_stop", host);
             }
         }
-        if (!rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_UNREACHABLE, RV_WHEN_DOWN_STOP)) {
-            fail("notes_miss_down_stop", host);
+        /* The default down allow is always noted: rv shows how long it
+         * wasn't checking. */
+        for (f = 0; f < DOWN_COUNT; f++) {
+            if (!rv_hook_fallback_notes_miss(host, kDown[f], RV_WHEN_DOWN_ALLOW)) {
+                fail("notes_miss_down_allow", host);
+            }
         }
     }
 }

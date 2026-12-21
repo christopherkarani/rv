@@ -27,8 +27,10 @@ catalog packs or the door), while a live rvd runs the default config.
 Wire facts this relies on (see sdk/WIRE.md, Sources/RVHooks):
   allow          -> empty stdout, exit 0
   deny / ask     -> {"hookSpecificOutput": {"permissionDecision": "deny", ...}}
-  rvd unreachable-> permissionDecision "ask" (RV_HOOK_WHEN_DOWN default), which
-                    this harness counts as a failure, never a verdict.
+  rvd unreachable-> permissionDecision "ask" under RV_HOOK_WHEN_DOWN=ask, which
+                    this harness sets for every hook call and counts as a
+                    failure, never a verdict (the default would run the call
+                    with empty stdout, indistinguishable from an allow).
 """
 from __future__ import annotations
 
@@ -263,7 +265,7 @@ class RvClient:
         try:
             done = subprocess.run(
                 [self.rv, "hook", "--host", "claude"], input=body, capture_output=True,
-                env=self.daemon.env, cwd=self.daemon.cwd, timeout=self.timeout,
+                env=dict(self.daemon.env, RV_HOOK_WHEN_DOWN="ask"), cwd=self.daemon.cwd, timeout=self.timeout,
             )
         except subprocess.TimeoutExpired:
             return "timeout", ""

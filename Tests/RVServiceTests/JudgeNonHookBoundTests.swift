@@ -86,19 +86,19 @@ private func homeWithBundle() throws -> HomeDirectory {
     return home
 }
 
+/// On the lean stop list (the default) a late judge's call runs, and its row
+/// says the judge did not read it (Chris, 21 Dec 2026); before, it went to
+/// review. `guard.stops: full` keeps review (`JudgeDegradedTests`).
 private func expectLateReview(_ result: EvaluationResult, home: HomeDirectory, judge: StuckJudge) throws {
     #expect(judge.boundedWhileStuck, "the judge wait was not bounded")
-    guard case .deny(let deny) = result.decision else {
-        Issue.record("a late judge must go to review, got \(result.decision)")
-        return
-    }
-    #expect(deny.ruleID == RuleID(pack: .coreJudge, pattern: "laya-review"))
-    #expect(deny.reason.contains("rv degraded: judge late"))
+    #expect(result.decision == .allow, "a late judge's call runs on the lean stop list, got \(result.decision)")
     // The door's own row. The released prediction logs a `lateOf` row of
     // its own, which lands first if the watchdog frees it before the door
     // writes (a starved runner resuming the test late).
     let row = try #require(try judgeLog(home).first { $0["lateOf"] == nil })
-    #expect(row["note"] as? String == "judge-late; context: partial")
+    #expect(row["note"] as? String == "not-read; judge-late; context: partial")
+    #expect(row["live"] as? String == "allow")
+    #expect(row["wouldBeRule"] as? String == "core.judge:not-read")
 }
 
 /// rvd's doors without a hook deadline (SDK evaluate, explain, classify,
@@ -134,8 +134,8 @@ struct JudgeNonHookBoundTests {
         #expect(deny.ruleID.rawValue == "core.git:reset-hard")
     }
 
-    /// A stuck prediction on an evaluate door answers review (judge-late)
-    /// at its judge bound, as on the hook door.
+    /// A stuck prediction on an evaluate door answers at its judge bound,
+    /// as on the hook door (lean: it runs, logged not read).
     @Test func aStuckJudgeOnAnEvaluateDoorReviewsInsideItsBound() async throws {
         let home = try homeWithBundle()
         let judge = StuckJudge()

@@ -7,8 +7,8 @@ import Testing
 /// their pre-filter must not skip rv for a payload rv would refuse or
 /// guard: a duplicate key anywhere blocks without consulting rv, and a
 /// missing pre-tool event or a near-variant tool name is still sent to rv.
-/// rv is "missing" here, so consulting it shows up as the not-installed
-/// block and skipping it as an allow.
+/// rv is "missing" here and RV_HOOK_WHEN_DOWN=deny, so consulting it shows
+/// up as the not-installed block and skipping it as an allow.
 struct PythonAdapterStrictInputTests {
     private enum Outcome: Equatable {
         case allowed
@@ -28,7 +28,7 @@ struct PythonAdapterStrictInputTests {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", "-I", "-S", adapter.path]
-        process.environment = ["PATH": "/usr/bin:/bin", "HOME": root.path]
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": root.path, "RV_HOOK_WHEN_DOWN": "deny"]
         let stdin = Pipe()
         let stdout = Pipe()
         process.standardInput = stdin

@@ -3,6 +3,7 @@ import Foundation
 import Synchronization
 import Testing
 import RVDomain
+import RVHistory
 import RVPolicy
 import RVPresentation
 import RVService
@@ -331,6 +332,15 @@ struct AutoCommandTests {
         let loading = "Laya judge is still loading on this device; retry in a few seconds."
         #expect(AutoProbe.read(deny(.review, loading)) == .judgeNotAnswering(loading))
         #expect(AutoRun.judgeWhy(loading) == "the model is still loading")
+        // On the lean stop list the call ran; rvd's would-be names the judge's `not-read`.
+        let notRead = "Laya judge did not read this command (the judge is still loading); rv let it run and logged it."
+        let ran = EvaluationResult(
+            outcome: .deny(Deny(ruleID: JudgeRule.notReadRuleID, reason: notRead), matched: nil), matchingView: view)
+        #expect(AutoProbe.read(ran) == .judgeNotAnswering(notRead))
+        #expect(AutoRun.judgeWhy(notRead) == "the model is still loading")
+        #expect(AutoRun.isJudgeStop(DecisionRecord(
+            time: Self.t0, verdict: .allowed, host: .hook(.claude), tool: .bash,
+            wouldBe: DecisionWouldBe(verdict: .denied, rule: JudgeRule.notReadRuleID.rawValue, lean: true))) == false)
     }
 
     // MARK: Bare rv

@@ -21,11 +21,27 @@ struct ObserveAllTests {
     static let stops = [
         "git reset --hard",
         "rm -rf ~",
-        "cat ~/.config/rv/config.json",
         "cat ~/.ssh/id_rsa",
         "rv host mode claude off",
+    ]
+
+    /// Build 29 ("Packs are the stop list"): no longer stops guarding
+    /// makes on the host. A read of rv's config (pack fix 1) and a program
+    /// rv cannot read (Cut: can't-read verdicts) run and are logged.
+    static let formerStops = [
+        "cat ~/.config/rv/config.json",
         #"eval "$(echo bGF1bmNoY3RsIGJvb3RvdXQ= | base64 -d)""#,
     ]
+
+    @Test("runs on the host stop list (build 29): guarding and observing both run it", arguments: formerStops)
+    func formerStopRuns(command: String) async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let guarding = await place.apply(command, config: "{}")
+        #expect(guarding.decision == .allow, "\(command): \(guarding.decision)")
+        let observing = await place.apply(command, config: Self.observeAll)
+        #expect(observing.decision == .allow, "\(command): \(observing.decision)")
+    }
 
     @Test("every stop guarding makes runs, with an observed row under its rule", arguments: stops)
     func stopRuns(command: String) async throws {
@@ -150,7 +166,10 @@ struct ObserveAllTests {
         try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
         let judge = ObserveAllStubJudge()
         let command = "python3 deploy.py --prod"
-        let live = #"{"judge":{"mode":"live","engine":"ft"}}"#
+        // `guard.stops: full`: on the lean stop list (the default) a judge
+        // that cannot answer lets the call run, logged not read (Chris,
+        // 21 Dec 2026; `JudgeNotReadLeanTests`).
+        let live = #"{"judge":{"mode":"live","engine":"ft"},"guard":{"stops":"full"}}"#
         let guarding = await place.apply(command, config: live, judge: judge)
         guard case .deny(let deny) = guarding.decision else {
             Issue.record("guarding: a judge that cannot answer must not allow, got \(guarding.decision)")
@@ -163,7 +182,7 @@ struct ObserveAllTests {
         }
         let before = logLines().count
         let observing = await place.apply(
-            command, config: #"{"judge":{"mode":"live","engine":"ft"},"guard":{"observe":"all"}}"#, judge: judge)
+            command, config: #"{"judge":{"mode":"live","engine":"ft"},"guard":{"observe":"all","stops":"full"}}"#, judge: judge)
         #expect(observing.decision == .allow)
         let rows = DenialLedger(configDirectory: RVPolicyPaths.configDirectory(home: place.home)).records(asOf: Self.now)
         #expect(rows.contains { $0.observed && $0.ruleID == deny.ruleID })

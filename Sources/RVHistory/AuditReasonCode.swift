@@ -257,6 +257,8 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
 public enum MCPAuditVocabulary {
     public static let approveSource = "rv mcp approve"
     public static let forgedGrant = "forged grant rejected"
+    /// An `ask` call that ran without asking anyone (`MCPAskRoute.runAndLog`).
+    public static let askRanUnasked = "ask: ran without asking; logged"
     public static let secretRefusedAtLaunch = "secret refused at launch"
     public static let secretRefusedAtRelaunch = "secret refused at relaunch"
 

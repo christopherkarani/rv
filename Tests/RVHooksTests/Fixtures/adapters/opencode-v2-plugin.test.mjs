@@ -25,6 +25,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// Most cases below prove routing by the stop a missing rv gives, so they
+// pin the owner's opt-in RV_HOOK_WHEN_DOWN=deny. By default a missing, hung
+// or unstartable rv runs the call with a miss note (SPEC build 29); the
+// "default:" test below proves that.
+process.env.RV_HOOK_WHEN_DOWN = "deny";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const templatePath =
   process.env.RV_OPENCODE_TEMPLATE ??
@@ -349,6 +355,32 @@ test("V2 host: a shell refused when rv is missing", async () => {
   await hooks.shell["create.before"](invocation);
   assert.match(invocation.command, /rv is not installed at/);
   assert.match(invocation.command, /exit 126$/);
+});
+
+test("default: a missing or hung rv runs the call and leaves a miss note; garbage still stops", async () => {
+  delete process.env.RV_HOOK_WHEN_DOWN;
+  try {
+    for (const { rv, timeoutMs, reason } of [
+      { rv: undefined, reason: "rv.hook/rv-missing" },
+      { rv: { sleep: 2, exit: 0 }, timeoutMs: 50, reason: "rv.hook/timeout" },
+    ]) {
+      const v2 = await load({ rv, timeoutMs });
+      const { ctx, hooks } = fakeContext();
+      await v2.mod.default.setup(ctx);
+      await hooks.tool["execute.before"](shellCall({ command: "git status" }));
+      const notes = readFileSync(path.join(v2.root, "hook-misses.jsonl"), "utf8");
+      assert.match(notes, new RegExp(`^\\{"at":\\d+,"agent":"opencode","reason":"${reason.replace("/", "\\/")}"\\}\n$`));
+    }
+    const garbage = await load({ rv: { stdout: "not-json", exit: 99 } });
+    const { ctx, hooks } = fakeContext();
+    await garbage.mod.default.setup(ctx);
+    await assert.rejects(
+      hooks.tool["execute.before"](shellCall({ command: "git status" })),
+      /rv exited with code 99 without a usable decision/,
+    );
+  } finally {
+    process.env.RV_HOOK_WHEN_DOWN = "deny";
+  }
 });
 
 // ---- `rv observe on`: nothing stops -----------------------------------------

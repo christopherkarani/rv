@@ -312,7 +312,7 @@ private func words(_ text: String) -> Int {
         EOF
         """
     )
-    let rule = RuleID(pack: .coreFilesystem, pattern: "redirect-truncate-dynamic-path")
+    let rule = RuleID(pack: .coreFilesystem, pattern: "mv-dynamic-path")
     let result = EvaluationResult(outcome: .deny(Deny(ruleID: rule, reason: "dynamic"), matched: nil))
     let text = hostDenyText(from: result, command: command)
     let preview = hookDenyCommandPreview(command)

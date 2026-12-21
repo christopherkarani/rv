@@ -342,7 +342,9 @@ public struct DecisionStory: Equatable, Sendable {
     static let personInTerminal = "a person, in their own terminal"
 
     static func source(rule: String) -> Source {
-        if rule == selfProtectionRule || rule.hasSuffix(":home-rv-config") || rule.hasPrefix("rv.self") {
+        if rule == selfProtectionRule || rule.hasSuffix(":home-rv-config") || rule.hasSuffix(":rvd-stop")
+            || rule.hasPrefix("rv.self")
+        {
             return .selfProtection
         }
         if rule.hasPrefix(indeterminatePrefix) || rule.hasPrefix("observe.floor:") || rule == "rv.timeout" {
@@ -355,9 +357,13 @@ public struct DecisionStory: Equatable, Sendable {
     static let selfProtectionRule = indeterminatePrefix + "selfProtection"
 
     private static func selfProtectionWhy(rule: String) -> String {
-        rule.hasSuffix(":home-rv-config")
-            ? "rv protects itself: agents can't read or change rv's own files"
-            : "rv protects itself: an agent can't loosen rv, unlock itself or change rv's settings"
+        if rule.hasSuffix(":home-rv-config") {
+            return "rv protects itself: agents can't change rv's own files or read its keys and logins"
+        }
+        if rule.hasSuffix(":rvd-stop") {
+            return "rv protects itself: an agent can't stop rv's service, which checks every command"
+        }
+        return "rv protects itself: an agent can't loosen rv, unlock itself or change rv's settings"
     }
 
     private static func selfProtectionSafer(rule: String) -> String? {

@@ -10,7 +10,10 @@
 # and /Library/Application Support/RV are never read or written.
 # Compatible with macOS /bin/bash 3.2.
 set -euo pipefail
-unset RV_HOOK_WHEN_DOWN
+# The observe step-aside and the stopped fallback exist only under the
+# owner's opt-in ask; by default (unset) a down rvd runs every call, noted
+# (SPEC build 29, Sources/rv-c/README.md).
+export RV_HOOK_WHEN_DOWN=ask
 
 [[ "$(uname -s)" == "Darwin" ]] || { printf 'observe-stop-proof: macOS only\n' >&2; exit 1; }
 

@@ -12,32 +12,34 @@
  *   build failure), UNTRUSTED (daemon identity verification failed or
  *   HelloAck refused) and PROTOCOL (malformed reply): always the host's
  *   deny shape and deny exit code. Impersonation must never soften.
- * - UNREACHABLE / TIMEOUT / CONNECTION (daemon absent, slow, or the
- *   connection failed in a way that does not prove rvd is absent):
- *   RV_HOOK_WHEN_DOWN selects the rendering.
- *     unset (or any value but "ask" and "deny"): the host's deny shape, a
- *       stop. The owner's observe mode may still step aside (below).
- *     ask: for UNREACHABLE only, Claude and Cursor get their native ask
- *       wire (exit 0) so the human decides in the host; every other class
- *       and hosts without an ask primitive get their deny shape. A slow,
- *       dropped or stopped rvd may be mid-decision, so it never falls back
- *       to a prompt the requester answers.
- *     deny: the host's deny shape, and observe never steps aside.
- *   There is deliberately no allow/bypass value: the variable can reach
- *   the hook from project-scoped host config an agent can write.
+ * - UNREACHABLE / TIMEOUT / CONNECTION / STOPPED (rvd down or hung: absent,
+ *   slow, dropped, or stopped/crashed): RV_HOOK_WHEN_DOWN selects the
+ *   rendering.
+ *     unset (or any value but "ask" and "deny"): RV_WHEN_DOWN_ALLOW, the
+ *       host's allow wire plus a stderr notice; rv.c leaves a miss note so
+ *       rv can show how long it wasn't checking (SPEC build 29, "rvd down
+ *       or hung"). This is the loosest rendering, so no value of the
+ *       variable can loosen anything further.
+ *     ask: opt-in, stricter. For UNREACHABLE only, Claude, Cursor, Pi and
+ *       OpenCode get their native ask wire (exit 0) so the human decides in
+ *       the host; every other class and hosts without an ask primitive get
+ *       their deny shape. A slow, dropped or stopped rvd may be
+ *       mid-decision, so it never falls back to a prompt the requester
+ *       answers.
+ *     deny: opt-in, strictest: the host's deny shape, and observe never
+ *       steps aside.
  *   RV_WHEN_DOWN_OBSERVE (the host's allow wire, plus a stderr notice) is
- *   never parsed from the environment: rv.c selects it only when the
- *   owner's config.json puts the host in observe mode (observe_gate.h).
- *   It applies to UNREACHABLE only, which rv.c reports solely for a
- *   connect that fails before any request byte is sent: on Linux ENOENT or
- *   ECONNREFUSED on the uid-derived socket (/run/user/<uid>), on Darwin an
- *   invalid (unregistered) discovery connection. TIMEOUT and CONNECTION
- *   under it render as ask: a live but slow rvd would have enforced rv's
- *   self-protection, rvd drops in-flight requests while draining, an
- *   agent can cause either, and an agent can point XDG_RUNTIME_DIR at an
- *   empty directory through project-scoped host config.
+ *   never parsed from the environment: rv.c selects it only under an
+ *   explicit "ask" when the owner's config.json puts the host in observe
+ *   mode (observe_gate.h). It applies to UNREACHABLE only, which rv.c
+ *   reports solely for a connect that fails before any request byte is
+ *   sent: on Linux ENOENT or ECONNREFUSED on the uid-derived socket
+ *   (/run/user/<uid>), on Darwin an invalid (unregistered) discovery
+ *   connection. TIMEOUT and CONNECTION under it render as ask.
  *   Even then rv.c steps aside only when the rvd state marker allows it
  *   (rvd_state.h); otherwise it reports STOPPED, which renders as ask/deny.
+ *   Any other enum value (out of range) renders the deny shape: only the
+ *   exact ALLOW or OBSERVE value allows.
  * Every case carries a distinct, actionable message. Mirrored by
  * `RVCLI/Service/HookDaemonFallback.swift`.
  */
@@ -51,10 +53,11 @@ enum RvHookFailure {
     RV_HOOK_FAIL_UNTRUSTED = 4,
     RV_HOOK_FAIL_PROTOCOL = 5,
     RV_HOOK_FAIL_CONNECTION = 6,
-    /* UNREACHABLE under observe mode, but the rvd state marker
-     * (rvd_state.h) says rvd ran and was stopped or crashed without an
-     * announced restart: rendered like UNREACHABLE outside observe
-     * (RV_HOOK_WHEN_DOWN ask/deny), never the observe allow. */
+    /* UNREACHABLE under owner observe mode with RV_HOOK_WHEN_DOWN=ask, but
+     * the rvd state marker (rvd_state.h) says rvd ran and was stopped or
+     * crashed without an announced restart: rendered per RV_HOOK_WHEN_DOWN
+     * (allow by default, deny under ask or deny), never the observe
+     * step-aside. */
     RV_HOOK_FAIL_STOPPED = 7
 };
 
@@ -62,8 +65,9 @@ enum RvWhenDown {
     RV_WHEN_DOWN_ASK = 0,
     RV_WHEN_DOWN_DENY = 1,
     RV_WHEN_DOWN_OBSERVE = 2,
-    /* RV_HOOK_WHEN_DOWN unset: stop, unless observe steps aside. */
-    RV_WHEN_DOWN_STOP = 3
+    /* RV_HOOK_WHEN_DOWN unset or unrecognized: rvd down or hung runs,
+     * with a miss note. */
+    RV_WHEN_DOWN_ALLOW = 3
 };
 
 #define RV_HOOK_FALLBACK_OUT_MAX 1024
@@ -76,7 +80,7 @@ struct RvHookFallback {
 };
 
 /* Exactly "deny" is deny, exactly "ask" is ask; NULL, empty, or anything
- * else is stop. */
+ * else is allow (the default). */
 enum RvWhenDown rv_when_down_parse(const char *value);
 
 /* Constant, JSON-safe `why` for the failure class, under ten words
@@ -91,7 +95,7 @@ const char *rv_hook_failure_fix(enum RvHookFailure failure);
 
 /* Constant `again` line for the failure class, or NULL: only UNREACHABLE
  * and TIMEOUT (rvd down or slow) say the stop is temporary and to retry in
- * about 5 seconds. The rendering stays a stop either way. */
+ * about 5 seconds. Used by the opt-in ask/deny renderings only. */
 const char *rv_hook_failure_again(enum RvHookFailure failure);
 
 /* Longest first name printed, in bytes (`OwnerName.maxBytes`). */
@@ -114,10 +118,11 @@ int rv_owner_first_name(const char *gecos, char *out, size_t cap);
  * else says "your user". 0 on success, -1 when `cap` is too small. */
 int rv_hook_stop_text(enum RvHookFailure failure, const char *owner, char *out, size_t cap);
 
-/* 1 when the hook stops the command because of rvd itself (down, slow,
- * dropped, stopped, untrusted, unreadable reply) and so leaves a miss
- * note (rvd_state.h): every class but INPUT, unless the rendering is the
- * observe step-aside or a native ask (the person decides). Pure. */
+/* 1 when the hook stops or runs the command unchecked because of rvd
+ * itself (down, slow, dropped, stopped, untrusted, unreadable reply) and
+ * so leaves a miss note (rvd_state.h): every class but INPUT, unless the
+ * rendering is the observe step-aside or a native ask (the person
+ * decides). The default down allow is always noted. Pure. */
 int rv_hook_fallback_notes_miss(const char *host, enum RvHookFailure failure, enum RvWhenDown mode);
 
 /* Fills `out` (stdout text, stderr text, exit code). 0 on success, -1 on
