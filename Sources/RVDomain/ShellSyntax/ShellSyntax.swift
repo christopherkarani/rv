@@ -372,13 +372,19 @@ public enum ShellSyntax {
 
     public struct ParseBudget: Sendable, Hashable {
         /// Deepest nesting of scripts, quotes, braces and parameters.
+        /// The parse recurses once per level, and each `$(` level costs
+        /// about 20 KB of stack in a Debug build. A Swift concurrency
+        /// thread has about 512 KB, so 32 levels overflowed it (SIGBUS)
+        /// before the cap could fire. 16 keeps the deepest parse well
+        /// inside that stack; past it the parse ends in a `.limit` site,
+        /// which callers fail closed on.
         public var maxDepth: Int
         /// Most words plus commands.
         public var maxNodes: Int
         /// Most brace-expansion readings one word may have.
         public var maxReadings: Int
 
-        public init(maxDepth: Int = 32, maxNodes: Int = 100_000, maxReadings: Int = 4) {
+        public init(maxDepth: Int = 16, maxNodes: Int = 100_000, maxReadings: Int = 4) {
             self.maxDepth = maxDepth
             self.maxNodes = maxNodes
             self.maxReadings = maxReadings
