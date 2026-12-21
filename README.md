@@ -36,10 +36,12 @@ at your project. Sign in once and every box on the Mac stays signed in.
 `rv codex`, `rv agy` (Antigravity), `rv pi` and `rv opencode` work the
 same way.
 
-Needs macOS 15 or newer on Apple Silicon. Linux gets the stops below,
-but not the box yet.
+Needs macOS 15 or newer on Apple Silicon. Linux gets keys, MCP and the
+hooks below, but not the box yet. The installer checks each download
+against rv's signed checksums, and the macOS binaries are notarized by
+Apple.
 
-## Why a box
+## The box
 
 An agent running on your Mac can do anything you can: delete your home
 folder, read your SSH keys, push over your main branch. Most of the time
@@ -48,7 +50,7 @@ it doesn't. rv is for the time it does.
 In the box, the agent can change your project and nothing else. It
 can't see the rest of your Mac or your Keychain. Your MCP servers, `gh`
 and the keys in your `.env` still work, but the agent only holds
-stand-ins (see [Keys](#keys)). When it pushes to GitHub, rv stops a
+stand-ins (see [Keys](#keys) and [MCP servers](#mcp-servers)). When it pushes to GitHub, rv stops a
 force-push over your main branch or the deletion of a repository on the
 way out.
 
@@ -65,9 +67,52 @@ A second agent in the same project gets its own git branch, such as
 calls and uploads. What the box does and doesn't cover is in
 [docs/security/runtime-acceptance.md](docs/security/runtime-acceptance.md).
 
-## Stops for the agents you already run
+## Keys
 
-You don't have to use the box. The installer also adds rv's hook to the
+```sh
+rv keys add                                            # keep the key you just copied
+rv run --secret STRIPE_SECRET_KEY -- npm run deploy    # the command gets a stand-in
+```
+
+Agents need API keys to do real work, and anything an agent can read it
+can paste into a log, a commit or a prompt. So rv keeps your keys in the
+macOS Keychain or the Linux keyring. The agent
+and its commands only ever see a stand-in. rv puts the real key into the
+request on its way to the service it belongs to, and strips it out of
+anything that comes back. More in the [keys guide](docs/guides/secrets-placeholders.md).
+
+In the box this is automatic: keys in your project's `.env` are swapped
+for stand-ins before the agent starts.
+
+## MCP servers
+
+```sh
+rv mcp add       # put the MCP servers your agents already use behind rv
+rv mcp           # list them, and what each one can do
+```
+
+`rv mcp add` finds the MCP servers in Claude Code, Codex, Cursor and
+other apps, and points each app at one `rv` entry instead. From then on
+every tool call goes through rv:
+
+- Keys written into an MCP config move into your Keychain, and the
+  server gets them from rv.
+- rv records each server's tool list when you add it. If a server
+  changes its tools later, rv won't run it until you look
+  (`rv mcp trust`).
+- Servers can run sandboxed: Seatbelt on macOS, Landlock and seccomp on
+  Linux.
+- You can turn single tools off, for example a server's `delete_repo`.
+- `rv mcp connect` signs in to remote servers with OAuth and keeps the
+  tokens, so the agent never holds them.
+- `rv mcp check` fails if any server goes around rv. It is useful in CI.
+
+Inside the box, the agent reaches your MCP servers through rv, so the
+same rules apply. More in the [MCP guide](docs/guides/mcp-gateway.md).
+
+## Hooks for agents outside the box
+
+Not every agent runs in the box. The installer adds rv's hook to the
 agents already on your machine (Claude Code, Codex, Cursor, Grok,
 OpenCode, Pi, Hermes, OpenClaw, Antigravity, Muse), on macOS and Linux.
 From then on rv reads every shell command they run, and every file
@@ -113,7 +158,7 @@ it can.
 
 ## More rules when you want them
 
-The defaults above cover git, files and disks. 93 more rule packs cover
+The default stops cover git, files and disks. 93 more rule packs cover
 Terraform, Kubernetes, AWS, GCP, Azure, databases, Docker, Stripe and
 others. Turn one on by name:
 
@@ -126,18 +171,6 @@ To see what rv would do before it stops anything, run `rv observe on`.
 Everything runs, and `rv log` shows what rv would have stopped. Turn it
 off with `rv observe off`. Both need Touch ID or your password, so an
 agent can't flip them.
-
-## Keys
-
-```sh
-rv keys add                                            # keep the key you just copied
-rv run --secret STRIPE_SECRET_KEY -- npm run deploy    # the command gets a stand-in
-```
-
-rv keeps your keys in the macOS Keychain or the Linux keyring. The agent
-and its commands only ever see a stand-in. rv puts the real key into the
-request on its way to the service it belongs to, and strips it out of
-anything that comes back. More in the [keys guide](docs/guides/secrets-placeholders.md).
 
 ## Everyday commands
 
