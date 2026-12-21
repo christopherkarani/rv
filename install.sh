@@ -206,6 +206,10 @@ step_text=""
 # Lines held while a spinner owns the terminal, printed after its last line.
 held_out=""
 held_err=""
+# What the bold look painted below its header: rows and finished steps.
+# rv folds them into its verdict (RV_INSTALL_PAINTED).
+rows_painted=0
+steps_painted=0
 
 step_begin() {
   step_text="$1"
@@ -273,6 +277,7 @@ step_hold() {
 
 flush_held() {
   if [ -n "$held_out" ]; then
+    rows_painted=$((rows_painted + $(printf '%s' "$held_out" | wc -l)))
     printf '%s' "$held_out"
     held_out=""
     pause 0.11
@@ -302,6 +307,8 @@ step_done() {
     printf '\r\033[2K'
   fi
   printf '%s%s✓%s %s%s\n' "$lead" "$o_green" "$o_reset" "$done_words" "$done_tail"
+  rows_painted=$((rows_painted + 1))
+  steps_painted=$((steps_painted + 1))
   step_open=0
   flush_held
   pause 0.14
@@ -1575,21 +1582,30 @@ header_width() {
   fi
 }
 
-# The bold header (fresh install): ` rv   install  0.4.0` and the machine
-# pushed to the right, the look rv's own screens open with (Ink.header).
-# rv rewrites this line with its ON pill once the guard is proven.
+# The bold header: ` rv   install  0.4.0` (an upgrade: ` rv   upgrade
+# 0.3.0 → 0.4.0`) and the machine pushed to the right, the look rv's own
+# screens open with (Ink.header). rv rewrites this line with its ON pill
+# once the guard is proven.
 print_bold_header() {
+  head_word=install
+  head_note="$new_version"
+  if [ "$install_kind" = "upgrade" ]; then
+    head_word=upgrade
+    head_note="$old_version → $new_version"
+  fi
   if [ -n "$o_badge" ]; then
-    head_left="$o_badge rv $o_reset  ${o_bold}install$o_reset${new_version:+  $o_grey$new_version$o_reset}"
-    head_seen=13
-    [ -z "$new_version" ] || head_seen=$((head_seen + 2 + ${#new_version}))
+    head_left="$o_badge rv $o_reset  ${o_bold}$head_word$o_reset${head_note:+  $o_grey$head_note$o_reset}"
+    head_seen=$((6 + ${#head_word}))
+    # Counted with "→" as one character, whatever the shell's locale.
+    head_note_plain="$(printf '%s' "$head_note" | sed 's/→/>/g')"
+    [ -z "$head_note" ] || head_seen=$((head_seen + 2 + ${#head_note_plain}))
     # Counted with "·" as one character, whatever the shell's locale.
     head_plain="$(printf '%s' "$platform" | sed 's/·/./g')"
     head_gap=$(($(header_width) - head_seen - ${#head_plain}))
     [ "$head_gap" -ge 2 ] || head_gap=2
     printf '%s%*s%s%s%s\n' "$head_left" "$head_gap" "" "$o_grey" "$platform" "$o_reset"
   else
-    printf 'rv install%s · %s\n' "${new_version:+ · $new_version}" "$platform"
+    printf 'rv %s%s · %s\n' "$head_word" "${head_note:+ · $head_note}" "$platform"
   fi
   pause 0.11
   say ""
@@ -2021,8 +2037,26 @@ rehearse_upgrade() {
   [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ] || return 0
   [ "${RV_INSTALL_REHEARSE:-1}" != "0" ] || return 0
   rehearse_status=0
-  RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_LEAD="$lead" \
+  # rv says how many rows it painted and how many answers changed, so the
+  # bold look can fold them into the verdict: "ROWS CHANGED".
+  rehearse_said="$(mktemp "${TMPDIR:-/tmp}/rv-rehearse.XXXXXX" 2>/dev/null)" || rehearse_said=""
+  RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_LEAD="$lead" RV_INSTALL_ROWS_FILE="$rehearse_said" \
     "$src/rv" upgrade --rehearse || rehearse_status=$?
+  rehearse_rows=""
+  if [ -n "$rehearse_said" ]; then
+    read -r rehearse_rows rehearse_changed < "$rehearse_said" 2>/dev/null || :
+    rm -f "$rehearse_said"
+  fi
+  case "$rehearse_rows" in
+    ''|*[!0-9]*) dirty=1 ;;
+    *)
+      rows_painted=$((rows_painted + rehearse_rows))
+      steps_painted=$((steps_painted + 1))
+      ;;
+  esac
+  case "$rehearse_changed" in
+    ''|*[!0-9]*) rehearse_changed=0 ;;
+  esac
   case "$rehearse_status" in
     0) ;;
     70) exit 70 ;;
@@ -2032,6 +2066,17 @@ rehearse_upgrade() {
 
 # Step 4.
 install_step() {
+  if [ "$bold" = 1 ] && [ "$install_kind" = "upgrade" ]; then
+    # The guard's step ended before the rehearsal; this one is the swap.
+    step_begin "Switching"
+    keep_aside || {
+      rm -rf "$aside" || :
+      refuse "Couldn't keep $old_version aside. Nothing was installed." "copying into $(tilde "$aside") failed"
+    }
+    install_binaries
+    step_done "Switched" "kept $old_version to go back to"
+    return 0
+  fi
   if [ "$bold" = 1 ]; then
     # One step from download to placed (bold pass B13): a local stage
     # starts it here, a download already did.
@@ -2435,8 +2480,19 @@ finish_install() {
   setup_status=0
   case "$install_kind" in
     upgrade)
-      RV_FROM_INSTALL=upgrade RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_STARTED_AT="$install_started_at" \
-        "$bin/rv" "$@" || setup_status=$?
+      if [ "$bold" = 1 ]; then
+        # Header, blank line, then every row install.sh and the rehearsal
+        # painted: rv folds them into its verdict ("ROWS,ROWS,STEPS").
+        painted="$((rows_painted + 2)),$rows_painted,$steps_painted"
+        [ "$dirty" = 0 ] || painted="0,0"
+        RV_FROM_INSTALL=upgrade RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_STARTED_AT="$install_started_at" \
+          RV_INSTALL_PAINTED="$painted" RV_INSTALL_NEW_VERSION="$new_version" RV_INSTALL_PLATFORM="$platform" \
+          RV_INSTALL_PATH_ADDED="$path_added" RV_INSTALL_CHANGED="${rehearse_changed:-0}" \
+          "$bin/rv" "$@" || setup_status=$?
+      else
+        RV_FROM_INSTALL=upgrade RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_STARTED_AT="$install_started_at" \
+          "$bin/rv" "$@" || setup_status=$?
+      fi
       ;;
     repair)
       RV_FROM_INSTALL=repair RV_INSTALL_STARTED_AT="$install_started_at" "$bin/rv" "$@" || setup_status=$?
@@ -2485,7 +2541,15 @@ if [ -n "${RV_INSTALL_BIN:-}" ]; then
 else
   check_linux_runtime
   tmp_fetch="$(mktemp -d "${TMPDIR:-/tmp}/rv-install.XXXXXX")"
+  # The first line shows at once: finding the release is a round trip,
+  # and nothing may sit lifeless before the header. Its spinner is wiped
+  # once the header can say what this run is.
+  [ "$motion" = 0 ] || step_begin "Finding the newest rv"
   resolve_release_tag
+  if [ "$step_open" = 1 ]; then
+    spin_stop
+    step_open=0
+  fi
   new_version="${release_tag#v}"
 fi
 
@@ -2502,11 +2566,12 @@ if [ -n "$old_version" ] && [ -n "$new_version" ]; then
   fi
 fi
 
-# Fresh installs get the bold look (RV_INSTALL_PLAIN=1 keeps the old one).
-if [ "$install_kind" = "fresh" ] && [ "${RV_INSTALL_PLAIN:-}" != "1" ]; then
+# Fresh installs and upgrades get the bold look (RV_INSTALL_PLAIN=1 keeps
+# the old one). Only a fresh install fetches the box parts after the verdict.
+if [ "$install_kind" != "repair" ] && [ "${RV_INSTALL_PLAIN:-}" != "1" ]; then
   bold=1
   lead="  "
-  [ "$os" != "Darwin" ] || box_later=1
+  [ "$os" != "Darwin" ] || [ "$install_kind" != "fresh" ] || box_later=1
 fi
 guard_bytes=0
 guard_words="local build"
@@ -2533,6 +2598,10 @@ if [ "$install_kind" != "repair" ]; then
       esac
       [ ! -f "$guard_part" ] || guard_bytes=$((guard_bytes + $(bytes_of "$guard_part")))
     done
+  fi
+  if [ "$bold" = 1 ] && [ "$install_kind" = "upgrade" ]; then
+    # The guard is here and checked: its step ends before the rehearsal.
+    step_done "Got the guard" "$(megabytes "$guard_bytes") MB · $guard_words"
   fi
   rehearse_upgrade
   if [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ]; then

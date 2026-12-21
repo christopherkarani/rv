@@ -2637,10 +2637,11 @@ private func corrupt(_ assets: URL, _ name: String) throws {
     let run = try runChecksumInstall(previousRV: previous)
     defer { try? FileManager.default.removeItem(at: run.root) }
     #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stdout.hasPrefix("rv 1.2.2 → 1.2.3 · Linux · x86_64\n"), "\(run.stdout)")
-    #expect(run.stdout.contains("\n✓ Downloaded rv 1.2.3 "), "\(run.stdout)")
-    #expect(run.stdout.contains("\n✓ Matched the release checksums ["), "\(run.stdout)")
-    #expect(run.stdout.contains("\n✓ Swapped in 1.2.3, kept 1.2.2 aside ["), "\(run.stdout)")
+    // The bold look: the guard's one step (downloaded and checked), then
+    // the switch, with the old version kept to go back to.
+    #expect(run.stdout.hasPrefix("rv upgrade · 1.2.2 → 1.2.3 · Linux · x86_64\n"), "\(run.stdout)")
+    #expect(run.stdout.contains("\n  ✓ Got the guard           0.0 MB · matched the release checksums ["), "\(run.stdout)")
+    #expect(run.stdout.contains("\n  ✓ Switched                kept 1.2.2 to go back to ["), "\(run.stdout)")
     #expect(run.stdout.contains("notarized") == false)
 }
 

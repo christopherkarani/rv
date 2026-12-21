@@ -10,6 +10,11 @@ import RVTheme
 struct InstallPainted: Equatable, Sendable {
     var headerRows: Int
     var stepRows: Int
+    /// Steps install.sh finished in those rows (an upgrade: the guard, the
+    /// rehearsal, the switch). One unless it says ("H,S,N").
+    var priorSteps = 1
+    /// Answers the rehearsal found changed (`RV_INSTALL_CHANGED`).
+    var changed = 0
     /// The header's word and grey note: `install` `0.4.0`.
     var word = "install"
     var note: String?
@@ -25,8 +30,11 @@ struct InstallPainted: Equatable, Sendable {
         let parts = raw.split(separator: ",").compactMap { Int($0) }
         // `0,0`: install.sh drew the header but printed lines it can't
         // count (a warning), so nothing above rv's lines is rewritten.
-        guard parts.count == 2, parts[0] >= 0, parts[0] < 100, parts[1] >= 0, parts[1] <= parts[0] else { return nil }
+        guard parts.count == 2 || parts.count == 3, parts[0] >= 0, parts[0] < 100, parts[1] >= 0, parts[1] <= parts[0]
+        else { return nil }
         var painted = InstallPainted(headerRows: parts[0], stepRows: parts[1])
+        if parts.count == 3 { painted.priorSteps = max(0, min(parts[2], 9)) }
+        painted.changed = environment["RV_INSTALL_CHANGED"].flatMap { Int($0) }.map { max(0, min($0, 1_000_000)) } ?? 0
         painted.note = environment["RV_INSTALL_NEW_VERSION"].flatMap { $0.isEmpty ? nil : String($0.prefix(32)) }
         painted.right = environment["RV_INSTALL_PLATFORM"].flatMap { $0.isEmpty ? nil : String($0.prefix(40)) }
         painted.startedAt = InstallStart.fromEnvironment(environment)

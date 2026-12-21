@@ -61,11 +61,25 @@ extension SetupRun {
         }
         // install.sh drew the bold header (B13): its steps indent two, so
         // rv's do too, in a pipe as on a terminal.
-        let installPainted = story == .fresh
-            ? InstallPainted.fromEnvironment(CLIProcess.environment(), columns: steps.columns) : nil
+        var installPainted: InstallPainted? = nil
+        switch story {
+        case .fresh:
+            installPainted = InstallPainted.fromEnvironment(CLIProcess.environment(), columns: steps.columns)
+        case .upgrade(let from):
+            // An upgrade's header: ` rv   upgrade  0.3.0 → 0.3.3`.
+            if var painted = InstallPainted.fromEnvironment(CLIProcess.environment(), columns: steps.columns) {
+                painted.word = "upgrade"
+                if let from { painted.note = "\(from) → \(ProductVersion.semver)" }
+                installPainted = painted
+            }
+        case .repair, .check:
+            break
+        }
         if installPainted != nil { steps.margin = "  " }
         var screen = SetupScreen(steps: steps, story: story, version: ProductVersion.semver)
         screen.fromInstaller = installPainted != nil
+        screen.installSteps = installPainted?.priorSteps ?? 0
+        screen.changedAnswers = installPainted?.changed ?? 0
         // A plain uninstall kept the data and left a note: coming back (B12).
         if story == .fresh { screen.returning = LeftNote.read(configDirectory: layout.configDirectory) }
         if moves { screen.painted = installPainted }
@@ -123,6 +137,12 @@ extension SetupRun {
                 screen.freshEnd(
                     found: env.found(), things: env.takeBackCount(), newTab: painted?.pathAdded ?? false,
                     findings: findings)
+            } else if proven, case .upgrade = story, screen.fromInstaller {
+                // Upgrade (bold pass B13): install.sh's steps and rv's fold
+                // into one verdict; the one next step is the way back.
+                screen.upgradeVerdict(findings, summary: summary)
+                if watchModeGone { screen.watchModeGone() }
+                screen.after(findings)
             } else if proven {
                 screen.verdict(findings, seconds: Date().timeIntervalSince(startedAt ?? began))
                 if watchModeGone { screen.watchModeGone() }

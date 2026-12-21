@@ -302,6 +302,11 @@ struct SetupScreen: SetupPhases {
     var painted: InstallPainted? = nil
     /// install.sh drew its guard step above rv's first line (in a pipe too).
     var fromInstaller = false
+    /// Steps install.sh finished above rv's first line (an upgrade's
+    /// guard, rehearsal and switch), so the fold counts them.
+    var installSteps = 0
+    /// Answers the upgrade's rehearsal found changed.
+    var changedAnswers = 0
     /// The test stop's card facts, for the folded verdict's grey line.
     var proven: (harm: String?, ms: Int?)? = nil
     /// A plain uninstall left a note and kept the data: this install is a
@@ -336,8 +341,25 @@ struct SetupScreen: SetupPhases {
                 }
             }
             steps.begin(SetupScreenWords.startingRvd)
-        case .upgrade: steps.begin(SetupScreenWords.restartingRvd)
+        case .upgrade:
+            if fromInstaller {
+                // install.sh's steps and rv's three fold into one verdict.
+                steps.beginGroup(
+                    steps: installSteps + 3, extraRows: painted?.stepRows ?? 0,
+                    secondsAgo: painted?.startedAt.map { Date().timeIntervalSince($0) } ?? 0,
+                    priorSteps: installSteps)
+            }
+            steps.begin(SetupScreenWords.restartingRvd)
         case .repair, .check: steps.begin(SetupScreenWords.checking)
+        }
+    }
+
+    /// Bold look: a finished step's words sit in the 24-wide column.
+    private var columned: Bool {
+        switch story {
+        case .fresh: true
+        case .upgrade: fromInstaller
+        case .repair, .check: false
         }
     }
 
@@ -348,7 +370,7 @@ struct SetupScreen: SetupPhases {
             // A check's spinner runs on through the agents.
             guard story.checksAll == false else { return }
             let answering = story.upgradeVersion(version).map { "rvd \($0) is answering" } ?? "rvd is answering"
-            let shown = story == .fresh ? SetupScreen.column(answering) : answering
+            let shown = columned ? SetupScreen.column(answering) : answering
             steps.finish(minimum: minimum) { .done(shown, detail: Ink.worthTiming($0)) }
             return
         }
@@ -406,8 +428,9 @@ struct SetupScreen: SetupPhases {
                 }
             }
         case .upgrade:
+            let carried = columned ? SetupScreen.column("Everything carried over") : "Everything carried over"
             steps.finish(minimum: SetupScreenWords.carriedOverMinimumNs) {
-                .done("Everything carried over", detail: Ink.worthTiming($0))
+                .done(carried, detail: Ink.worthTiming($0))
             }
             if let summary { steps.detail(summary) }
         case .repair, .check:
@@ -448,6 +471,12 @@ struct SetupScreen: SetupPhases {
         steps.begin(SetupScreenWords.testingStop)
         let outcome = proof()
         switch outcome {
+        case .stopped(let harm, let ms) where story.upgradeVersion(version) != nil && fromInstaller && observing == false:
+            // `✓ Test stop  rm -rf ~ stopped by 0.3.3 in 3 ms` (bold pass B11).
+            proven = (harm, ms)
+            let took = "\(SetupProof.command) stopped by \(version)" + (ms.map { " in \($0) ms" } ?? " before it ran")
+            steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { _ in .done(Self.column("Test stop"), detail: took) }
+            return true
         case .stopped(let harm, let ms) where story == .fresh && returning != nil && observing == false:
             // Coming back keeps the one-line test stop (B1, B12).
             proven = (harm, ms)
@@ -464,11 +493,13 @@ struct SetupScreen: SetupPhases {
             steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { _ in
                 .stopped("rv let a test \(SetupProof.command) through")
             }
+            steps.dropGroup()
             steps.line()
             steps.line(ink.hint("", command: "rv doctor"))
             return false
         case .noAnswer:
             steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { _ in .watched("Couldn't run the test stop") }
+            steps.dropGroup()
             steps.line(ink.hint("", command: "rv doctor"))
             return true
         }
@@ -537,6 +568,29 @@ struct SetupScreen: SetupPhases {
         steps.foldGroup(what, detail: detail.isEmpty ? nil : detail.joined(separator: " · "), notify: notify)
         if let painted, painted.headerRows > 0 {
             // The fold took install.sh's guard step off the screen too.
+            steps.rewrite(
+                rowsUp: painted.headerRows - painted.stepRows + steps.rowsWritten, painted.header(ink: ink, pill: .on))
+        }
+    }
+
+    /// `✓ rv 0.3.3 is guarding this Mac  6 steps [9.2s]`: an upgrade's
+    /// steps, install.sh's included, fold into one line with what carried
+    /// over in grey under it; the header takes its ON pill.
+    mutating func upgradeVerdict(_ findings: SetupFindings, summary: String?) {
+        var what = "rv \(version) is guarding \(SetupScreenWords.machine)"
+        if findings.expected == 0 {
+            what = "rv \(version) is ready"
+        } else if findings.partial {
+            what = "rv \(version) is guarding \(findings.guarded.count) of \(SetupScreenWords.agents(findings.expected))"
+        }
+        var detail: [String] = []
+        if let summary, summary.isEmpty == false { detail.append(summary) }
+        if changedAnswers > 0 {
+            detail.append(changedAnswers == 1 ? "1 answer changed" : "\(changedAnswers) answers changed")
+        }
+        let notify = "Guarding \(SetupScreenWords.machine) · rv \(version)"
+        steps.foldGroup(what, detail: detail.isEmpty ? nil : detail.joined(separator: " · "), notify: notify)
+        if let painted, painted.headerRows > 0 {
             steps.rewrite(
                 rowsUp: painted.headerRows - painted.stepRows + steps.rowsWritten, painted.header(ink: ink, pill: .on))
         }
@@ -628,7 +682,9 @@ struct SetupScreen: SetupPhases {
         if story == .check, findings.changes.isEmpty == false || findings.partial {
             steps.line(ink.hint("Every agent:", command: "rv setup --details"))
         }
-        let manual = SetupScreenWords.sorted(Array(findings.wrote)).compactMap(SetupScreenWords.manualStep)
+        // An upgrade from the installer asks only where a hook file changed.
+        let asked = columned && story != .fresh ? (findings.changedOnDisk ?? findings.wrote) : findings.wrote
+        let manual = SetupScreenWords.sorted(Array(asked)).compactMap(SetupScreenWords.manualStep)
         if manual.isEmpty == false {
             steps.line()
             for step in manual { steps.line("\(ink.watched) \(step.replacingOccurrences(of: "/hooks", with: ink.command("/hooks")))") }
@@ -645,7 +701,9 @@ struct SetupScreen: SetupPhases {
                 ]
             }
         case .upgrade:
-            next = [ink.hint("What's new:", command: "rykanv.com/changelog#\(version)")]
+            next = fromInstaller
+                ? [ink.hint("Changed your mind:", command: "rv upgrade --undo")]
+                : [ink.hint("What's new:", command: "rykanv.com/changelog#\(version)")]
         case .repair:
             break
         case .check:
