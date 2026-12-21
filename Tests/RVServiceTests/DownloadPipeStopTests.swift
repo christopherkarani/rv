@@ -28,12 +28,6 @@ struct DownloadPipeStopTests {
             let result = await GatedEvaluate().peek(
                 command: ShellCommand(rawValue: command), cwd: cwd, home: home,
                 grants: EphemeralAllowOnceTable(), now: Self.now, allowlist: { AllowlistSnapshot(entries: []) })
-            // Build 29 (Cut: can't-read verdicts): on the host's lean list
-            // an unread download run as code runs and is logged.
-            if mode == nil {
-                #expect(result.decision == .allow, "\(command) runs under lean")
-                continue
-            }
             switch result.decision {
             case .deny:
                 #expect(HookAuthorization.isPinned(result), "\(command) in \(mode ?? "guard")")
@@ -67,12 +61,13 @@ struct DownloadPipeStopTests {
             let wire = reply.stdout + reply.stderr
             #expect(wire.contains("rv unlock") == false, "\(host) \(command)")
             #expect(wire.contains("--always") == false, "\(host) \(command)")
-            // Build 29 (Cut: can't-read verdicts): the host's lean list
-            // lets it run, so the wire carries no stop at all.
             if host == .claude {
-                #expect(reply.stdout.contains("\"permissionDecision\":\"deny\"") == false, "\(command)")
+                #expect(reply.stdout.contains("\"permissionDecision\":\"deny\""), "\(command)")
+                #expect(reply.stdout.contains("Don't retry it or reword it."), "\(command)")
+                #expect(reply.stdout.contains("runs a script nobody has read"), "\(command)")
             } else {
-                #expect(reply.exitCode != 2, "\(command)")
+                #expect(reply.exitCode == 2, "\(command)")
+                #expect(reply.stderr.contains("runs a script nobody has read"), "\(command)")
             }
         }
     }

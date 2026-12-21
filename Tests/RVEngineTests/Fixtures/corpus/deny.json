@@ -452,6 +452,11 @@
       "expected": "allow"
     },
     {
+      "id": "deny.redirect-dynamic-interior-backtick-newline",
+      "command": "echo x > /tmp/`\ndate`.txt",
+      "expected": "indeterminate"
+    },
+    {
       "id": "deny.redirect-dynamic-relative-backtick-space",
       "command": "echo x 1> ./db` cat fn`",
       "expected": "allow"

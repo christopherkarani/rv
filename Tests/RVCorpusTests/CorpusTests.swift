@@ -186,6 +186,9 @@ private func assertDoor(
             sourceLocation: sourceLocation
         )
     case .indeterminate(let reason):
+        // The door's own order (`evaluateSemanticsOnce`): a semantic deny
+        // wins over the pack's unresolved invocation; it is no weaker.
+        if reason == .unresolvedInvocation, case .deny = door.decision { return }
         #expect(
             door.decision == .indeterminate(reason),
             "\(row.id): door got \(String(describing: door.decision))",

@@ -37,6 +37,17 @@ func isolatedHome() throws -> HomeDirectory {
     return try #require(HomeDirectory(validating: root.path))
 }
 
+/// An isolated home whose config sets `guard.stops` (`full` keeps the whole
+/// stop list; unset is the host's lean list, build 29).
+func isolatedHome(stops: String) throws -> HomeDirectory {
+    let home = try isolatedHome()
+    let config = RVPolicyPaths.configDirectory(home: home)
+    try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+    try #"{"guard":{"stops":"\#(stops)"}}"#
+        .write(to: config.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+    return home
+}
+
 func isolatedClient(
     transport: (any ServiceTransport)? = nil,
     allowOnceDirectory: URL? = nil

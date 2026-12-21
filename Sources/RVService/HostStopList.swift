@@ -22,7 +22,8 @@ import RVUndo
 ///   home's dotfiles and dot-folders, LaunchAgents, system folders, disks);
 /// - a disk wipe or root delete (`ObserveCatastrophe`);
 /// - a plain, readable `rv` command that weakens rv (`weakensPlainly`), and
-///   stopping rvd by hand (`RVDStopGuard`).
+///   stopping rvd by hand (`RVDStopGuard`) in a command that runs;
+/// - a download piped into a shell (`DownloadPipeStop`, launch item 5).
 ///
 /// Off it: what rv cannot read (`cantRead`), an `rv` command it cannot read
 /// plainly (rvd asks the owner for those itself), and writes anywhere else.
@@ -68,6 +69,9 @@ enum HostStopList {
     /// Whether `verdict`, the verdict for `part` (a whole command or one
     /// part of it) read alone, is on the list.
     static func stops(_ verdict: EvaluationResult, part: String, reader: Reader) -> Bool {
+        // A download piped into a shell is read as a program rv cannot
+        // read; it stays a stop (launch item 5, `DownloadPipeStop`).
+        if cantRead(verdict), DownloadPipeStop.matches(part) { return true }
         switch verdict.decision {
         case .allow:
             return false

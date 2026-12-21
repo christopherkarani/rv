@@ -45,6 +45,11 @@ package struct ObserveTexts {
     package struct Text: Sendable {
         package let raw: String
         package let origin: Origin
+        /// An interpreter's program or one of its string literals
+        /// (`print('pkill rvd')`), or a reading of one: text no shell reads
+        /// as commands. Never set for the command, or for program text a
+        /// shell is fed (`echo … | sh`, a heredoc a shell reads).
+        package var interpreterText = false
     }
 
     /// Readings past which nothing is read: each text and each of its list
@@ -73,8 +78,9 @@ package func observeTexts(_ command: ShellCommand) -> ObserveTexts {
         guard state.charge(readings: 1 + readings.count) else {
             return ObserveTexts(texts: [], opaque: true, exhausted: true)
         }
-        texts.append(ObserveTexts.Text(raw: raw, origin: origin))
-        texts += readings.map { ObserveTexts.Text(raw: $0, origin: .reading) }
+        let interpreted = origin == .fed && state.isInterpreterOnly(raw)
+        texts.append(ObserveTexts.Text(raw: raw, origin: origin, interpreterText: interpreted))
+        texts += readings.map { ObserveTexts.Text(raw: $0, origin: .reading, interpreterText: interpreted) }
     }
     return ObserveTexts(texts: texts, opaque: scan.opaque, exhausted: false)
 }
@@ -131,8 +137,32 @@ struct ScanState {
     /// shell it runs is opaque.
     var setsShellStartup = false
 
-    /// Records a fed text; false when it was recorded before.
+    /// Fed texts recorded as program text a shell reads, and as an
+    /// interpreter's program or string literal (`recordInterpreterText`):
+    /// a text only in the second is `ObserveTexts.Text.interpreterText`.
+    private var recordedForShell: Set<[UInt8]> = []
+    private var recordedForInterpreter: Set<[UInt8]> = []
+
+    /// Whether `text` was recorded only as interpreter text.
+    func isInterpreterOnly(_ text: String) -> Bool {
+        let bytes = Array(text.utf8)
+        return recordedForInterpreter.contains(bytes) && recordedForShell.contains(bytes) == false
+    }
+
+    /// Records an interpreter's program or string literal; false when it
+    /// was recorded before.
+    mutating func recordInterpreterText(_ text: String) -> Bool {
+        recordedForInterpreter.insert(Array(text.utf8))
+        return record(text, forShell: false)
+    }
+
+    /// Records program text a shell reads; false when it was recorded before.
     mutating func record(_ text: String) -> Bool {
+        record(text, forShell: true)
+    }
+
+    private mutating func record(_ text: String, forShell: Bool) -> Bool {
+        if forShell { recordedForShell.insert(Array(text.utf8)) }
         if let last = lastRecorded, sameBytes(text, last) { return false }
         lastRecorded = text
         guard recorded.insert(Array(text.utf8)).inserted else { return false }

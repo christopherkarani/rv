@@ -109,6 +109,19 @@ private func inProcessEvaluate(_ command: ShellCommand, cwd: WorkingDirectory?) 
     }
 }
 
+/// `inProcessEvaluate` over a home with `guard.stops: full` (build 29: the
+/// lean list runs what rv cannot read, such as an oversize command).
+private func fullListEvaluate(_ command: ShellCommand, cwd: WorkingDirectory?) async -> EvaluationResult {
+    do {
+        var client = ServiceClient(
+            transport: nil, allowOnceDirectory: try isolatedAllowOnceDirectory(), home: try isolatedHome(stops: "full"))
+        client.stopOwner = .unknown
+        return await client.evaluateResult(command: command, cwd: cwd)
+    } catch {
+        return EvaluationResult(outcome: .indeterminate(.corePacksUnavailable))
+    }
+}
+
 private func runHook(
     stdin: String,
     host: HookHost = .grok,
@@ -234,7 +247,9 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
 
 @Test func hookOversize_isIndeterminateDenyJSON() async throws {
     let expected = try grokExpected("deny-indeterminate-oversize")
-    let wire = try await runHook(stdin: grokOversizeHookStdin())
+    // Build 29: the lean list runs a command too large to read; the full
+    // list keeps the stop this wire renders.
+    let wire = try await runHook(stdin: grokOversizeHookStdin(), evaluate: fullListEvaluate)
     let reason = try #require(try denyJSON(wire.stdout)["reason"] as? String)
     #expect(reason.hasPrefix("✕ Stopped · \(indeterminateStopWhy(.commandTooLarge))\n"))
     #expect(reason.contains("rv.indeterminate") == false)

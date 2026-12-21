@@ -358,21 +358,29 @@ enum ObserveFloor {
         guard set.exhausted == false else { return nil }
         let context = Context(home: home, cwd: cwd, rvdPIDs: rvdPIDs)
         let pids = readingOnce(rvdPIDs)
+        // Stopping rvd counts only in shell commands that run: the
+        // command, its readings, and program text a shell is fed (`echo …
+        // | sh`, a heredoc a shell reads). An interpreter's program and its
+        // string literals (`print('pkill rvd')`) are no shell commands: a
+        // program rv cannot read that stops rvd runs, as any other.
         for text in set.texts {
-            guard let cause = stopsOrInstalls(text, rvdPIDs: pids, context: context) else { continue }
+            guard let cause = stopsOrInstalls(
+                text, rvdPIDs: pids, context: context, readsRVDStop: text.interpreterText == false)
+            else { continue }
             if installs || cause.kind == .content { return cause }
         }
         return nil
     }
 
-    /// Why `text` stops or rewrites rvd, or nil.
+    /// Why `text` stops or rewrites rvd, or nil. `readsRVDStop`: false
+    /// reads only for a write to rv's install.
     private static func stopsOrInstalls(
-        _ text: ObserveTexts.Text, rvdPIDs: @escaping () -> Set<Int32>?, context: Context
+        _ text: ObserveTexts.Text, rvdPIDs: @escaping () -> Set<Int32>?, context: Context, readsRVDStop: Bool = true
     ) -> StopCause? {
         let fed = text.origin == .fed ? " in text it feeds a program" : ""
         // A heredoc body no shell reads is data, not commands.
         let raw = selfProtectionLaunchView(text.raw)
-        if RVDStopGuard.stopsRVD(raw, reading: text.origin == .reading, rvdPIDs: rvdPIDs) {
+        if readsRVDStop, RVDStopGuard.stopsRVD(raw, reading: text.origin == .reading, rvdPIDs: rvdPIDs) {
             return .content("stops or retunes rvd" + fed)
         }
         if RVInstallPathGuard.touchesInstall(ShellCommand(rawValue: raw), home: context.home, cwd: context.cwd) {

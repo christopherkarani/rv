@@ -1484,7 +1484,15 @@ public struct GatedEvaluate: Sendable {
                 // The ledger is rule-oriented (`rv blocks`; the review queue
                 // offers allow-once): an indeterminate refusal is neither,
                 // except the observe floor's own stop (`ledgerRow`).
-                if let ledgerRow = row.ledgerRow { recordLedgerRow(ledgerRow, home: home) }
+                // A would-stop the host's stop list let run (what rv could
+                // not read) is logged whatever it is, as the hook-local
+                // evaluator logs it (`performBounded`): rv logs every
+                // command it lets run.
+                if let ledgerRow = row.ledgerRow {
+                    recordLedgerRow(ledgerRow, home: home)
+                } else if row.observed, row.lean {
+                    recordLedgerRow(row, home: home)
+                }
             case .keepCopy(let request):
                 UndoHookPoint.keep(request, home: home)
             case .overrideAudit(let row):

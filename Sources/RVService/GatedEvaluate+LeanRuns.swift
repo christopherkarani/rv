@@ -39,8 +39,11 @@ extension GatedEvaluate {
         case .runs(let kept):
             copies = kept
         }
+        // An allow goes on as it is (a quick reject stays one); a stop the
+        // list lets through is screened as the allow it runs as.
+        let running = result.decision == .allow ? result : result.observedAllow
         let screened = scriptScreen(
-            result.observedAllow, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects)
+            running, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects)
         let command = request.command.rawValue
         if screened.scriptDenied, HostStopList.stops(screened.result, part: command, reader: reader) {
             return .enforced(screened.result)
