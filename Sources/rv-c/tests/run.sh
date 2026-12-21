@@ -491,11 +491,11 @@ expect_down() {
   fi
 }
 
-# rvd down or hung under the default RV_HOOK_WHEN_DOWN (SPEC build 29):
+# rvd not running (unreachable or stopped) under the default RV_HOOK_WHEN_DOWN (SPEC build 29):
 # the host's allow wire (exit 0), the down notice on stderr, no CLI, and
 # one miss note for this host and class (rv shows how long it wasn't
 # checking). <reason> is the miss note's rule id.
-NOTICE_DOWN_ALLOW='rv did not check this: rvd did not answer'
+NOTICE_DOWN_ALLOW='rv did not check this: rvd is not running'
 expect_down_allow() {
   local name="$1" host="$2" mode="$3" want_out="$4" rule="${5:-rv.hook/unreachable}"
   local st
@@ -524,9 +524,9 @@ expect_down_allow() {
 }
 
 if [[ "$down_ready" -eq 1 ]]; then
-  # Unset (or any value but ask/deny) runs the call, noted: rvd down is
-  # not a stop-list rule. It is already the loosest rendering, so no value
-  # of RV_HOOK_WHEN_DOWN loosens anything.
+  # Unset (or any value but ask/deny) runs the call, noted, when rvd is not
+  # running: rvd down is not a stop-list rule. A running rvd that does not
+  # answer (timeout, dropped connection) stops (below).
   expect_down_allow claude-default claude "" ''
   expect_down_allow claude-junk claude "bogus" ''
   expect_down_allow claude-allow claude allow ''
@@ -741,21 +741,22 @@ if [[ "$down_ready" -eq 1 ]]; then
   if [[ "$OS" == "Linux" ]]; then
     # Under the opt-in ask, only a miss on the uid-derived socket may step
     # aside. An agent can set XDG_RUNTIME_DIR through project-scoped host
-    # config, so a miss anywhere else, an empty or over-long value, keeps
-    # the ask/deny fallback (CONNECTION). Under the default it runs, noted.
+    # config, so a miss anywhere else, an empty or over-long value, is
+    # CONNECTION: never proof rvd is absent, so it stops under the default
+    # too (review of build 29), and under ask.
     LINUX_DOWN_ENV=("${DOWN_ENV[@]}")
     DOWN_ENV=(XDG_RUNTIME_DIR="$OWNER_RUNTIME")
     expect_observe xdg-owner claude ''
     DOWN_ENV=(XDG_RUNTIME_DIR="$OUT/no-such-runtime-dir")
-    expect_down xdg-foreign claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
-    expect_down xdg-foreign-codex codex ask 2 '"decision":"block"' "$REASON_CONNECTION"
-    expect_down_allow xdg-foreign-default codex "" '' rv.hook/connection
+    expect_down xdg-foreign claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down xdg-foreign-codex codex "" 2 '"decision":"block"' "$REASON_CONNECTION"
+    expect_down xdg-foreign-ask codex ask 2 '"decision":"block"' "$REASON_CONNECTION"
     DOWN_ENV=(XDG_RUNTIME_DIR="$OWNER_RUNTIME/")
-    expect_down xdg-owner-slash claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down xdg-owner-slash claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
     DOWN_ENV=(XDG_RUNTIME_DIR=)
-    expect_down xdg-empty claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down xdg-empty claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
     DOWN_ENV=(XDG_RUNTIME_DIR="/tmp/$(printf 'x%.0s' $(seq 1 120))")
-    expect_down xdg-too-long claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down xdg-too-long claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
 
     # Fake sibling rvd: the peer check accepts it, so failures are classified
     # exactly as with the real daemon.
@@ -771,13 +772,14 @@ if [[ "$down_ready" -eq 1 ]]; then
     rm -f "$OUT/foreign-runtime/rv/evaluate.sock"
     "$PROBE/rvd" stale "$OUT/foreign-runtime/rv/evaluate.sock"
     DOWN_ENV=(XDG_RUNTIME_DIR="$OUT/foreign-runtime")
-    expect_down stale-foreign claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down stale-foreign claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
     rm -f "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/foreign-runtime/rv/evaluate.sock"
 
     # rvd in its startup backoff wait: bound and listening, not accepting.
     # connect succeeds into the backlog, the peer check passes, the reply
-    # times out: TIMEOUT (ask), never UNREACHABLE, so observe (configured
-    # here) must not step aside.
+    # times out: TIMEOUT, never UNREACHABLE, so observe (configured here)
+    # must not step aside, and the default stops: a running rvd that does
+    # not answer in time is a stop, not "rvd down" (review of build 29).
     "$PROBE/rvd" hold "$OWNER_RUNTIME/rv/evaluate.sock" 20 &
     hold_pid=$!
     for _try in $(seq 1 50); do
@@ -785,7 +787,7 @@ if [[ "$down_ready" -eq 1 ]]; then
       sleep 0.1
     done
     DOWN_ENV=("${LINUX_DOWN_ENV[@]}")
-    expect_down backoff-hold claude ask 0 '"permissionDecision":"deny"' "$REASON_TIMEOUT"
+    expect_down backoff-hold claude "" 0 '"permissionDecision":"deny"' "$REASON_TIMEOUT"
     if grep -q 'observe' "$OUT/down-backoff-hold.err"; then
       printf 'rv-c tests: a bound but not yet accepting rvd must not take the observe path\n' >&2
       exit 1
@@ -796,7 +798,8 @@ if [[ "$down_ready" -eq 1 ]]; then
 
     # Post-send drop: a verified daemon reads the whole request and closes
     # without replying (rvd drains in-flight requests on shutdown, which an
-    # agent can trigger). That is never an absent daemon.
+    # agent can trigger). That is never an absent daemon: it stops under the
+    # default too.
     rm -f "$OUT/drop.record"
     "$PROBE/rvd" drop "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/drop.record" &
     drop_pid=$!
@@ -805,7 +808,7 @@ if [[ "$down_ready" -eq 1 ]]; then
       sleep 0.1
     done
     DOWN_ENV=("${LINUX_DOWN_ENV[@]}")
-    expect_down post-send-drop claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down post-send-drop claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
     if ! wait "$drop_pid" || [[ ! -s "$OUT/drop.record" ]] || [[ "$(cat "$OUT/drop.record")" -le 4 ]]; then
       printf 'rv-c tests: post-send drop must reach the fake daemon with a whole request\n' >&2
       exit 1

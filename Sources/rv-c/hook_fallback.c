@@ -10,8 +10,9 @@
  *     rv is restarting itself. Run the same command again in about 5 seconds. If it stops again, ask Chris to run  rv doctor.
  *
  * The rule id is never printed (it rides in the host JSON's `rule` field
- * only). A down or hung rvd only stops under the owner's opt-in
- * RV_HOOK_WHEN_DOWN=ask|deny; there a down or slow rvd gets the retry
+ * only). An rvd that is not running only stops under the owner's opt-in
+ * RV_HOOK_WHEN_DOWN=ask|deny; a running rvd that did not answer (timeout,
+ * dropped connection) always stops. A down or slow rvd gets the retry
  * sentence, so the agent learns the stop is temporary and retries, while
  * rvd's supervisor (launchd KeepAlive, systemd Restart=) brings it back.
  * The rule, why and fix constants hold no quote, backslash or control byte
@@ -55,10 +56,10 @@ static const char kObserveAllUnchecked[] =
 static const char kObserveAllRan[] =
     "rv is observing: rv would have stopped this; it ran. rv log shows why.";
 
-/* rvd down or hung under the default RV_HOOK_WHEN_DOWN: the call runs and
- * rv.c leaves a miss note. Same sentence as HookDaemonFallback.downAllowMessage. */
+/* rvd not running (unreachable or stopped) under the default
+ * RV_HOOK_WHEN_DOWN: the call runs and rv.c leaves a miss note. Same sentence as HookDaemonFallback.downAllowMessage. */
 static const char kDownAllowMessage[] =
-    "rv did not check this: rvd did not answer, so it ran unchecked. rv doctor shows why.";
+    "rv did not check this: rvd is not running, so it ran unchecked. rv doctor shows why.";
 
 static const char kObserveMessage[] =
     "RV observe mode: daemon unavailable, so this call was allowed without being checked or logged. Run `rv doctor`.";
@@ -403,9 +404,15 @@ int rv_hook_fallback_render_for(
         && failure != RV_HOOK_FAIL_CONNECTION && failure != RV_HOOK_FAIL_STOPPED) {
         return render_deny(host, msg, plain, out);
     }
-    /* The default: rvd down or hung runs, noted (rv.c). Only this exact
-     * value allows; an out-of-range mode falls through to the deny. */
-    if (mode == RV_WHEN_DOWN_ALLOW) {
+    /* The default: rvd proven absent (UNREACHABLE: the connect failed
+     * before any request byte left) or known stopped (STOPPED) runs, noted
+     * (rv.c). An rvd that is running but did not answer (TIMEOUT, or a
+     * CONNECTION failure that does not prove it absent) stops: a command
+     * rv takes too long to read must not run because it was slow (padding
+     * attack, review of build 29). Only this exact value allows; an
+     * out-of-range mode falls through to the deny. */
+    if (mode == RV_WHEN_DOWN_ALLOW
+        && (failure == RV_HOOK_FAIL_UNREACHABLE || failure == RV_HOOK_FAIL_STOPPED)) {
         return render_allow(host, kDownAllowMessage, out);
     }
     /* Observe steps aside only for a daemon positively absent before the

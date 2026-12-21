@@ -1,22 +1,12 @@
 // rv for Pi: the package rv lays in ~/.pi/agent/extensions/rv/ (index.ts,
 // package.json, rv-context.json). On the Mac it asks `rv hook --host pi`
-// about every bash and file tool call and blocks on any answer but allow
-// (a missing or hung rv runs, noted: downAllows); in rv's box the VM
+// about every bash and file tool call and fails closed; in rv's box the VM
 // is the wall, so it records turns for `rv undo`, registers rv's MCP
 // stand-ins and answers Pi's project trust. Plain JavaScript in a .ts
 // file: Pi loads it as TypeScript, the package tests load it with node.
 import { spawn } from "node:child_process";
-import {
-  closeSync,
-  constants as fsConstants,
-  existsSync,
-  fstatSync,
-  openSync,
-  readFileSync,
-  readSync,
-  writeSync,
-} from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -964,73 +954,10 @@ function badOutputReason(exitCode) {
   return `rv exited with code ${exitCode} without a usable decision. Run \`rv doctor\`.`;
 }
 
-// rv missing, failing to start or hung past RV_HOOK_TIMEOUT_MS: the call
-// runs and leaves a miss note (SPEC build 29, "rvd down or hung"; the C
-// hook does the same for a down rvd, and rv's other wrappers for a missing
-// or hung rv). A missing rv and a down rvd stay distinct notes
-// (rv.hook/rv-missing, rv.hook/rv-failed, rv.hook/timeout here;
-// rv.hook/unreachable and friends from the C hook). The owner's
-// RV_HOOK_WHEN_DOWN=ask or deny opts back into the stop; any other value
-// is this default, already the loosest.
-function downAllows() {
-  const mode = process.env.RV_HOOK_WHEN_DOWN;
-  return mode !== "ask" && mode !== "deny";
-}
-
-// Where miss notes go: rv's config folder under the passwd home (never
-// $HOME, which an agent can set). The package tests point it elsewhere.
-const RV_MISS_NOTES_DIR = undefined;
-
-// One miss note where rv doctor reads them, in the C hook's line format
-// (Sources/rv-c/rvd_state.c rv_hook_miss_*): time, agent and rule id only,
-// appended to an owner-only file. rv compacts it; a full or doubtful file
-// gets no line. Best effort: the call runs either way.
-function downMiss(value) {
-  try {
-    const reason = value.error && value.error.code === "ENOENT"
-      ? "rv.hook/rv-missing"
-      : value.timedOut
-        ? "rv.hook/timeout"
-        : "rv.hook/rv-failed";
-    let directory = RV_MISS_NOTES_DIR;
-    if (directory === undefined) {
-      const home = userInfo().homedir;
-      if (typeof home !== "string" || !home.startsWith("/")) return;
-      directory = `${home}/.config/rv`;
-    }
-    let line = `${JSON.stringify({ at: Math.floor(Date.now() / 1000), agent: "pi", reason })}\n`;
-    if (Buffer.byteLength(line) > 192) return;
-    const flags =
-      fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_CREAT |
-      (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
-    const fd = openSync(`${directory}/hook-misses.jsonl`, flags, 0o600);
-    try {
-      const info = fstatSync(fd);
-      const uid = typeof process.getuid === "function" ? process.getuid() : -1;
-      if (!info.isFile() || info.uid !== uid || info.nlink !== 1 || (info.mode & 0o077) !== 0) return;
-      if (info.size + Buffer.byteLength(line) + 1 > 64 * 1024) return;
-      if (info.size > 0) {
-        const last = Buffer.alloc(1);
-        if (readSync(fd, last, 0, 1, info.size - 1) === 1 && last[0] !== 0x0a) line = `\n${line}`;
-      }
-      writeSync(fd, line);
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    // best effort: the call runs either way
-  }
-}
-
 // Switches on rv's decision. Allow is only empty stdout with exit 0; every
-// other shape (bad JSON, an unknown decision, a crash) blocks. A missing,
-// unstartable or hung rv runs, noted (downAllows).
+// other shape (bad JSON, an unknown decision, a crash) blocks.
 function mapRvHookResult(value, binary) {
   const failure = transportFailureReason(value, binary);
-  if (failure && downAllows()) {
-    downMiss(value);
-    return { action: "allow", unchecked: true };
-  }
   if (failure) {
     return { action: "block", reason: failure };
   }

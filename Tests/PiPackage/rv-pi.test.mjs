@@ -28,14 +28,9 @@ let counter = 0;
 
 // Writes index.mjs (and rv-context.json when given) into a fresh folder,
 // loads it against a fake pi, and returns the fake.
-async function load({ binary = fakeRv, context, hookTimeoutMs, missDir } = {}) {
+async function load({ binary = fakeRv, context, hookTimeoutMs } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "rv-pi-test-"));
   let source = template.split(PLACEHOLDER).join(binary.replace(/\\/g, "\\\\").replace(/"/g, '\\"'));
-  // Miss notes never land in the real ~/.config/rv.
-  source = source.replace(
-    "const RV_MISS_NOTES_DIR = undefined;",
-    `const RV_MISS_NOTES_DIR = ${JSON.stringify(missDir ?? mkdtempSync(join(tmpdir(), "rv-pi-miss-")))};`,
-  );
   if (hookTimeoutMs !== undefined) {
     source = source.replace("const RV_HOOK_TIMEOUT_MS = 15000;", `const RV_HOOK_TIMEOUT_MS = ${hookTimeoutMs};`);
   }
@@ -164,65 +159,19 @@ for (const [mode, why] of [
   });
 }
 
-// SPEC build 29 ("rvd down or hung"): a missing or hung rv runs the call
-// and leaves a miss note; RV_HOOK_WHEN_DOWN=ask or deny keeps the stop.
-function missNotes(dir) {
-  const file = join(dir, "hook-misses.jsonl");
-  return existsSync(file)
-    ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
-    : [];
-}
-
-test("host: a missing rv runs the call and leaves a miss note", async () => {
-  delete process.env.RV_HOOK_WHEN_DOWN;
-  const missDir = mkdtempSync(join(tmpdir(), "rv-pi-miss-"));
-  const pi = await load({ binary: "/nonexistent/rv-missing", missDir });
+test("host: a missing rv blocks and names the fix", async () => {
+  const pi = await load({ binary: "/nonexistent/rv-missing" });
   const result = await pi.emit("tool_call", bash("ls"), fakeCtx());
-  assert.equal(result, undefined);
-  const notes = missNotes(missDir);
-  assert.equal(notes.length, 1);
-  assert.equal(notes[0].agent, "pi");
-  assert.equal(notes[0].reason, "rv.hook/rv-missing");
-  assert.deepEqual(Object.keys(notes[0]).sort(), ["agent", "at", "reason"]);
+  assert.equal(result.block, true);
+  assert.match(result.reason, /rv is not installed at \/nonexistent\/rv-missing/);
 });
 
-test("host: an rv that does not answer in time runs the call, noted", async () => {
-  delete process.env.RV_HOOK_WHEN_DOWN;
+test("host: an rv that does not answer in time blocks", async () => {
   process.env.FAKE_RV_MODE = "sleep";
-  const missDir = mkdtempSync(join(tmpdir(), "rv-pi-miss-"));
-  const pi = await load({ hookTimeoutMs: 100, missDir });
+  const pi = await load({ hookTimeoutMs: 100 });
   const result = await pi.emit("tool_call", bash("ls"), fakeCtx());
-  assert.equal(result, undefined);
-  assert.deepEqual(missNotes(missDir).map((n) => n.reason), ["rv.hook/timeout"]);
-});
-
-for (const mode of ["deny", "ask"]) {
-  test(`host: RV_HOOK_WHEN_DOWN=${mode} keeps a missing rv a block that names the fix`, async () => {
-    process.env.RV_HOOK_WHEN_DOWN = mode;
-    try {
-      const missDir = mkdtempSync(join(tmpdir(), "rv-pi-miss-"));
-      const pi = await load({ binary: "/nonexistent/rv-missing", missDir });
-      const result = await pi.emit("tool_call", bash("ls"), fakeCtx());
-      assert.equal(result.block, true);
-      assert.match(result.reason, /rv is not installed at \/nonexistent\/rv-missing/);
-      assert.equal(missNotes(missDir).length, 0);
-    } finally {
-      delete process.env.RV_HOOK_WHEN_DOWN;
-    }
-  });
-}
-
-test("host: RV_HOOK_WHEN_DOWN=deny keeps a hung rv a block", async () => {
-  process.env.RV_HOOK_WHEN_DOWN = "deny";
-  process.env.FAKE_RV_MODE = "sleep";
-  try {
-    const pi = await load({ hookTimeoutMs: 100 });
-    const result = await pi.emit("tool_call", bash("ls"), fakeCtx());
-    assert.equal(result.block, true);
-    assert.match(result.reason, /did not answer within 0.1s/);
-  } finally {
-    delete process.env.RV_HOOK_WHEN_DOWN;
-  }
+  assert.equal(result.block, true);
+  assert.match(result.reason, /did not answer within 0.1s/);
 });
 
 test("host: a thrown error inside the guard blocks", async () => {

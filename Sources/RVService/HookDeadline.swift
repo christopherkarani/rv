@@ -106,6 +106,17 @@ public final class HookDeadline: Sendable {
         state.withLock { $0.tripped && $0.grantSpent == false }
     }
 
+    /// At the deadline, with the evaluation still running: trips the
+    /// deadline so nothing more commits, and claims the reply for the stop.
+    /// False when an allow-once grant was already spent: its allow must
+    /// reach the client, so the caller waits for the evaluation instead.
+    func claimLateReply() -> Bool {
+        state.withLock { state in
+            state.tripped = true
+            return state.grantSpent == false
+        }
+    }
+
     /// The bound deadline's verdict; true when no hookEvaluate budget applies.
     static func permitsSideEffects() -> Bool {
         current?.permitsSideEffects() ?? true

@@ -270,18 +270,17 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == expected.exit)
 }
 
-/// SPEC build 29 ("rvd down or hung"): with no service transport and
-/// RV_HOOK_WHEN_DOWN unset, the call runs on the host's allow wire with
-/// the down notice; still no local evaluation and no file contents.
+/// With no service transport and RV_HOOK_WHEN_DOWN unset, the call stops:
+/// no transport does not prove rvd absent (`.connection`), and only an rvd
+/// proven absent or known stopped runs by default (review of build 29).
+/// Still no local evaluation and no file contents.
 @Test(arguments: [HookHost.grok, .claude, .cursor, .opencode])
-func hookWithoutServiceTransport_runsByDefault(host: HookHost) async throws {
+func hookWithoutServiceTransport_stopsByDefault(host: HookHost) async throws {
     let wire = try await runHonorHook(
         stdin: try hostFixture(host.rawValue, "deny-git-reset-hard.json"),
         host: host, whenDown: nil)
-    #expect(wire == HookDaemonFallback.wire(host: host, failure: .connection, mode: .allow, owner: .unknown))
-    #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("deny") == false)
-    #expect(wire.stderr == HookDaemonFallback.downAllowMessage + "\n")
+    #expect(wire == HookDaemonFallback.wire(host: host, failure: .connection, mode: .deny, owner: .unknown))
+    #expect(wire.stderr != HookDaemonFallback.downAllowMessage + "\n")
 }
 
 @Test func hookNonShellRead_deniesWithoutServiceTransport() async throws {

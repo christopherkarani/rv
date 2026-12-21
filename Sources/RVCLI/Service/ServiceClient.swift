@@ -463,7 +463,8 @@ public struct ServiceClient: Sendable {
                 return HookObserveAll.allow(host: host, rvdAnswered: false)
             }
             // Only an absent daemon, and only under the opt-in ask: the
-            // default already runs the call, and an explicit deny wins.
+            // default already runs an absent daemon's call (a slow or
+            // dropped one stops), and an explicit deny wins.
             guard whenDown == .ask, failure == .unreachable, ownerObserves(host) else {
                 return noted(failure, observes: false)
             }
@@ -486,6 +487,7 @@ public struct ServiceClient: Sendable {
             return HookDaemonFallback.wire(
                 host: host, failure: failure, mode: whenDown, ownerObserves: observes, owner: stopOwner)
         }
+        // No transport proves nothing about rvd: `.connection`, a stop.
         guard let transport else {
             return unavailable(.connection)
         }

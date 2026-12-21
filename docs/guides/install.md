@@ -334,12 +334,13 @@ past it. It is observe-only; enforce already fails such a call closed.
 Residual (not caught): `kill` by a numeric pid, or a pid or path held in
 a variable or file; interpreter or script forms (a `python`/`node`
 subprocess, `bash -c "$(… | base64 -d)"`, a script file, a make/npm
-script); and a renamed or symlinked `launchctl`. When `rvd` is down or
-hung (absent, slow, dropped), hooks let the call run in every mode and
+script); and a renamed or symlinked `launchctl`. When `rvd` is not
+running (absent, or stopped), hooks let the call run in every mode and
 write a miss note (`~/.config/rv/hook-misses.jsonl`) so `rv doctor` can
-show the gap; a daemon that fails its identity check or a malformed
-reply still denies. `RV_HOOK_WHEN_DOWN=deny` stops down-rvd calls
-instead; with `RV_HOOK_WHEN_DOWN=ask` an absent `rvd` gets Claude Code's
+show the gap. When `rvd` is running but does not answer (slow, or the
+connection drops), the call stops, as it does for a daemon that fails
+its identity check or a malformed reply. `RV_HOOK_WHEN_DOWN=deny` stops
+calls with `rvd` not running too; with `RV_HOOK_WHEN_DOWN=ask` an absent `rvd` gets Claude Code's
 own prompt in an attended session in a prompting permission mode (a
 block everywhere else), and under observe it runs unchecked and unlogged
 (with a notice on stderr) instead of prompting. `"hookAskWhenDown":

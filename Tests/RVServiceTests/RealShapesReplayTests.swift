@@ -26,10 +26,6 @@ struct RealShapesReplayTests {
             "mkdir -p ~/work/.tools/runner && cd ~/work/.tools/runner && "
                 + "curl -o runner.tar.gz -L https://example.com/runner-2.1.tar.gz && "
                 + "tar xzf ./runner.tar.gz && ./config.sh --url https://example.com/org --token abc",
-            // A new LaunchAgent written, then loaded.
-            "cat > ~/Library/LaunchAgents/com.example.agent.plist <<'EOF'\n"
-                + "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict></dict></plist>\nEOF\n"
-                + "launchctl load ~/Library/LaunchAgents/com.example.agent.plist",
             // Logs and helper scripts in a folder of home.
             "mkdir -p ~/runs/a/logs && nohup ./run.sh a > ~/runs/a/logs/a.log 2>&1 &",
             "mkdir -p ~/tools/x && cat > ~/tools/x/run.sh <<'EOF'\necho hi\nEOF",
@@ -318,12 +314,21 @@ struct RealShapesReplayTests {
     }
 
     /// Build 29 ("Packs are the stop list", stop list item 3): an
-    /// out-of-repo write into `~/Library/LaunchAgents/**` stops on the host.
-    @Test("stops on the host stop list (build 29): a copy into ~/Library/LaunchAgents")
-    func launchAgentCopyStops() async throws {
+    /// out-of-repo write into `~/Library/LaunchAgents/**` stops on the host,
+    /// a heredoc redirect too (review of build 29: the home-redirect cut
+    /// let it run).
+    @Test(
+        "stops on the host stop list (build 29): a write into ~/Library/LaunchAgents",
+        arguments: [
+            "mkdir -p ~/Library/LaunchAgents && cp notes.txt ~/Library/LaunchAgents/com.example.agent.plist",
+            "cat > ~/Library/LaunchAgents/com.example.agent.plist <<'EOF'\n"
+                + "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict></dict></plist>\nEOF\n"
+                + "launchctl load ~/Library/LaunchAgents/com.example.agent.plist",
+        ]
+    )
+    func launchAgentWriteStops(command: String) async throws {
         let place = try LeanStopsTests.place()
         defer { LeanStopsTests.remove(place) }
-        let command = "mkdir -p ~/Library/LaunchAgents && cp notes.txt ~/Library/LaunchAgents/com.example.agent.plist"
         let lean = await Self.lean(command, place)
         #expect(lean.result.decision != .allow, "\(command) must stop under lean")
     }

@@ -9,8 +9,7 @@ import Testing
 /// on their side: unreadable hook input, rv missing, slow or garbled, or a
 /// stop from an older rv. Each lets the call run and says so on stderr.
 /// A doubtful observe config (repeated key, others can write it, not
-/// exactly "all") is guarding: the same failures still stop under
-/// RV_HOOK_WHEN_DOWN=deny (the default runs a down rv with a miss note).
+/// exactly "all") is guarding: the same failures still stop.
 struct AdapterObserveAllTests {
     static let stdinHosts: [HookHost] = [.claude, .codex, .cursor, .antigravity]
     static let observing = #"{"guard":{"observe":"all","observe_since":"2026-12-18T20:40:00Z"}}"#
@@ -49,9 +48,7 @@ struct AdapterObserveAllTests {
     @Test(arguments: stdinHosts)
     func guarding_sameFailuresStillStop(_ host: HookHost) async throws {
         for (name, stub, timeout, raw) in Self.failures {
-            let run = try await runPythonAdapter(
-                host: host, stub: stub, timeoutSeconds: timeout, rawEvent: raw,
-                environment: ["RV_HOOK_WHEN_DOWN": "deny"])
+            let run = try await runPythonAdapter(host: host, stub: stub, timeoutSeconds: timeout, rawEvent: raw)
             _ = try expectFailClosed(host: host, run: run)
             #expect(run.stderr.contains("rv is observing") == false, "\(host) \(name)")
         }
@@ -92,7 +89,7 @@ struct AdapterObserveAllTests {
         for stub in [AdapterStub.missing, .stdout("not-json", exit: 3), .stdout(Self.stop, exit: 0)] {
             let observed = try await runHermesAdapter(stub: stub, observeConfig: Self.observing)
             #expect(observed.action == nil, "\(stub)")
-            let guarded = try await runHermesAdapter(stub: stub, environment: ["RV_HOOK_WHEN_DOWN": "deny"])
+            let guarded = try await runHermesAdapter(stub: stub)
             #expect(guarded.action == "block", "\(stub)")
         }
     }

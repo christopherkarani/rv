@@ -272,9 +272,9 @@ struct ObserveCommandTests {
         #expect(observing.stdout.isEmpty)
         let guarding = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .deny)
         #expect(guarding.stdout.contains(#""permissionDecision":"deny""#))
-        // The default runs a call rvd could not answer, observing or not.
+        // The default stops it too: no transport does not prove rvd absent.
         let unchecked = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .allow)
-        #expect(unchecked.exitCode == 0 && unchecked.stdout.isEmpty)
+        #expect(unchecked.stdout.contains(#""permissionDecision":"deny""#))
     }
 
     private func store(_ home: URL) -> HostModeStore {

@@ -40,16 +40,25 @@ struct HookDaemonFallbackTests {
         #expect(HookWhenDown(environmentValue: "1") == .allow)
     }
 
-    /// The default: rvd down or hung runs on the host's allow wire with the
-    /// down notice; input, identity and protocol failures still deny.
+    /// The default: rvd not running (unreachable, stopped) runs on the
+    /// host's allow wire with the down notice; a running rvd that did not
+    /// answer (timeout, connection) stops, as do input, identity and
+    /// protocol failures (review of build 29: a padded command made rvd
+    /// late on purpose).
     @Test(arguments: HookHost.allCases)
     func defaultAllowRunsDownClassesOnly(host: HookHost) {
         let codecAllow = productionHostCodec(host).encodeAllow()
         let runs = HookWire(
             stdout: codecAllow.stdout, exitCode: codecAllow.exitCode,
             stderr: HookDaemonFallback.downAllowMessage + "\n")
-        for failure in [HookDaemonFailure.unreachable, .timeout, .connection, .stopped] {
+        for failure in [HookDaemonFailure.unreachable, .stopped] {
             #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .allow, owner: .unknown) == runs)
+            #expect(HookDaemonFallback.notesMiss(host: host, failure: failure, mode: .allow, ownerObserves: false))
+        }
+        for failure in [HookDaemonFailure.timeout, .connection] {
+            let message = HookDaemonFallback.message(for: failure, owner: .unknown)
+            #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .allow, owner: .unknown)
+                == productionHostCodec(host).encodeDeny(reason: message, rule: nil))
             #expect(HookDaemonFallback.notesMiss(host: host, failure: failure, mode: .allow, ownerObserves: false))
         }
         for failure in [HookDaemonFailure.untrusted, .protocol] {
@@ -124,15 +133,13 @@ struct HookDaemonFallbackTests {
             #expect(HookDaemonFallback.again(for: failure) == nil, "\(failure)")
             #expect(HookDaemonFallback.message(for: failure, owner: .unknown).contains("again") == false)
         }
-        // Under the opt-in ask or deny, still a stop on every host; the
-        // default runs it (defaultAllowRunsDownClassesOnly).
+        // A stop on every host, in every mode: a running rvd that did not
+        // answer in time is never "rvd down" (review of build 29).
         for host in HookHost.allCases {
             let codecDeny = productionHostCodec(host).encodeDeny(reason: slow, rule: nil)
-            for mode in [HookWhenDown.ask, .deny] {
+            for mode in [HookWhenDown.ask, .deny, .allow] {
                 #expect(HookDaemonFallback.wire(host: host, failure: .timeout, mode: mode, owner: .unknown) == codecDeny)
             }
-            #expect(HookDaemonFallback.wire(host: host, failure: .timeout, mode: .allow, owner: .unknown).exitCode
-                == productionHostCodec(host).encodeAllow().exitCode)
         }
         let cSource = try String(
             contentsOf: URL(fileURLWithPath: #filePath)
@@ -180,10 +187,10 @@ struct HookDaemonFallbackTests {
             let codecDeny = productionHostCodec(host).encodeDeny(reason: message, rule: nil)
 
             #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .deny, owner: .unknown) == codecDeny)
-            // Unset: rvd down or hung runs; impersonation and a garbled
-            // reply still stop.
+            // Unset: rvd not running runs; a slow or dropped rvd,
+            // impersonation and a garbled reply still stop.
             let unset = HookDaemonFallback.wire(host: host, failure: failure, mode: .allow, owner: .unknown)
-            if failure == .untrusted || failure == .protocol {
+            if failure != .unreachable, failure != .stopped {
                 #expect(unset == codecDeny)
             } else {
                 #expect(unset.stdout == productionHostCodec(host).encodeAllow().stdout)
@@ -407,8 +414,11 @@ struct HookDaemonFallbackTests {
         let unset = await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
             await client.hookEvaluate(host: .claude, stdin: "{}")
         }
+        // No transport proves nothing about rvd: `.connection`, a stop
+        // under the default too.
         #expect(unset == HookDaemonFallback.wire(host: .claude, failure: .connection, mode: .allow, owner: .unknown))
-        #expect(unset.stderr == HookDaemonFallback.downAllowMessage + "\n")
+        #expect(unset == HookDaemonFallback.wire(host: .claude, failure: .connection, mode: .deny, owner: .unknown))
+        #expect(unset.stdout.contains("\"deny\""))
         // rv doctor's proof call keeps guarding with rvd down, as under
         // `rv observe on`: it proves the hook stops.
         let proofStdin = #"{"rv_proof":"\#(String(repeating: "0", count: 64))","tool_name":"Bash"}"#
@@ -448,9 +458,10 @@ struct HookDaemonFallbackTests {
         #expect(wire.stdout.contains("\"deny\""))
     }
 
-    /// Under the default an absent or slow rvd runs the call, whatever the
-    /// owner's observe choice, and is noted with its own class.
-    @Test func absentOrSlowDaemonRunsUnderTheDefaultAndIsNoted() async throws {
+    /// Under the default an absent rvd runs the call and a slow or dropped
+    /// one stops, whatever the owner's observe choice; each is noted with
+    /// its own class.
+    @Test func absentDaemonRunsAndSlowOneStopsUnderTheDefault() async throws {
         for (error, failure) in [(ServiceTransportError.connectFailed, HookDaemonFailure.unreachable),
                                  (.timeout, .timeout), (.interrupted, .connection)] {
             let notes = Mutex<[HookMissNote]>([])
@@ -465,7 +476,11 @@ struct HookDaemonFallbackTests {
                     return false
                 })
             #expect(wire == HookDaemonFallback.wire(host: .codex, failure: failure, mode: .allow, owner: .unknown))
-            #expect(wire.exitCode == 0 && wire.stdout.isEmpty)
+            if failure == .unreachable {
+                #expect(wire.exitCode == 0 && wire.stdout.isEmpty)
+            } else {
+                #expect(wire.exitCode == 2, "\(failure): a running rvd that did not answer stops")
+            }
             #expect(notes.withLock { $0 }.map(\.reason) == [HookDaemonFallback.rule(for: failure)])
         }
     }
