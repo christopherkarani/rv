@@ -76,6 +76,16 @@ struct Undo: AsyncParsableCommand {
             return
         }
         let screen = UndoScreen(palette: palette, home: home.rawValue)
+        // Keys taken out of files, when that is newer than any copy here.
+        if id == nil, list == false, self.copies == false, InkPicker.available(environment: CLIProcess.environment()) {
+            let secrets = SecretsEnvironment.live(home: home)
+            if let clean = KeyFindRun.latestClean(secrets.configDirectory, newerThan: copies.first?.createdAt) {
+                let (lines, code) = KeyFindRun.undo(clean, secrets: secrets, home: home.rawValue, ink: screen.ink, ask: { $0.ask() })
+                lines.forEach { print($0) }
+                if code != 0 { throw ExitCode(code) }
+                return
+            }
+        }
         if list {
             screen.list(copies).forEach { print($0) }
             return

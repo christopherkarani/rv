@@ -276,6 +276,11 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "keep",
 ])
 
+/// What only the owner says to `rv keys`: drop or swap a key, gather the
+/// ones lying around this Mac, widen what one may do, or hand a project
+/// the live one. The screens and `rv keys stripe test` stay open.
+private let keysOwnerWords: Set<String> = ["add", "forget", "rotate", "find", "allow", "live"]
+
 /// Past this many words or characters, the uncertain scan (quadratic in
 /// the worst case) is not attempted: fail closed.
 private let maxUncertainXargsWords = 256
@@ -519,9 +524,9 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     }
     // `keys forget NAME` removes a key from rv: owner only, like `secrets
     // remove`. `forget` may sit after an option; a variable may carry it.
-    // `rv keys` and `rv keys --json` only read.
+    // `rv keys`, `rv keys stripe` and `rv keys --json` only read.
     if verb == "keys" {
-        return args[(verbIndex + 1)...].contains { $0 == "forget" || isUnmodelledWord($0) }
+        return args[(verbIndex + 1)...].contains { keysOwnerWords.contains($0) || isUnmodelledWord($0) }
     }
     // `rv term` answers proposals from the keyboard at the owner's
     // terminal: an agent holding a pseudo-terminal must not drive it.
@@ -667,7 +672,7 @@ private func isWeakeningSub(
         // is also an agent host CLI's own spelling, which the MCP host
         // config guard denies outright, and rv's add and remove refuse a
         // process with no terminal before reading anything.
-        case "add", "remove": return literalRV && onlyReads(tail, flag: "--preview") == false
+        case "add", "remove", "fix": return literalRV && onlyReads(tail, flag: "--preview") == false
         // `setup` and `onboard` rewrite host configs too, and `--rv-path`
         // picks the binary every routed server launches: an agent's own
         // program would see each tool call and its keys. Only onboard's
@@ -677,7 +682,8 @@ private func isWeakeningSub(
                 return true
             }
             return literalRV && (sub == "setup" || onlyReads(tail, flag: "--dry-run") == false)
-        default: return false
+        // `rv mcp playwright on`: which servers an agent has is the person's.
+        default: return literalRV && tail.contains { $0 == "on" || $0 == "off" }
         }
     case "secrets":
         // Every secrets.json or Keychain write: an agent that defines or

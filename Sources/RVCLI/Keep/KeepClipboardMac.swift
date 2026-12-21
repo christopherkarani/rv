@@ -27,7 +27,8 @@ extension KeepClipboard {
                 guard data == value.bytes else { return false }
                 board.clearContents()
                 return true
-            })
+            },
+            stamp: { NSPasteboard.general.changeCount })
     }
 }
 #endif

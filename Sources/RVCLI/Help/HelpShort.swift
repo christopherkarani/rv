@@ -33,7 +33,9 @@ enum HelpShort {
         case .keys:
             Spec(word: "keys", blurb: "Keys your agents use but never see", jobs: [
                 ("Keep the key you just copied", "rv keys add"),
-                ("Stop agents using Stripe", "rv keys forget STRIPE_KEY"),
+                ("Get one from Stripe and keep it", "rv keys add stripe"),
+                ("See what agents can do with it", "rv keys stripe"),
+                ("Bring in the keys in your .env files", "rv keys find"),
                 ("Sign in to GitHub instead of a key", "rv auth github login"),
             ])
         case .log:
@@ -55,8 +57,10 @@ enum HelpShort {
             ])
         case .mcp:
             Spec(word: "mcp", blurb: "MCP servers, through rv", jobs: [
-                ("Bring in the servers your apps have", "rv mcp add"),
-                ("See every server", "rv mcp"),
+                ("See what your agents use", "rv mcp"),
+                ("Add one by name, or copy it first", "rv mcp add linear"),
+                ("Bring back the ones that can't start", "rv mcp fix"),
+                ("Turn one off for an app", "rv mcp playwright off codex"),
                 ("Put an app back as it was", "rv mcp remove cursor"),
             ])
         case .doctor:

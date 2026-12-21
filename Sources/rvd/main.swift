@@ -3,6 +3,7 @@
 #endif
 
 import Foundation
+import RVMCP
 import RVService
 
 @main
@@ -41,6 +42,7 @@ enum RVD {
                 }
                 return
             }
+            watchMCPSetups()
             try RVDProcess.run(configuration: configuration)
         } catch RVDLaunchError.socketUnsupported {
             try? FileHandle.standardError.write(contentsOf:
@@ -88,6 +90,32 @@ enum RVD {
                 Data(RVDLogFile.line("rvd: launch failed: \(RVDLogFile.describe(error))").utf8)
             )
             Foundation.exit(1)
+        }
+    }
+
+    /// Says once when an app asks rv for an MCP server rv no longer has.
+    /// Only for the owner's own rvd, as `RVDWorkspaceSweep` is: a test HOME
+    /// posts no notification.
+    private static func watchMCPSetups() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let home = RVDLaunch.validatedHome(environment: environment),
+            RVDStateMarker.passwdPath(ifHomeIs: home) != nil
+        else { return }
+        let folder = URL(fileURLWithPath: home, isDirectory: true)
+        let rv = URL(fileURLWithPath: MCPExecutable.currentPath()).deletingLastPathComponent().appendingPathComponent("rv")
+        look(MCPSetupWatch(
+            home: folder, configDirectory: folder.appendingPathComponent(".config/rv", isDirectory: true),
+            environment: environment, rvExecutable: rv.path))
+    }
+
+    private static func look(_ watch: MCPSetupWatch) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .seconds(MCPSetupWatch.interval)) {
+            var watch = watch
+            if let news = watch.look() {
+                try? FileHandle.standardError.write(contentsOf: Data(RVDLogFile.line("rvd: \(news)").utf8))
+                FirstSaveNotice.postSystemNotification(news)
+            }
+            look(watch)
         }
     }
 

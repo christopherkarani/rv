@@ -34,7 +34,7 @@ extension MCPHostSetup {
     /// when an entry named `rv` is some other server.
     static func oneEntryJSON(
         root: JSONValue, file: MCPHostFile, keyPath: [String], opencode: Bool, names: Set<String>,
-        configuration: MCPConfiguration, rvPath: String, addEntry: Bool = true
+        configuration: MCPConfiguration, rvPath: String, addEntry: Bool = true, retired: Set<String> = []
     ) -> Result<(root: JSONValue, records: [MCPSetupRecord], changed: [String])?, MCPSetupError> {
         let path = file.path.path
         var servers = value(at: keyPath, in: root)?.objectValue ?? JSONObject()
@@ -55,7 +55,7 @@ extension MCPHostSetup {
             // Taken out: servers rv now runs, and one-server rv entries for
             // a server mcp.json has (a dangling one is left for the person).
             let routed = names.contains(name) && entry.governedServer == nil
-            let older = entry.governedServer.map { configuration.server(named: $0) != nil } == true && isRVEntry(entry, rvPath: rvPath)
+            let older = entry.governedServer.map { configuration.server(named: $0) != nil || retired.contains(name) } == true && isRVEntry(entry, rvPath: rvPath)
             guard routed || older else { continue }
             servers[name] = nil
             records.append(MCPSetupRecord(
@@ -86,7 +86,7 @@ extension MCPHostSetup {
     /// `[mcp_servers.rv]` is added at the end.
     static func oneEntryCodex(
         text: String, file: MCPHostFile, entries: [MCPHostEntry], tables: [String: TOMLValue], names: Set<String>,
-        configuration: MCPConfiguration, rvPath: String, addEntry: Bool = true
+        configuration: MCPConfiguration, rvPath: String, addEntry: Bool = true, retired: Set<String> = []
     ) -> Result<(text: String, records: [MCPSetupRecord], changed: [String])?, MCPSetupError> {
         let path = file.path.path
         let before = text
@@ -101,7 +101,7 @@ extension MCPHostSetup {
             }
             if entry.name == oneEntryName, addEntry { return .failure(.taken(path)) }
             let routed = names.contains(entry.name) && entry.governedServer == nil
-            let older = entry.governedServer.map { configuration.server(named: $0) != nil } == true && isRVEntry(entry, rvPath: rvPath)
+            let older = entry.governedServer.map { configuration.server(named: $0) != nil || retired.contains(entry.name) } == true && isRVEntry(entry, rvPath: rvPath)
             guard routed || older else { continue }
             // Not its own table: left as it is (it still runs on its own).
             guard case .success(let removed) = MCPCodexRewrite.remove(text, name: entry.name) else { continue }

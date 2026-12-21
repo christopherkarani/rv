@@ -65,7 +65,8 @@ extension MCPHostSetup {
         servers filter: Set<String>?,
         rvPath: String,
         aliases: [String: String] = [:],
-        oneEntry: Set<String>? = nil
+        oneEntry: Set<String>? = nil,
+        retired: Set<String> = []
     ) -> Result<MCPSetupPlan, MCPSetupError> {
         var report = MCPSetupResult()
         /// Evolving root per path: entries sharing a path (`~/.claude.json` user and
@@ -87,7 +88,8 @@ extension MCPHostSetup {
                 if let oneEntry, file.scope == .user {
                     switch oneEntryCodex(
                         text: String(decoding: data, as: UTF8.self), file: file, entries: entries, tables: tables,
-                        names: filter ?? [], configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path))
+                        names: filter ?? [], configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path),
+                        retired: retired)
                     {
                     case .failure(let error): return .failure(error)
                     case .success(nil): continue
@@ -160,7 +162,7 @@ extension MCPHostSetup {
                 if let oneEntry, file.scope == .user {
                     switch oneEntryJSON(
                         root: root, file: file, keyPath: keyPath, opencode: opencode, names: filter ?? [],
-                        configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path))
+                        configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path), retired: retired)
                     {
                     case .failure(let error): return .failure(error)
                     case .success(nil): continue

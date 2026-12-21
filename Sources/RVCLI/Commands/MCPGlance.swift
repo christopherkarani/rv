@@ -3,314 +3,253 @@ import RVDomain
 import RVMCP
 import RVTheme
 
-/// Bare `rv mcp` on a terminal: one line per MCP server with a health dot
-/// and the fix on the row (v2 Reimagined scene 09, the W3 `mcp` frame).
-/// A pure fold over what rv already has: the host entries `rv mcp list`
-/// judges (`MCPRun.Row`, built from `MCPInventoryRow`, so a command is
-/// only ever its masked `display`), mcp.json's servers, why serve would
-/// refuse each one, the tool pins the owner trusted, and the calls waiting
-/// for an approval. Nothing here starts a server or asks one for its tools,
-/// so a line rv cannot back (a live tool count) is left out.
+/// Bare `rv mcp` on a terminal, as the approved page draws it
+/// (https://claude.ai/artifact/UeGJDUCmqLLnzjQyDwHkMu, 21 Dec 2026): the
+/// servers your agents used today with a week of activity and who used
+/// them, the ones that need you on an amber bar with the one command that
+/// fixes them, then what is off. A pure fold over what rv already has:
+/// host entries, mcp.json's servers, why serve would refuse each, the
+/// calls it logged and what a running gateway last saw. Nothing here
+/// starts a server.
 enum MCPGlance {
-    typealias Glyph = CommandVocabulary.Glyph
-
-    /// The three health dots. `◐` is rv's own "needs you" glyph; `●` and
-    /// `○` are the frame's ready and not-routed dots.
-    enum Health: String, Sendable, Equatable, Comparable {
-        case ready = "●"
-        case needsYou = "◐"
-        case notRouted = "○"
-
-        private var order: Int {
-            switch self {
-            case .ready: 0
-            case .needsYou: 1
-            case .notRouted: 2
-            }
-        }
-
-        static func < (lhs: Health, rhs: Health) -> Bool { lhs.order < rhs.order }
-    }
-
-    /// What mcp.json says about one server, without its command or values.
-    struct Server: Sendable, Equatable {
-        enum Kind: Sendable, Equatable {
-            /// A local server in a sandbox rv enforces.
-            case sealed
-            /// A local server whose `sandbox.hosts` runs in audit mode.
-            case auditing
-            /// A local server with no sandbox (serve only runs it where
-            /// rv cannot cage anything).
-            case unsealed
-            case remote
-        }
-
-        var name: String
-        var kind: Kind
-        /// It gets a key from rv's store (a secret binding, a placeholder,
-        /// or a `${secret:NAME}` header).
-        var usesKey: Bool
-    }
-
     struct Input: Sendable {
         /// Every host entry, as `rv mcp list` judged it.
         var rows: [MCPRun.Row]
-        /// mcp.json's servers.
-        var servers: [Server]
-        /// Why `rv mcp serve` would start nothing, per routed server.
+        /// mcp.json's servers, in its order.
+        var servers: [MCPServerDefinition]
+        var blocked: Set<String> = []
+        /// Why `rv mcp serve` would start nothing, per server.
         var refusals: [String: MCPServeRefusal.Cause] = [:]
-        /// Tools the owner trusted, per server; nil when the pins do not verify.
-        var pinnedTools: [String: Int]?
-        /// Tool calls waiting for the owner, per server.
+        var health: [String: MCPServerHealth] = [:]
+        var activity = MCPActivity()
+        var switches = MCPSwitches()
+        /// Tools a server words differently now, per server.
+        var changedTools: [String: Int] = [:]
+        /// Tool calls waiting for the person (an organization's rule).
         var waiting: [String: Int] = [:]
         /// Host config files rv could not read.
         var problems: [MCPRun.Problem] = []
-        /// `Keychain`, or the Linux keyring's name.
-        var keyStore: String
     }
 
-    struct Row: Sendable, Equatable {
-        var health: Health
+    /// A server that works.
+    struct Server: Equatable, Sendable {
         var name: String
-        /// The short second column: `12 tools`, `paused`, `not routed`.
-        var state: String
-        /// What it is or why: `sandboxed`, `edited outside rv`.
-        var detail: String?
-        /// The one command that fixes it.
+        var days: [Int]
+        var today: Int
+        /// `claude, codex`.
+        var who: String
+        /// `drives browser`.
+        var warning: String?
+    }
+
+    /// Something for the person to do, on a bar.
+    struct Need: Equatable, Sendable {
+        var what: String
+        var why: String
         var next: String?
     }
 
-    struct Glance: Sendable, Equatable {
-        var rows: [Row]
-        /// Servers routed through rv (ready or needing you there).
-        var routed: Int
-        /// Host files rv could not read, already shown as `path (why)`.
-        var unreadable: [String]
+    struct Glance: Equatable, Sendable {
+        /// Used today, busiest first.
+        var used: [Server] = []
+        /// On, and quiet today.
+        var quiet: [String] = []
+        var needs: [Need] = []
+        var off: [String] = []
+        /// In one app's own list, not rv's: that app alone has them.
+        var unshared: [String] = []
+        /// How many servers are on.
+        var on: Int = 0
+
+        var isEmpty: Bool { on == 0 && needs.isEmpty && off.isEmpty && unshared.isEmpty }
     }
+
+    /// The most rows a glance gives today's servers.
+    static let shown = 6
 
     // MARK: Fold
 
     static func glance(_ input: Input, home: URL) -> Glance {
-        var names: [String] = []
-        var entries: [String: [MCPRun.Row]] = [:]
-        // rv's one entry for an app serves every server: it counts as that
-        // app's row under each of them, not as a server called "rv".
-        let everyServer = input.rows.filter(\.servesAll)
-        for row in input.rows where row.servesAll == false {
-            let name = row.governedServer ?? row.name
-            if entries[name] == nil { names.append(name) }
-            entries[name, default: []].append(row)
-        }
-        for server in input.servers where entries[server.name] == nil {
-            names.append(server.name)
-            entries[server.name] = []
-        }
+        var glance = Glance()
+        var broken: [String] = []
+        var paused: [String] = []
         for server in input.servers {
-            entries[server.name, default: []] += everyServer.map { row in
-                var shared = row
-                shared.governedServer = server.name
-                return shared
+            let name = server.name
+            if input.blocked.contains(name) || input.switches.everyone.contains(name) {
+                glance.off.append(shownName(name))
+                continue
             }
-        }
-        let servers = Dictionary(input.servers.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let rows = names.map { name in
-            row(name, entries: entries[name] ?? [], server: servers[name], input: input)
-        }
-        let routed = names.filter { name in (entries[name] ?? []).contains(where: isRouted) }.count
-        return Glance(
-            rows: rows.enumerated().sorted { lhs, rhs in
-                lhs.element.health == rhs.element.health
-                    ? lhs.offset < rhs.offset : lhs.element.health < rhs.element.health
-            }.map(\.element),
-            routed: routed,
-            unreadable: input.problems.map { problem in
-                MCPDisplayedText.field(MCPRun.abbreviate(problem.path, home: home))
-                    + " (" + MCPDisplayedText.field(problem.message) + ")"
-            })
-    }
-
-    /// The entry points a host at rv's gateway.
-    static func isRouted(_ row: MCPRun.Row) -> Bool {
-        switch MCPEntryStatus(rawValue: row.status) {
-        case .governed, .off, .dangling: true
-        default: false
-        }
-    }
-
-    static func row(_ name: String, entries: [MCPRun.Row], server: Server?, input: Input) -> Row {
-        let shown = MCPDisplayedText.field(name)
-        let statuses = entries.map { MCPEntryStatus(rawValue: $0.status) }
-        let routed = entries.filter(isRouted)
-        let outside = entries.filter { [.unreviewed, .bypass].contains(MCPEntryStatus(rawValue: $0.status)) }
-
-        if routed.isEmpty == false {
-            if let cause = input.refusals[name] { return refused(name, cause) }
-            if let dangling = routed.first(where: { $0.status == MCPEntryStatus.dangling.rawValue }) {
-                return Row(
-                    health: .needsYou, name: shown, state: "missing", detail: "not in mcp.json",
-                    next: "rv mcp setup --host \(MCPDisplayedText.field(dangling.host)) --server "
-                        + MCPRun.shellQuotedReviewFields([name]) + " --undo")
-            }
-            if outside.isEmpty == false {
-                let hosts = hostNames(outside)
-                return Row(
-                    health: .needsYou, name: shown, state: "not routed",
-                    detail: "in " + hosts.joined(separator: " and "), next: addCommand(outside))
+            if let cause = input.refusals[name] {
+                switch cause {
+                case .untrusted, .changedWhileChecked: paused.append(name)
+                default: glance.needs.append(need(name, cause))
+                }
+                continue
             }
             if let count = input.waiting[name], count > 0 {
-                return Row(
-                    health: .needsYou, name: shown, state: "waiting",
-                    detail: count == 1 ? "1 call waits for you" : "\(count) calls wait for you",
-                    next: CommandVocabulary.Command.mcp.invocation + " pending")
+                glance.needs.append(Need(
+                    what: shownName(name), why: count == 1 ? "1 call waits for you" : "\(count) calls wait for you",
+                    next: "rv mcp pending"))
             }
-            return Row(
-                health: .ready, name: shown, state: tools(input.pinnedTools?[name]) ?? "ready",
-                detail: server.map { describe($0, keyStore: input.keyStore) }, next: nil)
+            switch input.health[name] {
+            case .signedOut?:
+                glance.needs.append(Need(what: shownName(name), why: "its sign-in ran out", next: "rv mcp fix"))
+                continue
+            case .down?:
+                glance.needs.append(Need(what: shownName(name), why: "it doesn't answer", next: "rv mcp fix"))
+                continue
+            case .up?, .missing?, nil: break
+            }
+            glance.on += 1
+            if let count = input.changedTools[name], count > 0 {
+                glance.needs.append(Need(
+                    what: shownName(name), why: "reworded \(count == 1 ? "a tool" : "\(count) tools"), agents keep the old wording",
+                    next: "rv mcp \(shownName(name)) changes"))
+            }
+            let activity = input.activity[name]
+            if activity.today > 0 {
+                glance.used.append(Server(
+                    name: shownName(name), days: activity.days, today: activity.today,
+                    who: who(activity.agentsToday.map(\.name)), warning: MCPReach.of(server).label))
+            } else {
+                glance.quiet.append(shownName(name))
+            }
         }
-        if outside.isEmpty == false {
-            return Row(health: .notRouted, name: shown, state: "not routed", detail: nil, next: addCommand(outside))
+        glance.used.sort { ($1.today, $0.name) < ($0.today, $1.name) }
+        let known = Set(input.servers.map(\.name))
+        var off: [String] = [], unshared: [String] = []
+        for row in input.rows {
+            let name = row.governedServer ?? row.name
+            switch MCPEntryStatus(rawValue: row.status) {
+            case .dangling: broken.append(name)
+            case .unreviewed, .bypass: if known.contains(name) == false { unshared.append(name) }
+            case .disabled, .blocked: if known.contains(name) == false { off.append(name) }
+            case .governed, .off, .direct, nil: break
+            }
         }
-        if statuses.contains(.direct) {
-            return Row(health: .notRouted, name: shown, state: "direct", detail: "runs outside rv, as mcp.json allows")
+        unshared = unique(unshared)
+        glance.unshared = unshared.map(shownName)
+        glance.off += unique(off).filter { unshared.contains($0) == false }.map(shownName)
+        // The two that stop most servers come first, each as one line.
+        if paused.isEmpty == false {
+            glance.needs.insert(Need(
+                what: paused.count == 1 ? shownName(paused[0]) : "\(paused.count) servers wait",
+                why: "rv's list was changed outside rv", next: "rv mcp fix"), at: 0)
         }
-        if statuses.contains(.blocked) {
-            return Row(health: .notRouted, name: shown, state: "blocked", detail: "in mcp.json")
+        let names = unique(broken)
+        if names.isEmpty == false {
+            glance.needs.insert(Need(
+                what: names.count == 1 ? "\(shownName(names[0])) can't start" : "\(names.count) can't start",
+                why: names.count == 1 ? "its setup is missing" : some(names.map(shownName), 3), next: "rv mcp fix"), at: 0)
         }
-        if statuses.contains(.disabled) {
-            return Row(
-                health: .notRouted, name: shown, state: "turned off",
-                detail: "in " + hostNames(entries).joined(separator: " and "))
+        glance.needs += input.problems.map { problem in
+            Need(
+                what: MCPDisplayedText.field(MCPRun.abbreviate(problem.path, home: home)),
+                why: "rv couldn't read it: " + MCPDisplayedText.field(problem.message))
         }
-        return Row(health: .notRouted, name: shown, state: "not routed", detail: "no agent uses it yet")
+        return glance
     }
 
-    /// A routed server `rv mcp serve` would not start.
-    static func refused(_ server: String, _ cause: MCPServeRefusal.Cause) -> Row {
+    static func need(_ server: String, _ cause: MCPServeRefusal.Cause) -> Need {
         let refusal = MCPServeRefusal(servers: [server], cause: cause, log: "")
-        let name = MCPDisplayedText.field(server)
+        let name = shownName(server)
         switch cause {
-        case .untrusted, .changedWhileChecked:
-            return Row(health: .needsYou, name: name, state: "paused", detail: "edited outside rv", next: refusal.next)
+        case .secretUndefined(_, let secret):
+            let key = MCPDisplayedText.field(secret)
+            return Need(what: name, why: "it needs a key, \(key)", next: "rv keys add \(key)")
+        case .secretUnavailable(_, let secret):
+            let key = MCPDisplayedText.field(secret)
+            return Need(what: name, why: "rv couldn't read its key, \(key)", next: "rv keys add \(key)")
         case .trustUnavailable:
-            return Row(
-                health: .needsYou, name: name, state: "paused", detail: "no key custodian here", next: refusal.next)
+            return Need(what: name, why: "rv has nowhere to keep its approval here", next: refusal.next)
         default:
-            return Row(health: .needsYou, name: name, state: "off", detail: refusal.reason, next: refusal.next)
+            return Need(what: name, why: refusal.reason, next: refusal.next)
         }
     }
 
-    static func describe(_ server: Server, keyStore: String) -> String {
-        let kind = switch server.kind {
-        case .sealed: "sandboxed"
-        case .auditing: "sandbox in audit mode"
-        case .unsealed: "not sealed"
-        case .remote: "remote"
-        }
-        return server.usesKey ? "\(kind) · key in \(keyStore)" : kind
+    static func shownName(_ name: String) -> String { MCPDisplayedText.field(name) }
+
+    /// `claude, codex`, or `claude, codex +2`.
+    static func who(_ agents: [String]) -> String {
+        let shown = agents.prefix(2).map(MCPDisplayedText.field).joined(separator: ", ")
+        return agents.count > 2 ? shown + " +\(agents.count - 2)" : shown
     }
 
-    static func tools(_ count: Int?) -> String? {
-        guard let count, count > 0 else { return nil }
-        return count == 1 ? "1 tool" : "\(count) tools"
+    /// `wax · memory · puppeteer +5`.
+    static func some(_ names: [String], _ limit: Int) -> String {
+        names.prefix(limit).joined(separator: " · ") + (names.count > limit ? " +\(names.count - limit)" : "")
     }
 
-    /// `Cursor`, `Claude Code`, once each, in rv's host order.
-    static func hostNames(_ rows: [MCPRun.Row]) -> [String] {
-        let hosts = Set(rows.compactMap { MCPHost(rawValue: $0.host) })
-        return MCPHost.allCases.filter(hosts.contains).map(\.displayName)
-    }
-
-    /// `rv mcp add cursor` for one host, `rv mcp add` for several.
-    static func addCommand(_ rows: [MCPRun.Row]) -> String {
-        let hosts = Set(rows.compactMap { MCPHost(rawValue: $0.host) })
-        let word: String? = hosts.count == 1 ? hosts.first.map { $0 == .claudeCode ? "claude" : $0.rawValue } : nil
-        return MCPAdoptText.command("add", typed: word)
+    static func unique(_ names: [String]) -> [String] {
+        var seen = Set<String>()
+        return names.filter { seen.insert($0).inserted }
     }
 
     // MARK: Render
 
-    /// The frame: the `◆ rv mcp` header with the count on the right, a
-    /// blank line, then one row per server. A fix that would run past
-    /// `width` goes on its own line under the row, so the command stays
-    /// whole and ready to copy.
-    static func text(_ glance: Glance, palette: Palette = colorOffPalette, width: Int = 80) -> String {
-        let painter = Ink(palette)
-        guard glance.rows.isEmpty == false else {
-            var lines = [painter.header(CommandVocabulary.Command.mcp.rawValue, width: width), ""]
-            lines += unreadableLines(glance, palette: palette)
-            if glance.unreadable.isEmpty == false { lines.append("") }
-            lines.append(painter.hintMark + " Nothing here yet. Add one: " + painter.command(MCPAdoptText.command("add", typed: nil)))
-            return lines.joined(separator: "\n") + "\n"
-        }
-        var lines = [painter.header(CommandVocabulary.Command.mcp.rawValue, right: heading(glance), width: width), ""]
-        let nameWidth = min(24, glance.rows.map(\.name.count).max() ?? 0)
-        let digits = glance.rows.compactMap { toolDigits($0.state) }.max() ?? 0
-        let stateWidth = glance.rows.map { alignTools($0.state, digits: digits).count }.max() ?? 0
-        for row in glance.rows {
-            let name = pad(row.name, nameWidth)
-            let state = pad(alignTools(row.state, digits: digits), stateWidth)
-            let lead = "  \(dot(row.health, palette)) \(name)  \(state)"
-            let plainLead = "  \(row.health.rawValue) \(name)  \(state)"
-            let detail = row.detail.map { " " + $0 } ?? ""
-            let fix = row.next.map { " \(Glyph.next.rawValue) \($0)" } ?? ""
-            let fixInk = row.next.map { " \(painter.hintMark) \(painter.command($0))" } ?? ""
-            if (plainLead + detail + fix).count <= width {
-                lines.append(trimmed(lead + detail + fixInk))
-            } else {
-                lines.append(trimmed(lead + detail))
-                if let next = row.next {
-                    let indent = String(repeating: " ", count: 4 + nameWidth + 2)
-                    lines.append(indent + "\(painter.hintMark) \(painter.command(next))")
-                }
-            }
-        }
-        lines += unreadableLines(glance, palette: palette)
-        return lines.joined(separator: "\n") + "\n"
-    }
-
-    /// `4 servers through rv`, or `3 of 4 servers through rv`.
+    /// `16 on · every agent and box`; without the second half while an app
+    /// still has servers of its own that the others lack.
     static func heading(_ glance: Glance) -> String {
-        let total = glance.rows.count
-        let noun = total == 1 ? "server" : "servers"
-        return glance.routed == total
-            ? "\(total) \(noun) through rv"
-            : "\(glance.routed) of \(total) \(noun) through rv"
+        "\(glance.on) on" + (glance.unshared.isEmpty && glance.on > 0 ? " · every agent and box" : "")
     }
 
-    static func unreadableLines(_ glance: Glance, palette: Palette) -> [String] {
-        glance.unreadable.map { "  \(Ink(palette).warn(Health.needsYou.rawValue)) rv could not read \($0)" }
-    }
-
-    static func dot(_ health: Health, _ palette: Palette) -> String {
-        let ink = Ink(palette)
-        return switch health {
-        case .ready: ink.good(health.rawValue)
-        case .needsYou: ink.warn(health.rawValue)
-        case .notRouted: ink.detail(health.rawValue)
+    static func lines(_ glance: Glance, ink: Ink, width: Int = 80) -> [String] {
+        let word = CommandVocabulary.Command.mcp.rawValue
+        guard glance.isEmpty == false else {
+            return [
+                ink.header(word, right: "none yet", width: width), "",
+                "  " + hint("rv mcp add linear", "add one by name, or copy its setup first", ink),
+            ]
         }
+        var lines = [ink.header(word, state: glance.needs.isEmpty ? .on : .watching, right: heading(glance), width: width), ""]
+        let used = Array(glance.used.prefix(shown))
+        if used.isEmpty == false {
+            let name = max(18, (used.map(\.name.count).max() ?? 0) + 2)
+            let spark = ink.colorsEnabled ? 9 : 0
+            let count = max(5, (used.map { String($0.today).count }.max() ?? 0) + 2)
+            lines.append(String(repeating: " ", count: 2 + name + spark) + ink.detail("today"))
+            for server in used {
+                let warning = server.warning.map { ink.warn((server.who.isEmpty ? "" : " · ") + $0) } ?? ""
+                lines.append(
+                    "  " + pad(server.name, name) + pad(ink.spark(server.days), spark) + pad(String(server.today), count)
+                        + server.who + warning)
+            }
+            let more = glance.quiet.count + glance.used.count - used.count
+            if more > 0 {
+                lines.append("  " + ink.detail(glance.quiet.count == more ? "\(more) more, quiet today" : "\(more) more"))
+            }
+            lines.append("")
+        } else if glance.quiet.isEmpty == false {
+            lines.append("  " + "Nothing used one today")
+            lines += Ink.wrapped(glance.quiet.joined(separator: " · "), width: width - 4, maxLines: 3).map { "  " + ink.detail($0) }
+            lines.append("")
+        }
+        for need in glance.needs {
+            lines.append(ink.bar(.warn, "\(ink.warn(MCPFixText.triangle)) \(need.what)  \(ink.detail(need.why))"))
+            if let next = need.next { lines.append(ink.bar(.warn, "  \(ink.hintMark) \(ink.command(next))")) }
+        }
+        if glance.needs.isEmpty == false { lines.append("") }
+        if glance.off.isEmpty == false { lines += ["  " + ink.detail("Off  \(some(glance.off, 6))"), ""] }
+        if glance.unshared.isEmpty == false {
+            lines.append("  " + ink.detail("In one app only  \(some(glance.unshared, 4))"))
+            lines += ["  " + hint("rv mcp add", "give them to every agent", ink), ""]
+        }
+        lines.append("  " + hint("rv mcp add linear", "add one by name, or copy it first", ink))
+        return lines
     }
 
-    /// Digits in a `12 tools` state, so counts line up on the right.
-    static func toolDigits(_ state: String) -> Int? {
-        guard state.hasSuffix(" tools") || state.hasSuffix(" tool"),
-              let number = state.split(separator: " ").first, Int(number) != nil
-        else { return nil }
-        return number.count
+    static func text(_ glance: Glance, palette: Palette = colorOffPalette, width: Int = 80) -> String {
+        lines(glance, ink: Ink(palette), width: width).joined(separator: "\n") + "\n"
     }
 
-    static func alignTools(_ state: String, digits: Int) -> String {
-        guard let own = toolDigits(state) else { return state }
-        return String(repeating: " ", count: max(0, digits - own)) + state
+    /// `> rv mcp add linear   add one by name, or copy it first`.
+    static func hint(_ command: String, _ about: String, _ ink: Ink) -> String {
+        "\(ink.hintMark) \(ink.command(command))   \(ink.detail(about))"
     }
 
+    /// Padded by what shows, so colour never moves a column.
     static func pad(_ text: String, _ width: Int) -> String {
-        text.count >= width ? text : text + String(repeating: " ", count: width - text.count)
-    }
-
-    static func trimmed(_ line: String) -> String {
-        var line = line
-        while line.hasSuffix(" ") { line.removeLast() }
-        return line
+        text + String(repeating: " ", count: max(0, width - Ink.visibleWidth(text)))
     }
 }
 

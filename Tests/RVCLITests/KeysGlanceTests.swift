@@ -1,13 +1,12 @@
 import Foundation
 import RVHistory
 import RVIsolation
-import RVTheme
 import Testing
 @testable import RVCLI
 
-/// `rv keys` (v6b "Every key, at a glance"): health from the calls the
-/// gateway logged, never from a separate check, and never a value.
-@Suite("rv keys")
+/// What `rv keys --json` prints and the screens read: health from the calls
+/// the gateway logged, never from a separate check, and never a value.
+@Suite("rv keys report")
 struct KeysGlanceTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -62,22 +61,6 @@ struct KeysGlanceTests {
                            method: "POST", path: "/graphql"))
         events.append(call("ANTHROPIC_API_KEY", runtime: "r4", at: 800, status: 401))
         return events.sorted { $0.time < $1.time }
-    }
-
-    @Test func theGlance_matchesTheFrame() {
-        let report = KeysGlance.report(Self.fourKeys, events: Self.fourKeysEvents, now: Self.now)
-        #expect(KeysGlance.text(report, now: Self.now) == """
-            ◆ rv keys · 4 keys kept by rv · 2 need you
-
-                Name               Provider   Last used
-              ✓ OPENAI_API_KEY     openai     codex · 2m ago · 41 calls
-              ✓ STRIPE_KEY         stripe     npm test · 1h ago
-              ◐ GITHUB_TOKEN       github     gh pr create needs POST /graphql
-              ✕ ANTHROPIC_API_KEY  anthropic  rejected (401) · rotated?
-
-            > Fix it: rv secrets add ANTHROPIC_API_KEY
-
-            """)
     }
 
     @Test func json_hasStableFields_andNoValue() throws {
@@ -152,18 +135,6 @@ struct KeysGlanceTests {
         ]
         let report = KeysGlance.report(keys, events: [], now: Self.now)
         #expect(report.keys.map(\.state) == [.unused, .expired, .expiresSoon])
-        let text = KeysGlance.text(report, now: Self.now)
-        #expect(text.contains("✓ A_KEY  acme      no calls yet"))
-        #expect(text.contains("✕ B_KEY  acme      expired "))
-        #expect(text.contains("◐ C_KEY  acme      no calls yet · expires "))
-        #expect(text.hasSuffix("> Fix it: rv secrets add B_KEY --expires DATE\n"))
-    }
-
-    @Test func noKeys() {
-        let report = KeysGlance.report([], events: [], now: Self.now)
-        #expect(KeysGlance.text(report, now: Self.now) == "◆ rv keys · no keys\n\n> No keys yet. Copy one, then: rv keys add\n")
-        let colour = Palette(for: ColorCapability(colorsEnabled: true))
-        #expect(KeysGlance.text(report, now: Self.now, palette: colour).hasPrefix(Ink(colour).title("keys")))
     }
 
     @Test func runLabels_neverCarryAValue() {
