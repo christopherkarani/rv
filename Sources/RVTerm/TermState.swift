@@ -1,5 +1,6 @@
 import Foundation
 import RVHistory
+import RVDomain
 
 /// rv's mode, in the words rv term shows.
 public enum TermMode: Equatable, Sendable {
@@ -158,8 +159,6 @@ public enum TermInput: Equatable, Sendable {
     case filter
     /// `?`.
     case keys
-    /// `G`.
-    case startGuarding
     /// `a`, `d`.
     case allow
     case deny
@@ -238,8 +237,6 @@ public struct TermState: Equatable, Sendable {
     /// The folder rv term was started in; `n` starts agents here when no
     /// run is picked.
     public var folder: String?
-    /// Whether `G` and the "Ready to guard" card may show.
-    public var guardOffer: TermGuardOffer = .closed
     /// The request the command should run next (`takeRequest`).
     public internal(set) var request: TermRequest?
     public var navigation: TermNavigation
@@ -419,11 +416,6 @@ public struct TermState: Equatable, Sendable {
         Set(rows.filter { now.timeIntervalSince($0.time) <= Self.workingWindow }.map(\.agent)).count
     }
 
-    /// Would-stops in the last seven days, for the "Ready to guard" card.
-    public var wouldStopThisWeek: Int {
-        tally.week.filter { $0.verdict == .watched }.count
-    }
-
     /// The selected row's index in `streamRows`; the newest when nothing
     /// (or something filtered away) was selected.
     public var selectedIndex: Int {
@@ -499,8 +491,6 @@ public struct TermState: Equatable, Sendable {
             selectedRowID = nil
         case .keys:
             sheet = .keys
-        case .startGuarding:
-            startGuarding()
         case .allow:
             answer(.allow)
         case .deny:

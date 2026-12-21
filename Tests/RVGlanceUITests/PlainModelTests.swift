@@ -4,6 +4,8 @@ import Synchronization
 import Testing
 import RVGlance
 @testable import RVGlanceUI
+import RVDomain
+import RVIPC
 
 /// The model works out the last stop's line once and keeps it for display.
 @MainActor
@@ -36,8 +38,8 @@ struct PlainModelTests {
     }
 
     #if canImport(FoundationModels)
-    @Test func theModelsEffectsMatchPlainEffect() {
-        guard #available(macOS 26.0, *) else { return }
+    @Test func theModelsEffectsMatchPlainEffect() throws {
+        guard #available(macOS 26.0, *) else { try Test.cancel("needs macOS 26") }
         #expect(GenerableEffect.allCases.map(\.rawValue) == PlainEffect.allCases.map(\.rawValue))
     }
     #endif
@@ -45,11 +47,10 @@ struct PlainModelTests {
     /// Opt-in: `RV_PLAIN_ONDEVICE=1` runs Apple's on-device model once.
     /// Never needed in CI; skipped when the model is unavailable.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RV_PLAIN_ONDEVICE"] == "1"))
-    func onDeviceModelExplainsResetHard() async {
+    func onDeviceModelExplainsResetHard() async throws {
         #if canImport(FoundationModels)
         guard #available(macOS 26.0, *), PlainOnDeviceExplainer.isAvailable else {
-            print("plain: on-device model unavailable on this Mac")
-            return
+            try Test.cancel("the on-device model is unavailable on this Mac")
         }
         for command in ["git reset --hard", "docker system prune -af", "kubectl delete namespace staging"] {
             let request = PlainRequest(host: .claude, tool: .bash, text: command, outcome: .stopped)

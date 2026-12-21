@@ -1,3 +1,4 @@
+import Foundation
 /// How a runner boots and shares one project's VM (plan pieces 1.3, 1.4,
 /// 1.5, 1.6, 1.9): the validated box request, the boot plan (disks, shares,
 /// the guest init plan, relays), the warm holder's bookkeeping, the attach

@@ -7,6 +7,7 @@ import RVHooks
 import RVIPC
 import RVJudgePool
 import RVPolicy
+import RVLaya
 
 /// Why the hook-local evaluator handed a call to rvd instead of answering.
 ///

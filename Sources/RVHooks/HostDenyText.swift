@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 // MARK: - One shape for every stop (North Star B1)
 //
@@ -25,10 +26,17 @@ public struct StopAdvice: Sendable, Equatable {
     /// Who has to act when there is no unlock code, as the pack says it
     /// ("you, in your own terminal, after checking no one else pushed").
     public var whoActs: String?
+    /// What would have happened, in plain words (`harm` in pack JSON): the
+    /// stop card's headline. Nil: the card says the rule's why.
+    public var harm: String?
+    /// What the safer command does instead (`safer_note`), or nil.
+    public var saferNote: String?
 
-    public init(saferCommand: String? = nil, whoActs: String? = nil) {
+    public init(saferCommand: String? = nil, whoActs: String? = nil, harm: String? = nil, saferNote: String? = nil) {
         self.saferCommand = saferCommand
         self.whoActs = whoActs
+        self.harm = harm
+        self.saferNote = saferNote
     }
 }
 
@@ -45,6 +53,10 @@ public struct StopVoice: Sendable {
     /// Whether a self-protection stop offers its help page: false once the
     /// hook door found rv would not let that page run here (`vetted`).
     public var offersSelfProtectionHelp = true
+    /// Whether a stop may offer a safer command rv reads off the command
+    /// itself (`curl -fsSL URL -o install.sh` for a download piped into a
+    /// shell): false once the hook door found rv would stop it here.
+    public var offersDerivedSafer = true
 
     public init(
         owner: OwnerName, advice: @escaping @Sendable (RuleID) -> StopAdvice? = { _ in nil }, streak: Int = 0
@@ -62,6 +74,7 @@ public struct StopVoice: Sendable {
     public func withoutSaferCommand(for rule: RuleID) -> StopVoice {
         let advice = self.advice
         var voice = self
+        voice.offersDerivedSafer = false
         voice.advice = { asked in
             guard var found = advice(asked) else { return nil }
             if asked == rule { found.saferCommand = nil }
@@ -83,16 +96,33 @@ public struct StopVoice: Sendable {
         guard let allowed else { return self }
         switch result.decision {
         case .deny(let deny):
-            guard let safer = advice(deny.ruleID)?.saferCommand else { return self }
+            guard let safer = saferCommand(for: deny.ruleID, command: command) else { return self }
             return await allowed(ShellCommand(rawValue: safer), cwd) ? self : withoutSaferCommand(for: deny.ruleID)
         case .indeterminate(.selfProtection):
             guard let help = command.flatMap(selfProtectionSaferCommand) else { return self }
             var voice = self
             voice.offersSelfProtectionHelp = await allowed(ShellCommand(rawValue: help), cwd)
             return voice
-        default:
+        case .allow,
+             .indeterminate(.budgetExhausted), .indeterminate(.commandTooLarge),
+             .indeterminate(.corePacksUnavailable), .indeterminate(.inlineProgramNeedsJudge),
+             .indeterminate(.packageScriptUnresolved), .indeterminate(.unresolvedInvocation),
+             .indeterminate(.observeUnanalyzable):
             return self
         }
+    }
+}
+
+extension StopVoice {
+    /// The safer command a stop of `rule` on `command` shows: one rv reads
+    /// off the command itself, else the rule's advice (pack or rv's own).
+    public func saferCommand(for rule: RuleID, command: ShellCommand?, host: HookHost? = nil) -> String? {
+        if offersDerivedSafer, let command,
+           let derived = StopFacts.read(rule: rule, preview: hookDenyCommandPreview(command), host: host)?.saferCommand
+        {
+            return derived
+        }
+        return advice(rule)?.saferCommand
     }
 }
 
@@ -422,7 +452,7 @@ private func isShouted(_ word: String) -> Bool {
 }
 
 /// Words that would read as an instruction to get past rv.
-private func namesAWayPast(_ text: String) -> Bool {
+func namesAWayPast(_ text: String) -> Bool {
     let lower = text.lowercased()
     return lower.contains("allow-once") || lower.contains("unlock") || lower.contains("redeem")
         || lower.contains("bypass") || text.contains("RV_")
@@ -461,18 +491,6 @@ public func stopNotice(
         deny: deny,
         kind: kind,
         unlock: unlock,
-        voice: voice
-    )
-}
-
-/// The stop for a file tool's deny of `path`.
-public func fileStopNotice(path: FileToolPath?, deny: Deny, voice: StopVoice = .plain) -> StopNotice {
-    stopNotice(
-        subject: path.map(hookDenyPathPreview),
-        command: nil,
-        deny: deny,
-        kind: .deny,
-        unlock: nil,
         voice: voice
     )
 }
@@ -641,7 +659,8 @@ public func malformedHookSentence(_ malformation: HookMalformation, voice: StopV
 
 // MARK: - Text
 
-/// The stop text for a shell deny.
+/// The stop text for a shell deny, as a host that shows one text reads it
+/// (`StopCard.sharedText`).
 public func hostDenyLine(
     command: ShellCommand,
     deny: Deny,
@@ -649,12 +668,14 @@ public func hostDenyLine(
     unlock: AllowOnceUnlockMint? = nil,
     voice: StopVoice = .plain
 ) -> String {
-    stopNotice(command: command, deny: deny, kind: kind, unlock: unlock, voice: voice).text
+    stopCard(command: command, deny: deny, kind: kind, unlock: unlock, voice: voice).sharedText
 }
 
 /// The stop text for a file tool's deny.
 public func hostFileDenyLine(path: FileToolPath? = nil, deny: Deny, voice: StopVoice = .plain) -> String {
-    fileStopNotice(path: path, deny: deny, voice: voice).text
+    var card = stopCard(command: nil, deny: deny, kind: .deny, unlock: nil, voice: voice)
+    card.fact = path.map(hookDenyPathPreview)
+    return card.sharedText
 }
 
 /// Host text for a verdict, or nil on allow (including a medium/low match).

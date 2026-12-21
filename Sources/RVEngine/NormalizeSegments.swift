@@ -2,7 +2,7 @@ import Foundation
 
 /// File-write / print heredocs are data. Executing sinks keep the body so
 /// `cat <<EOF | bash` stays a pin true-positive.
-func maskNonExecutingHeredocBodies(_ text: String) -> String {
+package func maskNonExecutingHeredocBodies(_ text: String) -> String {
     maskNonExecutingHeredocBodiesDetailed(text).view
 }
 
@@ -18,6 +18,11 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
         return (text, [])
     }
     guard let range = heredoc.bodyRange else {
+        return (text, [])
+    }
+    // A script the command writes and then runs (`cat > x.sh <<EOF … EOF
+    // bash x.sh`) is commands: its body stays visible.
+    if runsWrittenFile(header: heredoc.header, after: String(text[range.upperBound...])) {
         return (text, [])
     }
     let body = String(text[range])
@@ -123,7 +128,7 @@ private func readsExactly(_ inner: String) -> Bool {
 /// are emitted as extra segments (they execute). Step 8B §24: a benign
 /// prefix must not hide a risky later segment.
 func splitSegments(_ text: String) -> [String] {
-    expandSegment(text, depth: 0)
+    expandSegment(text, depth: 0, numbers: numericShellNames(text))
 }
 
 /// Tokenizes for the filesystem parsers, splitting mid-word redirect
@@ -135,11 +140,10 @@ func splitSegments(_ text: String) -> [String] {
 /// spans may hide a `>` inside the expansion, so those words stay glued
 /// for the analyze-layer guards. Plain `$VAR` words DO split — a variable
 /// name can never contain the operator, so `echo hi>$F` must read exactly
-/// like the spaced form (M-03). Git call sites do not use this: an
-/// attached redirect in git position already fails closed via
-/// `.pushUnparsed` / unknown subcommands.
+/// like the spaced form (M-03). Git call sites read through `gitWords`,
+/// which splits the same way and then leaves the redirects out.
 func tokenizeFilesystemWords(_ text: String) -> [String] {
-    splitMidWordRedirects(tokenizeCommand(text)).map(\.decoded)
+    splitMidWordRedirects(ShellPipeline.tokenize(text)).map(\.lexeme)
 }
 
 /// Splits unquoted tokens at redirect-operator boundaries into alternating
@@ -147,16 +151,16 @@ func tokenizeFilesystemWords(_ text: String) -> [String] {
 /// `["a", "2>>", "b"]`. Operator pieces carry their fd digits so they read
 /// exactly like the separate form; dup/close targets stay glued to their
 /// operator (`2>&1` never splits, so the `1` cannot pollute operands).
-func splitMidWordRedirects(_ tokens: [CommandToken]) -> [CommandToken] {
-    tokens.flatMap { token -> [CommandToken] in
+func splitMidWordRedirects(_ tokens: [ShellPipeline.Token]) -> [ShellPipeline.Token] {
+    tokens.flatMap { token -> [ShellPipeline.Token] in
         guard token.wasQuoted == false, token.wasAnsiC == false,
-            carriesSubstitution(token.decoded) == false,
-            token.decoded.contains("${") == false
+            carriesSubstitution(token.lexeme) == false,
+            token.lexeme.contains("${") == false
         else {
             return [token]
         }
-        return RedirectOperatorLexer.splitPieces(token.decoded).map {
-            CommandToken(decoded: $0, wasQuoted: false)
+        return RedirectOperatorLexer.splitPieces(token.lexeme).map {
+            ShellPipeline.Token(lexeme: $0, wasQuoted: false)
         }
     }
 }
@@ -185,7 +189,7 @@ func singleEffectiveSegment(_ text: String) -> String? {
 /// shortens its input; the depth cap is a backstop.
 private let maxSegmentDepth = 8
 
-private func expandSegment(_ text: String, depth: Int) -> [String] {
+private func expandSegment(_ text: String, depth: Int, numbers: Set<String>) -> [String] {
     let pieces = splitTopLevel(text)
     guard depth < maxSegmentDepth else { return pieces + [unscannableSegment] }
     var out: [String] = []
@@ -198,27 +202,27 @@ private func expandSegment(_ text: String, depth: Int) -> [String] {
         let dropped = stripped.map { rawPiece.hasSuffix($0) ? String(rawPiece.dropLast($0.count)) : rawPiece }
             ?? rawPiece
         if dropped.isEmpty == false {
-            for inner in substitutionInners(dropped) {
-                out.append(contentsOf: expandSegment(inner, depth: depth + 1))
+            for inner in substitutionInners(dropped, numbers: numbers) {
+                out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
             }
         }
         guard let piece = stripped else { continue }
         if let peeled = peelGrouping(piece) {
-            out.append(contentsOf: expandSegment(peeled, depth: depth + 1))
+            out.append(contentsOf: expandSegment(peeled, depth: depth + 1, numbers: numbers))
         } else if let (inner, redirect) = groupingWithRedirectTail(piece) {
             // `( cmd ) > file`: the group's commands, plus the redirect alone.
-            out.append(contentsOf: expandSegment(inner, depth: depth + 1))
+            out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
             out.append(": " + redirect)
         } else if startsWithGroupOpener(piece) {
             // A head that is still `{`/`(` but does not peel was not understood.
             out.append(unscannableSegment)
-            for inner in substitutionInners(piece) {
-                out.append(contentsOf: expandSegment(inner, depth: depth + 1))
+            for inner in substitutionInners(piece, numbers: numbers) {
+                out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
             }
         } else {
             out.append(piece)
-            for inner in substitutionInners(piece) {
-                out.append(contentsOf: expandSegment(inner, depth: depth + 1))
+            for inner in substitutionInners(piece, numbers: numbers) {
+                out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
             }
         }
     }
@@ -227,6 +231,13 @@ private func expandSegment(_ text: String, depth: Int) -> [String] {
 
 func splitTopLevel(_ text: String) -> [String] {
     splitTopLevelEvents(text).parts.map(\.piece)
+}
+
+/// The top-level pieces with the gap text after each (separator plus
+/// blanks), and the text before the first: they rejoin to `text` exactly.
+func splitTopLevelWithGaps(_ text: String) -> (prefix: String, parts: [(piece: String, gap: String)]) {
+    let events = splitTopLevelEvents(text)
+    return (events.prefix, events.parts.map { ($0.piece, $0.gap) })
 }
 
 /// One top-level piece plus the exact gap text following it (separator plus
@@ -560,7 +571,29 @@ private func peelGrouping(_ segment: String) -> String? {
 /// substitution anyway, so past this many the segment fails closed.
 let maxUnmatchedSubstitutionOpeners = 16
 
-private func substitutionInners(_ segment: String) -> [String] {
+/// The expression of an arithmetic expansion `$(( … ))`, given the text
+/// inside its outer `$( )`: one `( … )` whose opening paren closes at the
+/// very end, with no `;` or backtick. bash reads that as arithmetic and runs
+/// no command from it; `$((a);(b))` (the first paren closes early) and
+/// `$((a) )` are command substitutions, and stay one.
+private func arithmeticBody(_ inner: String) -> String? {
+    let chars = Array(inner)
+    guard chars.count >= 2, chars.first == "(", chars.last == ")",
+          chars.contains(";") == false, chars.contains("`") == false,
+          chars.contains("'") == false, chars.contains("\"") == false, chars.contains("\\") == false
+    else { return nil }
+    var depth = 0
+    for (offset, char) in chars.enumerated() {
+        if char == "(" { depth += 1 }
+        if char == ")" {
+            depth -= 1
+            if depth == 0 { return offset == chars.count - 1 ? String(chars[1..<offset]) : nil }
+        }
+    }
+    return nil
+}
+
+private func substitutionInners(_ segment: String, numbers: Set<String>) -> [String] {
     var inners: [String] = []
     let chars = Array(segment)
     var index = 0
@@ -597,7 +630,17 @@ private func substitutionInners(_ segment: String) -> [String] {
         }
         if char == "$", index + 1 < chars.count, chars[index + 1] == "(" {
             if let (inner, next) = matchDollarParen(chars, open: index + 1) {
-                inners.append(inner)
+                // `$(( $(date +%s) - start ))` is arithmetic: the expression
+                // runs nothing, only the substitutions inside it do, when
+                // every name in it holds a number (`numericShellNames`); a
+                // name's value is read as arithmetic again, so any other
+                // name fails closed.
+                if let body = arithmeticBody(inner) {
+                    inners.append(contentsOf: substitutionInners(body, numbers: numbers))
+                    if arithmeticIsStatic(body, numbers: numbers) == false { inners.append(unscannableSegment) }
+                } else {
+                    inners.append(inner)
+                }
                 index = next
                 continue
             }

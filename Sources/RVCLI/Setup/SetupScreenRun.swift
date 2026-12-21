@@ -17,6 +17,9 @@ import RVTheme
 struct SetupPerformed {
     var report: SetupReport
     var before: HostAdapterInstallationSnapshot
+    /// Setup moved a stored watch mode to the one posture
+    /// (`SetupRun.retireWatchMode`).
+    var retiredWatchMode = false
 }
 
 extension SetupRun {
@@ -77,7 +80,10 @@ extension SetupRun {
             nil
         }
         var exitCode: Int32 = report.unwiredForMissingInterpreter.isEmpty ? 0 : EX_UNAVAILABLE
-        if screen.agentsFound(findings, summary: summary) == false {
+        let watchModeGone = performed.retiredWatchMode || guardRequest == .observe
+        if screen.agentsFound(findings, summary: summary) {
+            if watchModeGone { screen.watchModeGone() }
+        } else {
             var proven = true
             if story.runsTestStop, let proof = env.proof {
                 proven = screen.testStop(
@@ -85,6 +91,7 @@ extension SetupRun {
             }
             if proven {
                 screen.verdict(findings, seconds: Date().timeIntervalSince(startedAt ?? began))
+                if watchModeGone { screen.watchModeGone() }
                 screen.after(findings)
             } else {
                 exitCode = EX_SOFTWARE
@@ -100,8 +107,7 @@ extension SetupRun {
             AdapterRuntime.setupRefusal(
                 hosts: report.unwiredForMissingInterpreter[interpreter] ?? [], interpreter: interpreter)
         }
-        let notes = observeNotice(guardRequest, env: env)
-            + serviceWarning(report, observing: observing)
+        let notes = serviceWarning(report, observing: observing)
             + direct
             + agentSkillWarning(report)
             + judgeWarning(report, env: env)
@@ -132,7 +138,7 @@ extension SetupRun {
     }
 }
 
-/// setup's stderr notes (observe, judge, skills, service, missing
+/// setup's stderr notes (watch mode gone, judge, skills, service, missing
 /// interpreters) in rv ink for a person: `rv setup: …` becomes an amber
 /// `◐ …`, `fix: …` a grey line under it. Same words, same stream.
 enum SetupNotes {

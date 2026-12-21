@@ -182,8 +182,7 @@ struct SeatbeltMachBoundaryTests {
     /// policy. Without the allow this fails at `Ld` with `permissionDenied`.
     @Test func swiftBuildSucceedsWithHardenedMachPolicy() async throws {
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/swift") else {
-            print("mach-boundary swift-build coverage=NOT-TESTED reason=no-swift-toolchain")
-            return
+            try Test.cancel("no Swift toolchain at /usr/bin/swift")
         }
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -228,7 +227,7 @@ struct SeatbeltMachBoundaryTests {
     /// trust evaluation has its own test below. Skips only when the
     /// unsandboxed control fails (no internet on this runner).
     @Test func proxiedPublicHTTPSStillSucceeds() async throws {
-        guard hostReachesPublicHTTPS(coverage: "egress") else { return }
+        try requireHostReachesPublicHTTPS()
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let code = try await cagedCurl(in: tree, ["--insecure", "-o", "page.html"])
@@ -252,7 +251,7 @@ struct SeatbeltMachBoundaryTests {
     /// never verify the chain. If this starts failing, trust evaluation
     /// became reachable from the cage: revisit the Mach policy with it.
     @Test func cagedTLSCannotFallBackToTheSystemTrustStore() async throws {
-        guard hostReachesPublicHTTPS(coverage: "trust-fallback") else { return }
+        try requireHostReachesPublicHTTPS()
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let bundle = tree.workspaceURL.appendingPathComponent("unrelated-ca.pem")
@@ -274,8 +273,7 @@ struct SeatbeltMachBoundaryTests {
             ]
         )
         guard host.output.contains("200") else {
-            print("mach-boundary trust-fallback coverage=NOT-TESTED reason=host-curl-has-no-system-trust-fallback control=\(host.status)")
-            return
+            try Test.cancel("host curl has no system trust fallback here (control exit \(host.status))")
         }
         let code = try await cagedCurl(in: tree, ["--cacert", "unrelated-ca.pem", "-o", "/dev/null"])
         #expect(code.contains("CURL-EXIT=60"))
@@ -403,18 +401,16 @@ private func shellQuote(_ value: String) -> String {
     "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }
 
-/// The unsandboxed control for the public-HTTPS tests. False, with a
-/// NOT-TESTED marker, when this runner has no internet.
-private func hostReachesPublicHTTPS(coverage: String) -> Bool {
+/// The unsandboxed control for the public-HTTPS tests: cancels the test
+/// when this runner has no internet.
+private func requireHostReachesPublicHTTPS(sourceLocation: SourceLocation = #_sourceLocation) throws {
     let control = runHost(
         executable: "/usr/bin/curl",
         arguments: ["-s", "--max-time", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com"]
     )
     guard control.output.contains("200") else {
-        print("mach-boundary \(coverage) coverage=NOT-TESTED reason=no-internet control=\(control.status)")
-        return false
+        try Test.cancel("no internet: the unsandboxed control got exit \(control.status)", sourceLocation: sourceLocation)
     }
-    return true
 }
 
 /// Runs `/usr/bin/curl <arguments> https://example.com` contained, from the

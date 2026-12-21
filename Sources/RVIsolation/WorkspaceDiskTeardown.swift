@@ -460,15 +460,11 @@ func retainRejectedImage(
         let suffix = attempt == 0 ? "" : "-\(attempt)"
         let destination = directory
             .appendingPathComponent("\(stem)-\(stamp)\(suffix).sparseimage").path
-        let verdict = RetainVerdictBox()
-        let finished = diskImagePerformWithinCancelClock {
-            verdict.value = moveRecordedImage(
-                from: source, to: destination, device: device, inode: inode
-            )
-            return true
+        let moved = diskImageValueWithinCancelClock {
+            moveRecordedImage(from: source, to: destination, device: device, inode: inode)
         }
-        guard finished != nil else { return .stopped }
-        switch verdict.value {
+        guard let moved else { return .stopped }
+        switch moved {
         case .moved: return .retained(destination)
         case .notOurs: return .notOurs
         case .nameTaken: continue
@@ -481,10 +477,6 @@ private enum RetainMove {
     case moved
     case notOurs
     case nameTaken
-}
-
-private final class RetainVerdictBox: @unchecked Sendable {
-    var value = RetainMove.nameTaken
 }
 
 /// Runs on the cancel-clock worker. `lstat` pins the recorded identity, the

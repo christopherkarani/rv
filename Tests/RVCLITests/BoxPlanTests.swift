@@ -5,6 +5,7 @@ import RVIsolation
 import RVTheme
 import Testing
 @testable import RVCLI
+import RVPresentation
 
 /// `rv box`'s functional core: argument resolution, project root, profile
 /// choice, launch shape and the exact words, all without a workspace host.

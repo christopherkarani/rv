@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 #if canImport(FoundationModels)
 import FoundationModels

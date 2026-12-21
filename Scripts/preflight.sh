@@ -78,6 +78,17 @@ Available checks:
   unsafe-total          Count of @unchecked Sendable/nonisolated(unsafe)/@preconcurrency only goes down
   test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
   disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
+  silent-skips          No bare return or printed skip marker on an environment check in Tests
+  concurrency-style     NSLock/NSCondition, queue.sync and @unchecked *Box classes only go down
+  unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
+  untyped-json          [String: Any] / JSONSerialization per file only go down (ratchet)
+  one-json-type         JSON value enums live in RVDomain only (ratchet)
+  typed-throws          Decision-core files declare what they throw (ratchet; docs/swift.md)
+  swallowed-errors      try? per decision-core file can't grow (ratchet; docs/swift.md)
+  verdict-default       No default: arm in a switch over allow/deny/ask/indeterminate (ratchet)
+  modern-idioms         filter{}.count and #expect(throws: any Error) only go down (docs/swift.md)
+  memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
+  comparable-law        Every hand-written < has a strictTotalOrderViolations test
 EOF
 }
 
@@ -150,6 +161,11 @@ check_value_types() {
   #            an AnyObject protocol, as SecretPlaceholderGroup is.
   #   rv-mcp-probe GatewaySink — the secrets gateway's `SecretResponseSink`
   #            is an `AnyObject` protocol, so the probe's sink is a class.
+  #   RVDomain/SharedState.swift Locked and OneShot — the two shared-state
+  #            primitives (a Mutex, and a Mutex plus a semaphore) that
+  #            escaping callbacks and worker threads share by reference;
+  #            a copy would be a second lock guarding nothing. Every other
+  #            RVDomain type stays a value.
   #   RVJudgePool — the judge pool's process edge (supervisor queue and
   #            timer, worker processes and their pipes, the libxpc listener
   #            and client), mirroring RVService. Its routing logic, PoolCore,
@@ -177,7 +193,7 @@ check_value_types() {
     | grep -v 'Sources/RVMCP/MCPLaunchEnd.swift:[0-9]*:final class MCPLaunchEnd: Sendable' \
     | grep -v 'Sources/RVMCP/MCPApprovals.swift:[0-9]*:public final class MCPShownCodes: Sendable' \
     | grep -v 'Sources/RVIPC/LiveEventFeed.swift:[0-9]*:private final class LiveFeedOnce: Sendable' \
-    | grep -v 'Sources/RVCLI/Keep/KeepClipboardMac.swift:[0-9]*:private final class PasteboardStamp: @unchecked Sendable' \
+    | grep -vE 'Sources/RVDomain/SharedState.swift:[0-9]+:public final class (Locked|OneShot)<Value: Sendable>: Sendable \{' \
     | grep -v 'Sources/rv-mcp-signal-probe/main.swift:.*final class Count' \
     | grep -v 'Sources/rv-mcp-probe/main.swift:.*final class GatewaySink: SecretResponseSink' \
     | grep -v 'Sources/RVMCP/CustodianSocketClient.swift:' \
@@ -592,7 +608,8 @@ pattern = r'\.testTarget\(\s*name:\s*\"([^\"]+)\"\s*,\s*dependencies:\s*\[([^\]]
 for m in re.finditer(pattern, content):
     name, deps_raw = m.group(1), m.group(2)
     deps = [d.strip().strip('\"') for d in deps_raw.split(',') if d.strip()]
-    module_deps = [d for d in deps if not d.startswith('.')]
+    # RVTestLaws: dependency-free shared test laws, not a module under test.
+    module_deps = [d for d in deps if not d.startswith('.') and d != 'RVTestLaws']
     if len(module_deps) >= 3 and name != 'RVCorpusTests':
         print(f'FAIL\t{name}\t{len(module_deps)} modules: {module_deps}')
     elif len(module_deps) == 2 and name not in ('RVCorpusTests', 'RVServiceTests', 'RVCLITests'):
@@ -697,6 +714,17 @@ ALL_CHECKS=(
   unsafe-total
   test-force-unwrap
   disabled-tests
+  silent-skips
+  concurrency-style
+  unsafe-kept
+  untyped-json
+  one-json-type
+  typed-throws
+  swallowed-errors
+  verdict-default
+  modern-idioms
+  memory-safety
+  comparable-law
 )
 
 run_check() {
@@ -735,6 +763,17 @@ run_check() {
     unsafe-total) check_agent_rule unsafe-total ;;
     test-force-unwrap) check_agent_rule test-force-unwrap ;;
     disabled-tests) check_agent_rule disabled-tests ;;
+    silent-skips) check_agent_rule silent-skips ;;
+    concurrency-style) check_agent_rule concurrency-style ;;
+    unsafe-kept) check_agent_rule unsafe-kept ;;
+    untyped-json) check_agent_rule untyped-json ;;
+    one-json-type) check_agent_rule one-json-type ;;
+    typed-throws) check_agent_rule typed-throws ;;
+    swallowed-errors) check_agent_rule swallowed-errors ;;
+    verdict-default) check_agent_rule verdict-default ;;
+    modern-idioms) check_agent_rule modern-idioms ;;
+    memory-safety) check_agent_rule memory-safety ;;
+    comparable-law) check_agent_rule comparable-law ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

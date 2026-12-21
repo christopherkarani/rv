@@ -408,13 +408,12 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv setup [--force] [--observe] [--json] [--robot] [--plain] [--no-color]"),
-                HelpRow(name: "rv setup --dry-run [--force] [--observe]"),
+                HelpRow(name: "rv setup [--force] [--json] [--robot] [--plain] [--no-color]"),
+                HelpRow(name: "rv setup --dry-run [--force]"),
                 HelpRow(name: "rv setup keys"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--force", description: "Replace occupied owned hooks (backup *.bak)"),
-                HelpRow(name: "--observe", description: "Log what rv would block instead of blocking"),
                 HelpRow(name: "--dry-run", description: "Print which hooks and service files setup would write; write nothing"),
                 HelpRow(name: "--json", description: "One rv.setup.v1 JSON document (same as --robot)"),
                 HelpRow(name: "--robot", description: "One rv.setup.v1 JSON document"),
@@ -426,7 +425,6 @@ enum HelpCatalog {
             "rv setup",
             "rv setup --dry-run",
             "rv setup --force",
-            "rv setup --observe",
             "rv setup --robot",
         ],
         nextHeading: "After setup",
@@ -626,14 +624,11 @@ enum HelpCatalog {
         sections: [
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv host [list] [--json]"),
-                HelpRow(name: "rv guard <host> [--json]"),
-                HelpRow(name: "rv watch <host> [--json]"),
                 HelpRow(name: "rv host mode [<host>] [--json]"),
-                HelpRow(name: "rv host mode <host> <block|observe|off> [--json]"),
+                HelpRow(name: "rv host mode <host> <block|off> [--json]"),
             ]),
             HelpSection(heading: "Modes", rows: [
-                HelpRow(name: "block", description: "Enforce (a host with no mode follows guard.mode)"),
-                HelpRow(name: "observe", description: "Allow, and record what would have been blocked"),
+                HelpRow(name: "block", description: "Guard it: rv stops what can't be taken back"),
                 HelpRow(name: "off", description: "Remove this host's rv hooks; rv setup skips it"),
             ]),
             HelpSection(heading: "Notes", rows: [
@@ -653,16 +648,13 @@ enum HelpCatalog {
                     name: "repair",
                     description: "A host set off stays unwired under a later gate: run rv setup"
                 ),
-                HelpRow(
-                    name: "observe",
-                    description: "Keeps rv's own protection (rv admin, rv's config) while rvd runs"
-                ),
+                HelpRow(name: "pause", description: "To loosen rv for a while: rv pause 10m, 30m or 1h"),
             ]),
         ],
         examples: [
             "rv host list",
-            "rv watch claude",
-            "rv guard cursor",
+            "rv host mode claude",
+            "rv host mode cursor off",
         ]
     )
 
@@ -1138,6 +1130,7 @@ enum HelpCatalog {
         sections: [
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv unlock <code>"),
+                HelpRow(name: "rv unlock <code> --always"),
                 HelpRow(name: "rv unlock mint -- <command>"),
                 HelpRow(name: "rv unlock list"),
                 HelpRow(name: "rv unlock clear"),
@@ -1150,6 +1143,10 @@ enum HelpCatalog {
                 HelpRow(
                     name: "redeem",
                     description: "Lets exactly that command run once; the agent then retries it"
+                ),
+                HelpRow(
+                    name: "--always",
+                    description: "Also always allows exactly that command (same words, paths and flags) in the repo the stop came from, after Touch ID or your password. Never for a stop that loses work or rewrites a shared branch"
                 ),
                 HelpRow(
                     name: "expiry",
@@ -1167,6 +1164,7 @@ enum HelpCatalog {
         ],
         examples: [
             "rv unlock a1b2c3",
+            "rv unlock a1b2c3 --always",
             "rv unlock mint -- git reset --hard",
         ]
     )

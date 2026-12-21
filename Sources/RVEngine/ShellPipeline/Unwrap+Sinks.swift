@@ -8,9 +8,9 @@ func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> P
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty { return nil }
 
-    let heredoc = extractHeredoc(trimmed)
+    let heredoc = locateHeredoc(trimmed)
     let header = heredoc?.header ?? trimmed
-    let heredocBody = heredoc?.body
+    var heredocBody = heredoc?.body
 
     let pipes = splitTopLevelPipes(header)
     guard let sinkIndex = lastExecutingSinkIndex(pipes) else {
@@ -19,6 +19,13 @@ func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> P
     let consumer = pipes[sinkIndex]
     let hasPipe = sinkIndex >= 1
     let producer: String? = hasPipe ? pipes[..<sinkIndex].joined(separator: " | ") : nil
+    // A heredoc fed to a producer other than `cat` (`python3 - <<EOF | sh`)
+    // is that program's input: the shell runs its output, which rv cannot
+    // read (`.limited`, like `curl … | sh`).
+    if heredocBody != nil, let fed = pipes[..<sinkIndex].firstIndex(where: { $0.contains("<<") }),
+       heredocFeedsPassThrough(pipes[fed]) == false {
+        heredocBody = nil
+    }
 
     if hasPipe, let payload = peelPayloadWrapper(consumer, cwd: workingDirectory) {
         return payload
@@ -28,8 +35,32 @@ func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> P
         consumer: consumer,
         producer: producer,
         heredocBody: heredocBody,
+        bodyIsLiteral: heredoc?.delimiterQuoted == true,
+        bodyIsPlaced: heredoc?.bodyRange != nil,
         cwd: workingDirectory
     )
+}
+
+/// `cat <<EOF` (no operand but the heredoc): it passes the body through
+/// as it is, so a shell it is piped to runs the body.
+private func heredocFeedsPassThrough(_ part: String) -> Bool {
+    let words = ShellPipeline.tokenize(part).map(\.lexeme)
+    guard let head = words.first, unescapeBackslashPairs(basename(head)).lowercased() == "cat" else { return false }
+    var sawHeredoc = false
+    var index = 1
+    while index < words.count {
+        let word = words[index]
+        if word.hasPrefix("<<"), word.hasPrefix("<<<") == false {
+            sawHeredoc = true
+            // A bare `<<` takes the delimiter as the next word.
+            index += word == "<<" || word == "<<-" ? 2 : 1
+        } else if word == "-" {
+            index += 1
+        } else {
+            return false
+        }
+    }
+    return sawHeredoc
 }
 
 private func peelPayloadWrapper(_ consumer: String, cwd: WorkingDirectory?) -> Peel? {
@@ -125,6 +156,8 @@ private func peelStdinExecuting(
     consumer: String,
     producer: String?,
     heredocBody: String?,
+    bodyIsLiteral: Bool,
+    bodyIsPlaced: Bool,
     cwd: WorkingDirectory?
 ) -> Peel? {
     let tokens = ShellPipeline.tokenize(consumer)
@@ -196,12 +229,31 @@ private func peelStdinExecuting(
         return .next(program, kind, cwd)
     }
     if let heredocBody, heredocBody.isEmpty == false {
+        if sawScriptFile == false, let extract = interpreterExtractor(kind),
+            bodyIsLiteral || (heredocBody.contains("$") == false && heredocBody.contains("`") == false)
+        {
+            // Unplaced (a second heredoc on the line, an odd delimiter): bash
+            // may feed another body than this one.
+            guard bodyIsPlaced else { return .limited(kind) }
+            // The body is the interpreter's own program, read by the same
+            // extractor as a quoted `-c`/`-e` payload; it is not shell text.
+            return interpreterPeel(extract(heredocBody), kind: kind, cwd: cwd)
+        }
         return .next(heredocBody, kind, cwd)
     }
     if let producer, let program = peelProducerProgram(producer) {
         return .next(program, kind, cwd)
     }
     return .limited(kind)
+}
+
+private func interpreterExtractor(_ kind: WrapperKind) -> ((String) -> InterpreterExtract)? {
+    switch kind {
+    case .python: return extractPython
+    case .node: return extractNode
+    case .ruby: return extractRuby
+    default: return nil
+    }
 }
 
 private func classifyOperand(

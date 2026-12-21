@@ -24,7 +24,7 @@ const RV_BLOCK_WIDGET = "rv-block";
 const RV_DISPLAY_BRAND = "RV";
 const RV_STOP_GLYPH = "✕";
 const RV_STOPPED_TITLE = "✕ Stopped";
-const RV_STOP_PREFIX = "✕ Stopped   ";
+const RV_STOP_PREFIX = "✕ Stopped";
 const RV_STOP_LABEL_WIDTH = 8;
 const RV_CMD_PREVIEW = 96;
 const RV_ADAPTER_ERROR_REASON = "The rv hook adapter hit an unexpected error. Run `rv doctor`.";
@@ -722,8 +722,10 @@ function cardFromReason(reason, preview) {
   };
 }
 
-// rv's stop text, one line per entry, when `reason` is one stop
-// ("\u2715 Stopped   <command> (<rule>)", then why / safer / who). Line
+// rv's stop text, one line per entry, when `reason` is one stop (the stop
+// card, "\u2715 Stopped \u00b7 <harm>" then the agent's lines and "You:",
+// or an unfinished check's "\u2715 Stopped   <command> (<rule>)" then
+// why / who). Line
 // breaks are kept; controls are dropped from each line.
 function stopLines(reason) {
   if (typeof reason !== "string") {

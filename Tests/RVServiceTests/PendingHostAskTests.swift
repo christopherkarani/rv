@@ -71,7 +71,7 @@ struct PendingHostAskServiceTests {
             JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any]
         )
         #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("\\nwho     ask "))
+        #expect(reply.stdout.contains("\\nYou:     "))
         #expect(reply.exitCode == 1)
         let listed = try await env.store.list(now: now)
         #expect(listed.count == 1)
@@ -103,7 +103,7 @@ struct PendingHostAskServiceTests {
         )
         #expect(json["decision"] as? String == "deny")
         #expect(json["decision"] as? String != "ask")
-        #expect(denyReply.stdout.contains("\\nwho     ask "))
+        #expect(denyReply.stdout.contains("\\nYou:     "))
         // The pending store (under home) is intact; the row survives by dedupe.
         #expect(try await env.store.list(now: now).count == 1)
     }
@@ -181,7 +181,7 @@ struct PendingHostAskServiceTests {
             JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any]
         )
         #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("\\nwho     ask "))
+        #expect(reply.stdout.contains("\\nYou:     "))
         let listed = try await env.store.list(now: now)
         #expect(listed.count == 1)
         #expect(listed.first?.state == .awaitingHuman)
@@ -198,7 +198,7 @@ struct PendingHostAskServiceTests {
         )
         // Step 8B: ASK renders as deny-with-guidance on the wire.
         #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("\\nwho     ask "))
+        #expect(reply.stdout.contains("\\nYou:     "))
         #if os(macOS)
         if allowOnceUnlockCode(in: reply.stdout) == nil {
             #expect(reply.stdout.contains(approveInRVLine(owner: .current)) == recorded)

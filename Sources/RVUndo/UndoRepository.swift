@@ -39,6 +39,21 @@ public enum UndoRepository {
         }
     }
 
+    /// True when no `.git` of any kind (folder, `gitdir:` file, link) is at
+    /// or above `cwd`: git finds no repository there, so a checkout run
+    /// there overwrites nothing. A `.git` rv cannot use (a worktree's file)
+    /// is a repository all the same: false.
+    public static func isOutsideEveryRepository(_ cwd: String) -> Bool {
+        guard var path = UndoKeeper.realPath(cwd) else { return false }
+        while true {
+            var info = stat()
+            if lstat(path == "/" ? "/.git" : path + "/.git", &info) == 0 { return false }
+            guard errno == ENOENT else { return false }
+            if path == "/" { return true }
+            path = (path as NSString).deletingLastPathComponent
+        }
+    }
+
     /// Why `root` is not a repository rvd may run git in, or nil when it
     /// is. Runs `git config` and `rev-parse` (hardened) after the folder
     /// checks.

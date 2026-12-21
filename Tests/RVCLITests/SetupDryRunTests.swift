@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import RVDomain
 @testable import RVCLI
+import ArgumentParser
 
 @Suite("rv setup --dry-run")
 struct SetupDryRunTests {
@@ -37,7 +38,8 @@ struct SetupDryRunTests {
         #expect(forced.contains("refresh"))
         #expect(forced.contains("(already wired)"))
         #expect(forced.contains("replace"))
-        #expect(forced.contains("watching (guard.mode observe)"))
+        #expect(forced.contains("Watch mode is gone. rv now stops only what can't be taken back."))
+        #expect(forced.contains("guard.mode observe") == false)
     }
 
     @Test func dryRunRefusesJSON() {

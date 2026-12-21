@@ -68,6 +68,15 @@ public enum UndoKeeper {
         case .gitWorkingTree:
             nothingUnsaved = keepGit(
                 into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
+        case .gitPathspecs(let pathspecs, let source):
+            if let skip = UndoPathspecs.problem(
+                pathspecs, source: source, cwd: request.cwd, root: root, git: git, deadline: deadline)
+            {
+                notes.append(skip.note)
+            } else {
+                nothingUnsaved = keepGit(
+                    into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
+            }
         case .gitUntracked:
             keepUntracked(into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
         case .paths(let paths):
@@ -176,7 +185,10 @@ public enum UndoKeeper {
     /// Whether `manifest` holds a way back: something was kept and nothing
     /// was left out, or there was nothing unsaved to lose.
     public static func keptWholly(_ manifest: UndoManifest) -> Bool {
-        if manifest.notes == [nothingUnsavedNote] { return true }
+        // Nothing unsaved, or no file yet where a write lands: nothing to lose.
+        if manifest.notes == [nothingUnsavedNote] || manifest.notes == [UndoOutside.nothingReplacedNote] {
+            return true
+        }
         return manifest.kind != .skipped && manifest.notes.isEmpty
     }
 

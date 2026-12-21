@@ -241,17 +241,29 @@ jobs:
       # here and run in the non-blocking step at the end of this job. The
       # watchdog names and kills a hang (pgrep tree) at 30 min instead of
       # the job timeout cancelling it with no hint at 40.
+      # Tests attach what a failure message cuts (every fuzz input, every
+      # metamorphic finding); the artifact step below keeps them.
       - name: Swift tests
         run: |
           set -o pipefail
+          mkdir -p "$RUNNER_TEMP/attachments"
           # Failed tests get one more run alone (Scripts/ci-retry-failed.py);
           # a pass there is a ::warning, not a red PR.
           if ! Scripts/ci-retry-failed.py 'swift test' "$RUNNER_TEMP/xunit-swift-test" -- \
-            Scripts/ci-watchdog.sh 1800 swift test --skip "$(Scripts/ci-timing-tests.sh pattern)" 2>&1 \
+            Scripts/ci-watchdog.sh 1800 swift test --skip "$(Scripts/ci-timing-tests.sh pattern)" \
+            --attachments-path "$RUNNER_TEMP/attachments" 2>&1 \
             | tee "$RUNNER_TEMP/swift-test.log"; then
             Scripts/ci-test-failures.sh 'swift test' "$RUNNER_TEMP/swift-test.log"
             exit 1
           fi
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: test-attachments-linux-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/attachments
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: ~/.config/rv untouched by swift test
         run: |
@@ -417,13 +429,15 @@ jobs:
       # keeps it away from the runner's configuration. SwiftPM's lock files
       # in /tmp belong to the runner, and the kernel does not let root
       # reopen another user's file in a sticky directory.
+      # About 103 of these pass as root: root-only skips and the cancelled
+      # "unreadable half" of two ProcFS tests no longer count as passed.
       - name: Secrets gateway peer binding as root (strict)
         if: ${{ !cancelled() }}
         run: |
           sudo git config --global --add safe.directory "$GITHUB_WORKSPACE"
           sudo find /tmp -maxdepth 1 -name '*.build*.lock' -delete
           sudo env "PATH=$PATH" HOME=/root RV_LINUX_PEER_STRICT=1 \
-            Scripts/require-tests-ran.sh --suites 6 100 timeout 900 swift test --skip-build \
+            Scripts/require-tests-ran.sh --suites 6 95 timeout 900 swift test --skip-build \
             --filter 'ProcFS|GatewayPeerBindingTests|SecretGatewayLinuxPeerTests|SecretGatewayLinuxAttackTests'
 
       # The two tests that need root, by name and with no skip allowed;
@@ -488,15 +502,35 @@ jobs:
   # it, the macOS pool has five runners, and every merge burst used to hold
   # one for 26 minutes while open PRs waited. Main gets the whole Darwin
   # grade (macos-full.yml, which runs these suites in hook grade) nightly.
+  #
+  # Self-hosted Mac (repo variable RV_MAC_RUNNER=1): the job goes to the
+  # runner labelled `rv-mac` instead of the GitHub queue, but only for PRs
+  # from this repository's own branches; a fork PR always gets a GitHub
+  # Mac (and fork workflows need a maintainer's approval). On that runner
+  # the job keeps `.build` between runs (a symlink outside the checkout),
+  # uses the toolchain already installed there, and skips the box door
+  # steps that need sudo. Set RV_MAC_RUNNER to 0 to go back to GitHub.
   macos-essentials:
     name: macos essentials
     if: github.event_name == 'pull_request'
-    runs-on: macos-26
+    runs-on: ${{ (vars.RV_MAC_RUNNER == '1' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","rv-mac"]') || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
+      # Self-hosted: an incremental build in a directory that outlives the
+      # checkout's clean (one runner, one job at a time).
+      - name: Persistent build directory (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          set -euo pipefail
+          keep="${RV_RUNNER_BUILD_DIR:?RV_RUNNER_BUILD_DIR is set in the runner .env}"
+          mkdir -p "$keep"
+          rm -rf .build
+          ln -s "$keep" .build
+
       - name: Cache Swift toolchain
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |
@@ -511,6 +545,7 @@ jobs:
       # the Metal toolchain cryptex path, which is random per runner, so an
       # incremental rebuild fails spawning `metal` (SwiftTerm shaders).
       - name: Cache SwiftPM packages
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |
@@ -539,11 +574,13 @@ jobs:
           set -o pipefail
           skip="injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
           failed=''
+          mkdir -p "$RUNNER_TEMP/attachments"
           for product in RVServiceTests RVCLITests; do
             printf '== %s\n' "$product"
             if ! Scripts/ci-retry-failed.py "$product" "$RUNNER_TEMP/xunit-$product" -- \
               Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
-              --test-product "$product" --filter "$product" --skip "$skip" 2>&1 \
+              --test-product "$product" --filter "$product" --skip "$skip" \
+              --attachments-path "$RUNNER_TEMP/attachments" 2>&1 \
               | tee "$RUNNER_TEMP/darwin-swift-$product.log"; then
               failed="$failed $product"
             fi
@@ -552,6 +589,14 @@ jobs:
             Scripts/ci-test-failures.sh "$product" "$RUNNER_TEMP/darwin-swift-$product.log"
           done
           [ -z "$failed" ]
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: test-attachments-darwin-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/attachments
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Timing tests (non-blocking)
         if: ${{ !cancelled() }}
@@ -573,8 +618,10 @@ jobs:
       # tests so the development trust they install cannot colour them, and
       # the trust is always removed. Micro-VM walls need nested
       # virtualization, which hosted runners lack: this proves the cage.
+      # Needs sudo and writes /Library/Application Support/RV: GitHub
+      # Macs only, never a developer's own Mac.
       - name: Install development peer trust
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
         run: |
           set -euo pipefail
           bin="$(Scripts/swift-6.4 build --show-bin-path)"
@@ -582,7 +629,7 @@ jobs:
             --host "$bin/rv-workspace-host" --service "$bin/rvd" --cli "$bin/rv"
 
       - name: Box door, breakout suite and start time
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
         run: |
           python3 Scripts/box-door-proof.py \
             --cli "/Library/Application Support/RV/phase2a-development/rv" \
@@ -597,7 +644,7 @@ jobs:
           retention-days: 30
 
       - name: Remove development peer trust
-        if: always()
+        if: ${{ always() && runner.environment == 'github-hosted' }}
         run: |
           if [ -e "/Library/Application Support/RV/peer-trust.json" ]; then
             sudo Scripts/phase2a-development-trust.sh uninstall

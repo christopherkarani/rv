@@ -6,6 +6,7 @@ import RVPolicy
 import RVPresentation
 import RVService
 import RVTUI
+import RVTheme
 #if os(macOS) || os(Linux)
 import RVIsolation
 #endif
@@ -44,6 +45,8 @@ struct DoctorEnvironment {
     var week: DoctorWeekSummary? = nil
     /// rvd's health log over the last day, when it was not quiet.
     var rvdHealth: String? = nil
+    /// rvd's answer rate over the last week in one line (`RVDUptime`).
+    var rvdUptime: String? = nil
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -57,6 +60,10 @@ struct DoctorEnvironment {
         let unattached: Int
         if case .summary(let summary) = leftovers { unattached = summary.unattachedImageFiles } else { unattached = 0 }
         let paths = OwnedPaths(home: home)
+        let health = RVDHealthLog.live(home: home.rawValue).read()
+        let missNotes = HookMissNotes.read(
+            url: HookMissNotes.url(configDirectory: URL(fileURLWithPath: paths.configDirectory)),
+            now: Int64(Date().timeIntervalSince1970))
         return DoctorEnvironment(
             home: home,
             pathEntries: pathEntries,
@@ -73,9 +80,7 @@ struct DoctorEnvironment {
             wiredMemory: WiredAgentsRecord(
                 configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
             ).read(),
-            missNotes: HookMissNotes.read(
-                url: HookMissNotes.url(configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory)),
-                now: Int64(Date().timeIntervalSince1970)),
+            missNotes: missNotes,
             rvdInstances: RvdInstanceProbe.live(home: home.rawValue).instances(),
             more: { diagnostics, judgeEnabled in
                 DoctorMoreProbes.live(
@@ -83,7 +88,8 @@ struct DoctorEnvironment {
                     judgeEnabled: judgeEnabled, unattachedImageFiles: unattached)
             },
             week: DoctorHistoryRun.week(home: home, now: Int64(Date().timeIntervalSince1970)),
-            rvdHealth: rvdHealthLine(RVDHealthLog.live(home: home.rawValue).read(), now: Date())
+            rvdHealth: rvdHealthLine(health, now: Date()),
+            rvdUptime: RVDUptime.make(events: health, misses: missNotes, now: Date()).line
         )
     }
 
@@ -348,18 +354,23 @@ enum DoctorRun {
         }
         model.week = environment.week
         model.rvdHealth = environment.rvdHealth
-        model.modeWord = modeWord(GuardModeResolution.resolve(
-            GuardConfig.read(home: environment.home), host: nil,
-            environment: ProcessInfo.processInfo.environment
-        ))
+        model.rvdUptime = environment.rvdUptime
+        let config = GuardConfig.read(home: environment.home)
+        model.modeWord = modeWord(
+            GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
+            paused: config.activePause(at: Date()) != nil)
         return model
     }
 
-    /// Q1's mode words: `guarding` blocks, `watching` logs what rv would stop.
-    static func modeWord(_ mode: GuardMode) -> String {
+    /// rv's one posture, `guarding`. Watch mode is gone (0.4.0): the owner's
+    /// `rv pause` reads `paused`, and a watch mode still stored from before
+    /// says it is not guarding and what moves it.
+    static let notGuarding = "not guarding (rv setup fixes it)"
+
+    static func modeWord(_ mode: GuardMode, paused: Bool = false) -> String {
         switch mode {
         case .enforce: CommandVocabulary.PlannedWord.guarding
-        case .observe: CommandVocabulary.PlannedWord.watching
+        case .observe: paused ? "paused" : notGuarding
         }
     }
 

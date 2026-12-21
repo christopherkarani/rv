@@ -1,0 +1,3 @@
+# JSON value enums declared outside RVDomain (only goes down)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+outside-rvdomain 2

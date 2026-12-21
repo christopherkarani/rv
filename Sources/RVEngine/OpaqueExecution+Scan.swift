@@ -80,13 +80,11 @@ package func observeTexts(_ command: ShellCommand) -> ObserveTexts {
 }
 
 /// Byte-for-byte equality (`==` on String is canonical equivalence). The
-/// readers of one feed share one string, so shared storage answers in O(1).
+/// readers of one feed share one string, so shared storage answers in O(1)
+/// (macOS 26 and Linux; older macOS compares the bytes).
 package func sameBytes(_ lhs: String, _ rhs: String) -> Bool {
     guard lhs.utf8.count == rhs.utf8.count else { return false }
-    let shared = lhs.utf8.withContiguousStorageIfAvailable { left in
-        rhs.utf8.withContiguousStorageIfAvailable { right in left.baseAddress == right.baseAddress }
-    }
-    if shared == true { return true }
+    if #available(macOS 26, *), lhs.utf8.span.isIdentical(to: rhs.utf8.span) { return true }
     return lhs.utf8.elementsEqual(rhs.utf8)
 }
 
@@ -168,7 +166,7 @@ struct ScanState {
 
 /// A simple command of the line, with what it reads and runs.
 struct LineCommand {
-    let tokens: [CommandToken]
+    let tokens: [ShellPipeline.Token]
     /// The body its last `<<` reads; nil when it has none or the body was
     /// not found.
     let heredoc: ShellLexer.Heredoc?
@@ -236,7 +234,7 @@ extension OpaqueExecution {
                 let tokens = ShellLexer.words(outer.text)
                 var heredoc: ShellLexer.Heredoc?
                 for token in tokens where token.wasQuoted == false {
-                    let op = redirectOperator(token.decoded)
+                    let op = redirectOperator(token.lexeme)
                     if op == "<<" || op == "<<-" { heredoc = heredocs.popFirst() }
                 }
                 classify(tokens, groups: outer.groups, into: &line, nesting: nesting, state: &state)
@@ -257,15 +255,15 @@ extension OpaqueExecution {
     /// Line-wide facts one command shows: a compound command, a
     /// definition, `coproc`/`>&p`, `hash -p`, `exec < …`.
     private static func classify(
-        _ tokens: [CommandToken], groups: [String], into line: inout Line, nesting: Int, state: inout ScanState
+        _ tokens: [ShellPipeline.Token], groups: [String], into line: inout Line, nesting: Int, state: inout ScanState
     ) {
         var index = 0
         while index < tokens.count, tokens[index].wasQuoted == false,
-              isAssignment(tokens[index].decoded) || tokens[index].decoded == "!"
+              isAssignment(tokens[index].lexeme) || tokens[index].lexeme == "!"
         {
             index += 1
         }
-        if tokens.contains(where: { mentionsName($0.decoded, "BASH_ENV") || mentionsName($0.decoded, "ENV") }) {
+        if tokens.contains(where: { mentionsName($0.lexeme, "BASH_ENV") || mentionsName($0.lexeme, "ENV") }) {
             // `BASH_ENV=/dev/stdin bash -c true`, `set -a; ENV=…; sh -i`: a
             // shell reads that file first. Checked for every command,
             // assignment-only ones included.
@@ -273,36 +271,36 @@ extension OpaqueExecution {
         }
         guard index < tokens.count else { return }
         let first = tokens[index]
-        let word = first.wasQuoted ? "" : first.decoded
-        let name = commandName(first.decoded)
+        let word = first.wasQuoted ? "" : first.lexeme
+        let name = commandName(first.lexeme)
         if compoundWords.contains(word) || groups.isEmpty == false { line.complex = true }
         if word == "coproc" { line.opaque = true }
         for (position, token) in tokens.enumerated() where token.wasQuoted == false {
-            let op = redirectOperator(token.decoded)
-            if op == ">&" || op == "<&", tokens.dropFirst(position + 1).first?.decoded == "p" { line.opaque = true }
+            let op = redirectOperator(token.lexeme)
+            if op == ">&" || op == "<&", tokens.dropFirst(position + 1).first?.lexeme == "p" { line.opaque = true }
         }
         if let names = definedFunctionNames(tokens, from: index, groups: groups) {
             for defined in names { define(defined, into: &line, state: &state) }
         }
         if name == "alias" {
-            for argument in tokens.dropFirst(index + 1) where argument.decoded.hasPrefix("-") == false {
-                guard let equals = argument.decoded.firstIndex(of: "=") else { continue }
-                define(String(argument.decoded[..<equals]), into: &line, state: &state)
-                flatten(String(argument.decoded[argument.decoded.index(after: equals)...]), into: &line, nesting: nesting + 1, state: &state)
+            for argument in tokens.dropFirst(index + 1) where argument.lexeme.hasPrefix("-") == false {
+                guard let equals = argument.lexeme.firstIndex(of: "=") else { continue }
+                define(String(argument.lexeme[..<equals]), into: &line, state: &state)
+                flatten(String(argument.lexeme[argument.lexeme.index(after: equals)...]), into: &line, nesting: nesting + 1, state: &state)
             }
         }
         if variableSetters.contains(name),
-           setsDynamicName(name, droppingRedirects(Array(tokens.dropFirst(index + 1))).map(\.decoded))
+           setsDynamicName(name, droppingRedirects(Array(tokens.dropFirst(index + 1))).map(\.lexeme))
         {
             // `export "$(cat vars)"`, `declare -n r=$v`: the variable it
             // sets may be `BASH_ENV` or `ENV`.
             state.setsShellStartup = true
         }
-        if name == "hash", tokens.dropFirst(index + 1).contains(where: { $0.decoded == "-p" || $0.decoded.contains("=") }) {
+        if name == "hash", tokens.dropFirst(index + 1).contains(where: { $0.lexeme == "-p" || $0.lexeme.contains("=") }) {
             // `hash -p /usr/bin/base64 echo` makes `echo` run another program.
             line.opaque = true
         }
-        if case .none = commandStart(tokens), tokens.contains(where: { commandName($0.decoded) == "exec" }),
+        if case .none = commandStart(tokens), tokens.contains(where: { commandName($0.lexeme) == "exec" }),
            redirectsInput(tokens)
         {
             // `exec < f`, `exec 0<&3`, `exec 0>&3`: later readers read that.
@@ -382,8 +380,8 @@ extension OpaqueExecution {
 
     /// `name() …`, `name () …`, `function name …`: the names defined.
     /// A definition whose body is not a group is opaque (zsh `f() cmd`).
-    private static func definedFunctionNames(_ tokens: [CommandToken], from index: Int, groups: [String]) -> [String]? {
-        let words = tokens.dropFirst(index).map(\.decoded)
+    private static func definedFunctionNames(_ tokens: [ShellPipeline.Token], from index: Int, groups: [String]) -> [String]? {
+        let words = tokens.dropFirst(index).map(\.lexeme)
         guard let first = words.first else { return nil }
         if first == "function", tokens[index].wasQuoted == false {
             let names = words.dropFirst().prefix { $0 != "()" }.map { $0.hasSuffix("()") ? String($0.dropLast(2)) : $0 }

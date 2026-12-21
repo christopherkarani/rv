@@ -8,7 +8,7 @@ const RV_BINARY = "__RV_BINARY__";
 const RV_HOOK_TIMEOUT_MS = 15000;
 const RV_TOAST_TIMEOUT_MS = 1500;
 const RV_TOAST_TITLE = "\u2715 Stopped";
-const RV_STOP_PREFIX = "\u2715 Stopped   ";
+const RV_STOP_PREFIX = "\u2715 Stopped";
 const RV_CMD_PREVIEW = 96;
 const RV_MISSING_COMMAND =
   "rv received a shell hook with no command text and blocked the command. Run it in Terminal.";
@@ -326,8 +326,10 @@ function formatToastMessage(mapped, command) {
   return lines.join("\n").slice(0, 280);
 }
 
-// rv's stop text, one line per entry, when `reason` is one stop
-// ("\u2715 Stopped   <command> (<rule>)", then why / safer / who). Line
+// rv's stop text, one line per entry, when `reason` is one stop (the stop
+// card, "\u2715 Stopped \u00b7 <harm>" then the agent's lines and "You:",
+// or an unfinished check's "\u2715 Stopped   <command> (<rule>)" then
+// why / who). Line
 // breaks are kept; controls are dropped from each line.
 function stopLines(reason) {
   if (typeof reason !== "string") {

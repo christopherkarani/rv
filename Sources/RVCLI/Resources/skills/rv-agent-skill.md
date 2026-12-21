@@ -12,22 +12,22 @@ not an error to work around.
 
 ## Reading a denial
 
-- **Hook deny.** Every stop has the same lines:
+- **Hook deny.** A rule's stop reads like this:
 
   ```
-  ✕ Stopped   git reset --hard (core.git/reset-hard)
-  why     destroys uncommitted changes
-  safer   git status
-  who     ask Chris to run  rv unlock a1b2c3
+  ✕ Stopped · throws away changes you haven't committed
+  rv stopped this: it throws away changes you haven't committed.
+  Do now:  git stash  (sets them aside; git stash pop brings them back)
+  If Chris wants it: ask them to run  rv unlock a1b2c3,
+           then wait with  rv wait a1b2c3  and run it once.
+  You:     rv unlock a1b2c3  runs it once; rv keeps a copy first
   ```
 
-  The first line names the command and the rule that stopped it. `why` is
-  the reason. `safer`, when present, is a command rv allows here; you
-  may run it instead. `who` is the one step a person takes: the human named
-  there runs it, never you. A code in it is for the human, not for you.
-- **Needs approval.** A `who` line that says to approve it in RV, or that
-  carries an unlock code, means rv staged the action for review. After
-  the human says it is approved, retry the exact same command once.
+  Don't retry it or a variant. `Do now` is a command rv allows; you may run
+  it instead. A code and the `You:` line are for the human, never for you.
+  An unfinished check reads `✕ Stopped   <command> (<rule>)`, `why`, `who`.
+- **Needs approval.** A code, or a line saying to approve it in RV, means rv
+  staged the action. Once the human says it is approved, retry it once.
 - **Egress refusal.** A network request gets HTTP 403 (or 407) with a JSON body
   whose `schema` is `rv.egress.denied.v1`. Read these fields:
   - `reason`: `denied-policy` (the policy does not allow this host),

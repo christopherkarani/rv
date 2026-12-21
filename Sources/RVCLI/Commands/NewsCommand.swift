@@ -221,6 +221,15 @@ enum ReleaseNotes {
     }
 
     static let byVersion: [String: [ReleaseNote]] = [
+        "0.3.2": [
+            ReleaseNote("rv claude, codex, agy, pi, opencode: your agent gets its own computer"),
+            ReleaseNote("rv undo rewinds what the agent did in its last turn"),
+            ReleaseNote("If rvd does not answer, agent commands no longer all stop"),
+            ReleaseNote("rvd stays fast on a busy Mac and restarts itself if it hangs"),
+            ReleaseNote("Fewer false stops: rv reads commands the way the shell does"),
+            ReleaseNote("A quiet log: commands rv lets run are no longer near misses"),
+            ReleaseNote("rv unlock CODE --always lets that exact command run from now on"),
+        ],
         "0.3.1": [
             ReleaseNote("rv claude, codex, agy, pi, opencode: your agent gets its own computer"),
             ReleaseNote("rv undo rewinds what the agent did in its last turn"),

@@ -24,6 +24,15 @@ import RVEngine
 ///   `/var/folders/../T/x`): every target spelled out, resolved, at least
 ///   one level below the temp root, followed through no symlink;
 ///   `/tmp` itself, globs and variables still stop;
+/// - after a `cd` into a temp folder, a plain `rm` of named paths below it
+///   (`cd /tmp/x/scratch && rm -rf build`, `TempCleanup`);
+/// - a checkout or restore of named files inside the repository
+///   (`git checkout -- Package.resolved`, `git checkout origin/x -- Sources`,
+///   `git restore Package.resolved`), copy first: it runs only once rv has
+///   kept every unsaved change it could overwrite (`copyFirstRules`,
+///   `UndoHookPoint.keepFirst`); a copy rv cannot keep whole stops it;
+/// - a move inside the home folder that deletes nothing
+///   (`movesWithinHomeRules`);
 /// - the disk-admin rules named in `benignDiskRules` (`umount -f`,
 ///   `losetup`, `btrfs balance`, `dmsetup create`, `nbd-client`, ...);
 ///   every other `system.disk` rule (`zfs destroy`, `lvremove`, `btrfs
@@ -42,6 +51,18 @@ enum LeanStops {
         "dd-overwrite-general",
     ].map { RuleID(pack: .coreFilesystem, pattern: $0) })
 
+    /// `mv` of a folder or file in the home folder to another place in it
+    /// (`mv ~/proj/a ~/proj/old/a`): cut when every path is spelled out,
+    /// unprotected, not `.git`, the sources at least two levels below home
+    /// (`~/Documents` itself keeps its stop), the destination strictly below
+    /// home and outside the temp folders, and nothing in the command
+    /// deletes (`mv ~/proj /tmp/x && rm -rf /tmp/x` and `mv ~/proj ./build
+    /// && rm -rf build` stay stopped). A rename loses nothing; a file it
+    /// replaces is copied first (`UndoPlan.outsideTarget`).
+    static let movesWithinHomeRules: Set<RuleID> = [
+        RuleID(pack: .coreFilesystem, pattern: "mv-sensitive-source-root-home"),
+    ]
+
     /// The `system.disk` rules lean cuts: each mounts, attaches, stops,
     /// rebalances or (re)creates a mapping and loses no data. Every other
     /// disk rule (destroys, removes, shrinks, repairs, array creates) stops.
@@ -54,36 +75,74 @@ enum LeanStops {
     /// Whether `result`, the verdict for `command`, alone is on the cut
     /// list. `cwd` bounds in-repo cleanup: a target at or above it is never
     /// cut.
-    static func isCut(_ result: EvaluationResult, command: String, cwd: WorkingDirectory?) -> Bool {
+    static func isCut(
+        _ result: EvaluationResult, command: String, cwd: WorkingDirectory?, home: HomePath? = nil
+    ) -> Bool {
         guard case .deny(let deny) = result.decision else { return false }
         if result.analysis.innermost == .unwrapLimited { return false }
+        if movesWithinHomeRules.contains(deny.ruleID) {
+            guard let home, case .move(let sources, let destination)? = result.analysis.filesystemAction
+            else { return false }
+            return movesWithinHome(sources: sources, destination: destination, home: home, cwd: cwd)
+        }
         if deny.ruleID.pack == .systemDisk {
             return benignDiskRules.contains(deny.ruleID)
+        }
+        if deny.ruleID == homeRedirectRule {
+            return result.analysis.gitAction == nil && cutsHomeRedirect(command, cwd: cwd, home: home)
         }
         if inRepoCleanupRules.contains(deny.ruleID) {
             guard let action = result.analysis.filesystemAction else { return false }
             return cleansInsideRepository(action, cwd: cwd) || cleansTemporary(action, cwd: cwd)
         }
+        if result.analysis == .unknown, isWriteRule(deny.ruleID) {
+            // A compound segment (`kill $(cat f)`, `a 'x|y' > log`) carries
+            // no whole analysis: read every action it is made of instead.
+            guard let cwd else { return false }
+            let context = FilesystemAnalysisContext(
+                workingDirectory: cwd,
+                repositoryRoot: FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue))
+            let actions = directoryTrackedFilesystemActions(ShellCommand(rawValue: command), context: context)
+            // A dynamic command head the reader claims as a write
+            // (`flock f -c 'true; $(printf rm) -rf ~'`) is a program rv
+            // cannot name, never a write to cut.
+            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
+            return actions.isEmpty == false
+                && actions.allSatisfy { action in
+                    action.targets.contains(where: { heads.contains($0.apparent) }) == false
+                        && (readsOnly(action) || cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd))
+                }
+        }
         switch BuiltinRule(deny.ruleID) {
         case .remoteBranchMutation?:
             guard case .push(_, let refspec, .none)? = result.analysis.gitAction else { return false }
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
-        case .outOfRepoWrite?:
+        case .outOfRepoWrite?, .unresolvedPath?:
             guard let action = result.analysis.filesystemAction else { return false }
-            return writesWithoutDeleting(action) || cleansTemporary(action, cwd: cwd)
-        case .unresolvedPath?:
-            // No repository to measure against (an agent started in `~` or
-            // a fresh folder): a write that deletes nothing, to a path rv
-            // can spell, is the out-of-repo write above.
-            guard let action = result.analysis.filesystemAction else { return false }
-            return (writesWithoutDeleting(action) && action.targets.allSatisfy(isSpelledOut))
-                || cleansTemporary(action, cwd: cwd)
+            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
+            return action.targets.contains(where: { heads.contains($0.apparent) }) == false
+                && cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
         default:
             return false
         }
     }
 
-    /// Whether lean lets `result` run: it is cut, and every command it is
+    /// Whether one filesystem action under an out-of-repo write or an
+    /// unresolved-path deny is on the cut list.
+    private static func cutsAction(_ action: FilesystemAction, rule: BuiltinRule?, cwd: WorkingDirectory?) -> Bool {
+        if rule == .outOfRepoWrite {
+            return writesWithoutDeleting(action) || cleansTemporary(action, cwd: cwd)
+        }
+        // No repository to measure against (an agent started in `~` or
+        // a fresh folder): a write that deletes nothing, to a path rv
+        // can spell, is the out-of-repo write above.
+        // A read deletes and writes nothing, wherever it is (secret
+        // files and rv's own stop on their own rules first).
+        return (writesWithoutDeleting(action) && action.targets.allSatisfy(isSpelledOut))
+            || readsOnly(action) || cleansTemporary(action, cwd: cwd)
+    }
+
+    /// What lean needs to let `result` run, when it is cut, and every command it is
     /// made of (each chained segment, launched command and shell payload,
     /// read on its own by `segmentVerdict`) allows or is cut too, so a cut
     /// first segment never hides a stop behind it
@@ -93,42 +152,104 @@ enum LeanStops {
     /// A compound command has no whole-command analysis (`.unknown`): its
     /// rule must be one lean can cut, and its segments decide, at least one
     /// of them a cut stop.
-    static func demotes(
+    ///
+    /// Returns the copies (`CopyFirst`) a copy-first cut runs only after
+    /// (empty when none is needed), or nil when it stops. Each is kept whole
+    /// before the command runs, or the command stops
+    /// (`UndoHookPoint.keepFirst`).
+    static func demotion(
         _ result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?,
         segmentVerdict: ((ShellCommand) -> EvaluationResult)?
-    ) -> Bool {
-        guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID) else { return false }
-        let wholeCut = isCut(result, command: command.rawValue, cwd: cwd)
-        if result.analysis != .unknown, wholeCut == false { return false }
-        guard let segmentVerdict else { return false }
-        let segments = ObserveFloor.catastropheSegments(command, inTime: { true }) ?? []
+    ) -> [CopyFirst]? {
+        guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID) else { return nil }
+        var copies: [CopyFirst] = []
+        var wholeCut = isCut(result, command: command.rawValue, cwd: cwd, home: home)
+        if wholeCut, deny.ruleID == homeRedirectRule {
+            copies += homeRedirectCopies(command.rawValue, cwd: cwd, home: home)
+        }
+        if let target = copyFirstTarget(result, segment: command.rawValue) {
+            guard let cwd else { return nil }
+            copies.append(CopyFirst(cwd: cwd.rawValue, target: target))
+            wholeCut = true
+        }
+        // A chain whose first command a plain launcher runs (`nohup a > log
+        // 2>&1 & b`) reads as that launcher around the compound: its
+        // segments decide, as for any compound.
+        let compound = result.analysis.innermost == .unknown
+            && result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout].contains($0) }
+        if compound == false, wholeCut == false { return nil }
+        guard let segmentVerdict else { return nil }
+        // A data heredoc's lines (`<?xml …?>`) are no segments of their own.
+        let masked = ShellCommand(rawValue: maskNonExecutingHeredocBodies(command.rawValue))
+        let segments = ObserveFloor.catastropheSegments(masked, inTime: { true }) ?? []
+        let chain = ChainPlaces(command: command, cwd: cwd, home: home)
         // A `cd` moves every later segment away from the folder it is read
         // in, so a segment read on its own means little: a segment's
         // in-repo cleanup cut means nothing, and `rm -r Documents` after
         // `cd ~` reads as an in-repo delete. Every filesystem action is then
         // read again in the folder the `cd` leaves, and each must write
         // without deleting, to a path rv can place; those writes carry the
-        // cut (`mkdir -p ~/x && cd ~/x && echo hi > README.md`).
+        // cut (`mkdir -p ~/x && cd ~/x && echo hi > README.md`). The one
+        // delete that may follow a `cd` is temp cleanup: every `cd` before
+        // it into a temp folder, its targets below that folder
+        // (`cd /tmp/x/scratch && rm -rf build`, `TempCleanup`).
         let movesDirectory = segments.contains(where: changesDirectory)
+        let temporary = movesDirectory ? TempCleanup.segments(chain) : []
         var cutSegment = wholeCut
         if movesDirectory {
-            guard let tracked = trackedWritesOnly(command, cwd: cwd, home: home) else { return false }
+            guard let tracked = trackedWritesOnly(
+                command, cwd: cwd, home: home, cleanedTemporary: temporary.flatMap(\.targets))
+            else { return nil }
             cutSegment = cutSegment || (tracked && result.analysis == .unknown && isWriteRule(deny.ruleID))
         }
         for segment in segments {
+            if temporary.contains(where: { $0.segment == segment }) {
+                cutSegment = true
+                continue
+            }
             let read = segmentVerdict(ShellCommand(rawValue: segment))
             switch read.decision {
             case .allow:
                 continue
             case .indeterminate:
-                return false
+                return nil
             case .deny(let segmentDeny):
-                guard isCut(read, command: segment, cwd: cwd) else { return false }
-                if movesDirectory, inRepoCleanupRules.contains(segmentDeny.ruleID) { return false }
+                if copyFirstRules.contains(segmentDeny.ruleID) {
+                    guard let target = copyFirstTarget(read, segment: segment),
+                          let folders = chain.folders(before: segment)
+                    else { return nil }
+                    copies += folders.map { CopyFirst(cwd: $0, target: target) }
+                    cutSegment = true
+                    continue
+                }
+                if segmentDeny.ruleID == homeRedirectRule {
+                    // Read in every folder a `cd` before it may leave: a
+                    // relative `> .zshrc` after `cd ~` lands in home.
+                    let here = movesDirectory ? chain.folders(before: segment) : cwd.map { [$0.rawValue] }
+                    // Each with what the segment runs besides its redirects.
+                    guard let folders = here, folders.isEmpty == false else { return nil }
+                    for folder in folders {
+                        guard let kept = homeRedirectCut(
+                            segment, cwd: WorkingDirectory(validating: folder), home: home, verdict: segmentVerdict)
+                        else { return nil }
+                        copies += kept
+                    }
+                    cutSegment = true
+                    continue
+                }
+                guard isCut(read, command: segment, cwd: cwd, home: home) else { return nil }
+                if movesDirectory, inRepoCleanupRules.contains(segmentDeny.ruleID) { return nil }
+                if movesWithinHomeRules.contains(segmentDeny.ruleID),
+                   chain.deletesNothing(command) == false { return nil }
                 cutSegment = true
             }
         }
-        return cutSegment
+        if result.analysis != .unknown, movesWithinHomeRules.contains(deny.ruleID),
+           chain.deletesNothing(command) == false { return nil }
+        guard cutSegment else { return nil }
+        var unique: [CopyFirst] = []
+        for copy in copies where unique.contains(copy) == false { unique.append(copy) }
+        return unique
     }
 
     /// After a `cd`: whether every filesystem action, each read in the
@@ -137,7 +258,7 @@ enum LeanStops {
     /// that is neither protected nor `.git`. Nil: one deletes or cannot be
     /// placed (lean does not cut the command). True: at least one writes.
     private static func trackedWritesOnly(
-        _ command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?
+        _ command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?, cleanedTemporary: [String] = []
     ) -> Bool? {
         guard let cwd else { return nil }
         let context = FilesystemAnalysisContext(
@@ -147,6 +268,11 @@ enum LeanStops {
         let actions = directoryTrackedFilesystemActions(command, context: context)
         for action in actions {
             if case .read = action { continue }
+            // Temp cleanup proven in the folder it runs in (`TempCleanup`).
+            if case .delete = action, action.targets.isEmpty == false,
+               action.targets.allSatisfy({ cleanedTemporary.contains(LexicalPath.normalized($0.canonical)) }) {
+                continue
+            }
             guard writesWithoutDeleting(action),
                   action.targets.allSatisfy({ $0.canonical.hasPrefix("/") && $0.resolution != .uncertain })
             else { return nil }
@@ -159,16 +285,30 @@ enum LeanStops {
     /// git would accept for one), and no config that rewrites the push
     /// (`git -c remote.origin.push=+…`, `--config-env`, `GIT_CONFIG_*`).
     static func isPlainPush(_ command: String) -> Bool {
-        let words = ShellPipeline.tokenize(command).map(\.lexeme)
+        let tokens = ShellPipeline.tokenize(command)
+        let words = tokens.map(\.lexeme)
         guard let push = words.firstIndex(of: "push") else { return false }
         let before = words[..<push]
         if before.contains(where: { $0.hasPrefix("-c") || $0.hasPrefix("--config-env") || $0.contains("GIT_CONFIG") }) {
             return false
         }
         var expectsValue = false
-        for word in words[words.index(after: push)...] {
+        var redirectTarget = false
+        for index in tokens.indices where index > push {
+            let token = tokens[index]
+            let word = words[index]
             if expectsValue { expectsValue = false; continue }
+            if redirectTarget { redirectTarget = false; continue }
             if word == "--" { break }
+            // Output plumbing (`2>&1`, `| tail -3`): the pipe's reader is a
+            // command of its own, read as its own segment.
+            if token.wasQuoted == false, ["|", "||", "&&", ";", "&", "|&", "\n"].contains(word) { break }
+            // A quoted `"x>"` is git's word, not the shell's redirect: it
+            // must not hide the flag after it (`git push origin "x>" --mirror`).
+            if token.wasQuoted == false || token.isRedirectStructural, word.contains(">") || word.contains("<") {
+                redirectTarget = word.last == ">" || word.last == "<"
+                continue
+            }
             if word.hasPrefix("--") {
                 let name = word.dropFirst(2).split(separator: "=", maxSplits: 1).first.map(String.init) ?? ""
                 guard plainPushLongs.contains(name) else { return false }
@@ -214,19 +354,87 @@ enum LeanStops {
     /// The rule alone is one lean can cut (its targets still decide).
     private static func isCuttableRule(_ ruleID: RuleID) -> Bool {
         if ruleID.pack == .systemDisk { return benignDiskRules.contains(ruleID) }
-        if inRepoCleanupRules.contains(ruleID) { return true }
+        if inRepoCleanupRules.contains(ruleID) || copyFirstRules.contains(ruleID)
+            || movesWithinHomeRules.contains(ruleID) || ruleID == homeRedirectRule { return true }
         return BuiltinRule(ruleID) == .remoteBranchMutation || isWriteRule(ruleID)
     }
 
     /// A create, overwrite, mode change or move: nothing is thrown away
     /// outside the repository. A delete there stops.
-    private static func writesWithoutDeleting(_ action: FilesystemAction) -> Bool {
+    static func writesWithoutDeleting(_ action: FilesystemAction) -> Bool {
         switch action {
         case .delete, .read:
             return false
         case .create, .overwrite, .chmod, .move:
-            return action.targets.allSatisfy { $0.protectedMatch == nil && isGitPath($0) == false }
+            return action.targets.allSatisfy {
+                $0.protectedMatch == nil && isGitPath($0) == false && namesStartupPlace($0.canonical) == false
+            }
         }
+    }
+
+    /// Sources at least two levels below `home`, the destination strictly
+    /// below it and outside the temp folders; every path spelled out,
+    /// unprotected and not `.git`. No source is or holds the folder the
+    /// command runs in or its repository (`mv ~/code/proj ~/x` from inside
+    /// it), and the destination is no shell startup file, LaunchAgent,
+    /// `~/.local/bin`, `~/.claude` or Claude's app folder, nor a folder
+    /// above one (`movedIntoStartup`): those keep their stop.
+    static func movesWithinHome(
+        sources: [FilesystemTarget], destination: FilesystemTarget, home: HomePath, cwd: WorkingDirectory?
+    ) -> Bool {
+        guard let cwd else { return false }
+        let base = LexicalPath.normalized(home.rawValue)
+        func depth(_ target: FilesystemTarget) -> Int? {
+            guard isSpelledOut(target), target.protectedMatch == nil, isGitPath(target) == false else { return nil }
+            let path = LexicalPath.normalized(target.canonical)
+            guard path.hasPrefix(base + "/"), path.count > base.count + 1 else { return nil }
+            return path.dropFirst(base.count + 1).split(separator: "/").count
+        }
+        guard sources.isEmpty == false, sources.allSatisfy({ (depth($0) ?? 0) >= 2 }),
+              depth(destination) != nil,
+              isBelowTemporaryRoot(LexicalPath.normalized(destination.canonical)) == false
+                || isBelowTemporaryRoot(base)
+        else { return false }
+        // The folder it runs in and its repository, as written and on disk.
+        let here = LexicalPath.normalized(cwd.rawValue)
+        var kept = [here]
+        if let real = resolveExistingDirectory(here) { kept.append(LexicalPath.normalized(real)) }
+        if let root = FilesystemLiveProbe.discoverRepositoryRoot(from: here) {
+            kept.append(LexicalPath.normalized(root.rawValue))
+        }
+        for source in sources {
+            for path in [source.canonical, source.apparent].map(LexicalPath.normalized) where path.hasPrefix("/") {
+                if kept.contains(where: { $0 == path || $0.hasPrefix(path + "/") }) { return false }
+            }
+        }
+        return movedIntoStartup(destination, home: base) == false
+    }
+
+    /// Whether `destination` is, is inside or is a folder above a shell
+    /// startup file, `~/Library/LaunchAgents`, `~/.local/bin`, `~/.claude`
+    /// or `~/Library/Application Support/Claude`. Compared without case
+    /// (macOS folders ignore it).
+    private static func movedIntoStartup(_ destination: FilesystemTarget, home: String) -> Bool {
+        let files = [".zshrc", ".bashrc", ".bash_profile", ".profile", ".zprofile", ".zshenv", ".config/fish/config.fish",
+                     ".bash_login", ".zlogin", ".zlogout", ".bash_logout"]
+        let folders = ["Library/LaunchAgents", ".local/bin", ".claude", "Library/Application Support/Claude"]
+        let guarded = (files + folders).map { (home + "/" + $0).lowercased() }
+        let insideGuarded = folders.map { (home + "/" + $0).lowercased() }
+        guard destination.canonical.hasPrefix("/") else { return true }
+        var spellings = [destination.canonical]
+        if destination.apparent.hasPrefix("/") { spellings.append(destination.apparent) }
+        if destination.apparent.hasPrefix("~/") { spellings.append(home + destination.apparent.dropFirst()) }
+        return spellings.contains { spelled in
+            let path = LexicalPath.normalized(spelled).lowercased()
+            return guarded.contains { $0 == path || $0.hasPrefix(path + "/") }
+                || insideGuarded.contains { path.hasPrefix($0 + "/") }
+        }
+    }
+
+    /// A read of unprotected targets that are not `.git`.
+    static func readsOnly(_ action: FilesystemAction) -> Bool {
+        guard case .read(let targets) = action, targets.isEmpty == false else { return false }
+        return targets.allSatisfy { $0.protectedMatch == nil && isGitPath($0) == false }
     }
 
     /// Every target is resolved, inside the repository, strictly below the
@@ -253,14 +461,17 @@ enum LeanStops {
     /// (`/tmp/x`, never `/tmp`), not the working directory or a folder
     /// holding it, and not a git repository (`<target>/.git`): a project
     /// that happens to live in `/tmp` keeps its stop.
-    static func cleansTemporary(_ action: FilesystemAction, cwd: WorkingDirectory?) -> Bool {
+    /// `base`: the folder a relative target is written against (after a
+    /// `cd`, `TempCleanup`); without it a relative spelling never counts.
+    static func cleansTemporary(_ action: FilesystemAction, cwd: WorkingDirectory?, base: String? = nil) -> Bool {
         guard case .delete = action, action.targets.isEmpty == false else { return false }
         let here = cwd.map { LexicalPath.normalized($0.rawValue) }
         return action.targets.allSatisfy { target in
             guard isSpelledOut(target), target.protectedMatch == nil, isGitPath(target) == false
             else { return false }
             let path = LexicalPath.normalized(target.canonical)
-            let apparent = LexicalPath.normalized(target.apparent)
+            let written = target.apparent.hasPrefix("/") ? target.apparent : (base ?? "") + "/" + target.apparent
+            let apparent = LexicalPath.normalized(written)
             guard isBelowTemporaryRoot(path), isBelowTemporaryRoot(apparent) else { return false }
             // The only symlink allowed is macOS's own `/tmp` → `/private/tmp`
             // (and `/var` → `/private/var`): nothing inside the temp folder.

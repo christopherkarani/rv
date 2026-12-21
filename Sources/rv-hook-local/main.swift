@@ -4,6 +4,7 @@
 
 import Foundation
 import RVService
+import RVDomain
 
 // rv-hook-local: the hook-local evaluator the C hook runs before it asks
 // rvd (docs/architecture/hook-local-decide.md, LocalHookCommand). Any exit

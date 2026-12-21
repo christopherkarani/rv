@@ -5,6 +5,7 @@ import RVFileStore
 import RVHistory
 import RVHooks
 import RVPolicy
+import RVUndo
 
 /// Peek shows a matching grant without consuming it. Apply spends it.
 public enum EvaluationIntent: Sendable, Equatable {
@@ -599,22 +600,26 @@ public struct GatedEvaluate: Sendable {
         // The effects the offloaded steps ask for (exemption audit, judge
         // log) come back out of the closure, in order, with the result;
         // the denial row is appended after the Policy gate, here.
+        // Past the hook's deadline nothing more runs: indeterminate (`HookCutoff`).
+        guard HookDeadline.permitsSideEffects() else {
+            return Decided(result: HookCutoff.result, effects: [], disposition: .enforced)
+        }
         let (screened, safety, guardMode, offloaded) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
             var effects: [GatedEffect] = []
-            let result = HookTiming.measure(.policy) {
+            let result = HookCutoff.passed ? HookCutoff.result : HookTiming.measure(.policy) {
                 evaluateWithSemantics(
-                    request, cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects
+                    request.literalsResolved(home), cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects
                 )
             }
-            let screened = HookTiming.measure(.screen) {
+            let screened = HookCutoff.passed ? Posture.enforced(HookCutoff.result) : HookTiming.measure(.screen) {
                 posture(
                     result,
-                    door: .shell(request, inputs: gathered, isPeek: isPeek),
+                    door: .shell(request.literalsResolved(home), inputs: gathered, isPeek: isPeek),
                     guardMode: gathered.guardMode,
                     cwd: cwd,
                     home: home,
-                    now: now,
+                    now: now, host: host,
                     effects: &effects
                 )
             }
@@ -636,8 +641,8 @@ public struct GatedEvaluate: Sendable {
             if verb.recordsDenial, case .deny = unfloored.decision { recordsDenial = true }
             // A would-be stop that runs keeps a copy first, outside the project too.
             if recordsDenial, let keep = UndoHookPoint.request(
-                for: unfloored, command: request.command, cwd: cwd, host: host, reason: .watched, outside: true
-            ) {
+                for: unfloored, command: request.command, cwd: cwd, host: host, reason: .watched, outside: true,
+                keptFirst: guardMode == .enforce) {
                 effects.append(.keepCopy(keep))
             }
             // The packs-only floor turns an unscored allow (no bundle, or a
@@ -847,6 +852,7 @@ public struct GatedEvaluate: Sendable {
     ) -> ((ShellCommand) -> EvaluationResult)? {
         guard case .shell(let request, let inputs, _) = door else { return nil }
         return { segment in
+            if HookCutoff.passed { return HookCutoff.result }
             var inner = request
             inner.command = segment
             var dropped: [GatedEffect] = []
@@ -862,7 +868,7 @@ public struct GatedEvaluate: Sendable {
         guardMode: GuardMode,
         cwd: WorkingDirectory?,
         home: HomeDirectory?,
-        now: Date,
+        now: Date, host: LedgerHost = .tty,
         effects: inout [GatedEffect]
     ) -> Posture {
         var result = evaluated
@@ -871,7 +877,7 @@ public struct GatedEvaluate: Sendable {
         if guardMode == .observe,
            case .enforce(let floored) = ObserveFloor.rule(
                evaluated, door: door.observeFloor,
-               context: ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segmentVerdict(door, cwd: cwd, home: home, now: now))
+               context: ObserveFloor.Context(home: home, cwd: cwd, now: now, segmentVerdict: segmentVerdict(door, cwd: cwd, home: home, now: now))
            )
         {
             result = floored
@@ -934,7 +940,7 @@ public struct GatedEvaluate: Sendable {
             // judge log it wrote stays), it runs as enforce, as does a file tier, which a shell door never gets.
             if route == .shellLeanCandidate,
                let watched = leanWatched(
-                   result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek,
+                   result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek, host: host,
                    effects: &effects)
             {
                 return watched
@@ -996,11 +1002,11 @@ public struct GatedEvaluate: Sendable {
     /// (`echo hi > /tmp/x; python3 -c 'import shutil; shutil.rmtree(…)'`).
     private func leanWatched(
         _ result: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
-        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, effects: inout [GatedEffect]
+        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, host: LedgerHost, effects: inout [GatedEffect]
     ) -> Posture? {
         let door = Door.shell(request, inputs: inputs, isPeek: false)
         let segments = segmentVerdict(door, cwd: cwd, home: home, now: now)
-        guard LeanStops.demotes(result, command: request.command, cwd: cwd, home: home, segmentVerdict: segments),
+        guard let copies = LeanStops.demotion(result, command: request.command, cwd: cwd, home: home, segmentVerdict: segments),
               case .observed = ObserveFloor.rule(
                   result, door: door.observeFloor,
                   context: ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segments))
@@ -1014,12 +1020,11 @@ public struct GatedEvaluate: Sendable {
             to: screened.result, command: request.command,
             inputs: inputs, judge: judge, provenance: request.provenance, now: now,
             cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
-            lateLog: Self.lateJudgeLog(home: home)
-        )
-        if let log = judged.log {
-            effects.append(.judgeLog(log))
-        }
-        guard judged.result.decision == .allow else { return nil }
+            lateLog: Self.lateJudgeLog(home: home))
+        if let log = judged.log { effects.append(.judgeLog(log)) }
+        // A copy-first cut runs only once its copies are kept whole.
+        guard judged.result.decision == .allow, UndoHookPoint.keepFirst(
+            copies, command: request.command, host: host, home: home, isPeek: isPeek) else { return nil }
         return .observed(result.observedAllow, wouldBe: result, basis: .judged)
     }
 
@@ -1105,6 +1110,7 @@ public struct GatedEvaluate: Sendable {
         effects: inout [GatedEffect]
     ) -> PackageScriptGate.Verdict {
         PackageScriptGate.evaluate(command: request.command, cwd: cwd, home: home) { body, packageCwd in
+            if HookCutoff.passed { return HookCutoff.result }
             let bodyRequest = EvaluationRequest(
                 command: body,
                 enabledPacks: request.enabledPacks,
@@ -1259,8 +1265,13 @@ public struct GatedEvaluate: Sendable {
             allowPaths: store.allowPaths.effective,
             home: home
         )
+        // One memo for both passes: they differ only in how secret-path candidates
+        // resolve. A recent identical call's derivations seed it (`EvaluationMemoCache`).
+        let session = resolvedSession()
+        var memo = EvaluationMemoCache.checkOut(request, cwd: cwd, packs: session.memoVersion)
+        defer { EvaluationMemoCache.checkIn(memo, request, cwd: cwd, packs: session.memoVersion) }
         func run(_ secretPaths: SecretPathDecider) -> EvaluationResult {
-            resolvedSession().evaluateWithSemantics(
+            session.evaluateWithSemantics(
                 request,
                 secretPaths: secretPaths,
                 workingDirectory: cwd,
@@ -1284,7 +1295,8 @@ public struct GatedEvaluate: Sendable {
                 // evaluation it has given up on stops pattern search. Not
                 // the judge deadline: a non-hook door's judge bound must not
                 // turn its rule verdict indeterminate.
-                patternBudget: PatternBudget(hardDeadline: JudgeOffload.hookDeadline)
+                patternBudget: PatternBudget(hardDeadline: JudgeOffload.hookDeadline),
+                memo: &memo
             )
         }
         // First pass without resolution: packs and semantics own their
@@ -1501,7 +1513,7 @@ public struct GatedEvaluate: Sendable {
         for effect in effects {
             switch effect {
             case .exemptionAudit(let audit):
-                auditDroppedRepoLiterals(audit.dropped, home: home, workspace: audit.workspace, now: audit.at)
+                recordExemptionAudit(audit, home: home)
             case .judgeLog(let row):
                 JudgeRuntime.appendLog(row, home: home)
             case .denialRow(let row):
@@ -1511,7 +1523,7 @@ public struct GatedEvaluate: Sendable {
                 // The ledger is rule-oriented (`rv blocks`; the review queue
                 // offers allow-once): an indeterminate refusal is neither,
                 // except the observe floor's own stop (`ledgerRow`).
-                if let ledgerRow = row.ledgerRow { recordDenial(ledgerRow, home: home) }
+                if let ledgerRow = row.ledgerRow { recordLedgerRow(ledgerRow, home: home) }
             case .keepCopy(let request):
                 UndoHookPoint.keep(request, home: home)
             case .overrideAudit(let row):
@@ -1526,7 +1538,7 @@ public struct GatedEvaluate: Sendable {
                 // fail too, which changes nothing.
                 if let denial = row.denial {
                     auditDenial(denial, home: home, wait: wait)
-                    recordDenial(denial, home: home)
+                    recordLedgerRow(denial, home: home)
                 }
             }
         }
@@ -1683,7 +1695,7 @@ public struct GatedEvaluate: Sendable {
     /// passed (true when it landed, the ledger is off, or no `wait` bounds
     /// it).
     @discardableResult
-    private static func recordDenial(
+    static func recordDenial(
         _ row: GatedEffect.DenialRow, home: HomeDirectory, wait: AuditLog.LockWait? = nil
     ) -> Bool {
         let configDir = RVPolicyPaths.configDirectory(home: home)
@@ -1796,24 +1808,5 @@ extension GatedEvaluate {
             }
         }
         return landed ?? false
-    }
-}
-
-extension HookLocalSpool.Audit {
-    /// The fields `GatedEvaluate.auditDenial` writes for `row`, never the
-    /// command text: the path is redacted against home, as in the chain,
-    /// and left out when empty or past `HookLocalSpool.maxPathBytes`.
-    init(_ row: GatedEffect.DenialRow, home: HomeDirectory) {
-        let path = DenialPathRedaction.redact(row.path, home: home)
-        self.init(
-            kind: (row.observed ? AuditEventKind.commandObserved : .commandDenied).rawValue,
-            rule: row.ruleID.rawValue,
-            host: row.host.rawValue,
-            tool: row.tool.rawValue,
-            category: row.category.rawValue,
-            path: path.isEmpty || path.utf8.count > HookLocalSpool.maxPathBytes ? nil : path,
-            wouldBe: row.observed ? row.wouldBe.rawValue : nil,
-            at: row.at.timeIntervalSince1970,
-            lean: row.observed && row.lean ? true : nil)
     }
 }

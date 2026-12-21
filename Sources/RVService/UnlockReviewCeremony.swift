@@ -5,6 +5,7 @@ import RVGlance
 import RVHistory
 import RVIPC
 import RVPolicy
+import RVIsolation
 
 /// K2, Approvals with Touch ID: the menu bar's answer to a stop that handed
 /// the agent an allow-once code.
@@ -196,17 +197,23 @@ struct UnlockReviewRecorder: Sendable {
 extension UnlockReviewRules {
     /// Whether `entries` let exactly `command` run by an exact-command
     /// entry (never a rule entry).
+    /// `cwd`: where the command runs (a repo-scoped entry holds only there).
     static func covers(
-        _ entries: [AllowlistEntry], blocked: DenylistSnapshot = .empty, command: ShellCommand, now: Date
+        _ entries: [AllowlistEntry], blocked: DenylistSnapshot = .empty, command: ShellCommand, now: Date,
+        cwd: WorkingDirectory? = nil
     ) -> Bool {
-        covers(AllowlistSnapshot(entries: entries.filter { $0.isActive(at: now) }, blocked: blocked), command, now: now)
+        covers(
+            AllowlistSnapshot(entries: entries.filter { $0.isActive(at: now) }, blocked: blocked), command, now: now,
+            cwd: cwd)
     }
 
-    static func covers(_ snapshot: AllowlistSnapshot, _ command: ShellCommand, now: Date) -> Bool {
+    static func covers(
+        _ snapshot: AllowlistSnapshot, _ command: ShellCommand, now: Date, cwd: WorkingDirectory? = nil
+    ) -> Bool {
         snapshot.matches(
             ruleID: nil, matchingView: EvaluationWorld.matchingView(of: command), now: now,
             maskedSegments: Normalize.maskedSegments(of: command),
-            invocationPrefix: Normalize.invocationPrefix(of: command))
+            invocationPrefix: Normalize.invocationPrefix(of: command), cwd: cwd)
     }
 }
 

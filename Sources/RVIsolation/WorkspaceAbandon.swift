@@ -140,15 +140,14 @@ enum WorkspaceVolumeDiffer {
     }
 
     private static func onDevice(_ fd: Int32, _ expected: UInt64) -> Bool {
-        final class Box: @unchecked Sendable { var status = stat() }
-        let box = Box()
-        let stated = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
-            let ok = fstat(copy, &box.status) == 0
+        let stated = diskImageValueWithinCopyClock(duplicating: fd) { copy -> stat? in
+            var status = stat()
+            let ok = fstat(copy, &status) == 0
             close(copy)
-            return ok
+            return ok ? status : nil
         }
-        guard stated == true, (box.status.st_mode & S_IFMT) == S_IFDIR else { return false }
-        return device(of: box.status) == expected
+        guard let status = stated ?? nil, (status.st_mode & S_IFMT) == S_IFDIR else { return false }
+        return device(of: status) == expected
     }
 
     private static func classify(
@@ -210,21 +209,20 @@ enum WorkspaceVolumeDiffer {
             guard let leaf = relative.split(separator: "/").map(String.init).last else {
                 return .failed
             }
-            final class Box: @unchecked Sendable { var text: String? }
-            let box = Box()
-            let read = diskImagePerformWithinCopyClock(duplicating: parent) { copy in
+            // A failed duplicate or readlink is `.failed`; only the clock is `.stopped`.
+            let read = diskImageValueWithinCopyClock(duplicating: parent, duplicateFailed: Optional<String>.none) {
+                copy -> String? in
                 var buffer = [CChar](repeating: 0, count: 4096)
                 let count = leaf.withCString { readlinkat(copy, $0, &buffer, buffer.count - 1) }
                 close(copy)
-                guard count >= 0, count < buffer.count - 1 else { return false }
-                box.text = String(
+                guard count >= 0, count < buffer.count - 1 else { return nil }
+                return String(
                     decoding: buffer.prefix(count).map { UInt8(bitPattern: $0) },
                     as: UTF8.self
                 )
-                return true
             }
-            if read == nil { return .stopped }
-            if let text = box.text { return .target(text) }
+            guard let read else { return .stopped }
+            if let text = read { return .target(text) }
             return .failed
         }
     }
@@ -339,16 +337,17 @@ enum WorkspaceVolumeDiffer {
     }
 
     private static func isRegular(_ fd: Int32) -> RegularFile {
-        final class Box: @unchecked Sendable { var status = stat() }
-        let box = Box()
-        let stated = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
-            let ok = fstat(copy, &box.status) == 0
+        // A failed duplicate or fstat is `.no`; only the clock is `.stopped`.
+        let stated = diskImageValueWithinCopyClock(duplicating: fd, duplicateFailed: Optional<stat>.none) {
+            copy -> stat? in
+            var status = stat()
+            let ok = fstat(copy, &status) == 0
             close(copy)
-            return ok
+            return ok ? status : nil
         }
-        if stated == nil { return .stopped }
-        guard stated == true else { return .no }
-        return (box.status.st_mode & S_IFMT) == S_IFREG ? .yes : .no
+        guard let stated else { return .stopped }
+        guard let status = stated else { return .no }
+        return (status.st_mode & S_IFMT) == S_IFREG ? .yes : .no
     }
 
     private enum ClockedStat {
@@ -358,44 +357,31 @@ enum WorkspaceVolumeDiffer {
     }
 
     private static func fstatatOnClock(_ dirfd: Int32, _ name: String) -> ClockedStat {
-        final class Box: @unchecked Sendable {
+        // A failed duplicate is `.failed(EIO)`; only the clock is `.stopped`.
+        let finished = diskImageValueWithinCopyClock(duplicating: dirfd, duplicateFailed: .failed(EIO)) {
+            copy -> ClockedStat in
             var status = stat()
-            var err: Int32 = 0
-            var ok = false
-        }
-        let box = Box()
-        let finished = diskImagePerformWithinCopyClock(duplicating: dirfd) { copy in
             let stated = name.withCString {
-                fstatat(copy, $0, &box.status, AT_SYMLINK_NOFOLLOW) == 0
+                fstatat(copy, $0, &status, AT_SYMLINK_NOFOLLOW) == 0
             }
-            if stated == false { box.err = errno }
+            let err = stated ? 0 : errno
             close(copy)
-            box.ok = stated
-            return true
+            return stated ? .value(status) : .failed(err == 0 ? EIO : err)
         }
-        if finished == nil { return .stopped }
-        if finished == false || box.ok == false {
-            return .failed(box.err == 0 ? EIO : box.err)
-        }
-        return .value(box.status)
+        return finished ?? .stopped
     }
 
     private static func openatOnClock(_ dirfd: Int32, _ name: String, _ flags: Int32) -> OpenedNode {
-        final class Box: @unchecked Sendable {
-            var fd: Int32 = -1
-            var err: Int32 = 0
-        }
-        let box = Box()
-        let finished = diskImagePerformWithinCopyClock(duplicating: dirfd) { copy in
+        // A failed duplicate is `.failed(EIO)`; only the clock is `.stopped`.
+        // A descriptor opened after a stop is leaked, never closed blind.
+        let finished = diskImageValueWithinCopyClock(duplicating: dirfd, duplicateFailed: .failed(EIO)) {
+            copy -> OpenedNode in
             let opened = name.withCString { openat(copy, $0, flags) }
-            if opened < 0 { box.err = errno }
+            let err = opened < 0 ? errno : 0
             close(copy)
-            box.fd = opened
-            return true
+            return opened < 0 ? .failed(err == 0 ? EIO : err) : .fd(opened)
         }
-        if finished == nil { return .stopped }
-        if box.fd < 0 { return .failed(box.err == 0 ? EIO : box.err) }
-        return .fd(box.fd)
+        return finished ?? .stopped
     }
 
     /// `nil` is the copy clock. A finished negative read stays negative so

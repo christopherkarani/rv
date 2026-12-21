@@ -50,13 +50,13 @@ let isolationExecTargets: [Target] = [
 let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-isolation-exec"]
 // The products these suites run: the cage's helper, the custodian binary.
 let mcpTestHelperDependencies: [Target.Dependency] = ["rv-isolation-exec"]
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "rv-mcp-custodian"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "rv-mcp-custodian", "RVTestLaws"]
 #else
 let isolationExecProducts: [Product] = []
 let isolationExecTargets: [Target] = []
 let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-pty-claim"]
 let mcpTestHelperDependencies: [Target.Dependency] = []
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVTestLaws"]
 #endif
 
 #if os(macOS)
@@ -83,7 +83,7 @@ let terminalProbeTargets: [Target] = [
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
 let mcpTestDependencies: [Target.Dependency] =
-    ["RVMCP", "RVIsolation", "rv-mcp-probe", "rv-mcp-signal-probe"] + mcpTestHelperDependencies
+    ["RVMCP", "RVIsolation", "rv-mcp-probe", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #else
 let terminalProbeProducts: [Product] = [
     .executable(name: "rv-mcp-signal-probe", targets: ["rv-mcp-signal-probe"]),
@@ -92,7 +92,7 @@ let terminalProbeTargets: [Target] = [
     // RVMCPTests' child for serve's real signals, on macOS and Linux.
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
-let mcpTestDependencies: [Target.Dependency] = ["RVMCP", "RVIsolation", "rv-mcp-signal-probe"] + mcpTestHelperDependencies
+let mcpTestDependencies: [Target.Dependency] = ["RVMCP", "RVIsolation", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #endif
 
 // Test owner presence (docs/security/test-owner-presence.md): rvd checks
@@ -111,8 +111,18 @@ let testOwnerPresence: [SwiftSetting] = Context.environment["RV_TEST_OWNER_PRESE
 // modules reach zero warnings on both platforms.
 let warningFree: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
+// Strict memory safety (SE-0458): every use of an unsafe API is marked
+// `unsafe` under an `// unsafe:` comment saying why it holds, and an unmarked
+// one fails the build. Modules join this list as they reach zero unmarked
+// sites; the agent-rules `memory-safety` check keeps the list from shrinking
+// and caps unsafe-API use in modules not on it yet.
+let memorySafe: [SwiftSetting] = [
+    .strictMemorySafety(),
+    .treatWarning("StrictMemorySafety", as: .error),
+]
+
 let coreLibraryTargets: [Target] = [
-    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: warningFree),
+    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: warningFree + memorySafe),
     .target(name: "RVFileStore"),
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.
@@ -134,12 +144,12 @@ let coreLibraryTargets: [Target] = [
         resources: [.embedInCode("Resources/providers")]
     ),
     .target(name: "RVTheme"),
-    .target(name: "RVEngine", dependencies: ["RVDomain"], swiftSettings: warningFree),
+    .target(name: "RVEngine", dependencies: ["RVDomain"], swiftSettings: warningFree + memorySafe),
     .target(
         name: "RVPacks",
         dependencies: ["RVDomain"],
         resources: [.copy("Resources/packs")],
-        swiftSettings: warningFree
+        swiftSettings: warningFree + memorySafe
     ),
     .target(
         name: "RVScan",
@@ -170,19 +180,19 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVXPC", dependencies: ["RVDomain", "RVIPC", "RVIsolation"]),
     // The menu bar's read-only core (K1): glyph state, Glance popover model,
     // the events long poll. No SwiftUI, so it builds and tests on Linux.
-    .target(name: "RVGlance", dependencies: ["RVDomain", "RVIPC"]),
+    .target(name: "RVGlance", dependencies: ["RVDomain", "RVIPC"], swiftSettings: memorySafe),
     .target(name: "RVHistory", dependencies: ["RVDomain", "RVFileStore"]),
     // rv term's pure core: views, navigation and the tally of audit events.
     // No terminal I/O here; the full-screen view sits on top of it.
-    .target(name: "RVTerm", dependencies: ["RVHistory"]),
+    .target(name: "RVTerm", dependencies: ["RVDomain", "RVHistory"], swiftSettings: memorySafe),
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
     .target(name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVPolicy"]),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
     // supervisor state machine, worker spawner, XPC listener and client.
     // Model-agnostic: it must never depend on RVLaya / Core ML.
     .target(name: "RVJudgePool", dependencies: ["RVIPC", "RVIsolation"]),
-    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"], swiftSettings: warningFree),
-    .target(name: "RVTUI", dependencies: ["RVDomain", "RVTheme", "RVPresentation"]),
+    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"], swiftSettings: warningFree + memorySafe),
+    .target(name: "RVTUI", dependencies: ["RVDomain", "RVTheme", "RVPresentation"], swiftSettings: memorySafe),
     .target(
         name: "RVWorkspaceTUI",
         dependencies: [
@@ -221,7 +231,10 @@ let coreProducts: [Product] = [
 ]
 
 let coreTestTargets: [Target] = [
-    .testTarget(name: "RVDomainTests", dependencies: ["RVDomain"]),
+    // Shared test laws (Comparable, …). No dependencies, no `import Testing`;
+    // preflight test-target-isolation does not count it.
+    .target(name: "RVTestLaws", path: "Tests/RVTestLaws"),
+    .testTarget(name: "RVDomainTests", dependencies: ["RVDomain", "RVTestLaws"]),
     .testTarget(name: "RVFileStoreTests", dependencies: ["RVFileStore"]),
     .testTarget(name: "RVUndoTests", dependencies: ["RVUndo"]),
     .testTarget(name: "RVIsolationTests", dependencies: isolationTestDependencies),
@@ -237,7 +250,7 @@ let coreTestTargets: [Target] = [
         exclude: ["Fixtures"],
         linkerSettings: scanLinkerSettings
     ),
-    .testTarget(name: "RVPolicyTests", dependencies: ["RVPolicy", "RVHistory"]),
+    .testTarget(name: "RVPolicyTests", dependencies: ["RVPolicy", "RVHistory", "RVTestLaws"]),
     .testTarget(
         name: "RVHooksTests",
         dependencies: ["RVHooks", "RVEngine"],
@@ -248,7 +261,7 @@ let coreTestTargets: [Target] = [
     .testTarget(name: "RVIPCTests", dependencies: ["RVIPC"]),
     .testTarget(name: "RVGlanceTests", dependencies: ["RVGlance", "RVIPC"]),
     .testTarget(name: "RVPresentationTests", dependencies: ["RVPresentation"]),
-    .testTarget(name: "RVThemeTests", dependencies: ["RVTheme"]),
+    .testTarget(name: "RVThemeTests", dependencies: ["RVTheme", "RVTestLaws"]),
     .testTarget(
         name: "RVTUITests",
         dependencies: ["RVTUI"],
@@ -256,7 +269,7 @@ let coreTestTargets: [Target] = [
     ),
     .testTarget(
         name: "RVWorkspaceTUITests",
-        dependencies: ["RVWorkspaceTUI", "RVIsolation"]
+        dependencies: ["RVWorkspaceTUI", "RVIsolation", "RVTestLaws"]
     ),
     .testTarget(name: "RVHistoryTests", dependencies: ["RVHistory"], exclude: ["Fixtures"]),
     .testTarget(name: "RVTermTests", dependencies: ["RVTerm"]),
@@ -345,7 +358,7 @@ let serviceLibraryAndDaemon: [Target] = [
     ),
     .executableTarget(
         name: "rv-hook-local",
-        dependencies: ["RVService"]
+        dependencies: ["RVDomain", "RVService"]
     ),
 ] + macOSOperatorUITargets + macOSCustodianTargets
 let serviceProducts: [Product] = [
@@ -365,7 +378,7 @@ let cliTargets: [Target] = [
         dependencies: [
             "RVDomain", "RVEngine", "RVPolicy", "RVHooks", "RVIPC",
             "RVPresentation", "RVScan", "RVTheme", "RVTUI", "RVWorkspaceTUI", "RVService", "RVHistory", "RVTerm",
-            "RVAnalytics", "RVIsolation", "RVMCP", "RVFileStore", "RVXPC", "RVUndo",
+            "RVAnalytics", "RVIsolation", "RVMCP", "RVFileStore", "RVXPC", "RVUndo", "RVPacks",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ],
         resources: [
@@ -443,6 +456,9 @@ let fuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
         name: "rv-fuzz-normalize", dependencies: ["RVDomain", "RVEngine", "RVPacks"], path: "Fuzz/Normalize",
         exclude: ["shell.dict"], swiftSettings: fuzzHarness),
     .executableTarget(
+        name: "rv-fuzz-shell-parse", dependencies: ["RVDomain"], path: "Fuzz/ShellParse",
+        exclude: ["seeds"], swiftSettings: fuzzHarness),
+    .executableTarget(
         name: "rv-fuzz-mcp-json", dependencies: ["RVMCP"], path: "Fuzz/MCPJSON",
         exclude: ["json.dict", "seeds"], swiftSettings: fuzzHarness),
     .executableTarget(
@@ -494,3 +510,12 @@ let package = Package(
         + macOSMenuTargets + macOSMenuTestTargets,
     swiftLanguageModes: [.v6]
 )
+
+// Every file in this package imports the modules it uses (SE-0444,
+// MemberImportVisibility). Packages/ has its own manifests.
+// Without it, a file compiles only because some other file in the module
+// imported what it needs, and moving or deleting that file breaks the build
+// somewhere unrelated.
+for target in package.targets where [.regular, .executable, .test].contains(target.type) {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.enableUpcomingFeature("MemberImportVisibility")]
+}

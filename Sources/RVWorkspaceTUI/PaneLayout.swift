@@ -510,7 +510,7 @@ public struct PaneGeometry: Equatable, Sendable {
     }
 }
 
-private struct FocusRank: Comparable {
+struct FocusRank: Comparable {
     let lacksOverlap: Bool
     let forwardDistance: Int
     let perpendicularDistance: Int

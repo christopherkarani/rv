@@ -339,11 +339,6 @@ public struct SecretLeakReport: Sendable, Equatable {
     public var complete: Bool { tooLarge.isEmpty && unreadable.isEmpty && stoppedAtFileLimit == false }
 }
 
-/// Paths a directory walk failed on, collected from its error handler.
-private final class WalkErrors: @unchecked Sendable {
-    var paths: [String] = []
-}
-
 /// `.rv-secrets-ignore`: one `path:rule:line` fingerprint per line, `#`
 /// comments. Suppresses pattern findings only; an exact match of a value rv
 /// resolves is always a leak.
@@ -387,14 +382,15 @@ public enum SecretLeakScanner {
             let path = url.resolvingSymlinksInPath().path
             return path.hasPrefix(root.path + "/") ? String(path.dropFirst(root.path.count + 1)) : path
         }
-        let errors = WalkErrors()
+        let errors = Locked<[String]>([])
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue,
             FileManager.default.isReadableFile(atPath: root.path),
             let walker = FileManager.default.enumerator(
                 at: root, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey], options: [],
                 errorHandler: { url, _ in
-                    errors.paths.append(relativePath(url))
+                    let path = relativePath(url)
+                    errors.withLock { $0.append(path) }
                     return true
                 })
         else { return SecretLeakReport(findings: [], tooLarge: [], unreadable: ["."]) }
@@ -430,7 +426,7 @@ public enum SecretLeakScanner {
             findings += scan(path: relative, bytes: [UInt8](data), needles: needles, rules: rules, ignore: ignore)
         }
         return SecretLeakReport(
-            findings: sorted(findings), tooLarge: tooLarge.sorted(), unreadable: (unreadable + errors.paths).sorted(),
+            findings: sorted(findings), tooLarge: tooLarge.sorted(), unreadable: (unreadable + errors.value).sorted(),
             stoppedAtFileLimit: stoppedAtFileLimit)
     }
 

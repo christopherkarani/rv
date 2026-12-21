@@ -43,10 +43,35 @@ public func expandTildeUser(_ path: String) -> TildeUserExpansion {
     let body = path.dropFirst()
     let name = String(body.prefix { $0 != "/" })
     let rest = body.dropFirst(name.count)
-    guard let entry = getpwnam(name), let dir = entry.pointee.pw_dir else { return .unknownUser }
-    let home = String(cString: dir)
+    guard let home = homeDirectory(ofUser: name) else { return .unknownUser }
     if rest.isEmpty || rest == "/" { return .expanded(home) }
     return .expanded((home.hasSuffix("/") ? String(home.dropLast()) : home) + rest)
+}
+
+/// `name`'s home directory from the user database, nil when there is no such
+/// user or the lookup fails. getpwnam_r, not getpwnam: rvd expands paths on
+/// concurrent requests, and getpwnam's one static record would let one lookup
+/// read another's home.
+private func homeDirectory(ofUser name: String) -> String? {
+    var size = 4_096
+    while size <= 1 << 20 {
+        // unsafe: getpwnam_r fills the local `entry`, whose strings point into
+        // `buffer`; pw_dir is copied into a String inside the closure, while
+        // `buffer` is still alive, and nothing else escapes it.
+        var entry = unsafe passwd()
+        var found: UnsafeMutablePointer<passwd>?
+        var buffer = [CChar](repeating: 0, count: size)
+        let home: String?? = buffer.withUnsafeMutableBufferPointer { storage in
+            guard let base = storage.baseAddress else { return .some(nil) }
+            let code = unsafe getpwnam_r(name, &entry, base, storage.count, &found)
+            if code == ERANGE { return .none }
+            guard code == 0, unsafe found != nil, let dir = unsafe entry.pw_dir else { return .some(nil) }
+            return .some(unsafe String(cString: dir))
+        }
+        if let home { return home }
+        size *= 2
+    }
+    return nil
 }
 
 // MARK: - Kind matching (Sendable pure)
@@ -69,6 +94,68 @@ extension SecretPathKind {
             return isEnvVariant(lastPathComponent(path))
         case .homeSuffix(let parts), .hostAuth(let parts):
             return matchesHomeSuffix(path, parts: parts.map(foldedPathComponent))
+        }
+    }
+}
+
+// MARK: - Pre-folded matching
+
+/// A `SecretPathKind` with its names folded and joined ahead of time.
+/// `matches` answers exactly what `SecretPathKind.matches` answers.
+struct FoldedSecretPathKind: Sendable {
+    private enum Shape: Sendable {
+        case basename(String)
+        case envVariant
+        case homeSuffix(parts: [String], prefixes: [String], isRVConfig: Bool)
+    }
+
+    private let shape: Shape
+
+    init(_ kind: SecretPathKind) {
+        switch kind {
+        case .basename(let name):
+            shape = .basename(foldedPathComponent(name))
+        case .envVariant:
+            shape = .envVariant
+        case .homeSuffix(let parts), .hostAuth(let parts):
+            let folded = parts.map(foldedPathComponent)
+            let joined = folded.joined(separator: "/")
+            let prefixes = ["~/" + joined] + ["$HOME/", "${HOME}/"].map(foldedPathComponent).map { $0 + joined }
+            shape = .homeSuffix(parts: folded, prefixes: prefixes, isRVConfig: folded == rvConfigParts)
+        }
+    }
+
+    func matches(_ path: inout FoldedSecretPath) -> Bool {
+        switch shape {
+        case .basename(let name):
+            return path.last == name
+        case .envVariant:
+            return isEnvVariant(path.last)
+        case .homeSuffix(let parts, let prefixes, let isRVConfig):
+            if isRVConfig, isCageScratchPath(path.folded) { return false }
+            if prefixes.contains(where: { hasPathPrefix(path.folded, prefix: $0) }) { return true }
+            return containsContiguous(path.components, parts)
+        }
+    }
+}
+
+/// One candidate path, folded and split once for every catalog rule.
+struct FoldedSecretPath {
+    let folded: String
+    let last: String
+    private var split: [String]?
+
+    init(_ path: String) {
+        folded = foldedPathComponent(path)
+        last = lastPathComponent(folded)
+    }
+
+    var components: [String] {
+        mutating get {
+            if let split { return split }
+            let made = folded.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            split = made
+            return made
         }
     }
 }

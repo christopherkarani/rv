@@ -5,6 +5,7 @@ import RVPolicy
 import RVTerm
 import Testing
 @testable import RVCLI
+import RVTheme
 
 /// `rv term` over a real config folder: what it reads, and the frame it
 /// draws from it. Never touches `~/.config/rv`.
@@ -128,7 +129,7 @@ struct TermCommandTests {
             if case .character(let character) = input { return TermInput.command(for: character) }
             return input
         }
-        #expect(meant == [.navigation(.digit(2)), .navigation(.space), .filter, .keys, .quit, .down, .startGuarding])
+        #expect(meant == [.navigation(.digit(2)), .navigation(.space), .filter, .keys, .quit, .down])
         #expect(TermKey.decode([0x0B]) == [.input(.palette)])
         #expect(TermKey.decode([0x7F]) == [.input(.backspace)])
         #expect(TermKey.decode([0xC3, 0xA9]) == [.other, .other])

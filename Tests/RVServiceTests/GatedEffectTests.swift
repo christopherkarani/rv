@@ -203,10 +203,11 @@ struct GatedEffectTests {
         #expect(ledgerRows(home).count == 1)
     }
 
-    /// Past the hook deadline the decision asks for no denial row, and only
-    /// that row is dropped: the client gave up on the reply, but the audit
-    /// and judge log describe the evaluation.
-    @Test("apply past the hook deadline: the shell writes the audit and judge log but no denial row")
+    /// Past the hook deadline nothing of the check runs (`HookCutoff`): the
+    /// client gave up on the reply, so rvd neither evaluates, screens nor
+    /// judges, and asks for no row at all. The result is indeterminate,
+    /// never allow; `HookDoor` answers with the timeout deny.
+    @Test("apply past the hook deadline: nothing runs, nothing is written, never allow")
     func lateApplyWritesNoDenialRow() async throws {
         let home = try guardHome(mode: nil)
         defer { remove(home) }
@@ -233,14 +234,13 @@ struct GatedEffectTests {
             )
             return (decided, result)
         }
-        guard case .deny = result.decision else {
-            Issue.record("judge review must deny, got \(result.decision)")
-            return
-        }
-        #expect(!decided.effects.contains { if case .denialRow = $0 { true } else { false } })
+        #expect(result == HookCutoff.result)
+        #expect(decided.result == HookCutoff.result)
+        #expect(decided.effects.isEmpty)
         #expect(stale.hasTripped)
-        #expect(try exemptionRows(home).map(\.dropped) == [["dropped.env"]])
-        #expect(try judgeLog(home).count == 1)
+        #expect(stale.requiresTimeoutReply)
+        #expect(try exemptionRows(home).isEmpty)
+        #expect(try judgeLog(home).isEmpty)
         #expect(ledgerRows(home).isEmpty)
     }
 
@@ -266,10 +266,8 @@ struct GatedEffectTests {
                 now: Self.now, allowlist: { .empty }, host: .hook(.claude), tool: .bash, inputs: inputs
             )
         }
-        guard case .allow = result.decision else {
-            Issue.record("plain ls must allow, got \(result.decision)")
-            return
-        }
+        // Late, the check is dropped (`HookCutoff`): indeterminate, never allow.
+        #expect(result == HookCutoff.result)
         #expect(stale.hasTripped)
     }
 
@@ -545,8 +543,9 @@ struct GatedEffectTests {
     /// An allow-once grant spent in time keeps its reply when the deadline
     /// passes after: `HookDoor` sends it, not the timeout deny, so the deny
     /// it becomes if the override row fails keeps its deny rows. The fake
-    /// clock is in time for the gate's check and the grant claim (the first
-    /// two reads) and late from the third, the check after the gate.
+    /// clock is in time for the check's start, its policy and screen steps
+    /// (`HookCutoff`), the gate's check and the grant claim (the first five
+    /// reads) and late from the sixth, the check after the gate.
     @Test("an allow-once spent in time keeps its deny rows when the deadline passes after")
     func spentGrantKeepsDenyRowsPastTheDeadline() async throws {
         let grants = EphemeralAllowOnceTable()
@@ -561,7 +560,7 @@ struct GatedEffectTests {
         let base = ContinuousClock.now
         let deadline = HookDeadline(
             expiresAt: base.advanced(by: .seconds(60)),
-            now: { calls.next() <= 2 ? base : base.advanced(by: .seconds(120)) })
+            now: { calls.next() <= 5 ? base : base.advanced(by: .seconds(120)) })
         let decided = await HookDeadline.$current.withValue(deadline) {
             await Self.decide(.apply, command, mode: .enforce, cwd: cwd, grants: grants)
         }

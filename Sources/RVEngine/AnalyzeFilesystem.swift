@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Pure filesystem classifier. Unknown or unsupported syntax is `.unknown`.
 /// Moving, deleting or chmod-ing a directory that holds rv's wiring
@@ -69,7 +70,7 @@ public func analyzeFilesystem(
     _ command: ExecutingCommand,
     context: FilesystemAnalysisContext = .empty
 ) -> SemanticAnalysis {
-    let view = Normalize.matchingView(of: command.rawValue).rawValue
+    let view = ShellPipeline.analysisView(of: command.rawValue)
     if view.isEmpty { return .unknown }
     guard let single = singleEffectiveSegment(view) else { return .unknown }
     let tokens = tokenizeFilesystemWords(single)
@@ -80,6 +81,7 @@ public func analyzeFilesystem(
         // /outside` parsed nothing and allowed).
         if let head = tokens.first,
             isDynamicToken(head) || isGlobBraceHead(head),
+            possibleCommandWords(ShellCommand(rawValue: command.rawValue)).map({ $0.contains(head) }) != false,
             let outside = dynamicOutsideTarget(head, context: context, head: true)
         {
             return .filesystem(.overwrite(targets: [outside]))
@@ -89,7 +91,9 @@ public func analyzeFilesystem(
     guard let action = filesystemAction(parsed: parsed, context: context) else {
         return .unknown
     }
-    return .filesystem(claimDynamicVerb(action, tokens: tokens, context: context))
+    return .filesystem(claimDynamicVerb(
+        action, tokens: tokens, context: context,
+        commandWords: possibleCommandWords(ShellCommand(rawValue: command.rawValue))))
 }
 
 /// Parses every chain segment as a filesystem command, in order.
@@ -99,10 +103,15 @@ public func analyzeFilesystem(
 /// normally and dynamic mutation paths fail closed as outside. Used by the
 /// apply stage so a benign prefix cannot hide a risky later segment
 /// (Step 8B §24).
+///
+/// `commandWords` (`possibleCommandWords`) bounds that fail-closed read:
+/// a dynamic head that is no word the shell may run is a piece of a quoted
+/// word the view split, not a command. Nil: every head counts.
 func parseFilesystemSegments(
     _ view: String,
     context: FilesystemAnalysisContext,
-    assignmentValues: [String] = []
+    assignmentValues: [String] = [],
+    commandWords: Set<String>? = nil
 ) -> [FilesystemAction] {
     // Straight-line `cd`/`pushd`/`popd` tracking: each segment parses
     // against the pre-segment cwd, then updates the tracker for later
@@ -146,9 +155,11 @@ func parseFilesystemSegments(
         if let parsed = parseFilesystemCommand(tokens),
             let action = filesystemAction(parsed: parsed, context: segmentContext)
         {
-            actions.append(claimDynamicVerb(action, tokens: tokens, context: segmentContext))
+            actions.append(
+                claimDynamicVerb(action, tokens: tokens, context: segmentContext, commandWords: commandWords))
         } else if let head = tokens.first,
             isDynamicToken(head) || isGlobBraceHead(head),
+            commandWords?.contains(head) != false,
             let outside = dynamicOutsideTarget(head, context: segmentContext, head: true)
         {
             // C-F7: a dynamic argv0 (`$(...)`, backticks, `$VAR`) hides the
@@ -214,7 +225,7 @@ public func analyzeFilesystem(
 
 /// Apparent path operands for a parseable filesystem command. Empty if unsupported.
 public func filesystemApparentPaths(_ command: ShellCommand) -> [String] {
-    let view = Normalize.matchingView(of: command).rawValue
+    let view = ShellPipeline.analysisView(of: command.rawValue)
     if view.isEmpty { return [] }
     guard let single = singleEffectiveSegment(view) else { return [] }
     let tokens = tokenizeFilesystemWords(single)
@@ -286,10 +297,12 @@ private func assignmentValueMatches(_ value: String, _ segment: String) -> Bool 
 private func claimDynamicVerb(
     _ action: FilesystemAction,
     tokens: [String],
-    context: FilesystemAnalysisContext
+    context: FilesystemAnalysisContext,
+    commandWords: Set<String>? = nil
 ) -> FilesystemAction {
     guard let head = tokens.first,
         isDynamicToken(head) || isGlobBraceHead(head),
+        commandWords?.contains(head) != false,
         let outside = dynamicOutsideTarget(head, context: context, head: true)
     else {
         return action
@@ -349,5 +362,36 @@ public func directoryTrackedFilesystemActions(
         ShellPipeline.peelStage(command.rawValue)
     )
     return parseFilesystemSegments(
-        chainSegmentView(of: command), context: context, assignmentValues: assignmentValues)
+        chainSegmentView(of: command), context: context, assignmentValues: assignmentValues,
+        commandWords: possibleCommandWords(command))
+}
+
+/// The folder the straight-line `cd`/`pushd`/`popd` among `segments`
+/// leave, each segment applied in order from `workingDirectory`
+/// (`DirectoryTracker`). Nil when a move cannot be modelled (a variable,
+/// `cd -`, `-P`, `eval`). The caller decides whether the shell reaches
+/// the next segment only after every move succeeded (an `&&` chain).
+public func directoryAfter(_ segments: [String], workingDirectory: String?, home: String?) -> String? {
+    var tracker = DirectoryTracker(working: workingDirectory, home: home)
+    for segment in segments {
+        tracker.apply(tokens: tokenizeFilesystemWords(segment))
+    }
+    return tracker.working
+}
+
+/// The dynamic or glob command heads of `command` as the chain reader sees
+/// them (`$(printf rm)`, `$R`, `[c]url`): the words a fail-closed claim
+/// (C-F7) names as its target. A caller that cuts writes must never cut
+/// such a claim: it is a program rv cannot name, not a path.
+package func dynamicSegmentHeads(_ command: ShellCommand) -> Set<String> {
+    let pieces = splitSegments(chainSegmentView(of: command)).flatMap { piece -> [String] in
+        let (values, tail) = ShellPipeline.splitAssignmentPrefixValues(piece)
+        return values.flatMap(splitSegments) + splitSegments(tail)
+    }
+    return Set(pieces.flatMap(peeledSegments).compactMap { segment in
+        guard let head = tokenizeFilesystemWords(segment).first,
+              isDynamicToken(head) || isGlobBraceHead(head)
+        else { return nil }
+        return head
+    })
 }

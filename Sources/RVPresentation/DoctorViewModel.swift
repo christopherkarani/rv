@@ -304,6 +304,9 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// rvd's own health log over the last day in one line (`1 hang
     /// (restarted itself); 1204 calls, 3 over 1 s`); nil when it was quiet.
     public var rvdHealth: String? = nil
+    /// rvd's answer rate over the last week (`rvd, last 7 days: 99.94% ·
+    /// 2 stalls`, or `... no calls yet`); nil when doctor did not read it.
+    public var rvdUptime: String? = nil
 
     /// Creates a complete doctor health model.
     public init(

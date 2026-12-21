@@ -4,6 +4,8 @@ import RVIsolation
 import RVTheme
 import Testing
 @testable import RVCLI
+import ArgumentParser
+import RVMCP
 
 @Suite("rv opencode")
 struct OpenCodeFrontDoorTests {
