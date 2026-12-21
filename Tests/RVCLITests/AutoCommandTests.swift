@@ -67,7 +67,7 @@ struct AutoCommandTests {
             let out = AutoRun.status(world(home), ink: Self.ink, json: false)
             #expect(out.exitCode == 0)
             #expect(out.stdout == """
-                rv auto · off
+                ◆ rv auto · off
 
                   Auto is off: rv's rules decide alone. With auto on, rv's on-device model also
                   checks what the rules let through, and stops risky ones.
@@ -95,7 +95,7 @@ struct AutoCommandTests {
         try withHome { home in
             try writeConfig(home, #"{"judge": {"mode": "shadow"}}"#)
             let out = AutoRun.status(world(home), ink: Self.ink, json: false)
-            #expect(out.stdout.hasPrefix("rv auto · watching\n\n  Auto is watching only. It scores and logs; it stops nothing.\n"))
+            #expect(out.stdout.hasPrefix("◆ rv auto · watching\n\n  Auto is watching only. It scores and logs; it stops nothing.\n"))
             #expect(out.stdout.hasSuffix("> Let it stop risky commands: rv auto on\n"))
         }
     }
@@ -105,7 +105,7 @@ struct AutoCommandTests {
             try writeConfig(home, #"{"judge": {"mode": "live", "since": "2026-12-18T18:10:00Z"}}"#)
             let out = AutoRun.status(world(home), ink: Self.ink, json: false)
             #expect(out.stdout == """
-                rv auto · on · since 18:10 · 0 checked · 0 stopped
+                ◆ rv auto · on · since 18:10 · 0 checked · 0 stopped
 
                   Nothing stopped yet. rv's model checks what the rules let through.
 
@@ -118,7 +118,7 @@ struct AutoCommandTests {
     @Test func status_unsupported_saysMacOSOnly() throws {
         try withHome { home in
             let out = AutoRun.status(world(home, supported: false), ink: Self.ink, json: false)
-            #expect(out.stdout == "rv auto · off\n\n○ Auto isn't on this system yet: rv's model runs on macOS only. rv's rules still guard everything.\n")
+            #expect(out.stdout == "◆ rv auto · off\n\n○ Auto isn't on this system yet: rv's model runs on macOS only. rv's rules still guard everything.\n")
             #expect(out.exitCode == 0)
         }
     }

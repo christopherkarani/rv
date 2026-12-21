@@ -2,10 +2,10 @@ import RVDomain
 import RVPresentation
 import RVTheme
 
-/// Bare `rv` on a terminal, in the one look (bolder, 2026-12-20): the rv
-/// badge and the folder, rvd's pulse on the right; a few Title-case rows;
+/// Bare `rv` on a terminal, in the one look (bolder, 2026-12-20): `◆ rv`
+/// and the folder, rvd's pulse on the right; a few Title-case rows;
 /// the newest stop on a red bar; the next command last. Colour off it
-/// reads `rv ~/code/app · ● on · guarding 2 agents · 0.4.0`, the bar is two
+/// reads `◆ rv · ~/code/app · ● on · guarding 2 agents · 0.4.0`, the bar is two
 /// spaces and the week's sparkline is gone, so a pipe keeps every fact.
 public struct StatusRenderer: FrameRenderer {
     /// The widest the header and the card stretch, whatever the terminal.
@@ -45,7 +45,7 @@ public struct StatusRenderer: FrameRenderer {
 
     // MARK: - Header
 
-    /// ` rv   ~/code/app            ● on · guarding 2 agents · 0.4.0`.
+    /// `◆ rv  ~/code/app            ● on · guarding 2 agents · 0.4.0`.
     /// A pill only when rv is not guarding as asked: OFF when rvd is down
     /// or rv is not set up, WATCHING when every agent is observed.
     private func header(_ model: StatusViewModel) -> Screen.Block {
@@ -55,7 +55,13 @@ public struct StatusRenderer: FrameRenderer {
             right += " · \(CommandVocabulary.Glyph.watched.rawValue) observing, so commands run unchecked"
         }
         right += " · \(model.version)"
-        return .header(model.folder ?? "", pill: pill, right: right)
+        // The ◆ says the same state as the words on the right.
+        let mark: Verdict? = switch model.coverage {
+        case .agents(_, 0): .on
+        case .agents, .observing: .watching
+        case .noAgents, .serviceDown, .notInstalled: nil
+        }
+        return .header("", pill: pill, state: mark, note: model.folder, right: right)
     }
 
     private func coverage(_ model: StatusViewModel) -> (Verdict?, String) {

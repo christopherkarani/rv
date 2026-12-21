@@ -59,7 +59,7 @@ struct BoxStartSteps: Sendable {
 
     /// `◆ rv claude  ~/rv-qa-box`, painted.
     static func header(agent: String, shownPath: String, ink: Ink) -> String {
-        ink.header(agent, right: shownPath)
+        ink.header(agent, note: shownPath)
     }
 
     /// Says the header once; the steps after it can fold away.

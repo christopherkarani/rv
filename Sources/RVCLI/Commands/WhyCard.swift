@@ -9,7 +9,7 @@ import RVTheme
 /// one look (bolder, 2026-12-20), the same card a stop shows the agent and
 /// the person.
 ///
-///      rv   why   STOPPED
+///     ◆ rv why   STOPPED
 ///
 ///       ▌ git reset --hard origin/main
 ///       ▌ Throws away changes you haven't committed.

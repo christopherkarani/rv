@@ -22,7 +22,7 @@ struct BoxSeatTextTests {
         let utc = try #require(TimeZone(identifier: "UTC"))
         // Every box open: who runs in it, its memory, and how to end them.
         #expect(BoxListRender.text([box], home: "/Users/chris", timeZone: utc) == """
-            rv box list · 1 box · 1 running · 1.0 GB in use
+            ◆ rv box list · 1 box · 1 running · 1.0 GB in use
 
                 ~/code/app   claude · ttys004 · 41 min   1.0 GB
                              codex · stepped away (Ctrl-] d)

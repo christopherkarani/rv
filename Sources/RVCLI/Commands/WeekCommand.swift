@@ -129,7 +129,7 @@ enum WeekRun {
 
 /// The printout, its JSON and its card, from one `WeekTally`.
 ///
-///        rv   week                                   Nov 15 – 21
+///       ◆ rv week                                    Nov 15 – 21
 ///
 ///          3,912   commands checked
 ///             11   times rv stepped in

@@ -67,7 +67,7 @@ struct KeysGlanceTests {
     @Test func theGlance_matchesTheFrame() {
         let report = KeysGlance.report(Self.fourKeys, events: Self.fourKeysEvents, now: Self.now)
         #expect(KeysGlance.text(report, now: Self.now) == """
-            rv keys · 4 keys kept by rv · 2 need you
+            ◆ rv keys · 4 keys kept by rv · 2 need you
 
                 Name               Provider   Last used
               ✓ OPENAI_API_KEY     openai     codex · 2m ago · 41 calls
@@ -161,9 +161,9 @@ struct KeysGlanceTests {
 
     @Test func noKeys() {
         let report = KeysGlance.report([], events: [], now: Self.now)
-        #expect(KeysGlance.text(report, now: Self.now) == "rv keys · no keys\n\n> No keys yet. Copy one, then: rv keys add\n")
+        #expect(KeysGlance.text(report, now: Self.now) == "◆ rv keys · no keys\n\n> No keys yet. Copy one, then: rv keys add\n")
         let colour = Palette(for: ColorCapability(colorsEnabled: true))
-        #expect(KeysGlance.text(report, now: Self.now, palette: colour).hasPrefix(Ink(colour).badge + "  " + Ink(colour).name("keys")))
+        #expect(KeysGlance.text(report, now: Self.now, palette: colour).hasPrefix(Ink(colour).title("keys")))
     }
 
     @Test func runLabels_neverCarryAValue() {

@@ -1,7 +1,7 @@
 /// One screen a command shows, as data (the one look's architecture,
 /// 2026-12-20). A command builds a `Screen` and hands it to the writer; it
 /// never picks a colour, a mark or a spacing itself. The same value renders
-/// for a terminal (colour, badge, bars) and for a pipe or an agent (the
+/// for a terminal (colour, pill, bars) and for a pipe or an agent (the
 /// same words, nothing else), because `render` takes the `Ink` the run
 /// chose once. JSON is the command's own payload, not a rendering of this.
 ///
@@ -18,8 +18,8 @@ public struct Screen: Equatable, Sendable {
     }
 
     public enum Block: Equatable, Sendable {
-        /// ` rv  word  PILL  note            right`.
-        case header(String, pill: Verdict? = nil, note: String? = nil, right: String? = nil)
+        /// `◆ rv word  PILL  note            right`; `state` colours the ◆ when no pill does.
+        case header(String, pill: Verdict? = nil, state: Verdict? = nil, note: String? = nil, right: String? = nil)
         /// `✓ words  detail [0.4s]`.
         case result(Mark, String, detail: String? = nil, seconds: Double? = nil)
         /// A label column and its values.
@@ -78,8 +78,8 @@ public struct Screen: Equatable, Sendable {
         var lines: [String] = []
         for block in blocks {
             switch block {
-            case .header(let word, let pill, let note, let right):
-                lines.append(ink.header(word, pill: pill, note: note, right: right, width: width))
+            case .header(let word, let pill, let state, let note, let right):
+                lines.append(ink.header(word, pill: pill, state: state, note: note, right: right, width: width))
             case .result(let mark, let words, let detail, let seconds):
                 var line = ink.mark(mark) + " " + words
                 if let detail, detail.isEmpty == false { line += "  " + ink.detail(detail) }

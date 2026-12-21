@@ -76,7 +76,7 @@ enum BoxListRender {
 
     /// `platformNote` replaces the next step when boxes cannot start here.
     ///
-    ///      rv   box list       4 boxes · 1 running · 3 didn't end · 2.2 GB in use
+    ///     ◆ rv box list        4 boxes · 1 running · 3 didn't end · 2.2 GB in use
     ///
     ///         ~/rv_test        claude · ttys004 · 41 min               1.0 GB
     ///       ◐ ~/qa-pi-4        pi · its window closed · Dec 19         1.2 GB
@@ -87,7 +87,7 @@ enum BoxListRender {
     ///
     /// With a resting box (``BoxRest``), the approved 19 Dec look:
     ///
-    ///      rv   box list       3 boxes · 1 working · 2 resting · 3.4 GB
+    ///     ◆ rv box list        3 boxes · 1 working · 2 resting · 3.4 GB
     ///         ~/api       claude · working · 12 min    1.2 GB
     ///       ☾ ~/qa-mcp    pi · resting 40 min          1.2 GB      (dim)
     ///

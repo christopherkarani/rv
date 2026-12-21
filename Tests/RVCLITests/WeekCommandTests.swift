@@ -43,7 +43,7 @@ struct WeekCommandTests {
     func frame() {
         let text = WeekReport(tally: Self.fullWeek, calendar: Self.utc).text()
         #expect(text == """
-            rv week · Nov 22 – 28
+            ◆ rv week · Nov 22 – 28
 
                  3,912   commands checked
                     11   times rv stepped in
@@ -56,7 +56,7 @@ struct WeekCommandTests {
             > Save it as an image: rv log --week --card
 
             """)
-        // In colour the header is the badge, the word, and the range at the right edge.
+        // In colour the header is ◆ rv, the word, and the range at the right edge.
         let ink = Ink(Palette(for: ColorCapability(colorsEnabled: true)))
         let painted = WeekReport(tally: Self.fullWeek, calendar: Self.utc).text(ink: ink)
         #expect(painted.hasPrefix(ink.header("week", right: "Nov 22 – 28", width: WeekReport.headerWidth) + "\n"))
@@ -68,7 +68,7 @@ struct WeekCommandTests {
         tally.stopped = 1
         let text = WeekReport(tally: tally, calendar: Self.utc).text()
         #expect(text == """
-            rv week · Nov 22 – 28
+            ◆ rv week · Nov 22 – 28
 
                      1   time rv stepped in
 
@@ -126,7 +126,7 @@ struct WeekCommandTests {
         #expect(report.cardFileName == "rv-week-2026-11-28.svg")
         let svg = report.card
         #expect(svg.hasPrefix("<svg xmlns=\"http://www.w3.org/2000/svg\""))
-        #expect(svg.contains("rv week · Nov 22 – 28"))
+        #expect(svg.contains("◆</tspan> rv week · Nov 22 – 28"))
         #expect(svg.contains("3,912"))
         #expect(svg.contains("echo &lt;b&gt;&amp;&quot;x&quot;"))
         #expect(svg.contains("<b>") == false)

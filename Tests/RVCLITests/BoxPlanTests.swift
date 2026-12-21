@@ -634,9 +634,9 @@ struct BoxListTests {
     @Test("no boxes points at rv box")
     func empty() {
         #expect(BoxListRender.text([], home: "/Users/chris", timeZone: Self.utc)
-            == "rv box list · no boxes\n\n> Nothing here yet. Start one: rv box claude\n")
+            == "◆ rv box list · no boxes\n\n> Nothing here yet. Start one: rv box claude\n")
         #expect(BoxListRender.text([], home: nil, platformNote: "boxes run on macOS only today", timeZone: Self.utc)
-            == "rv box list · no boxes · boxes run on macOS only today\n")
+            == "◆ rv box list · no boxes · boxes run on macOS only today\n")
     }
 
     @Test("working boxes first, then the ones that didn't end, then rv doctor's; one way to close")
@@ -652,7 +652,7 @@ struct BoxListTests {
                        lastActive: Date(timeIntervalSince1970: 1_763_337_600)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc) == """
-            rv box list · 3 boxes · 1 running · 1 didn't end · 1.0 GB in use
+            ◆ rv box list · 3 boxes · 1 running · 1 didn't end · 1.0 GB in use
 
                 ~/code/app    an agent rv can't name   1.0 GB
               ◐ ~/code/site   didn't end · Nov 19 · work waiting
@@ -681,7 +681,7 @@ struct BoxListTests {
                        lastActive: now.addingTimeInterval(-9_000)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc, now: now) == """
-            rv box list · 3 boxes · 1 running · 2 didn't end · 1 VM on · 2.2 GB in use
+            ◆ rv box list · 3 boxes · 1 running · 2 didn't end · 1 VM on · 2.2 GB in use
 
                 ~/rv_test   claude · ttys004 · 41 min   1.0 GB
               ◐ ~/qa-pi-4   pi · its window closed · Dec 19   1.2 GB

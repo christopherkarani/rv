@@ -99,7 +99,7 @@ public struct StatusInputs: Equatable, Sendable {
     /// Today's spend; nil when nothing was counted and no budget is set.
     public var spent: StatusSpent?
     /// The folder rv was asked in, as a person reads it (`~/code/app`);
-    /// the header's word. Nil leaves the badge alone.
+    /// the header's word. Nil leaves `◆ rv` alone.
     public var folder: String?
 
     public init(

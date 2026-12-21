@@ -84,7 +84,10 @@ public enum TermScreen {
     /// rv's health and the clock. The host name is gone: it said nothing.
     static func topBar(_ canvas: inout TermCanvas, _ state: TermState, calendar: Calendar, crumb: String? = nil) {
         let width = canvas.width
-        var x = canvas.put(1, 0, "◆ rv", .fg, bold: true) + 5
+        // The ◆ in the colour of the state named at the right.
+        let paused = state.pausedUntil.map { $0 > state.now } ?? false
+        canvas.put(1, 0, "◆", paused || state.mode == .watching ? .watch : .ok, bold: true)
+        var x = canvas.put(3, 0, "rv", .fg, bold: true) + 5
         var under: [(Int, Int)] = []
         for view in TermView.allCases {
             let on = crumb == nil && state.navigation.current == view
