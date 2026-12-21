@@ -36,7 +36,7 @@ enum HooksPage {
         case .off: .off
         default: nil
         }
-        var blocks: [Screen.Block] = [.header(agent.host.agentName, pill: pill), .gap]
+        var blocks: [Screen.Block] = [.header(agent.host.agentName, pill: pill, state: state == .needsYou ? .watching : .stopped), .gap]
         var rows = [hook(agent, state, facts, extras, now: now, timeZone: timeZone)]
         rows += setting(agent, state, facts, timeZone: timeZone)
         if extras.stops.isEmpty == false {

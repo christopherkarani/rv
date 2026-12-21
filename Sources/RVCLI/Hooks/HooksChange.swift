@@ -55,9 +55,20 @@ enum HooksChange {
         let temporary = store.readGuardConfig()?.temporaryBlock(for: host, at: now()) != nil
         guard setting != .on || requester.atTerminal || temporary == false else { return outcome }
         if json { return document(env, only: host, now: now()) }
-        var blocks: [Screen.Block] = [.header(HooksBoard.word, right: name), .gap]
+        var blocks: [Screen.Block] = [.header(HooksBoard.word, state: setting == .on ? .on : setting == .off ? .off : .watching, right: name), .gap]
         switch setting {
         case .on:
+            // `on` changes the setting; a lost or old hook still needs `fix`.
+            let state = (try? HooksRead.facts(env, now: now())).flatMap { facts in facts.agent(host).map(facts.state) }
+            if state == .notHere {
+                blocks.append(.result(.done, "\(name) is on", detail: "rv guards it once it's on this machine"))
+                break
+            }
+            if let state, [.gone, .broken, .taken].contains(state) {
+                blocks += [.result(.watching, "\(name) is set to on, but rv's hook isn't in place"), .gap,
+                           .next("Put the hook back", command: "\(HooksBoard.command) \(HooksRequest.fixWord)")]
+                break
+            }
             blocks.append(.result(.done, "\(name) is on", detail: "rv stops what your stop list stops"))
             if let step = SetupScreenWords.manualStep(host), config.hosts[host] == .off { blocks.append(.note(step)) }
             if ObserveRun.observing(env) || config.activePause(at: now()) != nil {
@@ -115,7 +126,7 @@ enum HooksChange {
         let until = ClockText.hourMinute(window.until, timeZone: timeZone)
         return SetupOutcome(
             stdout: Screen([
-                .header(HooksBoard.word, right: name), .gap,
+                .header(HooksBoard.word, state: .watching, right: name), .gap,
                 .result(.watching, "\(name) is watching until \(until)", detail: "then it stops again by itself"),
                 .note("Its commands run, and rv logs what it would have stopped"), .gap,
                 .next("Stop again now", command: "\(HooksBoard.command) \(host.rawValue) on"),

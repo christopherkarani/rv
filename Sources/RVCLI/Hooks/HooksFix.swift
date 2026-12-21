@@ -9,7 +9,7 @@ import RVTheme
 /// owner's yes at a terminal, and is kept beside it.
 enum HooksFix {
     enum End: Equatable {
-        case fixed(proved: Bool)
+        case fixed(HookProofOutcome)
         case failed(String)
     }
 
@@ -60,7 +60,7 @@ enum HooksFix {
             let proofs = await DoctorHookEntrypoints.prove(after, paths: layout, fileManager: env.fileManager)
                 .filter { $0.host == host }
             HookProofTimes(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true)).record(proofs)
-            return .fixed(proved: proofs.first?.isProved == true)
+            return .fixed(proofs.first?.outcome ?? .couldNotRun)
         } catch {
             undoMove()
             return .failed("rv couldn't write its hook")

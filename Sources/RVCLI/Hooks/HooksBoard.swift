@@ -130,7 +130,7 @@ enum HooksBoard {
             else if states.allSatisfy({ $0 == .off }) { .off }
             else { nil }
         var blocks: [Screen.Block] = [
-            .header(word, pill: pill, note: "\(stopping) of \(here.count) stopping"), .gap,
+            .header(word, pill: pill, state: .stopped, note: "\(stopping) of \(here.count) stopping"), .gap,
         ]
         if facts.configUnreadable {
             blocks += [.card(.warn, ["rv can't read config.json, so every agent is stopping"]), .gap]
@@ -215,7 +215,7 @@ enum HooksBoard {
         case .needsYou: step(agent.host) ?? ""
         case .gone: "rv's hook isn't in its settings"
         case .broken: "from an older rv, or changed"
-        case .unproved: "the last test stop got through · rv doctor"
+        case .unproved: "the last test stop failed · rv doctor"
         case .taken: HostAdapterInstallation.wholeProgramHosts.contains(agent.host)
             ? "another tool's file is where rv's hook goes" : "rv can't add to its settings file as it is"
         case .off: "rv isn't in this agent"

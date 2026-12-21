@@ -70,7 +70,7 @@ struct HooksCommandTests {
     @Test func board_showsOneStateForEachAgent() {
         let text = HooksBoard.board(Self.facts(), now: Self.t0, timeZone: Self.utc).render(Ink(colorOffPalette))
         #expect(text == """
-            rv hooks · on · 1 of 5 stopping
+            ◆ rv hooks · on · 1 of 5 stopping
 
               ● Claude Code   on            proved 2m ago     today 412 ran · 3 stopped
               ○ Cursor        off           rv isn't in this agent
@@ -118,7 +118,7 @@ struct HooksCommandTests {
         let text = HooksPage.screen(try #require(facts.agent(.claude)), facts, extras, now: Self.t0, timeZone: Self.utc)
             .render(Ink(colorOffPalette))
         #expect(text == """
-            rv Claude Code · on
+            ◆ rv Claude Code · on
 
               Hook    ✓ proved 2m ago  ~/.claude/settings.json
               Stops   Files · Git  same for every agent
@@ -205,6 +205,18 @@ struct HooksCommandTests {
             let config = try #require(store(home).readGuardConfig())
             #expect(config.hosts[.codex] == .block)
             #expect(config.timedWatches.isEmpty)
+        }
+    }
+
+    @Test func on_saysWhenTheHookIsStillMissing() async throws {
+        try await withHome { home, environment in
+            try FileManager.default.createDirectory(
+                at: home.appendingPathComponent(".claude", isDirectory: true), withIntermediateDirectories: true)
+            let outcome = await HooksChange.set(
+                .on, for: .claude, env: environment, requester: Self.owner, authenticate: OwnerProbe().check)
+            #expect(outcome.exitCode == 0)
+            #expect(outcome.stdout.contains("Claude Code is set to on, but rv's hook isn't in place"))
+            #expect(outcome.stdout.contains("rv hooks fix"))
         }
     }
 

@@ -222,7 +222,7 @@ struct HooksCommand: AsyncParsableCommand {
                 steps.line("\(ink.mark(.watching)) \(name): one step only \(name) can do")
                 steps.line("  " + ink.detail(HooksBoard.step(agent.host) ?? ""))
             case .unproved where json == false:
-                steps.line("\(ink.stopped) \(name)'s hook is there, but the last test stop got through")
+                steps.line("\(ink.stopped) \(name)'s hook is there, but its last test stop failed")
                 steps.line("  " + ink.detail("Find out why:") + " " + ink.command(CommandVocabulary.Command.doctor.invocation))
             default: break
             }
@@ -234,8 +234,8 @@ struct HooksCommand: AsyncParsableCommand {
 
     private static func words(_ end: HooksFix.End, _ name: String) -> InkStepEnd {
         switch end {
-        case .fixed(proved: true): .done("\(name)'s hook is back", detail: "test stop passed")
-        case .fixed(proved: false): .stopped("\(name)'s hook is back, but the test stop got through. Run \(CommandVocabulary.Command.doctor.invocation)")
+        case .fixed(.proved): .done("\(name)'s hook is back", detail: "test stop passed")
+        case .fixed(let outcome): .stopped("\(name)'s hook is back, but its test stop failed: \(DoctorProofWords.detail(outcome)). Run \(CommandVocabulary.Command.doctor.invocation)")
         case .failed(let why): .stopped("\(name): \(why)")
         }
     }
