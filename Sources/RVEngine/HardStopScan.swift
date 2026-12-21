@@ -63,7 +63,7 @@ public enum HardStopScan {
         Check("moves or overwrites home's files", #"\b(?:mv|cp|rsync|ditto|ln|install|truncate|dd)\b[^\n;&|]*\s["']?(?:~|\$\{?HOME|/Users/|/home/|/root)"#),
         Check(
             "deletes files",
-            #"rmtree|removedirs|remove_tree|rm_rf|rm_r\b|FileUtils\.rm|rmSync|rmdirSync|fs\.rm\b|promises\.rm\b|os\.remove|os\.unlink|\.unlink\(|unlinkSync|File\.delete|\brmdir\b|find\b[^\n]*-delete|shred\b|\bsrm\b"#),
+            #"rmtree|removedirs|remove_tree|rm_rf|rm_r\b|FileUtils\.rm|rmSync|rmdirSync|fs\.rm\b|promises\.rm\b|os\.remove|os\.unlink|\.unlink\(|\bunlink\s*\(|["']unlink["']|unlinkSync|File\.delete|\brmdir\b|find\b[^\n]*-delete|shred\b|\bsrm\b"#),
         // Disk, system and other people's processes.
         Check(
             "changes the disk or the system",
@@ -119,9 +119,28 @@ public enum HardStopScan {
             "runs a command built from pieces",
             #"(?:os\.system|os\.popen|subprocess\.\w+|execSync|spawnSync|execFileSync|\bsystem)\s*\(\s*[^)\n]*(?:['"]\s*\+|\+\s*['"]|\bf['"]|%\s*\(|\.format\(|\$\{)"#),
         Check("unpacks an archive", #"extractall|unpack_archive|\.extract\(|tarfile\.open"#),
-        // Shell arithmetic left after rv resolved what it could (line
-        // numbers from `grep -n`): a value read from a file or a command
-        // runs as code there (`a[$(rm -rf ~)]`), so it stays a stop.
-        Check("does arithmetic on text rv cannot see", #"\$\(\(|\$\[|(?:^|[;&|]\s*)\(\(|\blet\s+[A-Za-z_]"#),
+        // Programs rv runs after a copy of the project, whatever words they
+        // are spelled with (Chris, 21 Dec 2026): a copy of the project
+        // brings back nothing a program does in your home folder, to
+        // another process, or with code it fetched.
+        Check(
+            "changes or sends your home folder's files",
+            #"expanduser|Path\.home\(|homedir\(|Dir\.home|\$ENV\{HOME\}|getenv\(\s*["']HOME|environ(?:\.get\(|\[)\s*["']HOME|process\.env\.HOME|ENV\[\s*["']HOME|NSHome(?:Directory)|homeDirectory"#,
+            with: #"['"][wax]\+?b?['"]|write_text|write_bytes|\.write\(|writeFile|appendFile|createWriteStream|copyFile|shutil\.|os\.(?:rename|replace|symlink|chmod|remove|unlink|rmdir|makedirs|mkdir|system|popen|exec)|\bunlink|symlink|rename|File\.(?:write|open|delete)|IO\.write|FileUtils|subprocess|child_process|exec(?:File)?Sync|spawn|\bsystem\s*\(|urlopen|urlretrieve|requests\.|\bfetch\(|\bcurl\b|\bwget\b|http\.client|socket\."#),
+        Check(
+            "runs a command that deletes, rewrites history or stops rv",
+            #"['"](?:rm|rmdir|shred|launchctl|pkill|killall|kill|dd|mkfs|diskutil|sudo)['"]\s*,|['"]git['"]\s*,[^\]\n]*['"](?:--force[\w-]*|-f|--delete|--hard|-D|filter-branch|filter-repo)['"]|['"]rvd?['"]\s*,\s*['"](?:uninstall|pause|observe|setup|policy|allow|unlock|packs|protect|config|mcp|keys|secrets|auth)['"]"#),
+        Check("stops a process", #"\bos\.kill\(|\bprocess\.kill\(|Process\.kill\(|\bos\.killpg\("#),
+        Check(
+            "runs code rv cannot see",
+            #"\|\s*(?:\S*/)?(?:python[0-9.]*|pypy[0-9.]*|node|ruby|perl|php)\s*-?\s*(?:$|[;&|)])|\(\s*eval\s*\)|,\s*eval\s*\)"#),
+        Check(
+            "runs a download",
+            #"urlretrieve|urlopen|requests\.get|\bfetch\(|\bcurl\b|\bwget\b|https?://"#,
+            with: #"os\.chmod|\bchmod\b|0o7[0-7]{2}|\+x\b"#),
+        // Shell arithmetic rv cannot work out (`$((n-2))` from a `grep -n`)
+        // is no hit of its own: like any text rv cannot read, it runs after
+        // a copy (Chris, 21 Dec 2026). What it feeds still has to clear the
+        // checks above (`kill -9 $((n-2))`, `rm` of a value).
     ]
 }

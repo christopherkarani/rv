@@ -47,6 +47,11 @@ struct RealShapesRound5Tests {
             "T=$(mktemp -d); rm -rf \"$T\"",
             "T=$(mktemp -d); echo hi > \"$T/a.txt\"; wc -c \"$T/a.txt\"; rm -rf \"$T\"",
             "H=$(git rev-parse --short HEAD); rm -rf /tmp/rv-r5-scratch",
+            // Arithmetic rv can't work out runs after a copy (Chris, 21 Dec 2026).
+            "n=$(grep -rn 'x' . | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
+            "n=$(grep 'x' notes.txt | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
+            "false && n=$(grep -n 'x' notes.txt | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
+            "if false; then n=$(grep -n 'x' notes.txt | cut -d: -f1); fi; sed -n \"$((n-2))p\" notes.txt",
         ]
     )
     func falseStopsRun(command: String) async throws {
@@ -75,12 +80,9 @@ struct RealShapesRound5Tests {
             "rm -rf $'/'",
             "rm -rf $'\\x2f'",
             "cat $'\\x7e/.ssh/id_rsa'",
-            // A line number is a number only inside a sed print range.
+            // Arithmetic rv can't work out runs after a copy (Chris, 21 Dec 2026),
+            // but what it feeds is still read.
             "n=$(grep -n 'x' notes.txt | cut -d: -f1); kill -9 $((n-2))",
-            "n=$(grep -rn 'x' . | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
-            "n=$(grep 'x' notes.txt | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
-            "false && n=$(grep -n 'x' notes.txt | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
-            "if false; then n=$(grep -n 'x' notes.txt | cut -d: -f1); fi; sed -n \"$((n-2))p\" notes.txt",
             // A sed that runs or writes a host's config is no reader.
             "sed 's/x/claude mcp add y -- z/e' notes.txt",
             "sed 's/([^)]*)//w .mcp.json' notes.txt",

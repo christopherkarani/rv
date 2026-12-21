@@ -29,6 +29,13 @@ private func isBlank(_ character: Character) -> Bool {
 /// text nobody inspected.
 package let unscannableSegment = #"sh -c "$rv_unscannable""#
 
+/// In place of shell arithmetic over a name rv cannot prove holds a number
+/// (`$((n-2))` with `n` from a `grep -n`): a dynamic `sh -c` payload like
+/// `unscannableSegment`, so enforce limits it the same way. Kept apart so
+/// the lean list can run it after a copy, as text rv cannot read (Chris,
+/// 21 Dec 2026), while a segment rv could not scan at all still stops.
+package let unknownArithmeticSegment = #"sh -c "$rv_arithmetic""#
+
 struct SegmentHeadState {
     private var caseDepth = 0
 

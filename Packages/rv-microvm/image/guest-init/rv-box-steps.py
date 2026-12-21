@@ -24,7 +24,7 @@
 # done row), ok, x (exit code), ms, a and r (lines added and removed). No
 # command output and no file contents leave the box.
 #
-# A "use" row is one model call's usage, for rv budget: m (model), i, o, cr,
+# A "use" row is one model call's usage, for rv usage: m (model), i, o, cr,
 # cw (input, output, cache read and cache write tokens), c (the cost in
 # millionths of a dollar, when the agent wrote one) and id (the call: the
 # last row of an id counts, once). Numbers and a model name only.

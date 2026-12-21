@@ -735,7 +735,7 @@ private func substitutionInners(_ segment: String, numbers: Set<String>) -> [Str
                 // name fails closed.
                 if let body = arithmeticBody(inner) {
                     inners.append(contentsOf: substitutionInners(body, numbers: numbers))
-                    if arithmeticIsStatic(body, numbers: numbers) == false { inners.append(unscannableSegment) }
+                    if arithmeticIsStatic(body, numbers: numbers) == false { inners.append(unknownArithmeticSegment) }
                 } else {
                     inners.append(inner)
                 }

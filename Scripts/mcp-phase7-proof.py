@@ -453,7 +453,7 @@ if sys.platform != "darwin":
     # is imported and the token is printed and written nowhere.
     code, out = pty_run(["mcp", "import", "--host", "cursor", "--server", "keyed"], OWNER)
     step("7.1 import keyed on Linux: no secret store, nothing imported, nothing leaked",
-         code != 0 and "could not store KEYED_AUTHORIZATION" in out and "nothing imported" in out
+         code != 0 and "Could not store KEYED_AUTHORIZATION" in out and "nothing imported" in out
          and TOKEN not in out + open(f"{CONFIG}/mcp.json").read(), last_line(out))
 r = rv("mcp", "import", "--host", "cursor", "--server", "hosted", "--server", "legacy")
 step("7.1 import without the owner present writes nothing", r.returncode != 0 and "nothing imported" in r.stderr, last_line(r.stderr))

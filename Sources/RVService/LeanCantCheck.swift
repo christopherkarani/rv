@@ -20,10 +20,11 @@ extension LeanStops {
     /// Every other deny, rv's own protection, secrets and whatever the
     /// observe floor holds still stop. A scan that cannot run, or text past
     /// its size cap, is a hit.
-    /// `programsProven`: a part of a command whose programs were already
-    /// proven tame whole (`cantCheckCopies`' segments), which may hold a
-    /// heredoc's header without its body.
-    static func cantCheck(_ result: EvaluationResult, command: String, programsProven: Bool = false) -> Bool {
+    ///
+    /// An inline program runs on the same terms as any other text rv cannot
+    /// read: the scan alone decides, with no proof that it is tame (Chris,
+    /// 21 Dec 2026: "every unread program after a copy").
+    static func cantCheck(_ result: EvaluationResult, command: String) -> Bool {
         // Wrappers stacked past the unwrap depth (`env env … ls`) hide the
         // command they wrap on purpose; no agent writes them by accident.
         guard result.analysis.wrappers.count < UnwrapBudget.default.maxDepth else { return false }
@@ -35,9 +36,7 @@ extension LeanStops {
         case .deny(let deny):
             guard cantCheckRules.contains(deny.ruleID) else { return false }
         }
-        // An interpreter program must be proven tame, not merely free of
-        // words a scan knows (`TameProgram`).
-        return HardStopScan.hit(in: command) == nil && (programsProven || TameProgram.unproven(in: command) == nil)
+        return HardStopScan.hit(in: command) == nil
     }
 
     /// The folder an unread run's copy is kept in: where the command starts,
@@ -109,9 +108,12 @@ extension LeanStops {
         for segment in segments where segment != command.rawValue {
             // A part rv could not scan at all is no proof of anything.
             if segment == unscannableSegment || segment == "$rv_unscannable" { return nil }
+            // Arithmetic rv cannot work out is text it cannot read: it runs
+            // on the scan's terms like the rest (Chris, 21 Dec 2026).
+            if segment == unknownArithmeticSegment || segment == "$rv_arithmetic" { continue }
             let read = segmentVerdict(ShellCommand(rawValue: segment))
             if case .allow = read.decision { continue }
-            if cantCheck(read, command: segment, programsProven: true) || isCut(read, command: segment, cwd: cwd, home: home) { continue }
+            if cantCheck(read, command: segment) || isCut(read, command: segment, cwd: cwd, home: home) { continue }
             return nil
         }
         return projectCopies(place)

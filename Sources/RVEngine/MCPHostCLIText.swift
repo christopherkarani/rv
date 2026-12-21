@@ -262,11 +262,13 @@ private func judgedSpellingMayName(_ word: String, budget: inout SpellingBudget)
     return false
 }
 
-/// The heads `launchedCommandHeads` reports for `unscannableSegment`, which
+/// The heads `launchedCommandHeads` reports for `unscannableSegment` (and
+/// `unknownArithmeticSegment`), which
 /// the segment splitter puts in place of a segment it could not scan: a
 /// head still `{`/`(` that does not peel (`{claude,zzqx} mcp add`), or
 /// reserved-word stripping that never settled. That segment's words are gone.
-private let unscannedHeads: Set<String> = Set(launchedCommandHeads(unscannableSegment).map(\.head))
+private let unscannedHeads: Set<String> = Set(
+    (launchedCommandHeads(unscannableSegment) + launchedCommandHeads(unknownArithmeticSegment)).map(\.head))
 
 /// Whether `command` stands for a segment the splitter could not scan.
 func isUnscannedLaunch(_ command: LaunchedCommand) -> Bool {

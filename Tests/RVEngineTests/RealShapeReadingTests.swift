@@ -130,7 +130,9 @@ struct RealShapeReadingTests {
         ]
     )
     func dynamicArithmeticFailsClosed(command: String) {
-        #expect(splitSegments(command).contains(unscannableSegment), "\(splitSegments(command))")
+        // Its own dynamic `sh -c` marker, limited like `unscannableSegment`.
+        #expect(splitSegments(command).contains(unknownArithmeticSegment), "\(splitSegments(command))")
+        #expect(analyzeSemantics(ShellCommand(rawValue: unknownArithmeticSegment)).innermost == .unwrapLimited)
     }
 
     @Test("an interpreter with two heredocs on one line is not read as the first body's program")

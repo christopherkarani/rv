@@ -233,6 +233,40 @@ struct MCPCommandTests {
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp.json").path) == false)
     }
 
+    /// The approvals key keeps only its newest mcp.json signature, so an
+    /// import that signs and then fails must sign the file it left alone
+    /// again: a failed import never leaves mcp.json untrusted.
+    @Test func failedImportKeepsTheOldFileTrusted() async throws {
+        let fixture = Fixture()
+        let backing = MCPApprovalSigning.file(configDirectory: fixture.config)
+        let newest = Mutex<String?>(nil)
+        let signing = MCPApprovalSigning(
+            honorsGrants: true, presenceAtSigning: true,
+            status: backing.status,
+            mac: { purpose, fields, create in
+                let mac = backing.mac(purpose, fields, create)
+                newest.withLock { $0 = mac }
+                return mac
+            },
+            verify: { candidate, purpose, fields in
+                newest.withLock { $0 } == candidate ? backing.verify(candidate, purpose, fields) : .forged
+            },
+            beginFreshAuth: {}, beginFreshAuthSaying: { _ in })
+        try fixture.write(".cursor/mcp.json", Self.cursorConfig)
+        _ = try await MCPRun.importServers(
+            host: .cursor, names: ["seq"], project: nil, dryRun: false,
+            environment: fixture.environment(approvalSigning: signing)
+        ).get()
+        #expect(MCPIntegrity.status(configDirectory: fixture.config, signing: signing) == .trusted)
+
+        let refusing = SecretKeychainWriter(store: { _, _, _ in false }, delete: { _, _ in true })
+        let failed = await MCPRun.importServers(
+            host: .cursor, names: ["github"], project: nil, dryRun: false,
+            environment: fixture.environment(keychain: refusing, approvalSigning: signing))
+        #expect(failed.failureMessage?.hasSuffix("nothing imported") == true)
+        #expect(MCPIntegrity.status(configDirectory: fixture.config, signing: signing) == .trusted)
+    }
+
     static let present = UserPresence { _, _ in .confirmed(method: "test") }
     static let absent = UserPresence { _, _ in .refused("this process has no terminal") }
 

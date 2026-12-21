@@ -72,16 +72,31 @@ extension MCPRun {
         func rollback() -> Bool {
             stored.allSatisfy { environment.keychain.delete(SecretKeychain.service, $0) }
         }
-        func keychainFailure(_ name: String) -> CommandFailure {
+        // The key keeps only its newest signature for mcp.json, so the one
+        // just made for `updated` left the file on disk unsigned. Any stop
+        // from here signs that file again, and only while it is still the
+        // file that was checked above; else the person is told to trust it.
+        func failed(_ message: String) -> Result<Void, CommandFailure> {
+            .failure(CommandFailure(restoreBaseSignature() ? message : "\(message); mcp.json needs `rv mcp trust`"))
+        }
+        func restoreBaseSignature() -> Bool {
+            guard let bytes = base.bytes else { return true }
+            guard case .success(let onDisk?) = OwnerOnlyFile.read(
+                MCPConfiguration.fileURL(configDirectory: environment.configDirectory),
+                maximumBytes: MCPConfiguration.maximumBytes), onDisk == bytes
+            else { return false }
+            return MCPIntegrity.sign(bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
+        }
+        func keychainFailure(_ name: String) -> String {
             let cleared = rollback()
             let tail = cleared
                 ? "nothing imported"
                 : "could not remove secrets this import already stored in \(SecretKeychain.storeName)"
-            return CommandFailure("could not store \(name) \(SecretKeychainWriter.storeFailureSuffix); \(tail)")
+            return "could not store \(name) \(SecretKeychainWriter.storeFailureSuffix); \(tail)"
         }
         for secret in plan.secrets {
             guard environment.keychain.store(SecretKeychain.service, secret.definition.name, Data(secret.value.utf8)) else {
-                return .failure(keychainFailure(secret.definition.name))
+                return failed(keychainFailure(secret.definition.name))
             }
             stored.append(secret.definition.name)
         }
@@ -91,7 +106,7 @@ extension MCPRun {
             if case .failure(let error) = updatedSecrets.write(configDirectory: environment.configDirectory) {
                 let cleared = rollback()
                 let message = cleared ? error.message : "\(error.message); could not remove secrets this import already stored in \(SecretKeychain.storeName)"
-                return .failure(CommandFailure(message))
+                return failed(message)
             }
         }
         if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, signature: signature) {
@@ -107,7 +122,7 @@ extension MCPRun {
             let message = restoredSecrets && cleared
                 ? error.message
                 : "\(error.message); could not remove secrets this import already stored"
-            return .failure(CommandFailure(message))
+            return failed(message)
         }
         guard fileMatches(updated, configDirectory: environment.configDirectory) else {
             return .failure(CommandFailure("mcp.json changed while it was being signed"))

@@ -1950,7 +1950,7 @@ shelve_previous() {
     [ -e "$kept" ] || continue
     mv "$kept" "$shelving/" || return 1
   done
-  rm -rf "$shelving/lib" "$shelving/bundles" "$shelving/.added" "$shelving/.no-app" || return 1
+  rm -rf "${shelving:?}/lib" "${shelving:?}/bundles" "${shelving:?}/.added" "${shelving:?}/.no-app" || return 1
   touch "$shelving" || :
   rm -rf "${versions:?}/$old_version" || return 1
   mv "$shelving" "$versions/$old_version" || return 1

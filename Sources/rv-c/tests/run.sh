@@ -8,6 +8,7 @@ unset RV_HOOK_WHEN_DOWN
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SRC="$ROOT/Sources/rv-c"
 OUT="${RV_C_TEST_OUT:-$ROOT/.build/rv-c-tests}"
+TEST_MACH_SERVICE=""
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
@@ -19,6 +20,10 @@ case "$OS" in
       exit 1
     fi
     CLANG_OS_FLAGS=(-arch arm64 -mmacosx-version-min=15.0 -framework Security -framework CoreFoundation)
+    # The hook under test asks a Mach service nobody registers, so a live
+    # rvd on the machine running the tests (a self-hosted runner is
+    # someone's real Mac) is never asked and never answers for a test.
+    TEST_MACH_SERVICE="dev.rv.rvc-test.unregistered"
     ;;
   Linux)
     case "$ARCH" in
@@ -141,6 +146,7 @@ clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -DRV_HOOK_RVD_STATE_PATH="\"$RVD_STATE\"" \
   -DRV_HOOK_USER_RUNTIME_ROOT="\"$RUNTIME_ROOT\"" \
   -DRV_HOOK_MISS_PATH="\"$MISS_NOTES\"" \
+  ${TEST_MACH_SERVICE:+-DRV_MACH_SERVICE="\"$TEST_MACH_SERVICE\""} \
   -o "$OUT/rv" \
   "$SRC/json_escape.c" \
   "$SRC/json_reply.c" \
@@ -356,9 +362,9 @@ done
 # Well-formed input with no reachable daemon names the cause, never a
 # generic auth sentence. RV_HOOK_WHEN_DOWN=deny pins the deny wire on the
 # ask-capable hosts (Claude, Cursor) too. Linux leaves XDG_RUNTIME_DIR unset,
-# so the hook uses the (empty) fixture uid-derived runtime dir; Darwin has no
-# test-controlled Mach service, so a live foreign rvd may answer and be
-# rejected by the identity check, or drop the connection, instead.
+# so the hook uses the (empty) fixture uid-derived runtime dir; Darwin asks
+# the unregistered TEST_MACH_SERVICE, so nothing answers. The identity and
+# connection reasons stay accepted there for older XPC behaviour.
 for host in $HOSTS; do
   log="$OUT/down-$host.argv"
   rm -f "$log"
@@ -444,16 +450,16 @@ fi
 
 # Daemon down: RV_HOOK_WHEN_DOWN rendering at the process boundary. Linux
 # unsets XDG_RUNTIME_DIR so the hook uses the fixture uid-derived runtime
-# dir, which has no socket (ENOENT); Darwin relies on dev.rv.evaluate being
-# unregistered for this user and skips otherwise — a live service must
-# never be poked by unit tests.
+# dir, which has no socket (ENOENT); Darwin asks TEST_MACH_SERVICE, which
+# nothing registers, and skips if something ever does — a live service
+# must never be poked by unit tests.
 DOWN_ENV=()
 down_ready=1
 if [[ "$OS" == "Linux" ]]; then
   DOWN_ENV=(-u XDG_RUNTIME_DIR)
-elif launchctl print "gui/$(id -u)/dev.rv.evaluate" >/dev/null 2>&1; then
+elif launchctl print "gui/$(id -u)/$TEST_MACH_SERVICE" >/dev/null 2>&1; then
   down_ready=0
-  printf 'rv-c tests: dev.rv.evaluate is registered; skipping daemon-down cases\n'
+  printf 'rv-c tests: %s is registered; skipping daemon-down cases\n' "$TEST_MACH_SERVICE"
 fi
 
 expect_down() {

@@ -5,6 +5,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 import RVTheme
 import Synchronization
 
@@ -54,8 +55,12 @@ enum CLIErrorLine {
     /// A capital first letter and, on a one-line text, one closing stop;
     /// the rest unchanged. A text that opens with a name written lower
     /// case (`rv`, `rvd`, a path, a flag, a file name) keeps it as it is.
+    /// A text that already carries the ✕ mark loses it: the error block
+    /// draws the one mark.
     static func sentence(_ text: String) -> String {
         var line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mark = CommandVocabulary.Glyph.stopped.rawValue + " "
+        while line.hasPrefix(mark) { line = String(line.dropFirst(mark.count)) }
         guard let first = line.first else { return line }
         let word = line.prefix { $0.isWhitespace == false && $0 != ":" && $0 != "," && $0 != ";" }
         let name = ["rv", "rvd", "rv's", "rvd's"].contains(word) || "/~-.".contains(first)

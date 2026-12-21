@@ -24,6 +24,8 @@ struct RealShapesRound4Tests {
             "date '+%H -> %M'",
             // A name set to a number, read bare inside `$(( ))` and as `$A`.
             "A=120; F=Sources/a.swift; sed -n \"$A,$((A+75))p\" $F",
+            // Arithmetic rv can't work out runs after a copy (Chris, 21 Dec 2026).
+            "sed -n \"$A,$((A+75))p\" notes.txt",
             // A move with fixed paths, and a later line naming a variable.
             "[ -e .build/x-1 ] || mv .build/x .build/x-1\nbash -n $S/run.sh && cut -c1-230 $S/run.sh",
             // rv's logs, as Chris chose (19 Dec 2026).
@@ -53,7 +55,6 @@ struct RealShapesRound4Tests {
             "sh -c 'echo > $X'",
             "awk '{print > \"/etc/x\"}' notes.txt",
             // An unknown name in arithmetic can run code.
-            "sed -n \"$A,$((A+75))p\" notes.txt",
             // A move continued onto the next line keeps its dynamic path.
             "mv notes.txt \\\n$X/b",
             // rv's config: anything but its logs, and every write.
