@@ -479,16 +479,19 @@ struct HookReviewCeremonyTests {
         _ = try await env.seed(command: "sqlite3 rv-t3-peek-probe", id: "hook-stale")
         let (stale, _) = try await env.ceremonies.bindHookReview(
             approvalID: "hook-stale", uiConnection: ui)
-        await #expect(throws: HookReviewCeremonyError.notReviewable) {
-            try await env.ceremonies.completeHookCeremony(
-                UIHookCompletion(
-                    challengeID: stale.challengeID,
-                    approvalID: "hook-stale",
-                    outcome: .authenticated
-                ),
-                uiConnection: ui
-            )
-        }
+        // Build 29 (Cut: can't-read verdicts run): through the stale door
+        // the only stop is one rv cannot place (`/tmp/ws` does not exist),
+        // which runs on the host's lean list, so the peek allows and the
+        // review resolves with no grant (a refusal, `notReviewable`, before).
+        let staleStatus = try await env.ceremonies.completeHookCeremony(
+            UIHookCompletion(
+                challengeID: stale.challengeID,
+                approvalID: "hook-stale",
+                outcome: .authenticated
+            ),
+            uiConnection: ui
+        )
+        #expect(staleStatus == .allowedOnce)
         #expect(try await env.grantedCount() == 0)
 
         // Behind-our-back enable; the next peek must see the healed set.

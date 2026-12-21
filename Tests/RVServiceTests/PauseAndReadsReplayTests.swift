@@ -60,7 +60,8 @@ struct PauseAndReadsReplayTests {
     @Test("outside a repository, secrets, rv's files and deletes still stop", arguments: [
         "cat ~/.ssh/id_rsa",
         "cat ~/.aws/credentials",
-        "cat ~/.config/rv/config.json",
+        // Pack fix 1 (build 29): a file holding keys or logins still stops.
+        "cat ~/.config/rv/seats.json",
     ])
     func outsideRepoStillStops(command: String) async throws {
         let place = try Place()
@@ -128,6 +129,18 @@ struct PauseAndReadsReplayTests {
         "cat ~/notes.txt; rm ~/notes.txt",
     ])
     func homeDeleteRuns(command: String) async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let lean = await place.apply(command, config: "{}")
+        #expect(lean.decision == .allow, "\(command): \(lean.decision)")
+    }
+
+    /// Build 29, pack fix 1: a read of a file in rv's config folder that
+    /// holds no key or login runs.
+    @Test("runs on the host stop list (build 29): a read of rv's config", arguments: [
+        "cat ~/.config/rv/config.json",
+    ])
+    func rvConfigReadRuns(command: String) async throws {
         let place = try Place()
         defer { place.remove() }
         let lean = await place.apply(command, config: "{}")
