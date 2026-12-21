@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Git configuration and programs the gate cannot see from the command
 /// text: config handed through the environment, config keys that include

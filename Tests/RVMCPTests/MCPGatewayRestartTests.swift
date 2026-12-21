@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVMCP
+import RVHistory
 
 extension [MCPGatewayOutput] {
     var restarted: [String] { compactMap { if case .restartUpstream(let s, _) = $0 { s } else { nil } } }

@@ -1,5 +1,6 @@
 import Foundation
 import RVPolicy
+import RVDomain
 
 struct AllowlistRobotRow: Equatable, Sendable, Encodable {
     var reason: String

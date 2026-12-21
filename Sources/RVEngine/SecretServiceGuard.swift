@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// The Secret Service keyring is where rv keeps stored secrets on Linux
 /// (`SecretServiceTool`), and it has no per-application access control: any

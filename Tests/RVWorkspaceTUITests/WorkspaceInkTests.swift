@@ -2,6 +2,7 @@
 import SwiftTUICLI
 import Testing
 @testable import RVWorkspaceTUI
+import RVTheme
 
 @Test func inkUsesRvsTerminalPaletteOnDark() {
     #expect(WorkspaceInk.hex(.rv, background: .dark) == 0xB8A9FF)

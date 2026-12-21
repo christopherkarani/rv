@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// `SecretsScanGuard`'s shell half: where each command runs, and the writes,
 /// deletes and inline programs that reach a scan control.

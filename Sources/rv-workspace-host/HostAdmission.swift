@@ -5,6 +5,7 @@ import RVEngine
 import RVIsolation
 import RVService
 import Synchronization
+import RVIPC
 
 /// The one production admission configuration for host-owned runtimes.
 ///
