@@ -4,66 +4,15 @@ import RVHooks
 import Testing
 
 /// Python host adapters fail closed with a reason the human can act on:
-/// rv's own deny / ask text is carried through, and adapter-level failures
-/// (unusable output; a missing binary or a timeout under the owner's
-/// RV_HOOK_WHEN_DOWN=deny) each say what broke and what to run. Never
-/// "rv failed". By default a missing, unstartable or hung rv runs the call
-/// with a miss note (SPEC build 29, "rvd down or hung").
+/// rv's own deny / ask text is carried through, and adapter-level transport
+/// failures (missing binary, timeout, unusable output) each say what broke
+/// and what to run. Never "rv failed".
 struct AdapterFailureMessageTests {
     static let stdinHosts: [HookHost] = [.claude, .codex, .cursor, .antigravity]
-    static let pinDeny = ["RV_HOOK_WHEN_DOWN": "deny"]
-
-    /// The host's allow wire, as each wrapper writes it.
-    static func expectAllow(host: HookHost, run: PythonAdapterRun) {
-        #expect(run.exitCode == 0, "\(host)")
-        switch host {
-        case .cursor:
-            #expect(run.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == #"{"permission":"allow"}"#)
-        case .antigravity:
-            #expect(run.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == #"{"decision":"allow"}"#)
-        default:
-            #expect(run.stdout.isEmpty, "\(host): \(run.stdout)")
-        }
-    }
-
-    @Test(arguments: stdinHosts)
-    func missingOrHungRv_runsByDefaultWithAMissNote(_ host: HookHost) async throws {
-        for (stub, timeout, reason) in [
-            (AdapterStub.missing, nil as String?, "rv.hook/rv-missing"),
-            (.notExecutable, nil, "rv.hook/rv-failed"),
-            (.sleep(seconds: 5), "0.3", "rv.hook/timeout"),
-        ] {
-            let run = try await runPythonAdapter(host: host, stub: stub, timeoutSeconds: timeout)
-            Self.expectAllow(host: host, run: run)
-            #expect(run.stderr.contains("rv did not check this"), "\(host): \(run.stderr)")
-            let notes = (run.missNotes ?? "").split(separator: "\n")
-            #expect(notes.count == 1, "\(host) \(reason): \(run.missNotes ?? "none")")
-            #expect(notes.first?.contains("\"agent\":\"\(host.rawValue)\"") == true)
-            #expect(notes.first?.contains("\"reason\":\"\(reason)\"") == true)
-        }
-        // Only the owner's exact ask or deny opts back into the stop.
-        for value in ["ask", "deny"] {
-            let run = try await runPythonAdapter(
-                host: host, stub: .missing, environment: ["RV_HOOK_WHEN_DOWN": value])
-            _ = try expectFailClosed(host: host, run: run)
-            #expect(run.missNotes == nil, "\(host) \(value)")
-        }
-        let junk = try await runPythonAdapter(host: host, stub: .missing, environment: ["RV_HOOK_WHEN_DOWN": "DENY"])
-        Self.expectAllow(host: host, run: junk)
-    }
-
-    /// rv doctor's proof call keeps guarding with rv missing, as under
-    /// `rv observe on` (Hermes has no proof call).
-    @Test(arguments: stdinHosts)
-    func missingRv_proofCallStillStops(_ host: HookHost) async throws {
-        let run = try await runPythonAdapter(
-            host: host, stub: .missing, eventFields: ["rv_proof": String(repeating: "0", count: 64)])
-        _ = try expectFailClosed(host: host, run: run)
-    }
 
     @Test(arguments: stdinHosts)
     func missingBinary_namesPathAndSetup(_ host: HookHost) async throws {
-        let run = try await runPythonAdapter(host: host, stub: .missing, environment: Self.pinDeny)
+        let run = try await runPythonAdapter(host: host, stub: .missing)
         let reason = try expectFailClosed(host: host, run: run)
         #expect(reason.contains("rv is not installed at \(run.rvPath)"), "\(host): \(reason)")
         #expect(reason.contains("`rv setup`"), "\(host): \(reason)")
@@ -71,8 +20,7 @@ struct AdapterFailureMessageTests {
 
     @Test(arguments: stdinHosts)
     func timeout_namesBudgetAndDoctor(_ host: HookHost) async throws {
-        let run = try await runPythonAdapter(
-            host: host, stub: .sleep(seconds: 5), timeoutSeconds: "0.3", environment: Self.pinDeny)
+        let run = try await runPythonAdapter(host: host, stub: .sleep(seconds: 5), timeoutSeconds: "0.3")
         let reason = try expectFailClosed(host: host, run: run)
         #expect(reason.contains("rv did not answer within 0.3s"), "\(host): \(reason)")
         #expect(reason.contains("busy or stopped"), "\(host): \(reason)")
@@ -97,7 +45,7 @@ struct AdapterFailureMessageTests {
 
     @Test(arguments: stdinHosts)
     func notExecutable_saysCouldNotStart(_ host: HookHost) async throws {
-        let run = try await runPythonAdapter(host: host, stub: .notExecutable, environment: Self.pinDeny)
+        let run = try await runPythonAdapter(host: host, stub: .notExecutable)
         let reason = try expectFailClosed(host: host, run: run)
         #expect(reason.contains("rv at \(run.rvPath) could not be started"), "\(host): \(reason)")
         #expect(reason.contains("`rv doctor`"), "\(host): \(reason)")
@@ -138,25 +86,15 @@ struct AdapterFailureMessageTests {
 
     // MARK: Hermes (plugin module, not a stdin hook)
 
-    @Test func hermes_missingOrHungRvRunsByDefault() async throws {
-        for (stub, timeout) in [(AdapterStub.missing, nil as String?), (.notExecutable, nil), (.sleep(seconds: 5), "0.3")] {
-            let run = try await runHermesAdapter(stub: stub, timeoutSeconds: timeout)
-            #expect(run.action == nil, "\(stub)")
-            #expect(run.ran, "\(stub)")
-        }
-        let asked = try await runHermesAdapter(stub: .missing, environment: ["RV_HOOK_WHEN_DOWN": "ask"])
-        #expect(asked.action == "block")
-    }
-
     @Test func hermes_missingBinaryNamesPathAndSetup() async throws {
-        let run = try await runHermesAdapter(stub: .missing, environment: Self.pinDeny)
+        let run = try await runHermesAdapter(stub: .missing)
         #expect(run.action == "block")
         #expect(run.message?.contains("rv is not installed at \(run.rvPath)") == true, "\(run.message ?? "nil")")
         #expect(run.message?.contains("`rv setup`") == true)
     }
 
     @Test func hermes_timeoutNamesBudgetAndDoctor() async throws {
-        let run = try await runHermesAdapter(stub: .sleep(seconds: 5), timeoutSeconds: "0.3", environment: Self.pinDeny)
+        let run = try await runHermesAdapter(stub: .sleep(seconds: 5), timeoutSeconds: "0.3")
         #expect(run.action == "block")
         #expect(run.message?.contains("rv did not answer within 0.3s") == true, "\(run.message ?? "nil")")
         #expect(run.message?.contains("`rv doctor`") == true)
@@ -176,7 +114,7 @@ struct AdapterFailureMessageTests {
     }
 
     @Test func hermes_notExecutableSaysCouldNotStart() async throws {
-        let run = try await runHermesAdapter(stub: .notExecutable, environment: Self.pinDeny)
+        let run = try await runHermesAdapter(stub: .notExecutable)
         #expect(run.action == "block")
         #expect(run.message?.contains("could not be started") == true, "\(run.message ?? "nil")")
     }
@@ -213,8 +151,7 @@ func jsonStringBody(_ text: String) -> String {
         .replacingOccurrences(of: "\n", with: "\\n")
 }
 
-/// Mirrors `rv_hook_fallback_render` for `.unreachable` under the opt-in
-/// `RV_HOOK_WHEN_DOWN=ask` (the default now allows, so no such wire arrives).
+/// Mirrors `rv_hook_fallback_render` for `.unreachable` in the default ask mode.
 func daemonDownWire(_ host: HookHost) -> AdapterStub {
     let msg = jsonStringBody(daemonUnreachableMessage)
     switch host {
@@ -513,13 +450,10 @@ struct HermesRun {
     var action: String?
     var message: String?
     var rvPath: String
-    /// The harness printed a result (None included): the hook returned.
-    var ran: Bool = false
 }
 
 func runHermesAdapter(
-    stub: AdapterStub, timeoutSeconds: String? = nil, observeConfig: String? = nil,
-    environment extra: [String: String] = [:]
+    stub: AdapterStub, timeoutSeconds: String? = nil, observeConfig: String? = nil
 ) async throws -> HermesRun {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-failmsg-hermes-\(UUID().uuidString)", isDirectory: true)
@@ -550,7 +484,7 @@ func runHermesAdapter(
     print(json.dumps({"result": result}))
     """.write(to: harness, atomically: true, encoding: .utf8)
 
-    var environment = stubEnvironment(stub, root: root).merging(extra) { _, value in value }
+    var environment = stubEnvironment(stub, root: root)
     environment["PYTHONNOUSERSITE"] = "1"
 
     let process = Process()
@@ -575,7 +509,6 @@ func runHermesAdapter(
     return HermesRun(
         action: mapped?["action"] as? String,
         message: mapped?["message"] as? String,
-        rvPath: rvPath,
-        ran: object.keys.contains("result")
+        rvPath: rvPath
     )
 }

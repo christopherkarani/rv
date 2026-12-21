@@ -155,4 +155,35 @@ struct LiteralAssignmentsTests {
     func tildeNeedsHome() {
         #expect(resolved("X=~/a; cat $X", home: nil) == "X=~/a; cat $X")
     }
+
+    /// Review of build 29: `H=$HOME; echo x >> $H/.zshrc` read `$H` as a
+    /// place rv could not name, so a write to a startup file ran. `$HOME`
+    /// and `${HOME}` resolve the way `~` does.
+    @Test(
+        "a home value resolves like a tilde",
+        arguments: [
+            ("H=$HOME; echo x >> $H/.zshrc", "H=$HOME; echo x >> /home/u/.zshrc"),
+            ("H=${HOME}; echo x | tee -a $H/.zshrc", "H=${HOME}; echo x | tee -a /home/u/.zshrc"),
+            ("H=\"$HOME\"; ln -sf /tmp/x \"$H/.ssh/rc\"", "H=\"$HOME\"; ln -sf /tmp/x \"/home/u/.ssh/rc\""),
+            ("S=$HOME/.ssh; sed -i s/a/b/ $S/config", "S=$HOME/.ssh; sed -i s/a/b/ /home/u/.ssh/config"),
+            ("H=~; echo x >> $H/.zshrc", "H=~; echo x >> /home/u/.zshrc"),
+        ]
+    )
+    func homeValueResolves(raw: String, expected: String) {
+        #expect(resolved(raw) == expected)
+    }
+
+    @Test(
+        "a home value stays as written when home is unknown or moved",
+        arguments: [
+            "H=$HOME; echo x >> $H/.zshrc",
+            "HOME=/tmp/h; H=$HOME; echo x >> $H/.zshrc",
+            "H='$HOME'; echo x >> $H/.zshrc",
+            "H=$HOMEDIR; echo x >> $H/.zshrc",
+        ]
+    )
+    func homeValueNeedsAHome(raw: String) {
+        let home: String? = raw.hasPrefix("H=$HOME;") ? nil : "/home/u"
+        #expect(resolved(raw, home: home).contains("/home/u") == false, "\(raw)")
+    }
 }

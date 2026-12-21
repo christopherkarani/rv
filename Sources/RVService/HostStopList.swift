@@ -22,7 +22,15 @@ import RVUndo
 ///   home's dotfiles and dot-folders, LaunchAgents, system folders, disks);
 /// - a disk wipe or root delete (`ObserveCatastrophe`);
 /// - a plain, readable `rv` command that weakens rv (`weakensPlainly`), and
-///   stopping rvd by hand (`RVDStopGuard`).
+///   stopping rvd by hand (`RVDStopGuard`) in a command that runs;
+/// - a download piped into a shell (`DownloadPipeStop`, launch item 5);
+/// - a program that names a key or login, read or not
+///   (`ProgramSecretRead`, `core.secrets:program-reads-secret`; Chris,
+///   21 Dec 2026).
+///
+/// - a spent budget or an oversize command (`budgetExhausted`,
+///   `commandTooLarge`): padding a command until rv gives up must not run
+///   it (review of build 29).
 ///
 /// Off it: what rv cannot read (`cantRead`), an `rv` command it cannot read
 /// plainly (rvd asks the owner for those itself), and writes anywhere else.
@@ -52,6 +60,12 @@ enum HostStopList {
     /// The ruling for `result`, the verdict for `command`.
     static func ruling(_ result: EvaluationResult, command: ShellCommand, reader: Reader) -> Ruling {
         if let stop = stopsRV(result, command: command.rawValue, reader: reader) { return .stops(stop) }
+        // A download run as code stops whatever the engine read it as: an
+        // allow (`curl … | sudo sh`) too (launch item 5, `DownloadPipeStop`).
+        if DownloadPipeStop.matches(command.rawValue) { return .stops(downloadStop(result)) }
+        // A program that names a key or login stops as `cat` of it does,
+        // whatever the engine read it as (`ProgramSecretRead`).
+        if let stop = programSecretStop(result, command: command) { return .stops(stop) }
         if case .allow = result.decision { return .runs(copies: []) }
         if case .deny = result.decision, let copies = LeanStops.demotion(
             result, command: command, cwd: reader.cwd, home: reader.home, segmentVerdict: reader.segmentVerdict)
@@ -68,6 +82,9 @@ enum HostStopList {
     /// Whether `verdict`, the verdict for `part` (a whole command or one
     /// part of it) read alone, is on the list.
     static func stops(_ verdict: EvaluationResult, part: String, reader: Reader) -> Bool {
+        // A download piped into a shell is read as a program rv cannot
+        // read; it stays a stop (launch item 5, `DownloadPipeStop`).
+        if cantRead(verdict), DownloadPipeStop.matches(part) { return true }
         switch verdict.decision {
         case .allow:
             return false
@@ -75,10 +92,12 @@ enum HostStopList {
             switch reason {
             case .selfProtection:
                 return weakensPlainly(part, writtenIn: reader.command ?? part)
-            case .unresolvedInvocation, .inlineProgramNeedsJudge, .budgetExhausted, .commandTooLarge,
-                 .observeUnanalyzable:
+            case .unresolvedInvocation, .inlineProgramNeedsJudge, .observeUnanalyzable:
                 return false
-            case .corePacksUnavailable, .packageScriptUnresolved:
+            // A spent budget or an oversize command stops: otherwise padding
+            // a command until rv gives up reading it runs whatever it hides
+            // (review of build 29).
+            case .corePacksUnavailable, .packageScriptUnresolved, .budgetExhausted, .commandTooLarge:
                 return true
             }
         case .deny(let deny):
@@ -99,11 +118,42 @@ enum HostStopList {
         case .allow:
             return false
         case .indeterminate(let reason):
-            return [.unresolvedInvocation, .inlineProgramNeedsJudge, .budgetExhausted, .commandTooLarge]
-                .contains(reason)
+            return [.unresolvedInvocation, .inlineProgramNeedsJudge].contains(reason)
         case .deny(let deny):
             return [BuiltinRule.unwrapLimited, .unresolvedPath].contains { $0.ruleID == deny.ruleID }
         }
+    }
+
+    /// The stop for a download run as code: the engine's own verdict when
+    /// it stops, else the stop for a program rv cannot read through.
+    private static func downloadStop(_ result: EvaluationResult) -> EvaluationResult {
+        guard case .allow = result.decision else { return result }
+        return EvaluationResult(
+            outcome: .deny(ActionPolicyEngine.Builtin.unwrapLimited, matched: nil), matchingView: result.matchingView)
+    }
+
+    /// The stop for a program that names a key or login
+    /// (`core.secrets:program-reads-secret`), or nil. A secret-file stop
+    /// the engine already names, or rv's own protection, stays its own; a
+    /// spent budget or an oversize command stops as itself, unscanned.
+    private static func programSecretStop(_ result: EvaluationResult, command: ShellCommand) -> EvaluationResult? {
+        let unread = cantRead(result)
+        let named = ProgramSecretRead.verdict(matchingView: result.matchingView)
+        let stop: EvaluationResult
+        switch result.decision {
+        case .indeterminate(.budgetExhausted), .indeterminate(.commandTooLarge):
+            return nil
+        case .deny(let deny) where unread == false && deny.ruleID.pack == .coreSecrets:
+            stop = result
+        case .indeterminate(.selfProtection):
+            stop = result
+        case .allow, .deny,
+             .indeterminate(.corePacksUnavailable), .indeterminate(.inlineProgramNeedsJudge),
+             .indeterminate(.packageScriptUnresolved), .indeterminate(.unresolvedInvocation),
+             .indeterminate(.observeUnanalyzable):
+            stop = named
+        }
+        return ProgramSecretRead.reads(command, unread: unread) ? stop : nil
     }
 
     // MARK: Parts
@@ -123,13 +173,18 @@ enum HostStopList {
     ) -> Ruling {
         guard let read = reader.segmentVerdict else { return .stops(result) }
         let masked = ShellCommand(rawValue: LeanStops.segmentsView(command.rawValue))
-        let segments = ObserveFloor.catastropheSegments(masked, inTime: { true }) ?? []
+        // Bounded by the hook's deadline: past it nobody reads the reply,
+        // and a spent budget is a stop.
+        guard let segments = ObserveFloor.catastropheSegments(masked, inTime: { HookCutoff.passed == false }) else {
+            return .stops(HookCutoff.result)
+        }
         let moves = segments.contains(where: LeanStops.changesDirectory)
         // A part's stop is told as the whole's when the whole already stops.
         func stop(_ verdict: EvaluationResult) -> Ruling { .stops(wholeStops ? result : verdict) }
         var wholeRuleRead = wholeStops == false
         var copies: [CopyFirst] = []
         for segment in segments where segment != command.rawValue {
+            if HookCutoff.passed { return .stops(HookCutoff.result) }
             let verdict = read(ShellCommand(rawValue: segment))
             guard case .deny(let deny) = verdict.decision else {
                 if stops(verdict, part: segment, reader: reader) { return stop(verdict) }
@@ -287,6 +342,9 @@ enum HostStopList {
     private static func isKeptPlace(_ target: FilesystemTarget, reader: Reader) -> Bool {
         // A path the reader itself names protected (rv's files, secrets, `.git`).
         if target.protectedMatch != nil { return true }
+        // `$H/.zshrc`, `$(cmd)/.ssh/rc`: rv cannot place the prefix, but the
+        // tail names a home settings or startup place (review of build 29).
+        if dynamicTailNamesHomePlace(target.apparent) { return true }
         var spellings = [target.canonical]
         if let home = reader.home, target.apparent == "~" || target.apparent.hasPrefix("~/") {
             spellings.append(home.rawValue + target.apparent.dropFirst())
@@ -299,6 +357,36 @@ enum HostStopList {
         // A file with another name (a hard link) may be a repository's file
         // or a kept one: rv cannot tell where else the write lands.
         return reached.contains { isKeptPlace($0, home: reader.home, cwd: reader.cwd) || hasOtherNames($0) }
+    }
+
+    /// Home settings, keys and startup places, as a path below home spells
+    /// them (compared without case): a write whose prefix rv cannot place
+    /// (`$H`, `$(…)`, a glob) and whose tail names one of these stops
+    /// (`dynamicTailNamesHomePlace`).
+    static let homePlaceTails = [
+        ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login",
+        ".bash_logout", ".profile", ".inputrc", ".gitconfig", ".netrc", ".npmrc", ".pypirc", ".curlrc",
+        ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".local/bin", ".config/rv", ".config/fish", ".config/git",
+        ".config/gh", ".config/autostart", ".config/systemd", ".config/environment.d", ".claude.json",
+        ".claude/settings.json", ".claude/settings.local.json", "Library/LaunchAgents", "Library/LaunchDaemons",
+        "Library/Keychains", "Library/Application Support/Claude",
+    ].map { $0.lowercased() }
+
+    /// Whether `apparent`, a target as written, starts with text rv cannot
+    /// place (a variable, substitution or glob before its last `/`) and the
+    /// rest names a home place in `homePlaceTails`, whole or a folder above
+    /// what it writes: `$H/.zshrc`, `$X/.ssh/authorized_keys`,
+    /// `$(echo ~)/Library/LaunchAgents/x.plist`.
+    static func dynamicTailNamesHomePlace(_ apparent: String) -> Bool {
+        guard apparent.contains(where: { "$`*?[{".contains($0) }) else { return false }
+        // From the last dynamic piece on: only the spelled-out tail is read.
+        var tail = Substring(apparent)
+        while let dynamic = tail.firstIndex(where: { "$`*?[]{}".contains($0) }) {
+            guard let next = tail[dynamic...].firstIndex(of: "/") else { return false }
+            tail = tail[next...]
+        }
+        let lowered = tail.lowercased() + "/"
+        return homePlaceTails.contains { lowered.contains("/" + $0 + "/") }
     }
 
     /// Whether `path` is a regular file with more than one hard link.

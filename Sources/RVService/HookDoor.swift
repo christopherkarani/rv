@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import RVDomain
 import RVEngine
 import RVHistory
@@ -44,6 +45,9 @@ public struct HookDoor: Sendable {
         hungGrace: Duration = hungGrace,
         watchdogSleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = {
             try await Task.sleep(until: $0, clock: .continuous)
+        },
+        replySleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = {
+            try await Task.sleep(until: $0, clock: .continuous)
         }
     ) async throws -> HookEvaluateReply {
         let timing = HookTiming()
@@ -81,16 +85,41 @@ public struct HookDoor: Sendable {
                 return timeoutReply(host: host, voice: world.voice)
             }
         }
-        defer { if let lease { admission?.release(lease) } }
         // The slot may have come after the hook stopped waiting.
         guard deadline.permitsSideEffects() else {
+            if let lease { admission?.release(lease) }
             return timeoutReply(host: host, voice: world.voice)
         }
         let wireStart = ContinuousClock.now
-        let wire = await HookDeadline.$current.withValue(deadline) {
-            await HookTiming.$current.withValue(timing) {
-                await hookWire(host: host, stdin: stdin, world: world)
+        // The evaluation runs on its own task, raced against the deadline:
+        // rvd answers by then whatever the command costs to read (a padded
+        // command must never outlast the hook's wait and run). Past the
+        // deadline the evaluation commits nothing (`permitsSideEffects`),
+        // its checks stop at their next `HookCutoff`, and it keeps its
+        // admission slot until it ends, so a flood of such commands fills
+        // the queue and is turned away instead of piling up.
+        let started = EvaluationStart()
+        let evaluation = Task {
+            started.mark()
+            defer { if let lease { admission?.release(lease) } }
+            return await HookDeadline.$current.withValue(deadline) {
+                await HookTiming.$current.withValue(timing) {
+                    await hookWire(host: host, stdin: stdin, world: world)
+                }
             }
+        }
+        let wire: HookWire
+        if let answered = await firstOf(evaluation, orDeadline: deadline.expiresAt, sleep: replySleep) {
+            wire = answered
+        } else if started.hasStarted, deadline.hasPassed, deadline.claimLateReply() {
+            // Still reading at the deadline: the stop, now.
+            timing.add(.reply, .zero)
+            return reply(productionHostCodec(host).encodeDeny(hookCallStopPresentation(.readTooLong, voice: world.voice)))
+        } else {
+            // A grant spent in time (its allow is delivered), an evaluation
+            // that never got a thread (the client's own timeout is a stop),
+            // or a deadline whose clock says it has not passed: wait for it.
+            wire = await evaluation.value
         }
         let afterEvaluate = (ContinuousClock.now - wireStart) - (timing.durations[.evaluate] ?? .zero)
         timing.add(.reply, max(afterEvaluate, .zero))
@@ -101,6 +130,26 @@ public struct HookDoor: Sendable {
             return timeoutReply(host: host, voice: world.voice)
         }
         return reply(wire)
+    }
+
+    /// `evaluation`'s wire, or nil once `deadline` comes first (`sleep`
+    /// returns). The evaluation is left running: the caller decides.
+    static func firstOf(
+        _ evaluation: Task<HookWire, Never>,
+        orDeadline deadline: ContinuousClock.Instant,
+        sleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void
+    ) async -> HookWire? {
+        let race = FirstAnswer<HookWire?>()
+        let timer = Task {
+            // A cancelled sleep is the evaluation's win: no answer from here.
+            guard (try? await sleep(deadline)) != nil else { return }
+            race.answer(nil)
+        }
+        let waiter = Task { race.answer(await evaluation.value) }
+        let first = await race.value()
+        timer.cancel()
+        _ = waiter
+        return first
     }
 
     private static func logIfSlow(
@@ -287,4 +336,47 @@ extension HookEvaluateWorld {
             }
         )
     }
+}
+
+/// The first of several racing answers; later ones are dropped.
+final class FirstAnswer<Value: Sendable>: Sendable {
+    private enum Slot {
+        case open(CheckedContinuation<Value, Never>?)
+        case answered(Value)
+    }
+
+    private let slot = Mutex(Slot.open(nil))
+
+    func answer(_ value: Value) {
+        let waiter: CheckedContinuation<Value, Never>?? = slot.withLock { slot in
+            guard case .open(let waiter) = slot else { return .none }
+            slot = .answered(value)
+            return .some(waiter)
+        }
+        if case .some(.some(let waiter)) = waiter { waiter.resume(returning: value) }
+    }
+
+    func value() async -> Value {
+        await withCheckedContinuation { continuation in
+            let ready: Value? = slot.withLock { slot in
+                switch slot {
+                case .answered(let value):
+                    return value
+                case .open:
+                    slot = .open(continuation)
+                    return nil
+                }
+            }
+            if let ready { continuation.resume(returning: ready) }
+        }
+    }
+}
+
+/// Whether a hook's evaluation task has begun running.
+final class EvaluationStart: Sendable {
+    private let started = Mutex(false)
+
+    func mark() { started.withLock { $0 = true } }
+
+    var hasStarted: Bool { started.withLock { $0 } }
 }

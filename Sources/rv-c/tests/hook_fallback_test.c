@@ -366,7 +366,7 @@ static void test_exact_wires(void) {
 }
 
 static const char kDownAllowErr[] =
-    "rv did not check this: rvd did not answer, so it ran unchecked. rv doctor shows why.\n";
+    "rv did not check this: rvd is not running, so it ran unchecked. rv doctor shows why.\n";
 
 /* The host's own allow wire (HostCodec.encodeAllow). */
 static const char *allow_out(const char *host) {
@@ -402,10 +402,18 @@ static void test_matrix(void) {
                 fail(name, "codex deny needs stderr");
             }
 
-            /* Default (unset): rvd down or hung runs on the host's allow
-             * wire, with the down notice on stderr (SPEC build 29). */
+            /* Default (unset): rvd not running (unreachable, stopped) runs
+             * on the host's allow wire, with the down notice on stderr; a
+             * running rvd that did not answer (timeout, connection) stops
+             * with the deny shape (review of build 29: padding attack). */
             snprintf(name, sizeof name, "%s_allow_%d", host, (int)kDown[f]);
-            expect_exact(name, host, kDown[f], RV_WHEN_DOWN_ALLOW, allow_out(host), kDownAllowErr, 0);
+            if (kDown[f] == RV_HOOK_FAIL_UNREACHABLE || kDown[f] == RV_HOOK_FAIL_STOPPED) {
+                expect_exact(name, host, kDown[f], RV_WHEN_DOWN_ALLOW, allow_out(host), kDownAllowErr, 0);
+            } else {
+                struct RvHookFallback denied;
+                render(name, host, kDown[f], RV_WHEN_DOWN_DENY, &denied);
+                expect_exact(name, host, kDown[f], RV_WHEN_DOWN_ALLOW, denied.out, denied.err, denied.exit_code);
+            }
 
             snprintf(name, sizeof name, "%s_ask_%d", host, (int)kDown[f]);
             render(name, host, kDown[f], RV_WHEN_DOWN_ASK, &r);

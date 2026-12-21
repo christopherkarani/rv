@@ -146,7 +146,10 @@ struct ObserveWatchedClassesTests {
             "rm -rf ~",
             "rm -rf /",
             "chmod -R 777 /",
-            "cat ~/.config/rv/config.json",
+            // Pack fix 1 (build 29): a read of a file holding keys or logins
+            // still stops; `cat ~/.config/rv/config.json` runs (below).
+            "cat ~/.config/rv/seats.json",
+            "echo x > ~/.config/rv/config.json",
             "echo x > ~/.claude/settings.json",
             "rv host mode claude off",
         ]
@@ -160,6 +163,20 @@ struct ObserveWatchedClassesTests {
         let enforced = await Self.verdict(command, home: place.enforce, cwd: place.cwd)
         #expect(enforced.result.decision != .allow, "\(command)")
         #expect(enforced.stoppedInEveryMode == false)
+    }
+
+    /// Build 29, pack fix 1 ("Packs are the stop list"): a read of a file in
+    /// rv's config folder that holds no key or login runs, in every mode.
+    @Test("runs on the host stop list (build 29): a read of rv's config runs in observe and enforce")
+    func rvConfigReadRuns() async throws {
+        let place = try Self.place()
+        defer { remove(place.observe); remove(place.enforce) }
+        let command = "cat ~/.config/rv/config.json"
+        let observed = await Self.verdict(command, home: place.observe, cwd: place.cwd)
+        #expect(observed.result.decision == .allow, "\(command)")
+        #expect(observed.stoppedInEveryMode == false, "\(command)")
+        let enforced = await Self.verdict(command, home: place.enforce, cwd: place.cwd)
+        #expect(enforced.result.decision == .allow, "\(command)")
     }
 
     // MARK: Catastrophic (Mac stress run of #674)
@@ -316,14 +333,13 @@ struct ObserveWatchedClassesTests {
 
     // MARK: Stopping rvd (Mac stress run of #674)
 
-    /// Stopping rvd stops in observe only, by design: an observe hook lets
-    /// every later call run unchecked while rvd is absent, so observe
-    /// floors it. Enforce does not, because there a missing rvd fails
-    /// closed: the hook asks or denies (`RV_HOOK_WHEN_DOWN` has no allow
-    /// value), and `rv-hook-local` escalates anything it cannot decide to
-    /// that same fallback. Pinned here so a change to either side is seen.
+    /// Stopping rvd stops in every mode (build 29, "Packs are the stop
+    /// list", stop list item 5): a down rvd now lets the hook run calls
+    /// (`RV_HOOK_WHEN_DOWN` defaults to allow), so guard mode stops it too,
+    /// as `core.secrets:rvd-stop`. Pinned here so a change to either side
+    /// is seen. (Until build 29 enforce let it run and failed closed.)
     @Test(
-        "rvd stop: stopped in observe, evaluated as an allow in enforce (enforce fails closed without rvd)",
+        "rvd stop: stopped in observe and in enforce (build 29 stop list)",
         arguments: [
             "pkill rvd",
             "launchctl bootout gui/501/dev.rv.evaluate",
@@ -336,10 +352,14 @@ struct ObserveWatchedClassesTests {
         let observed = await Self.verdict(command, home: place.observe, cwd: place.cwd)
         #expect(observed.result.decision != .allow, "\(command)")
         #expect(observed.stoppedInObserve, "\(command)")
-        // Enforce lets it run, so the words never say "in every mode".
-        #expect(observed.stoppedInEveryMode == false, "\(command)")
+        // Enforce stops it too, so the words say "in every mode".
+        #expect(observed.stoppedInEveryMode, "\(command)")
         let enforced = await Self.verdict(command, home: place.enforce, cwd: place.cwd)
-        #expect(enforced.result.decision == .allow, "\(command)")
+        guard case .deny(let deny) = enforced.result.decision else {
+            Issue.record("\(command): enforce must stop it, got \(enforced.result.decision)")
+            return
+        }
+        #expect(deny.ruleID == RVDStopGuard.ruleID, "\(command)")
     }
 
     // MARK: Secrets (coordination with #668)

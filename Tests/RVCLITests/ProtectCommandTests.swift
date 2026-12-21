@@ -198,7 +198,7 @@ struct ProtectCommandTests {
         ◆ rv protect · on · protecting 4 tools
 
           On from the start
-          ✓ Files    rm -rf, find -delete, unlink, truncate   27 checks
+          ✓ Files    rm -rf, find -delete, unlink, truncate   26 checks
           ✓ Git      reset --hard, push --force, clean -f     12 checks
           ✓ Disks    dd, mkfs, diskutil erase, wipefs         55 checks
 

@@ -30,22 +30,26 @@ struct ObserveWouldBeTests {
     /// home has no judge bundle, so enforce floors it to indeterminate.
     private static let inlineProgram = #"python3 -c 'print(shred)'"#
 
-    private static func home(observe: Bool) throws -> HomeDirectory {
+    /// `stops`: `guard.stops` (unset is the host's lean list). An enforce
+    /// reference for what rv cannot read uses `full` (build 29: the lean
+    /// list runs it and logs the stop full makes).
+    private static func home(observe: Bool, stops: String? = nil) throws -> HomeDirectory {
         let home = try isolatedHome()
-        if observe {
+        let fields = [observe ? #""mode":"observe""# : nil, stops.map { #""stops":"\#($0)""# }].compactMap { $0 }
+        if fields.isEmpty == false {
             let config = RVPolicyPaths.configDirectory(home: home)
             try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
-            try #"{"guard":{"mode":"observe"}}"#
+            try (#"{"guard":{"# + fields.joined(separator: ",") + "}}")
                 .write(to: config.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
         }
         return home
     }
 
     private static func run(
-        _ kind: CLIKind, _ command: String, observe: Bool, robot: Bool = false, columns: Int = 80,
-        probe: ThemeProbe? = nil, requested: RequestedMode? = nil
+        _ kind: CLIKind, _ command: String, observe: Bool, stops: String? = nil, robot: Bool = false,
+        columns: Int = 80, probe: ThemeProbe? = nil, requested: RequestedMode? = nil
     ) async throws -> CLIResult {
-        let home = try home(observe: observe)
+        let home = try home(observe: observe, stops: stops)
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         // `rv explain` pins the full frame (`rv why … --all`), where the
         // observe note lives; `rv test` pins the card it shows.
@@ -155,7 +159,9 @@ struct ObserveWouldBeTests {
         ]
     )
     func testRobotMatchesEnforce(command: String) async throws {
-        let enforce = try await Self.run(.test, command, observe: false, robot: true)
+        // Build 29: the enforce reference is the full list's (the lean list
+        // runs `unwrap-limited` and logs it).
+        let enforce = try await Self.run(.test, command, observe: false, stops: "full", robot: true)
         let observe = try await Self.run(.test, command, observe: true, robot: true)
         #expect(enforce.exitCode == 1)
         #expect(observe.exitCode == enforce.exitCode)
@@ -210,7 +216,9 @@ struct ObserveWouldBeTests {
         #expect(watched.stdout.contains("Decision: \(amber)◐\(reset) \(bold)Would stop\(reset)"))
         let stopped = try await Self.run(.explain, "rm -rf ~", observe: true, probe: tty)
         #expect(stopped.stdout.contains("Decision: \(red)✕\(reset) \(bold)Stopped, in every mode\(reset)"))
-        let observeOnly = try await Self.run(.explain, "pkill rvd", observe: true, probe: tty)
+        // Build 29: `pkill rvd` stops in every mode now; a program's text
+        // naming it is what only watch mode stops.
+        let observeOnly = try await Self.run(.explain, #"python3 -c "print('pkill rvd')""#, observe: true, probe: tty)
         #expect(observeOnly.stdout.contains("Decision: \(red)✕\(reset) \(bold)Stopped\(reset)"))
         let test = try await Self.run(.test, "touch /etc/rv-watch-test", observe: true, probe: tty)
         #expect(test.stdout.contains(" WATCHING "), "\(test.stdout)")
@@ -427,16 +435,16 @@ struct ObserveWouldBeTests {
         }
     }
 
-    /// Stopping rvd is an observe-only floor (enforce lets it run and
-    /// fails closed without rvd): `✕ Stopped`, never "in every mode", with
-    /// the reason rv keeps itself running.
-    @Test("rvd stop under observe: ✕ Stopped (not in every mode), rv keeps itself running")
+    /// Stopping rvd is on the stop list in every mode (build 29, stop list
+    /// item 4, `core.secrets:rvd-stop`): `✕ Stopped, in every mode`, with
+    /// the rule guard mode stops it under. (Until build 29 it was an
+    /// observe-only floor: `✕ Stopped`, and enforce let it run.)
+    @Test("rvd stop under observe: ✕ Stopped, in every mode (build 29 stop list)")
     func rvdStopIsObserveOnlyStop() async throws {
         let explain = try await Self.run(.explain, "pkill rvd", observe: true, columns: 200)
-        #expect(explain.stdout.contains("Decision: ✕ Stopped\n"), "\(explain.stdout)")
-        #expect(!explain.stdout.contains("in every mode"))
-        #expect(explain.stdout.contains("rv keeps itself running while it watches"), "\(explain.stdout)")
-        #expect(explain.stdout.contains("Guard mode lets it run: without rvd, every call asks first."))
+        #expect(explain.stdout.contains("Decision: ✕ Stopped, in every mode\n"), "\(explain.stdout)")
+        #expect(explain.stdout.contains("Guard mode stops it too (core.secrets:rvd-stop)."), "\(explain.stdout)")
+        #expect(!explain.stdout.contains("lets it run"))
         #expect(!explain.stdout.contains("could not finish evaluating"))
         let robot = try Self.json(try await Self.run(.explain, "pkill rvd", observe: true, robot: true).stdout)
         #expect(robot["mode"] as? String == "observe")
@@ -444,8 +452,9 @@ struct ObserveWouldBeTests {
         let test = try await Self.run(.test, "pkill rvd", observe: true, columns: 200)
         #expect(test.exitCode == 1)
         #expect(test.stdout.hasPrefix("◆ rv test · stopped"), "\(test.stdout)")
-        let enforce = try await Self.run(.explain, "pkill rvd", observe: false, robot: true)
-        #expect(try Self.json(enforce.stdout)["decision"] as? String == "allow")
+        let enforce = try Self.json(try await Self.run(.explain, "pkill rvd", observe: false, robot: true).stdout)
+        #expect(enforce["decision"] as? String == "deny")
+        #expect(enforce["rule_id"] as? String == "core.secrets:rvd-stop")
     }
 
     /// The v1 policy review's example: observe stopped it as
@@ -454,7 +463,8 @@ struct ObserveWouldBeTests {
     @Test("a program rv cannot see stops in observe as unanalyzable, with its reason")
     func opaqueUnwrapLimitedStopsAsUnanalyzable() async throws {
         let command = #"perl -e 'alarm 20; exec @ARGV' npx --no-install @smithery/cli --help"#
-        let enforce = try await Self.run(.explain, command, observe: false, robot: true)
+        // Build 29: the lean list runs it; the full list's verdict is the reference.
+        let enforce = try await Self.run(.explain, command, observe: false, stops: "full", robot: true)
         #expect(try Self.json(enforce.stdout)["rule_id"] as? String == "builtin.action:unwrap-limited")
         let observe = try await Self.run(.explain, command, observe: true, columns: 200)
         #expect(observe.stdout.contains("rv could not see what this command runs"))
@@ -476,14 +486,18 @@ struct ObserveWouldBeTests {
         #expect(observe.stdout.contains("Decision: ◐ Would stop"), "\(observe.stdout)")
         #expect(observe.stdout.contains("Guard mode would stop it (\(rule))"), "\(observe.stdout)")
         #expect(!observe.stdout.contains("Stopped"))
-        let enforce = try await Self.run(.explain, command, observe: false, columns: 200)
+        // Build 29: the lean list runs what rv cannot read or place; the
+        // full list's verdict is the reference.
+        let enforce = try await Self.run(.explain, command, observe: false, stops: "full", columns: 200)
         #expect(!enforce.stdout.contains("Watch mode"))
         #expect(enforce.stdout.contains("Decision: DENY"))
     }
 
     @Test("a would-be indeterminate: enforce stops it, watch mode runs and logs it, exits 1")
     func wouldBeIndeterminate() async throws {
-        let enforce = try await Self.run(.test, Self.inlineProgram, observe: false, columns: 120)
+        // Build 29: the lean list runs an unscored inline program; the
+        // full list's stop is the reference.
+        let enforce = try await Self.run(.test, Self.inlineProgram, observe: false, stops: "full", columns: 120)
         let observe = try await Self.run(.test, Self.inlineProgram, observe: true, columns: 120)
         #expect(enforce.stdout.hasPrefix("◆ rv test · stopped"), "\(enforce.stdout)")
         #expect(observe.exitCode == 1)

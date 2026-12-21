@@ -21,12 +21,22 @@ import RVPacks
 struct ShellMetamorphicTests {
     static let seedFiles = ["deny.json", "door-bypass.json", "lift_0_14.json"]
 
+    /// Rows pack fix 3 (Chris, 21 Dec 2026) moved off a pin deny: the pack
+    /// rule `redirect-truncate-dynamic-path` is gone, but the rows stay in
+    /// the seed stream in their place, so the seeded draws (and with them
+    /// the known keys) are the ones they were. Each is still a seed only
+    /// while the door denies it.
+    static let formerDenySeeds: Set<String> = [
+        "deny.redirect-dynamic", "deny.redirect-dynamic-interior-backtick",
+        "deny.redirect-dynamic-interior-backtick-space", "deny.redirect-dynamic-relative-backtick-space",
+    ]
+
     /// Single-line rows the door denies today. A heredoc opener would turn
     /// the wrappers' closing lines into its body, so those rows are left out.
     static func seeds(_ harness: StressHarness) throws -> [RewriteSeed] {
         var seeds: [RewriteSeed] = []
         for file in seedFiles {
-            for row in try loadStressCorpus(file) where row.expected == "deny" {
+            for row in try loadStressCorpus(file) where row.expected == "deny" || formerDenySeeds.contains(row.id) {
                 guard let command = row.command,
                     command.contains("\n") == false, command.contains("\r") == false,
                     command.contains("<<") == false, command.hasSuffix("\\") == false,
@@ -156,6 +166,11 @@ struct MetamorphicFindings {
 
     mutating func check(_ seed: RewriteSeed, _ chain: [ShellRewrite], harness: StressHarness) {
         checked += 1
+        // A former deny row now expects allow on its own (the dynamic
+        // redirect rule left core.filesystem): it stays in the seed stream
+        // so the draws don't move, but its rewrites promise nothing.
+        let rowID = seed.id.split(separator: "#", maxSplits: 1).last.map(String.init) ?? seed.id
+        guard ShellMetamorphicTests.formerDenySeeds.contains(rowID) == false else { return }
         guard allows(seed, chain, harness) else { return }
         let minimal = RewriteSeed.shrink(chain) { allows(seed, $0, harness) }
         let key = seed.id + " " + minimal.map(\.kind).joined(separator: "+")

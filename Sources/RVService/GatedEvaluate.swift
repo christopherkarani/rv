@@ -976,9 +976,11 @@ public struct GatedEvaluate: Sendable {
         guard case .deny = result.decision, AskTier.of(result) == .ask,
               let read = segmentVerdict(.shell(request, inputs: inputs, isPeek: false), cwd: cwd, home: home, now: now)
         else { return nil }
-        let segments = ObserveFloor.catastropheSegments(request.command, inTime: { true }) ?? []
+        guard let segments = ObserveFloor.catastropheSegments(request.command, inTime: { HookCutoff.passed == false })
+        else { return HookCutoff.result }
         let lean = HostStopList.Reader(cwd: cwd, home: home, segmentVerdict: read, command: request.command.rawValue)
         for segment in segments where segment != request.command.rawValue {
+            if HookCutoff.passed { return HookCutoff.result }
             let verdict = read(ShellCommand(rawValue: segment))
             if case .allow = verdict.decision { continue }
             if case .deny = verdict.decision, AskTier.of(verdict) == .ask { continue }
@@ -1484,7 +1486,15 @@ public struct GatedEvaluate: Sendable {
                 // The ledger is rule-oriented (`rv blocks`; the review queue
                 // offers allow-once): an indeterminate refusal is neither,
                 // except the observe floor's own stop (`ledgerRow`).
-                if let ledgerRow = row.ledgerRow { recordLedgerRow(ledgerRow, home: home) }
+                // A would-stop the host's stop list let run (what rv could
+                // not read) is logged whatever it is, as the hook-local
+                // evaluator logs it (`performBounded`): rv logs every
+                // command it lets run.
+                if let ledgerRow = row.ledgerRow {
+                    recordLedgerRow(ledgerRow, home: home)
+                } else if row.observed, row.lean {
+                    recordLedgerRow(row, home: home)
+                }
             case .keepCopy(let request):
                 UndoHookPoint.keep(request, home: home)
             case .overrideAudit(let row):

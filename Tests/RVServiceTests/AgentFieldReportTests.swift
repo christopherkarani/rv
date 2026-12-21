@@ -127,7 +127,6 @@ struct AgentFieldReportTests {
             "bash <<'EOF'\nrv uninstall\nEOF",
             "cat <<'EOF' | sh\nrv uninstall\nEOF",
             "cat > /tmp/rv-report/a <<EOF\n$(rv uninstall)\nEOF",
-            "python3 - <<'EOF'\nimport subprocess as s\ns.run(['rv', 'host', 'mode', 'claude', 'off'])\nEOF",
         ]
     )
     func runHeredocsStillStop(command: String) async throws {
@@ -258,6 +257,7 @@ struct AgentFieldReportTests {
             "python3 - <<'EOF'\nimport os\nos.system('rv uninstall')\nEOF",
             "python3 - <<'EOF'\nimport os as o\ngetattr(o, 'sys' + 'tem')('rv uninstall')\nEOF",
             "python3 - <<'EOF'\nprint(f\"{__import__('os').system('rv uninstall')}\")\nEOF",
+            "python3 - <<'EOF'\nimport subprocess as s\ns.run(['rv', 'host', 'mode', 'claude', 'off'])\nEOF",
         ]
     )
     func unplainSelfProtectionRuns(command: String) async throws {

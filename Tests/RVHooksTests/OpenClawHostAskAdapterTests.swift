@@ -215,10 +215,8 @@ private func resetHardEvent() -> [String: Any] {
     #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
 }
 
-/// The owner's RV_HOOK_WHEN_DOWN=deny keeps a missing rv a stop that
-/// names the fix (by default the call runs, noted: SPEC build 29).
 @Test func openClawAdapter_missingRvNamesPathAndSetup() async throws {
-    let result = try await runOpenClawAdapter(event: resetHardEvent(), stub: .missing, whenDown: "deny")
+    let result = try await runOpenClawAdapter(event: resetHardEvent(), stub: .missing)
     #expect(result.block == true)
     #expect(result.blockReason?.hasPrefix("rv is not installed at ") == true)
     #expect(result.blockReason?.contains("`rv setup`") == true)
@@ -228,25 +226,13 @@ private func resetHardEvent() -> [String: Any] {
     let result = try await runOpenClawAdapter(
         event: resetHardEvent(),
         stub: .sleep(seconds: 1),
-        timeoutMs: 50,
-        whenDown: "deny"
+        timeoutMs: 50
     )
     #expect(result.block == true)
     #expect(
         result.blockReason
             == "rv did not answer within 0.05s; the daemon may be busy or stopped. Run `rv doctor`."
     )
-}
-
-/// SPEC build 29 ("rvd down or hung"): by default a missing or hung rv
-/// runs the call (noted where rv's miss notes live); `ask` keeps the stop.
-@Test func openClawAdapter_missingOrHungRvRunsByDefault() async throws {
-    let missing = try await runOpenClawAdapter(event: resetHardEvent(), stub: .missing)
-    #expect(missing.block != true)
-    let hung = try await runOpenClawAdapter(event: resetHardEvent(), stub: .sleep(seconds: 1), timeoutMs: 50)
-    #expect(hung.block != true)
-    let asked = try await runOpenClawAdapter(event: resetHardEvent(), stub: .missing, whenDown: "ask")
-    #expect(asked.block == true)
 }
 
 @Test(arguments: [("not-json", Int32(5)), ("", Int32(6))])
@@ -289,8 +275,7 @@ private func runOpenClawAdapter(
     gatewayNoRoute: Bool = false,
     abort: Bool = false,
     secondStub: StubRV? = nil,
-    timeoutMs: Int? = nil,
-    whenDown: String? = nil
+    timeoutMs: Int? = nil
 ) async throws -> OpenClawAdapterRun {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-openclaw-\(UUID().uuidString)", isDirectory: true)
@@ -352,8 +337,6 @@ private func runOpenClawAdapter(
     var environment = ProcessInfo.processInfo.environment
     environment["HOME"] = root.path
     environment["RV_STUB_DIR"] = stubDir.path
-    // Pinned per test: never the RV_HOOK_WHEN_DOWN of the shell running them.
-    environment["RV_HOOK_WHEN_DOWN"] = whenDown
     environment["RV_GATEWAY_AVAILABLE"] = gatewayAvailable ? "1" : "0"
     if let confirm {
         environment["RV_ASK_CONFIRM"] = confirm

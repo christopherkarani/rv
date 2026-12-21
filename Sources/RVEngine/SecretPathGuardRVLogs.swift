@@ -104,9 +104,16 @@ extension SecretPathGuard {
             || (parts.count == 3 && parts[0].isEmpty && ["Users", "home"].contains(parts[1])
                 && parts[2].isEmpty == false && parts[2].contains(where: { "*?[{$`".contains($0) }) == false)
         guard homeLike else { return false }
-        let rest = String(word[range.upperBound...])
+        return isReadableRVConfigName(String(word[range.upperBound...]))
+    }
+
+    /// Whether `rest`, a path inside rv's config folder as written (no
+    /// leading `/`), names a file or log folder that holds no key, token or
+    /// login (pack fix 1).
+    static func isReadableRVConfigName(_ rest: String) -> Bool {
         // No brace expansion either: `decisions/.{.,}/mcp.json` is `../mcp.json`.
-        guard rest.isEmpty == false, rest.contains(where: { "$`{},".contains($0) }) == false,
+        guard rest.isEmpty == false, rest.contains("..") == false, rest.contains("\\") == false,
+              rest.contains(where: { "$`{},".contains($0) }) == false,
               rest.contains("//") == false
         else { return false }
         // Past a readable folder, only the last name may hold a glob, and

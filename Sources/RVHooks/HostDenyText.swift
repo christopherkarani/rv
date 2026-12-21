@@ -465,6 +465,10 @@ public enum HookCallStop: Sendable, Equatable {
     case malformed(HookMalformation)
     /// rvd ran past its deadline and committed nothing.
     case timedOut
+    /// rvd was still reading the command when its deadline came: it
+    /// answers the stop then, rather than miss the hook's wait (a padded
+    /// command must never outlast the hook and run).
+    case readTooLong
 }
 
 /// The stop for `stop`, in the same shape. No command to show.
@@ -479,6 +483,8 @@ public func hookCallStopNotice(_ stop: HookCallStop, voice: StopVoice = .plain) 
         (rule, why) = ("rv.hook/no-command", "the request carried no command, so nothing ran")
     case .timedOut:
         (rule, why) = ("rv.timeout", "rv didn't answer in time, so nothing ran")
+    case .readTooLong:
+        (rule, why) = ("rv.timeout", "rv couldn't finish reading this in time, so nothing ran")
     }
     return StopNotice(
         subject: nil, rule: rule, why: why,
