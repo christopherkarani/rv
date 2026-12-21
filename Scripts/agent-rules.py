@@ -1128,15 +1128,18 @@ def check_comparable_law(_: bool) -> list[str]:
 # drift from the others. Compare `TypedRuleVerdict` / `HostMode` values (or map
 # to them) and take `max()` for a tighten-only merge.
 
-# An Int-valued function or computed property (signature may span lines,
-# `throws`, `Int?`), or an `[Enum: Int]` table over the ordered types.
-RANK_INT_HEAD = re.compile(
-    r"(?:func\s+(\w+)\s*\([^)]*\)\s*(?:async\s+)?(?:throws(?:\([^)]*\))?\s+)?->\s*Int\??"
-    r"|var\s+(\w+)\s*:\s*Int\??)\s*\{", re.S)
+# An Int-valued computed property or function, or an `[Enum: Int]` table over
+# the ordered types. Two of an order's three words are enough: a table may
+# leave the third to `default:` or a trailing `return 0`. A body that names
+# `.indeterminate` ranks `Decision`, whose order is not one of these.
+RANK_INT_HEAD = re.compile(r"\bfunc\s+(?P<func>\w+)|\bvar\s+(?P<var>\w+)\s*:\s*Int\??\s*\{")
+RANK_INT_RESULT = re.compile(
+    r"\s*(?:async\s+)?(?:throws(?:\s*\([^)]*\))?\s*)?->\s*Int\??\s*(?:where\b[^{]*)?\{")
 RANK_INT_TABLE = re.compile(r"\[\s*(?:TypedRuleVerdict|HostMode|MCPToolDecision|ManagedPolicy\.Decision)\s*:\s*Int\??\s*\]")
+RANK_INT_LITERAL = re.compile(r"\[(?:[^\[\]:,]*\.\w+\s*:\s*-?\d+\s*(?:,\s*|(?=\]))){2,}\]")
 # The two canonical tables, and only as `private var`.
 RANK_INT_KEEP = {("Sources/RVDomain/TypedRule.swift", "strictness"), ("Sources/RVDomain/GuardConfig.swift", "oversight")}
-VERDICT_WORDS = (("allow", "deny"), ("off", "block"))
+VERDICT_WORDS = (("allow", "ask", "deny"), ("off", "observe", "block"))
 NO_RANK_INT_HELP = """
   verdict and mode order lives in one Comparable:
     bad:  static func rank(_ v: TypedRuleVerdict) -> Int {
@@ -1159,23 +1162,84 @@ def _braced_body(code: str, open_at: int) -> str:
     return code[open_at:]
 
 
+def _after_parameters(code: str, at: int) -> int:
+    """Offset past a function's generic clause and parameter list, or -1.
+    `->` inside either (a closure parameter) is not a closing `>`."""
+    depth = 0
+    for i in range(at, len(code)):
+        c = code[i]
+        if c in "(<[":
+            depth += 1
+        elif c in ")]" or (c == ">" and code[i - 1] != "-"):
+            depth -= 1
+            if depth == 0 and c == ")":
+                return i + 1
+        elif c in "{}":
+            return -1
+    return -1
+
+
+def _ranks_words(text: str) -> bool:
+    if re.search(r"\.indeterminate\b", text):
+        return False
+    return any(sum(re.search(rf"\.{w}\b", text) is not None for w in words) >= 2 for words in VERDICT_WORDS)
+
+
+def rank_int_sites(code: str, path: str = "") -> list[tuple[int, str]]:
+    """(line, what) for each Int rank table in comment- and string-free code."""
+    out = [(_line_of(code, m.start()), "Int table over an ordered verdict/mode type")
+           for m in RANK_INT_TABLE.finditer(code)]
+    out += [(_line_of(code, m.start()), "Int table over verdict or mode words")
+            for m in RANK_INT_LITERAL.finditer(code) if _ranks_words(m.group())]
+    for m in RANK_INT_HEAD.finditer(code):
+        name = m.group("func") or m.group("var")
+        open_at = m.end() - 1
+        if m.group("func"):
+            after = _after_parameters(code, m.end())
+            result = RANK_INT_RESULT.match(code, after) if after >= 0 else None
+            if result is None:
+                continue
+            open_at = result.end() - 1
+        line_start = code.rfind("\n", 0, m.start()) + 1
+        if (path, name) in RANK_INT_KEEP and re.match(r"\s*private\s+var\b", code[line_start:m.start() + 3]):
+            continue
+        if _ranks_words(_braced_body(code, open_at)):
+            out.append((_line_of(code, m.start()), f"{name} ranks verdicts or modes as Int"))
+    return out
+
+
+# What the check must and must not flag; run on every use, before Sources.
+RANK_INT_BAD = (
+    "static func rank(_ v: TypedRuleVerdict) -> Int { switch v { case .allow: 0; case .ask: 1; case .deny: 2 } }",
+    "func rank(_ v: TypedRuleVerdict) -> Int { switch v { case .deny: 2; case .ask: 1; default: 0 } }",
+    "func rank(_ v: TypedRuleVerdict) -> Int { if v == .deny { return 2 }; if v == .ask { return 1 }; return 0 }",
+    "func rank(\n    _ v: HostMode\n) throws(Bad) -> Int? {\n    switch v { case .block: 2; case .observe: 1; default: 0 }\n}",
+    "func rank<V: Verdict>(_ v: V) -> Int where V: Sendable { switch v.word { case .allow: 0; default: v == .deny ? 2 : 1 } }",
+    "func rank(_ v: Rule, by word: (Rule) -> TypedRuleVerdict) -> Int { switch word(v) { case .deny: 2; case .ask: 1; default: 0 } }",
+    "var rank: Int { switch self { case .off: 0; case .observe: 1; default: 2 } }",
+    "let ranks: [TypedRuleVerdict: Int] = table",
+    "let ranks = [TypedRuleVerdict.allow: 0, .ask: 1, .deny: 2]",
+)
+RANK_INT_GOOD = (
+    "func strength(_ r: EvaluationResult) -> Int { switch r.decision { case .allow: 0; case .deny: 1; case .indeterminate: 2 } }",
+    "func denied(_ rules: [TypedRule]) -> Int { rules.count { $0.verdict == .deny } }",
+    "func merged(_ v: [TypedRuleVerdict]) -> TypedRuleVerdict { v.max() ?? .deny }",
+    "func count(_ body: () -> Void) { body() }\nfunc pick(_ n: Int) -> TypedRuleVerdict { n > 0 ? .deny : .allow }",
+)
+
+
 def check_no_rank_int(_: bool) -> list[str]:
-    errors = []
+    errors = [f"self-test: not flagged: {s}" for s in RANK_INT_BAD if not rank_int_sites(s)]
+    errors += [f"self-test: wrongly flagged: {s}" for s in RANK_INT_GOOD if rank_int_sites(s)]
+    if errors:
+        return errors
     for p in swift_files(SOURCES):
         code = _code_only(p.read_text(encoding="utf-8", errors="replace"))
-        for m in RANK_INT_TABLE.finditer(code):
-            errors.append(f"{rel(p)}:{code.count(chr(10), 0, m.start()) + 1}: Int table over an ordered verdict/mode type")
-        for m in RANK_INT_HEAD.finditer(code):
-            name = m.group(1) or m.group(2)
-            line_start = code.rfind("\n", 0, m.start()) + 1
-            if (rel(p), name) in RANK_INT_KEEP and re.match(r"\s*private\s+var\b", code[line_start:m.start() + 3]):
-                continue
-            body = _braced_body(code, m.end() - 1)
-            if any(re.search(rf"\.{lo}\b", body) and re.search(rf"\.{hi}\b", body) for lo, hi in VERDICT_WORDS):
-                errors.append(f"{rel(p)}:{code.count(chr(10), 0, m.start()) + 1}: {name} ranks verdicts or modes as Int")
+        errors += [f"{rel(p)}:{line}: {what}" for line, what in rank_int_sites(code, rel(p))]
     if errors:
         errors.append(NO_RANK_INT_HELP)
     return errors
+
 
 CHECKS = {
     "file-lines": check_file_lines,
