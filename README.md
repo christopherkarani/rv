@@ -19,6 +19,18 @@
      plain stop card, run-after-a-copy. Only in the Mac test build (68epi6):
      the box landing work back by itself + receipt, rv observe, rv usage. -->
 
+One prompt and your API key leaks. One bash command and your disk is
+wiped. This already happens: an agent runs `rm -rf` one level too high,
+or `git reset --hard` over uncommitted work, or reads `.env` into a
+transcript.
+
+The usual answer is to sit and approve every command. rv gives you what
+Claude Code's auto mode gives Claude, for every agent you run (Claude
+Code, Codex, Cursor, OpenCode, Pi and more), free: no prompts, the safe
+work runs, and the commands you can't take back are stopped. Put the
+agent in a box, walk away, and come back to a record of everything it
+did.
+
 ## Install
 
 ```sh
