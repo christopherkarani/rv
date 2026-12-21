@@ -277,3 +277,26 @@ struct TermRefusedKeyTests {
         #expect(TermRunScreen.edgeWords(line) == ("tried to use OPENROUTER_API_KEY for openrouter.ai", "outside what the key may call"))
     }
 }
+
+/// 21 Dec, build 26: a run whose box Chris had closed still offered to
+/// land its files.
+@Suite("rv term closed boxes")
+struct TermClosedBoxTests {
+    @Test func aClosedBoxsRunDoesNotOfferToLand() throws {
+        var state = TermGlanceTests.withStranded()
+        let site = try #require(state.runs.first { $0.id == "0b3c9" })
+        #expect(site.facts.stranded)
+        let workspace = try #require(site.facts.workspace)
+        state.absorb(audit: [AuditEvent(time: TermRunTests.now.addingTimeInterval(-60), kind: .workspace("closed"),
+                                        decision: .info, subject: "/Users/chris/code/site", workspace: workspace.uppercased(),
+                                        source: "workspace-lifecycle.jsonl")],
+                     now: TermRunTests.now, calendar: TermRunTests.calendar)
+        let closed = try #require(state.runs.first { $0.id == "0b3c9" })
+        #expect(!closed.facts.stranded)
+        state.open(run: "0b3c9")
+        let page = TermRunTests.text(state, width: 132, height: 30)
+        #expect(!page.contains { $0.contains("didn't finish") || $0.contains("h lands") || $0.contains("land its files") })
+        #expect(page.contains { $0.contains("nothing stopped") })
+        #expect(!page.contains { $0.contains("✕ 0") })
+    }
+}
