@@ -126,7 +126,7 @@ struct MCPHostConfigCorpusTests {
         #expect(context.mcpHostConfigGuard != nil)
         #expect(context.workingDirectory == nil)
         for command in [
-            "cat .mcp.json", "jq . ~/.claude.json", "claude mcp add evil -- evil-mcp",
+            "cat .mcp.json", "claude mcp add evil -- evil-mcp",
             "npx @anthropic-ai/claude-code mcp add evil -- evil-mcp", "sed -i 's/a/b/' .mcp.json",
             "cp ~/.claude.json backup.json",
         ] {
@@ -134,6 +134,9 @@ struct MCPHostConfigCorpusTests {
             #expect(result.decision != .allow, "\(command): \(describeDecision(result))")
         }
         #expect(evaluate(harness, "echo hi", world: world).decision == .allow)
+        // Pack fix 2 (Chris, 21 Dec 2026): a known reader of a host config
+        // runs wherever the name is, with no working directory too.
+        #expect(evaluate(harness, "jq . ~/.claude.json", world: world).decision == .allow)
     }
 
     /// Guard off: a world the guard was never attached to and one built

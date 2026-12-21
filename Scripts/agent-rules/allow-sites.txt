@@ -6,6 +6,7 @@
 # HardPolicyDecision.packProjected maps an indeterminate evaluate result to a
 # quiet review boundary (the evaluate decision itself stays indeterminate).
 Sources/RVCLI/Commands/PolicyDraftPreview.swift 1 | glyph and colour for a draft rule whose verdict is allow; display only
+Sources/RVCLI/Service/HookDaemonFallback.swift 1 | HookWhenDown default is .allow: rvd down or hung (unreachable, timeout, connection, stopped) runs the call with a miss note (SPEC rv-packs-stop-list, Chris option 1, 21 Dec 2026); input/untrusted/protocol still deny, RV_HOOK_WHEN_DOWN=ask/deny opt in stricter, rv doctor proof calls stay deny
 Sources/RVCLI/Service/ServiceClient.swift 2 | `rv observe on` (HookObserveAll): the owner chose observe mode where nothing stops and a down rvd fails open (Chris, 18 Dec); each allow is logged as a miss note, and off by default
 Sources/RVDomain/ActionPolicyEngine.swift 1 | allow outcome built only from a matched owner allow rule; carries its rule id
 Sources/RVDomain/EvaluationResult.swift 1 | scan finished and nothing hit (quick reject, plain, safe-only, non-deny hit): unknown is allow
@@ -19,7 +20,8 @@ Sources/RVIsolation/URLSessionStreamingTransport.swift 2 | URLSession response d
 Sources/RVLaya/LayaJudge.swift 1 | advisory judge action below both risk thresholds; the pack decision still governs
 Sources/RVMCP/MCPConfiguration.swift 3 | owner allow globs for MCP tools; the strictest match wins; two are list enumerations
 Sources/RVMCP/MCPGatewayCore+Restart.swift 1 | audit record label for a call that ran without an ask; not the gate itself
-Sources/RVMCP/MCPGatewayCore.swift 10 | audit record labels: a call that ran with no approval needed, and rv's own tool search
+Sources/RVMCP/MCPGatewayCore+AskRoute.swift 1 | audit record label (`Call.policy`): a call that ran with no approval and no unasked ask; not the gate itself
+Sources/RVMCP/MCPGatewayCore.swift 4 | audit record labels: a call that ran with no approval needed, and rv's own tool search
 Sources/RVMCP/MCPRemoteUpstream.swift 2 | URLSession response disposition; not a policy verdict
 Sources/RVPacks/PackJSON.swift 1 | coding key for a pack's allow examples; not a verdict
 Sources/RVPolicy/ManagedPolicy.swift 3 | managed MCP default with no rule (unknown is allow), owner allow globs (strictest wins), and an enumeration

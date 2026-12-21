@@ -17,7 +17,11 @@ struct GatedEvaluateGitSemanticsTests {
     }
 
     @Test func checkoutDiscard_deniesWithPackRuleAndDiscardAnalysis() async throws {
-        let result = try await peek("git checkout -- file.swift")
+        // Build 29: the host's lean list runs this; the engine's honest
+        // verdict is read on the full list (`guard.stops: full`).
+        let fullStops = try stopsHome("full")
+        defer { remove(fullStops) }
+        let result = try await peek("git checkout -- file.swift", home: fullStops)
         guard case .deny(let deny) = result.decision else {
             Issue.record("checkout -- must deny")
             return

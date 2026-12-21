@@ -25,8 +25,9 @@ import RVPolicy
 /// The judge runs whenever the selected engine's bundle is installed: it
 /// binds in enforce mode and only logs in observe mode. No bundle means
 /// packs-only (doctor reports it). In enforce mode the judge only sees
-/// calls the packs allowed; a pack deny is a floor it cannot lower, and a
-/// judge prediction failure fails closed to Ask. In observe mode the door
+/// calls the packs allowed; a pack deny is a floor it cannot lower. A judge
+/// that cannot read a call sends it to Ask under `guard.stops: full`; on the
+/// lean stop list it runs, logged as not read (`JudgeNotRead`). In observe mode the door
 /// always allows and logs what enforcement would have done. Evidence:
 /// docs/plans/laya-judge-decision-record.md.
 public enum JudgeRuntime {
@@ -291,6 +292,7 @@ public enum JudgeRuntime {
         cwd: WorkingDirectory?,
         allowSafeLane: Bool,
         isPeek: Bool,
+        unread: Unread = .review,
         lateLog: (@Sendable (GatedEffect.JudgeLogRow) -> Void)? = nil
     ) -> (result: EvaluationResult, log: GatedEffect.JudgeLogRow?) {
         guard case .allow = result.decision else { return (result, nil) }
@@ -339,10 +341,17 @@ public enum JudgeRuntime {
             onLateResult: lateLog.map { log in
                 lateResultLogger(
                     over: result, observing: false, provenance: provenance, guardMode: inputs.guardMode,
-                    engine: selection.engine, contextPartial: partial, isPeek: isPeek, log: log)
+                    engine: selection.engine, contextPartial: partial, isPeek: isPeek, unread: unread, log: log)
             }
         ))
         let reading = read(run, over: result, provenance: provenance)
+        if unread == .runs, isUnread(run) {
+            // Lean: it runs, and the row says the judge did not read it.
+            let ran = notRead(result, run: run)
+            return (ran, logRow(
+                guardMode: inputs.guardMode, subject: .wouldBe(ran), verdict: nil, action: nil, engine: selection.engine,
+                note: noteFor(notReadLogNote(reading.note), contextPartial: partial), now: now, isPeek: isPeek))
+        }
         let row = logRow(
             guardMode: inputs.guardMode, subject: .live(reading.outcome),
             verdict: reading.verdict, action: reading.action, engine: selection.engine,
@@ -523,10 +532,12 @@ public enum JudgeRuntime {
         engine: JudgeEngine,
         contextPartial: Bool,
         isPeek: Bool,
+        unread: Unread = .review,
         log: @escaping @Sendable (GatedEffect.JudgeLogRow) -> Void
     ) -> @Sendable (JudgeRun, Duration) -> Void {
         { run, ran in
-            let returned = failClosed(.late, over: result).result
+            let ranUnread = unread == .runs && observing == false
+            let returned = ranUnread ? notRead(result, run: .late) : failClosed(.late, over: result).result
             let reading = read(run, over: result, provenance: provenance)
             let note: String
             if reading.verdict != nil {
@@ -536,7 +547,7 @@ public enum JudgeRuntime {
                 note = "late-result: \(reading.note ?? "no verdict") after \(ms) ms"
             }
             var row = logRow(
-                guardMode: guardMode, subject: observing ? .wouldBe(returned) : .live(returned),
+                guardMode: guardMode, subject: observing || ranUnread ? .wouldBe(returned) : .live(returned),
                 verdict: reading.verdict, action: reading.action, engine: engine,
                 note: noteFor(note, contextPartial: contextPartial), now: Date(), isPeek: isPeek,
                 operatingPoint: reading.operatingPoint

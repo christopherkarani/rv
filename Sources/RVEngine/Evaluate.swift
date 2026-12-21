@@ -259,6 +259,11 @@ private func pinBehindPackDeny(
         return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
             .causedBy(SelfProtectionGuard.cause(command))
     }
+    // `git reset --hard; pkill rvd`: an allow-once for the reset must not
+    // stop rvd too. One segment keeps its pack rule (`systemctl reboot`).
+    if singleSegment == false, let stop = RVDStopGuard.deny(command, matchingView: result.matchingView) {
+        return stop
+    }
     return result
 }
 
@@ -524,7 +529,12 @@ private func floorExhaustion(_ exhausted: Bool, _ result: EvaluationResult) -> E
 private func floorSelfProtection(
     _ command: ShellCommand, _ result: EvaluationResult, memo: inout EvaluationMemo
 ) -> EvaluationResult {
-    guard result.decision == .allow, memo.weakensPolicy(command) else { return result }
+    guard result.decision == .allow else { return result }
+    // An `rv` command that weakens rv keeps its floor (`$'env' rv
+    // uninstall` also reads as `pkill rv`); stopping rvd by hand is a deny.
+    guard memo.weakensPolicy(command) else {
+        return RVDStopGuard.deny(command, matchingView: result.matchingView) ?? result
+    }
     return EvaluationResult(
         outcome: .indeterminate(.selfProtection),
         matchingView: result.matchingView

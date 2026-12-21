@@ -78,7 +78,8 @@ public enum UndoKeeper {
                     into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
             }
         case .gitUntracked:
-            keepUntracked(into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
+            nothingUnsaved = keepUntracked(
+                into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
         case .paths(let paths):
             keepPaths(paths, into: &manifest, copy: copy, store: store, root: root, budget: budget, notes: &notes)
         case .gitBranch(let name):
@@ -194,15 +195,16 @@ public enum UndoKeeper {
 
     // MARK: File copies
 
+    /// Returns true when there is no untracked file (nothing to record).
     private static func keepUntracked(
         into manifest: inout UndoManifest, copy: borrowing UndoFD, store: UndoStore, root: String, git: URL?,
         budget: UndoBudget, notes: inout [String]
-    ) {
-        guard let git else { notes.append(UndoSkip.gitUnavailable.note); return }
+    ) -> Bool {
+        guard let git else { notes.append(UndoSkip.gitUnavailable.note); return false }
         let runner = UndoGit(executable: git, repository: root, deadline: budget.deadline)
         if let problem = UndoRepository.problem(root: root, runner: runner) {
             notes.append(UndoSkip.unsafeRepository(problem).note)
-            return
+            return false
         }
         let listed: Data
         do throws(UndoSkip) {
@@ -211,14 +213,16 @@ public enum UndoKeeper {
             listed = output.stdout
         } catch {
             notes.append(error.note)
-            return
+            return false
         }
         // Count first: a listing past the entry limit is refused before
         // anything is split, placed or opened.
         let count = listed.reduce(0) { $1 == 0 ? $0 + 1 : $0 }
+        // A clean tree: nothing untracked to lose.
+        if count == 0 { return true }
         guard count <= budget.maxEntries else {
             notes.append(UndoSkip.tooManyFiles(count: budget.maxEntries).note)
-            return
+            return false
         }
         // git names them relative to the root; every directory on the way
         // is opened with O_NOFOLLOW later, so no realpath is needed here.
@@ -234,9 +238,10 @@ public enum UndoKeeper {
         }
         guard plan.isEmpty == false else {
             notes.append(UndoSkip.missing("untracked files").note)
-            return
+            return false
         }
         copyPlan(plan, into: &manifest, copy: copy, store: store, root: root, budget: budget, notes: &notes)
+        return false
     }
 
     private static func keepPaths(

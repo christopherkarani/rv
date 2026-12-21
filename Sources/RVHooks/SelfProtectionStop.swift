@@ -113,6 +113,9 @@ public func builtinStopAdvice(_ rule: RuleID) -> StopAdvice? {
     if rule.rawValue == "core.secrets:home-rv-config" {
         return StopAdvice(saferCommand: CommandVocabulary.Command.secrets.invocation + " list")
     }
+    if rule.rawValue == "core.secrets:rvd-stop" {
+        return StopAdvice(whoActs: "you, in your own terminal", harm: "stops rv's service, so nothing checks the agent")
+    }
     guard let builtin = BuiltinRule(rule), let harm = builtinHarm(builtin) else { return nil }
     return StopAdvice(harm: harm)
 }

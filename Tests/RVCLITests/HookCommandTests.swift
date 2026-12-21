@@ -128,14 +128,18 @@ private func runHook(
 
 private func runHonorHook(
     stdin: String,
-    host: HookHost = .grok
+    host: HookHost = .grok,
+    whenDown: String? = "deny"
 ) async throws -> HookWire {
     let client = try isolatedClient(transport: nil)
     var hook = Hook()
     hook.host = host
-    // Pin the default RV_HOOK_WHEN_DOWN posture (stop) regardless of the
-    // developer's own environment.
-    let outcome = await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
+    // Pin RV_HOOK_WHEN_DOWN regardless of the developer's own environment.
+    // These probes prove what a down rvd's stop looks like (no local
+    // evaluation, no file contents), so they pin the owner's opt-in `deny`;
+    // the default (nil: unset) runs the call, noted (SPEC build 29).
+    let environment = whenDown.map { [HookWhenDown.environmentKey: $0] } ?? [:]
+    let outcome = await CLIProcess.$context.withValue(CLIProcess.Context(environment: environment)) {
         await hook.run(stdin: stdin, client: client)
     }
     return HookWire(stdout: outcome.stdout, exitCode: outcome.exitCode, stderr: outcome.stderr)
@@ -251,6 +255,20 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == expected.exit)
 }
 
+/// SPEC build 29 ("rvd down or hung"): with no service transport and
+/// RV_HOOK_WHEN_DOWN unset, the call runs on the host's allow wire with
+/// the down notice; still no local evaluation and no file contents.
+@Test(arguments: [HookHost.grok, .claude, .cursor, .opencode])
+func hookWithoutServiceTransport_runsByDefault(host: HookHost) async throws {
+    let wire = try await runHonorHook(
+        stdin: try hostFixture(host.rawValue, "deny-git-reset-hard.json"),
+        host: host, whenDown: nil)
+    #expect(wire == HookDaemonFallback.wire(host: host, failure: .connection, mode: .allow, owner: .unknown))
+    #expect(wire.exitCode == 0)
+    #expect(wire.stdout.contains("deny") == false)
+    #expect(wire.stderr == HookDaemonFallback.downAllowMessage + "\n")
+}
+
 @Test func hookNonShellRead_deniesWithoutServiceTransport() async throws {
     // Step 8B removed the local evaluation door from the honor path: with
     // no transport even ordinary reads fail closed (no service, no consult).
@@ -315,8 +333,8 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
 }
 
 @Test func hookClaudeFileEnv_stopsWithoutServiceTransport() async throws {
-    // Daemon down on an ask-capable host: stop by default (an agent can
-    // break rvd to reach a prompt); never an allow, never file contents.
+    // Daemon down on an ask-capable host under the owner's opt-in deny: a
+    // stop (an agent can break rvd to reach a prompt), never file contents.
     let wire = try await runHonorHook(
         stdin: try hostFixture("claude", "deny-file-env.json"),
         host: .claude

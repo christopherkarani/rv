@@ -68,6 +68,17 @@ extension MCPToolDecision {
     }
 }
 
+/// Who answers a tool call whose policy is `ask`. Chris, 21 Dec 2026: day
+/// to day an `ask` runs and is logged; a Teams mode will route it to a
+/// person (Slack, the Mac dashboard) through `person`. Never encoded.
+public enum MCPAskRoute: String, Sendable, Equatable {
+    /// The free product: the call runs, and its `mcp.call` rows keep
+    /// policy `ask`, with no approval and `MCPAuditVocabulary.askRanUnasked`.
+    case runAndLog
+    /// A person approves it first: an elicitation prompt, or `rv mcp approve`.
+    case person
+}
+
 /// What the `sandbox.hosts` proxy does with any other host: refuse it
 /// (`enforce`, the default) or let it through and log a would-be block
 /// (`audit`), for trialling a tighter list.
@@ -264,6 +275,8 @@ public struct MCPConfiguration: Sendable, Equatable {
     /// The file was not written or trusted through rv; never encoded. Its
     /// `allow` decisions become `ask`, so an outside edit can only tighten.
     public var untrusted = false
+    /// Who answers the owner's own `ask` rules (`asksPerson`); never encoded.
+    public var askRoute: MCPAskRoute = .runAndLog
 
     public init(
         defaultDecision: MCPToolDecision = .deny,
@@ -294,6 +307,15 @@ public struct MCPConfiguration: Sendable, Equatable {
             return user
         }
         return [user, organization].max { $0.strictness < $1.strictness } ?? user
+    }
+
+    /// Whether an `ask` for this call goes to a person. Only the owner's own
+    /// rule in a file rv trusts follows `askRoute`; an ask from an untrusted
+    /// file (an outside edit may only tighten) or from organization policy
+    /// always goes to a person. A `deny` never reaches here.
+    public func asksPerson(server: MCPServerDefinition, tool: String, arguments: JSONValue? = nil) -> Bool {
+        if askRoute == .person || untrusted { return true }
+        return organizationDecision(server: server.name, tool: tool, arguments: arguments) == .ask
     }
 
     public func organizationDecision(server: String, tool: String, arguments: JSONValue? = nil) -> MCPToolDecision? {

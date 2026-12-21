@@ -27,7 +27,7 @@ package enum Disposition: Sendable, Equatable {
     /// `wouldBe` is nil when no preview ran.
     case observed(wouldBe: GatedVerdict.WouldBe?)
     /// The configured mode was enforce, and a lean cut ran as a watched
-    /// stop (`leanWatched`), with the observe branch. `wouldBe` is nil when
+    /// stop (`GatedEvaluate.leanPosture`), with the observe branch. `wouldBe` is nil when
     /// no preview ran.
     case leanWatched(wouldBe: GatedVerdict.WouldBe?)
     /// The configured mode was observe, but the enforce branch decided.

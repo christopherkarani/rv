@@ -491,23 +491,71 @@ expect_down() {
   fi
 }
 
+# rvd down or hung under the default RV_HOOK_WHEN_DOWN (SPEC build 29):
+# the host's allow wire (exit 0), the down notice on stderr, no CLI, and
+# one miss note for this host and class (rv shows how long it wasn't
+# checking). <reason> is the miss note's rule id.
+NOTICE_DOWN_ALLOW='rv did not check this: rvd did not answer'
+expect_down_allow() {
+  local name="$1" host="$2" mode="$3" want_out="$4" rule="${5:-rv.hook/unreachable}"
+  local st
+  rm -f "$OUT/down-$name.argv" "$MISS_NOTES"
+  set +e
+  printf '{"tool_name":"Bash","tool_input":{"command":"ls"}}' \
+    | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} ${mode:+RV_HOOK_WHEN_DOWN="$mode"} \
+      RV_C_ARGV_LOG="$OUT/down-$name.argv" "$PROBE/rv" hook --host "$host" \
+      >"$OUT/down-$name.json" 2>"$OUT/down-$name.err"
+  st=$?
+  set -e
+  if [[ "$st" -ne 0 || -e "$OUT/down-$name.argv" ]] \
+    || [[ "$(cat "$OUT/down-$name.json")" != "$want_out" ]] \
+    || ! grep -q "$NOTICE_DOWN_ALLOW" "$OUT/down-$name.err" \
+    || grep -q 'RV observe mode' "$OUT/down-$name.err"; then
+    printf 'rv-c tests: down %s expected the default allow wire %s, got exit %s\n' "$name" "$want_out" "$st" >&2
+    cat "$OUT/down-$name.json" "$OUT/down-$name.err" >&2
+    exit 1
+  fi
+  if ! grep -q "\"agent\":\"$host\",\"reason\":\"$rule\"" "$MISS_NOTES" 2>/dev/null; then
+    printf 'rv-c tests: down %s must leave a %s miss note for %s\n' "$name" "$rule" "$host" >&2
+    cat "$MISS_NOTES" >&2 2>/dev/null || true
+    exit 1
+  fi
+  rm -f "$MISS_NOTES"
+}
+
 if [[ "$down_ready" -eq 1 ]]; then
-  # Unset is a stop: a down daemon never hands the call to the requester's prompt.
-  expect_down claude-default claude "" 0 '"permissionDecision":"deny"'
-  expect_down claude-junk claude "bogus" 0 '"permissionDecision":"deny"'
-  expect_down cursor-default cursor "" 0 '"permission":"deny"'
+  # Unset (or any value but ask/deny) runs the call, noted: rvd down is
+  # not a stop-list rule. It is already the loosest rendering, so no value
+  # of RV_HOOK_WHEN_DOWN loosens anything.
+  expect_down_allow claude-default claude "" ''
+  expect_down_allow claude-junk claude "bogus" ''
+  expect_down_allow claude-allow claude allow ''
+  expect_down_allow cursor-default cursor "" '{"permission":"allow"}'
+  expect_down_allow antigravity-default antigravity "" '{"decision":"allow"}'
+  expect_down_allow codex-default codex "" ''
+  expect_down_allow opencode-default opencode "" ''
+  expect_down_allow muse-default muse "" ''
   # An explicit ask keeps the native prompt for an absent daemon.
   expect_down claude-ask claude ask 0 '"permissionDecision":"ask"'
   expect_down cursor-ask cursor ask 0 '"permission":"ask"'
   expect_down claude-deny claude deny 0 '"permissionDecision":"deny"'
-  # "allow" is not a bypass: it parses as the default stop.
-  expect_down claude-allow claude allow 0 '"permissionDecision":"deny"'
-  expect_down codex-default codex "" 2 '"decision":"block"'
-  expect_down opencode-default opencode "" 1 '"decision":"deny"'
+  expect_down codex-deny codex deny 2 '"decision":"block"'
+  expect_down opencode-deny opencode deny 1 '"decision":"deny"'
   # Muse has no ask primitive: its deny wire (hookSpecificOutput, exit 0).
-  expect_down muse-default muse "" 0 '"permissionDecision":"deny"'
-  if [[ ! -s "$OUT/down-codex-default.err" ]]; then
+  expect_down muse-ask muse ask 0 '"permissionDecision":"deny"'
+  if [[ ! -s "$OUT/down-codex-deny.err" ]]; then
     printf 'rv-c tests: Codex down fallback requires blocking stderr\n' >&2
+    exit 1
+  fi
+  # rv doctor's proof call keeps guarding with rvd down (it proves the hook
+  # stops), as under rv observe on.
+  set +e
+  printf '{"rv_proof":"%064d","tool_name":"Bash","tool_input":{"command":"ls"}}' 0 \
+    | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} "$PROBE/rv" hook --host claude >"$OUT/down-proof.json" 2>/dev/null
+  set -e
+  if ! grep -q '"permissionDecision":"deny"' "$OUT/down-proof.json"; then
+    printf 'rv-c tests: a doctor proof call must stay a stop with rvd down\n' >&2
+    cat "$OUT/down-proof.json" >&2
     exit 1
   fi
   # Malformed input stays a deny whatever RV_HOOK_WHEN_DOWN says.
@@ -520,20 +568,20 @@ if [[ "$down_ready" -eq 1 ]]; then
     printf 'rv-c tests: malformed input must deny regardless of RV_HOOK_WHEN_DOWN\n' >&2
     exit 1
   fi
-  printf 'rv-c daemon-down fallback: ask/deny rendering passed\n'
+  printf 'rv-c daemon-down fallback: default allow and ask/deny rendering passed\n'
 
-  # Observe mode in the owner's config: an unreachable daemon steps aside with
-  # the host's allow wire and a stderr notice. RV_GUARD_MODE and
-  # RV_HOOK_WHEN_DOWN never turn it on; an explicit RV_HOOK_WHEN_DOWN=deny,
-  # a per-host block or an organization policy directory keeps the normal
-  # fallback.
+  # Observe mode in the owner's config, under the opt-in RV_HOOK_WHEN_DOWN=ask:
+  # an unreachable daemon steps aside with the host's allow wire and a
+  # stderr notice. RV_GUARD_MODE and RV_HOOK_WHEN_DOWN never turn it on; an
+  # explicit RV_HOOK_WHEN_DOWN=deny, a per-host block or an organization
+  # policy directory keeps the normal ask/deny fallback.
   expect_observe() {
     local name="$1" host="$2" want_out="$3"
     local st
     rm -f "$OUT/observe-$name.argv"
     set +e
     printf '{"tool_name":"Bash","tool_input":{"command":"ls"}}' \
-      | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} \
+      | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} RV_HOOK_WHEN_DOWN=ask \
         RV_C_ARGV_LOG="$OUT/observe-$name.argv" "$PROBE/rv" hook --host "$host" \
         >"$OUT/observe-$name.json" 2>"$OUT/observe-$name.err"
     st=$?
@@ -563,26 +611,33 @@ if [[ "$down_ready" -eq 1 ]]; then
   fi
   expect_down observe-explicit-deny claude deny 0 '"permissionDecision":"deny"'
   printf '{"guard":{"mode":"observe","hosts":{"claude":"block"}}}' > "$OBSERVE_CONFIG"
-  expect_down observe-host-block claude "" 0 '"permissionDecision":"deny"'
+  expect_down observe-host-block claude ask 0 '"permissionDecision":"ask"'
+  # Under the default the owner's observe mode changes nothing: the down
+  # allow, noted, whatever guard.mode is.
   printf '{"guard":{"mode":"observe"}}' > "$OBSERVE_CONFIG"
+  expect_down_allow observe-default claude "" ''
   mkdir -p "$OBSERVE_MANAGED"
-  expect_down observe-managed claude "" 0 '"permissionDecision":"deny"'
+  expect_down observe-managed claude ask 0 '"permissionDecision":"ask"'
   rmdir "$OBSERVE_MANAGED"
   printf '{"guard":{"mode":"enforce"}}' > "$OBSERVE_CONFIG"
+  expect_down_allow enforce-default claude "" ''
   set +e
   printf '{"tool_name":"Bash","tool_input":{"command":"ls"}}' \
     | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} RV_GUARD_MODE=observe RV_HOOK_WHEN_DOWN=observe \
-      "$PROBE/rv" hook --host claude >"$OUT/observe-env.json" 2>/dev/null
+      "$PROBE/rv" hook --host claude >"$OUT/observe-env.json" 2>"$OUT/observe-env.err"
   set -e
-  if ! grep -q '"permissionDecision":"deny"' "$OUT/observe-env.json"; then
+  if grep -q 'RV observe mode' "$OUT/observe-env.err" || ! grep -q "$NOTICE_DOWN_ALLOW" "$OUT/observe-env.err"; then
     printf 'rv-c tests: RV_GUARD_MODE / RV_HOOK_WHEN_DOWN must not enable observe fallback\n' >&2
     exit 1
   fi
+  rm -f "$MISS_NOTES"
   printf '{"guard":{"mode":"observe"}}' > "$OBSERVE_CONFIG"
 
-  # rvd state marker (rvd_state.h): observe steps aside only when rvd never
-  # ran here (no marker) or a restart was announced and is still due. An
-  # rvd that ran and then stopped or crashed keeps the ask/deny fallback.
+  # rvd state marker (rvd_state.h), under the opt-in ask: observe steps
+  # aside only when rvd never ran here (no marker) or a restart was
+  # announced and is still due. An rvd that ran and then stopped or crashed
+  # keeps the ask/deny fallback (STOPPED). Under the default the marker is
+  # never read: STOPPED, like every down class, runs, noted.
   write_rvd_state() {
     rm -f "$RVD_STATE"
     printf '%s' "$1" > "$RVD_STATE"
@@ -590,11 +645,12 @@ if [[ "$down_ready" -eq 1 ]]; then
   }
   now="$(date +%s)"
   write_rvd_state $'armed\n'
-  expect_down state-armed claude "" 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
-  expect_down state-armed-cursor cursor "" 0 '"permission":"deny"' "$REASON_STOPPED"
-  expect_down state-armed-codex codex "" 2 '"decision":"block"' "$REASON_STOPPED"
-  expect_down state-armed-opencode opencode "" 1 '"decision":"deny"' "$REASON_STOPPED"
+  expect_down state-armed claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-armed-cursor cursor ask 0 '"permission":"deny"' "$REASON_STOPPED"
+  expect_down state-armed-codex codex ask 2 '"decision":"block"' "$REASON_STOPPED"
+  expect_down state-armed-opencode opencode ask 1 '"decision":"deny"' "$REASON_STOPPED"
   expect_down state-armed-deny claude deny 0 '"permissionDecision":"deny"'
+  expect_down_allow state-armed-default claude "" ''
   if grep -q 'allowed without being checked' "$OUT/down-state-armed.err"; then
     printf 'rv-c tests: an armed marker must not take the observe path\n' >&2
     exit 1
@@ -603,25 +659,25 @@ if [[ "$down_ready" -eq 1 ]]; then
   expect_observe state-restarting claude ''
   expect_observe state-restarting-cursor cursor '{"permission":"allow"}'
   write_rvd_state "restarting $((now - 5))"$'\n'
-  expect_down state-expired claude "" 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-expired claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
   write_rvd_state "restarting $((now + 86400))"$'\n'
-  expect_down state-far-future claude "" 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-far-future claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
   write_rvd_state $'allow\n'
-  expect_down state-garbage claude "" 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-garbage claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
   write_rvd_state "restarting $((now + 60))"$'\n' 666
-  expect_down state-world-writable claude "" 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-world-writable claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
   rm -f "$RVD_STATE"
   printf 'restarting %s\n' "$((now + 60))" > "$OBSERVE_CONFIG_DIR/elsewhere"
   ln -s "$OBSERVE_CONFIG_DIR/elsewhere" "$RVD_STATE"
-  expect_down state-symlink claude "" 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-symlink claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
   rm -f "$RVD_STATE" "$OBSERVE_CONFIG_DIR/elsewhere"
   # Outside observe mode the marker changes nothing: enforce keeps the
-  # unreachable message, not the stopped one.
+  # unreachable ask, not the stopped deny.
   printf '{"guard":{"mode":"enforce"}}' > "$OBSERVE_CONFIG"
   write_rvd_state $'armed\n'
-  expect_down state-enforce claude "" 0 '"permissionDecision":"deny"' "$REASON_UNREACHABLE"
+  expect_down state-enforce claude ask 0 '"permissionDecision":"ask"' "$REASON_UNREACHABLE"
   write_rvd_state "restarting $((now + 60))"$'\n'
-  expect_down state-enforce-restarting claude "" 0 '"permissionDecision":"deny"' "$REASON_UNREACHABLE"
+  expect_down state-enforce-restarting claude ask 0 '"permissionDecision":"ask"' "$REASON_UNREACHABLE"
   rm -f "$RVD_STATE"
   printf '{"guard":{"mode":"observe"}}' > "$OBSERVE_CONFIG"
   expect_observe state-absent claude ''
@@ -671,33 +727,35 @@ if [[ "$down_ready" -eq 1 ]]; then
   for config in '{"guard":{"observe":"ALL"}}' '{"guard":{"observe":"all","observe":"all"}}' \
     '{"guard.observe":"all"}' '{"guard":{"observe":true}}' '{"guard":{"observe":"all"},"guard":{}}'; do
     printf '%s' "$config" > "$OBSERVE_CONFIG"
-    expect_down observe-all-not claude "" 0 '"permissionDecision":"deny"'
+    expect_down observe-all-not claude deny 0 '"permissionDecision":"deny"'
   done
   printf '{"guard":{"observe":"all"}}' > "$OBSERVE_CONFIG"
   mkdir -p "$OBSERVE_MANAGED"
-  expect_down observe-all-managed claude "" 0 '"permissionDecision":"deny"'
+  expect_down observe-all-managed claude deny 0 '"permissionDecision":"deny"'
   rmdir "$OBSERVE_MANAGED"
   chmod 666 "$OBSERVE_CONFIG"
-  expect_down observe-all-writable claude "" 0 '"permissionDecision":"deny"'
+  expect_down observe-all-writable claude deny 0 '"permissionDecision":"deny"'
   chmod 600 "$OBSERVE_CONFIG"
   printf '{"guard":{"mode":"observe"}}' > "$OBSERVE_CONFIG"
   printf 'rv-c observe-all: down, malformed input and config checks passed\n'
   if [[ "$OS" == "Linux" ]]; then
-    # Only a miss on the uid-derived socket may step aside. An agent can set
-    # XDG_RUNTIME_DIR through project-scoped host config, so a miss anywhere
-    # else, an empty or over-long value, keeps the ask/deny fallback.
+    # Under the opt-in ask, only a miss on the uid-derived socket may step
+    # aside. An agent can set XDG_RUNTIME_DIR through project-scoped host
+    # config, so a miss anywhere else, an empty or over-long value, keeps
+    # the ask/deny fallback (CONNECTION). Under the default it runs, noted.
     LINUX_DOWN_ENV=("${DOWN_ENV[@]}")
     DOWN_ENV=(XDG_RUNTIME_DIR="$OWNER_RUNTIME")
     expect_observe xdg-owner claude ''
     DOWN_ENV=(XDG_RUNTIME_DIR="$OUT/no-such-runtime-dir")
-    expect_down xdg-foreign claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
-    expect_down xdg-foreign-codex codex "" 2 '"decision":"block"' "$REASON_CONNECTION"
+    expect_down xdg-foreign claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down xdg-foreign-codex codex ask 2 '"decision":"block"' "$REASON_CONNECTION"
+    expect_down_allow xdg-foreign-default codex "" '' rv.hook/connection
     DOWN_ENV=(XDG_RUNTIME_DIR="$OWNER_RUNTIME/")
-    expect_down xdg-owner-slash claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down xdg-owner-slash claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
     DOWN_ENV=(XDG_RUNTIME_DIR=)
-    expect_down xdg-empty claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down xdg-empty claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
     DOWN_ENV=(XDG_RUNTIME_DIR="/tmp/$(printf 'x%.0s' $(seq 1 120))")
-    expect_down xdg-too-long claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down xdg-too-long claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
 
     # Fake sibling rvd: the peer check accepts it, so failures are classified
     # exactly as with the real daemon.
@@ -713,7 +771,7 @@ if [[ "$down_ready" -eq 1 ]]; then
     rm -f "$OUT/foreign-runtime/rv/evaluate.sock"
     "$PROBE/rvd" stale "$OUT/foreign-runtime/rv/evaluate.sock"
     DOWN_ENV=(XDG_RUNTIME_DIR="$OUT/foreign-runtime")
-    expect_down stale-foreign claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down stale-foreign claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
     rm -f "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/foreign-runtime/rv/evaluate.sock"
 
     # rvd in its startup backoff wait: bound and listening, not accepting.
@@ -727,7 +785,7 @@ if [[ "$down_ready" -eq 1 ]]; then
       sleep 0.1
     done
     DOWN_ENV=("${LINUX_DOWN_ENV[@]}")
-    expect_down backoff-hold claude "" 0 '"permissionDecision":"deny"' "$REASON_TIMEOUT"
+    expect_down backoff-hold claude ask 0 '"permissionDecision":"deny"' "$REASON_TIMEOUT"
     if grep -q 'observe' "$OUT/down-backoff-hold.err"; then
       printf 'rv-c tests: a bound but not yet accepting rvd must not take the observe path\n' >&2
       exit 1
@@ -747,7 +805,7 @@ if [[ "$down_ready" -eq 1 ]]; then
       sleep 0.1
     done
     DOWN_ENV=("${LINUX_DOWN_ENV[@]}")
-    expect_down post-send-drop claude "" 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
+    expect_down post-send-drop claude ask 0 '"permissionDecision":"deny"' "$REASON_CONNECTION"
     if ! wait "$drop_pid" || [[ ! -s "$OUT/drop.record" ]] || [[ "$(cat "$OUT/drop.record")" -le 4 ]]; then
       printf 'rv-c tests: post-send drop must reach the fake daemon with a whole request\n' >&2
       exit 1
@@ -769,6 +827,25 @@ if [[ "$down_ready" -eq 1 ]]; then
     expect_down untrusted-then-gone claude "" 0 '"permissionDecision":"deny"' "$REASON_REJECTED"
     wait "$untrusted_pid" || true
     if [[ -e "$OUT/untrusted.record" ]]; then
+      printf 'rv-c tests: hook sent request bytes to an unverified daemon\n' >&2
+      exit 1
+    fi
+    # The same under an agent-chosen XDG_RUNTIME_DIR, where the retry's miss
+    # is CONNECTION (a down rvd, which runs by default): the impostor seen
+    # on the first attempt keeps the untrusted deny.
+    mkdir -p "$OUT/foreign-untrusted/rv"
+    rm -f "$OUT/foreign-untrusted/rv/evaluate.sock"
+    "$OUT/not-the-sibling" drop "$OUT/foreign-untrusted/rv/evaluate.sock" "$OUT/untrusted-foreign.record" &
+    untrusted_pid=$!
+    for _try in $(seq 1 50); do
+      [[ -S "$OUT/foreign-untrusted/rv/evaluate.sock" ]] && break
+      sleep 0.1
+    done
+    DOWN_ENV=(XDG_RUNTIME_DIR="$OUT/foreign-untrusted")
+    expect_down untrusted-then-gone-foreign claude "" 0 '"permissionDecision":"deny"' "$REASON_REJECTED"
+    DOWN_ENV=("${LINUX_DOWN_ENV[@]}")
+    wait "$untrusted_pid" || true
+    if [[ -e "$OUT/untrusted-foreign.record" ]]; then
       printf 'rv-c tests: hook sent request bytes to an unverified daemon\n' >&2
       exit 1
     fi

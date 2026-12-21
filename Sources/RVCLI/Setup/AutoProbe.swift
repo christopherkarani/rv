@@ -29,12 +29,15 @@ enum AutoProbe {
     }
 
     /// How rvd's answer reads. A `core.judge` review whose reason is not a
-    /// score is the judge failing closed (`JudgeRuntime.failClosed`).
+    /// score is the judge failing closed (`JudgeRuntime.failClosed`); on the
+    /// lean stop list the call ran instead, its would-be the judge's
+    /// `not-read` rule.
     static func read(_ result: EvaluationResult) -> Reading {
         switch result.decision {
         case .allow:
             return .answered(stopped: false)
         case .deny(let deny):
+            if deny.ruleID == JudgeRule.notReadRuleID { return .judgeNotAnswering(deny.reason) }
             guard let judge = JudgeRule(deny.ruleID) else { return .answered(stopped: true) }
             if judge == .review, deny.reason.hasPrefix(scoredPrefix) == false {
                 return .judgeNotAnswering(deny.reason)
@@ -75,7 +78,9 @@ enum AutoProbe {
 
 extension ServiceClient {
     /// One evaluation through rvd only, nil when rvd does not answer or
-    /// cannot prove it speaks this protocol. No in-process fallback.
+    /// cannot prove it speaks this protocol. No in-process fallback. Where
+    /// the call ran but guarding would have done otherwise (a judge that did
+    /// not read it, on the lean stop list), that would-be.
     func evaluateThroughRvd(command: ShellCommand, home: HomeDirectory?, timeoutMs: Int) async -> EvaluationResult? {
         guard let transport else { return nil }
         do {
@@ -87,7 +92,7 @@ extension ServiceClient {
             let route = EvaluationRoute.path(for: .reply(
                 clientSemver: ProtocolVersion.serviceSemver, advertisedServiceSemver: reply.serviceSemver))
             guard case .service = route else { return nil }
-            return reply.result
+            return reply.wouldBe ?? reply.result
         } catch {
             return nil
         }

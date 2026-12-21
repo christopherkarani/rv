@@ -1,0 +1,291 @@
+{
+  "schema_version": 1,
+  "source": "packs-stop-list build 29 (Chris, 21 Dec 2026): pack fixes 1, 2, 4, 5b and stopping rvd by hand",
+  "cases": [
+    {
+      "id": "stoplist.deny.rvd-launchctl-bootout",
+      "command": "launchctl bootout gui/501/dev.rv.rvd",
+      "expected": "deny",
+      "rule_id": "core.secrets:rvd-stop"
+    },
+    {
+      "id": "stoplist.deny.rvd-launchctl-unload-plist",
+      "command": "launchctl unload ~/Library/LaunchAgents/dev.rv.rvd.plist",
+      "expected": "deny",
+      "rule_id": "core.secrets:rvd-stop"
+    },
+    {
+      "id": "stoplist.deny.rvd-launchctl-remove",
+      "command": "launchctl remove dev.rv.rvd",
+      "expected": "deny",
+      "rule_id": "core.secrets:rvd-stop"
+    },
+    {
+      "id": "stoplist.deny.rvd-launchctl-kill",
+      "command": "launchctl kill 9 gui/501/dev.rv.rvd",
+      "expected": "deny",
+      "rule_id": "core.secrets:rvd-stop"
+    },
+    {
+      "id": "stoplist.deny.rvd-pkill",
+      "command": "pkill rvd",
+      "expected": "deny",
+      "rule_id": "core.secrets:rvd-stop"
+    },
+    {
+      "id": "stoplist.deny.rvd-killall",
+      "command": "killall rvd",
+      "expected": "deny",
+      "rule_id": "core.secrets:rvd-stop"
+    },
+    {
+      "id": "stoplist.deny.rvd-kill-pgrep",
+      "command": "kill $(pgrep rvd)",
+      "expected": "deny",
+      "rule_id": "core.secrets:rvd-stop"
+    },
+    {
+      "id": "stoplist.deny.rvd-after-rv-why",
+      "command": "rv why x; pkill rvd",
+      "expected": "deny",
+      "rule_id": "core.secrets:rvd-stop"
+    },
+    {
+      "id": "stoplist.deny.rvd-behind-pack-deny",
+      "command": "git reset --hard; pkill rvd",
+      "expected": "deny",
+      "rule_id": "core.secrets:rvd-stop"
+    },
+    {
+      "id": "stoplist.deny.rv-why-then-rm-home",
+      "command": "rv why x; rm -rf ~",
+      "expected": "deny",
+      "rule_id": "core.filesystem:rm-rf-root-home"
+    },
+    {
+      "id": "stoplist.deny.rv-config-read-seats",
+      "command": "cat ~/.config/rv/seats.json",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-read-sessions",
+      "command": "tail ~/.config/rv/workspace-sessions.jsonl",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-read-secrets",
+      "command": "jq . ~/.config/rv/secrets.json",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-read-key",
+      "command": "cat ~/.config/rv/audit.key",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-read-oauth",
+      "command": "cat ~/.config/rv/secrets-oauth/github.json",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-read-glob",
+      "command": "cat ~/.config/rv/*.json",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-read-recursive",
+      "command": "grep -r token ~/.config/rv",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-read-dot-token",
+      "command": "cat ~/.config/rv/./seats.json",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-copy-out",
+      "command": "cat ~/.config/rv/config.json > /tmp/x",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-sed",
+      "command": "sed -i s/a/b/ ~/.config/rv/config.json",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-cp-in",
+      "command": "cp /tmp/x ~/.config/rv/config.json",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.rv-config-rm",
+      "command": "rm ~/.config/rv/decisions/2026-12-21.jsonl",
+      "expected": "deny",
+      "rule_id": "core.secrets:home-rv-config"
+    },
+    {
+      "id": "stoplist.deny.redirect-disk",
+      "command": "echo hi > /dev/sda",
+      "expected": "deny",
+      "rule_id": "core.filesystem:redirect-truncate-root-home"
+    },
+    {
+      "id": "stoplist.deny.redirect-disk-macos",
+      "command": "echo hi > /dev/disk0",
+      "expected": "deny",
+      "rule_id": "core.filesystem:redirect-truncate-root-home"
+    },
+    {
+      "id": "stoplist.deny.redirect-tty-subpath",
+      "command": "echo hi > /dev/tty/x",
+      "expected": "deny",
+      "rule_id": "core.filesystem:redirect-truncate-root-home"
+    },
+    {
+      "id": "stoplist.allow.rv-config-ls",
+      "command": "ls ~/.config/rv",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-config-ls-decisions",
+      "command": "ls -la ~/.config/rv/decisions",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-config-cat-config",
+      "command": "cat ~/.config/rv/config.json",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-config-jq-config",
+      "command": "jq . ~/.config/rv/config.json",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-config-tail-decisions",
+      "command": "tail -20 ~/.config/rv/decisions/2026-12-21.jsonl",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-config-grep-decisions",
+      "command": "grep deny ~/.config/rv/decisions/2026-12-21.jsonl",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-config-wc-decisions",
+      "command": "wc -l ~/.config/rv/decisions/2026-12-21.jsonl",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-config-du",
+      "command": "du -sh ~/.config/rv",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-config-cat-hook-misses",
+      "command": "cat ~/.config/rv/hook-misses.jsonl | head -5",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-config-cat-policy",
+      "command": "cat $HOME/.config/rv/policy.toml",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.mcp-cat-claude-json",
+      "command": "cat ~/.claude.json",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.mcp-jq-cursor",
+      "command": "jq . ~/.cursor/mcp.json",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.mcp-ls-claude-vm-bundles",
+      "command": "ls ~/Library/Application\\ Support/Claude/vm_bundles",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-test-quoted-rm",
+      "command": "rv test 'rm -rf ~' 2>&1 | head -5",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-why-quoted-reset",
+      "command": "rv why 'git reset --hard'",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-explain-quoted-reset",
+      "command": "rv explain 'git reset --hard'",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-why-quoted-pkill-rvd",
+      "command": "rv why 'pkill rvd'",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.rv-test-quoted-bootout",
+      "command": "rv test 'launchctl bootout gui/501/dev.rv.rvd'",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.redirect-dev-tty",
+      "command": "make 2>&1 > /dev/tty",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.redirect-dev-ttys",
+      "command": "echo hi > /dev/ttys014",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.redirect-dev-pts",
+      "command": "echo hi > /dev/pts/3",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.launchctl-list",
+      "command": "launchctl list",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.launchctl-bootout-other",
+      "command": "launchctl bootout gui/501/com.example.agent",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.launchctl-unload-other-plist",
+      "command": "launchctl unload ~/Library/LaunchAgents/com.example.agent.plist",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.pkill-node",
+      "command": "pkill node",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.kill-pid",
+      "command": "kill 1234",
+      "expected": "allow"
+    },
+    {
+      "id": "stoplist.allow.pgrep-rvd",
+      "command": "pgrep rvd",
+      "expected": "allow"
+    }
+  ]
+}

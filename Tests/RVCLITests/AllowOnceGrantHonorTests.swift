@@ -223,7 +223,7 @@ struct AllowOnceGrantHonorTests {
         let stdin = """
         {"hookEventName":"pre_tool_use","toolName":"run_terminal_command","toolInput":{"command":"git reset --hard"}}
         """
-        let wire = await client.hookEvaluate(host: .grok, stdin: stdin)
+        let wire = await client.hookEvaluate(host: .grok, stdin: stdin, whenDown: .deny)
         let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
         #expect(json["decision"] as? String == "deny")
         #expect(wire.stdout.contains("rv unlock") == false)
@@ -244,7 +244,7 @@ struct AllowOnceGrantHonorTests {
         let stdin = """
         {"hookEventName":"pre_tool_use","cwd":"/tmp/ws","toolName":"run_terminal_command","toolInput":{"command":"git reset --hard"}}
         """
-        let wire = await client.hookEvaluate(host: .grok, stdin: stdin)
+        let wire = await client.hookEvaluate(host: .grok, stdin: stdin, whenDown: .deny)
         let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
         #expect(json["decision"] as? String == "deny")
         #expect(wire.stdout.contains("rv unlock") == false)

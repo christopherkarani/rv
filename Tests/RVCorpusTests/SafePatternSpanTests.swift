@@ -84,7 +84,6 @@ extension SafePatternSpanTests {
             "core.filesystem:ln-symlink-sensitive-then-delete",
             "core.filesystem:rsync-sensitive-then-delete",
             "core.filesystem:redirect-truncate-root-home",
-            "core.filesystem:redirect-truncate-dynamic-path",
         ])
     }
 }

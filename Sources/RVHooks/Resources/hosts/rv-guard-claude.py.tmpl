@@ -18,13 +18,15 @@ rv's infrastructure ask: rv could not check the call at all (rvd absent —
 rv's own native ask, with exactly the C hook's text). There is no rv
 verdict to bypass, so Claude Code's permission prompt lets a person
 decide. It is forwarded only when all of these hold, and blocks otherwise:
-- RV_HOOK_WHEN_DOWN is exactly "ask" (unset stops, as in the C hook);
+- RV_HOOK_WHEN_DOWN is exactly "ask" (unset lets the C hook run the call,
+  noted, so no ask arrives; "deny" stops);
 - the hook request's permission_mode is one of _HUMAN_PROMPT_MODES;
 - Claude Code says the session is attended (_session_attended);
 - the owner has not pinned "block" in config.json (_owner_pinned_block).
-The whole rv process past RV_HOOK_TIMEOUT_S (a slow rv may be holding a
-decision), install problems, unusable rv output and any other native ask
-block.
+The whole rv process past RV_HOOK_TIMEOUT_S, a missing rv and a spawn
+failure run the call with a miss note by default (_down_allows; the owner's
+RV_HOOK_WHEN_DOWN=ask or deny keeps them a block). Unusable rv output and
+any other native ask block.
 
 Extra hookSpecificOutput keys can fail-open a deny — wrapper-owned JSON
 uses documented fields only. Allow is empty stdout exit 0. Deny and ask
@@ -284,6 +286,29 @@ _OBSERVE_ALL_NOTE = "rv is observing: this ran unchecked or past a stop rv would
 _OBSERVE_CONFIG_MAX = 1024 * 1024
 _OBSERVE_MAX_DEPTH = 64
 
+# rv missing, failing to start or hung past RV_HOOK_TIMEOUT_S: the call
+# runs and leaves a miss note, the way observe does (SPEC build 29, "rvd
+# down or hung"; the C hook does the same for a down rvd). A missing rv and
+# a down rvd stay distinct notes (rv.hook/rv-missing, rv.hook/rv-failed,
+# rv.hook/timeout here; rv.hook/unreachable and friends from the C hook).
+# Garbled host input, output rv did not write and adapter errors still
+# stop. The owner's RV_HOOK_WHEN_DOWN=ask or deny opts back into the stop;
+# any other value is this default, already the loosest.
+_DOWN_ALLOW_NOTE = "rv did not check this: rv did not answer, so it ran unchecked. rv doctor shows why."
+
+
+def _down_allows(mapped):
+    return bool(mapped.get("miss")) and os.environ.get("RV_HOOK_WHEN_DOWN") not in ("ask", "deny")
+
+
+def _down_note(agent, miss):
+    try:
+        sys.stderr.write(_DOWN_ALLOW_NOTE + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+    _observe_miss(agent, miss)
+
 
 def _observe_refuse(value):
     raise ValueError("not plain JSON: %s" % value)
@@ -467,6 +492,9 @@ def main():
         if _observes_all() and not _proof_call(raw):
             _observe_note("claude", mapped.get("miss"))
             return
+        if _down_allows(mapped) and not _proof_call(raw):
+            _down_note("claude", mapped["miss"])
+            return
         if mapped["action"] == "host_ask":
             _emit_host_ask(mapped)
             return
@@ -535,8 +563,9 @@ def _resolve(mapped, envelope, tool):
 
 def _forwards_infra_ask(envelope, environ):
     # As in the C hook: only an owner's explicit "ask" brings the prompt
-    # back; unset, "deny" or anything else stops, since an agent can stop
-    # rvd to get a prompt it then talks the person through.
+    # back; under "deny" it stops, since an agent can stop rvd to get a
+    # prompt it then talks the person through. (Unset: the C hook runs the
+    # call itself, so this ask never arrives.)
     if environ.get("RV_HOOK_WHEN_DOWN") != "ask":
         return False
     return (
@@ -693,7 +722,8 @@ def _spawn_rv_hook(host, stdin):
         )
     except FileNotFoundError:
         return {"action": "block", "reason": _missing_reason(), "miss": "rv.hook/rv-missing"}
-    # A slow rv may be holding a decision: it stops, never prompts.
+    # A slow rv may be holding a decision: it never prompts. It runs, noted,
+    # by default (_down_allows), or stops under RV_HOOK_WHEN_DOWN=ask/deny.
     except subprocess.TimeoutExpired:
         return {"action": "block", "reason": _timeout_reason(), "miss": "rv.hook/timeout"}
     except OSError as error:

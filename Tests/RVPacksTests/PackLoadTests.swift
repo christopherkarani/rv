@@ -33,7 +33,7 @@ let expectedFilesystemDestructive = [
     "shred-root-home", "shred-general", "tar-remove-files-root-home",
     "tar-remove-files-general", "dd-overwrite-root-home", "dd-overwrite-general",
     "mv-sensitive-source-root-home", "mv-dynamic-path",
-    "redirect-truncate-root-home", "redirect-truncate-dynamic-path", "fork-bomb",
+    "redirect-truncate-root-home", "fork-bomb",
 ]
 
 @Test func packLoad_decodesDayOneNameSets() throws {

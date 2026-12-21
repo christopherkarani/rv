@@ -199,7 +199,9 @@ struct ClaudeAdapterHookTests {
         let result = try await runClaudeWrapper(
             event: resetHardEvent(),
             stub: .missing,
-            confirm: "yes"
+            confirm: "yes",
+            // The owner's opt-in stop; by default a missing rv runs, noted.
+            environment: ["RV_HOOK_WHEN_DOWN": "deny"]
         )
         try expectClaudeDeny(result)
         #expect(result.stdout.contains("rv is not installed at "))
@@ -224,7 +226,9 @@ struct ClaudeAdapterHookTests {
         let result = try await runClaudeWrapper(
             event: fileToolEvent(tool),
             stub: .missing,
-            confirm: "yes"
+            confirm: "yes",
+            // The owner's opt-in stop; by default a missing rv runs, noted.
+            environment: ["RV_HOOK_WHEN_DOWN": "deny"]
         )
         try expectClaudeDeny(result)
         #expect(result.stdout.contains("rv is not installed at "))
@@ -283,7 +287,9 @@ struct ClaudeAdapterHookTests {
                 "tool_input": ["path": "/tmp/ws/.env"],
             ],
             stub: .missing,
-            confirm: "yes"
+            confirm: "yes",
+            // The owner's opt-in stop; by default a missing rv runs, noted.
+            environment: ["RV_HOOK_WHEN_DOWN": "deny"]
         )
         #expect(result.stdout.contains("\"permissionDecision\":\"deny\""))
         #expect(result.exitCode == 0)

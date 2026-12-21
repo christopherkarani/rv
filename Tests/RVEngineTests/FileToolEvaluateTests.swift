@@ -172,6 +172,13 @@ private func mapping(_ pairs: [String: String]) -> SecretPathResolution {
 }
 
 @Test func evaluateFileTool_stillDeniesRvConfigOutsideCageScratch() {
+    // Reads of rv's config folder run except where a key, token or login
+    // may be (pack fix 1, Chris 21 Dec 2026); every write still stops.
+    let readable: Set<String> = [
+        "/Users/u/.config/rv/policy.toml",
+        "/Users/u/.config/rv/other/proj-abcd/home/x",
+        "/Users/u/.config/rv/policy.toml/workspaces/proj-abcd/home/x",
+    ]
     for path in [
         "/Users/u/.config/rv/policy.toml",
         "~/.config/rv/policy-revisions.key",
@@ -183,18 +190,24 @@ private func mapping(_ pairs: [String: String]) -> SecretPathResolution {
         "/Users/u/.config/rv/other/proj-abcd/home/x",
         "/Users/u/.config/rv/policy.toml/workspaces/proj-abcd/home/x",
     ] {
-        let result = evaluateFileTool(FileToolAction(kind: .read, path: FileToolPath(rawValue: path)))
-        guard case .deny(let deny, _) = result.outcome else {
-            Issue.record("expected deny for \(path)")
-            continue
+        for kind in [FileToolKind.read, .edit] {
+            let result = evaluateFileTool(FileToolAction(kind: kind, path: FileToolPath(rawValue: path)))
+            if kind == .read, readable.contains(path) {
+                #expect(result.decision == .allow, "read \(path)")
+                continue
+            }
+            guard case .deny(let deny, _) = result.outcome else {
+                Issue.record("expected deny for \(kind) \(path)")
+                continue
+            }
+            #expect(deny.ruleID.rawValue == "core.secrets:home-rv-config", "\(path)")
         }
-        #expect(deny.ruleID.rawValue == "core.secrets:home-rv-config", "\(path)")
     }
 }
 
 /// The judge's compiled models and Core ML crash marker live here; an
 /// agent that could write them could plant a model or reset the crash
-/// history.
+/// history. Reading them runs (pack fix 1, Chris 21 Dec 2026).
 @Test func evaluateFileTool_deniesJudgeModelCache() {
     for path in [
         "~/.config/rv/cache/laya/models/abc-def.mlmodelc/weights/weight.bin",
@@ -202,7 +215,9 @@ private func mapping(_ pairs: [String: String]) -> SecretPathResolution {
         "/Users/u/.config/rv/cache/laya/guard/coreml-in-flight",
         "/Users/u/.config/rv/cache/laya/guard/coreml-crashes.json",
     ] {
-        for kind in [FileToolKind.read, .write] {
+        let read = evaluateFileTool(FileToolAction(kind: .read, path: FileToolPath(rawValue: path)))
+        #expect(read.decision == .allow, "read \(path)")
+        for kind in [FileToolKind.edit, .write] {
             let result = evaluateFileTool(FileToolAction(kind: kind, path: FileToolPath(rawValue: path)))
             guard case .deny(let deny, _) = result.outcome else {
                 Issue.record("expected deny for \(kind) \(path)")

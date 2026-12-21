@@ -198,8 +198,10 @@ agent ──▶ hook ──▶ rvd ──▶ rule packs ──▶ your policy �
 Every shell and file-tool call from every agent goes to one local daemon,
 `rvd`, and through one pipeline. A few rules hold everywhere:
 
-- **Fail closed.** If rv can't decide (the daemon is down, slow, or not
-  the one it should be), the call is stopped, not quietly allowed.
+- **Stops are the stop list.** A call stops when a stop-list rule
+  matches it. If the daemon is down or hung, the call runs and rv notes
+  the gap (`rv doctor` shows how long it wasn't checking); a daemon that
+  isn't the one it should be, or a reply rv can't read, still stops.
 - **A stop is a floor.** Nothing later in the pipeline can turn a pack's
   stop into a yes. Only you can, with your own Touch ID or password.
 - **Nothing leaves your machine.** Commands are decided locally. The audit

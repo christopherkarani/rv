@@ -37,6 +37,7 @@ struct LinuxCHookTests {
         #expect(process.terminationStatus == 0, "linux c-hook-proof failed:\n\(err)\n\(out)")
         #expect(out.contains("linux-clang ok"))
         #expect(out.contains("linux-no-daemon-deny ok"))
+        #expect(out.contains("linux-no-daemon-allow ok"))
         #expect(out.contains("linux-no-replay ok"))
         #expect(out.contains("linux-fake-daemon-deny ok"))
         #expect(out.contains("linux-c-hook-proof ok"))
@@ -70,10 +71,13 @@ struct LinuxCHookTests {
         process.executableURL = rv
         process.arguments = ["hook", "--host", "grok"]
         process.currentDirectoryURL = probe
+        // The owner's opt-in RV_HOOK_WHEN_DOWN=deny: by default a down rvd
+        // runs the call, noted (SPEC build 29; Sources/rv-c/tests/run.sh).
         process.environment = [
             "HOME": home.path,
             "PATH": "/usr/bin:/bin",
             "TERM": "dumb",
+            "RV_HOOK_WHEN_DOWN": "deny",
         ]
         process.standardInput = FileHandle(forReadingAtPath: fixture.path)
         let stdout = Pipe()

@@ -5,7 +5,9 @@
 # proof). Fixture processes do not use the login HOME.
 # Compatible with macOS /bin/bash 3.2.
 set -euo pipefail
-# Proofs pin the default fallback posture (ask; Grok has no ask, so deny).
+# Proofs pin the fallback posture: unset (the default: rvd down or hung
+# runs, noted) unless a case sets RV_HOOK_WHEN_DOWN=deny itself to prove
+# the stop's shape. An untrusted daemon denies either way.
 unset RV_HOOK_WHEN_DOWN
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -81,7 +83,7 @@ linux_c_hook_proof() {
   file "$out/rv" || true
 
   set +e
-  HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" "$out/rv" hook --host grok \
+  HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" RV_HOOK_WHEN_DOWN=deny "$out/rv" hook --host grok \
     <"$FIXTURES/deny-git-reset-hard.json" \
     >"$out/deny.out" 2>"$out/deny.err"
   st=$?
@@ -99,6 +101,19 @@ linux_c_hook_proof() {
     fail "no-daemon deny echoes the command"
   fi
   printf 'linux-no-daemon-deny ok exit=%s\n' "$st"
+
+  # The default: no daemon runs the call (empty stdout, exit 0) with the
+  # down notice on stderr (SPEC build 29, "rvd down or hung").
+  set +e
+  HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" "$out/rv" hook --host grok \
+    <"$FIXTURES/deny-git-reset-hard.json" \
+    >"$out/allow.out" 2>"$out/allow.err"
+  st=$?
+  set -e
+  if [[ "$st" -ne 0 || -s "$out/allow.out" ]] || ! grep -q 'rv did not check this' "$out/allow.err"; then
+    fail "no-daemon default must run the call with the down notice (exit $st)"
+  fi
+  printf 'linux-no-daemon-allow ok exit=%s\n' "$st"
 
   cp "$out/rv" "$bin/rv"
   chmod 755 "$bin/rv"
@@ -585,7 +600,7 @@ fi
 bootout_label
 wait_unloaded
 set +e
-"$STAGE/rv" hook --host grok \
+RV_HOOK_WHEN_DOWN=deny "$STAGE/rv" hook --host grok \
   <"$FIXTURES/deny-git-reset-hard.json" \
   >"$PROOF_ROOT/staged-deny.out" 2>"$PROOF_ROOT/staged-deny.err"
 st=$?

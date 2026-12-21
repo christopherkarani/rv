@@ -11,10 +11,12 @@ import RVEngine
 /// - a plain `git push` (no force, no `+refspec`, no delete, no `--mirror`,
 ///   `--all` or `--prune`, no `-c`/`--config-env`/`GIT_CONFIG_*` that can
 ///   rewrite what it pushes);
-/// - a shell write outside the repository that deletes nothing (`cp`,
-///   `mkdir`, `> /tmp/x`), also when there is no repository to measure
-///   against (an agent started in `~`); protected paths have their own
-///   rule and stop;
+/// - a write or delete outside the repository (`out-of-repo-write`,
+///   `unresolved-path`) that lands on no kept place
+///   (`HostStopList.isKeptPlace`: `/`, home or a folder above it or the
+///   repository, home's dotfiles and dot-folders, system folders), also
+///   when there is no repository to measure against (an agent started in
+///   `~`); protected paths have their own rule and stop;
 /// - cleanup inside the repository (`rm -rf ./build`, `unlink`, `truncate`,
 ///   `shred`, `dd of=`, `tar --remove-files`) when every target is resolved,
 ///   inside the repository, below the working directory's repository root,
@@ -95,51 +97,20 @@ enum LeanStops {
             guard let action = result.analysis.filesystemAction else { return false }
             return cleansInsideRepository(action, cwd: cwd) || cleansTemporary(action, cwd: cwd)
         }
-        if result.analysis == .unknown, isWriteRule(deny.ruleID) {
-            // A compound segment (`kill $(cat f)`, `a 'x|y' > log`) carries
-            // no whole analysis: read every action it is made of instead.
-            guard let cwd else { return false }
-            let context = FilesystemAnalysisContext(
-                workingDirectory: cwd,
-                repositoryRoot: FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue))
-            let actions = directoryTrackedFilesystemActions(ShellCommand(rawValue: command), context: context)
-            // A dynamic command head the reader claims as a write
-            // (`flock f -c 'true; $(printf rm) -rf ~'`) is a program rv
-            // cannot name, never a write to cut.
-            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
-            return actions.isEmpty == false
-                && actions.allSatisfy { action in
-                    action.targets.contains(where: { heads.contains($0.apparent) }) == false
-                        && (readsOnly(action) || cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd))
-                }
-        }
         switch BuiltinRule(deny.ruleID) {
         case .remoteBranchMutation?:
             guard case .push(_, let refspec, .none)? = result.analysis.gitAction else { return false }
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?, .unresolvedPath?:
-            guard let action = result.analysis.filesystemAction else { return false }
-            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
-            return action.targets.contains(where: { heads.contains($0.apparent) }) == false
-                && cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
+            // Outside the repository a write or delete stops only on a
+            // kept place (`HostStopList.isKeptPlace`): `/`, home or above,
+            // home's dotfiles, system folders. A compound segment carries
+            // no whole analysis: each action it is made of is read.
+            let reader = HostStopList.Reader(cwd: cwd, home: home, segmentVerdict: nil)
+            return HostStopList.writesKeptPlace(result, part: command, reader: reader) == false
         default:
             return false
         }
-    }
-
-    /// Whether one filesystem action under an out-of-repo write or an
-    /// unresolved-path deny is on the cut list.
-    private static func cutsAction(_ action: FilesystemAction, rule: BuiltinRule?, cwd: WorkingDirectory?) -> Bool {
-        if rule == .outOfRepoWrite {
-            return writesWithoutDeleting(action) || cleansTemporary(action, cwd: cwd)
-        }
-        // No repository to measure against (an agent started in `~` or
-        // a fresh folder): a write that deletes nothing, to a path rv
-        // can spell, is the out-of-repo write above.
-        // A read deletes and writes nothing, wherever it is (secret
-        // files and rv's own stop on their own rules first).
-        return (writesWithoutDeleting(action) && action.targets.allSatisfy(isSpelledOut))
-            || readsOnly(action) || cleansTemporary(action, cwd: cwd)
     }
 
     /// What lean needs to let `result` run, when it is cut, and every command it is
@@ -352,7 +323,7 @@ enum LeanStops {
     /// words alone run no command in this shell, whatever the value: a
     /// `$(…)` in it runs in a subshell (`T=$(mktemp -d)`), and the commands
     /// inside are segments of their own.
-    private static func changesDirectory(_ segment: String) -> Bool {
+    static func changesDirectory(_ segment: String) -> Bool {
         let words = ShellPipeline.tokenize(segment)
         if words.contains(where: { directoryVerbs.contains($0.lexeme) }) { return true }
         if words.isEmpty == false, words.allSatisfy(isPlainAssignment) { return false }
@@ -376,7 +347,7 @@ enum LeanStops {
     }
 
     /// The rule alone is one lean can cut (its targets still decide).
-    private static func isCuttableRule(_ ruleID: RuleID) -> Bool {
+    static func isCuttableRule(_ ruleID: RuleID) -> Bool {
         if ruleID.pack == .systemDisk { return benignDiskRules.contains(ruleID) }
         if inRepoCleanupRules.contains(ruleID) || copyFirstRules.contains(ruleID)
             || movesWithinHomeRules.contains(ruleID) || ruleID == homeRedirectRule { return true }

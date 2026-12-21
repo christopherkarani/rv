@@ -123,6 +123,10 @@ extension SecretsScanGuard {
         // The command with `cd` followed, and each command it launches
         // (`sh -c '…'`, `sudo`, `rv run -- …`, xargs) on its own.
         var mutations = mutatedPaths(text, context: context)
+        // The write parse drops a redirect to the caller's terminal as a
+        // sink; marker lines sent there still count here.
+        mutations += callerTerminalRedirectTargets(ShellPipeline.tokenize(text).map(\.lexeme))
+            .map { Mutation(path: $0, removesBelow: false, traversesParent: false) }
         // A launched command spelled exactly as the text (plain `rm -r x`)
         // parses to the same paths: parse each spelling once.
         var parsed: Set<String> = [text, text.trimmingCharacters(in: .whitespaces)]

@@ -33,15 +33,26 @@ func adapterKilledBySignal_denies(host: HookHost) async throws {
 }
 
 /// Python hosts are covered by `AdapterFailureMessageTests.notExecutable_saysCouldNotStart`.
+/// Under the owner's opt-in RV_HOOK_WHEN_DOWN=deny; by default an rv that
+/// cannot start runs the call, noted (SPEC build 29).
 @Test(arguments: nodeHosts)
 func nodeAdapterSpawnFailure_namesPathAndError(host: HookHost) async throws {
-    let outcome = try await runFailingAdapter(host: host, stub: .notExecutable)
+    let outcome = try await runFailingAdapter(host: host, stub: .notExecutable, whenDown: "deny")
     let label = Comment(rawValue: "\(host.rawValue): \(outcome.raw)")
     #expect(outcome.denied, label)
     #expect(
         outcome.reason == "rv at \(outcome.rvPath) could not be started: EACCES. Run `rv doctor`.",
         label
     )
+}
+
+/// By default an rv that cannot start runs the call (SPEC build 29, "rvd
+/// down or hung"); output a started rv wrote but that is unusable still
+/// stops (above and below).
+@Test(arguments: nodeHosts)
+func nodeAdapterSpawnFailure_runsByDefault(host: HookHost) async throws {
+    let outcome = try await runFailingAdapter(host: host, stub: .notExecutable)
+    #expect(outcome.denied == false, Comment(rawValue: "\(host.rawValue): \(outcome.raw)"))
 }
 
 @Test(arguments: failureHosts, ["not-json\n", "[1,2]\n", "{\"decision\":\"maybe\"}\n"])
@@ -115,7 +126,8 @@ private func writeStubRV(at path: URL, executable: Bool) throws {
 
 private func runFailingAdapter(
     host: HookHost,
-    stub: FailureStub
+    stub: FailureStub,
+    whenDown: String? = nil
 ) async throws -> FailureOutcome {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-fail-\(UUID().uuidString)", isDirectory: true)
@@ -134,6 +146,8 @@ private func runFailingAdapter(
     var environment = ProcessInfo.processInfo.environment
     environment["HOME"] = root.path
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    // Pinned per test: never the RV_HOOK_WHEN_DOWN of the shell running them.
+    environment["RV_HOOK_WHEN_DOWN"] = whenDown
     switch stub {
     case .reply(let stdout, let exitCode):
         environment["RV_STUB_STDOUT"] = stdout

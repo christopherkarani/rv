@@ -125,13 +125,6 @@ struct LeanStopsTests {
             "cd src && cd .. && cd .. && rm -rf src",
             "cd ~/.ssh && echo key > authorized_keys",
             "cd ~/.config/rv && echo {} > config.json",
-            // A delete without -f after a cd reads as in-repo at the first
-            // folder; read in the folder the cd leaves, it is outside.
-            "cd ~ && rm -r Documents",
-            "cd ~/Documents && rm thesis.tex",
-            "mkdir -p /tmp/rv-lean-cd && cd ~ && rm -r Documents",
-            "command cd ~ && echo hi > /tmp/rv-lean-cd.txt && rm -r Documents",
-            "cd ~ && mv Documents /tmp/rv-lean-gone && rm -r Documents",
         ]
     )
     func cdKeepsStops(command: String) async throws {
@@ -141,6 +134,29 @@ struct LeanStopsTests {
             at: place.repo.appendingPathComponent("src/old"), withIntermediateDirectories: true)
         let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
         #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
+
+    /// Build 29: a delete outside the repo stops only on a kept place, so a
+    /// delete the cd moves into ~/Documents runs and is logged.
+    @Test(
+        "runs on the host stop list (build 29): a delete after a cd into an unkept home folder",
+        arguments: [
+            // A delete without -f after a cd reads as in-repo at the first
+            // folder; read in the folder the cd leaves, it is outside.
+            "cd ~ && rm -r Documents",
+            "cd ~/Documents && rm thesis.tex",
+            "mkdir -p /tmp/rv-lean-cd && cd ~ && rm -r Documents",
+            "command cd ~ && echo hi > /tmp/rv-lean-cd.txt && rm -r Documents",
+            "cd ~ && mv Documents /tmp/rv-lean-gone && rm -r Documents",
+        ]
+    )
+    func cdIntoUnkeptHomeRuns(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision == .allow, "\(command): \(lean.result.decision)")
+        let full = await Self.verdict(command, home: place.full, cwd: place.cwd)
+        #expect(full.result.decision != .allow, "\(command): the full list stops it")
     }
 
     @Test(
@@ -175,34 +191,38 @@ struct LeanStopsTests {
     }
 
     @Test(
-        "kept: a cut segment never carries a program enforce refuses on its own",
+        "runs on the host stop list (build 29): a cut segment beside an inline program rv cannot read",
         arguments: [
             #"echo hi > /tmp/rv-lean-x; python3 -c 'import shutil;shutil.rmtree("/tmp/rv-lean-nothing")'"#,
             #"mkdir -p /tmp/rv-lean-y && node -e 'require("fs").rmSync("/tmp/rv-lean-nothing",{recursive:true})'"#,
             #"rm -rf src/old && python3 -c 'import shutil;shutil.rmtree("/tmp/rv-lean-nothing")'"#,
         ]
     )
-    func cutNeverCarriesInlineProgram(command: String) async throws {
+    func cutBesideInlineProgramRuns(command: String) async throws {
         let place = try Self.place()
         defer { Self.remove(place) }
-        // The program alone: enforce refuses it with no judge to score it.
+        // The program alone: a can't-read verdict, so it runs and is logged.
         let program = String(command[command.range(of: #"(python3|node) "#, options: .regularExpression)!.lowerBound...])
         let alone = await Self.verdict(program, home: place.lean, cwd: place.cwd)
-        #expect(alone.result.decision != .allow, "\(program) alone must not run")
+        #expect(alone.result.decision == .allow, "\(program) alone: \(alone.result.decision)")
         let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
-        #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+        #expect(lean.result.decision == .allow, "\(command): \(lean.result.decision)")
+        let full = await Self.verdict(program, home: place.full, cwd: place.cwd)
+        #expect(full.result.decision != .allow, "\(program): the full list stops it")
     }
 
-    @Test("kept: deleting another git repository that lives in a temp folder")
-    func tempProjectStops() async throws {
+    @Test("runs on the host stop list (build 29): deleting another git repository that lives in a temp folder")
+    func tempProjectRuns() async throws {
         let place = try Self.place()
         defer { Self.remove(place) }
         let other = try GitFixture.repository()
         defer { try? FileManager.default.removeItem(at: other) }
         for command in ["rm -rf \(other.path)"] {
             let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
-            if case .deny = lean.result.decision {} else {
-                Issue.record("\(command): must still stop, got \(lean.result.decision)")
+            #expect(lean.result.decision == .allow, "\(command): \(lean.result.decision)")
+            let full = await Self.verdict(command, home: place.full, cwd: place.cwd)
+            if case .deny = full.result.decision {} else {
+                Issue.record("\(command): the full list must still stop it, got \(full.result.decision)")
             }
         }
     }

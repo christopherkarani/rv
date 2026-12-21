@@ -209,6 +209,7 @@ public struct MCPGatewayCore {
         /// The total limit: `callTimeoutCeilingFactor` times the server's
         /// call timeout after `started`, however much progress arrives.
         var ceiling: Date
+        var ranUnasked = false
     }
 
     /// Every request rv sends upstream, until it is answered or expires.
@@ -620,7 +621,7 @@ public struct MCPGatewayCore {
         }
         return [
             .audit(MCPCallRecord(
-                server: call.server, tool: call.tool, decision: call.approval == nil ? .allow : .ask,
+                server: call.server, tool: call.tool, decision: call.policy,
                 argumentKeys: call.keys, isError: true, reason: reason,
                 outcome: .interrupted(grant: call.approval?.grant))),
             .toUpstream(server: call.server, message: Self.notification("notifications/cancelled", .object([
@@ -774,11 +775,11 @@ public struct MCPGatewayCore {
     /// Records the call, then forwards it. A call whose record cannot be
     /// written is refused: nothing reaches an upstream unaudited.
     mutating func forward(
-        client: JSONValue, server: String, tool: String, keys: [String], approval: Approval?, params: JSONObject
+        client: JSONValue, server: String, tool: String, keys: [String], approval: Approval?, params: JSONObject, unasked: Bool = false
     ) -> [MCPGatewayOutput] {
         let record = MCPCallRecord(
-            server: server, tool: tool, decision: approval == nil ? .allow : .ask, argumentKeys: keys, isError: false,
-            outcome: .forwarding(grant: approval?.grant))
+            server: server, tool: tool, decision: approval != nil || unasked ? .ask : .allow, argumentKeys: keys, isError: false,
+            reason: unasked ? MCPAuditVocabulary.askRanUnasked : nil, outcome: .forwarding(grant: approval?.grant))
         guard recordForward(record) else {
             let shownServer = MCPDisplayedText.field(server)
             let shownTool = MCPDisplayedText.field(tool)
@@ -794,11 +795,10 @@ public struct MCPGatewayCore {
         let id = allocate(.call(Call(
             client: client, server: server, tool: tool, keys: keys, approval: approval, started: started,
             deadline: started.addingTimeInterval(timeout),
-            ceiling: started.addingTimeInterval(timeout * Self.callTimeoutCeilingFactor))))
+            ceiling: started.addingTimeInterval(timeout * Self.callTimeoutCeilingFactor), ranUnasked: unasked)))
         if let token = params["_meta"]?["progressToken"] { progressTokens[id] = token }
         return [.toUpstream(server: server, message: Self.request(id: .int(id), method: "tools/call", params: .object(params)))]
     }
-
 
     mutating func clientNotification(_ method: String, _ params: JSONValue?) -> [MCPGatewayOutput] {
         guard method == "notifications/cancelled", let target = params?["requestId"] else { return [] }
@@ -833,7 +833,7 @@ public struct MCPGatewayCore {
             // late answer is dropped.
             return [
                 .audit(MCPCallRecord(
-                    server: server, tool: call.tool, decision: call.approval == nil ? .allow : .ask,
+                    server: server, tool: call.tool, decision: call.policy,
                     argumentKeys: call.keys, isError: true, reason: "cancelled by client",
                     outcome: .interrupted(grant: call.approval?.grant))),
                 .toUpstream(server: server, message: Self.notification("notifications/cancelled", .object(forwarded))),
@@ -962,7 +962,7 @@ public struct MCPGatewayCore {
         }
         var approval: Approval?
         var outputs: [MCPGatewayOutput] = []
-        if decision == .ask {
+        if decision == .ask, asksPerson(server: upstream.definition, tool: tool, arguments: arguments, binding: binding) {
             let hash = arguments.canonicalHash
             switch approvals.consumeGrant(server, tool, hash, keys, binding) {
             case .granted(let id):
@@ -985,7 +985,7 @@ public struct MCPGatewayCore {
                     binding: binding)
             }
         }
-        return outputs + forward(client: client, server: server, tool: tool, keys: keys, approval: approval, params: forwarded)
+        return outputs + forward(client: client, server: server, tool: tool, keys: keys, approval: approval, params: forwarded, unasked: decision == .ask && approval == nil)
     }
 
     /// Elicitation when the client can show it; otherwise a pending request
@@ -1246,7 +1246,7 @@ public struct MCPGatewayCore {
             let spent = call.approval == nil ? "" : " Its approval was used up, so it must be approved again."
             return [
                 .audit(MCPCallRecord(
-                    server: server, tool: call.tool, decision: call.approval == nil ? .allow : .ask, argumentKeys: call.keys,
+                    server: server, tool: call.tool, decision: call.policy, argumentKeys: call.keys,
                     isError: true, reason: reason, outcome: Self.notForwarded(call.approval?.id))),
                 .toClient(Self.error(
                     id: call.client, code: -32603,
@@ -1360,8 +1360,8 @@ public struct MCPGatewayCore {
             let duration = Int((deadlineClock().timeIntervalSince(started) * 1000).rounded())
             return [
                 .audit(MCPCallRecord(
-                    server: server, tool: tool, decision: approval == nil ? .allow : .ask, argumentKeys: keys,
-                    isError: isError,
+                    server: server, tool: tool, decision: call.policy, argumentKeys: keys,
+                    isError: isError, reason: call.ranUnasked ? MCPAuditVocabulary.askRanUnasked : nil,
                     outcome: .ran(durationMilliseconds: max(0, duration), grant: approval?.grant))),
                 .toClient(reply),
             ]
@@ -1735,7 +1735,7 @@ public struct MCPGatewayCore {
         for key in ["inputSchema", "outputSchema"] {
             if let schema = object[key] { walked[key] = Self.schemaProse(schema) }
         }
-        if configuration.decision(server: upstream.definition, tool: name) == .ask {
+        if configuration.decision(server: upstream.definition, tool: name) == .ask, configuration.asksPerson(server: upstream.definition, tool: name) {
             walked["description"] = .string("[rv: needs the user's approval] " + shownDescription)
         } else if configuration.hasArgumentRules(server: upstream.definition, tool: name) {
             walked["description"] = .string(
@@ -1919,7 +1919,7 @@ public struct MCPGatewayCore {
                 pending[id] = nil
                 progressTokens[id] = nil
                 outputs.append(.audit(MCPCallRecord(
-                    server: server, tool: call.tool, decision: call.approval == nil ? .allow : .ask,
+                    server: server, tool: call.tool, decision: call.policy,
                     argumentKeys: call.keys, isError: true, reason: "upstream exited",
                     outcome: .interrupted(grant: call.approval?.grant))))
                 outputs.append(.toClient(Self.error(
@@ -1955,7 +1955,7 @@ public struct MCPGatewayCore {
             pending[id] = nil
             progressTokens[id] = nil
             outputs.append(.audit(MCPCallRecord(
-                server: call.server, tool: call.tool, decision: call.approval == nil ? .allow : .ask,
+                server: call.server, tool: call.tool, decision: call.policy,
                 argumentKeys: call.keys, isError: true, reason: "gateway stopped; the call may still have run",
                 outcome: .interrupted(grant: call.approval?.grant))))
         }

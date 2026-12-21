@@ -157,7 +157,7 @@ struct ContainedReversibleDeleteTests {
     @Test func nonRmPatterns_neverOverride() {
         for pattern in [
             "rm-rf-root-home", "rm-glob-home", "find-delete-general",
-            "unlink-general", "redirect-truncate-dynamic-path",
+            "unlink-general", "mv-dynamic-path",
         ] {
             let result = rmDeny(pattern: pattern, analysis: deleteAnalysis([generatedTarget()]))
             #expect(

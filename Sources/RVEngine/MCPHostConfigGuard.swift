@@ -135,9 +135,11 @@ func mcpHostConfigUnmodeledWrite(
         total + (command.argv.dropFirst() + command.assignments).reduce(0) { $0 + mentionCount($1) }
     }
     guard mentionCount(raw) > 0 || argvMentions > 0 else { return false }
-    // No working directory (or no probe, `attachingMCPHostConfigGuard`):
-    // a relative name cannot be placed, so no name is known to be read only.
-    guard context.workingDirectory != nil else { return true }
+    // No working directory (or no probe, `attachingMCPHostConfigGuard`): a
+    // relative name cannot be placed, so no copy is known to only read it.
+    // A known reader reads wherever the name is (pack fix 2, Chris 21 Dec
+    // 2026: reads of MCP config files run, edits stop).
+    let placed = context.workingDirectory != nil
     let copyIsPlain = launched.contains(where: mayShadowOrMoveCopy) == false && mayDefineCommands(raw) == false
     var unknown = false
     for command in launched {
@@ -158,7 +160,9 @@ func mcpHostConfigUnmodeledWrite(
         case .consumer:
             return true
         case .copy:
-            if named, copyIsPlain == false || plainCopyOnlyReads(command, guard: guarded, context: context) == false {
+            if named, placed == false || copyIsPlain == false
+                || plainCopyOnlyReads(command, guard: guarded, context: context) == false
+            {
                 return true
             }
         case .unknown:

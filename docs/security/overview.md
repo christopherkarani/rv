@@ -234,7 +234,9 @@ stopping or asking.
   only pack-allowed calls, can
   raise but never lower a verdict, and a judge block cannot be overridden
   **[C43]**. While a live judge loads, when its queue (12) is full, or when
-  a prediction fails, the call goes to review (ask) **[C44]**. It runs a local
+  a prediction fails, is late or is circuit-broken, the call goes to review
+  (ask) under `guard.stops: full` **[C44]**; on the default lean stop list
+  it runs, and its log rows name `core.judge:not-read`. It runs a local
   CoreML model; no networking code was found in the judge module **[C23]**.
 - **Policy gate override ladder**: rebase recovery, pinned check,
   allowlist, allow-once, contained delete (only `rm -rf` variants at the
@@ -464,7 +466,9 @@ own `mcp.json` or approving its own calls.
   bytes of `A-Z a-z 0-9 _ . -`; others are neither listed nor callable
   **[C105]**. A pin store that cannot be read or verified pins nothing, so
   every tool asks **[C106]**.
-- An `ask` reaches a human through the MCP client's own prompt
+- The owner's own `ask` rule runs the call and logs it (policy `ask`, no
+  approval); an `ask` from an unpinned tool, an untrusted config file or
+  an organization policy reaches a person. Such an `ask` reaches a human through the MCP client's own prompt
   (elicitation), which must show the full arguments, or through
   `rv mcp approve <id>` with a confirmation code **[C107]**.
 - The "signatures" are HMAC-SHA256 with a 32-byte key held by the
@@ -633,12 +637,26 @@ check is a stub that always passes **[C150]**.
 
 ## 4. Fail-closed behaviour
 
-Since the lean-defaults release, a daemon the hook cannot use stops the
-call by default. An agent can cause a daemon failure (stop or overload
-`rvd`), so a fallback to the agent's own prompt would let it launder its
-own approvals. `RV_HOOK_WHEN_DOWN=ask` restores the native prompt, and
-only for an *absent* `rvd`; a slow or dropped connection always stops.
-The rest of this section describes that opt-in.
+Since build 29 ("Packs are the stop list"), `rvd` down or hung (absent,
+slow, dropped, or stopped) is not a stop: the hook allows the call with
+the host's allow wire and writes a miss note
+(`~/.config/rv/hook-misses.jsonl`: time, agent, `rv.hook/<class>`, never
+the command), whatever `guard.mode` is, so rv can show how long it was
+not checking. The agent wrappers do the same for a missing rv binary, an
+rv that cannot start, or an rv past their own timeout, with their own
+note reasons (`rv.hook/rv-missing`, `rv.hook/rv-failed`,
+`rv.hook/timeout`). This is a deliberate residual: an agent that can stop
+or overload `rvd` (or delete the rv binary) runs its commands unchecked
+until rvd is back; the miss notes record the gap. rv doctor's proof call
+still gets a stop. A daemon that fails its identity check, a malformed
+reply and unreadable hook input still deny.
+
+`RV_HOOK_WHEN_DOWN` can only make this stricter. The default is already
+the loosest rendering, so a value an agent writes into project-scoped
+host config gains nothing. `RV_HOOK_WHEN_DOWN=deny` stops every down
+class. `RV_HOOK_WHEN_DOWN=ask` restores the native prompt, and only for
+an *absent* `rvd`; a slow or dropped connection stops. The rest of this
+section describes that opt-in.
 
 "Ask" means the host's native confirmation prompt where the host has one
 (Claude Code and Cursor), and the host's deny otherwise **[C151]**. The
@@ -699,14 +717,14 @@ gives the hook no signal for auto-run, background agents or
 
 | Situation | Enforce mode | Observe mode |
 | --- | --- | --- |
-| `rvd` absent. macOS: the XPC connection is invalid (service not registered; an `rvd` that launchd is restarting is not absent). Linux: `ENOENT`/`ECONNREFUSED` on the uid-derived socket path **[C152]** | Deny (stop) by default. Only `RV_HOOK_WHEN_DOWN=ask` turns it into the host's native prompt (Claude Code, Cursor); no value allows **[C153]** | The call runs unchecked and unlogged, only if the owner's config selects observe for that host, the config file passes ownership checks, no organization policy directory exists, `RV_HOOK_WHEN_DOWN` is not `deny`, and the rvd state marker (`~/.config/rv/rvd-state`) is absent (rvd never ran) or announces a restart due within 120 s. Once `rvd` has run, a stop or crash leaves the marker `armed` and the hook asks or denies as in enforce **[C154]** |
-| `rvd` slow or the connection drops (hook timeouts: 3 s per hello, 8 s for the evaluation, request never sent after 5 s, one retry before sending) **[C155]** | Deny (stop), whatever `RV_HOOK_WHEN_DOWN` says: a slow or dropped `rvd` never falls back to the agent's prompt | Same as enforce (observe never steps aside for a slow or dropped `rvd`) **[C153]** |
+| `rvd` absent. macOS: the XPC connection is invalid (service not registered; an `rvd` that launchd is restarting is not absent). Linux: `ENOENT`/`ECONNREFUSED` on the uid-derived socket path **[C152]** | Allow, with a miss note, by default. `RV_HOOK_WHEN_DOWN=ask` turns it into the host's native prompt (Claude Code, Cursor, Pi, OpenCode; deny elsewhere); `RV_HOOK_WHEN_DOWN=deny` denies **[C153]** | Same as enforce by default. Under `RV_HOOK_WHEN_DOWN=ask` the call runs unchecked and unlogged instead of prompting, only if the owner's config selects observe for that host, the config file passes ownership checks, no organization policy directory exists, and the rvd state marker (`~/.config/rv/rvd-state`) is absent (rvd never ran) or announces a restart due within 120 s; once `rvd` has run, a stop or crash leaves the marker `armed` and the hook denies **[C154]** |
+| `rvd` slow or the connection drops (hook timeouts: 3 s per hello, 8 s for the evaluation, request never sent after 5 s, one retry before sending) **[C155]** | Allow, with a miss note, by default. Under `RV_HOOK_WHEN_DOWN=ask` or `deny`: deny (a slow or dropped `rvd` never falls back to the agent's prompt) | Same as enforce (observe never steps aside for a slow or dropped `rvd`) **[C153]** |
 | `rvd` fails its identity check, sends a malformed reply, or skews in major version; hook input invalid | Deny **[C153]** | Deny |
 | `rvd` exceeds its own 7 s budget | Side effects attempted after 7 s are skipped and the reply becomes a timeout deny, unless an allow-once grant was already spent (its allow is sent); a slow reply that attempted no side effect is returned as computed **[C156]** | Same |
 | Pattern budget exhausted, command over 64 KiB, core packs missing | Indeterminate (not overridable) **[C39] [C40] [C41]** | Same |
-| Judge loading, queue full, or prediction failed (macOS) | With `judge.mode` `live`: ask **[C44]**. In shadow: packs-only, logged. Judge off (the default): never reached | Live: recorded as observed. Shadow: packs-only, logged. Off: never reached |
+| Judge loading, queue full, late, circuit open, or prediction failed (macOS) | With `judge.mode` `live`: ask under `guard.stops: full` **[C44]**; on the lean stop list (the default) it runs, logged `core.judge:not-read`. In shadow: packs-only, logged. Judge off (the default): never reached | Live: recorded as observed. Shadow: packs-only, logged. Off: never reached |
 | Judge bundle dir absent; Linux; judge off | Packs-only evaluation, not fail-closed **[C50]** | Same |
-| Judge bundle present but unloadable (macOS) | With `judge.mode` `live`: review (`judge-refused`). In shadow: packs-only, logged. Judge off (the default): never reached | Live: recorded as observed. Shadow: packs-only, logged. Off: never reached |
+| Judge bundle present but unloadable (macOS) | With `judge.mode` `live`: review (`judge-refused`) under `guard.stops: full`; on the lean stop list it runs, logged `core.judge:not-read`. In shadow: packs-only, logged. Judge off (the default): never reached | Live: recorded as observed. Shadow: packs-only, logged. Off: never reached |
 | Audit append fails: deny | Deny stands; its record is lost; one stderr line per kind per minute **[C157]** | — |
 | Audit append fails: override (allow-once, allowlist, rebase recovery, contained delete) | Override not applied; command stays denied **[C158]** | — |
 | Audit append fails: owner approval | Approval refused; no grant **[C62]** | — |

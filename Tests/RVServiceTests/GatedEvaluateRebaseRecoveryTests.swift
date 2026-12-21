@@ -14,8 +14,12 @@ struct GatedEvaluateRebaseRecoveryTests {
     }
 
     @Test func missingRebaseDirKeepsCheckoutDenied() async throws {
+        // Build 29: the host's lean list runs this; the engine's honest
+        // verdict is read on the full list (`guard.stops: full`).
+        let fullStops = try stopsHome("full")
+        defer { remove(fullStops) }
         let repo = try tempRepo(rebase: .none)
-        let result = try await apply("git checkout -- file.swift", cwd: repo)
+        let result = try await apply("git checkout -- file.swift", cwd: repo, home: fullStops)
         guard case .deny(let deny) = result.decision else {
             Issue.record("checkout -- without rebase dirs must deny")
             return
@@ -136,11 +140,12 @@ private enum RebaseMarker {
     case apply
 }
 
-private func apply(_ command: String, cwd: String?) async throws -> EvaluationResult {
+private func apply(_ command: String, cwd: String?, home: HomeDirectory? = nil) async throws -> EvaluationResult {
     let working = cwd.flatMap(WorkingDirectory.init(validating:))
     return await GatedEvaluate().apply(
         EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: dayOnePackIDs),
         cwd: working,
+        home: home,
         grants: EphemeralAllowOnceTable(),
         now: Date(timeIntervalSince1970: 1_700_000_000),
         allowlist: { .empty }

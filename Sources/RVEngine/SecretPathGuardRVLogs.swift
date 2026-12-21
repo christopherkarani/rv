@@ -1,29 +1,54 @@
 import Foundation
 
-/// rv's own logs an agent may read (Chris, 19 Dec 2026): the files in rv's
-/// config folder that hold no login, key or session token. Everything else
-/// there (`config.json`, `mcp.json`, `secrets.json`, `seats.json`,
-/// `workspace-sessions.jsonl`, any name not listed) still stops, and so does
-/// any write: a read counts only through a plain reader with nothing
-/// written. Split from `SecretPathGuard.swift`.
+/// What in rv's config folder an agent may read. Chris, 21 Dec 2026
+/// ("Packs are the stop list", pack fix 1): reads of `~/.config/rv` run
+/// (logs, decisions, `config.json`, listings, sizes), except the files that
+/// hold a key, token or login, which stay stopped (Chris, 19 Dec 2026):
+/// `seats.json`, `workspace-sessions.jsonl`, `secrets.json`, rv's gateway
+/// `mcp.json` (server environments carry keys), the secrets and sign-in
+/// folders, and any name that says key, token, secret, auth, credential,
+/// login, session, seat, password, private, cookie, account or cert. Every
+/// write there still stops: a read counts only through a plain reader with
+/// nothing written. Split from `SecretPathGuard.swift`.
 extension SecretPathGuard {
-    /// Files directly in rv's config folder that are logs.
-    private static let readableLogFiles: Set<String> = [
-        "blocks.jsonl", "judge-log.jsonl", "egress-denials.jsonl", "exemption-drops.jsonl",
-        "box-landings.jsonl", "runtime-admission.jsonl", "policy-revisions.log", "launchd.log",
-        "rvd-starts.json",
-    ]
-
     /// Folders whose every file is a log or a published image part, so a
     /// glob or a recursive read inside them reads nothing else.
     private static let readableFolders: [String] = ["decisions", "microvm/kernel"]
+
+    /// First names under rv's config folder that hold a key, token or
+    /// login, or a folder that may (a box or workspace home, the undo and
+    /// backup copies of the person's own files, VM images with sign-ins).
+    private static let tokenHoldingNames: Set<String> = [
+        "seats.json", "workspace-sessions.jsonl", "runtime-sessions.jsonl", "secrets.json", "mcp.json",
+        "console.json", "link.json", "codex-account.json", "rv-chatgpt.json", "secrets", "secrets-oauth",
+        "mcp-oauth", "logins", "boxes", "workspaces", "microvm", "macvm", "undo", "backups", "rvd-state",
+    ]
+
+    /// Words that mark a name, at any depth, as holding a key or login.
+    private static let tokenHoldingWords = [
+        "key", "token", "secret", "auth", "cred", "login", "session", "seat", "passw", "private", "cookie",
+        "account", "cert", ".pem", ".p12", "sign",
+    ]
+
+    /// Whether the folder-relative path `rest` (no glob, no `..`) may hold
+    /// a key, token or login.
+    private static func holdsToken(_ rest: String) -> Bool {
+        let parts = rest.split(separator: "/").map { $0.lowercased() }
+        guard let first = parts.first else { return true }
+        if readableFolders.contains(where: { rest == $0 || rest.hasPrefix($0 + "/") }) == false,
+           tokenHoldingNames.contains(first)
+        {
+            return true
+        }
+        return parts.contains { part in tokenHoldingWords.contains(where: { part.contains($0) }) }
+    }
 
     /// Commands that only read their file operands and print to stdout.
     /// Never one with an output-file operand or option (`sort -o`, `uniq
     /// in out`, `file -C`).
     private static let logReaders: Set<String> = [
         "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "cut",
-        "shasum", "sha256sum", "md5", "md5sum", "stat", "ls",
+        "shasum", "sha256sum", "md5", "md5sum", "stat", "ls", "du",
     ]
 
     /// `view` with the rv-config words of each plain log read blanked:
@@ -84,12 +109,11 @@ extension SecretPathGuard {
         guard rest.isEmpty == false, rest.contains(where: { "$`{},".contains($0) }) == false,
               rest.contains("//") == false
         else { return false }
-        if readableLogFiles.contains(rest) { return true }
-        // Past the folder, only the last name may hold a glob, and never one
-        // that can reach a dot name: old bash matches `.?` and `.*` against
-        // `..` (`decisions/.?/mcp.json`).
+        // Past a readable folder, only the last name may hold a glob, and
+        // never one that can reach a dot name: old bash matches `.?` and
+        // `.*` against `..` (`decisions/.?/mcp.json`).
         let globs: (Substring) -> Bool = { part in part.contains(where: { "*?[]".contains($0) }) }
-        return readableFolders.contains { folder in
+        let inReadableFolder = readableFolders.contains { folder in
             guard rest == folder || rest == folder + "/" || rest.hasPrefix(folder + "/") else { return false }
             let parts = rest.dropFirst(folder.count).split(separator: "/")
             for (index, part) in parts.enumerated() {
@@ -100,5 +124,11 @@ extension SecretPathGuard {
             }
             return true
         }
+        if inReadableFolder { return true }
+        // Anywhere else a glob may reach a file that holds a key, and a
+        // `.` name may stand for the folder itself (`./secrets.json`).
+        let names = rest.split(separator: "/")
+        guard names.contains(where: globs) == false, names.contains(where: { $0 == "." }) == false else { return false }
+        return holdsToken(rest) == false
     }
 }

@@ -78,6 +78,11 @@ extern char **environ;
  * (observe_gate.h): no call is ever stopped, so rvd gets short budgets and
  * a call it cannot answer in time runs unchecked, with a miss note. */
 static int rv_observe_all = 0;
+
+/* rv doctor's proof call (a top-level "rv_proof" in the hook input): it
+ * proves the hook stops, so rvd down or hung renders the deny shape for it
+ * instead of the default allow, as under `rv observe on`. */
+static int rv_proof_call = 0;
 #define RV_HELLO_TIMEOUT_MS 3000
 #define RV_EVALUATE_TIMEOUT_MS 8000
 #define RV_OBSERVE_ALL_HELLO_TIMEOUT_MS 1000
@@ -465,12 +470,14 @@ static void observe_all_run(const char *host, int rvd_answered, const char *rule
     _exit(0);
 }
 
-/* No CLI replay: neither a transport failure nor malformed input grants
- * authority. Renders the classified fallback (hook_fallback.h): input
- * failures always deny; daemon-unavailable classes follow
- * RV_HOOK_WHEN_DOWN (stop by default), except that an unreachable daemon
- * steps aside when the owner chose observe mode, RV_HOOK_WHEN_DOWN is not
- * deny, and the rvd state marker allows it. */
+/* No CLI replay. Renders the classified fallback (hook_fallback.h): input,
+ * untrusted and protocol failures always deny; rvd down or hung
+ * (unreachable, timeout, connection, stopped) follows RV_HOOK_WHEN_DOWN:
+ * by default the call runs and leaves a miss note (SPEC build 29). Under
+ * the owner's opt-in "ask", an unreachable daemon steps aside when the
+ * owner chose observe mode and the rvd state marker allows it. rv doctor's
+ * proof call keeps guarding (it proves the hook stops), as under
+ * `rv observe on`. */
 static void fail_hook(const char *host, enum RvHookFailure failure) {
     struct RvHookFallback fallback;
     char owner[RV_OWNER_NAME_MAX + 1];
@@ -480,9 +487,13 @@ static void fail_hook(const char *host, enum RvHookFailure failure) {
         observe_all_run(host, 0, rv_hook_failure_rule(failure));
     }
     mode = rv_when_down_parse(getenv(RV_HOOK_WHEN_DOWN_ENV));
+    if (mode == RV_WHEN_DOWN_ALLOW && rv_proof_call) {
+        mode = RV_WHEN_DOWN_DENY;
+    }
     /* Only an absent daemon (a slow one would still enforce rv's
-     * self-protection); an explicit RV_HOOK_WHEN_DOWN=deny is stricter and wins. */
-    if (mode != RV_WHEN_DOWN_DENY && failure == RV_HOOK_FAIL_UNREACHABLE
+     * self-protection), and only under the opt-in ask: the default already
+     * runs the call, and an explicit deny is stricter and wins. */
+    if (mode == RV_WHEN_DOWN_ASK && failure == RV_HOOK_FAIL_UNREACHABLE
         && owner_chose_observe(host)) {
         /* ... and only when rvd never ran here or announced its restart:
          * an rvd that was stopped or crashed keeps the ask/deny fallback,
@@ -1212,7 +1223,11 @@ static int unix_hook_evaluate(
  * left this process (launchd (re)starting rvd, an exit race). A daemon that
  * answered the first attempt in any way (untrusted, interrupted, slow) was
  * live, so a retry that then finds none is not proof of absence: the first
- * such failure is reported instead of UNREACHABLE. */
+ * such failure is reported instead of UNREACHABLE. Something that failed
+ * the identity check (UNTRUSTED) or sent an unreadable reply (PROTOCOL)
+ * keeps that class whatever the retry finds: rvd down or hung runs by
+ * default, so an impostor that answers once and then vanishes must not
+ * turn into a down rvd. */
 static int hook_evaluate(
     const char *request,
     size_t request_len,
@@ -1235,6 +1250,9 @@ static int hook_evaluate(
             request, request_len, reply_json, reply_len, &retryable);
 #endif
         if (failure == RV_HOOK_FAIL_UNREACHABLE && seen_live != 0) {
+            failure = seen_live;
+        } else if (failure != 0
+                   && (seen_live == RV_HOOK_FAIL_UNTRUSTED || seen_live == RV_HOOK_FAIL_PROTOCOL)) {
             failure = seen_live;
         } else if (failure != 0 && failure != RV_HOOK_FAIL_UNREACHABLE && seen_live == 0) {
             seen_live = failure;
@@ -1376,9 +1394,10 @@ int main(int argc, char **argv) {
     /* Action bytes go only to a verified daemon: Darwin verifies every
      * reply's sender in xpc_exchange, Linux verifies the connected peer
      * in unix_hook_evaluate (daemon_trust.h). Every failure below exits
-     * through fail_hook with its class: malformed input always denies;
-     * an unavailable, slow, untrusted or skewed daemon renders per
-     * RV_HOOK_WHEN_DOWN (hook_fallback.h). Nothing replays to rv-cli. */
+     * through fail_hook with its class: malformed input, an untrusted
+     * daemon and a garbled reply always deny; an unavailable or slow
+     * daemon renders per RV_HOOK_WHEN_DOWN (hook_fallback.h; runs, noted,
+     * by default). Nothing replays to rv-cli. */
 
     memset(&stdin_buf, 0, sizeof stdin_buf);
     int stdin_read = buf_read_fd_limited(&stdin_buf, STDIN_FILENO, RV_STDIN_XPC_MAX);
@@ -1401,7 +1420,8 @@ int main(int argc, char **argv) {
     /* rv doctor's proof call (HookProof.markerKey at the top level, which
      * only rv writes) is checked as guarding: it proves the hook would
      * stop, and a stop is never the unsafe direction. */
-    if (rv_observe_all && rv_json_has_top_level_string((const char *)stdin_buf.p, stdin_buf.len, "rv_proof")) {
+    rv_proof_call = rv_json_has_top_level_string((const char *)stdin_buf.p, stdin_buf.len, "rv_proof");
+    if (rv_observe_all && rv_proof_call) {
         rv_observe_all = 0;
     }
 
