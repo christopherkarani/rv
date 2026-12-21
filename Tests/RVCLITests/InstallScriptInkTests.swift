@@ -126,7 +126,7 @@ private func processArguments() -> [String] {
         let run = try box.run(try box.stage("0.4.0"), ["TERM": "xterm-256color"])
         #expect(run.status == 0, "\(run.stderr)")
         let lines = run.stdout.split(separator: "\n", omittingEmptySubsequences: false)
-        #expect(lines.first == "rv install · 0.4.0 · macOS 26 · Apple Silicon", "\(run.stdout)")
+        #expect(lines.first == "◆ rv install · 0.4.0 · macOS 26 · Apple Silicon", "\(run.stdout)")
         #expect(run.stdout.contains("\n  ✓ Got the guard           0.0 MB · local build ["), "\(run.stdout)")
         for text in [run.stdout, run.stderr] {
             #expect(text.contains("\u{1B}") == false, "\(text)")
@@ -151,10 +151,10 @@ private func processArguments() -> [String] {
         let grey = try #require(run.stdout.range(of: "  \u{1B}[38;5;244m✓\u{1B}[0m Got the guard"))
         let green = try #require(run.stdout.range(of: "  \u{1B}[1;32m✓\u{1B}[0m Got the guard"))
         #expect(grey.upperBound < green.lowerBound)
-        // The bold header: the badge, the word, the version, the machine
-        // pushed right, 66 wide.
+        // The bold header: a plain bold ◆ (nothing proven yet), `rv install`
+        // in one bold run, the version, the machine pushed right, 66 wide.
         let header = try #require(run.stdout.split(separator: "\n").first.map(String.init))
-        #expect(header.hasPrefix("\u{1B}[1;7m rv \u{1B}[0m  \u{1B}[1minstall\u{1B}[0m  \u{1B}[38;5;244m0.4.0\u{1B}[0m "), "\(header.debugDescription)")
+        #expect(header.hasPrefix("\u{1B}[1m◆\u{1B}[0m \u{1B}[1mrv install\u{1B}[0m  \u{1B}[38;5;244m0.4.0\u{1B}[0m "), "\(header.debugDescription)")
         #expect(header.hasSuffix("\u{1B}[38;5;244mmacOS 26 · Apple Silicon\u{1B}[0m"), "\(header.debugDescription)")
         #expect(InkSteps.stripEscapes(header).count == 66, "\(header.debugDescription)")
     }
@@ -236,7 +236,7 @@ private func processArguments() -> [String] {
         #expect(try box.run(try box.stage("0.3.0")).status == 0)
         let run = try box.run(try box.stage("0.4.0"))
         #expect(run.status == 0, "\(run.stderr)")
-        #expect(run.stdout.hasPrefix("rv upgrade · 0.3.0 → 0.4.0 · macOS 26 · Apple Silicon\n  ✓ Got the guard"), "\(run.stdout)")
+        #expect(run.stdout.hasPrefix("◆ rv upgrade · 0.3.0 → 0.4.0 · macOS 26 · Apple Silicon\n  ✓ Got the guard"), "\(run.stdout)")
         #expect(run.stdout.contains("  ✓ Rehearsed\n    1 answer changed\n  ✓ Switched                kept 0.3.0 to go back to ["), "\(run.stdout)")
         #expect(box.body("rvd").contains("rvd 0.4.0"))
         #expect(FileManager.default.fileExists(atPath: box.bin.appendingPathComponent(".rv-previous").path) == false)
@@ -428,7 +428,7 @@ private func processArguments() -> [String] {
         try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/usr/bin/bash", "XDG_RUNTIME_DIR": runtime.path])
         #expect(run.status == 0, "\(run.stderr)")
-        #expect(run.stdout.hasPrefix("rv install · 0.4.0 · Linux · x86_64\n"), "\(run.stdout)")
+        #expect(run.stdout.hasPrefix("◆ rv install · 0.4.0 · Linux · x86_64\n"), "\(run.stdout)")
         #expect(box.setupEnvironment.contains("RV_INSTALL_PATH_ADDED=1\n"), "\(box.setupEnvironment)")
         #expect(try String(contentsOf: bashrc, encoding: .utf8)
             == "alias ll='ls -l'\nexport PATH=\"$HOME/.local/bin:$PATH\" # added by rv installer\n")

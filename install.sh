@@ -80,10 +80,9 @@ ink_set() {
     eval "$1_amber=\$(printf '\\033[1;33m')"
     eval "$1_red=\$(printf '\\033[1;31m')"
     eval "$1_bold=\$(printf '\\033[1m')"
-    eval "$1_badge=\$(printf '\\033[1;7m')"
     eval "$1_reset=\$(printf '\\033[0m')"
   else
-    eval "$1_grey= $1_blue= $1_green= $1_amber= $1_red= $1_bold= $1_badge= $1_reset="
+    eval "$1_grey= $1_blue= $1_green= $1_amber= $1_red= $1_bold= $1_reset="
   fi
 }
 
@@ -117,7 +116,7 @@ if [ "$colour_ok" = 1 ] && [ -t 2 ]; then
 fi
 ink_set o "$out_colour"
 ink_set e "$err_colour"
-o_grey=${o_grey-} o_blue=${o_blue-} o_green=${o_green-} o_amber=${o_amber-} o_red=${o_red-} o_bold=${o_bold-} o_badge=${o_badge-} o_reset=${o_reset-}
+o_grey=${o_grey-} o_blue=${o_blue-} o_green=${o_green-} o_amber=${o_amber-} o_red=${o_red-} o_bold=${o_bold-} o_reset=${o_reset-}
 e_grey=${e_grey-} e_blue=${e_blue-} e_green=${e_green-} e_amber=${e_amber-} e_red=${e_red-} e_bold=${e_bold-} e_reset=${e_reset-}
 
 # A pause from InkSteps (seconds), only with motion.
@@ -1582,10 +1581,11 @@ header_width() {
   fi
 }
 
-# The bold header: ` rv   install  0.4.0` (an upgrade: ` rv   upgrade
+# The bold header: `◆ rv install  0.4.0` (an upgrade: `◆ rv upgrade
 # 0.3.0 → 0.4.0`) and the machine pushed to the right, the look rv's own
-# screens open with (Ink.header). rv rewrites this line with its ON pill
-# once the guard is proven.
+# screens open with (Ink.header). The ◆ is plain bold: nothing is proven
+# yet. rv rewrites this line once the guard is, with a green ◆ and its ON
+# pill, every column where it was.
 print_bold_header() {
   head_word=install
   head_note="$new_version"
@@ -1593,9 +1593,10 @@ print_bold_header() {
     head_word=upgrade
     head_note="$old_version → $new_version"
   fi
-  if [ -n "$o_badge" ]; then
-    head_left="$o_badge rv $o_reset  ${o_bold}$head_word$o_reset${head_note:+  $o_grey$head_note$o_reset}"
-    head_seen=$((6 + ${#head_word}))
+  if [ -n "$o_bold" ]; then
+    head_left="$o_bold◆$o_reset ${o_bold}rv $head_word$o_reset${head_note:+  $o_grey$head_note$o_reset}"
+    # `◆ rv ` is five columns, ◆ counted as one whatever the locale.
+    head_seen=$((5 + ${#head_word}))
     # Counted with "→" as one character, whatever the shell's locale.
     head_note_plain="$(printf '%s' "$head_note" | sed 's/→/>/g')"
     [ -z "$head_note" ] || head_seen=$((head_seen + 2 + ${#head_note_plain}))
@@ -1605,7 +1606,7 @@ print_bold_header() {
     [ "$head_gap" -ge 2 ] || head_gap=2
     printf '%s%*s%s%s%s\n' "$head_left" "$head_gap" "" "$o_grey" "$platform" "$o_reset"
   else
-    printf 'rv %s%s · %s\n' "$head_word" "${head_note:+ · $head_note}" "$platform"
+    printf '◆ rv %s%s · %s\n' "$head_word" "${head_note:+ · $head_note}" "$platform"
   fi
   pause 0.11
   say ""
