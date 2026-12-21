@@ -702,6 +702,10 @@ final class BoxConnection: Sendable {
     func note(_ line: String) { _ = send(.note(Array(line.utf8))) }
 
     func refuse(_ line: String) {
+        // Also into holder.log (this holder's stderr), with the time: the
+        // run's own copy of the reason reaches no screen when rv's host
+        // gives up first (21 Dec 2026).
+        report("\(ISO8601DateFormatter().string(from: Date())) refused a start: \(line)")
         _ = send(.refused(Array(line.utf8)))
         shutdown()
     }
