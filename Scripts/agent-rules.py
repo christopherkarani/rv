@@ -281,7 +281,7 @@ def check_corpus_landmines(_: bool) -> list[str]:
 
 # ─── agent-text-refs: agent-facing text may not point at things that don't exist
 
-AGENT_TEXT = ["CLAUDE.md", "AGENTS.md", "CONTEXT.md", "VERIFY.md"]
+AGENT_TEXT = ["CLAUDE.md", "AGENTS.md", "CONTEXT.md", "VERIFY.md", "docs/swift.md"]
 PATH_LIKE = re.compile(r"`((?:Sources|Tests|Scripts|docs|spec|verify|\.github|\.claude|Fuzz|sdk|Resources|Packages)/[A-Za-z0-9_./*-]+|[A-Za-z0-9_-]+\.(?:md|swift|py|sh))`")
 SKILL_REF = re.compile(r"`/?((?:swift|principle|codebase)-[a-z0-9-]+)`")
 MD_LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
@@ -348,6 +348,7 @@ def check_agent_text_refs(_: bool) -> list[str]:
 
 ALLOW_SITES = BASELINES / "allow-sites.txt"
 _STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+_RAW_STRING = re.compile(r'(#+)"(?:[^"]|"(?!\1))*"\1')
 _ALLOW_BARE = re.compile(r'(?<![\w)\]"?!])\.allow\b(?![\w-])')
 _ALLOW_TYPED = re.compile(r'\b[A-Z]\w*(?:\.[A-Z]\w*)*\.allow\b(?![\w-])')
 _ALLOW_COMPARE = re.compile(r'(?:[=!]=|\bcase)\s*$')  # `x == .allow`, `if/guard …, case .allow = y`
@@ -620,6 +621,419 @@ def check_one_json_type(rebaseline: bool) -> list[str]:
     return []
 
 
+# ─── Swift 6.4 idioms: docs/swift.md ─────────────────────────────────────────
+#
+# Each check below has a section in docs/swift.md with a good and a bad
+# example from rv and the reason. The failure message names the section and
+# the file:line of each site in the files this branch changed, so an agent
+# that trips a check reads the guidance at the moment it applies.
+#
+# These count per module and only go down: code can move between files (a
+# split of a long file, a rename) as long as the module total does not grow.
+
+SWIFT_GUIDE = "docs/swift.md"
+DECISION_CORE = ["RVDomain", "RVEngine", "RVHooks", "RVPolicy", "RVPacks"]
+_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+
+
+def code_lines(path: Path) -> list[str]:
+    """The file's lines with comments removed and string literals blanked,
+    including multi-line \"\"\" strings and /* */ comments. Line numbers are
+    kept: line i of the result is line i + 1 of the file."""
+    out: list[str] = []
+    in_triple = in_block = False
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if in_triple:
+            if '"""' in line:
+                in_triple = False
+            out.append("")
+            continue
+        if in_block:
+            end = line.find("*/")
+            if end < 0:
+                out.append("")
+                continue
+            in_block = False
+            line = " " * (end + 2) + line[end + 2:]
+        if line.count('"""') % 2 == 1:
+            line = line[: line.index('"""')]
+            in_triple = True
+        line = _STRING.sub('""', _RAW_STRING.sub('""', line))
+        line = re.sub(r"/\*.*?\*/", " ", code_part(line))
+        start = line.find("/*")
+        if start >= 0:
+            line = line[:start]
+            in_block = True
+        out.append(line)
+    return out
+
+
+def _line_of(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
+_CHANGED: set[str] | None = None
+
+
+def changed_files() -> set[str]:
+    """Swift files this branch touches (vs origin/main), plus uncommitted ones."""
+    global _CHANGED
+    if _CHANGED is None:
+        import subprocess
+
+        def git(*args: str) -> str:
+            r = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+            return r.stdout if r.returncode == 0 else ""
+
+        base = git("merge-base", "HEAD", "origin/main").strip()
+        names = git("diff", "--name-only", base).splitlines() if base else []
+        names += [l[3:] for l in git("status", "--porcelain", "--untracked-files=all").splitlines()]
+        _CHANGED = {n.strip() for n in names if n.strip().endswith(".swift")}
+    return _CHANGED
+
+
+def _module_ratchet(name: str, header: str, sites: dict[str, list[str]], rebaseline: bool,
+                    advice: str) -> list[str]:
+    """sites: module -> ["path:line", …]. Each module's total only goes down."""
+    counts = {m: len(s) for m, s in sites.items()}
+    base = read_baseline(name)
+    if rebaseline:
+        write_baseline(name, header, {m: min(n, base.get(m, n)) for m, n in counts.items()})
+        return []
+    errors = []
+    changed = changed_files()
+    for module, n in sorted(counts.items()):
+        cap = base.get(module)
+        if cap is None:
+            errors.append(f"{module}: no cap in Scripts/agent-rules/{name}.baseline")
+        elif n > cap:
+            errors.append(f"{module}: {n}, cap {cap} — {advice}")
+            mine = [s for s in sites[module] if s.rpartition(":")[0] in changed] or sites[module]
+            errors += [f"  {s}" for s in mine[:20]]
+            if len(mine) > 20:
+                errors.append(f"  … {len(mine) - 20} more")
+        elif n < cap:
+            errors.append(f"{module}: {n}, cap {cap} — good: lower the cap with "
+                          f"python3 Scripts/agent-rules.py {name} --rebaseline")
+    return errors
+
+
+def _sites(modules: list[str], find) -> dict[str, list[str]]:
+    """Run find(path, code_lines) -> [line numbers] over each module's files."""
+    out: dict[str, list[str]] = {}
+    for m in modules:
+        hits: list[str] = []
+        root = SOURCES / m if (SOURCES / m).is_dir() else ROOT / "Tests" / m
+        for p in swift_files(root):
+            hits += [f"{rel(p)}:{n}" for n in find(p, code_lines(p))]
+        out[m] = hits
+    return out
+
+
+# typed-throws: the decision core declares what it throws (SE-0413).
+# `throws`, `throws(Error)` and `throws(any Swift.Error)` are all untyped.
+# Codable's own requirements (`init(from: Decoder)`, `encode(to: Encoder)`)
+# and `rethrows` are not counted.
+UNTYPED_THROWS = re.compile(r"\bthrows\b(?!\s*\()|\bthrows\s*\(\s*(?:any\s+)?(?:Swift\s*\.\s*)?Error\s*\)")
+DECL_START = re.compile(r"\b(?:init|func|subscript)\b")
+CODABLE_PARAM = re.compile(r"\bfrom\s+\w+\s*:\s*(?:any\s+)?(?:Swift\.)?Decoder\b"
+                           r"|\bto\s+\w+\s*:\s*(?:any\s+)?(?:Swift\.)?Encoder\b")
+
+
+def untyped_throws_lines(_: Path, lines: list[str]) -> list[int]:
+    text = "\n".join(lines)
+    out = []
+    for m in UNTYPED_THROWS.finditer(text):
+        starts = [d.start() for d in DECL_START.finditer(text, max(0, m.start() - 600), m.start())]
+        if starts and CODABLE_PARAM.search(text, starts[-1], m.start()):
+            continue
+        out.append(_line_of(text, m.start()))
+    return out
+
+
+def check_typed_throws(rebaseline: bool) -> list[str]:
+    return _module_ratchet(
+        "typed-throws", "untyped `throws` per decision-core module (only goes down)",
+        _sites(DECISION_CORE, untyped_throws_lines), rebaseline,
+        f"declare `throws(YourError)` so callers switch over every failure; {SWIFT_GUIDE}#typed-throws")
+
+
+# swallowed-errors: `try?`, and a catch that does nothing or returns nil,
+# turn a failure into "no answer", which must never be read as allow. A
+# `try?` whose line (or the line above) says `// swallow: <why nil is safe>`
+# is on record and not counted.
+TRY_OPTIONAL = re.compile(r"\btry\?")
+EMPTY_CATCH = re.compile(r"\bcatch\b[^{]*\{\s*(?:return\s+nil\s*)?\}")
+
+
+def swallowed_lines(path: Path, lines: list[str]) -> list[int]:
+    raw = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    out = []
+    for i, code in enumerate(lines):
+        for _ in TRY_OPTIONAL.finditer(code):
+            if "// swallow:" in raw[i] or (i and raw[i - 1].strip().startswith("// swallow:")):
+                continue
+            out.append(i + 1)
+    text = "\n".join(lines)
+    out += [_line_of(text, m.start()) for m in EMPTY_CATCH.finditer(text)]
+    return sorted(out)
+
+
+def check_swallowed_errors(rebaseline: bool) -> list[str]:
+    return _module_ratchet(
+        "swallowed-errors", "`try?` and empty or nil-returning catches per decision-core module (only goes down)",
+        _sites(DECISION_CORE, swallowed_lines), rebaseline,
+        "catch the typed error and end in deny or indeterminate, keep the error beside the value, or say "
+        f"`// swallow: <why nil is safe>`; {SWIFT_GUIDE}#no-swallowed-errors")
+
+
+# verdict-default: a switch whose cases name a verdict (allow, deny, ask,
+# indeterminate, tuples included) lists every case; `default:` would decide
+# what the next verdict case means without anyone seeing it.
+VERDICT_MODULES = DECISION_CORE + ["RVService", "RVIsolation", "RVMCP"]
+VERDICT_IN_CASE = re.compile(r"\.(?:allow|deny|ask|indeterminate)\b")
+DEFAULT_ARM = re.compile(r"(?:^|[;{}])\s*default\s*:", re.M)
+
+
+def _open_brace_before(text: str, pos: int) -> int:
+    depth = 0
+    for i in range(pos - 1, -1, -1):
+        c = text[i]
+        if c == "}":
+            depth += 1
+        elif c == "{":
+            if depth == 0:
+                return i
+            depth -= 1
+    return -1
+
+
+def _close_brace_after(text: str, open_at: int) -> int:
+    depth = 0
+    for i in range(open_at, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return len(text)
+
+
+def verdict_default_lines(_: Path, lines: list[str]) -> list[int]:
+    text = "\n".join(lines)
+    out = []
+    for m in DEFAULT_ARM.finditer(text):
+        at = text.index("default", m.start())
+        open_at = _open_brace_before(text, at)
+        if open_at < 0 or not re.search(r"\bswitch\b[^{}]*$", text[max(0, open_at - 400):open_at]):
+            continue
+        body = text[open_at + 1:_close_brace_after(text, open_at)]
+        flat, depth = [], 0  # the switch's own arms, nested blocks removed
+        for c in body:
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+            elif depth == 0:
+                flat.append(c)
+        arms = re.findall(r"\bcase\b([^:]*(?:::[^:]*)*):", "".join(flat))
+        if any(VERDICT_IN_CASE.search(a) for a in arms):
+            out.append(_line_of(text, at))
+    return out
+
+
+def check_verdict_default(rebaseline: bool) -> list[str]:
+    return _module_ratchet(
+        "verdict-default", "`default:` arms in switches over allow/deny/ask/indeterminate (only goes down)",
+        _sites(VERDICT_MODULES, verdict_default_lines), rebaseline,
+        f"list every verdict case instead of `default:`; {SWIFT_GUIDE}#exhaustive-verdicts")
+
+
+# modern-idioms: older spellings with a direct 6.x replacement, per module
+# over Sources and Tests.
+EXPECT_ANY_ERROR = re.compile(
+    r"#(?:expect|require)\(\s*throws:\s*\(?\s*(?:any\s+)?(?:Swift\s*\.\s*)?Error\s*\)?\s*\.self")
+FILTER_CALL = re.compile(r"\.filter\s*(?=[({])")
+
+
+def filter_count_lines(_: Path, lines: list[str]) -> list[int]:
+    """`.filter { … }.count` / `.filter(f).count`, braces balanced across lines."""
+    text = "\n".join(lines)
+    out = []
+    for m in FILTER_CALL.finditer(text):
+        i, depth = m.end(), 0
+        while i < len(text):
+            c = text[i]
+            if c in "({":
+                depth += 1
+            elif c in ")}":
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    # `.filter(f) { … }` is not a shape rv uses; a trailing closure ends here too
+                    break
+            i += 1
+        if re.match(r"\s*\.count\b(?!\s*\()", text[i:]):
+            out.append(_line_of(text, m.start()))
+    return out
+
+
+def expect_any_error_lines(_: Path, lines: list[str]) -> list[int]:
+    text = "\n".join(lines)
+    return [_line_of(text, m.start()) for m in EXPECT_ANY_ERROR.finditer(text)]
+
+
+def _all_modules() -> list[str]:
+    return sorted({p.name for p in SOURCES.iterdir() if p.is_dir()} |
+                  {p.name for p in (ROOT / "Tests").iterdir() if p.is_dir()})
+
+
+def check_modern_idioms(rebaseline: bool) -> list[str]:
+    errors = []
+    for kind, find, advice in (
+        ("filter-count", filter_count_lines, "write `xs.count { … }` (SE-0220)"),
+        ("expect-any-error", expect_any_error_lines, "name the error type or value the code must throw"),
+    ):
+        sites = {m: s for m, s in _sites(_all_modules(), find).items() if s}
+        name = f"modern-idioms-{kind}"
+        base = read_baseline(name)
+        for m in base:  # a module that reached zero still reports its stale cap
+            sites.setdefault(m, [])
+        errors += _module_ratchet(name, f"`{kind}` sites per module (only goes down)", sites, rebaseline,
+                                  f"{advice}; {SWIFT_GUIDE}#idioms")
+# ─── memory-safety: strict memory safety only spreads (SE-0458) ──────────────
+#
+# Modules built with `memorySafe` in Package.swift (strictMemorySafety, its
+# warnings as errors) are listed in memory-safe-modules.txt and must stay so.
+# In them every `unsafe` expression and `@safe` attribute sits under an
+# `// unsafe:` comment that says why it holds. Modules not converted yet get a
+# per-module cap on unsafe-API spellings, which only goes down.
+
+MEMORY_SAFE_LIST = BASELINES / "memory-safe-modules.txt"
+MEMORY_SAFE_SETTINGS = (".strictMemorySafety()", '.treatWarning("StrictMemorySafety", as: .error)')
+UNSAFE_API = re.compile(
+    r"\b(?:Unsafe\w*Pointer|withUnsafe\w*|unsafeBitCast|unsafeDowncast|OpaquePointer|Unmanaged"
+    r"|withMemoryRebound|assumingMemoryBound|bindMemory|unsafeAddress)\b|\.pointee\b"
+)
+# The `unsafe` effect marker anywhere in an expression, and `@safe`, which
+# vouches for a whole declaration. Not `@unsafe`, `nonisolated(unsafe)`
+# (removed before matching) or identifiers such as `unsafeFlags`.
+UNSAFE_MARK = re.compile(r"(?<![\w@.$])unsafe\b|@safe\b")
+NONISOLATED_UNSAFE = re.compile(r"nonisolated\s*\(\s*unsafe\s*\)")
+# A `//` comment (not a `///` doc comment) that starts with `unsafe:` and says something.
+UNSAFE_REASON = re.compile(r"(?<!/)//(?!/)\s*unsafe:\s*\S")
+UNSAFE_REASON_REACH = 30
+
+
+def _swift_code_lines(text: str, blank_strings: bool = True) -> list[tuple[str, str]]:
+    """(code, comment) per line: string literal contents blanked (multi-line
+    included), `/* */` comments dropped, `//` comment text split off."""
+    out = []
+    in_block = in_multi = False
+    for line in text.splitlines():
+        code, comment, i = [], "", 0
+        while i < len(line):
+            if in_block:
+                end = line.find("*/", i)
+                if end < 0:
+                    i = len(line)
+                    break
+                in_block, i = False, end + 2
+            elif in_multi:
+                end = line.find('"""', i)
+                if end < 0:
+                    i = len(line)
+                    break
+                in_multi, i = False, end + 3
+                code.append('""')
+            elif line.startswith('"""', i):
+                in_multi, i = True, i + 3
+            elif line[i] == '"':
+                j = i + 1
+                while j < len(line) and line[j] != '"':
+                    j += 2 if line[j] == "\\" else 1
+                code.append('""' if blank_strings else line[i:j + 1])
+                i = j + 1
+            elif line.startswith("/*", i):
+                in_block, i = True, i + 2
+            elif line.startswith("//", i):
+                comment = line[i:]
+                break
+            else:
+                code.append(line[i])
+                i += 1
+        out.append(("".join(code), comment))
+    return out
+
+
+def _target_blocks() -> dict[str, str]:
+    """Each target's declaration in Package.swift, comments and strings blanked,
+    from `.target(` to its closing paren."""
+    raw = (ROOT / "Package.swift").read_text(encoding="utf-8")
+    text = "\n".join(code for code, _ in _swift_code_lines(raw, blank_strings=False))
+    blocks = {}
+    for m in re.finditer(r"\.(?:target|executableTarget|testTarget)\(\s*name:\s*\"([^\"]+)\"", text):
+        name, depth, i = m.group(1), 0, text.index("(", m.start())
+        while i < len(text):
+            depth += {"(": 1, ")": -1}.get(text[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        blocks[name] = text[m.start():i + 1]
+    return blocks
+
+
+def check_memory_safety(rebaseline: bool) -> list[str]:
+    errors = []
+    package = (ROOT / "Package.swift").read_text(encoding="utf-8")
+    definition = re.search(r"let\s+memorySafe\s*:\s*\[SwiftSetting\]\s*=\s*\[(.*?)\]\s*\n", package, re.S)
+    if definition is None or not all(setting in definition.group(1) for setting in MEMORY_SAFE_SETTINGS):
+        errors.append("Package.swift: `memorySafe` must be [" + ", ".join(MEMORY_SAFE_SETTINGS) + "]")
+    listed = [l.strip() for l in MEMORY_SAFE_LIST.read_text().splitlines()
+              if l.strip() and not l.startswith("#")] if MEMORY_SAFE_LIST.exists() else []
+    strict = {name for name, block in _target_blocks().items() if re.search(r"\bmemorySafe\b", block)}
+    errors += [f"{m}: listed in Scripts/agent-rules/memory-safe-modules.txt but its target in Package.swift "
+               f"lacks `memorySafe` — strict memory safety never comes off a module" for m in listed if m not in strict]
+    errors += [f"{m}: builds with `memorySafe` but is not in Scripts/agent-rules/memory-safe-modules.txt — add it"
+               for m in sorted(strict - set(listed))]
+    counts: dict[str, int] = {}
+    for module_dir in sorted(p for p in SOURCES.iterdir() if p.is_dir()):
+        module = module_dir.name
+        for p in swift_files(module_dir):
+            lines = _swift_code_lines(p.read_text(encoding="utf-8", errors="replace"))
+            if module in strict:
+                last_reason = -UNSAFE_REASON_REACH - 1
+                for i, (code, comment) in enumerate(lines):
+                    if UNSAFE_REASON.search(comment):
+                        last_reason = i
+                    if UNSAFE_MARK.search(NONISOLATED_UNSAFE.sub("", code)) and i - last_reason > UNSAFE_REASON_REACH:
+                        errors.append(f"{rel(p)}:{i + 1}: `unsafe` without an `// unsafe: <why>` comment in the "
+                                      f"{UNSAFE_REASON_REACH} lines above — say why it holds")
+            else:
+                counts[module] = counts.get(module, 0) + sum(len(UNSAFE_API.findall(code)) for code, _ in lines)
+    counts = {k: v for k, v in counts.items() if v > 0}
+    base = read_baseline("memory-safety")
+    if rebaseline:
+        # Never loosen, never admit a module the baseline did not cap.
+        write_baseline("memory-safety", "unsafe-API spellings per module not yet strict (only goes down)",
+                       {k: min(v, base[k]) if base else v for k, v in counts.items() if k in base or not base})
+        return errors
+    for module, n in sorted(counts.items()):
+        cap = base.get(module, 0)
+        if n > cap:
+            errors.append(f"{module}: {n} unsafe-API uses, cap {cap} — use Span/RawSpan or a safe API, or mark the "
+                          f"module strict")
+        elif n < cap:
+            errors.append(f"{module}: {n} unsafe-API uses, cap {cap} — lower the cap: "
+                          f"python3 Scripts/agent-rules.py memory-safety --rebaseline")
+    for module, cap in sorted(base.items()):
+        if module not in counts and cap > 0:
+            errors.append(f"{module}: 0 unsafe-API uses, cap {cap} — lower the cap: "
+                          f"python3 Scripts/agent-rules.py memory-safety --rebaseline")
+    return errors
+
+
 # ─── comparable-law: every hand-written `<` is tested for its laws ───────────
 #
 # Swift's sort/min/max and Set-then-sort assume `<` is a strict total order
@@ -725,6 +1139,11 @@ CHECKS = {
     "unsafe-kept": check_unsafe_kept,
     "untyped-json": check_untyped_json,
     "one-json-type": check_one_json_type,
+    "typed-throws": check_typed_throws,
+    "swallowed-errors": check_swallowed_errors,
+    "verdict-default": check_verdict_default,
+    "modern-idioms": check_modern_idioms,
+    "memory-safety": check_memory_safety,
     "comparable-law": check_comparable_law,
 }
 
@@ -741,6 +1160,8 @@ def main(argv: list[str]) -> int:
             print(f"unknown check {name}", file=sys.stderr)
             return 2
         errors = CHECKS[name](rebaseline)
+        if rebaseline:
+            errors = CHECKS[name](False)  # what the new baseline still does not admit
         if errors:
             failed = 1
             print(f"✗ {name} ({len(errors)})")

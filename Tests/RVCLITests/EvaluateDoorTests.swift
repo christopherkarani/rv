@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVIPC
 
 struct EvaluateDoorTests {
     @Test func cliPeekAndDiagnosticApplyNeverHonorFileGrants() async throws {

@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 @testable import RVMCP
+import RVHistory
+import Synchronization
 
 @Suite("MCPGatewayCore approvals")
 struct MCPGatewayElicitationTests {

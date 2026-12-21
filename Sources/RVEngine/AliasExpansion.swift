@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Git and shell aliases are wrappers whose body is the real command:
 /// `git -c alias.z='reset --hard' z` runs `git reset --hard`, and

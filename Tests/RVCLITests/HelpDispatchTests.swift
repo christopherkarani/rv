@@ -2,6 +2,8 @@ import RVDomain
 import Testing
 import RVTheme
 @testable import RVCLI
+import ArgumentParser
+import RVPresentation
 
 @Test func helpTopic_rootInvocations() {
     #expect(HelpDispatch.topic(arguments: []) == .root)

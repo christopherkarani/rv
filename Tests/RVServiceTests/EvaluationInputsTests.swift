@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// Fixed judge reading: drives thresholds and observe/enforce without
 /// CoreML or a bundle on disk.

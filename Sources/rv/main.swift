@@ -9,6 +9,7 @@ import Glibc
 #endif
 import Foundation
 import RVCLI
+import ArgumentParser
 
 @main
 enum RVEntry {
