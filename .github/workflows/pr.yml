@@ -33,6 +33,8 @@ jobs:
       - run: python3 Scripts/verify.py check
       # The JSON reporter agents read from Scripts/gate.sh --json.
       - run: python3 Scripts/gate-report.py --self-test
+      # The RVIsolation map check and the area filter behind gate.sh --area.
+      - run: python3 Scripts/isolation-areas.py --self-test
       # Every tracked shell script, install.sh included, clean at warning
       # level. Pinned through PyPI so the runner image can't move the rules.
       - name: shellcheck

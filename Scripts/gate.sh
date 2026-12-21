@@ -16,13 +16,14 @@ QUIET=0
 JSON=0
 EXPLICIT=0
 FILTERS=""
+AREAS=""
 RUN_C_UNITS=0
 RUN_GUEST_RELAY_UNITS=0
 RUN_MICROVM_PACKAGE=0
 
 usage() {
   cat <<'EOF'
-Usage: Scripts/gate.sh [--quiet | --json] [--filter NAME] [FilterName ...]
+Usage: Scripts/gate.sh [--quiet | --json] [--filter NAME] [--area ID] [FilterName ...]
 
   --quiet           Pass --quiet to preflight; less gate chatter
   --json            Only JSON lines on stdout: one per preflight check, one
@@ -31,6 +32,9 @@ Usage: Scripts/gate.sh [--quiet | --json] [--filter NAME] [FilterName ...]
                     (not run), then {"verdict": ...}. Logs go to a temp dir
                     named in each record. See Scripts/gate-report.py.
   --filter NAME     Explicit swift test --filter (repeatable / also positional)
+  --area ID         Only the RVIsolationTests that name something in one area
+                    of the RVIsolation map (repeatable). A fast loop, not
+                    the gate. Ids: python3 Scripts/isolation-areas.py list
   FilterName        Same as --filter (e.g. RVEngineTests)
 
 With no filters: infer from git changes under Sources/ and Tests/.
@@ -69,6 +73,15 @@ while [[ $# -gt 0 ]]; do
       shift
       [[ $# -gt 0 ]] || { printf "gate: --filter needs a name\n" >&2; exit 2; }
       add_filter "$1"
+      EXPLICIT=1
+      shift
+      ;;
+    --area)
+      shift
+      [[ $# -gt 0 ]] || { printf "gate: --area needs an id\n" >&2; exit 2; }
+      area_filter="$(python3 "$ROOT/Scripts/isolation-areas.py" tests "$1")" || exit 2
+      add_filter "$area_filter"
+      AREAS="${AREAS:+$AREAS }$1"
       EXPLICIT=1
       shift
       ;;
@@ -324,6 +337,15 @@ if [[ "$RUN_C_UNITS" -eq 1 ]]; then
   fi
   if ! run_stage c-hook-units "$ROOT/Sources/rv-c/tests/run.sh"; then
     fail=1
+  fi
+fi
+
+if [[ -n "$AREAS" ]]; then
+  area_note="--area $AREAS is a partial run; run Scripts/gate.sh with no filters before calling this done"
+  if [[ "$JSON" -eq 1 ]]; then
+    not_run module-tests "$area_note"
+  else
+    printf "gate: %s\n" "$area_note"
   fi
 fi
 

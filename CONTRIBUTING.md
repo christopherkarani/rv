@@ -22,7 +22,9 @@ swift test                     # full suite (what Linux CI runs)
 
 `Scripts/gate.sh` infers test filters from your git changes, including
 every test target that depends on a changed module. Pass `--filter NAME`
-to choose the targets yourself. `Scripts/preflight.sh` runs the structural
+to choose the targets yourself, or `--area ID` for one area of
+[RVIsolation](Sources/RVIsolation/README.md) while editing it (a partial run,
+verdict `PARTIAL`, not the gate). `Scripts/preflight.sh` runs the structural
 checks (value types, evaluate purity, corpus) on its own.
 
 Agents: run `Scripts/gate.sh --json`. Stdout is JSON lines only: one per

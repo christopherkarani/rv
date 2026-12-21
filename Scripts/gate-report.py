@@ -15,7 +15,8 @@ Status words: PASS, FAIL, WARN (a check that passed with a warning),
 NOT-RUN (a stage gate skipped or could not reach). The verdict is PASS only
 when every stage that ran passed and at least one test ran; it says which
 VERIFY.md level that is (L1), and lists what was not run, so a green gate is
-never read as a proof of more than it is. Stdlib only.
+never read as a proof of more than it is. PARTIAL is a green `gate.sh --area`
+run: it reaches no level. Stdlib only.
 """
 from __future__ import annotations
 
@@ -146,6 +147,8 @@ def verdict_record(records: list[dict]) -> dict:
     elif tests == 0 and not any(r.get("stage") not in ("preflight", "swift-test") for r in ran):
         verdict = "FAIL"
         failed = ["no tests ran"]
+    elif any(item["stage"] == "module-tests" for item in not_run):
+        verdict = "PARTIAL"  # gate.sh --area: green, but not the module's tests
     else:
         verdict = "PASS"
     out = {"verdict": verdict, "level": "L1" if verdict == "PASS" else None, "failed": failed,
@@ -198,6 +201,11 @@ def self_test() -> int:
     v = verdict_record([{"stage": "preflight", "check": "a", "status": "FAIL"},
                         {"stage": "swift-test", "status": "PASS", "tests": 3}])
     expect("verdict fail", (v["verdict"], v["failed"]), ("FAIL", ["a"]))
+    partial = {"stage": "module-tests", "status": "NOT-RUN", "why": "--area egress"}
+    v = verdict_record([{"stage": "swift-test", "status": "PASS", "tests": 3}, partial])
+    expect("partial run", (v["verdict"], v["level"]), ("PARTIAL", None))
+    v = verdict_record([{"stage": "swift-test", "status": "FAIL", "tests": 3}, partial])
+    expect("partial run that fails", (v["verdict"], v["failed"]), ("FAIL", ["swift-test"]))
     if failures:
         return 1
     print("gate-report self-test: ok", file=sys.stderr)
@@ -224,7 +232,7 @@ def main(argv: list[str]) -> int:
         records = [json.loads(l) for l in Path(rest[0]).read_text().splitlines() if l.strip()]
         out = verdict_record(records)
         emit(out)
-        return 0 if out["verdict"] == "PASS" else 1
+        return 1 if out["verdict"] == "FAIL" else 0
     else:
         print(__doc__, file=sys.stderr)
         return 2

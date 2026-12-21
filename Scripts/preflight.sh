@@ -66,6 +66,7 @@ Available checks:
   corpus-structure      All corpus files have valid schema (cases array)
   test-target-isolation Only RVCorpusTests may list 3+ module deps
   isolation-test-modules RVIsolationTests may depend on RVIsolation, rv-isolation-exec, and rv-pty-claim only
+  isolation-areas       Every RVIsolation file is in exactly one area of its README map
   file-lines            No Sources Swift file over 1000 lines (ratchet: Scripts/agent-rules/)
   unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
   core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
@@ -677,6 +678,18 @@ check_unwired_api() {
   return 1
 }
 
+check_isolation_areas() {
+  # Same shape as check_agent_rule; see Scripts/isolation-areas.py.
+  local output
+  if output=$(python3 "$ROOT/Scripts/isolation-areas.py" check 2>&1); then
+    if [ "$QUIET" -eq 0 ]; then printf "  %b✓%b %s\n" "$GREEN" "$NC" "isolation-areas"; fi
+    return 0
+  fi
+  printf "  %b✗ %s%b\n" "$RED" "isolation-areas" "$NC"
+  echo "$output" | tail -n +2 | head -40 | indent
+  return 1
+}
+
 # ─── Check registry ──────────────────────────────────────────────────────────
 
 ALL_CHECKS=(
@@ -702,6 +715,7 @@ ALL_CHECKS=(
   corpus-structure
   test-target-isolation
   isolation-test-modules
+  isolation-areas
   file-lines
   unsafe-concurrency
   core-imports
@@ -751,6 +765,7 @@ run_check() {
     corpus-structure)       check_corpus_structure ;;
     test-target-isolation)  check_test_target_isolation ;;
     isolation-test-modules) check_isolation_test_modules ;;
+    isolation-areas) check_isolation_areas ;;
     file-lines) check_agent_rule file-lines ;;
     unsafe-concurrency) check_agent_rule unsafe-concurrency ;;
     core-imports) check_agent_rule core-imports ;;
