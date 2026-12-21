@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// The stdin route into an interpreter: a heredoc, a here-string, an
 /// `echo`/`printf` pipe, or an opaque source (`cat file |`, `curl |`,

@@ -1,6 +1,7 @@
 import Testing
 import RVDomain
 @testable import RVPolicy
+import Foundation
 
 @Suite("FoundationModelsActionReviewer")
 struct FoundationModelsActionReviewerTests {

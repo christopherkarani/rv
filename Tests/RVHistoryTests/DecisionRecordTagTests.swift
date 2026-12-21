@@ -1,6 +1,7 @@
 import Foundation
 import RVHistory
 import Testing
+import RVDomain
 
 /// rv doctor's probe rows carry `tag: doctor`; nothing else is a tag.
 struct DecisionRecordTagTests {

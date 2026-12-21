@@ -7,6 +7,7 @@ import Foundation
 import RVIsolation
 import RVPresentation
 import RVTheme
+import RVDomain
 
 extension SetupRun {
     /// `rv uninstall` for a person: the steps, what rv kept with sizes,
