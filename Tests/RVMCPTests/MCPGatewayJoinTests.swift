@@ -46,6 +46,19 @@ struct MCPGatewayJoinTests {
         #expect(Set(harness.client(Self.list).toUpstream.map(\.0)) == ["notes", "github"])
     }
 
+    /// A box's last entry starts with nothing to serve and waits.
+    @Test func anEntryWithNoServersYetAnswersAndTakesTheFirstOne() {
+        var harness = GatewayHarness(MCPConfiguration(servers: []))
+        harness.core.alwaysPrefixes = true
+        #expect(harness.ready().sent("initialize").isEmpty)
+        #expect(harness.client(Self.initialize("claude-code")).toClient.first?["result"]?["serverInfo"] != nil)
+        #expect(harness.client(Self.list).toClient.first?["result"]?["tools"]?.arrayValue?.isEmpty == true)
+        _ = harness.core.adopt(MCPConfiguration(servers: [MCPGatewayCoreTests.github]))
+        let joined = harness.core.join(.init(definition: MCPGatewayCoreTests.github))
+        let answered = Self.answerInitialize(&harness, joined, "github")
+        #expect(Self.tools(&harness, answered, "github", "list_issues").listChanged == 1)
+    }
+
     @Test func aRunningServerIsNotJoinedAgain() {
         var harness = Self.serving()
         #expect(harness.core.join(.init(definition: MCPGatewayCoreTests.notes)).isEmpty)

@@ -1,32 +1,35 @@
 import Foundation
-import RVIsolation
 
 /// A service rv knows keys for: what a person calls it, the variable names
 /// its keys go by, and the page where one is made.
-struct KeyService: Sendable, Equatable {
+package struct KeyService: Sendable, Equatable {
     /// `stripe`: the word `rv keys stripe` takes, and the provider
     /// catalog's id where it has one.
-    var id: String
+    package var id: String
     /// `Stripe`.
-    var title: String
+    package var title: String
     /// The names its key is kept under, the usual one first.
-    var names: [String]
+    package var names: [String]
     /// What it is besides the title: `git, gh and the API`.
-    var note: String?
+    package var note: String?
     /// The page its keys are made on, without `https://`.
-    var page: String?
+    package var page: String?
     /// The page for live keys, where test ones have their own.
-    var livePage: String?
+    package var livePage: String?
     /// Other words a person may type for it.
-    var words: [String] = []
+    package var words: [String] = []
 
-    var usualName: String { names.first ?? id }
+    package var usualName: String { names.first ?? id }
 
     /// `resend.com`: where the page opens, short enough for a hint.
-    var pageHost: String? { page.flatMap { $0.split(separator: "/").first.map(String.init) } }
+    package var pageHost: String? { page.flatMap { $0.split(separator: "/").first.map(String.init) } }
+
+    /// What `rv keys add` takes for it: `stripe`, or the name itself when
+    /// rv does not know the service.
+    package var typed: String { KeyBook.find(id) == nil ? usualName : id }
 
     /// The page to open, for a live key when asked for one.
-    func url(live: Bool = false) -> URL? {
+    package func url(live: Bool = false) -> URL? {
         ((live ? livePage : nil) ?? page).flatMap { URL(string: "https://" + $0) }
     }
 }
@@ -34,8 +37,8 @@ struct KeyService: Sendable, Equatable {
 /// The services rv knows by name (the approved keys page, 21 Dec 2026).
 /// It only names and opens things: where a key may be sent is the provider
 /// catalog's and secrets.json's to say, never this table's.
-enum KeyBook {
-    static let services: [KeyService] = [
+package enum KeyBook {
+    package static let services: [KeyService] = [
         KeyService(
             id: "github", title: "GitHub", names: ["GITHUB_TOKEN", "GH_TOKEN", "RV_GIT_GITHUB", "RV_GH_GITHUB"],
             page: "github.com/settings/personal-access-tokens", words: ["gh", "git"]),
@@ -106,14 +109,14 @@ enum KeyBook {
     ]
 
     /// The service a kept name belongs to: the table's, else the name alone.
-    static func service(named name: String) -> KeyService {
+    package static func service(named name: String) -> KeyService {
         let base = KeyPair.base(name)
         return services.first { $0.names.contains(base) } ?? KeyService(id: base.lowercased(), title: base, names: [base])
     }
 
     /// What a person typed: a service (`stripe`, `Stripe`, `hf`) or a
     /// variable name. Nil when it is neither.
-    static func find(_ word: String) -> KeyService? {
+    package static func find(_ word: String) -> KeyService? {
         let typed = word.lowercased()
         return services.first { service in
             service.id == typed || service.title.lowercased() == typed || service.words.contains(typed)
@@ -123,7 +126,7 @@ enum KeyBook {
 
     /// The names a row about `kept` keys says it is: GitHub's one token
     /// serves git, gh and the API.
-    static func note(_ service: KeyService, kept: [String]) -> String? {
+    package static func note(_ service: KeyService, kept: [String]) -> String? {
         guard service.id == "github" else { return service.note }
         var parts: [String] = []
         if kept.contains("RV_GIT_GITHUB") { parts.append("git") }

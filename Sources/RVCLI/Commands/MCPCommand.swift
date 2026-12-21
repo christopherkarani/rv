@@ -1826,6 +1826,10 @@ struct MCPServe: AsyncParsableCommand {
 
     @Option(name: .customLong("server"), help: "Server from mcp.json to serve (repeatable). Default: all.")
     var servers: [String] = []
+    /// A box's last entry: every server the box has no entry of its own for,
+    /// which at its start may be none.
+    @Option(name: .customLong("except"), help: .hidden)
+    var except: [String] = []
 
     func run() throws {
         let ctx = CommandContext.current(command: "mcp serve", json: false, robot: false, plain: true, noColor: true)
@@ -1850,8 +1854,10 @@ struct MCPServe: AsyncParsableCommand {
         }
         let configuration = bound.configuration
         var seen = Set<String>()
-        names = (servers.isEmpty ? configuration.servers.map(\.name) : servers).filter { seen.insert($0).inserted }
-        guard names.isEmpty == false else { try fail(.noServers, "mcp.json defines no servers; see `rv mcp import`") }
+        let elsewhere = Set(servers.isEmpty ? except : [])
+        names = (servers.isEmpty ? configuration.servers.map(\.name).filter { elsewhere.contains($0) == false } : servers)
+            .filter { seen.insert($0).inserted }
+        guard names.isEmpty == false || elsewhere.isEmpty == false else { try fail(.noServers, "mcp.json defines no servers; see `rv mcp import`") }
         let secrets: SecretsConfiguration
         switch SecretsConfiguration.load(configDirectory: environment.configDirectory) {
         case .failure(let error): try fail(.secretsUnusable, error.message)
@@ -1910,7 +1916,7 @@ struct MCPServe: AsyncParsableCommand {
         case .success(let result): plan = result
         }
         let planned = plan.launches
-        if let refusal = Self.nothingStarts(planned.map { $0.1 }, configuration: plan.configuration, servers: names) {
+        if elsewhere.isEmpty, let refusal = Self.nothingStarts(planned.map { $0.1 }, configuration: plan.configuration, servers: names) {
             MCPSandbox.stopProxies()
             throw refusal
         }
@@ -1965,7 +1971,7 @@ struct MCPServe: AsyncParsableCommand {
         // rv's one entry for an app follows the person's changes while it
         // runs. An entry for one named server serves that server as it was.
         let news = servesAll ? MCPServeNews(
-            current: .init(configuration: plan.configuration, secrets: secrets), serving: Set(planned.map { $0.1.server }),
+            current: .init(configuration: plan.configuration, secrets: secrets), serving: Set(planned.map { $0.1.server }).union(elsewhere),
             environment: environment,
             plan: { server, current in
                 MCPLaunchPlanner.plan(

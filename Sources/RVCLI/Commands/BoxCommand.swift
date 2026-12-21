@@ -481,7 +481,7 @@ enum BoxRun {
                 steps.done("Folder", DisplayedText.field((launch.project as NSString).lastPathComponent),
                            seconds: Self.seconds(since: began), wait: wait)
             }
-            let keys = summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            let keys = summary.logins + summary.projectKeys + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
             steps.fold(BoxStartLine.ready(
                 summary, wall: launch.wall, keys: keys, seconds: total,
                 folder: steps.isExpanded, next: next, columns: InkLiveLine.window().columns, ink: Ink(stderrPalette)),

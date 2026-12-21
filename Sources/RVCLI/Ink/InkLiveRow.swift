@@ -137,10 +137,12 @@ struct InkLanded: Equatable, Sendable {
     var warned = false
     /// Grey words in the time's place (`next start tries again`).
     var note: String?
+    /// The end of the detail that is amber (`Resend missing`).
+    var amber: String?
 
     init(
         _ label: String, _ detail: String, seconds: Double?, short: String? = nil, failed: Bool = false,
-        warned: Bool = false, note: String? = nil
+        warned: Bool = false, note: String? = nil, amber: String? = nil
     ) {
         self.label = label
         self.detail = detail
@@ -149,6 +151,14 @@ struct InkLanded: Equatable, Sendable {
         self.failed = failed
         self.warned = warned
         self.note = note
+        self.amber = amber
+    }
+
+    /// The detail, its amber end in amber when it was not cut off.
+    private func painted(_ detail: String, ink: Ink) -> String {
+        guard let amber, amber.isEmpty == false, detail.hasSuffix(amber) else { return ink.detail(detail) }
+        let start = String(detail.dropLast(amber.count))
+        return (start.isEmpty ? "" : ink.detail(start)) + ink.warn(amber)
     }
 
     /// `0.3s`, `14m 06s`; a step under a tenth of a second reads `0.1s`
@@ -167,16 +177,16 @@ struct InkLanded: Equatable, Sendable {
         let wide = columns >= InkLiveRow.wideColumns
         var detail = wide ? self.detail : short ?? self.detail
         guard let time else {
-            return "\(mark) " + InkLiveRow.padded(label) + ink.detail(InkLiveRow.cut(detail, to: room - lead))
+            return "\(mark) " + InkLiveRow.padded(label) + painted(InkLiveRow.cut(detail, to: room - lead), ink: ink)
         }
         if wide {
             detail = InkLiveRow.cut(detail, to: max(1, room - lead - time.count - 2))
             let gap = room - lead - detail.count - time.count
-            return "\(mark) " + InkLiveRow.padded(label) + ink.detail(detail)
+            return "\(mark) " + InkLiveRow.padded(label) + painted(detail, ink: ink)
                 + String(repeating: " ", count: max(2, gap)) + ink.detail(time)
         }
         detail = InkLiveRow.cut(detail, to: max(1, room - lead - time.count - 3))
-        return "\(mark) " + InkLiveRow.padded(label) + ink.detail(detail + " [\(time)]")
+        return "\(mark) " + InkLiveRow.padded(label) + painted(detail, ink: ink) + ink.detail(" [\(time)]")
     }
 }
 

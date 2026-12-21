@@ -142,6 +142,7 @@ final class SecretLaunchBroker: @unchecked Sendable {
     }
 
     var gatewayPort: Int? { gateway.port }
+    var keyDirectory: URL { configDirectory }
 
     /// Resolves `names` for one launch. Secrets whose `agents` filter
     /// excludes `agent` are skipped, mirroring keychain entries. Any other
@@ -361,6 +362,13 @@ final class SecretLaunchBroker: @unchecked Sendable {
 
     func revoke(_ lease: SecretLease) {
         gateway.revoke(lease.placeholders)
+    }
+
+    /// The gateway's port, starting it when nothing is leased yet: a box
+    /// relays it from the start, for a key that arrives later.
+    func startedGatewayPort(preferring port: Int? = nil) -> Int? {
+        guard case .success = gateway.start(preferring: port) else { return nil }
+        return gateway.port
     }
 
     /// The gateway's base URL for `secret`, starting the gateway if needed.

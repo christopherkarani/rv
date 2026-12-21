@@ -26,9 +26,16 @@ package enum BoxMCPBridge {
         package var port: Int
         package var token: String
         package var servers: [String]
+        /// This launch's own key desk (``BoxKeyDesk/id``): two agents in one
+        /// project share the bridge, and each has its own.
+        var desk: String?
     }
 
     private static let listeners = Mutex<[String: Endpoint]>([:])
+    private static let desks = Mutex<[String: BoxKeyDesk]>([:])
+    /// The stand-in for every server added after the agent started; its
+    /// tool list grows when one is.
+    package static let laterServer = "rv"
     static let maximumLineBytes = 512
 
     /// The bridge for `project`, started once; nil when no Mac-only server
@@ -38,24 +45,41 @@ package enum BoxMCPBridge {
     /// The listener serves every name any agent of the project asked for;
     /// the endpoint returned names only this agent's. `preferredPort`: the
     /// port the project's warm VM relays (``BoxWarmPorts``), tried first.
+    /// `keys`: rv's own server for asking for a key (``BoxKeyDesk``); with
+    /// it comes ``laterServer``, for servers added while the agent runs.
     package static func ensure(
-        project: String, hostHome: String, agent: BoxAgentLogin = .claude, preferredPort: Int? = nil
+        project: String, hostHome: String, agent: BoxAgentLogin = .claude, preferredPort: Int? = nil,
+        keys: BoxKeyDesk? = nil
     ) -> Endpoint? {
-        let servers = bridgeable(hostHome: hostHome, agent: agent)
+        var servers = bridgeable(hostHome: hostHome, agent: agent)
+        var desk: String?
+        if let keys {
+            // A server of the user's own by one of these names is theirs.
+            let taken = Set(servers + configured(agent: agent, hostHome: hostHome).all)
+            let ours = [BoxKeyDesk.serverName, laterServer].filter { taken.contains($0) == false }
+            servers += ours
+            if ours.contains(BoxKeyDesk.serverName) {
+                desk = keys.id
+                desks.withLock { $0[keys.id] = keys }
+            }
+        }
         guard servers.isEmpty == false, let rv = rvCommand() else { return nil }
         return listeners.withLock { listeners in
             if var known = listeners[project] {
                 known.servers = Array(Set(known.servers).union(servers)).sorted()
                 listeners[project] = known
-                return Endpoint(port: known.port, token: known.token, servers: servers)
+                return Endpoint(port: known.port, token: known.token, servers: servers, desk: desk)
             }
             let token = newToken()
             guard let port = listen(token: token, rv: rv, hostHome: hostHome, project: project, preferredPort: preferredPort)
             else { return nil }
             listeners[project] = Endpoint(port: port, token: token, servers: servers)
-            return Endpoint(port: port, token: token, servers: servers)
+            return Endpoint(port: port, token: token, servers: servers, desk: desk)
         }
     }
+
+    /// The launch `desk` served is over.
+    static func forget(_ desk: BoxKeyDesk) { desks.withLock { $0[desk.id] = nil } }
 
     /// The servers rv's gateway config lists that this agent's box does not
     /// run itself, sorted: the Mac-only ones of the agent's own config, and
@@ -137,7 +161,8 @@ package enum BoxMCPBridge {
     }
 
     static func standInArguments(_ name: String, _ endpoint: Endpoint) -> [String] {
-        ["-c", clientScript, String(endpoint.port), endpoint.token, name]
+        let asked = name == BoxKeyDesk.serverName ? endpoint.desk.map(deskName) ?? name : name
+        return ["-c", clientScript, String(endpoint.port), endpoint.token, asked]
     }
 
     /// Claude's command with `--mcp-config <file>` in front of its own
@@ -264,11 +289,29 @@ package enum BoxMCPBridge {
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         _ = setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         guard let line = readLine(client),
-            let server = acceptedServer(line, token: token, servers: listeners.withLock { $0[project]?.servers ?? [] })
+            let server = acceptedServer(
+                line, token: token,
+                servers: listeners.withLock { $0[project]?.servers ?? [] } + desks.withLock { $0.keys.map(deskName) })
         else { return }
         timeout = timeval(tv_sec: 0, tv_usec: 0)
         _ = setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        _ = spawnServe(rv: rv, server: server, socket: client, hostHome: hostHome)
+        if let desk = desks.withLock({ desks in desks.values.first { deskName($0.id) == server } }) {
+            desk.serve(client)
+            return
+        }
+        let names = listeners.withLock { $0[project]?.servers ?? [] }
+        _ = spawnServe(rv: rv, words: serveWords(server, beside: names), socket: client, hostHome: hostHome)
+    }
+
+    /// How a box names one launch's key desk to the bridge.
+    private static func deskName(_ id: String) -> String { "\(BoxKeyDesk.serverName).\(id)" }
+
+    /// `rv mcp serve`'s words for one stand-in: its server, or for
+    /// ``laterServer`` every server but the ones with a stand-in already.
+    static func serveWords(_ server: String, beside names: [String]) -> [String] {
+        guard server == laterServer else { return ["--server", server] }
+        return names.filter { $0 != laterServer && $0 != BoxKeyDesk.serverName }.flatMap { ["--except", $0] }
+            + ["--except", laterServer]
     }
 
     /// The bridged server named by `rv-mcp <token> <name>`, or nil.
@@ -301,9 +344,9 @@ package enum BoxMCPBridge {
         return nil
     }
 
-    /// `rv mcp serve --server <name>` with the socket as its stdin and
+    /// `rv mcp serve <words>` with the socket as its stdin and
     /// stdout, stderr to /dev/null, in its own process group; waits for it.
-    private static func spawnServe(rv: String, server: String, socket: Int32, hostHome: String) -> Int32? {
+    private static func spawnServe(rv: String, words: [String], socket: Int32, hostHome: String) -> Int32? {
         #if canImport(Darwin)
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
@@ -320,7 +363,7 @@ package enum BoxMCPBridge {
         _ = posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
         _ = posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
         _ = posix_spawnattr_setpgroup(&attributes, 0)
-        let arguments = [rv, "mcp", "serve", "--server", server]
+        let arguments = [rv, "mcp", "serve"] + words
         var environment = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=\(hostHome)"]
         if let user = ProcessInfo.processInfo.environment["USER"] { environment.append("USER=\(user)") }
         let argv = arguments.map { strdup($0) } + [nil]

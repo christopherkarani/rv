@@ -260,6 +260,30 @@ Rules, from the source:
   it and its live descendants can spend the placeholders, through
   serve's own gateway.
 
+## Keys in a box
+
+`rv claude` (and the other box agents) starts with your keys as
+placeholders. A project with a `.env.schema` gets the keys it lists; any
+other project gets every key in rv's own store. Left out: live keys you
+have not allowed in that project, keys kept to other agents, and the key of
+the agent's own provider, which would replace its sign-in. A key in one of
+the project's own `.env` files stays the project's.
+
+- **A key it needs and does not have.** The agent calls `need_key` on the
+  `keys` server rv adds to its box and carries on. You get one Mac
+  notification with the command, such as `rv keys add stripe`.
+- **A key added while it works** reaches the box within a few seconds, with
+  no restart. New shell commands have it. In a project with a list, only a
+  listed key arrives by itself; one the agent asked for arrives too.
+- **Servers added while it works** (`rv mcp add`) appear under the box's
+  `rv` server.
+- **Libraries that ignore the address rv sets** (`stripe` for Node,
+  `twilio` for Python) work too: the box answers for `api.stripe.com` and
+  `api.twilio.com` itself, with a certificate that exists only in that one
+  VM, covers only those two names and is gone when the VM stops. See
+  [Known limits](known-limits.md#the-secrets-gateway) for the ones that
+  still fail.
+
 ## App logins, once
 
 `rv auth vercel login` imports the Vercel or

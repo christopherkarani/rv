@@ -99,7 +99,7 @@ enum KeysBoard {
 
     /// The word a person types for a service: `stripe`, or the name itself.
     static func typed(_ service: KeyService) -> String {
-        KeyBook.find(service.id) == nil ? field(service.usualName) : service.id
+        field(service.typed)
     }
 
     // MARK: Render

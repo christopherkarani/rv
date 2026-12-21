@@ -373,7 +373,7 @@ func spawnSeatbeltProcess(
     admission: RuntimeAdmissionConfiguration,
     egressProxyPort: Int? = nil,
     egressProxyCredential: EgressProxyCredential? = nil,
-    secretGatewayPort: Int? = nil,
+    secretGatewayPort: Int? = nil, boxKeys: BoxKeyDesk? = nil,
     host: HookHost? = nil,
     stagingAgent: DefinitionStagingTag? = nil,
     keychain: [(name: String, value: String)] = [],
@@ -390,7 +390,7 @@ func spawnSeatbeltProcess(
         admission: admission,
         egressProxyPort: egressProxyPort,
         egressProxyCredential: egressProxyCredential,
-        secretGatewayPort: secretGatewayPort,
+        secretGatewayPort: secretGatewayPort, boxKeys: boxKeys,
         host: host,
         stagingAgent: stagingAgent,
         keychain: keychain,
@@ -415,7 +415,7 @@ func spawnSeatbeltProcess(
         admission: admission,
         egressProxyPort: egressProxyPort,
         egressProxyCredential: egressProxyCredential,
-        secretGatewayPort: secretGatewayPort,
+        secretGatewayPort: secretGatewayPort, boxKeys: boxKeys,
         host: host,
         stagingAgent: stagingAgent,
         keychain: keychain,
@@ -451,7 +451,7 @@ func spawnSeatbeltProcessBody(
     admission: RuntimeAdmissionConfiguration,
     egressProxyPort: Int? = nil,
     egressProxyCredential: EgressProxyCredential? = nil,
-    secretGatewayPort: Int? = nil,
+    secretGatewayPort: Int? = nil, boxKeys: BoxKeyDesk? = nil,
     host: HookHost? = nil,
     stagingAgent: DefinitionStagingTag? = nil,
     keychain: [(name: String, value: String)] = [],
@@ -640,12 +640,12 @@ func spawnSeatbeltProcessBody(
         guard let home = hostEnvironment["HOME"], home.hasPrefix("/") else {
             return .failure(.lifetimeBoundaryFailed)
         }
-        let guest = microVMRuntimeEnvironment(
+        var guest = microVMRuntimeEnvironment(
             hostEnvironment: hostEnvironment,
             resources: request.resources,
             egressProxyPort: egressProxyPort,
             egressProxyCredential: egressProxyCredential,
-            keychain: keychain
+            keychain: keychain, answersSites: guestKind == .linux && microVMBoxSeat(profile: microVM, command: request.command) != nil
         )
         // No placeholders for a macOS guest (Seatbelt inside) or a box seat
         // (a copy: stubs would fake a `.git`; the way home guards it).
@@ -671,7 +671,8 @@ func spawnSeatbeltProcessBody(
                 stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind), project: seat.id)
             (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
                 agent: agent, lease: keychain, layout: layout, workspace: workspace, hostHome: home,
-                egressPort: egressProxyPort, gatewayPort: secretGatewayPort)
+                egressPort: egressProxyPort, gatewayPort: secretGatewayPort, keys: boxKeys)
+            if boxKeys != nil, let homeStage { guest = guest.adding(BoxKeyDesk.shellEnvironment(token: homeStage)) }
         }
         let relayPorts = [egressProxyPort, secretGatewayPort, mcpBridge?.port].compactMap { $0 }
         let command = microVMSpawnCommand(

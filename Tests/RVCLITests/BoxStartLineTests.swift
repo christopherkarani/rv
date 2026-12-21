@@ -149,6 +149,26 @@ struct BoxStartLineTests {
         #expect(BoxStartLine.keysDetail(one, keys: 3, short: true) == "3 keys as stand-ins")
     }
 
+    /// The approved page's box start: `4 ready · Resend missing`.
+    @Test func theKeysStepCountsTheProjectsKeysAndNamesTheMissing() {
+        var summary = BoxStartSummary(agent: "claude")
+        summary.projectKeys = 4
+        #expect(BoxStartLine.keysDetail(summary, keys: 4) == "4 ready")
+        summary.missingKeys = ["Resend"]
+        #expect(BoxStartLine.keysDetail(summary, keys: 4) == "4 ready · Resend missing")
+        summary.missingKeys = ["Resend", "Exa", "Stripe", "Groq"]
+        #expect(BoxStartLine.missingWords(summary) == "Resend, Exa and 2 more missing")
+        summary.projectKeys = 0
+        summary.missingKeys = ["Resend"]
+        #expect(BoxStartLine.keysDetail(summary, keys: 0) == "Resend missing")
+        let row = InkLanded(
+            "Keys", "4 ready · Resend missing", seconds: 0.1, note: "claude starts either way", amber: "Resend missing")
+        #expect(row.text(columns: 80, ink: Ink(plain)).hasPrefix("✓ Keys      4 ready · Resend missing "))
+        #expect(row.text(columns: 80, ink: Ink(plain)).hasSuffix(" claude starts either way"))
+        let many = BoxStartSummary(agent: "claude", servers: (1...16).map { "s\($0)" })
+        #expect(BoxStartLine.serversDetail(many, wall: .linux) == "16 servers")
+    }
+
     @Test func theMCPStepNamesWhatTheBoxReachesThroughRv() {
         let summary = BoxStartSummary(agent: "claude", servers: ["wax"], github: true)
         #expect(BoxStartLine.serversDetail(summary, wall: .linux) == "wax, gh · through rv")

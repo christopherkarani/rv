@@ -1,4 +1,5 @@
 import Foundation
+import RVIsolation
 
 /// Whose key a copied value is, for `rv keys add`: `KeyFingerprint`'s four
 /// providers first, then the other services whose keys start with a mark of

@@ -339,6 +339,9 @@ final class BoxMachine: Sendable {
         // recorded as what the Mac gave (BoxLandedSettle).
         let settles = BoxLandedSettle.claim(layout: options.boxLayout)
         for line in try await runGuestInit(container: container, plan: plan, settles: settles) { note(line) }
+        if await answerSites(container: container) == false {
+            note("this box can't answer for \(BoxLocalCertificate.sites.joined(separator: " and ")); their own libraries fail here")
+        }
         if settles { BoxLandedSettle.finish(layout: options.boxLayout) }
         if !record.seeded || record.image != options.image {
             var updated = record
@@ -351,7 +354,7 @@ final class BoxMachine: Sendable {
         teardown.add { publish.stop() }
         let ports = BoxPortForwarder.start(
             hostSocket: forwardSocket, project: options.project, layout: options.boxLayout,
-            reserved: Set(plan.relayPorts + plan.publishPorts), activity: activity)
+            reserved: Set(plan.relayPorts + plan.publishPorts + [BoxLocalCertificate.port]), activity: activity)
         teardown.add { ports.stop() }
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
@@ -385,6 +388,26 @@ final class BoxMachine: Sendable {
             throw SetupError("box setup failed (exit \(status.exitCode))\(detail.isEmpty ? "" : ": \(detail)")")
         }
         return BoxGuestInitOutput.ownerLines(output.text)
+    }
+
+    /// ``BoxLocalCertificate``'s process, as root, for the VM's whole life:
+    /// no launch waits for its end. False when it did not come up; the box
+    /// then runs without it.
+    private static func answerSites(container: LinuxContainer) async -> Bool {
+        let ready = ReadyLatch()
+        var process = LinuxProcessConfiguration()
+        process.arguments = BoxLocalCertificate.arguments(stages: BoxHomeStage.guestDirectory)
+        process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
+        process.workingDirectory = "/"
+        process.user = User()
+        process.capabilities = .allCapabilities
+        process.terminal = false
+        process.stdout = ready
+        process.stderr = CapturedOutput()
+        guard let sites = try? await container.exec("rv-box-sites", configuration: process),
+            (try? await sites.start()) != nil
+        else { return false }
+        return await waitReady(ready)
     }
 
     /// The guest command for one session, as the image's user.

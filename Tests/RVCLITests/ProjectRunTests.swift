@@ -103,6 +103,22 @@ struct ProjectRunTests {
         #expect(log.became.withLock { $0 } != nil, "the app starts either way")
     }
 
+    @Test func anAgentsRunWithoutAKeyTellsThePersonOnceADay() throws {
+        let fixture = try SecretsCLIFixture()
+        let shop = try shop(fixture)
+        let told = Mutex<[String]>([])
+        for _ in 0..<2 {
+            _ = ProjectRun.run(
+                ["env", "x"], secrets: fixture.environment(), environment: ["PATH": "/usr/bin:/bin"], directory: shop,
+                home: fixture.directory.appendingPathComponent("home"), ink: Ink(colorOffPalette),
+                seams: ProjectRun.Seams(
+                    caller: .agent, agent: "codex", notify: { text in told.withLock { $0.append(text) } }, say: { _ in }, ask: { _ in 0 },
+                    become: { _, _, _ in .spawnFailed("test") }, standIns: { _, _ in .success(0) }))
+        }
+        #expect(told.withLock { $0 } == ["codex in shop needs your Stripe key. Add it: rv keys add stripe"])
+        #expect(KeyProjects.load(fixture.directory)?.projects[shop.path]?.asks.map(\.name).contains("OPENAI_API_KEY") == true)
+    }
+
     @Test func aProjectWithNoListIsOfferedOneOnce() throws {
         let fixture = try SecretsCLIFixture()
         let env = "PORT=3000\nSTRIPE_SECRET_KEY=\(FakeKeys.stripeTest)\n"

@@ -139,6 +139,10 @@ enum ProjectRun {
 
     struct Seams: Sendable {
         var caller: Caller
+        /// The agent above, as its person knows it; nil when none is known
+        /// (a CI job), and then nobody is told what is missing.
+        var agent: String?
+        var notify: @Sendable (String) -> Void = SpendNotice.post
         var say: @Sendable (String) -> Void
         var ask: @Sendable (InkChoice) -> Int
         /// Becomes the command. Returns only when it could not start.
@@ -179,6 +183,11 @@ enum ProjectRun {
             libraries: seams.caller == .agent ? libraries(in: project.root) : [])
         switch seams.caller {
         case .agent:
+            if let agent = seams.agent {
+                BoxKeyNotice.missing(
+                    plan.without.filter { $0.why == .missing }.map(\.name), agent: agent, project: project.root.path,
+                    configDirectory: secrets.configDirectory, notify: seams.notify)
+            }
             for line in lines(plan, caller: .agent, kinds: kinds(plan.given, live: live, values: [:], kept: configuration), ink: ink) { seams.say(line) }
             if plan.given.isEmpty { return .failure(seams.become(executable, command, environment)) }
             return seams.standIns(plan.given, project.root.path)
@@ -229,16 +238,19 @@ enum ProjectRun {
         let environment = ProcessInfo.processInfo.environment
         let ctx = CommandContext.current(command: "run", json: false, robot: false, plain: false, noColor: false)
         let screen = ProtectScreen(ctx: ctx)
+        let marked = AgentHostMarkers.underAnAgent(in: environment)
+        let agentAbove = CallingAgentProcess.isAbove()
         let caller = caller(
             interactive: isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1,
-            marked: AgentHostMarkers.underAnAgent(in: environment) || (environment["CI"] ?? "").isEmpty == false,
-            agentAbove: CallingAgentProcess.isAbove())
+            marked: marked || (environment["CI"] ?? "").isEmpty == false, agentAbove: agentAbove)
+        let agent = marked || agentAbove
+            ? AgentHostMarkers.callingHosts(in: environment).map(\.rawValue).sorted().first ?? "An agent" : nil
         let directory = FileManager.default.currentDirectoryPath
         return run(
             command, secrets: .live(home: home), environment: environment, directory: URL(fileURLWithPath: directory, isDirectory: true),
             home: URL(fileURLWithPath: home.rawValue, isDirectory: true), ink: screen.ink,
             seams: Seams(
-                caller: caller, say: { RunCommandRun.writeStderr($0) }, ask: { $0.ask() }, become: become,
+                caller: caller, agent: agent, say: { RunCommandRun.writeStderr($0) }, ask: { $0.ask() }, become: become,
                 standIns: { names, project in
                     SecretRunContext.production(
                         environment: environment, directory: directory, notice: { RunCommandRun.writeStderr($0) }

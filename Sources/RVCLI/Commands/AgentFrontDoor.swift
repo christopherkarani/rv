@@ -316,10 +316,15 @@ enum BoxAgentFrontDoor {
                 FileHandle.standardError.write(Data(text.utf8))
             }
             let keysSeconds = BoxRun.seconds(since: wiringBegan)
+            let own = choice.wall == .linux
+                ? agent.map { projectKeys(agent: $0, project: project, held: wired.held, home: home) } : nil
             func facts(servers: [String]) -> BoxStartSummary {
-                startSummary(
+                var summary = startSummary(
                     agent: word, wall: choice.wall, held: wired.held, servers: servers, keys: keys,
                     started: started, project: project, directory: directory, home: BoxRun.canonical(home.rawValue))
+                summary.projectKeys = own?.ready ?? 0
+                summary.missingKeys = own?.missing ?? []
+                return summary
             }
             // Any question has been asked: the header, then what is done.
             live.resume()
@@ -330,10 +335,12 @@ enum BoxAgentFrontDoor {
                 stepLines.drop("Mac")
             }
             let keyFacts = facts(servers: [])
-            let keyCount = keyFacts.logins + (keyFacts.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            let keyCount = keyFacts.logins + keyFacts.projectKeys + (keyFacts.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            let missing = BoxStartLine.missingWords(keyFacts)
             stepLines.done(
                 "Keys", BoxStartLine.keysDetail(keyFacts, keys: keyCount), seconds: keysSeconds,
-                short: BoxStartLine.keysDetail(keyFacts, keys: keyCount, short: true))
+                short: BoxStartLine.keysDetail(keyFacts, keys: keyCount, short: true),
+                note: missing.map { _ in "\(word) starts either way" }, amber: missing)
             // The pickup only asks in a window of its own: its spinner stays,
             // and a line it says lands above the rows.
             let mcpBegan = ContinuousClock.now
