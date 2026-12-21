@@ -1,3 +1,4 @@
+import Foundation
 /// The shell structure the observe floor needs, read the way the shell
 /// reads it: quotes (`'…'`, `"…"`, `$'…'` with its escapes, backticks),
 /// `$(…)`/`<(…)`/`>(…)`/`=(…)`/`$((…))` nesting, `{ … }` and `( … )`

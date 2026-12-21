@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVIPC
 
 /// F4b: only `rv rule` on this machine gives a rule an end. A share is
 /// permanent, so it can never bring a one-hour rule that replaces the

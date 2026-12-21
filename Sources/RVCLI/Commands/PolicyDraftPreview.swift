@@ -1,5 +1,6 @@
 import RVDomain
 import RVTheme
+import Foundation
 
 /// The draft preview as the artifact shows it: the verdict as glyph and
 /// verb, the command in bold, the branch after a dim arrow, then the rule
