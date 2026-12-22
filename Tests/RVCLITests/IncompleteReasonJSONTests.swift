@@ -33,20 +33,25 @@ struct IncompleteReasonJSONTests {
         return dir
     }
 
-    /// 7 separators, 3 pipes, a `{ …; }` group with a nested `||`: `npm
-    /// install` may read a manifest the command writes first, so rv can't
-    /// tell which lifecycle scripts run.
-    @Test("an install rv can't follow says so, with its code", arguments: [CLIKind.test, .explain])
-    func installAfterInitNamesItself(kind: CLIKind) async throws {
+    /// 7 separators, 3 pipes, a `{ …; }` group with a nested `||`: an
+    /// install after `rm node_modules` in a folder that is no repository.
+    /// `npm install` may read a manifest the command writes first, so rv
+    /// can't tell which lifecycle scripts run; the `rm` is the first thing
+    /// rv reports (`builtin.action:unresolved-path`). Since package scripts rv can't
+    /// see run on the host's stop list (Chris, 22 Dec 2026, "Run it and
+    /// log it"), the unfinished script check no longer stops the command
+    /// first, so the report names the `rm`; both run and are logged.
+    @Test("an install after an rm outside a repo reports the rm", arguments: [CLIKind.test, .explain])
+    func installAfterRemoveNamesTheRemove(kind: CLIKind) async throws {
         let place = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: place) }
         let command = "cd \(place.path) && [ -L node_modules ] && rm node_modules && "
             + "{ [ -f package.json ] || npm init -y >/dev/null; } && npm install @acme/lib@1.2.3 2>&1 | tail -15; "
             + "ls -ld node_modules; ls node_modules/@acme"
         let object = try await Self.json(kind, command, cwd: place.path)
-        #expect(object["decision"] as? String == "indeterminate", "\(object)")
-        #expect(object["reason_code"] as? String == "packageScriptUnresolved", "\(object)")
-        #expect(object["reason"] as? String == packageScriptUnresolvedSentence, "\(object)")
+        #expect(object["decision"] as? String == "deny", "\(object)")
+        #expect(object["rule_id"] as? String == "builtin.action:unresolved-path", "\(object)")
+        // Each unfinished reason's code and sentence: RobotPayloadTests.
     }
 
     /// 12 lines: a helper whose text names globally installed packages'
