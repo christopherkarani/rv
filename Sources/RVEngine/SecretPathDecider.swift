@@ -56,13 +56,18 @@ public struct SecretPathDecider: Sendable {
     /// `relaxesRVReads`: false when the command as given may run another
     /// program under a reader's name or move `~` (`readsRVFolderPlainly`);
     /// then no read of rv's folder is let through as a read.
+    ///
+    /// `readsListings`: a later word may read a listing's names back
+    /// (`ls x; cat $_`, `| while read`, `RVFolderReadGate.mayReadListingBack`);
+    /// then a listed name counts as read.
     func firstHit(
-        in view: MatchingView, topLevel: [String]? = nil, relaxesRVReads: Bool = true, memo: inout EvaluationMemo
+        in view: MatchingView, topLevel: [String]? = nil, relaxesRVReads: Bool = true, readsListings: Bool = false,
+        memo: inout EvaluationMemo
     ) -> RuleMatch? {
         SecretPathGuard.firstHit(
             in: view,
             catalog: catalog,
-            includeMetadata: includeMetadata,
+            includeMetadata: includeMetadata || readsListings,
             resolution: resolution,
             exempts: { path, rule in allowPaths.exempts(path, rule: rule, home: home) },
             topLevel: topLevel,
@@ -75,8 +80,11 @@ public struct SecretPathDecider: Sendable {
     /// with `~` where it was: every reader named by a path lies in a system
     /// program folder (`namedProgramsAreSystemOnes`), and nothing moves
     /// `HOME`, `PATH` or a name's meaning (`readersAreTrusted`).
+    /// It also passes the one gate every rv-folder relaxation passes
+    /// (`RVFolderReadGate`): only readers, no carrier.
     static func readsRVFolderPlainly(_ command: ShellCommand) -> Bool {
-        SecretPathGuard.readersAreTrusted(command.rawValue) && namedProgramsAreSystemOnes(command.rawValue)
+        RVFolderReadGate.allows(command.rawValue)
+            && SecretPathGuard.readersAreTrusted(command.rawValue) && namedProgramsAreSystemOnes(command.rawValue)
     }
 
     /// Tightens an allow outcome to a secret-path deny when the guard
@@ -90,7 +98,8 @@ public struct SecretPathDecider: Sendable {
     /// `topLevel`: the matching views of the command's top-level pieces
     /// (`topLevelViews`), when the caller has the command.
     func fold(
-        _ result: EvaluationResult, topLevel: [String]? = nil, relaxesRVReads: Bool = true, memo: inout EvaluationMemo
+        _ result: EvaluationResult, topLevel: [String]? = nil, relaxesRVReads: Bool = true, readsListings: Bool = false,
+        memo: inout EvaluationMemo
     ) -> EvaluationResult {
         switch result.outcome {
         case .quickRejected, .plain, .safeOnly, .hit:
@@ -99,7 +108,8 @@ public struct SecretPathDecider: Sendable {
             return result
         }
         guard let matched = firstHit(
-            in: result.matchingView, topLevel: topLevel, relaxesRVReads: relaxesRVReads, memo: &memo)
+            in: result.matchingView, topLevel: topLevel, relaxesRVReads: relaxesRVReads, readsListings: readsListings,
+            memo: &memo)
         else {
             return result
         }
@@ -133,7 +143,8 @@ public struct SecretPathDecider: Sendable {
         }
         let topLevel = topLevelViews(command, memo: &memo)
         let plain = Self.readsRVFolderPlainly(command)
-        let folded = fold(result, topLevel: topLevel, relaxesRVReads: plain, memo: &memo)
+        let listings = RVFolderReadGate.mayReadListingBack(command.rawValue)
+        let folded = fold(result, topLevel: topLevel, relaxesRVReads: plain, readsListings: listings, memo: &memo)
         guard folded == result, escalatesToAliasPass(result) else { return folded }
         // The Linux secret store is a keyring reached over D-Bus, not a path.
         if catalog.rules.isEmpty == false, memo.touchesSecretService(command) {
@@ -176,7 +187,8 @@ public struct SecretPathDecider: Sendable {
         let revealed = memo.secretScanView(command)
         let revealedTop = topLevel + topLevelViews(command, revealing: true, memo: &memo)
         guard revealed != result.matchingView,
-              var matched = firstHit(in: revealed, topLevel: revealedTop, relaxesRVReads: plain, memo: &memo)
+              var matched = firstHit(
+                  in: revealed, topLevel: revealedTop, relaxesRVReads: plain, readsListings: listings, memo: &memo)
         else { return folded }
         matched.searchText = result.matchingView.rawValue
         return EvaluationResult(

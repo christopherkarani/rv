@@ -186,7 +186,10 @@ enum HostStopList {
         guard case .deny(let deny) = result.decision, deny.ruleID == rvConfigRule,
               let read = reader.segmentVerdict,
               let split = DataHeredocs.interpreterPrograms(command.rawValue), split.programs.isEmpty == false,
-              split.programs.allSatisfy({ ProgramSecretRead.names($0) == false })
+              split.programs.allSatisfy({ ProgramSecretRead.names($0) == false }),
+              // The shell around the programs passes the same gate as any
+              // read of rv's folder: no carrier (`| xargs cat`, `$_`).
+              RVFolderReadGate.allowsShellParts(split.shell)
         else { return nil }
         let shell = ShellCommand(rawValue: split.shell)
         let verdict = read(shell)

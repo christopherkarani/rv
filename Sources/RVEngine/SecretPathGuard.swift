@@ -88,10 +88,13 @@ enum SecretPathGuard {
             // comes back, the rest stays as typed.
             let dated = writingRunTimeDates(view)
             let atTop = TopLevelSegments(view: dated, pieces: (topLevel ?? []).map(writingRunTimeDates))
-            var read = blankingUnconsumedListings(memo.segments(of: dated), in: dated, atTop: atTop)
+            var read = dated
             // A command that moves `~` or a reader's name (`for HOME in
-            // …`, `PATH=…`, a function) reads nothing as rv's folder.
+            // …`, `PATH=…`, a function), or that the rv-folder gate refuses
+            // (`relaxesRVReads`, `RVFolderReadGate`), reads nothing as rv's
+            // folder and blanks no listing.
             if relaxesRVReads, readersAreTrusted(dated) {
+                read = blankingUnconsumedListings(memo.segments(of: read), in: read, atTop: atTop)
                 read = blankingReadableRVLogs(memo.segments(of: read), in: read, atTop: atTop)
                 read = blankingRVConfigCD(memo.segments(of: read), in: read, atTop: atTop)
                 read = blankingRVConfigForLoops(memo.segments(of: read), in: read, atTop: atTop)

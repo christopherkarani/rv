@@ -28,8 +28,6 @@ struct RealShapesRound5Tests {
             "L=/tmp/rv-r5-build; mkdir -p $L; c(){ sed -E $'s/\\x1b\\\\[[0-9;]*m//g' $L/$1.raw > $L/$1.txt; }\nfor p in app cli; do swift build --product $p > $L/$p.raw 2>&1; echo \"== $p exit $?\"; c $p; grep -E '^error:' $L/$p.txt | head -30; done",
             "S=Sources; n=$(grep -n 'func watch' $S/a.swift | cut -d: -f1); echo \"line $n\"; sed -n \"$((n-8)),$((n+190))p\" $S/a.swift",
             "n=$(git show HEAD:README.md | grep -n \"hello \\[\" | head -1 | cut -d: -f1); git show HEAD:README.md | sed -n \"$((n-3)),$((n+14))p\"",
-            "H=$(git rev-parse --short=9 HEAD); echo \"(now) $H\"; tail -2 ~/.config/rv/box-landings.jsonl | cut -c1-220",
-            "W=$(cat /tmp/rv-r5.win); echo \"window $W (busy)\"; grep '\"agent\":\"pi\"' ~/.config/rv/box-landings.jsonl | tail -3 | cut -c1-260",
             // A sed script naming rv's install is text it rewrites, not a write there.
             "sed \"s#'HOME/work/.build/release-stage/rv'#'HOME/.local/bin/rv'#\" /tmp/rv-r5-shot.py > /tmp/rv-r5-shot-i.py",
             // An escaped quote in a grep pattern, lines before a heredoc.
@@ -90,6 +88,10 @@ struct RealShapesRound5Tests {
             "x=$(cat <<'E'\n)\nE\ntail -2 ~/.config/rv/box-landings.jsonl); cat $x",
             "x=$(tail -2 ~/.config/rv/box-landings.jsonl); cat $x; tail -2 ~/.config/rv/box-landings.jsonl",
             "H=$(git rev-parse HEAD); tail -2 ~/.config/rv/seats.json",
+            // A substitution anywhere turns rv's folder reads off
+            // (`RVFolderReadGate`, 22 Dec 2026): these ran before the gate.
+            "H=$(git rev-parse --short=9 HEAD); echo \"(now) $H\"; tail -2 ~/.config/rv/box-landings.jsonl | cut -c1-220",
+            "W=$(cat /tmp/rv-r5.win); echo \"window $W (busy)\"; grep '\"agent\":\"pi\"' ~/.config/rv/box-landings.jsonl | tail -3 | cut -c1-260",
             "H=$(git rev-parse HEAD); echo \"(x)\"; tail -2 ~/.config/rv/box-landings.jsonl > ~/.config/rv/config.json",
             // A sed that writes rv's install, however its script reads.
             "sed 's/a/b/' /tmp/a > HOME/.local/bin/rv",

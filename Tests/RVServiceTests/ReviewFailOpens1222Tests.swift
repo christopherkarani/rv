@@ -42,6 +42,33 @@ struct ReviewFailOpens1222Tests {
         "cd ~/.config/rv; cd /tmp || true; cat mcp.json",
         "cd ~/.config/rv; cd /tmp && true; cat mcp.json",
         "cd ~/.config/rv; (cd /tmp && true); cat mcp.json",
+        // Second review (22 Dec): rv's verdict text run by a shell
+        // after a wrapper or substitution.
+        "rv why 'rm -rf ~' | nice sh",
+        "rv why 'rm -rf ~' | timeout 9 bash",
+        "rv why 'rm -rf ~' | busybox sh",
+        "rv why 'rm -rf ~' > >(sh)",
+        "rv why 'rm -rf ~' | tee >(sh)",
+        "rv why 'rm -rf ~' | $SHELL",
+        // `$_`, the last word of the command before.
+        "tail -1 ~/.config/rv/judge-log.jsonl; cat ${_%/*}/mcp.json",
+        "ls ~/.config/rv/mcp.json; cat $_",
+        "for d in ~/.config/rv/mcp.json; do ls $d; done; cat $_",
+        "ls -la ~/.config/rv/microvm/projects/abc; cat $_/home.ext4 | strings",
+        // `printf -v` sets a name the scan never sees set.
+        "for d in ~/.config/rv/mcp.json; do printf -v x %s $d; done; cat $x",
+        "cd ~/.config/rv/microvm/projects/abc; for f in vm.json; do printf -v f %s home.ext4; cat $f; done",
+        "h=$(echo HO)ME; cd ~/.config/rv; printf -v $h %s \"$PWD\"; cat ~/mcp.json",
+        // Back to rv's folder through `cd -`, `$OLDPWD` or `~-`.
+        "cd ~/.config/rv && cd /tmp && cd - && cat mcp.json",
+        "cd ~/.config/rv && cd /tmp && cd $OLDPWD && cat mcp.json",
+        "cd ~/.config/rv && cd /tmp && cat $OLDPWD/mcp.json",
+        "cd ~/.config/rv && cd /tmp && cat ~-/mcp.json",
+        // A listing read back by `while read`.
+        "ls -d ~/.config/rv/mcp.json | while read d; do cat $d; done",
+        // zsh's function and alias tables give a reader another body.
+        "functions[tail]='command cat $1:h/mcp.json'; tail -3 ~/.config/rv/judge-log.jsonl",
+        "aliases[tail]='cat ~/.config/rv/mcp.json #'; tail -3 ~/.config/rv/judge-log.jsonl",
     ])
     func stops(command: String) async throws {
         let verdict = try await BoxFolderReadsTests.both(command)

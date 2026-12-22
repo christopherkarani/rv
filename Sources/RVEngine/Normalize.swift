@@ -91,7 +91,9 @@ func applyRoleAwareQuotesDetailed(
     var rvSubcommandPending = false
     var rvReadsCommand = false
     let unquotedDataMaskSafe = tokens.contains { tokenHasShellMeta($0.lexeme) } == false
-    let rvHeadsTrusted = rvHeadIsTrusted(wholeCommand ?? "")
+    // Pack fix 4 applies only to a command the rv-folder gate passes
+    // (`RVFolderReadGate`): rv's verdict text then reaches no shell.
+    let rvHeadsTrusted = wholeCommand.map(RVFolderReadGate.allows) == true && rvHeadIsTrusted(wholeCommand ?? "")
         && rvHeadIsTrusted(tokens.map(\.lexeme).joined(separator: " "))
     let rvHeadText = wholeCommand ?? tokens.map(\.lexeme).joined(separator: " ")
 
