@@ -725,7 +725,9 @@ enum BoxRun {
                 runningNow: runningNow.map { $0 + seats.filter(\.detached).count },
                 restingSince: roster?.restingSince.map { Date(timeIntervalSince1970: $0) })
         }
-        return withHolds(found, holds: BoxHelperProbe.vmHolds() ?? [], inUse: BoxVMMemory.inUse())
+        let holds = BoxHelperProbe.vmHolds() ?? []
+        // No box, no memory to look for in every app's VM.
+        return withHolds(found, holds: holds, inUse: found.isEmpty && holds.isEmpty ? [:] : BoxVMMemory.inUse())
     }
 
     /// Micro-VMs still on: their memory on their box's row, and a row of
