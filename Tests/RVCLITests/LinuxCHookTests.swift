@@ -37,7 +37,7 @@ struct LinuxCHookTests {
         #expect(process.terminationStatus == 0, "linux c-hook-proof failed:\n\(err)\n\(out)")
         #expect(out.contains("linux-clang ok"))
         #expect(out.contains("linux-no-daemon-deny ok"))
-        #expect(out.contains("linux-no-daemon-allow ok"))
+        #expect(out.contains("linux-no-daemon-default-deny ok"))
         #expect(out.contains("linux-no-replay ok"))
         #expect(out.contains("linux-fake-daemon-deny ok"))
         #expect(out.contains("linux-c-hook-proof ok"))

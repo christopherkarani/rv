@@ -102,18 +102,19 @@ linux_c_hook_proof() {
   fi
   printf 'linux-no-daemon-deny ok exit=%s\n' "$st"
 
-  # The default: no daemon runs the call (empty stdout, exit 0) with the
-  # down notice on stderr (SPEC build 29, "rvd down or hung").
+  # The default setting stops here too: under an explicit XDG_RUNTIME_DIR the
+  # miss is connection-failed, never proof that rvd is absent (the build 29
+  # review), and only an absent or stopped rvd lets the call run.
   set +e
   HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" "$out/rv" hook --host grok \
     <"$FIXTURES/deny-git-reset-hard.json" \
-    >"$out/allow.out" 2>"$out/allow.err"
+    >"$out/default.out" 2>"$out/default.err"
   st=$?
   set -e
-  if [[ "$st" -ne 0 || -s "$out/allow.out" ]] || ! grep -q 'rv did not check this' "$out/allow.err"; then
-    fail "no-daemon default must run the call with the down notice (exit $st)"
+  if [[ "$st" -ne 0 ]] || ! grep -q '"decision":"deny"' "$out/default.out"; then
+    fail "no-daemon default under a set XDG_RUNTIME_DIR must deny (exit $st)"
   fi
-  printf 'linux-no-daemon-allow ok exit=%s\n' "$st"
+  printf 'linux-no-daemon-default-deny ok exit=%s\n' "$st"
 
   cp "$out/rv" "$bin/rv"
   chmod 755 "$bin/rv"
