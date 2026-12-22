@@ -128,6 +128,43 @@ struct RealShapesReplayTests {
 
     @Test("a write beside a log redirect into home runs only once the file it replaces is kept")
     func writeBesideRedirectIsCopiedFirst() async throws {
+        // The copy has a wall-clock budget; past it rv runs the command and
+        // notes that no copy was kept, which a loaded runner reaches with a
+        // ten-byte file. Only that note earns another go: an allow with no
+        // copy and no such note fails at once.
+        for _ in 1...10 {
+            let (decision, copies, thesis) = try await Self.writeBesideRedirect()
+            if decision == .allow, copies.contains(where: { $0.notes.contains(UndoSkip.outOfTime.note) }) { continue }
+            let kept = copies.flatMap(\.paths)
+            #expect(decision != .allow || thesis.contains(where: kept.contains), "\(decision), \(copies)")
+            return
+        }
+        Issue.record("the copy ran out of time ten times in a row")
+    }
+
+    @Test("a copy of an outside file that ran out of time is on the list, with only that note")
+    func lateOutsideCopySaysSo() throws {
+        // What `writeBesideRedirectIsCopiedFirst` reads to tell a loaded
+        // runner from a missing copy.
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let folder = try LeanOutsideCopyTests.outsideFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let report = folder.appendingPathComponent("report.txt")
+        try "old report".write(to: report, atomically: true, encoding: .utf8)
+        let store = LeanOutsideCopyTests.store(place)
+        UndoKeeper.keep(
+            UndoRequest(
+                target: .outsidePaths([UndoPath(path: report.path)]), cwd: place.cwd.rawValue, command: "cp",
+                host: "codex", reason: .watched, deadline: .now - .milliseconds(1)),
+            in: store)
+        #expect(store.list().map(\.notes) == [[UndoSkip.outOfTime.note]])
+        #expect(store.list().flatMap(\.paths).isEmpty)
+    }
+
+    /// One run in a fresh home: the verdict, the copies kept, and the names
+    /// the replaced file may be listed under.
+    private static func writeBesideRedirect() async throws -> (Decision, [UndoManifest], [String]) {
         // A real home is never below a temp root, where rv lets any write
         // run: on macOS the test home must be spelled by its real path
         // (`/private/var/…`), or `/var/folders/…/T` reads as temp.
@@ -143,9 +180,8 @@ struct RealShapesReplayTests {
         try "old thesis".write(to: thesis, atomically: true, encoding: .utf8)
         let result = await LeanOutsideCopyTests.apply(
             "cp notes.txt ~/Documents/thesis.docx > ~/work/logs/a.log", place)
-        let kept = LeanOutsideCopyTests.store(place).list().flatMap(\.paths)
         let real = try #require(UndoKeeper.realPath(thesis.path))
-        #expect(result.decision != .allow || kept.contains(real) || kept.contains(thesis.path), "\(kept)")
+        return (result.decision, LeanOutsideCopyTests.store(place).list(), [real, thesis.path])
     }
 
     @Test(
