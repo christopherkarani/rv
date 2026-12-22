@@ -69,6 +69,17 @@ struct ReviewFailOpens1222Tests {
         // zsh's function and alias tables give a reader another body.
         "functions[tail]='command cat $1:h/mcp.json'; tail -3 ~/.config/rv/judge-log.jsonl",
         "aliases[tail]='cat ~/.config/rv/mcp.json #'; tail -3 ~/.config/rv/judge-log.jsonl",
+        // An option that names the file a reader opens (review of 3aa523c8).
+        "cd ~/.config/rv/microvm; du --files0-from=claude-login/.credentials.json",
+        "cd ~/.config/rv; du --files0-from=mcp.json",
+        "cd ~/.config/rv; du --files0-from mcp.json",
+        "cd ~/.config/rv; du --files0-from=seats.json",
+        "cd ~/.config/rv; du --files0-from=homecoming/seats/a.json",
+        "cd ~/.config/rv; wc --files0-from=mcp.json",
+        "cd ~/.config/rv; sort --files0-from=microvm/claude-login/.credentials.json",
+        "cd ~/.config/rv/microvm/projects/abc; wc --files0-from=home.ext4",
+        "cd ~/.config/rv; wc --files0-from=workspace-sessions.jsonl",
+        "cd ~/.config/rv; ls -la | wc --files0-from=mcp.json",
     ])
     func stops(command: String) async throws {
         let verdict = try await BoxFolderReadsTests.both(command)

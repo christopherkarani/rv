@@ -209,6 +209,7 @@ extension SecretPathGuard {
         guard let head = words.first, head.wasQuoted == false else { return .other }
         let operands = words.dropFirst().map(\.lexeme)
         if cdNeutralCommands.contains(words.map(\.lexeme)) { return .reads }
+        if namesFileThroughOption(readerProgram(head.lexeme, in: view), operands) { return .other }
         switch readerProgram(head.lexeme, in: view) {
         case "cd":
             // A plain folder outside rv's ends the region; anything else
@@ -264,6 +265,23 @@ extension SecretPathGuard {
         }
     }
 
+    /// Whether an option of `operands` names a file the reader opens:
+    /// `wc --files0-from=mcp.json` prints that file's content in its
+    /// errors, and the stage checks only plain operands as names. Long
+    /// options naming a file (`--files0-from`, `--exclude-from`,
+    /// `--file`, `--reference`, …) and `du -X` refuse the stage, spelled
+    /// with `=` or not (review of 3aa523c8).
+    static func namesFileThroughOption(_ program: String, _ operands: [String]) -> Bool {
+        operands.contains { operand in
+            guard operand.hasPrefix("-") else { return false }
+            if operand.hasPrefix("--") {
+                let name = operand.dropFirst(2).split(separator: "=", maxSplits: 1).first.map(String.init)?.lowercased() ?? ""
+                return ["from", "file", "exclude", "include", "reference", "pattern"].contains { name.contains($0) }
+            }
+            return program == "du" && operand.hasPrefix("-X")
+        }
+    }
+
     /// The readers a build 35 region took (5f7cb066).
     private static let olderContentReaders: Set<String> = [
         "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "cut", "sort", "uniq", "tr", "column",
@@ -277,6 +295,7 @@ extension SecretPathGuard {
         let words = ShellPipeline.tokenize(stage)
         guard let head = words.first, head.wasQuoted == false else { return .other }
         let operands = words.dropFirst().map(\.lexeme)
+        if namesFileThroughOption(head.lexeme, operands) { return .other }
         let plain = operands.allSatisfy { $0.contains(where: { "$`".contains($0) }) == false }
         switch head.lexeme {
         case "cd":
