@@ -350,8 +350,13 @@ func judgingSubstitutions(
         return written
     }
     if stops.count > 1, case .deny = strongest.decision {
-        let together = judge(ShellCommand(rawValue: stops.map(\.body).joined(separator: "\n")))
-        if stopStrength(together) >= stopStrength(strongest) { strongest = together }
+        let script = ShellCommand(rawValue: stops.map(\.body).joined(separator: "\n"))
+        let together = judge(script)
+        if stopStrength(together) >= stopStrength(strongest) {
+            strongest = together
+        } else {
+            strongest.judgedText = script
+        }
     }
     strongest.matchingView = written.matchingView
     return VerdictFloor.hold(written, strongest)
@@ -359,12 +364,14 @@ func judgingSubstitutions(
 
 /// How hard a verdict stops, softest first: a deny a person may unlock,
 /// then a pinned deny (a secret read, a protected path, a builtin action
-/// deny, a bound review) no grant lifts, then an indeterminate no reader
-/// lifts.
+/// deny, a bound review) no grant lifts, then a command rv cannot read
+/// (the lean list may run it after a copy, once each of its parts is
+/// read), then an indeterminate no reader lifts.
 private enum StopStrength: Comparable {
     case runs
     case unlockable
     case pinned
+    case unread
     case undecided
 }
 
@@ -372,24 +379,34 @@ private func stopStrength(_ result: EvaluationResult) -> StopStrength {
     switch result.decision {
     case .allow: .runs
     case .deny: HookAuthorization.isPinned(result) ? .pinned : .unlockable
+    case .indeterminate(.unresolvedInvocation), .indeterminate(.inlineProgramNeedsJudge): .unread
     case .indeterminate: .undecided
     }
 }
 
-/// `dynamicSegmentHeads` of `command` and of every substitution body it
-/// runs, nested ones included: a verdict judged on a body names the
-/// body's targets, so a cut rule reading the written command must see the
-/// body's dynamic heads too. Nil when a body could be missing: one not
-/// read (`ShellPipeline.substitutionBodies`), or more than the budget.
-package func dynamicHeadsWithBodies(_ command: ShellCommand) -> Set<String>? {
-    var heads = dynamicSegmentHeads(command)
+/// Every hidden command of `command` (`ShellPipeline.substitutionBodies`),
+/// nested ones included, each text once. Nil when one could be missing:
+/// one not read, or more than `HiddenCommandBudget.judgements`.
+package func hiddenCommands(of command: ShellCommand) -> [ShellCommand]? {
     guard var pending = ShellPipeline.substitutionBodies(of: command.rawValue) else { return nil }
-    var seen = 0
-    while let body = pending.popLast(), seen < HiddenCommandBudget.judgements {
-        seen += 1
-        heads.formUnion(dynamicSegmentHeads(ShellCommand(rawValue: body)))
-        guard let inner = ShellPipeline.substitutionBodies(of: body) else { return nil }
+    var found: [ShellCommand] = []
+    var seen: Set<[UInt8]> = []
+    while let body = pending.popLast() {
+        guard seen.insert(Array(body.utf8)).inserted else { continue }
+        guard found.count < HiddenCommandBudget.judgements,
+              let inner = ShellPipeline.substitutionBodies(of: body)
+        else { return nil }
+        found.append(ShellCommand(rawValue: body))
         pending += inner
     }
-    return pending.isEmpty ? heads : nil
+    return found
+}
+
+/// `dynamicSegmentHeads` of `command` and of its `hiddenCommands`: a
+/// verdict judged on a body names the body's targets, so a cut rule
+/// reading the written command must see the body's dynamic heads too. Nil
+/// when a body could be missing.
+package func dynamicHeadsWithBodies(_ command: ShellCommand) -> Set<String>? {
+    guard let hidden = hiddenCommands(of: command) else { return nil }
+    return hidden.reduce(into: dynamicSegmentHeads(command)) { $0.formUnion(dynamicSegmentHeads($1)) }
 }
