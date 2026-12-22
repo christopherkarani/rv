@@ -145,6 +145,7 @@ public enum WorkspaceHostExit {
     public static let unsupported: Int32 = 2
     public static let liveOwner: Int32 = 75
     public static let recoveryBlocked: Int32 = 76
+    public static let diskTimedOut: Int32 = 77  // making the folder's disk ran out of time: the start tries once more
 }
 
 /// Authenticated control client. It never receives workspace or runtime capabilities.

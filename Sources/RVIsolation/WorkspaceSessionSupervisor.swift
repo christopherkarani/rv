@@ -293,7 +293,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             return .failure(.apply(.cancelled))
         }
         let boundary: WorkspaceInodeBoundary
-        switch establishWorkspaceInodeBoundary(at: resolved) {
+        switch WorkspaceBoundaryFaults.recordingOpen({ establishWorkspaceInodeBoundary(at: resolved) }) {
         case .failure(let error):
             releaseAdmission(owner: nil)
             return .failure(.apply(error))

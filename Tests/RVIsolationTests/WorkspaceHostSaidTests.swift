@@ -35,3 +35,22 @@ struct WorkspaceHostSaidTests {
         #expect(WorkspaceHostSaid.lastWords(Array("a\nb\nc\nd\n".utf8)) == "b · c · d")
     }
 }
+
+/// The step that failed rides beside `workspaceInodeBoundaryFailed`.
+@Suite("A folder disk that fails says which step")
+struct WorkspaceBoundaryFaultTests {
+    @Test("the first noted step wins, and a note outside a recording goes nowhere")
+    func firstStepWins() {
+        WorkspaceBoundaryFaults.note(.moveAside)
+        let (value, fault) = WorkspaceBoundaryFaults.recording { () -> Int in
+            WorkspaceBoundaryFaults.note(.createImage, timedOut: true)
+            WorkspaceBoundaryFaults.note(.checkDisk)
+            return 7
+        }
+        #expect(value == 7)
+        #expect(fault == WorkspaceBoundaryFault(step: .createImage, timedOut: true))
+        #expect(fault?.description == "hdiutil create timed out")
+        #expect(WorkspaceBoundaryFaults.recording { 0 }.1 == nil)
+        #expect(WorkspaceBoundaryFault(step: .moveAside, timedOut: false).description == "move the folder aside failed")
+    }
+}
