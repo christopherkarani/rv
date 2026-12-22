@@ -15,8 +15,10 @@ import Testing
                     // The spec: NSRegularExpression's first match over the
                     // whole string, in UTF-16, kept even where it ends
                     // inside a character. macOS's `range(of:options:)`
-                    // drops those ("e" before its accent, "\r" of "\r\n");
-                    // Linux keeps them.
+                    // is not that search: it drops those ("e" before its
+                    // accent, "\r" of "\r\n"), matches canonically ("é"
+                    // finds "e\u{301}") and finds the empty pattern;
+                    // Linux's is.
                     let regex = try? NSRegularExpression(pattern: pattern)
                     let match = regex?.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count))?.range
                     let expected = match.map { found -> Range<String.Index> in
@@ -25,10 +27,6 @@ import Testing
                     }
                     #expect(text.firstRange(ofPattern: pattern) == expected, "\(pattern) in \(text)")
                     #expect(text.hasMatch(ofPattern: pattern) == (expected != nil))
-                    // Whatever Foundation's string search finds, this finds too.
-                    if let found = text.range(of: pattern, options: .regularExpression) {
-                        #expect(text.firstRange(ofPattern: pattern) == found, "\(pattern) in \(text)")
-                    }
                 }
             }
         }
