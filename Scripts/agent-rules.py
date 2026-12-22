@@ -1125,7 +1125,7 @@ def check_comparable_law(_: bool) -> list[str]:
 
 # ─── lock-body-length: the logic a lock guards lives in a pure value ────────
 
-LOCK_CALL = re.compile(r"\.withLock\s*(?:\(\s*)?\{")
+LOCK_CALL = re.compile(r"\.withLock(?:IfAvailable)?\s*(?:\(\s*)?\{")
 # Inner lines a withLock closure may span: enough for a call, a guard and a
 # return, not for a state machine.
 LOCK_BODY_MAX = 4
@@ -1144,14 +1144,44 @@ LOCK_BODY_HELP = """  The lock guards a value; the logic belongs in that value's
           state.withLock { $0.begin(id, now: now) }
   Resume continuations and call out after the lock: return them from the
   method (see AdmissionLedger in Sources/RVService/HookAdmission.swift).
-  The baseline is keyed by file name, so moving a file keeps its entry."""
+  The baseline is keyed by the type that holds the lock call, so moving a
+  type to another file keeps its entry; a new type starts at 0."""
 
 
-def lock_bodies(text: str) -> list[tuple[int, int]]:
-    """(line, inner line count) of each withLock closure in `text`."""
+def _enclosing_types(code: str, at: list[int]) -> list[str]:
+    """The qualified type (`Outer.Inner`) around each offset in `at`
+    (ascending); "" at file scope. An extension counts as its type."""
+    opens = {m.start(): m.group(1) for m in TYPE_DECL.finditer(code)
+             if m.group(1) not in ("func", "var", "let", "subscript", "init")}
+    wanted, out = iter(at), []
+    target = next(wanted, None)
+    stack: list[tuple[str, int]] = []
+    depth, pending = 0, None
+    for i, ch in enumerate(code):
+        if target is None:
+            break
+        if i == target:
+            out.append(".".join(name for name, _ in stack))
+            target = next(wanted, None)
+        pending = opens.get(i, pending)
+        if ch == "{":
+            depth += 1
+            if pending is not None:
+                stack.append((pending, depth))
+                pending = None
+        elif ch == "}":
+            if stack and stack[-1][1] == depth:
+                stack.pop()
+            depth -= 1
+    return out
+
+
+def lock_bodies(text: str) -> list[tuple[str, int, int]]:
+    """(enclosing type, line, inner line count) of each lock closure in `text`."""
     code = _code_only(text)
+    calls = list(LOCK_CALL.finditer(code))
     found = []
-    for m in LOCK_CALL.finditer(code):
+    for m, owner in zip(calls, _enclosing_types(code, [m.start() for m in calls])):
         depth, i = 0, m.end() - 1
         while i < len(code):
             if code[i] == "{":
@@ -1163,7 +1193,7 @@ def lock_bodies(text: str) -> list[tuple[int, int]]:
             i += 1
         first = code.count("\n", 0, m.start()) + 1
         last = code.count("\n", 0, i) + 1
-        found.append((first, max(0, last - first - 1)))
+        found.append((owner, first, max(0, last - first - 1)))
     return found
 
 
@@ -1171,13 +1201,13 @@ def check_lock_body_length(rebaseline: bool) -> list[str]:
     counts: dict[str, int] = {}
     where: dict[str, list[str]] = {}
     for p in swift_files(SOURCES):
-        long = [(line, n) for line, n in lock_bodies(p.read_text(encoding="utf-8", errors="replace"))
-                if n > LOCK_BODY_MAX]
-        if long:
-            counts[p.name] = counts.get(p.name, 0) + len(long)
-            where.setdefault(p.name, []).extend(f"{rel(p)}:{line} ({n} lines)" for line, n in long)
+        for owner, line, n in lock_bodies(p.read_text(encoding="utf-8", errors="replace")):
+            if n > LOCK_BODY_MAX:
+                key = owner or p.name  # a free function: its file
+                counts[key] = counts.get(key, 0) + 1
+                where.setdefault(key, []).append(f"{rel(p)}:{line} ({n} lines)")
     errs = ratchet("lock-body-length",
-                   f"withLock closures over {LOCK_BODY_MAX} inner lines, by Sources file name", counts, 0, rebaseline)
+                   f"withLock closures over {LOCK_BODY_MAX} inner lines, by enclosing type", counts, 0, rebaseline)
     if not errs:
         return []
     out = []
