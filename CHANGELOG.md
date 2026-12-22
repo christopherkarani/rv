@@ -27,7 +27,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Fixed
 
 - `rv setup` keeps an agent you set to watch.
-- `rv status` no longer takes many seconds after a busy week.
+- `rv status` no longer takes many seconds after a busy week, or while another app's virtual machine has thousands of files open.
 
 ### Security
 
