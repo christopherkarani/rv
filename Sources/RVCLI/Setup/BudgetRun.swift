@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
 import RVPresentation
@@ -340,22 +341,49 @@ enum BudgetRun {
                 detail: ["ask an admin to raise it in the console"]), EX_NOPERM)
         }
         let updated = applied(change, to: current, on: today)
-        if needsOwner(change, current: current, problem: problem, on: today) {
+        let loosens = needsOwner(change, current: current, problem: problem)
+        var authorization: String?
+        if loosens {
             guard requester.atTerminal else {
                 return failure(notAtTerminal(requester, command: words(change), ink: ink), EX_NOPERM)
             }
             do {
-                _ = try await authenticate(summary(change))
+                authorization = try await authenticate(summary(change))
             } catch {
                 return failure(CLIErrorLine.text("the budget didn't change: \(summary(change)) needs the device owner"), EX_NOPERM)
             }
         }
-        guard world.budgetFile.save(updated) else {
+        do {
+            try ConfigChangeAudit.$authorization.withValue(authorization) {
+                // Made inside the binding: the event takes `authorized_by` from it.
+                let event = ConfigChangeAudit.setting(
+                    auditName, from: problem == nil ? auditWords(current) : "unreadable", to: auditWords(updated),
+                    direction: loosens ? .loosening : .tightening, time: Date(timeIntervalSince1970: world.now()))
+                try ConfigChangeAudit.commit(event, configDirectory: world.budgetFile.url.deletingLastPathComponent()) {
+                    guard world.budgetFile.save(updated) else { throw BudgetUnwritable() }
+                }
+            }
+        } catch let unrecorded as ConfigChangeUnrecorded {
+            return failure(ConfigChangeRefusal.message(command: viewCommand, unrecorded), ConfigChangeRefusal.exitCode)
+        } catch {
             return failure(CLIErrorLine.text("rv could not write budget.json, so the budget didn't change"), EX_CANTCREAT)
         }
         let after = read(world)
         if json { return document(Document(after)) }
         return SetupOutcome(stdout: changed(change, after, ink: ink), exitCode: 0)
+    }
+
+    private struct BudgetUnwritable: Error {}
+
+    /// The setting's name in the audit log.
+    static let auditName = "budget"
+
+    /// `$20 a day, raised by $10 on 2026-12-20`, `off`: the audit log's
+    /// prior and new values.
+    static func auditWords(_ budget: SpendBudget) -> String {
+        guard let daily = budget.daily else { return "off" }
+        let raise = budget.raise.map { ", raised by \($0.amount.displayShort) on \($0.day.key)" } ?? ""
+        return "\(daily.displayShort) a day" + raise
     }
 
     static func applied(_ change: Change, to budget: SpendBudget, on day: SpendDay) -> SpendBudget {
@@ -375,13 +403,15 @@ enum BudgetRun {
 
     /// Only a change that can let more run asks for the owner: a raise, a
     /// higher line, or off. A first line or a lower one only adds stops.
-    static func needsOwner(_ change: Change, current: SpendBudget, problem: String?, on day: SpendDay) -> Bool {
+    /// Higher is against the saved line, not today's raised one: the raise
+    /// ends at midnight and the new line does not.
+    static func needsOwner(_ change: Change, current: SpendBudget, problem: String?) -> Bool {
         if problem != nil { return true }
         switch change {
         case .raise: return true
         case .off: return current.daily != nil
         case .daily(let amount):
-            guard let line = current.limit(on: day) else { return false }
+            guard let line = current.daily else { return false }
             return amount > line
         }
     }
@@ -399,7 +429,9 @@ enum BudgetRun {
             lines.append(ink.doneLine("Raised by \(amount.displayShort) for today. Today's line is \(line.displayShort)."))
             lines.append("  " + ink.detail("Back to \(spend.budget.daily?.displayShort ?? line.displayShort) at midnight."))
         case .daily(let amount):
-            let warnAt = SpendMoney(micros: amount.micros / 100 * Int64(spend.budget.warnPercent))
+            // Today's raise, if any, still counts until midnight.
+            let today = spend.budget.limit(on: spend.day) ?? amount
+            let warnAt = SpendMoney(micros: today.micros / 100 * Int64(spend.budget.warnPercent))
             let zone = TimeZone.current.abbreviation() ?? ""
             lines.append(ink.doneLine("Daily budget  \(ink.name(amount.displayShort)) for all your agents") + "  "
                 + ink.detail("resets 00:00 \(zone)"))
@@ -407,8 +439,11 @@ enum BudgetRun {
             lines.append("                   " + ink.detail("From each agent's own usage report"))
             lines.append("")
             lines.append("  \(ink.mark(.watching)) At \(warnAt.displayShort)  rv tells you, in rv term and the box's status line")
-            lines.append("  \(ink.mark(.stopped)) At \(amount.displayShort)  new commands, edits and prompts stop")
+            lines.append("  \(ink.mark(.stopped)) At \(today.displayShort)  new commands, edits and prompts stop")
             lines.append("            " + ink.detail("Nothing running is killed. Nothing is lost."))
+            if today != amount {
+                lines.append("            " + ink.detail("Today's raise ends at midnight. Then \(amount.displayShort) a day."))
+            }
         }
         lines.append("")
         lines.append("  " + ink.hint("See today:", command: viewCommand))
