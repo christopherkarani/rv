@@ -80,7 +80,7 @@ func evaluateGated<E: PatternEngine>(
     func judge(_ request: EvaluationRequest) -> EvaluationResult {
         evaluatePacks(
             request, packs: packs, secretPaths: secretPaths, engine: engine,
-            compiled: compiled, timeBudget: &patternBudget, memo: &memo
+            compiled: compiled, patternBudget: &patternBudget, memo: &memo
         )
     }
     return gateAliases(
@@ -100,7 +100,7 @@ private func evaluatePacks<E: PatternEngine>(
     secretPaths: SecretPathDecider,
     engine: E,
     compiled: CompiledPacks<E.Compiled>,
-    timeBudget: inout PatternBudget,
+    patternBudget: inout PatternBudget,
     memo: inout EvaluationMemo
 ) -> EvaluationResult {
     let key = PackScanKey(
@@ -110,7 +110,7 @@ private func evaluatePacks<E: PatternEngine>(
     if memo.isEnabled, let known = memo.packScans[key] {
         scan = known
     } else {
-        scan = scanPacks(request, packs: packs, engine: engine, compiled: compiled, timeBudget: &timeBudget, memo: &memo)
+        scan = scanPacks(request, packs: packs, engine: engine, compiled: compiled, patternBudget: &patternBudget, memo: &memo)
         if memo.isEnabled, scan.isPure { memo.packScans[key] = scan }
     }
     // The secret-path fold reads the decider (exemptions, resolution), so
@@ -142,7 +142,7 @@ private func scanPacks<E: PatternEngine>(
     packs: [PackSnapshot],
     engine: E,
     compiled: CompiledPacks<E.Compiled>,
-    timeBudget: inout PatternBudget,
+    patternBudget: inout PatternBudget,
     memo: inout EvaluationMemo
 ) -> PackScan {
     let raw = request.command.rawValue
@@ -170,7 +170,7 @@ private func scanPacks<E: PatternEngine>(
 
     var attempts = 0
     let budget = request.budget?.maxPatternAttempts
-    // A search the time budget cut short never decides alone: every other
+    // A search the pattern budget cut short never decides alone: every other
     // rule still runs, any deny wins, and only an otherwise-allow verdict
     // becomes indeterminate.
     var exhausted = false
@@ -187,7 +187,7 @@ private func scanPacks<E: PatternEngine>(
                 engine: engine,
                 attempts: &attempts,
                 budget: budget,
-                timeBudget: &timeBudget,
+                patternBudget: &patternBudget,
                 exhausted: &exhausted,
                 ranPacks: &ranPacks
             )
@@ -206,7 +206,7 @@ private func scanPacks<E: PatternEngine>(
         engine: engine,
         attempts: &attempts,
         budget: budget,
-        timeBudget: &timeBudget,
+        patternBudget: &patternBudget,
         exhausted: &exhausted,
         ranPacks: &fullViewRanPacks,
         segments: judged
@@ -518,7 +518,7 @@ private func isShellAssignment(_ word: String) -> Bool {
     return word[..<equals].allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
 }
 
-/// A time-exhausted search leaves an allow unproven; a deny or another
+/// A search the pattern budget cut short leaves an allow unproven; a deny or another
 /// indeterminate already stands on its own.
 private func floorExhaustion(_ exhausted: Bool, _ result: EvaluationResult) -> EvaluationResult {
     guard exhausted, result.decision == .allow else { return result }
@@ -621,7 +621,7 @@ private func evaluateSingle<E: PatternEngine>(
     engine: E,
     attempts: inout Int,
     budget: Int?,
-    timeBudget: inout PatternBudget,
+    patternBudget: inout PatternBudget,
     exhausted: inout Bool,
     ranPacks: inout Set<PackID>,
     segments: [JudgedSegment] = []
@@ -649,7 +649,7 @@ private func evaluateSingle<E: PatternEngine>(
             if let budget, attempts > budget {
                 return EvaluationResult(outcome: .indeterminate(.budgetExhausted))
             }
-            switch engine.search(named.compiled, in: view, budget: &timeBudget) {
+            switch engine.search(named.compiled, in: view, budget: &patternBudget) {
             case .exhausted:
                 // Never vouches: the pack's destructive rules still run.
                 exhausted = true
@@ -685,7 +685,7 @@ private func evaluateSingle<E: PatternEngine>(
             }
             // firstMatch is the sole destructive hit test so span/matchedText cannot disagree with the hit.
             let range: Range<String.Index>
-            switch engine.search(rule.compiled, in: view, budget: &timeBudget) {
+            switch engine.search(rule.compiled, in: view, budget: &patternBudget) {
             case .exhausted:
                 exhausted = true
                 continue
