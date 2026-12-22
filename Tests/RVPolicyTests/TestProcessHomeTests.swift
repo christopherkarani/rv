@@ -35,4 +35,18 @@ struct TestProcessHomeTests {
             #expect(config.path.hasPrefix(account.resolvingSymlinksInPath().path + "/.config") == false)
         }
     }
+
+    /// 22 Dec 2026: cages built in RVIsolation suites took HOME straight
+    /// from the environment and left 274 `~/.config/rv/workspaces` folders
+    /// in Chris's account per full run.
+    @Test func theProcessEnvironmentCarriesTheSameHome() throws {
+        let environment = HomeDirectory.processEnvironment()
+        let raw = ProcessInfo.processInfo.environment["HOME"]
+        #expect(environment["HOME"] == raw.map(TestProcessHome.home(for:)))
+        if let raw, TestProcessHome.isAccountHome(raw) {
+            #expect(environment["HOME"] != raw)
+            #expect(environment["HOME"] == HomeDirectory.processValidatedHome())
+        }
+        #expect(environment["PATH"] == ProcessInfo.processInfo.environment["PATH"])
+    }
 }
