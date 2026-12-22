@@ -107,7 +107,10 @@ keyed per allowlisted host in `EgressHostPolicy`; the verdict carries them and
 the client call in `WorkspaceHostClient`, and a case in
 `WorkspaceOperationAuthorization.operationClass`. Give a new op a class
 there, a row in `docs/security/box-permits.md`, and a line in
-`WorkspaceOperationAuthorizationTests`. If clients need to
+`WorkspaceOperationAuthorizationTests`. A payload struct's properties are
+the wire keys. A new field goes in that struct and, with its limit, in
+`WorkspaceControlEnvelope`, or every frame that carries it is refused; add
+its row to `WorkspaceControlFieldTests`. If clients need to
 know the host supports it, add a name to `WorkspaceControlFeature`
 (`WorkspaceControlProtocol.swift`) and advertise it.
 

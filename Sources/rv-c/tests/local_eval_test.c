@@ -63,6 +63,10 @@ static int accept_slowly(pid_t pid, const char *path) {
     return 1;
 }
 
+/* The budget of the cases that are not about the deadline. macOS can hold a
+ * fresh binary's first launch past a second while it scans it. */
+#define AMPLE_MS 10000
+
 static const char *ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 static const unsigned char INPUT[] = "{\"tool_name\":\"Bash\"}";
 
@@ -93,7 +97,7 @@ int main(int argc, char **argv) {
     expect_parse("empty", "", RV_LOCAL_ESCALATE, NULL, "protocol");
 
     unlink(argv[6]);
-    if (run(argv[1], 1000, reject_all, reason, &json) != RV_LOCAL_ESCALATE || strcmp(reason, "untrusted") != 0) {
+    if (run(argv[1], AMPLE_MS, reject_all, reason, &json) != RV_LOCAL_ESCALATE || strcmp(reason, "untrusted") != 0) {
         fail("untrusted", reason);
     }
     if (access(argv[6], F_OK) == 0) {
@@ -110,13 +114,13 @@ int main(int argc, char **argv) {
     }
     free(json);
 
-    if (run(argv[1], 1000, accept_all, reason, &json) != RV_LOCAL_FINAL || json == NULL
+    if (run(argv[1], AMPLE_MS, accept_all, reason, &json) != RV_LOCAL_FINAL || json == NULL
         || strstr(json, ID) == NULL || strncmp(json, "{\"id\"", 5) != 0) {
         fail("final", reason);
     }
     free(json);
 
-    if (run(argv[2], 1000, accept_all, reason, &json) != RV_LOCAL_ESCALATE || strcmp(reason, "judge") != 0) {
+    if (run(argv[2], AMPLE_MS, accept_all, reason, &json) != RV_LOCAL_ESCALATE || strcmp(reason, "judge") != 0) {
         fail("escalate", reason);
     }
     free(json);
@@ -130,17 +134,17 @@ int main(int argc, char **argv) {
     }
     free(json);
 
-    if (run(argv[4], 1000, accept_all, reason, &json) != RV_LOCAL_ESCALATE || strcmp(reason, "exit") != 0) {
+    if (run(argv[4], AMPLE_MS, accept_all, reason, &json) != RV_LOCAL_ESCALATE || strcmp(reason, "exit") != 0) {
         fail("crash", reason);
     }
     free(json);
 
-    if (run(argv[5], 1000, accept_all, reason, &json) != RV_LOCAL_ESCALATE || strcmp(reason, "protocol") != 0) {
+    if (run(argv[5], AMPLE_MS, accept_all, reason, &json) != RV_LOCAL_ESCALATE || strcmp(reason, "protocol") != 0) {
         fail("garbage", reason);
     }
     free(json);
 
-    if (run("/nonexistent/rv-hook-local", 1000, accept_all, reason, &json) != RV_LOCAL_ESCALATE) {
+    if (run("/nonexistent/rv-hook-local", AMPLE_MS, accept_all, reason, &json) != RV_LOCAL_ESCALATE) {
         fail("missing", reason);
     }
     free(json);
