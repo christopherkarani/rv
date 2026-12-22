@@ -51,10 +51,7 @@ extension MCPGatewayRuntime {
         }
         var stale = Set(news.renewed)
         if let configuration = news.configuration { stale.formUnion(core.adopt(configuration)) }
-        for server in news.gone {
-            stopUpstream(server)
-            perform(core.leave(server))
-        }
+        for server in news.gone { letGo(server, until: Date().addingTimeInterval(Self.longestGoodbye)) }
         // Stopped, and brought back by the core's own restart on what is
         // written now.
         for server in stale.subtracting(news.gone).sorted() where live[server] != nil { stopUpstream(server) }
@@ -70,6 +67,25 @@ extension MCPGatewayRuntime {
         }
         if let accepted = news.accepted { core.accept(accepted) }
         if news.switched { perform(core.toolsChanged()) }
+    }
+
+    /// How long a removed server may finish the call it is running.
+    static let longestGoodbye: TimeInterval = 60
+
+    /// Out of every listing at once, and stopped when the call it is
+    /// running has its answer. One put back meanwhile stays.
+    private func letGo(_ server: String, until: Date) {
+        guard stopping == false else { return }
+        guard core.isAnswering(server), Date() < until else {
+            stopUpstream(server)
+            return perform(core.leave(server))
+        }
+        perform(core.startLeaving(server))
+        queue.asyncAfter(deadline: .now() + 0.25) { [self] in
+            guard stopping == false else { return }
+            if core.configuration.server(named: server) != nil { return perform(core.stay(server)) }
+            letGo(server, until: until)
+        }
     }
 
     /// Starts one planned connection. False when nothing runs.

@@ -212,7 +212,17 @@ public enum PacksFacade {
         try mutate(home: home, selections: selections, enabling: false)
     }
 
-    public static func effectiveIDs(home: HomeDirectory) throws -> [PackID] {
+    /// The packs in force at `now`: `[packs]`, less the ones the owner
+    /// turned off for now (`guard.packs_off`). A `config.json` rv can't
+    /// read turns nothing off.
+    public static func effectiveIDs(home: HomeDirectory, now: Date = Date()) throws -> [PackID] {
+        let off = GuardConfig.read(home: home).packsOff(at: now)
+        let configured = try configuredIDs(home: home)
+        return off.isEmpty ? configured : configured.filter { off[$0] == nil }
+    }
+
+    /// The packs `[packs]` turns on, whatever is off for now.
+    public static func configuredIDs(home: HomeDirectory) throws -> [PackID] {
         // Only a definitely-absent file means day-one; a stat failure such as
         // EACCES on a parent directory takes the fail-closed branch below.
         if PacksConfigStore.isAbsent(home: home) {
@@ -309,6 +319,14 @@ public enum PacksFacade {
             // PLAN #16 / phase-2: critical/high ICU miss → typed error, no config write.
             try PackEnableCompileGate.assertBlockingPatternsCompile(packIDs: expansion, library: library)
 
+            // On means on now: a pack off for an hour comes back too.
+            do {
+                try PackPauseStore(home: home).clear(expansion)
+            } catch ProtectionWriteError.unrecorded(let refusal) {
+                throw refusal
+            } catch {
+                throw PacksCommandError.configUnwritable
+            }
             // Persist operator tokens (pack / category / preset); expand at read time.
             config.enabled = mergeUnique(config.enabled, selections.map(\.rawValue))
             config.disabled = config.disabled.filter { token in

@@ -31,6 +31,8 @@ public enum MCPRepair {
         /// Broken entries nothing says how to run.
         public var lost: [MCPHostEntry] = []
 
+        public init() {}
+
         public var isEmpty: Bool { found.isEmpty && lost.isEmpty }
         public var broken: Int { found.count + lost.count }
         /// The servers `found` comes to, once two names for one count once.

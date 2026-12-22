@@ -4,6 +4,7 @@ import RVDomain
 import RVEngine
 import RVHistory
 import RVHooks
+import RVIsolation
 import RVIPC
 import RVPolicy
 
@@ -299,7 +300,14 @@ extension HookEvaluateWorld {
                     home: world.home, cwd: cwd, host: host,
                     environment: ProcessInfo.processInfo.environment)
             },
-            countStop: { key in StopStreakCounter.shared.record(key, now: clock()) }
+            countStop: { key in StopStreakCounter.shared.record(key, now: clock()) },
+            askOwnerForKey: { word, cwd in
+                guard let cwd, let home = world.home else { return nil }
+                return BoxKeyNotice.asked(
+                    word, agent: host.rawValue, directory: URL(fileURLWithPath: cwd.rawValue, isDirectory: true),
+                    home: URL(fileURLWithPath: home.rawValue, isDirectory: true),
+                    configDirectory: RVPolicyPaths.configDirectory(home: home), now: clock())
+            }
         ))
     }
 
@@ -333,6 +341,9 @@ extension HookEvaluateWorld {
             // is not counted toward its streak.
             countStop: world.countStop.map { count in
                 { @Sendable key in HookDeadline.permitsSideEffects() ? count(key) : 0 }
+            },
+            askOwnerForKey: world.askOwnerForKey.map { ask in
+                { @Sendable word, cwd in HookDeadline.permitsSideEffects() ? await ask(word, cwd) : nil }
             }
         )
     }

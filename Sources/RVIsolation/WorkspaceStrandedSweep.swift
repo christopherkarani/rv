@@ -51,6 +51,8 @@ public struct WorkspaceSweepReport: Sendable, Equatable {
     public var unclaimed: [String] = []
     /// A restore that ran and did not finish; the next start or sweep retries.
     public var failed: [String] = []
+    /// Why each of `failed` stayed, where rv knows.
+    public var reasons: [String: String] = [:]
 
     public init() {}
 
@@ -108,17 +110,23 @@ extension WorkspaceHosts {
         guard let directory = WorkspaceHostLocation.configurationDirectory() else { return WorkspaceSweepReport() }
         let lifecycleLog = WorkspaceHostLocation.lifecycleLog(in: directory)
         let runtimeLog = WorkspaceHostLocation.runtimeLog(in: directory)
-        return sweep(
+        var reasons: [String: String] = [:]
+        var report = sweep(
             strandedCandidates(configurationDirectory: directory),
             use: mountUse,
             recoverSession: { project in
                 guard let workspace = WorkingDirectory(validating: project) else { return false }
                 let outcome = WorkspaceRecovery.recover(workspace, lifecycleLog: lifecycleLog, runtimeLog: runtimeLog)
                 if case .recovered = outcome { return true }
+                if case .blocked(let block) = outcome { reasons[project] = "its recovery stopped at \(block.reason.rawValue)" }
                 return false
             },
-            restoreMarked: { restoreMarkedMount($0, gateDirectory: directory) }
+            restoreMarked: { project in
+                restoreMarkedMount(project, gateDirectory: directory) { reasons[project] = $0 }
+            }
         )
+        report.reasons = reasons
+        return report
     }
 
     static func strandedCandidates(configurationDirectory directory: URL) -> [WorkspaceSweepCandidate] {
@@ -173,11 +181,16 @@ extension WorkspaceHosts {
 
     /// The marker restore a start runs, under the project's start gate so a
     /// host still mid-start (it holds the gate) is never undone.
-    static func restoreMarkedMount(_ project: String, gateDirectory: URL) -> Bool {
+    static func restoreMarkedMount(
+        _ project: String, gateDirectory: URL, why: (String) -> Void = { _ in }
+    ) -> Bool {
         let gate = WorkspaceOwnerLock.gatePath(directory: gateDirectory, canonicalProject: project)
-        guard case .acquired(let lock) = WorkspaceOwnerLock.acquire(path: gate, create: true) else { return false }
+        guard case .acquired(let lock) = WorkspaceOwnerLock.acquire(path: gate, create: true) else {
+            why("a box is starting there, or its start lock can't be taken")
+            return false
+        }
         defer { lock.release() }
-        return recoverOrphanedSavedTree(at: project) == .restored
+        return recoverOrphanedSavedTree(at: project, blocked: { why($0.rawValue) }) == .restored
     }
 }
 #endif

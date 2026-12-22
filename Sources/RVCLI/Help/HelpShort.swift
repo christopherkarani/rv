@@ -59,9 +59,9 @@ enum HelpShort {
             Spec(word: "mcp", blurb: "MCP servers, through rv", jobs: [
                 ("See what your agents use", "rv mcp"),
                 ("Add one by name, or copy it first", "rv mcp add linear"),
-                ("Bring back the ones that can't start", "rv mcp fix"),
+                ("Take one away", "rv mcp remove linear"),
                 ("Turn one off for an app", "rv mcp playwright off codex"),
-                ("Put an app back as it was", "rv mcp remove cursor"),
+                ("Sign in again, and fix what can't start", "rv mcp fix"),
             ])
         case .doctor:
             Spec(word: "doctor", blurb: "Check rv, and fix what it can", jobs: [

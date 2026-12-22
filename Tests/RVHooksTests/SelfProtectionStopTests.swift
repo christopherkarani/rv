@@ -70,6 +70,23 @@ struct SelfProtectionStopTests {
         #expect(card.you == "run it yourself:  rv secrets set STRIPE_KEY")
     }
 
+    /// An agent that needs a key is told to carry on, once its person was
+    /// told; nobody told, it asks them itself. Still a stop either way.
+    @Test func addingAKey_isPassedOnToThePerson() async throws {
+        #expect(Self.text("rv keys add stripe") == """
+            ✕ rv stopped this · agents can't add keys
+              rv keys add stripe
+            Don't retry it or reword it. Only Chris can run it: ask them to run  rv keys add stripe.
+            """)
+        var told = Self.chris
+        told.ownerAskedFor = "Stripe"
+        let text = try #require(Self.text("rv keys add stripe", voice: told))
+        #expect(text.hasSuffix("\nOnly Chris can add a key. rv has asked them for Stripe. Carry on; once it's added, your next `rv run <command>` has it."), "\(text)")
+        // Anything but that one plain command keeps the usual stop.
+        #expect(Self.text("rv keys remove stripe", voice: told)?.contains("rv has asked") == false)
+        #expect(Self.text("rv keys add stripe; ls", voice: told)?.contains("rv has asked") == false)
+    }
+
     /// A pipe, a script or anything that is not one plain rv invocation is
     /// not handed to the owner to paste: they run it in their own terminal.
     @Test(arguments: [

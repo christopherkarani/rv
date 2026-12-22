@@ -71,9 +71,21 @@ struct AllowlistRepoScopeTests {
         #expect(throws: AllowlistParseError.invalidRepo("/")) {
             try AllowlistTOML.parse("[[allow]]\nexact_command = \"ls\"\nrepo = \"/\"\nreason = \"r\"\n")
         }
-        #expect(throws: AllowlistParseError.invalidRepo("/a")) {
-            try AllowlistTOML.parse("[[allow]]\nrule = \"core.git:reset-hard\"\nrepo = \"/a\"\nreason = \"r\"\n")
+        #expect(throws: AllowlistParseError.invalidRepo("a")) {
+            try AllowlistTOML.parse("[[allow]]\nrule = \"core.git:reset-hard\"\nrepo = \"a\"\nreason = \"r\"\n")
         }
+    }
+
+    /// `rv protect git allow "git push --force"`: a rule, one project
+    /// (Chris, 22 Dec 2026).
+    @Test func aRuleEntryKeepsItsRepo() throws {
+        let text = "[[allow]]\nrule = \"core.git:reset-hard\"\nrepo = \"/r/one\"\nreason = \"r\"\n"
+        let entry = try #require(try AllowlistTOML.parse(text).first)
+        #expect(entry.repo == "/r/one")
+        #expect(entry.holds(in: WorkingDirectory(validating: "/r/one/src")))
+        #expect(entry.holds(in: WorkingDirectory(validating: "/r/onetwo")) == false)
+        #expect(entry.holds(in: nil) == false)
+        #expect(try AllowlistTOML.parse(AllowlistTOML.render([entry])).first?.repo == "/r/one")
     }
 
     @Test func pinExactKeepsAnotherReposEntry() throws {

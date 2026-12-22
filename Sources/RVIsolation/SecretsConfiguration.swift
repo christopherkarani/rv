@@ -190,7 +190,8 @@ public enum SecretDelivery: Sendable, Equatable {
     case gateway(SecretGatewayBinding)
     /// Real value in the cage environment. Explicit opt-in; weaker.
     case environment
-    /// AWS SigV4 re-signing by the gateway. Requires an `awsProfile` source.
+    /// AWS SigV4 re-signing by the gateway. Requires an `awsProfile` source or
+    /// both halves of a key in rv's own store.
     case awsSigV4(AWSSigningBinding)
 }
 

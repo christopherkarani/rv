@@ -16,6 +16,9 @@ struct FoundKeyValue: Sendable, Equatable, CustomStringConvertible, CustomDebugS
         self.bytes = bytes
     }
 
+    /// The value itself, for reading its shape. Never for showing.
+    var text: String { String(decoding: bytes, as: UTF8.self) }
+
     var description: String { "‹hidden›" }
     var debugDescription: String { "‹hidden›" }
     var customMirror: Mirror { Mirror(self, children: [:]) }

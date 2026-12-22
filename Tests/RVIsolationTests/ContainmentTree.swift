@@ -18,8 +18,10 @@ struct ContainmentTree {
         // per-user temp dir is sanctioned tool-temp (SwiftBuild backend
         // tasks fall back to it), so outside-fence probes must live where
         // the fence actually holds. `/tmp` exists on macOS and Linux.
+        _ = Self.sweptDeadRuns
+        // The pid lets a later run put back what a killed run left mounted.
         let root = URL(fileURLWithPath: "/tmp", isDirectory: true)
-            .appendingPathComponent("rv-containment-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(Self.prefix)\(getpid())-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let repository = root.appendingPathComponent("repo", isDirectory: true)
         let workspace = repository.appendingPathComponent("ws", isDirectory: true)
@@ -48,6 +50,34 @@ struct ContainmentTree {
                 repositoryRoot: repoRoot
             )
         )
+    }
+
+    static let prefix = "rv-containment-"
+
+    /// Once per test process: trees from a run that no longer exists (a
+    /// killed `swift test`, a CI watchdog) are detached and removed, so
+    /// their images never sit over a folder rv doctor then reports as the
+    /// owner's. Only trees named with a pid, and only when that pid is gone.
+    static let sweptDeadRuns: Void = {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: "/tmp") else { return }
+        for name in names where name.hasPrefix(prefix) {
+            guard let pid = pid(inTreeName: name), pid != getpid(), kill(pid, 0) != 0, errno == ESRCH else { continue }
+            let path = "/tmp/\(name)"
+            #if os(macOS)
+            detachWorkspaceImages(under: path)
+            #endif
+            try? FileManager.default.removeItem(atPath: path)
+        }
+    }()
+
+    /// `rv-containment-<pid>-<uuid>` → pid; nil for any other name.
+    static func pid(inTreeName name: String) -> pid_t? {
+        guard name.hasPrefix(prefix) else { return nil }
+        let rest = name.dropFirst(prefix.count)
+        guard let dash = rest.firstIndex(of: "-"), let pid = pid_t(rest[..<dash]), pid > 0,
+            UUID(uuidString: String(rest[rest.index(after: dash)...])) != nil
+        else { return nil }
+        return pid
     }
 
     func tearDown() {

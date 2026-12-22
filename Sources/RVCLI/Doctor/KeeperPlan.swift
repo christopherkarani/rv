@@ -24,6 +24,9 @@ enum KeeperHeal: Equatable, Sendable {
     /// Box VMs an earlier rv left on with no helper: SIGTERM each hold,
     /// read again first; nothing is attached and the disks stay.
     case stopVMs([DoctorVMOn])
+    /// Folders rv's own tests left in /tmp that no test uses any more: to
+    /// rv's 7-day trash, with their box disks.
+    case clearTestLeftovers(count: Int)
 
     /// The healed line: `Put Claude Code's hook back · proved`.
     var healedWords: String {
@@ -37,6 +40,8 @@ enum KeeperHeal: Equatable, Sendable {
         case .restartJudge: "Restarted the judge pool"
         case .detachVolume: "Detached the box volume · nothing deleted"
         case .stopVMs(let vms): vms.count == 1 ? "Turned off 1 box VM · files kept" : "Turned off \(vms.count) box VMs · files kept"
+        case .clearTestLeftovers(let count):
+            "Moved \(BoxRows.leftoverName(count)) of rv's own tests to the 7-day trash"
         }
     }
 }
@@ -74,7 +79,7 @@ enum KeeperPlan {
     /// `offHosts` the agents the person turned rv off for.
     static func items(
         _ model: DoctorViewModel, remembered: Set<HookHost>, offHosts: Set<HookHost> = [],
-        stranded: [KeeperStrandedVolume] = []
+        stranded: [KeeperStrandedVolume] = [], testLeftovers: Int = 0
     ) -> [KeeperItem] {
         var heals: [KeeperItem] = []
         var needs: [KeeperItem] = []
@@ -164,6 +169,11 @@ enum KeeperPlan {
             heals.append(KeeperItem(
                 check: "box-volume-stranded", words: "A box volume was left mounted with no box",
                 heal: volume.restoresOnStart ? nil : .detachVolume(device: volume.device)))
+        }
+        if testLeftovers > 0 {
+            heals.append(KeeperItem(
+                check: "box-test-leftovers", words: "rv's own tests left box folders behind",
+                heal: .clearTestLeftovers(count: testLeftovers)))
         }
         switch model.packs.registry {
         case .broken:

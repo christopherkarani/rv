@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVPolicy
 import RVDomain
 
 /// Darwin syscalls that can leave the process group RV owns.
@@ -634,7 +635,7 @@ public func resolveProductiveWorkspace(
     gitIdentity: (@Sendable (String) -> (name: String?, email: String?))? = nil,
     credentialDelivery: ContainedCredentialDelivery = .closed
 ) -> ProductiveWorkspaceResolution {
-    let host = hostEnvironment ?? ProcessInfo.processInfo.environment
+    let host = hostEnvironment ?? HomeDirectory.processEnvironment()
     guard let hostHome = host["HOME"], isUsableAbsolutePath(hostHome) else {
         return ProductiveWorkspaceResolution()
     }
@@ -800,7 +801,7 @@ func stageAgentHomes(
     credentialDelivery: ContainedCredentialDelivery = .closed
 ) {
     let manager = FileManager.default
-    let hostHome = hostHome ?? ProcessInfo.processInfo.environment["HOME"] ?? ""
+    let hostHome = hostHome ?? HomeDirectory.processEnvironment()["HOME"] ?? ""
     for root in AgentHomeStaging.claudeScratchRoots() {
         try? manager.createDirectory(atPath: root, withIntermediateDirectories: true)
     }

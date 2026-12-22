@@ -1150,7 +1150,11 @@ enum MCPRun {
             launch = found
         }
         return flow.connect(server: name, launch: launch, clientID: clientID, scope: scope)
-            .mapError { CommandFailure("\(name): \($0.message)") }
+            .mapError { error in
+                var failure = CommandFailure("\(name): \(error.message)")
+                failure.signIn = MCPSignInText.stop(name, error)
+                return failure
+            }
     }
 
     /// Stores a sign-in, under the lock a running serve refreshes with.
@@ -1760,20 +1764,11 @@ struct MCPList: AsyncParsableCommand {
     @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
     @OptionGroup var format: FormatFlags
 
-    /// `rv mcp forget <server>` is a planned name: without this, `forget`
-    /// would read as a server's name.
-    func validate() throws {
-        guard let first = words.first,
-            CommandVocabulary.plannedNames.contains(where: { $0.spelling.hasPrefix("rv mcp \(first) ") })
-        else { return }
-        throw ValidationError("`rv mcp \(first)` isn't built yet. `rv mcp <server> off` keeps a server from every agent.")
-    }
-
-    func run() throws {
+    func run() async throws {
         if words.isEmpty == false { return try MCPServerRun.run(words, format: format) }
         // Bare `rv mcp` (this is its default subcommand) on a person's
         // terminal is the glance; every other path is the list as before.
-        if try MCPGlanceRun.runIfBare(project: project, format: format) { return }
+        if try await MCPGlanceRun.runIfBare(project: project, format: format) { return }
         try Self.list(project: project, format: format)
     }
 
@@ -1788,11 +1783,18 @@ struct MCPList: AsyncParsableCommand {
             let report = MCPRun.report(
                 environment, project: MCPRun.projectURL(project), configuration: configuration,
                 rvExecutable: MCPExecutable.currentPath())
+            let switches = MCPSwitches.load(configDirectory: environment.configDirectory) ?? MCPSwitches()
+            let health = MCPHealthFile(configDirectory: environment.configDirectory).load()
+            let servers = configuration.servers.map { server in
+                let isOff = configuration.isBlocked(server.name) || switches.everyone.contains(server.name)
+                let state = isOff ? "off" : report.integrityProblem != nil ? "waits" : health[server.name] == .signedOut ? "needs sign-in" : health[server.name] == .down ? "no answer" : "on"
+                return (name: server.name, state: state, runs: server.remote.map { $0.url.host ?? "" } ?? MCPAdoption.shown(server))
+            }
             ctx.writeStdout(
                 ctx.explicitRobot
                     ? try RobotJSON.encode(report, options: .pretty)
                     : MCPRun.listText(
-                        report, home: environment.home, ink: Ink(ctx.appearance.palette),
+                        report, servers: servers, home: environment.home, ink: Ink(ctx.appearance.palette),
                         width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
     }
@@ -1977,26 +1979,21 @@ struct MCPServe: AsyncParsableCommand {
                 denied: DenialAudit.forwarder(configDirectory: environment.configDirectory),
                 enforcement: sandboxEnforcement, audited: auditPasses)
         }
-        // rv's one entry for an app follows the person's changes while it
-        // runs. An entry for one named server serves that server as it was.
-        let news = servesAll ? MCPServeNews(
+        // Every entry follows the person's changes while it runs. One for
+        // named servers (an open box's stand-in, an app that keeps its own
+        // list) follows those alone.
+        let news = MCPServeNews(
             current: .init(configuration: plan.configuration, secrets: secrets), serving: Set(planned.map { $0.1.server }).union(elsewhere),
-            environment: environment,
+            only: servesAll ? nil : Set(names), environment: environment,
             plan: { server, current in
                 MCPLaunchPlanner.plan(
                     servers: [server], configuration: current.configuration, secrets: current.secrets,
                     resolver: .live(home: home.rawValue), baseEnvironment: environment.processEnvironment,
                     oauthTokens: environment.oauthTokens.load, sandbox: cage(), placeholders: .broker(placeholderBroker)
                 ).flatMap { $0.first.map(Result.success) ?? .failure(.unknownServer(server)) }
-            }) : nil
-        var latest: (@Sendable () -> MCPServeNews.Current)?
-        var look: (@Sendable ([String: MCPServerHealth]) -> MCPGatewayRuntime.News)?
-        if let news {
-            latest = { news.current }
-            look = { news.look($0) }
-            core.alwaysPrefixes = true
-            core.isOff = { news.isOff($0, client: $1) }
-        }
+            })
+        core.alwaysPrefixes = servesAll
+        core.isOff = { news.isOff($0, client: $1) }
         let runtime = MCPGatewayRuntime(
             core: core,
             connections: planned.map { $0.1 },
@@ -2004,8 +2001,8 @@ struct MCPServe: AsyncParsableCommand {
             relaunch: MCPRun.relaunch(
                 plan: plan, environment: environment, secrets: secrets,
                 resolver: .live(home: home.rawValue), placeholders: .broker(placeholderBroker),
-                latest: latest, sandbox: cage),
-            news: look,
+                latest: { news.current }, sandbox: cage),
+            news: { news.look($0) },
             audit: { MCPRun.auditRecord($0, configDirectory: configDirectory) },
             event: { MCPRun.auditOrLog($0, configDirectory: configDirectory) },
             log: log,
@@ -2120,7 +2117,9 @@ struct MCPConnect: AsyncParsableCommand {
             server: server, clientID: clientID, scope: scope, forget: forget, resolver: .live(home: home.rawValue), flow: flow,
             environment: environment)
         {
-        case .failure(let failure): try ctx.failError("\(failure.message)")
+        case .failure(let failure):
+            guard let stop = failure.signIn else { try ctx.failError(failure.message) }
+            try ctx.failError(stop.what, label: stop.label, commands: stop.commands, detail: stop.detail)
         case .success(let text): ctx.writeStdout(text)
         }
     }

@@ -77,26 +77,34 @@ enum MCPFixText {
         let good = answers.values.filter(\.isAnswering).count
         let noun = answers.count == 1 ? "server" : "servers"
         let words = good == answers.count
-            ? (answers.count == 1 ? "It answers" : "All \(answers.count) \(noun) answer")
+            ? (answers.count == 1 ? "It answers" + toolCount(answers.values.first, ink: ink) : "All \(answers.count) \(noun) answer")
             : "\(good) of \(answers.count) \(noun) answer\(good == 1 ? "s" : "")"
         guard let first = merged.first else { return words }
         let names = [first.server] + merged.filter { $0.server == first.server }.map(\.name)
         return words + "  " + ink.detail("\(MCPAdoptText.spelledList(names.map(MCPDisplayedText.field))) are now one")
     }
 
+    static func toolCount(_ answer: MCPAnswer?, ink: Ink) -> String {
+        guard case .answers(let tools)? = answer, tools > 0 else { return "" }
+        return "  " + ink.detail(MCPAddServerText.tools(tools))
+    }
+
     /// What is still wrong with one server, and what happens next.
-    static func problem(_ server: String, _ answer: MCPAnswer, ink: Ink) -> [String] {
+    /// `signedInBefore`: rv holds a sign-in for it, so that one ran out.
+    static func problem(_ server: String, _ answer: MCPAnswer, signedInBefore: Bool = false, ink: Ink) -> [String] {
         let name = MCPDisplayedText.field(server)
         switch answer {
         case .answers: return []
         case .needsDocker:
             return ["  \(ink.warn(triangle)) \(name) needs Docker open", "    \(ink.detail("rv tries again when it is"))"]
         case .needsSignIn:
-            return ["  \(ink.warn(triangle)) \(name) needs you to sign in", "    \(ink.hintMark) \(ink.command("rv mcp connect \(name)"))"]
+            return ["  \(ink.warn(triangle)) \(name)  \(ink.detail(signInNeed(before: signedInBefore)))", "    \(ink.hintMark) \(ink.command("rv mcp fix \(name)"))"]
         case .silent(let why):
             return ["  \(ink.warn(triangle)) \(name) doesn't answer", "    \(ink.detail(String(why.prefix(160))))"]
         }
     }
+
+    static func signInNeed(before: Bool) -> String { before ? "its sign-in ran out" : "you haven't signed in" }
 
     /// Grey name lines, `width` wide, after a heading.
     static func nameLines(_ names: [String], ink: Ink, width: Int) -> [String] {

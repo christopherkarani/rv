@@ -967,14 +967,14 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv mcp", description: "On a terminal: what your agents used today, and what needs you"),
+                HelpRow(name: "rv mcp", description: "On a terminal: every server and what it did last, open to move around in"),
                 HelpRow(
                     name: "rv mcp add [<name>|<host>] [--server <name>...] [--preview]",
                     description: "One by name, one you copied, or everything your apps have"),
-                HelpRow(name: "rv mcp fix", description: "Put back every server that can't start"),
+                HelpRow(name: "rv mcp fix [<server>]", description: "Sign in again, and put back what can't start"),
                 HelpRow(name: "rv mcp <server> [off|on [<app>]]", description: "One server: what it reaches, who used it; for one app or everyone"),
                 HelpRow(name: "rv mcp <server> changes", description: "What its tools say now, against the wording your agents read"),
-                HelpRow(name: "rv mcp remove [<host>] [--preview]"),
+                HelpRow(name: "rv mcp remove [<server>|<host>|--apps]", description: "A server, from every agent; or an app, back as it was"),
                 HelpRow(name: "rv mcp [list] [--project <dir>] [--json]"),
                 HelpRow(name: "rv mcp check [--project <dir>] [--json]"),
             ]),
@@ -1016,7 +1016,7 @@ enum HelpCatalog {
                 ),
                 HelpRow(name: "toolMode", description: "\"search\" lists only rv_search_tools and rv_call_tool; same policy per call"),
                 HelpRow(name: "remote", description: "\"url\": https://… (\"transport\": http|sse, \"headers\" with ${secret:NAME}); no sandbox"),
-                HelpRow(name: "oauth", description: "`rv mcp connect <server>` signs in once; rv stores, sends and refreshes the token"),
+                HelpRow(name: "oauth", description: "`rv mcp add` signs in first, `rv mcp fix <server>` again; rv stores, sends and refreshes the token"),
             ]),
             HelpSection(heading: "Statuses", rows: [
                 HelpRow(name: "governed", description: "Host runs it through `rv mcp serve`"),
@@ -1214,47 +1214,6 @@ enum HelpCatalog {
             ]
         )
     }
-
-    static let packs = HelpViewModel(
-        title: "",
-        blurb: "",
-        sections: [
-            HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv packs [list] [--all] [--enabled] [--category <c>] [--search <text>] [--verbose] [--json]"),
-                HelpRow(name: "rv packs enable <pack>"),
-                HelpRow(name: "rv packs disable <pack> [--propose]", description: "Asks the owner; off a terminal or with --propose, files a proposal"),
-                HelpRow(name: "rv packs info <pack>"),
-                HelpRow(name: "rv packs test <pack|file.json>"),
-                HelpRow(name: "rv packs new <name>", description: "Start your own pack in ~/.config/rv/packs"),
-            ]),
-        ],
-        examples: [
-            "rv packs",
-            "rv packs enable core.git",
-            "rv packs test database.redis",
-        ]
-    )
-
-    static let protect = HelpViewModel(
-        title: "",
-        blurb: "",
-        sections: [
-            HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv protect", description: "What rv is protecting, and tools on this Mac it could"),
-                HelpRow(name: "rv protect --all", description: "Every tool rv can protect, by kind"),
-                HelpRow(name: "rv protect <tool>", description: "Protect a tool; asks nobody, then proves it with a test stop"),
-                HelpRow(name: "rv protect <tool> --details", description: "Every command a tool's protection stops"),
-                HelpRow(name: "rv protect <tool> off", description: "Stop protecting it; you only, with Touch ID or your password"),
-                HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words; only ever stricter (was rv rule)"),
-                HelpRow(name: "rv protect \"<sentence>\" off", description: "Take your rule back; you only, with Touch ID"),
-            ]),
-        ],
-        examples: [
-            "rv protect",
-            "rv protect terraform",
-            "rv protect \"never force-push to main\"",
-        ]
-    )
 
     static let scan = HelpViewModel(
         title: "",

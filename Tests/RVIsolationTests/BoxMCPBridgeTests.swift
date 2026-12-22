@@ -38,6 +38,33 @@ struct BoxMCPBridgeTests {
         #expect(BoxMCPBridge.bridgeable(hostHome: home).isEmpty)
     }
 
+    /// An `rv` entry rv picked up before 22 Dec 2026 is still in
+    /// mcp.json on some Macs: bridged, it would start rv's gateway inside
+    /// rv's gateway without end.
+    @Test("rv's own gateway in mcp.json is never bridged into a box")
+    func neverBridgesRvItself() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("rv-bridge-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        try FileManager.default.createDirectory(atPath: "\(home)/.config/rv", withIntermediateDirectories: true)
+        let gateway = #"{"version": 1, "servers": [{"name": "rv", "command": "/Users/me/.local/bin/rv", "args": ["mcp", "serve"]}, {"name": "wax", "command": "/Users/me/.local/bin/wax-mcp"}]}"#
+        try gateway.write(toFile: "\(home)/.config/rv/mcp.json", atomically: true, encoding: .utf8)
+        for agent in [BoxAgentLogin.claude, .codex, .pi, .opencode] {
+            #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: agent) == ["wax"], "\(agent)")
+        }
+    }
+
+    @Test("a server that is off for everyone is not in a new box")
+    func offForEveryoneStaysOut() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("rv-bridge-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        try FileManager.default.createDirectory(atPath: "\(home)/.config/rv", withIntermediateDirectories: true)
+        let gateway = #"{"version": 1, "servers": [{"name": "notes", "command": "/Users/me/bin/notes"}, {"name": "wax", "command": "/Users/me/bin/wax"}]}"#
+        try gateway.write(toFile: "\(home)/.config/rv/mcp.json", atomically: true, encoding: .utf8)
+        try #"{"everyone": ["notes"], "apps": {"codex": ["wax"]}}"#.write(
+            toFile: "\(home)/.config/rv/mcp-off.json", atomically: true, encoding: .utf8)
+        #expect(BoxMCPBridge.bridgeable(hostHome: home) == ["wax"])
+    }
+
     /// Chris, 19 Dec 2026 ("All of them, desktop too"): a server rv's
     /// gateway lists reaches every boxed agent, also when it came from
     /// another app; only one the agent's box runs itself stays its own.

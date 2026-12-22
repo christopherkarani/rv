@@ -263,5 +263,7 @@ func predicateText(_ predicate: PolicyPredicate) -> String {
         return "filesystemDelete recursive=\(recursive.map(String.init) ?? "-") force=\(force.map(String.init) ?? "-")"
     case .filesystemMove:
         return "filesystemMove"
+    case .command(let words):
+        return "command words=\(DisplayedText.field(words.joined(separator: " ")))"
     }
 }

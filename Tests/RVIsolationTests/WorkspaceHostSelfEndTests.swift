@@ -23,6 +23,20 @@ struct WorkspaceHostSelfEndTests {
         #expect(End.next(Self.look(running: 1, left: [runtime]), clock: &clock, now: End.leftGrace + 2) == .wait)
     }
 
+    @Test("a runtime its rv has not attached to yet is still starting: hung up only after the long grace")
+    func waitsForItsRvToAttach() {
+        // 22 Dec 2026: a box that took over six seconds to boot and bring
+        // the folder in was hung up before Codex's rv attached.
+        let runtime = UUID()
+        var clock = End.Clock()
+        var look = Self.look(running: 1)
+        look.unattended = [runtime]
+        #expect(End.next(look, clock: &clock, now: 0) == .wait)
+        #expect(End.next(look, clock: &clock, now: End.leftGrace + 4) == .wait)
+        #expect(End.next(look, clock: &clock, now: End.unattendedGrace) == .hangUp([runtime]))
+        #expect(End.next(look, clock: &clock, now: End.unattendedGrace + 2) == .wait)
+    }
+
     @Test("an idle box lands after the grace; an agent, a stepped-away seat or a client holds it")
     func landsWhenIdle() {
         var clock = End.Clock()

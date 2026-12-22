@@ -293,7 +293,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             return .failure(.apply(.cancelled))
         }
         let boundary: WorkspaceInodeBoundary
-        switch establishWorkspaceInodeBoundary(at: resolved) {
+        switch WorkspaceBoundaryFaults.recordingOpen({ establishWorkspaceInodeBoundary(at: resolved) }) {
         case .failure(let error):
             releaseAdmission(owner: nil)
             return .failure(.apply(error))
@@ -2270,7 +2270,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 rows: terminal ? window?.rows : nil,
                 columns: terminal ? window?.columns : nil,
                 inputOwner: child.live.pty?.hasInputOwner ?? false,
-                backend: child.live.session.backend, subscribed: child.live.pty?.hasSubscribers ?? false
+                backend: child.live.session.backend, subscribed: child.live.pty?.hasSubscribers ?? false,
+                left: child.live.pty?.wasLeft ?? false, unattended: child.live.pty?.neverAttached ?? false
             )
         }
         .sorted { $0.id.uuidString < $1.id.uuidString }

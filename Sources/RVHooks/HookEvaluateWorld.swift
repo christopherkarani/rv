@@ -36,6 +36,9 @@ public struct HookEvaluateWorld: Sendable {
     /// included. rvd keeps the count in memory; nil (tests, the C hook's
     /// own worlds) counts nothing, and every stop reads as a first.
     public var countStop: (@Sendable (StopStreakKey) -> Int)?
+    /// Tells the person an agent needs the key it named, and returns the
+    /// service's title. Nil (the port, or its answer) means nobody was told.
+    public var askOwnerForKey: (@Sendable (String, WorkingDirectory?) async -> String?)?
 
     public init(
         evaluate: @escaping @Sendable (ShellCommand, WorkingDirectory?) async -> EvaluationResult,
@@ -48,7 +51,8 @@ public struct HookEvaluateWorld: Sendable {
         voice: StopVoice = .plain,
         saferAllowed: (@Sendable (ShellCommand, WorkingDirectory?) async -> Bool)? = nil,
         houseRules: (@Sendable (WorkingDirectory?) async -> HouseRules?)? = nil,
-        countStop: (@Sendable (StopStreakKey) -> Int)? = nil
+        countStop: (@Sendable (StopStreakKey) -> Int)? = nil,
+        askOwnerForKey: (@Sendable (String, WorkingDirectory?) async -> String?)? = nil
     ) {
         self.evaluate = evaluate
         self.evaluateFile = evaluateFile
@@ -59,5 +63,6 @@ public struct HookEvaluateWorld: Sendable {
         self.saferAllowed = saferAllowed
         self.houseRules = houseRules
         self.countStop = countStop
+        self.askOwnerForKey = askOwnerForKey
     }
 }

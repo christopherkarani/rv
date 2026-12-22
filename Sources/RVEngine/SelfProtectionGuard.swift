@@ -278,7 +278,7 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
 /// What only the owner says to `rv keys`: drop or swap a key, gather the
 /// ones lying around this Mac, widen what one may do, or hand a project
 /// the live one. The screens and `rv keys stripe test` stay open.
-private let keysOwnerWords: Set<String> = ["add", "forget", "rotate", "find", "allow", "live"]
+private let keysOwnerWords: Set<String> = ["add", "remove", "forget", "rm", "delete", "rotate", "find", "allow", "live"]
 
 /// Past this many words or characters, the uncertain scan (quadratic in
 /// the worst case) is not attempted: fail closed.
@@ -521,8 +521,9 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
         let reads = rest.contains { tuneReadingFlags.contains($0) }
         return (reads && rest.allSatisfy { tuneReadOnlyWords.contains($0) }) == false
     }
-    // `keys forget NAME` removes a key from rv: owner only, like `secrets
-    // remove`. `forget` may sit after an option; a variable may carry it.
+    // `keys remove NAME` (`forget`, `rm`, `delete`) takes a key out of rv:
+    // owner only, like `secrets remove`. The word may sit after an option;
+    // a variable may carry it.
     // `rv keys`, `rv keys stripe` and `rv keys --json` only read.
     if verb == "keys" {
         return args[(verbIndex + 1)...].contains { keysOwnerWords.contains($0) || isUnmodelledWord($0) }
@@ -646,7 +647,11 @@ private func isWeakeningSub(
         // `rv protect <tool> off` loosens; `off` may sit anywhere, and a
         // variable or glob may carry it. Adding protection only tightens.
         // The literal `--propose` form only files a proposal (F2).
-        return (sub == "off" || tail.contains { $0 == "off" || isUnmodelledWord($0) }) && onlyProposes(tail) == false
+        // `rv protect git allow "…"` lets one command run: the owner's too.
+        // A sentence ("never allow …") is a rule, and only ever stops.
+        let sentence = ["never", "don't", "dont", "do", "stop", "block"].contains(sub)
+        return (sub == "off" || tail.contains { $0 == "off" || ($0 == "allow" && sentence == false) || isUnmodelledWord($0) })
+            && onlyProposes(tail) == false
     case "safety":
         return sub != SafetyLevel.strict.rawValue && onlyProposes(tail) == false
     case "allowlist":
@@ -680,7 +685,8 @@ private func isWeakeningSub(
         // is also an agent host CLI's own spelling, which the MCP host
         // config guard denies outright, and rv's add and remove refuse a
         // process with no terminal before reading anything.
-        case "add", "remove", "fix": return literalRV && onlyReads(tail, flag: "--preview") == false
+        // `forget`, `rm` and `delete` are `remove`'s other names.
+        case "add", "remove", "forget", "rm", "delete", "fix": return literalRV && onlyReads(tail, flag: "--preview") == false
         // `setup` and `onboard` rewrite host configs too, and `--rv-path`
         // picks the binary every routed server launches: an agent's own
         // program would see each tool call and its keys. Only onboard's

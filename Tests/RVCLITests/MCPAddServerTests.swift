@@ -18,7 +18,7 @@ struct MCPAddServerTests {
         _ fixture: MCPCommandTests.Fixture, rv: String, ask: MCPAddServerRun.Ask, presence: UserPresence = MCPCommandTests.present,
         hasTerminal: Bool = true, check: @escaping @Sendable (String) -> MCPAnswer = { _ in .answers(tools: 3) },
         signIn: @escaping @Sendable (String) -> Result<MCPOAuthTokens, CommandFailure> = { _ in .success(tokens) },
-        boxes: [String] = []
+        boxes: [String] = [], restarter: MCPAppRestarter = .none, ask answer: @escaping @Sendable (InkChoice) -> Int = { _ in 0 }
     ) async -> (result: Result<Bool, CommandFailure>, text: String) {
         var steps = InkSteps(palette: colorOffPalette, animate: false, write: { _ in })
         let seams = MCPAddServerRun.Seams(
@@ -26,11 +26,17 @@ struct MCPAddServerTests {
                 configuration.server(named: name) == nil ? .failure(CommandFailure("not planned")) : signIn(name)
             },
             check: { servers in Dictionary(uniqueKeysWithValues: servers.map { ($0.name, check($0.name)) }) },
-            wipe: { true }, boxes: { boxes })
+            wipe: { true }, boxes: { boxes }, ask: answer, restarter: restarter)
         let result = await MCPAddServerRun.run(
             MCPAddServerRun.Request(ask: ask, project: nil, rvPath: rv, rvExecutable: rv),
             environment: fixture.environment(presence: presence, hasTerminal: hasTerminal), steps: &steps, width: 66, seams: seams)
         return (result, steps.transcript)
+    }
+
+    static func stopped(_ cause: MCPOAuthError.Cause) -> Result<MCPOAuthTokens, CommandFailure> {
+        var failure = CommandFailure("stopped")
+        failure.signIn = MCPSignInText.Stop(what: "stopped", detail: [], commands: [], cause: cause)
+        return .failure(failure)
     }
 
     static func typed(_ word: String) throws -> MCPAddServerRun.Ask {
@@ -78,9 +84,10 @@ struct MCPAddServerTests {
               ✓ Linear's own server  mcp.linear.app
               ✓ Signed in, in your browser
               ✓ Touch ID
-              ✓ Every agent has it now
-                cursor · gemini · windsurf · the box in ~/shop
-                restart cursor, gemini and windsurf once, the last time a new server needs it
+              ✓ linear works 3 tools
+                the box in ~/shop
+
+              Cursor, Gemini and Windsurf get it the next time you start them.
 
               > Ask any of them: what's on my list in Linear?
 
@@ -180,5 +187,73 @@ struct MCPAddServerTests {
         #expect(MCPAddServerText.unknown("lineer", ink: Ink(colorOffPalette), width: 66).contains("linear · notion"))
         // Every name on the list resolves to itself.
         for known in MCPKnownServers.all { #expect(try Self.typed(known.name).known == known) }
+    }
+
+    // MARK: Nothing is added before the sign-in
+
+    @Test func aFailedSignInAddsNothingAndKeepsWhatWasCopied() async throws {
+        let fixture = MCPCommandTests.Fixture()
+        let rv = try Self.mac(fixture)
+        let presence = MCPAddTests.Presence()
+        let ask = try MCPAddServerRun.ask(copied: "https://mcp.revenuecat.ai/mcp", as: "revenuecat").get()
+        let (result, text) = await Self.run(
+            fixture, rv: rv, ask: ask, presence: presence.presence, signIn: { _ in
+                Self.stopped(.tryAgain)
+            })
+        print("=== rv mcp add revenuecat (closed)\n" + text)
+        #expect(throws: CommandFailure.self) { try result.get() }
+        #expect(text.contains("✓ You copied RevenueCat's server  mcp.revenuecat.ai"))
+        #expect(text.contains("Nothing was added."))
+        #expect(text.hasSuffix("  > rv mcp add revenuecat   try again, rv kept the address\n"))
+        #expect(presence.count == 0)
+        #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp.json").path) == false)
+
+        // The same words again pick up where it stopped.
+        let kept = try #require(MCPAddServerRun.ask(kept: "revenuecat", configDirectory: fixture.config))
+        let again = await Self.run(fixture, rv: rv, ask: kept, presence: presence.presence)
+        #expect(try again.result.get())
+        #expect(presence.count == 1)
+        #expect(try MCPRun.configuration(fixture.environment()).get().server(named: "revenuecat")?.remote?.url.host == "mcp.revenuecat.ai")
+        #expect(MCPAddServerRun.ask(kept: "revenuecat", configDirectory: fixture.config) == nil)
+    }
+
+    @Test func aServerThatAsksNobodyToSignInIsJustAdded() async throws {
+        let fixture = MCPCommandTests.Fixture()
+        let rv = try Self.mac(fixture)
+        let ask = try Self.typed("https://docs.example.com/mcp")
+        let (result, text) = await Self.run(fixture, rv: rv, ask: ask, signIn: { _ in
+            Self.stopped(.notNeeded)
+        })
+        #expect(try result.get())
+        #expect(text.contains("Sign") == false)
+        #expect(text.contains("✓ Touch ID"))
+    }
+
+    /// A server one app has goes to every agent, by its name.
+    @Test func aServerInOneAppGoesToAllAndOffersTheLastRestart() async throws {
+        let fixture = MCPCommandTests.Fixture()
+        let rv = try Self.mac(fixture)
+        let environment = fixture.environment()
+        let entries = MCPInventory.discover(home: environment.home, project: nil, environment: [:]).entries
+        let ask = try #require(MCPAddServerRun.ask(installed: "wax", entries: entries))
+        let restarted = Mutex<[MCPHost]>([])
+        let (result, text) = await Self.run(
+            fixture, rv: rv, ask: ask,
+            restarter: MCPAppRestarter(running: { $0.filter { $0 != .gemini } }, restart: { hosts in
+                restarted.withLock { $0 = hosts }
+                return []
+            }))
+        print("=== rv mcp add wax\n" + text)
+        #expect(try result.get())
+        #expect(text.contains("✓ wax  already in Cursor, now for every agent"))
+        #expect(text.contains("  Cursor and Windsurf need one restart, their last."))
+        #expect(text.contains("  ✓ Cursor and Windsurf have it too"))
+        #expect(restarted.withLock { Set($0) } == [.cursor, .windsurf])
+    }
+
+    @Test func aCopiedBlockUnderATypedNameTakesThatName() throws {
+        let block = #"{"mcpServers": {"server": {"command": "npx", "args": ["-y", "acme-mcp"]}}}"#
+        #expect(try MCPAddServerRun.ask(copied: block, as: "acme").get().entries.map(\.name) == ["acme"])
+        #expect(throws: (any Error).self) { try MCPAddServerRun.ask(copied: "just some words", as: "acme").get() }
     }
 }

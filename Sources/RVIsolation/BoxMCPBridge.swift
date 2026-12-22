@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import Synchronization
 import enum RVDomain.PathText
+import enum RVDomain.RVOwnGatewayLaunch
 
 /// Mac-only MCP servers for an agent in the Linux box (decided 2026-12-09:
 /// through rv's MCP gateway). A server whose program lives on the Mac
@@ -103,11 +104,19 @@ package enum BoxMCPBridge {
     /// every one the agent's config does not name (added through another
     /// app, Claude Desktop say, or `rv mcp add`). Chris, 19 Dec 2026: every
     /// Mac-side server reaches every boxed agent.
-    /// Servers off in boxes this time are left out (``offFileName``).
+    /// Servers off in boxes this time are left out (``offFileName``), and
+    /// so are the ones the person turned off for everyone: turned on again,
+    /// one arrives through ``laterServer``.
     package static func bridgeable(hostHome: String, agent: BoxAgentLogin = .claude) -> [String] {
         let gateway = readJSON("\(hostHome)/.config/rv/mcp.json")
-        let governed = Set(((gateway?["servers"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String })
-            .subtracting(off(hostHome: hostHome))
+        // rv's own gateway listed as a server (an `rv` entry picked up
+        // before 22 Dec 2026) would start itself in every box: never bridged.
+        let governed = Set(((gateway?["servers"] as? [[String: Any]]) ?? []).compactMap { server -> String? in
+            guard let name = server["name"] as? String else { return nil }
+            let command = server["command"] as? String ?? ""
+            let arguments = server["args"] as? [String] ?? []
+            return RVOwnGatewayLaunch.matches(command: command, arguments: arguments) ? nil : name
+        }).subtracting(off(hostHome: hostHome)).subtracting(switchedOff(hostHome: hostHome))
         let own = configured(agent: agent, hostHome: hostHome)
         let macOnly = Set(own.macOnly)
         let named = Set(own.all)
@@ -127,6 +136,12 @@ package enum BoxMCPBridge {
             let names = try? JSONDecoder().decode([String].self, from: data)
         else { return [] }
         return Set(names)
+    }
+
+    /// The servers off for everyone (`rv mcp <server> off`). An unreadable
+    /// list hides nothing here: the gateway reads it again and hides them.
+    static func switchedOff(hostHome: String) -> Set<String> {
+        Set((readJSON("\(hostHome)/.config/rv/mcp-off.json")?["everyone"] as? [String]) ?? [])
     }
 
     /// Every server `agent`'s own MCP config names, and the Mac-only ones:

@@ -18,7 +18,8 @@ public struct AllowlistEntry: Equatable, Sendable {
     /// assignments, argv0 path) for `.exactCommand` entries. Nil for rule
     /// entries and legacy rows; see `matches`.
     public var invocationDigest: ContentPayloadDigest?
-    /// `rv unlock CODE --always`: the repository root (absolute) this
+    /// `rv unlock CODE --always` and `rv protect <tool> allow "…"`: the
+    /// repository root (absolute) this
     /// exception holds in. It lets the command run only from that folder or
     /// one inside it; a call with no working directory never matches. Nil
     /// holds everywhere, as before.
@@ -270,21 +271,19 @@ public enum AllowlistTOML {
         let selector: AllowlistSelector
         switch (rule, exact) {
         case (let rule?, nil):
-            // A repo scope holds only an exact command.
-            if repo != nil { throw AllowlistParseError.invalidRepo(repo ?? "") }
             guard let ruleID = parseAllowlistRuleID(rule) else {
                 throw AllowlistParseError.invalidRule(rule)
             }
             selector = .rule(ruleID)
         case (nil, let exact?):
             selector = .exactCommand(MatchingView(exact))
-            if let repo, repo.hasPrefix("/") == false || repo == "/" {
-                throw AllowlistParseError.invalidRepo(repo)
-            }
         case (nil, nil):
             throw AllowlistParseError.missingSelector
         case (.some, .some):
             throw AllowlistParseError.bothSelectors
+        }
+        if let repo, repo.hasPrefix("/") == false || repo == "/" {
+            throw AllowlistParseError.invalidRepo(repo)
         }
         let addedAt: Date
         if let addedAtRaw {

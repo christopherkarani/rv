@@ -188,9 +188,17 @@ rv mcp add
   the hosts at `rv mcp serve`, keeping a copy of each file first in
   `~/.config/rv/backups`. `--preview` changes nothing. `claude` is
   short for `claude-code`.
-- `rv mcp remove [<host>]` puts back every entry `rv mcp add` (or
-  `rv mcp setup`) rewrote that is still as rv wrote it. The reviewed
-  servers and their keys stay in `mcp.json` and the Keychain.
+- `rv mcp remove <server>` takes one server away from every agent and
+  every open box, with no restart: a call it is answering finishes first
+  (at most a minute). It says who used the server, asks once, needs you
+  present, and deletes the sign-in rv kept. Its key stays in `rv keys`.
+  `rv mcp add <server>` brings it back; rv keeps the setup of a server
+  that is not on its checked list in `~/.config/rv/mcp-kept.json` (names
+  of keys, never values). With no name it asks which one.
+- `rv mcp remove <host>` puts back every entry `rv mcp add` (or
+  `rv mcp setup`) rewrote in that app that is still as rv wrote it;
+  `--apps` does it for every app. The reviewed servers and their keys
+  stay in `mcp.json` and the Keychain.
 - rv writes exactly the rewrites you confirmed: if a host file changes
   after rv showed it, nothing is rewritten and rv says which file. A
   host file rv will not rewrite (comments it would lose, a symbolic
@@ -350,10 +358,13 @@ grant runs that call once; the same call again asks again. `--always`
 also adds the tool to the server's `allow` list. `rv mcp deny <id>`
 refuses it.
 
-## Signing in to a remote server: `rv mcp connect`
+## Signing in to a remote server
 
-For a remote server that uses OAuth, sign in once and rv keeps, sends and
-refreshes the token:
+`rv mcp add` signs in to a remote server that uses OAuth before it adds
+anything, so a sign-in that fails leaves nothing behind. When a sign-in
+runs out, `rv mcp fix <server>` signs in again. rv keeps, sends and
+refreshes the token. `rv mcp connect` is the same sign-in with every
+option:
 
 ```text
 rv mcp connect <server> [--client-id <id>] [--scope <s>] [--no-browser] [--forget]
@@ -366,7 +377,11 @@ rv mcp connect tickets
 rv finds the server's authorization server, registers a client (or uses
 `--client-id`), opens your browser (`--no-browser` prints the URL
 instead) and waits up to 300 seconds for the redirect on
-`http://127.0.0.1:<port>/callback`. Tokens are kept in the Keychain on
+`http://127.0.0.1:<port>/callback`. The sign-in page may be on another
+host than the server (RevenueCat's is), but the page you sign in on and
+the address that receives the sign-in must be the same host. rv refuses
+a server that splits them, because a fake server could show you a real
+sign-in page and collect the result. Tokens are kept in the Keychain on
 macOS (service `rv.mcp.oauth`) and in
 `~/.config/rv/mcp-oauth/<server>.json` (mode 0600) on Linux. On Linux
 that file is readable by anything running as you, the agent included.

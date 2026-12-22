@@ -477,6 +477,174 @@
         "Anthropic-compatible clients take $AI_GATEWAY_BASE_URL as their base URL",
         "The VERCEL_TOKEN profile (vercel) is the REST API, not the AI Gateway"
       ]
+    },
+    {
+      "id": "linear",
+      "displayName": "Linear",
+      "description": "Linear GraphQL API, key alone in the Authorization header (no Bearer)",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.linear.app", "allow": [
+          {"methods": ["POST"], "path": "/graphql"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "LINEAR_API_KEY", "baseURLEnv": "LINEAR_API_URL", "placeholderPrefix": "lin_api_", "endpoint": "api"}
+      ],
+      "notes": [
+        "one GraphQL address reads and writes, so rv cannot tell them apart; a read-only key from Linear can",
+        "post to $LINEAR_API_URL/graphql"
+      ]
+    },
+    {
+      "id": "notion",
+      "displayName": "Notion",
+      "description": "Notion API, bearer token in the Authorization header; reads and searches only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.notion.com", "allow": [
+          {"methods": ["GET"], "path": "/v1/**"},
+          {"methods": ["POST"], "path": "/v1/search"},
+          {"methods": ["POST"], "path": "/v1/databases/*/query"},
+          {"methods": ["POST"], "path": "/v1/data_sources/*/query"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "NOTION_API_KEY", "baseURLEnv": "NOTION_BASE_URL", "placeholderPrefix": "ntn_", "endpoint": "api"},
+        {"variable": "NOTION_TOKEN", "baseURLEnv": "NOTION_BASE_URL", "placeholderPrefix": "ntn_", "endpoint": "api"}
+      ],
+      "notes": [
+        "@notionhq/client takes baseUrl in code"
+      ]
+    },
+    {
+      "id": "sentry",
+      "displayName": "Sentry",
+      "description": "Sentry API on sentry.io, bearer token in the Authorization header; reads of organizations, projects, teams and issues",
+      "endpoints": [
+        {"name": "api", "upstream": "https://sentry.io", "allow": [
+          {"methods": ["GET"], "path": "/api/0/organizations/**"},
+          {"methods": ["GET"], "path": "/api/0/projects/**"},
+          {"methods": ["GET"], "path": "/api/0/teams/**"},
+          {"methods": ["GET"], "path": "/api/0/issues/**"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "SENTRY_AUTH_TOKEN", "baseURLEnv": "SENTRY_URL", "placeholderPrefix": "sntryu_", "endpoint": "api"}
+      ],
+      "notes": [
+        "sentry-cli reads $SENTRY_URL",
+        "data kept in one region is on us.sentry.io or de.sentry.io"
+      ]
+    },
+    {
+      "id": "slack",
+      "displayName": "Slack",
+      "description": "Slack Web API, bearer token in the Authorization header; the methods that only read",
+      "endpoints": [
+        {"name": "api", "upstream": "https://slack.com/api", "allow": [
+          {"methods": ["GET", "POST"], "path": "/api/auth.test"},
+          {"methods": ["GET", "POST"], "path": "/api/bookmarks.list"},
+          {"methods": ["GET", "POST"], "path": "/api/chat.getPermalink"},
+          {"methods": ["GET", "POST"], "path": "/api/conversations.history"},
+          {"methods": ["GET", "POST"], "path": "/api/conversations.info"},
+          {"methods": ["GET", "POST"], "path": "/api/conversations.list"},
+          {"methods": ["GET", "POST"], "path": "/api/conversations.members"},
+          {"methods": ["GET", "POST"], "path": "/api/conversations.replies"},
+          {"methods": ["GET", "POST"], "path": "/api/emoji.list"},
+          {"methods": ["GET", "POST"], "path": "/api/files.info"},
+          {"methods": ["GET", "POST"], "path": "/api/files.list"},
+          {"methods": ["GET", "POST"], "path": "/api/pins.list"},
+          {"methods": ["GET", "POST"], "path": "/api/reactions.get"},
+          {"methods": ["GET", "POST"], "path": "/api/reactions.list"},
+          {"methods": ["GET", "POST"], "path": "/api/team.info"},
+          {"methods": ["GET", "POST"], "path": "/api/users.conversations"},
+          {"methods": ["GET", "POST"], "path": "/api/users.getPresence"},
+          {"methods": ["GET", "POST"], "path": "/api/users.info"},
+          {"methods": ["GET", "POST"], "path": "/api/users.list"},
+          {"methods": ["GET", "POST"], "path": "/api/users.profile.get"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "SLACK_BOT_TOKEN", "baseURLEnv": "SLACK_API_URL", "placeholderPrefix": "xoxb-", "endpoint": "api"},
+        {"variable": "SLACK_TOKEN", "baseURLEnv": "SLACK_API_URL", "placeholderPrefix": "xoxb-", "endpoint": "api"}
+      ],
+      "notes": [
+        "Slack takes GET for methods that write too, so each reading method is named",
+        "@slack/web-api takes slackApiUrl in code"
+      ]
+    },
+    {
+      "id": "twilio",
+      "displayName": "Twilio",
+      "description": "Twilio REST API, auth token as the password of a Basic Authorization header; reads inside one account",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.twilio.com", "allow": [
+          {"methods": ["GET"], "path": "/2010-04-01/Accounts/*/*/**"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "TWILIO_AUTH_TOKEN", "baseURLEnv": "TWILIO_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "the account's own page is left out: it answers with the auth token"
+      ]
+    },
+    {
+      "id": "sendgrid",
+      "displayName": "SendGrid",
+      "description": "SendGrid v3 API, bearer key in the Authorization header; reads only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.sendgrid.com", "allow": [
+          {"methods": ["GET"], "path": "/v3/**"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "SENDGRID_API_KEY", "baseURLEnv": "SENDGRID_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "EU accounts use api.eu.sendgrid.com"
+      ]
+    },
+    {
+      "id": "elevenlabs",
+      "displayName": "ElevenLabs",
+      "description": "ElevenLabs API, key in the xi-api-key header; reads only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.elevenlabs.io", "allow": [
+          {"methods": ["GET"], "path": "/v1/**"},
+          {"methods": ["GET"], "path": "/v2/**"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "ELEVENLABS_API_KEY", "baseURLEnv": "ELEVENLABS_BASE_URL", "placeholderPrefix": "sk_", "endpoint": "api"},
+        {"variable": "ELEVEN_API_KEY", "baseURLEnv": "ELEVENLABS_BASE_URL", "placeholderPrefix": "sk_", "endpoint": "api"}
+      ],
+      "notes": [
+        "the SDKs take their base URL in code"
+      ]
+    },
+    {
+      "id": "supabase",
+      "displayName": "Supabase Management API",
+      "description": "Supabase Management API, bearer token in the Authorization header; reads that never answer with a project's own keys",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.supabase.com", "allow": [
+          {"methods": ["GET"], "path": "/v1/organizations/**"},
+          {"methods": ["GET"], "path": "/v1/projects"},
+          {"methods": ["GET"], "path": "/v1/projects/*"},
+          {"methods": ["GET"], "path": "/v1/projects/*/health"},
+          {"methods": ["GET"], "path": "/v1/projects/*/functions/**"},
+          {"methods": ["GET"], "path": "/v1/projects/*/advisors/**"},
+          {"methods": ["GET"], "path": "/v1/projects/*/types/**"},
+          {"methods": ["GET"], "path": "/v1/projects/*/branches"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "SUPABASE_ACCESS_TOKEN", "baseURLEnv": "SUPABASE_API_URL", "placeholderPrefix": "sbp_", "endpoint": "api"}
+      ],
+      "notes": [
+        "GET /v1/projects/*/api-keys answers with the project's secret keys and stays refused",
+        "a project's own keys go to https://<ref>.supabase.co; rv keys add supabase asks for it"
+      ]
     }
   ]
 }

@@ -252,6 +252,32 @@ public enum GitAction: Sendable, Equatable, Codable {
         )
     }
 
+    /// A force push, or a branch delete, that reaches `main` or `master`, or
+    /// one whose branch is not known. `currentBranch` is what `HEAD` names.
+    public func rewritesSharedBranch(currentBranch: String?) -> Bool {
+        let refspec: String?
+        switch self {
+        case .push(_, let spec, let force):
+            guard force != .none || spec?.hasPrefix("+") == true else { return false }
+            refspec = spec
+        case .deleteRemoteRef(_, let spec):
+            refspec = spec
+        case .pushUnparsed:
+            return true
+        case .createBranch, .switchBranch, .discardWorktree, .restore, .reset, .clean, .deleteBranch, .deleteTag,
+             .stash, .rebase:
+            return false
+        }
+        guard var branch = refspec?.split(separator: ":").last.map(String.init) ?? currentBranch else { return true }
+        if branch.hasPrefix("+") { branch.removeFirst() }
+        if branch.hasPrefix("refs/heads/") { branch.removeFirst("refs/heads/".count) }
+        if branch == "HEAD" || branch == "@" {
+            guard let currentBranch else { return true }
+            branch = currentBranch
+        }
+        return branch.isEmpty || branch.contains(where: { "*$`".contains($0) }) || GitSharedBranch.contains(branch)
+    }
+
     private var effectKinds: [ActionEffectKind] {
         switch self {
         case .createBranch(_, _, false):

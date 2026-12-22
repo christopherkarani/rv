@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVIsolation
 import RVMCP
 import RVPolicy
 import RVTheme
@@ -44,38 +45,59 @@ enum MCPServerRun {
         let typed = words[0]
         let ink = ProtectScreen(ctx: ctx).ink
         guard let server = input.servers.first(where: { $0.name == typed || $0.name.lowercased() == typed.lowercased() }) else {
-            try ctx.fail(ink.error("rv has no MCP server named \(MCPDisplayedText.field(typed))", commands: ["rv mcp"]))
+            let near = UnknownCommand.suggestion(for: typed, among: input.servers.map(\.name))
+            let failure = near.map { MCPRemoveServerRun.unknown(typed, meant: $0, ink: ink) } ?? MCPRemoveServerRun.unknown(typed, ink: ink)
+            try ctx.fail(failure.message + "\n", exitCode: failure.exitCode)
         }
         guard let ask = ask(Array(words.dropFirst())) else {
             try ctx.fail(ink.error("rv doesn't know that one: " + usage(MCPDisplayedText.field(server.name)), commands: []))
         }
         switch ask {
-        case .page: page(server, input, environment: environment, ctx: ctx)
+        case .page: try page(server, input, environment: environment, ctx: ctx)
         case .changes: try changes(server.name, environment: environment, ctx: ctx)
         case .turn(let off, let app): try turn(server.name, off: off, app: app, environment: environment, ctx: ctx)
         }
     }
 
     static func pageInput(_ server: MCPServerDefinition, _ input: MCPGlance.Input, tools: [String]) -> MCPServerPage.Input {
-        var alone = input
-        alone.servers = [server]
-        alone.rows = []
-        alone.problems = []
-        let need = MCPGlance.glance(alone, home: URL(fileURLWithPath: "/")).needs.first
-        return MCPServerPage.Input(
-            server: server, activity: input.activity[server.name], need: need,
-            offForEveryone: input.switches.everyone.contains(server.name), offFor: input.switches.appsOff(server.name), tools: tools)
+        let isBlocked = input.blocked.contains(server.name), trouble = isBlocked ? nil : MCPGlance.need(server, input)
+        var page = MCPServerPage.Input(
+            server: server, activity: input.activity[server.name], need: trouble?.need,
+            offForEveryone: isBlocked || input.switches.everyone.contains(server.name), offFor: input.switches.appsOff(server.name),
+            tools: tools)
+        page.works = trouble?.works ?? true
+        let off = Set(page.offFor)
+        page.apps = MCPServerFacts.apps(input.rows, serving: server.name).filter { off.contains(MCPAddServerText.word($0)) == false }
+        page.keys = MCPServerFacts.keys(server).map { KeysBoard.field($0.title) }
+        return page
+    }
+
+    /// The page's facts that take a look at this Mac: the tools rv last
+    /// saw, the sign-in rv holds, the boxes open now.
+    static func pageInput(
+        _ server: MCPServerDefinition, _ input: MCPGlance.Input, environment: MCPEnvironment, boxes: [String]
+    ) -> MCPServerPage.Input {
+        let tools = MCPAcceptedTools(configDirectory: environment.configDirectory).contents().accepted[server.name] ?? [:]
+        var page = pageInput(server, input, tools: Array(tools.keys))
+        page.boxes = boxes
+        page.home = environment.home
+        // Known only once it was asked or signed in to: a server that
+        // answers without a sign-in has none to miss.
+        if environment.oauthTokens.holds(server.name) {
+            page.signedIn = true
+        } else if input.health[server.name] == .signedOut {
+            page.signedIn = false
+        }
+        return page
     }
 
     private static func page(
         _ server: MCPServerDefinition, _ input: MCPGlance.Input, environment: MCPEnvironment, ctx: CommandContext
-    ) {
-        let tools = MCPAcceptedTools(configDirectory: environment.configDirectory).contents().accepted[server.name] ?? [:]
+    ) throws {
         let screen = ProtectScreen(ctx: ctx)
         var steps = screen.steps()
-        for line in MCPServerPage.lines(pageInput(server, input, tools: Array(tools.keys)), ink: screen.ink, width: screen.width) {
-            steps.row(line)
-        }
+        let page = pageInput(server, input, environment: environment, boxes: MCPAddServerRun.openBoxes(try ctx.requireHome()))
+        for line in MCPServerPage.lines(page, ink: screen.ink, width: screen.width) { steps.row(line) }
     }
 
     private static func changes(_ server: String, environment: MCPEnvironment, ctx: CommandContext) throws {

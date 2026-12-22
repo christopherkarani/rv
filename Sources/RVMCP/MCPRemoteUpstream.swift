@@ -53,12 +53,16 @@ public enum MCPServerRefusal: Sendable, Equatable {
     /// `${secret:NAME}` is in its `args`. rv never puts a secret value in
     /// a process's arguments: `ps` shows them to every user.
     case secretInArguments(MCPArgumentSecret)
+    /// It runs rv's own gateway (``MCPGatewaySelf``), which would start
+    /// itself again and again.
+    case rvGateway
 
     public var message: String {
         switch self {
         case .placeholder(let refusal): refusal.message
         case .sandbox(let reason): MCPLaunchError.sandbox(reason).message
         case .secretInArguments(let found): MCPLaunchPlanner.argumentSecretMessage(found)
+        case .rvGateway: MCPGatewaySelfWords.reason
         }
     }
 }
@@ -709,7 +713,7 @@ package final class MCPRemoteUpstream: NSObject, URLSessionDataDelegate, @unchec
                 fail("MCP server \(name) closed its reply without answering")
             }
         case 401, 403:
-            let hint = authorizer == nil ? "check its headers in mcp.json" : "run `rv mcp connect \(name)`"
+            let hint = authorizer == nil ? "check its headers in mcp.json" : "run `rv mcp fix \(name)`"
             fail("MCP server \(name) \(Self.refusedCredentials) (HTTP \(status)); \(hint)")
         default:
             fail("MCP server \(name) returned HTTP \(status)")

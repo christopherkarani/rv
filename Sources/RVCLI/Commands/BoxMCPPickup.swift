@@ -67,8 +67,10 @@ enum BoxMCPPickup {
     ) -> [String] {
         var seen = Set<String>()
         return entries.compactMap { entry in
+            // `governedServer`: already served through rv. `MCPGatewaySelf`:
+            // rv's own entry (`rv mcp serve`), never a server of its own.
             guard source.owns(entry), entry.isDisabled == false,
-                entry.governedServer == nil, onlyTheMacReaches(entry.transport), configured.contains(entry.name) == false,
+                entry.governedServer == nil, MCPGatewaySelf.starts(entry) == false, onlyTheMacReaches(entry.transport), configured.contains(entry.name) == false,
                 declined.contains(entry.name) == false, seen.insert(entry.name).inserted
             else { return nil }
             return entry.name

@@ -7,10 +7,13 @@ import RVPresentation
 
 protocol InstallAnalyticsCapturing: Sendable {
     func captureInstall(hosts: [String: String])
+    /// `uninstall`, sent before rv's files (and its analytics id) go.
+    func captureUninstall()
 }
 
 struct SilentInstallAnalytics: InstallAnalyticsCapturing {
     func captureInstall(hosts: [String: String]) {}
+    func captureUninstall() {}
 }
 
 struct BlockingInstallAnalytics: InstallAnalyticsCapturing {
@@ -47,6 +50,19 @@ struct BlockingInstallAnalytics: InstallAnalyticsCapturing {
             group.leave()
         }
         _ = group.wait(timeout: .now() + .seconds(timeoutSeconds))
+    }
+
+    func captureUninstall() {
+        guard let coordinator = makeCoordinator() else { return }
+        let group = DispatchGroup()
+        group.enter()
+        Task {
+            let days = await coordinator.installedAt.map { Int(Date().timeIntervalSince($0) / 86_400) }
+            await coordinator.capture(.uninstall(daysSinceInstall: days))
+            group.leave()
+        }
+        // Uninstall is waiting on this: a short wait, then on without it.
+        _ = group.wait(timeout: .now() + .seconds(min(timeoutSeconds, 3)))
     }
 }
 

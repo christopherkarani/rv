@@ -57,9 +57,25 @@ extension MCPGatewayCore {
         }
     }
 
+    /// Whether `server` still has a call to answer.
+    func isAnswering(_ server: String) -> Bool {
+        pending.values.contains { if case .call(let call) = $0 { call.server == server } else { false } }
+    }
+
+    /// The person took `server` away while it has a call to answer.
+    mutating func startLeaving(_ server: String) -> [MCPGatewayOutput] {
+        leaving.insert(server).inserted ? toolsChanged() : []
+    }
+
+    /// The person put `server` back before it had left.
+    mutating func stay(_ server: String) -> [MCPGatewayOutput] {
+        leaving.remove(server) == nil ? [] : toolsChanged()
+    }
+
     /// The person took `server` away: no list or call names it again.
     public mutating func leave(_ server: String) -> [MCPGatewayOutput] {
-        setPhase(server, .failed("your user removed it"))
+        leaving.remove(server)
+        return setPhase(server, .failed("your user removed it"))
     }
 
     /// The person took a server's new wording (`rv mcp <server> changes`):

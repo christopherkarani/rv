@@ -42,6 +42,8 @@ public enum SecretDefinitionError: Error, Sendable, Equatable {
         switch (source, delivery) {
         // A profile's value is a credential set, not a token, and signing needs one.
         case (.awsProfile, .awsSigV4): nil
+        // Both halves of a key the owner gave rv, stored in the same form.
+        case (.keychain(SecretKeychain.service, _), .awsSigV4): nil
         case (.awsProfile, _): .awsProfileNeedsAWSSigV4(name)
         // An access token outlives no runtime: it is minted for, and refreshed by, gateway requests.
         case (.oauth, .gateway): nil

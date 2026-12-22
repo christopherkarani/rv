@@ -180,6 +180,19 @@ enum BoxStartFailure {
         return fallback
     }
 
+    /// A fixed code for `message`, for analytics (`box_start`'s
+    /// `failure`): which of rv's own known host words it starts with,
+    /// spelled with underscores, or `secret`, `not_ready_in_time`,
+    /// `other`. Never the message itself, which can name a key or a path.
+    static func code(_ message: String) -> String {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if secretRefusal(trimmed) != nil { return "secret" }
+        if neverCheckedIn(trimmed) { return "not_ready_in_time" }
+        guard let entry = entries.first(where: { trimmed.hasPrefix($0.prefix) }) else { return "other" }
+        return String(entry.prefix.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "_" })
+            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+    }
+
     /// A box that stopped while starting and left its reason
     /// (``BoxStartFailureNote``): plain words on the first line, the box's
     /// own words on the next, and a fresh start as the fix.
@@ -187,6 +200,18 @@ enum BoxStartFailure {
         if reason.contains("did not answer on") { return (notReadyInTime, "") }
         return (BoxRefusal(why: "The box stopped while it was starting.", fix: "start it again: rv box"),
          "  box said: \(DisplayedText.field(reason))\n")
+    }
+
+    /// The box helper's own last words when it quit while the box was
+    /// starting (`workspace host failed: …`, ``WorkspaceHostSaid``), as a
+    /// detail line; nil for any other message.
+    static func helperSaid(_ message: String) -> String? {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "workspace host failed: "
+        guard trimmed.hasPrefix(prefix) else { return nil }
+        let said = String(trimmed.dropFirst(prefix.count))
+        guard said.isEmpty == false else { return nil }
+        return "  box helper said: \(DisplayedText.field(said))\n"
     }
 
     /// Whether `message` is the host's word for a box that never checked

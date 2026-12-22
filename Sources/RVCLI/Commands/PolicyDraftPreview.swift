@@ -64,6 +64,8 @@ enum PolicyDraftPreview {
             return (letters.isEmpty ? "rm" : "rm -\(letters)", nil, nil)
         case .filesystemMove:
             return ("mv", nil, nil)
+        case .command(let words):
+            return (DisplayedText.field(words.joined(separator: " ")), nil, nil)
         }
     }
 

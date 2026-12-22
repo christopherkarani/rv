@@ -48,14 +48,18 @@ struct MCPServeNews: Sendable {
     private let plan: Plan
     private let state: Locked<State>
     private let dockerIsUp: @Sendable () -> Bool
+    /// The servers an entry for named ones follows; nil for all of them. It
+    /// loses, regains and relaunches those, and never picks up another.
+    private let only: Set<String>?
 
     init(
-        current: Current, serving: Set<String>, environment: MCPEnvironment, plan: @escaping Plan,
+        current: Current, serving: Set<String>, only: Set<String>? = nil, environment: MCPEnvironment, plan: @escaping Plan,
         dockerIsUp: @escaping @Sendable () -> Bool = MCPDocker.isUp
     ) {
         self.environment = environment
         self.plan = plan
         self.dockerIsUp = dockerIsUp
+        self.only = only
         let directory = environment.configDirectory
         state = Locked(State(
             current: current, stamp: Self.stamp(directory),
@@ -77,7 +81,11 @@ struct MCPServeNews: Sendable {
             defer { state.health = health }
             return state.health != health
         }
-        if isNews { MCPHealthFile(configDirectory: environment.configDirectory).note(health) }
+        // A server that was removed is not a broken one.
+        let listed = current.configuration
+        if isNews {
+            MCPHealthFile(configDirectory: environment.configDirectory).note(health.filter { listed.server(named: $0.key) != nil })
+        }
         var news = MCPGatewayRuntime.News()
         let directory = environment.configDirectory
         let stamp = Self.stamp(directory)
@@ -107,7 +115,7 @@ struct MCPServeNews: Sendable {
             touched = takeConfiguration(&news)
         }
         let (current, switches, known, waiting) = state.withLock { ($0.current, $0.switches, $0.known, $0.waiting) }
-        for server in current.configuration.servers {
+        for server in current.configuration.servers where only?.contains(server.name) != false {
             let name = server.name
             guard current.configuration.isBlocked(name) == false, switches.everyone.contains(name) == false else { continue }
             let isNew = known.contains(name) == false

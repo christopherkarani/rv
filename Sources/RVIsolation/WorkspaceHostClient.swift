@@ -131,7 +131,9 @@ public enum WorkspaceHostFailure: Error, Sendable, Equatable {
     /// The overall timeout came while the host this call spawned was still
     /// mounting or recovering. It keeps running in the background.
     case stillStarting
-    case hostExited(Int32)
+    /// The host quit before it was ready: its exit code, and the last
+    /// lines it wrote, when rv could read them (``WorkspaceHostSaid``).
+    case hostExited(Int32, said: String? = nil)
     case control(WorkspaceClientFailure)
     /// A stranded rv image with no host or record is mounted over the project.
     case strandedMount(AttachedWorkspaceImage)
@@ -143,6 +145,7 @@ public enum WorkspaceHostExit {
     public static let unsupported: Int32 = 2
     public static let liveOwner: Int32 = 75
     public static let recoveryBlocked: Int32 = 76
+    public static let diskTimedOut: Int32 = 77  // making the folder's disk ran out of time: the start tries once more
 }
 
 /// Authenticated control client. It never receives workspace or runtime capabilities.

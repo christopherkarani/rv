@@ -98,9 +98,31 @@ public struct MCPOAuthTokens: Sendable, Equatable {
 }
 
 public struct MCPOAuthError: Error, Sendable, Equatable {
-    public var message: String
+    /// Whose move it is, for the screen that says so.
+    public enum Cause: Sendable, Equatable {
+        /// The server's own sign-in setup; trying again changes nothing.
+        case serverSetup
+        /// The code from the page on `page` would go to `sentTo`.
+        case splitSignIn(page: String, sentTo: String)
+        /// It signs in only apps it already knows.
+        case needsClientID
+        case notNeeded
+        /// Nothing answers at its address, or nothing is there.
+        case unreachable
+        /// Nobody finished signing in on the page in time.
+        case notFinished
+        /// A refusal or a broken answer: another try can work.
+        case tryAgain
+    }
 
-    public init(_ message: String) { self.message = message }
+    /// For logs and tests; a person reads `cause` through RVCLI.
+    public var message: String
+    public var cause: Cause
+
+    public init(_ message: String, cause: Cause = .tryAgain) {
+        self.message = message
+        self.cause = cause
+    }
 }
 
 public struct MCPHTTPResponse: Sendable, Equatable {
@@ -320,9 +342,9 @@ public enum MCPOAuth {
 
     public static func refresh(_ tokens: MCPOAuthTokens, http: MCPHTTPClient, now: Date) -> Result<MCPOAuthTokens, MCPOAuthError> {
         guard MCPRemoteServer.endpointProblem(tokens.tokenEndpoint) == nil else {
-            return .failure(MCPOAuthError("the stored token endpoint is not one rv will POST credentials to; run `rv mcp connect` again"))
+            return .failure(MCPOAuthError("the stored token endpoint is not one rv will POST credentials to; run `rv mcp fix`"))
         }
-        guard let refreshToken = tokens.refreshToken else { return .failure(MCPOAuthError("no refresh token; run `rv mcp connect` again")) }
+        guard let refreshToken = tokens.refreshToken else { return .failure(MCPOAuthError("no refresh token; run `rv mcp fix`")) }
         var pairs = [("grant_type", "refresh_token"), ("refresh_token", refreshToken), ("resource", tokens.resource)]
         if let scope = tokens.scope { pairs.append(("scope", scope)) }
         let request = tokenRequest(tokens.tokenEndpoint, pairs, clientID: tokens.clientID, clientSecret: tokens.clientSecret)
@@ -352,6 +374,10 @@ public struct MCPOAuthFlow: Sendable {
     }
 
     struct ServerMetadata {
+        /// As the metadata spells it, for `iss` (RFC 9207 §2.4).
+        var issuer: String
+        /// The server promises `iss` on every redirect.
+        var sendsIssuer: Bool
         var authorizationEndpoint: URL
         var tokenEndpoint: URL
         var registrationEndpoint: URL?
@@ -399,7 +425,14 @@ public struct MCPOAuthFlow: Sendable {
         else { return .failure(MCPOAuthError("could not build the authorization URL")) }
         present(url)
         guard let callback = listener.wait(timeout: timeout, state: state) else {
-            return .failure(MCPOAuthError("no sign-in arrived within \(Int(timeout)) seconds"))
+            return .failure(MCPOAuthError("no sign-in arrived within \(Int(timeout)) seconds", cause: .notFinished))
+        }
+        // RFC 9207: an answer another authorization server gave is not used.
+        if let issuer = callback["iss"], issuer != metadata.issuer {
+            return .failure(MCPOAuthError("the sign-in redirect came from another authorization server; nothing stored", cause: .serverSetup))
+        }
+        if callback["iss"] == nil, metadata.sendsIssuer {
+            return .failure(MCPOAuthError("the sign-in redirect does not name its authorization server; nothing stored", cause: .serverSetup))
         }
         if let error = callback["error"] {
             return .failure(MCPOAuthError("the authorization server refused (\(MCPOAuth.safeCode(error)))"))
@@ -436,10 +469,11 @@ public struct MCPOAuthFlow: Sendable {
         var request = MCPHTTPExchange.request(
             url: launch.url, method: "POST", headers: headers, sessionID: nil, protocolVersion: nil, body: Data(body.compactText.utf8))
         request.timeoutInterval = MCPOAuth.timeout
-        guard let response = http(request) else { return .failure(MCPOAuthError("\(launch.url.absoluteString) did not answer")) }
+        guard let response = http(request) else { return .failure(MCPOAuthError("\(launch.url.absoluteString) did not answer", cause: .unreachable)) }
         guard response.status == 401 else {
             return .failure(MCPOAuthError(
-                "\(launch.server) answered HTTP \(response.status) without asking for authorization; it does not need `rv mcp connect`"))
+                "\(launch.server) answered HTTP \(response.status) without asking for authorization; it does not need `rv mcp connect`",
+                cause: response.status < 300 ? .notNeeded : response.status == 404 || response.status >= 500 ? .unreachable : .tryAgain))
         }
         let header = response.headers["www-authenticate"] ?? ""
         let metadata = MCPOAuth.challengeParameter("resource_metadata", in: header).flatMap(URL.init(string:))
@@ -449,35 +483,35 @@ public struct MCPOAuthFlow: Sendable {
     func protectedResource(server: URL, hinted: URL?) -> Result<(resource: String, issuer: URL, scopes: String?), MCPOAuthError> {
         if let hinted {
             if let problem = MCPRemoteServer.endpointProblem(hinted) {
-                return .failure(MCPOAuthError("resource metadata URL \(problem)"))
+                return .failure(MCPOAuthError("resource metadata URL \(problem)", cause: .serverSetup))
             }
             guard MCPHTTPExchange.sameOrigin(hinted, server) else {
-                return .failure(MCPOAuthError("resource metadata URL is not the MCP server's origin"))
+                return .failure(MCPOAuthError("resource metadata URL is not the MCP server's origin", cause: .serverSetup))
             }
         }
         let candidates = hinted.map { [$0] } ?? MCPOAuth.protectedResourceMetadataURLs(for: server)
         for url in candidates {
             if hinted == nil, let problem = MCPRemoteServer.endpointProblem(url) {
-                return .failure(MCPOAuthError("resource metadata URL \(problem)"))
+                return .failure(MCPOAuthError("resource metadata URL \(problem)", cause: .serverSetup))
             }
             guard let response = http(MCPOAuth.jsonRequest(url)), response.status == 200,
                 let json = try? JSONValue.parse(response.body), let issuers = json["authorization_servers"]?.stringArray,
                 let first = issuers.first, let issuer = URL(string: first)
             else { continue }
             guard let resource = json["resource"]?.stringValue else {
-                return .failure(MCPOAuthError("resource metadata does not name this MCP server"))
+                return .failure(MCPOAuthError("resource metadata does not name this MCP server", cause: .serverSetup))
             }
             guard let resourceURL = URL(string: resource) else {
-                return .failure(MCPOAuthError("resource metadata names a resource that is not this MCP URL (\(MCPOAuth.safeCode(resource)))"))
+                return .failure(MCPOAuthError("resource metadata names a resource that is not this MCP URL (\(MCPOAuth.safeCode(resource)))", cause: .serverSetup))
             }
             guard MCPHTTPExchange.sameOrigin(resourceURL, server) else {
-                return .failure(MCPOAuthError("resource metadata names a resource on another origin (\(MCPOAuth.safeCode(resource)))"))
+                return .failure(MCPOAuthError("resource metadata names a resource on another origin (\(MCPOAuth.safeCode(resource)))", cause: .serverSetup))
             }
             guard MCPOAuth.sameResource(resourceURL, server) else {
-                return .failure(MCPOAuthError("resource metadata names a different URL than this MCP server (\(MCPOAuth.safeCode(resource)))"))
+                return .failure(MCPOAuthError("resource metadata names a different URL than this MCP server (\(MCPOAuth.safeCode(resource)))", cause: .serverSetup))
             }
             if let problem = Self.endpointBindingProblem(issuer, issuer: issuer, server: server) {
-                return .failure(MCPOAuthError("authorization server \(problem)"))
+                return .failure(MCPOAuthError("authorization server \(problem)", cause: .serverSetup))
             }
             return .success((server.absoluteString, issuer, json["scopes_supported"]?.stringArray?.joined(separator: " ")))
         }
@@ -486,7 +520,7 @@ public struct MCPOAuthFlow: Sendable {
 
     func authorizationServer(_ issuer: URL, server: URL) -> Result<ServerMetadata, MCPOAuthError> {
         if let problem = Self.endpointBindingProblem(issuer, issuer: issuer, server: server) {
-            return .failure(MCPOAuthError("authorization server \(problem)"))
+            return .failure(MCPOAuthError("authorization server \(problem)", cause: .serverSetup))
         }
         for url in MCPOAuth.authorizationServerMetadataURLs(issuer: issuer) {
             guard let response = http(MCPOAuth.jsonRequest(url)), response.status == 200,
@@ -494,28 +528,31 @@ public struct MCPOAuthFlow: Sendable {
             else { continue }
             guard let authorize = json["authorization_endpoint"]?.stringValue.flatMap(URL.init(string:)),
                 let token = json["token_endpoint"]?.stringValue.flatMap(URL.init(string:))
-            else { return .failure(MCPOAuthError("authorization server metadata lacks its endpoints")) }
+            else { return .failure(MCPOAuthError("authorization server metadata lacks its endpoints", cause: .serverSetup)) }
             let registration = json["registration_endpoint"]?.stringValue.flatMap(URL.init(string:))
             for (label, endpoint) in [("authorization", authorize), ("token", token)] + (registration.map { [("registration", $0)] } ?? []) {
                 if let problem = MCPRemoteServer.endpointProblem(endpoint) {
-                    return .failure(MCPOAuthError("\(label) endpoint \(problem)"))
+                    return .failure(MCPOAuthError("\(label) endpoint \(problem)", cause: .serverSetup))
                 }
             }
             guard json["code_challenge_methods_supported"]?.stringArray?.contains("S256") == true else {
-                return .failure(MCPOAuthError("the authorization server does not offer PKCE S256; rv will not sign in without it"))
+                return .failure(MCPOAuthError("the authorization server does not offer PKCE S256; rv will not sign in without it", cause: .serverSetup))
             }
             guard let declared = json["issuer"]?.stringValue.flatMap(URL.init(string:)),
                 Self.sameIdentifier(declared, issuer)
             else {
                 return .failure(MCPOAuthError(
-                    "authorization server metadata issuer does not match \(issuer.absoluteString)"))
+                    "authorization server metadata issuer does not match \(issuer.absoluteString)", cause: .serverSetup))
             }
-            for (label, endpoint) in [("authorization", authorize), ("token", token)] + (registration.map { [("registration", $0)] } ?? []) {
-                if let problem = Self.endpointBindingProblem(endpoint, issuer: issuer, server: server) {
-                    return .failure(MCPOAuthError("\(label) endpoint \(problem)"))
-                }
+            if let problem = Self.endpointsProblem(
+                authorize: authorize, token: token, registration: registration, issuer: issuer, server: server)
+            {
+                return .failure(problem)
             }
-            return .success(ServerMetadata(authorizationEndpoint: authorize, tokenEndpoint: token, registrationEndpoint: registration))
+            return .success(ServerMetadata(
+                issuer: json["issuer"]?.stringValue ?? "",
+                sendsIssuer: json["authorization_response_iss_parameter_supported"]?.boolValue == true,
+                authorizationEndpoint: authorize, tokenEndpoint: token, registrationEndpoint: registration))
         }
         return .failure(MCPOAuthError("no authorization server metadata at \(issuer.absoluteString)"))
     }
@@ -540,19 +577,54 @@ public struct MCPOAuthFlow: Sendable {
         return nil
     }
 
+    /// Where a sign-in may go. The issuer may keep its endpoints on another
+    /// host (RevenueCat: `mcp.revenuecat.ai` signs in on
+    /// `api.revenuecat.com`), as RFC 8414 allows: the server could name that
+    /// host as its authorization server outright. What stays refused is a
+    /// split: the page a person signs in on and the endpoint that gets the
+    /// code (and rv's PKCE verifier) must share an origin, or a server could
+    /// show a real provider's page and collect the sign-in itself.
+    static func endpointsProblem(
+        authorize: URL, token: URL, registration: URL?, issuer: URL, server: URL
+    ) -> MCPOAuthError? {
+        let endpoints = [("authorization", authorize), ("token", token)] + (registration.map { [("registration", $0)] } ?? [])
+        for (label, endpoint) in endpoints {
+            // Each against its own origin: the https and loopback rules alone.
+            if let problem = endpointBindingProblem(endpoint, issuer: endpoint, server: server) {
+                return MCPOAuthError("\(label) endpoint \(problem)", cause: .serverSetup)
+            }
+        }
+        let elsewhere = "is not on the authorization server's origin"
+        guard MCPHTTPExchange.sameOrigin(authorize, token) else {
+            let label = MCPHTTPExchange.sameOrigin(token, issuer) ? "authorization" : "token"
+            return MCPOAuthError(
+                "\(label) endpoint \(elsewhere)", cause: .splitSignIn(page: authorize.host ?? "", sentTo: token.host ?? ""))
+        }
+        if let registration, MCPHTTPExchange.sameOrigin(registration, issuer) == false,
+            MCPHTTPExchange.sameOrigin(registration, authorize) == false
+        {
+            return MCPOAuthError("registration endpoint \(elsewhere)", cause: .serverSetup)
+        }
+        return nil
+    }
+
     func register(_ endpoint: URL?, redirectURI: String) -> Result<(id: String, secret: String?), MCPOAuthError> {
         guard let endpoint else {
-            return .failure(MCPOAuthError("the authorization server has no client registration; pass --client-id"))
+            return .failure(MCPOAuthError("the authorization server has no client registration; pass --client-id", cause: .needsClientID))
         }
         let body = JSONValue.object([
             "client_name": .string("rv"), "redirect_uris": .array([.string(redirectURI)]),
             "grant_types": .array([.string("authorization_code"), .string("refresh_token")]),
             "response_types": .array([.string("code")]), "token_endpoint_auth_method": .string("none"),
         ])
-        guard let response = http(MCPOAuth.jsonRequest(endpoint, method: "POST", body: body)),
-            response.status == 200 || response.status == 201, let json = try? JSONValue.parse(response.body),
+        let response = http(MCPOAuth.jsonRequest(endpoint, method: "POST", body: body))
+        guard let response, response.status == 200 || response.status == 201, let json = try? JSONValue.parse(response.body),
             let id = json["client_id"]?.stringValue, id.isEmpty == false
-        else { return .failure(MCPOAuthError("client registration failed")) }
+        else {
+            // A 4xx is a no to rv itself: some register only apps they approved.
+            let refused = response.map { (400..<500).contains($0.status) && $0.status != 429 } ?? false
+            return .failure(MCPOAuthError("client registration failed", cause: refused ? .needsClientID : .tryAgain))
+        }
         return .success((id, json["client_secret"]?.stringValue))
     }
 }
@@ -683,6 +755,9 @@ public struct MCPOAuthTokenStore: Sendable {
     public static let directoryName = "mcp-oauth"
 
     public var load: @Sendable (String) -> MCPOAuthTokens?
+    /// Whether anything is stored, told without reading it: a look at a
+    /// screen never opens the Keychain's own sheet.
+    public var holds: @Sendable (String) -> Bool
     public var save: @Sendable (String, MCPOAuthTokens) -> Bool
     /// True when nothing is stored afterwards.
     public var remove: @Sendable (String) -> Bool
@@ -694,10 +769,11 @@ public struct MCPOAuthTokenStore: Sendable {
 
     public init(
         load: @escaping @Sendable (String) -> MCPOAuthTokens?, save: @escaping @Sendable (String, MCPOAuthTokens) -> Bool,
-        remove: @escaping @Sendable (String) -> Bool,
+        remove: @escaping @Sendable (String) -> Bool, holds: (@Sendable (String) -> Bool)? = nil,
         withExclusiveLock: @escaping @Sendable (String, @Sendable () -> Void) -> Bool = { _, body in body(); return true }
     ) {
         self.load = load
+        self.holds = holds ?? { load($0) != nil }
         self.save = save
         self.remove = remove
         self.withExclusiveLock = withExclusiveLock
@@ -738,6 +814,9 @@ public struct MCPOAuthTokenStore: Sendable {
             },
             save: { server, tokens in writer.store(keychainService, server, tokens.encoded()) },
             remove: { server in writer.delete(keychainService, server) },
+            holds: { server in
+                SecretResolver.live(environment: [:], home: "").version(.keychain(service: keychainService, account: server)) != nil
+            },
             withExclusiveLock: interprocessLock(configDirectory: configDirectory))
         #else
         return file(configDirectory: configDirectory)

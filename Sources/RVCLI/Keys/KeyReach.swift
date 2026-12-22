@@ -36,6 +36,28 @@ enum KeyReach {
         "cloudflare": [
             KeyAction(word: "purge", does: "clear a cache", rule: "POST /client/v4/zones/*/purge_cache"),
         ],
+        "linear": [
+            KeyAction(word: "graphql", does: "read and change issues and projects", rule: "POST /graphql"),
+        ],
+        "notion": [
+            KeyAction(word: "pages", does: "add or change a page", rule: "PATCH,POST /v1/pages/**"),
+            KeyAction(word: "comments", does: "add a comment", rule: "POST /v1/comments"),
+        ],
+        "sentry": [
+            KeyAction(word: "issues", does: "change an issue", rule: "PUT /api/0/issues/**"),
+        ],
+        "slack": [
+            KeyAction(word: "messages", does: "post a message", rule: "POST /api/chat.postMessage"),
+        ],
+        "twilio": [
+            KeyAction(word: "messages", does: "send a message", rule: "POST /2010-04-01/Accounts/*/Messages.json"),
+        ],
+        "sendgrid": [
+            KeyAction(word: "mail", does: "send an email", rule: "POST /v3/mail/send"),
+        ],
+        "elevenlabs": [
+            KeyAction(word: "speech", does: "make speech", rule: "POST /v1/text-to-speech/**"),
+        ],
     ]
 
     /// Services whose key buys model calls: `run models`.
@@ -59,9 +81,11 @@ enum KeyReach {
     }
 
     static func words(_ service: KeyService, _ delivery: SecretDelivery) -> Words {
+        if case .awsSigV4(let binding) = delivery { return KeyAddAWS.words(binding) }
         guard let allow = rules(delivery) else { return Words(can: "do anything the key can, with its real value") }
         guard allow.isEmpty == false else { return Words(can: "do anything the key can") }
         let known = actions[service.id] ?? []
+        let asks = readsByPost.contains(service.id) ? Set(shippedRules(service)) : []
         var reads = false
         var makes: [String] = []
         for allowance in allow {
@@ -72,9 +96,11 @@ enum KeyReach {
                 case .githubPush: makes.append("clone and push")
                 }
             } else if case .rule(let rule) = allowance {
-                if let action = known.first(where: { $0.rule == allowance.text }) {
+                if let action = known.first(where: { GatewayAllowance($0.rule) == allowance }) {
                     makes.append(action.does)
                 } else if let methods = rule.methods, methods.isSubset(of: ["GET", "HEAD", "OPTIONS"]) {
+                    reads = true
+                } else if asks.contains(allowance.text) {
                     reads = true
                 } else if models.contains(service.id) {
                     if makes.contains("run models") == false { makes.append("run models") }
@@ -85,7 +111,10 @@ enum KeyReach {
                 }
             }
         }
-        if reads { makes.insert(reading[service.id] ?? "read", at: 0) }
+        if reads {
+            let tables = sendsTo(delivery)?.hasSuffix(".supabase.co") == true ? "read your project's tables" : nil
+            makes.insert(tables ?? reading[service.id] ?? "read", at: 0)
+        }
         return Words(can: joined(makes), cannot: refused(service, reads: reads, makes: makes))
     }
 
@@ -94,7 +123,26 @@ enum KeyReach {
         "github": "read repositories, issues and pull requests",
         "vercel": "read projects and deploys",
         "cloudflare": "read zones, records and settings",
+        "notion": "read and search pages",
+        "sentry": "read projects and issues",
+        "slack": "read channels, messages and people",
+        "twilio": "read messages, calls and numbers",
+        "sendgrid": "read templates, contacts and stats",
+        "elevenlabs": "read voices and models",
+        "supabase": "read organizations and projects",
     ]
+
+    /// Services some of whose questions are a POST: the rules rv ships for
+    /// them only read, whatever the method.
+    private static let readsByPost: Set<String> = ["notion", "slack"]
+
+    private static func shippedRules(_ service: KeyService) -> [String] {
+        guard case .success(let catalog) = ProviderCatalog.shipped, let found = catalog.credential(for: service.usualName) else { return [] }
+        return found.endpoint.allow.map(\.text)
+    }
+
+    /// The one site its key is sent to: `api.stripe.com`.
+    static func sendsTo(_ delivery: SecretDelivery) -> String? { KeepPlan.sendsTo(delivery) }
 
     private static func refused(_ service: KeyService, reads: Bool, makes: [String]) -> String {
         if models.contains(service.id) { return "delete anything or touch the account" }
