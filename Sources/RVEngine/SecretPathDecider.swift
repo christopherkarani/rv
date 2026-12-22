@@ -256,7 +256,7 @@ extension SecretPathDecider {
         }
         return splitTopLevel(raw).map { piece in
             let view = revealing ? memo.secretScanView(ShellCommand(rawValue: piece)) : memo.matchingView(piece)
-            return view.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            return view.rawValue.trimmed(.whitespacesAndNewlines)
         }
     }
 }

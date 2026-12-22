@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Listings the secret-path guard reads as metadata: a `du` of any folder,
 /// a `find` that only lists rv's own config folder, and the command a
@@ -70,7 +71,7 @@ extension SecretPathGuard {
         static let none = TopLevelSegments(view: "", pieces: [])
 
         func begins(_ segment: String) -> Bool {
-            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = segment.trimmed(.whitespacesAndNewlines)
             guard trimmed.isEmpty == false,
                   pieces.contains(where: { piece in
                       piece == trimmed || (piece.hasPrefix(trimmed)

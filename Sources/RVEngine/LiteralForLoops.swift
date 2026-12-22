@@ -92,7 +92,7 @@ private func bodyIsPlain(_ body: String, name: String) -> Bool {
     ]
     if words.contains(where: refused.contains) { return false }
     // `NAME=…`, `NAME+=…`, `${NAME:=…}`, `${NAME::=…}`.
-    if body.range(of: #"(^|[^A-Za-z0-9_$])"# + name + #"\+?="#, options: .regularExpression) != nil { return false }
+    if body.hasMatch(ofPattern: #"(^|[^A-Za-z0-9_$])"# + name + #"\+?="#) { return false }
     if body.contains("${" + name + ":") || body.contains("${" + name + "=") { return false }
     return true
 }
@@ -104,9 +104,7 @@ private func bodyIsPlain(_ body: String, name: String) -> Bool {
 private func nameStaysInLoop(_ name: String, raw: String, loop: Range<String.Index>) -> Bool {
     let outside = String(raw[..<loop.lowerBound]) + " " + String(raw[loop.upperBound...])
     let escaped = NSRegularExpression.escapedPattern(for: name)
-    return outside.range(
-        of: #"(?<![A-Za-z0-9_])(?<![ \t\n;]-)(?<!^-)"# + escaped + #"(?![A-Za-z0-9_])"#, options: .regularExpression
-    ) == nil
+    return outside.hasMatch(ofPattern: #"(?<![A-Za-z0-9_])(?<![ \t\n;]-)(?<!^-)"# + escaped + #"(?![A-Za-z0-9_])"#) == false
 }
 
 /// `body` with each `$NAME` / `${NAME}` outside single quotes replaced by

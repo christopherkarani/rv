@@ -138,7 +138,7 @@ extension ShellPipeline {
             texts.append("~" + readings[0].dropFirst())
         }
         let payload = texts.joined(separator: " ")
-        return payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : payload
+        return payload.trimmed(.whitespacesAndNewlines).isEmpty ? nil : payload
     }
 
     /// A word part whose reading differs from how it is written.

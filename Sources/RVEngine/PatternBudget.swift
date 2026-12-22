@@ -53,6 +53,7 @@ public struct PatternBudget: Sendable {
     public func beginSearch() -> Search {
         Search(
             startCPU: threadCPUSeconds(),
+            started: ContinuousClock.now,
             perSearchCPU: perSearchCPU,
             remainingCPU: totalCPU - spentCPU,
             wallDeadline: wallDeadline
@@ -66,15 +67,20 @@ public struct PatternBudget: Sendable {
 
     public struct Search: Sendable {
         fileprivate let startCPU: Double
+        fileprivate let started: ContinuousClock.Instant
         fileprivate let perSearchCPU: Double
         fileprivate let remainingCPU: Double
         fileprivate let wallDeadline: ContinuousClock.Instant
 
+        /// Asked on every progress callback, so it reads the wall clock
+        /// first: a thread never uses more CPU than the time that passed,
+        /// and the thread clock is a system call.
         public var shouldStop: Bool {
+            let now = ContinuousClock.now
+            if now >= wallDeadline { return true }
+            if (now - started).seconds < min(perSearchCPU, remainingCPU) { return false }
             let used = threadCPUSeconds() - startCPU
-            return used >= perSearchCPU
-                || used >= remainingCPU
-                || ContinuousClock.now >= wallDeadline
+            return used >= perSearchCPU || used >= remainingCPU
         }
     }
 }

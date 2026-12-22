@@ -21,9 +21,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A tool whose wording changed keeps running on the wording you accepted.
 - An agent's `rv run npm test` (and `op run -- …`, `varlock run -- …`) is judged by what the script runs, like `npm test` alone. It used to stop as a script rv can't follow.
 
+- Commands that rv lets run reach Claude much sooner: rv's own small program answers, and Python starts only when rv has something to say. `rv setup` moves an earlier hook over.
+- Long commands are checked faster.
+
 ### Fixed
 
 - `rv setup` keeps an agent you set to watch.
+- `rv status` no longer takes many seconds after a busy week.
 
 ### Security
 

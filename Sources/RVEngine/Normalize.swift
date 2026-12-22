@@ -664,12 +664,12 @@ private func decodeAnsiCEscapes(_ inner: String) -> String {
 }
 
 func firstWord(_ text: String) -> (word: String, rest: String) {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = text.trimmed(.whitespacesAndNewlines)
     guard let split = trimmed.firstIndex(where: { $0.isWhitespace }) else {
         return (trimmed, "")
     }
     let word = String(trimmed[..<split])
-    let rest = trimmed[split...].trimmingCharacters(in: .whitespaces)
+    let rest = trimmed[split...].trimmed(.whitespaces)
     return (word, rest)
 }
 

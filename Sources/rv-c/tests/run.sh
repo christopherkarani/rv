@@ -921,7 +921,7 @@ fi
 LOCAL="$OUT/local-door"
 rm -rf "$LOCAL"
 mkdir -p "$LOCAL"
-for mode in final escalate hang crash garbage wrong-id; do
+for mode in final quiet escalate hang crash garbage wrong-id; do
   clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
     -DFAKE_MODE="\"$mode\"" -DFAKE_LOG="\"$LOCAL/$mode.log\"" \
     -o "$LOCAL/fake-$mode" "$SRC/tests/fake_evaluator.c"
@@ -964,6 +964,7 @@ LOCAL_INPUT='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
 # live dev.rv.evaluate is never sent a test call). An rvd mode (Linux only)
 # starts fake_rvd with it on the uid-derived socket: "answer", "drop", or
 # "untrusted" (a drop daemon outside rv's dir, which the peer check refuses).
+ADAPTER=()
 run_local() {
   local name="$1" evaluator="$2" rvd_mode="${3:-}" dir="$LOCAL/case-$1" rvd_pid=""
   rm -rf "$dir"
@@ -1000,7 +1001,7 @@ SH
   printf '%s' "$LOCAL_INPUT" \
     | env -u XDG_RUNTIME_DIR HOME=/rv-evil-home USER=evil RV_GUARD_MODE=observe \
       RV_EVIL_MARKER=1 RV_HOOK_WHEN_DOWN=deny \
-      "$dir/rv" hook --host claude >"$LOCAL/$name.out" 2>"$LOCAL/$name.err"
+      "$dir/rv" hook --host claude ${ADAPTER[@]+"${ADAPTER[@]}"} >"$LOCAL/$name.out" 2>"$LOCAL/$name.err"
   LOCAL_STATUS=$?
   set -e
   if [[ -n "$rvd_pid" ]]; then
@@ -1060,6 +1061,64 @@ for name in "${FALL_THROUGH[@]}"; do
   fi
 done
 printf 'rv-c hook-local door: final, sanitized call, and escalate/hang/crash/garbage/wrong-id/untrusted fall-through passed\n'
+
+# --adapter (Claude's hook command): a plain allow ends in rv and starts no
+# Python; anything else becomes the adapter, with the host's own input on
+# stdin, rv's exit code as its argument and rv's output on fd 3.
+cat > "$LOCAL/adapter.py" <<'PY'
+import os
+import sys
+
+answer = "none"
+if sys.argv[1:2] == ["--answered"]:
+    with os.fdopen(3, "rb") as held:
+        answer = held.read().decode()
+print("ADAPTER", sys.argv[1:], sys.stdin.read(), answer.strip(), sys.flags.isolated, sys.flags.no_site)
+PY
+ADAPTER=(--adapter "$(command -v python3)" "$LOCAL/adapter.py")
+expect_adapter() {
+  local name="$1" want="$2"
+  if [[ "$LOCAL_STATUS" -ne 0 || "$(cat "$LOCAL/$name.out")" != "$want" ]]; then
+    printf 'rv-c tests: --adapter %s: want [%s], got exit %s:\n' "$name" "$want" "$LOCAL_STATUS" >&2
+    cat "$LOCAL/$name.out" "$LOCAL/$name.err" >&2
+    exit 1
+  fi
+}
+run_local adapter-allow "$LOCAL/fake-quiet"
+expect_adapter adapter-allow ""
+run_local adapter-says "$LOCAL/fake-final"
+expect_adapter adapter-says "ADAPTER ['--answered', '0'] $LOCAL_INPUT LOCAL-FINAL-MARKER 1 1"
+PLAIN_INPUT="$LOCAL_INPUT"
+# Input the adapter refuses (a repeated key, a non-object) reaches it even
+# when rv would allow: an allow is rv's alone only for input both read alike.
+for LOCAL_INPUT in '{"tool_name":"Bash","tool_name":"Bash"}' '[]' '{"a":NaN}'; do
+  run_local adapter-odd "$LOCAL/fake-quiet"
+  if ! grep -q '^ADAPTER ' "$LOCAL/adapter-odd.out"; then
+    printf 'rv-c tests: --adapter must hand over odd input %s\n' "$LOCAL_INPUT" >&2
+    exit 1
+  fi
+done
+# The session hello is the adapter's own, with no answer from rv.
+LOCAL_INPUT='{"hook_event_name":"SessionStart"}'
+run_local adapter-hello "$LOCAL/fake-final"
+expect_adapter adapter-hello "ADAPTER [] $LOCAL_INPUT none 1 1"
+LOCAL_INPUT="$PLAIN_INPUT"
+# A deny from rv itself keeps its exit code and reaches the adapter whole.
+run_local adapter-down "$LOCAL/fake-garbage"
+if ! grep -q "^ADAPTER \['--answered', '[0-9]*'\].*deny" "$LOCAL/adapter-down.out"; then
+  printf 'rv-c tests: --adapter must hand a deny over\n' >&2
+  cat "$LOCAL/adapter-down.out" "$LOCAL/adapter-down.err" >&2
+  exit 1
+fi
+# An interpreter that cannot start is a failure, never a silent allow.
+ADAPTER=(--adapter "$LOCAL/no-such-python" "$LOCAL/adapter.py")
+run_local adapter-missing "$LOCAL/fake-final"
+if [[ "$LOCAL_STATUS" -eq 0 ]]; then
+  printf 'rv-c tests: --adapter with no interpreter must not exit 0\n' >&2
+  exit 1
+fi
+ADAPTER=()
+printf 'rv-c --adapter: allow stays in rv; output, odd input, hello and a deny reach the adapter; no interpreter fails\n'
 
 if [[ "$OS" == "Linux" ]]; then
   clang "${CFLAGS[@]}" -o "$LOCAL/fake-rvd" "$SRC/tests/fake_rvd.c"

@@ -44,7 +44,8 @@ enum ClaudeSettingsMerge {
         hookType: hookType,
         timeout: timeout,
         fingerprint: fingerprint,
-        legacyFingerprint: fingerprintLegacy
+        legacyFingerprint: fingerprintLegacy,
+        asksRvFirst: .claude
     )
 
     static func adapterPath(settingsPath: String) -> String {
@@ -52,7 +53,8 @@ enum ClaudeSettingsMerge {
     }
 
     static func hookCommand(rvPath: String, interpreter: String, adapterPath: String) -> String {
-        SettingsMergePolicy.hookCommand(rvPath: rvPath, interpreter: interpreter, adapterPath: adapterPath)
+        SettingsMergePolicy.hookCommand(
+            rvPath: rvPath, interpreter: interpreter, adapterPath: adapterPath, descriptor: mergeDescriptor)
     }
 
     static func isFingerprinted(command: String) -> Bool {

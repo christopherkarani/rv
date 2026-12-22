@@ -145,7 +145,7 @@ struct HooksCommand: AsyncParsableCommand {
                 "rv couldn't read the agents' hooks", commands: [CommandVocabulary.Command.doctor.invocation], exitCode: EX_SOFTWARE))
         }
         let screen = if let host, let agent = facts.agent(host) {
-            HooksPage.screen(agent, facts, HooksRead.page(host, env: env, now: Date()), now: Date())
+            HooksPage.screen(agent, facts, HooksRead.page(host, env: env, now: Date()), now: Date(), width: width)
         } else {
             HooksBoard.board(facts, now: Date())
         }

@@ -129,7 +129,7 @@ extension SecretsScanGuard {
             .map { Mutation(path: $0, removesBelow: false, traversesParent: false) }
         // A launched command spelled exactly as the text (plain `rm -r x`)
         // parses to the same paths: parse each spelling once.
-        var parsed: Set<String> = [text, text.trimmingCharacters(in: .whitespaces)]
+        var parsed: Set<String> = [text, text.trimmed(.whitespaces)]
         for command in heads where command.truncated == false && command.headIsDynamic == false {
             let line = rebuilt(command)
             if parsed.insert(line).inserted { mutations += mutatedPaths(line, context: context) }

@@ -26,8 +26,10 @@ enum HooksPage {
     static let shownChanges = 3
 
     static func screen(
-        _ agent: HooksFacts.Agent, _ facts: HooksFacts, _ extras: Extras, now: Date, timeZone: TimeZone = .current
+        _ agent: HooksFacts.Agent, _ facts: HooksFacts, _ extras: Extras, now: Date, timeZone: TimeZone = .current,
+        width: Int = 80
     ) -> Screen {
+        let room = width - labelColumn
         let state = facts.state(agent)
         let host = agent.host.rawValue
         let pill: Verdict? = switch state {
@@ -40,7 +42,7 @@ enum HooksPage {
         var rows = [hook(agent, state, facts, extras, now: now, timeZone: timeZone)]
         rows += setting(agent, state, facts, timeZone: timeZone)
         if extras.stops.isEmpty == false {
-            var spans = [Screen.Span(list(extras.stops, shown: 5))]
+            var spans = [Screen.Span(list(extras.stops, shown: 5, room: room - 40))]
             if extras.rules > 0 { spans.append(Screen.Span(extras.rules == 1 ? " · 1 rule of yours" : " · \(extras.rules) rules of yours")) }
             spans.append(Screen.Span("  same for every agent", .detail))
             rows.append(Screen.Row("Stops", spans))
@@ -50,7 +52,7 @@ enum HooksPage {
         if extras.mcpThroughRV.isEmpty == false || extras.mcpDirect.isEmpty == false {
             var spans: [Screen.Span] = []
             if extras.mcpThroughRV.isEmpty == false {
-                spans = [Screen.Span(list(extras.mcpThroughRV, shown: 4)), Screen.Span(" through rv", .detail)]
+                spans = [Screen.Span(list(extras.mcpThroughRV, shown: 4, room: room - 34)), Screen.Span(" through rv", .detail)]
             }
             if extras.mcpDirect.isEmpty == false {
                 spans.append(Screen.Span((spans.isEmpty ? "" : " · ") + "\(extras.mcpDirect.count) not through rv", .warn))
@@ -58,7 +60,7 @@ enum HooksPage {
             rows.append(Screen.Row("MCP", spans))
         }
         if extras.keys.isEmpty == false {
-            rows.append(Screen.Row("Keys", [Screen.Span(list(extras.keys, shown: 4)), Screen.Span(" · stand-ins only", .detail)]))
+            rows.append(Screen.Row("Keys", [Screen.Span(list(extras.keys, shown: 4, room: room - 18)), Screen.Span(" · stand-ins only", .detail)]))
         }
         if let running = facts.boxes[agent.host.rawValue], running > 0 {
             rows.append(Screen.Row("Boxes", running == 1 ? "1 running" : "\(running) running"))
@@ -123,9 +125,25 @@ enum HooksPage {
         }
     }
 
-    static func list(_ names: [String], shown: Int) -> String {
-        let safe = names.prefix(shown).map { DisplayedText.field($0) }.joined(separator: " · ")
-        return names.count > shown ? safe + " · \(names.count - shown) more" : safe
+    /// The indent and the widest label before a row's value.
+    static let labelColumn = 10
+
+    /// Up to `shown` whole names in `room` characters, then `· 3 more`. One
+    /// name too long for the room is cut with `…`.
+    static func list(_ names: [String], shown: Int, room: Int) -> String {
+        let safe = names.map { DisplayedText.field($0) }
+        func line(_ count: Int) -> String {
+            let text = safe.prefix(count).joined(separator: " · ")
+            return names.count > count ? text + " · \(names.count - count) more" : text
+        }
+        let most = min(shown, names.count)
+        guard most > 1 else { return clipped(line(most), to: room) }
+        let fits = (1...most).last { line($0).count <= room }
+        return fits.map(line) ?? clipped(line(1), to: room)
+    }
+
+    private static func clipped(_ text: String, to room: Int) -> String {
+        text.count > max(room, 2) ? text.prefix(max(room, 2) - 1) + "…" : text
     }
 
     static func change(_ change: Change) -> String {

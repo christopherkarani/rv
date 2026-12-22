@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Words that introduce a command without being one: control-flow keywords
 /// (`then rm -r ~`, `! rm -r ~`) and prefix builtins that run their operand
@@ -129,7 +130,7 @@ struct SegmentHeadState {
     /// `case`, where a pattern head cannot be a command.
     private static func afterArmPattern(_ text: String) -> String? {
         let pattern = #"^\(?(?:"[^"]*"|'[^']*'|[^\s()|;&<>"'])+\)\s*"#
-        guard let range = text.range(of: pattern, options: .regularExpression) else { return nil }
+        guard let range = text.firstRange(ofPattern: pattern) else { return nil }
         return String(text[range.upperBound...])
     }
 
@@ -140,7 +141,7 @@ struct SegmentHeadState {
             #"^[^\s(){}=$"'`|&;<>]+\s*\(\s*\)\s*"#,
         ]
         for pattern in patterns {
-            guard let range = text.range(of: pattern, options: .regularExpression) else { continue }
+            guard let range = text.firstRange(ofPattern: pattern) else { continue }
             let rest = String(text[range.upperBound...])
             if rest.isEmpty == false { return rest }
         }

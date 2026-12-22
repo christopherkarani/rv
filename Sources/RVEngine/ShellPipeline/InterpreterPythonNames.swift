@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// `arguments` with a bare-name first argument (`open(p, 'w')`) replaced by
 /// each string literal the program binds that name to, one argument list
@@ -15,7 +16,7 @@ import Foundation
 /// `builtins`/`setattr`, or an `os.chdir` that moves a relative path.
 func resolvingPythonName(_ arguments: [String], in code: String) -> [[String]] {
     guard let first = arguments.first,
-        let name = first.trimmingCharacters(in: .whitespaces).wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/),
+        let name = first.trimmed(.whitespaces).wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/),
         let values = pythonLiteralBindings(String(name.output), in: code)
     else { return [arguments] }
     return values.map { ["'" + $0 + "'"] + arguments.dropFirst() }
@@ -73,10 +74,10 @@ private func literalStored(_ name: String, span: Range<String.Index>, masked: St
     guard units.count == masked.utf16.count, upper <= units.count,
         let slice = String(decoding: units[lower..<upper], as: UTF16.self) as String?
     else { return nil }
-    let original = slice.trimmingCharacters(in: .whitespaces)
+    let original = slice.trimmed(.whitespaces)
     let literal = #"^"# + word + #"\s*=\s*(?:'([^'"\\\n]*)'|"([^'"\\\n]*)")$"#
     // swallow: no regex means no literal value is proven, so the name stays unknown
-    guard let regex = try? NSRegularExpression(pattern: literal),
+    guard let regex = CachedRegex.regex(literal),
         let match = regex.firstMatch(in: original, range: NSRange(original.startIndex..., in: original))
     else { return nil }
     for group in 1...2 {

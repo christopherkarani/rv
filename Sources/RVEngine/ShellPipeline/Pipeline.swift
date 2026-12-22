@@ -137,7 +137,7 @@ extension ShellPipeline {
     /// Stage 2: trim, then mask non-executing heredoc bodies. Total: without
     /// a heredoc the text passes through unchanged.
     static func peelStage(_ input: String) -> String {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = input.trimmed(.whitespacesAndNewlines)
         if trimmed.isEmpty {
             return ""
         }
@@ -505,7 +505,7 @@ extension ShellPipeline {
 
     /// Derives the matching bundle for raw input in one pass.
     static func deriveMatching(_ input: String, revealSearchOperands: Bool = false) -> MatchingDerivation {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = input.trimmed(.whitespacesAndNewlines)
         guard trimmed.isEmpty == false else {
             return MatchingDerivation(view: MatchingView(""), masked: [], prefix: [], assignmentValues: [])
         }
@@ -520,7 +520,7 @@ extension ShellPipeline {
     /// two and returned unknown. Chain checks keep reading the matching
     /// view, so this only adds analyses. Never a grant key.
     static func analysisView(of input: String) -> String {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = input.trimmed(.whitespacesAndNewlines)
         guard trimmed.isEmpty == false else { return "" }
         let (peeled, heredoc) = maskNonExecutingHeredocBodiesDetailed(trimmed)
         return deriveMatching(peeled: peeled, heredocMasked: heredoc, keepingQuotedOperators: true).view.rawValue
@@ -613,7 +613,7 @@ extension ShellPipeline {
         var rest = piece[...]
         while let parsed = parseAssignmentPrefix(rest) {
             let raw = String(rest[..<parsed.rest.startIndex])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmed(.whitespacesAndNewlines)
             if raw.isEmpty == false {
                 assignments.append((assignmentDisplayName(raw), raw))
             }
@@ -650,12 +650,12 @@ extension ShellPipeline {
     /// Nil when the split does not align or the head is empty; the caller
     /// treats that as no strip, so the view never advances unrecorded.
     private static func erasedHead(of text: String, keeping rest: String) -> String? {
-        let core = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let core = text.trimmed(.whitespacesAndNewlines)
         guard core.hasSuffix(rest) else {
             return nil
         }
         let head = String(core.dropLast(rest.count))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmed(.whitespacesAndNewlines)
         guard head.isEmpty == false else {
             return nil
         }
