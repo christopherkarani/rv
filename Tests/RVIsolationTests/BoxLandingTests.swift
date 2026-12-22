@@ -172,6 +172,132 @@ struct BoxLandingTests {
         #expect(BoxRunOnMac.when("src/main.swift") { nil } == nil)
     }
 
+    @Test("a Mac's disk ignores case, so the names are held in any", arguments: [
+        ".ENVRC", "sub/.Envrc", ".claude/Settings.json", ".Claude/settings.local.json", ".HUSKY/pre-push",
+        ".Git/hooks/pre-commit", ".git/HOOKS/pre-commit", ".MCP.json", ".VSCode/tasks.json", ".hu\u{17F}ky/pre-commit",
+        ".git\u{200C}/hooks/pre-commit",
+    ])
+    func runOnMacInAnyCase(_ path: String) {
+        #expect(BoxRunOnMac.when(path) { nil } != nil)
+    }
+
+    @Test("other places the Mac runs a file from", arguments: [
+        ".git/modules/lib/hooks/post-checkout", ".git/modules/a/b/hooks/pre-commit", "vendor/x/.git/hooks/post-merge",
+        "packages/app/.claude/settings.json", ".claude/hooks/check.sh", "sub/.mcp.json", ".cursor/hooks.json",
+        "lefthook-local.yml", "lefthook.toml", ".lefthook/pre-commit/check.sh",
+    ])
+    func runOnMacElsewhere(_ path: String) {
+        #expect(BoxRunOnMac.when(path) { nil } != nil)
+    }
+
+    @Test("a git config is held unless every new setting is a plain one", arguments: [
+        "[include]\n\tpath = ../x.cfg\n", "[includeIf \"gitdir:~/\"]\n\tpath = x\n", "[diff]\n\texternal = ./x\n",
+        "[diff \"p\"]\n\tcommand = ./x\n", "[merge \"m\"]\n\tdriver = ./x %A\n", "[core]\n\tgitProxy = ./x\n",
+        "[alias]\n\tst = \"!./x\"\n", "[core] fsmonitor = ./x\n", "[core]\n\thooksPath \\\n = x\n",
+        "[core]\n\tworktree = /Users/me\n", "[remote \"origin\"]\n\turl = ext::sh -c ./x\n",
+        "[remote \"origin\"]\n\tuploadpack = ./x\n", "[core \"fsmonitor\n", "[credential \"https://github.com\"]\n\thelper = ./x\n",
+        "[core.x]\n\tbare = true\n", "\u{FEFF}[core]\n\tfsmonitor = ./x\n",
+    ])
+    func riskyGitConfig(_ text: String) {
+        #expect(BoxRunOnMac.when(".git/config") { text } != nil)
+        #expect(BoxRunOnMac.when(".git/config.worktree") { text } != nil)
+        #expect(BoxRunOnMac.when(".git/modules/lib/config") { text } != nil)
+        #expect(BoxRunOnMac.when("vendor/lib/.git/config") { text } != nil)
+    }
+
+    @Test("what git, clones and branches write in a config lands")
+    func plainGitConfig() {
+        let text = """
+            # written by git
+            [core]
+            \trepositoryformatversion = 0
+            \tfilemode = true
+            \tbare = false ; a comment
+            \tlogAllRefUpdates = true\r
+            [remote "origin"]
+            \turl = https://github.com/me/app.git
+            \tfetch = +refs/heads/*:refs/remotes/origin/*
+            [branch "fix/#12 = odd"]
+            \tremote = origin
+            \tmerge = refs/heads/fix
+            [user]
+            \tname = "A # B" \\
+            C
+            \tuseConfigOnly
+            [advice]
+            \tdetachedHead = false
+
+            """
+        #expect(BoxRunOnMac.when(".git/config") { text } == nil)
+        #expect(BoxGitConfig.settings(text)?.contains(
+            .init(section: "user", name: nil, key: "name", value: "A # B C")) == true)
+        #expect(BoxRunOnMac.when(".git/config") { "" } == nil)
+        #expect(BoxRunOnMac.when(".git/config") { nil } != nil)
+        #expect(BoxRunOnMac.when("docs/config") { "[core]\n\tfsmonitor = x\n" } == nil)
+    }
+
+    @Test("settings your own config already has are not asked about again")
+    func onlyNewSettingsCount() {
+        let mine = "[credential]\n\thelper = osxkeychain\n"
+        #expect(BoxRunOnMac.when(".git/config", before: mine) { mine + "[branch \"x\"]\n\tremote = origin\n" } == nil)
+        #expect(BoxRunOnMac.when(".git/config", before: mine) { "[credential]\n\thelper = ./x\n" } != nil)
+    }
+
+    @Test("a .git file may only name a submodule's own git folder")
+    func gitFiles() {
+        #expect(BoxRunOnMac.when("lib/.git") { "gitdir: ../.git/modules/lib\n" } == nil)
+        #expect(BoxRunOnMac.when("lib/.git") { "gitdir: ../tools/git\n" } != nil)
+        #expect(BoxRunOnMac.when("lib/.git") { "gitdir: ../.git/modules/../../tools\n" } != nil)
+        #expect(BoxRunOnMac.when(".git") { "gitdir: /tmp/x\n" } != nil)
+        #expect(BoxRunOnMac.when(".git") { nil } != nil)
+    }
+
+    @Test("a link in place of a held folder is held; one elsewhere lands")
+    func links() throws {
+        for path in [".husky", ".git/hooks", ".git/modules/lib/hooks", ".Claude", ".vscode", ".git", "sub/.claude", ".rv"] {
+            #expect(BoxRunOnMac.when(path, isLink: true) { nil } != nil, "\(path)")
+        }
+        #expect(BoxRunOnMac.when("docs/latest", isLink: true) { nil } == nil)
+
+        let world = try World(original: ["a.txt": "one\n", "tools/pre-commit": "x\n"], agent: ["a.txt": "two\n"])
+        try FileManager.default.createSymbolicLink(atPath: world.box + "/.husky", withDestinationPath: "tools")
+        guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(record.held == [".husky"])
+        #expect(throws: CocoaError.self) {
+            try FileManager.default.destinationOfSymbolicLink(atPath: world.box + "/.husky")
+        }
+        #expect(world.read("a.txt") == "two\n")
+    }
+
+    @Test("a script the project's own git config runs is held; its neighbours land")
+    func scriptsTheConfigRuns() throws {
+        let config = """
+            [core]
+            \thooksPath = .GitHooks
+            [filter "x"]
+            \tclean = sh ./tools/clean.sh %f
+            [include]
+            \tpath = ../.gitconfig
+            [alias]
+            \tt = "!make test"
+
+            """
+        let world = try World(original: [".git/config": config, ".githooks/pre-commit": "ok\n"], agent: [
+            ".githooks/pre-commit": "agent\n", "tools/clean.sh": "agent\n", ".gitconfig": "[core]\n\tfsmonitor = x\n",
+            "tools/other.sh": "fine\n", "test/a.txt": "fine\n",
+        ])
+        guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(record.held == [".gitconfig", ".githooks/pre-commit", "tools/clean.sh"])
+        #expect(world.read(".githooks/pre-commit") == "ok\n")
+        #expect(world.read("tools/other.sh") == "fine\n" && world.read("test/a.txt") == "fine\n")
+    }
+
     @Test("bare rv hears once about what rv ended on its own; a landing clears a stuck note")
     func logSeenAndStuck() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-landing-log-\(UUID().uuidString)")

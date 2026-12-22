@@ -119,7 +119,7 @@ public enum BoxLanding {
         }
         if review.blocked.isEmpty == false { return .blocked(review.blocked) }
         if review.replaced.isEmpty == false { return .replaced(review.replaced) }
-        let split = BoxRunOnMac.separate(review, boxRoot: machine.boxRoot)
+        let split = BoxRunOnMac.separate(review, savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot)
         let letIn = split.holds.isEmpty ? [] : machine.letIn(split.holds)
         let held = split.holds.map(\.relative).filter { letIn.contains($0) == false }
         let choice: BoxHomeChoice = held.isEmpty

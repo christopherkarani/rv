@@ -94,6 +94,11 @@ public struct BoxPathChange: Equatable, Sendable {
 
     var isFolder: Bool { (box ?? saved)?.isDirectory == true }
 
+    /// The box's version is a link.
+    var isLink: Bool {
+        if case .symlink? = box?.kind { true } else { false }
+    }
+
     /// A change you choose to keep or drop; the rest are always applied.
     var isChoosable: Bool {
         switch kind {
