@@ -18,6 +18,9 @@ func numericShellNames(_ text: String) -> Set<String> {
     let spans = arithmeticBodies(chars)
     var records: [String: [Int]] = [:]
     var dated: Set<String> = []
+    // `NAME=$(( … ))` steps at any depth (`n=$((n+1))` in a poll loop):
+    // the name's offset and the arithmetic body it reads.
+    var steps: [(name: String, at: Int, body: String)] = []
     let (prefix, parts) = splitTopLevelWithGaps(text)
     var offset = prefix.count
     var depth = 0
@@ -28,8 +31,13 @@ func numericShellNames(_ text: String) -> Set<String> {
         depth = max(0, depth + loopDepthChange(part.piece))
         let before = index == 0 ? "" : parts[index - 1].gap.filter { $0.isWhitespace == false }
         let after = part.gap.filter { $0.isWhitespace == false }
-        guard outside, before.isEmpty || before == ";" else { continue }
+        guard before.isEmpty || before == ";" else { continue }
         let lead = part.piece.prefix(while: \.isWhitespace).count
+        if after != "|", after != "&", let step = arithmeticStep(String(part.piece.dropFirst(lead))) {
+            steps.append((step.name, start + lead, step.body))
+            continue
+        }
+        guard outside else { continue }
         for (name, at, isDate) in numberAssignments(String(part.piece.dropFirst(lead)), loopsOK: true) {
             // A loop header is a command of its own; an assignment piped or
             // sent to the background sets nothing here.
@@ -40,22 +48,45 @@ func numericShellNames(_ text: String) -> Set<String> {
     }
     // A `date` the command may redefine prints anything.
     let redefines = ["alias", "function", "date()", "date ()", "PATH="].contains { text.contains($0) }
-    var numbers: Set<String> = []
-    for (name, positions) in records where redefines == false || dated.contains(name) == false {
-        let mentions = nameMentions(name, in: chars)
-        guard let first = mentions.first, positions.contains(first) else { continue }
-        let allKnown = mentions.allSatisfy { at in
-            if positions.contains(at) { return true }
-            if spans.contains(where: { $0.contains(at) }) { return true }
-            let before: Character? = at > 0 ? chars[at - 1] : nil
-            let end = at + name.count
-            let after: Character? = end < chars.count ? chars[end] : nil
-            if before == "$", after.map({ ":[(".contains($0) }) != true { return true }
-            return before == "{" && at > 1 && chars[at - 2] == "$" && after == "}"
+    // A step keeps its name a number only while its body reads numbers
+    // alone; drop steps (and so their names) until that holds for all.
+    var candidates = Set(records.keys)
+    while true {
+        var numbers: Set<String> = []
+        for name in candidates where redefines == false || dated.contains(name) == false {
+            let positions = records[name, default: []] + steps.filter { $0.name == name }.map(\.at)
+            let mentions = nameMentions(name, in: chars)
+            guard let first = mentions.first, records[name, default: []].contains(first) else { continue }
+            let allKnown = mentions.allSatisfy { at in
+                if positions.contains(at) { return true }
+                if spans.contains(where: { $0.contains(at) }) { return true }
+                let before: Character? = at > 0 ? chars[at - 1] : nil
+                let end = at + name.count
+                let after: Character? = end < chars.count ? chars[end] : nil
+                if before == "$", after.map({ ":[(".contains($0) }) != true { return true }
+                return before == "{" && at > 1 && chars[at - 2] == "$" && after == "}"
+            }
+            if allKnown { numbers.insert(name) }
         }
-        if allKnown { numbers.insert(name) }
+        let broken = Set(steps.filter { numbers.contains($0.name) && arithmeticIsStatic($0.body, numbers: numbers) == false }
+            .map(\.name))
+        if broken.isEmpty, numbers == candidates { return numbers }
+        let next = numbers.subtracting(broken)
+        if next == candidates { return next }
+        candidates = next
     }
-    return numbers
+}
+
+/// `NAME=$(( … ))` as a whole piece: the name and the arithmetic body.
+private func arithmeticStep(_ piece: String) -> (name: String, body: String)? {
+    let trimmed = piece.trimmingCharacters(in: .whitespaces)
+    guard let match = firstMatch(#"^([A-Za-z_][A-Za-z0-9_]*)=\$\(\((.*)\)\)$"#, in: trimmed),
+          let name = Range(match.range(at: 1), in: trimmed), let body = Range(match.range(at: 2), in: trimmed)
+    else { return nil }
+    let inner = Array("((" + trimmed[body] + "))")
+    // The `))` that ends the piece must close the `$((` that opens it.
+    guard closingParen(inner, open: 0) == inner.count - 1 else { return nil }
+    return (String(trimmed[name]), String(trimmed[body]))
 }
 
 /// `command` with each name it sets once to a literal number written in
@@ -70,6 +101,7 @@ public func resolvingArithmeticLiterals(_ command: ShellCommand) -> ShellCommand
     for name in numbers {
         let escaped = NSRegularExpression.escapedPattern(for: name)
         guard raw.range(of: #"\bfor\s+"# + escaped + #"\b"#, options: .regularExpression) == nil,
+              // swallow: no regex leaves this name unresolved, as for any unproven name
               let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_$])"# + escaped + #"=([0-9]+)(?![0-9])"#)
         else { continue }
         let found = regex.matches(in: raw, range: NSRange(raw.startIndex..., in: raw))
@@ -119,6 +151,7 @@ func arithmeticIsStatic(_ body: String, numbers: Set<String>) -> Bool {
         of: #"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"#, with: " $1 ", options: .regularExpression)
     text = text.replacingOccurrences(of: #"\$([A-Za-z_][A-Za-z0-9_]*)"#, with: " $1 ", options: .regularExpression)
     guard text.contains(where: { "$`'\"[]#\\{}".contains($0) }) == false else { return false }
+    // swallow: no regex means not proven static, which keeps the command checked
     guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*"#) else {
         return false
     }
@@ -172,6 +205,7 @@ private func numberAssignments(_ piece: String, loopsOK: Bool) -> [(String, Int,
     }
     let whole = #"^(?:export\s+)?(?:"# + name + #"=(?:[0-9]+|\$\(date \+%s\))(?:\s+|$))+$"#
     guard firstMatch(whole, in: piece) != nil,
+          // swallow: no regex proves no assignment, so no name is treated as a number
           let regex = try? NSRegularExpression(pattern: "(" + name + #")=([0-9]+|\$\(date \+%s\))"#)
     else { return [] }
     var found: [(String, Int, Bool)] = []
@@ -185,6 +219,7 @@ private func numberAssignments(_ piece: String, loopsOK: Bool) -> [(String, Int,
 }
 
 private func firstMatch(_ pattern: String, in text: String) -> NSTextCheckingResult? {
+    // swallow: no regex is no match, which proves nothing
     (try? NSRegularExpression(pattern: pattern))?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
 }
 

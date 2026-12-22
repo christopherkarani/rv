@@ -7,6 +7,7 @@ import Darwin
 import RVIsolation
 import RVPolicy
 import RVWorkspaceTUI
+import RVTheme
 #endif
 
 public struct WorkspaceTUI: AsyncParsableCommand, CommandUsage {

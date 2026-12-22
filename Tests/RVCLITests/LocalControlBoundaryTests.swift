@@ -8,6 +8,7 @@ import RVPolicy
 import RVService
 import RVXPC
 @testable import RVCLI
+import RVPresentation
 
 struct LocalControlBoundaryTests {
     @Test func missingServiceDeniesEveryHostWithoutEvaluatingInput() async throws {
@@ -127,11 +128,22 @@ struct LocalControlBoundaryTests {
         var add = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "operator exception"])
         var exact = try AllowlistAddCommand.parse(["echo harmless", "--reason", "operator exception"])
         var remove = try AllowlistRemove.parse(["core.git:reset-hard"])
-        // No owner authentication given: every mutation refuses.
+        // No owner authentication given: every loosening refuses.
         try await withCLIProcess(home: try isolatedHome()) {
             await #expect(throws: ExitCode(EX_NOPERM)) { try await add.run() }
             await #expect(throws: ExitCode(EX_NOPERM)) { try await exact.run() }
+            // Off a terminal the allowlist store still needs a person at
+            // their own terminal: 77, "needs you" (the one look's exit table).
             await #expect(throws: ExitCode(EX_NOPERM)) { try await remove.run() }
+        }
+        // Removing an exception only tightens, so at a terminal it never
+        // asks for the owner: no owner refusal, whatever else it says.
+        try await withCLIProcess(home: try isolatedHome(), stdinIsTTY: true, stdoutIsTTY: true) {
+            do {
+                try await remove.run()
+            } catch let code as ExitCode {
+                #expect(code != ExitCode(EX_NOPERM))
+            } catch {}
         }
     }
 

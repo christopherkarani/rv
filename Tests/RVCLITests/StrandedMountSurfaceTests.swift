@@ -18,7 +18,7 @@ struct StrandedMountSurfaceTests {
             StrandedBoxMount(folder: "/Users/chris/code/app", device: "/dev/disk7s2", restoresOnStart: true),
         ]
         #expect(BoxListRender.text([], home: "/Users/chris", timeZone: Self.utc, stranded: stranded) == """
-            ◆ rv · no boxes
+            rv box list · no boxes
               ✕ ~/code/app   stranded mount · files hidden · rv workspace start --workspace ~/code/app
               ✕ ~/code/rv   stranded mount · files hidden · hdiutil detach /dev/disk20s2
 

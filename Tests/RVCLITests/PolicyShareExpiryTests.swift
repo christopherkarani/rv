@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVIPC
 
 /// F4b: only `rv rule` on this machine gives a rule an end. A share is
 /// permanent, so it can never bring a one-hour rule that replaces the
@@ -57,7 +58,7 @@ struct PolicyShareExpiryTests {
             }
         }
         #expect(out.stderr.contains("a shared policy cannot give a rule an end"), "\(out.stderr)")
-        #expect(out.stderr.contains("→ remove the expires_at line; rules from a share are permanent"), "\(out.stderr)")
+        #expect(out.stderr.contains("> remove the expires_at line; rules from a share are permanent"), "\(out.stderr)")
         #expect(out.stdout.contains("apply") == false, "\(out.stdout)")
         #expect(try PolicyWorkspace(home: home).loadMachineDocument().rules == [ask])
     }
@@ -80,7 +81,7 @@ struct PolicyShareExpiryTests {
         }
         #expect(out.stdout.contains("expires_at") == false, "\(out.stdout)")
         #expect(try PolicyDocumentTOML.parseShare(out.stdout).rules == [kept])
-        #expect(out.stderr.contains("left out 1 rule that ends on its own"), "\(out.stderr)")
+        #expect(out.stderr.contains("Left out 1 rule that ends on its own"), "\(out.stderr)")
         #expect(out.stderr.contains("rv rule keep <id>"), "\(out.stderr)")
     }
 }

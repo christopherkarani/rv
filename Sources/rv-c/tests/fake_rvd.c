@@ -80,7 +80,7 @@ static int write_all(int fd, const char *p, size_t n) {
 }
 
 /* Replies to the request id (the first "id":"<36 chars>" in the frame). */
-static int answer(int conn, const unsigned char *body, uint32_t len) {
+static int answer(int conn, const unsigned char *body, uint32_t len, int deny) {
     static const char key[] = "\"id\":\"";
     char id[37];
     char reply[512];
@@ -94,8 +94,11 @@ static int answer(int conn, const unsigned char *body, uint32_t len) {
     id[36] = '\0';
     n = snprintf(reply, sizeof reply,
         "{\"id\":\"%s\",\"protocol\":\"rv.ipc.v1\",\"result\":{\"hookEvaluate\":"
-        "{\"exitCode\":0,\"serviceSemver\":\"1.0.0\",\"stdout\":\"RVD-ANSWER-MARKER\\n\",\"via\":\"xpc\"}}}",
-        id);
+        "{\"exitCode\":0,\"serviceSemver\":\"1.0.0\",\"stdout\":\"%s\",\"via\":\"xpc\"}}}",
+        id,
+        deny ? "{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PreToolUse\\\","
+               "\\\"permissionDecision\\\":\\\"deny\\\",\\\"permissionDecisionReason\\\":\\\"RVD-DENY-MARKER\\\"}}\\n"
+             : "RVD-ANSWER-MARKER\\n");
     if (n <= 0 || (size_t)n >= sizeof reply) {
         return -1;
     }
@@ -135,8 +138,9 @@ int main(int argc, char **argv) {
         close(server);
         return 0;
     }
-    if (argc != 4 || (strcmp(argv[1], "drop") != 0 && strcmp(argv[1], "answer") != 0)) {
-        fprintf(stderr, "usage: fake_rvd drop|answer <socket> <record> | stale <socket> | hold <socket> <seconds>\n");
+    if (argc != 4 || (strcmp(argv[1], "drop") != 0 && strcmp(argv[1], "answer") != 0
+                      && strcmp(argv[1], "deny") != 0)) {
+        fprintf(stderr, "usage: fake_rvd drop|answer|deny <socket> <record> | stale <socket> | hold <socket> <seconds>\n");
         return 2;
     }
     alarm(20); /* never hang the suite */
@@ -161,7 +165,8 @@ int main(int argc, char **argv) {
     }
     fprintf(record, "%lu\n", (unsigned long)len + 4);
     fclose(record);
-    if (strcmp(argv[1], "answer") == 0 && answer(conn, body, len) != 0) {
+    if ((strcmp(argv[1], "answer") == 0 || strcmp(argv[1], "deny") == 0)
+        && answer(conn, body, len, strcmp(argv[1], "deny") == 0) != 0) {
         goto out;
     }
     status = 0;

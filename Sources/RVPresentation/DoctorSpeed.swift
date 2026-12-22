@@ -62,6 +62,9 @@ public struct DoctorSpeedTiming: Equatable, Sendable {
 /// Which way rvd failed a hook, as the hook miss notes say.
 public enum DoctorMissKind: String, Equatable, Sendable {
     case slow, down, untrusted
+    /// `rv observe on` let a stop rvd still sent run: rvd ran out of time
+    /// or could not read the call, so it never finished checking it.
+    case unchecked
 }
 
 /// One hook stop rvd caused, as doctor shows it.
@@ -71,11 +74,14 @@ public struct DoctorMiss: Equatable, Sendable {
     public var kind: DoctorMissKind
     /// How long the hook waited before it stopped the command.
     public var waitedMs: Int?
+    /// True when `rv observe on` let the command run instead of stopping it.
+    public var ran: Bool
 
-    public init(time: String, kind: DoctorMissKind, waitedMs: Int? = nil) {
+    public init(time: String, kind: DoctorMissKind, waitedMs: Int? = nil, ran: Bool = false) {
         self.time = time
         self.kind = kind
         self.waitedMs = waitedMs
+        self.ran = ran
     }
 }
 
@@ -165,7 +171,11 @@ public struct DoctorSpeedView: Equatable, Sendable {
         if let instances, instances.needsFix {
             return .cleanup(stop: instances.toStop, socket: instances.staleSocket)
         }
-        return isSlow || recentMiss ? .restart : nil
+        // 19 Dec: a restart was offered for misses from before an install
+        // while rvd answered 20 of 20 under 20 ms. A fast rvd is not
+        // restarted for the past (the keeper's rule too); the misses stay a
+        // finding.
+        return isSlow ? .restart : nil
     }
 
     /// The rvd row's words after `running`: `answers in 9 ms`, or `slow`
@@ -173,8 +183,10 @@ public struct DoctorSpeedView: Equatable, Sendable {
     public var rowDetail: String? {
         guard let timing else { return nil }
         if timing.isSlow {
-            let stopped = missesToday.count
+            let stopped = missesToday.filter { $0.ran == false }.count
             if stopped > 0 { return "\(DoctorSpeedWords.commands(stopped)) stopped today" }
+            let ran = missesToday.count
+            if ran > 0 { return "\(DoctorSpeedWords.commands(ran)) ran unchecked today" }
             if let median = timing.medianMs, let slowest = timing.slowestMs {
                 return "answers in \(DoctorSpeedWords.duration(ms: median)), slowest \(DoctorSpeedWords.duration(ms: slowest))"
             }
@@ -224,16 +236,15 @@ public struct DoctorSpeedView: Equatable, Sendable {
             }
             out.append(Finding(id: "rvd-slow", fail: true, what: "rvd is slow", body: body))
         }
-        for kind in [DoctorMissKind.slow, .down, .untrusted] {
-            let misses = missesToday.filter { $0.kind == kind }
-            guard misses.isEmpty == false else { continue }
-            var body = ["at " + DoctorSpeedWords.times(misses.map(\.time))]
-            if let slowest = misses.compactMap(\.waitedMs).max(), kind == .slow {
-                body[0] += " · the slowest waited \(DoctorSpeedWords.duration(ms: slowest))"
-            }
+        // Every miss today is one finding, and only while one is recent
+        // (the last hour): older ones are a grey line under the rvd row
+        // (`missedLine`). 18 Dec: three red findings, most from rvd being
+        // stopped on purpose, read as three problems on a working Mac.
+        if recentMiss, missesToday.isEmpty == false {
+            let allRan = missesToday.allSatisfy(\.ran)
             out.append(Finding(
-                id: "rvd-misses-\(kind.rawValue)", fail: recentMiss || isSlow,
-                what: DoctorSpeedWords.missLine(kind, count: misses.count), body: body))
+                id: "rvd-misses", fail: allRan == false,
+                what: DoctorSpeedWords.missedLine(missesToday), body: [DoctorSpeedWords.missedDetail(missesToday)]))
         }
         return out
     }
@@ -256,15 +267,33 @@ public enum DoctorSpeedWords {
         count == 1 ? "1 agent command" : "\(count) agent commands"
     }
 
-    /// `rvd was too slow 3 times today, so 3 agent commands were stopped`.
-    public static func missLine(_ kind: DoctorMissKind, count: Int) -> String {
-        let times = count == 1 ? "once" : "\(count) times"
-        let stopped = count == 1 ? "1 agent command was stopped" : "\(count) agent commands were stopped"
-        switch kind {
-        case .slow: return "rvd was too slow \(times) today, so \(stopped)"
-        case .down: return "rvd wasn't running \(times) today, so \(stopped)"
-        case .untrusted: return "Hooks couldn't trust rvd \(times) today, so \(stopped)"
+    /// `rvd missed 36 agent commands today, so they were stopped`, or
+    /// `…; rv is observing, so they ran` when observe let all of them run.
+    public static func missedLine(_ misses: [DoctorMiss]) -> String {
+        let count = misses.count
+        let what = count == 1 ? "1 agent command" : "\(count) agent commands"
+        if misses.allSatisfy(\.ran) {
+            return "rvd missed \(what) today; rv is observing, so \(count == 1 ? "it" : "they") ran"
         }
+        return "rvd missed \(what) today, so \(count == 1 ? "it was" : "they were") stopped"
+    }
+
+    /// `22 too slow, 8 not running, 6 not fully checked · last at 03:05`.
+    public static func missedDetail(_ misses: [DoctorMiss]) -> String {
+        let words: [(DoctorMissKind, String)] = [
+            (.slow, "too slow"), (.down, "not running"), (.untrusted, "not trusted"), (.unchecked, "not fully checked"),
+        ]
+        let parts = words.compactMap { kind, word -> String? in
+            let n = misses.filter { $0.kind == kind }.count
+            return n == 0 ? nil : "\(n) \(word)"
+        }
+        return (parts.count > 1 ? parts.joined(separator: ", ") + " · " : "") + "last at " + (misses.last?.time ?? "")
+    }
+
+    /// The grey line under the rvd row for misses earlier today that need
+    /// nothing now: `missed 36 earlier today, last at 03:05`.
+    public static func earlierLine(_ misses: [DoctorMiss]) -> String {
+        "missed \(misses.count) earlier today, last at \(misses.last?.time ?? "")"
     }
 
     /// `14:40, 14:41 and 14:52`; past six, the first five and `+3 more`.

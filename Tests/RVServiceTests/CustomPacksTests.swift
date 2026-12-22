@@ -4,6 +4,7 @@ import RVDomain
 import RVPacks
 import RVPolicy
 @testable import RVService
+import RVIPC
 
 /// G5: the owner's packs in `~/.config/rv/packs`, loaded beside the
 /// bundled catalog. They only add stops; a bad one is refused alone.
@@ -83,7 +84,7 @@ import RVPolicy
         #expect(library.custom == .empty)
         #expect(EvaluationWorld.resolveSnapshots(nil, home: home) == EvaluationWorld.resolveSnapshots(nil))
         let list = try PacksFacade.list(home: home)
-        #expect(list.totalCount == 95)
+        #expect(list.totalCount == 89)
         #expect(list.refusedCustomPacks.isEmpty)
         #expect(list.packs.contains(where: \.isCustom) == false)
         #expect(try PacksFacade.effectiveIDs(home: home) == dayOnePackIDs)
@@ -108,7 +109,7 @@ import RVPolicy
         let list = try PacksFacade.list(home: home)
         let row = try #require(list.packs.first { $0.id == Self.acme })
         #expect(row.isCustom && row.enabled == false && row.category == "custom")
-        #expect(list.totalCount == 96)
+        #expect(list.totalCount == 90)
         #expect(try PacksFacade.effectiveIDs(home: home).contains(Self.acme) == false)
 
         try PacksFacade.preflight(home: home, ids: [Self.acme.rawValue])

@@ -6,6 +6,7 @@ import RVPresentation
 import RVTheme
 import Testing
 @testable import RVCLI
+import ArgumentParser
 
 /// `rv week` (J2 printout): the frame's lines, honest gaps, JSON and card.
 @Suite("rv week")
@@ -42,19 +43,23 @@ struct WeekCommandTests {
     func frame() {
         let text = WeekReport(tally: Self.fullWeek, calendar: Self.utc).text()
         #expect(text == """
-              ◆ your week with rv                       Nov 22 – 28
+            rv week · Nov 22 – 28
 
                  3,912   commands checked
                     11   times rv stepped in
 
-              busiest agent    Claude Code 71%
-              riskiest habit   core.git:push-force ×4  → rv rule
-              closest call     rm -rf ./build ../ Thu 02:14
-              quietest day     Sunday
+              Busiest agent    Claude Code 71%
+              Riskiest habit   core.git:push-force ×4 · see rv rule
+              Closest call     rm -rf ./build ../ Thu 02:14
+              Quietest day     Sunday
 
-              → rv log --week --card   save it as an image
+            > Save it as an image: rv log --week --card
 
             """)
+        // In colour the header is the badge, the word, and the range at the right edge.
+        let ink = Ink(Palette(for: ColorCapability(colorsEnabled: true)))
+        let painted = WeekReport(tally: Self.fullWeek, calendar: Self.utc).text(ink: ink)
+        #expect(painted.hasPrefix(ink.header("week", right: "Nov 22 – 28", width: WeekReport.headerWidth) + "\n"))
     }
 
     @Test("without a decision log, only what the audit log backs")
@@ -63,11 +68,11 @@ struct WeekCommandTests {
         tally.stopped = 1
         let text = WeekReport(tally: tally, calendar: Self.utc).text()
         #expect(text == """
-              ◆ your week with rv                       Nov 22 – 28
+            rv week · Nov 22 – 28
 
                      1   time rv stepped in
 
-              → rv log --week --card   save it as an image
+            > Save it as an image: rv log --week --card
 
             """)
         #expect(text.contains("commands checked") == false)
@@ -84,7 +89,7 @@ struct WeekCommandTests {
     func clipped() {
         var tally = Self.fullWeek
         tally.closestCall?.what = "rm -rf \u{1B}[2J" + String(repeating: "x", count: 80)
-        let line = WeekReport(tally: tally, calendar: Self.utc).detailLines.first { $0.contains("closest call") }
+        let line = WeekReport(tally: tally, calendar: Self.utc).detailLines.first { $0.contains("Closest call") }
         #expect(line?.contains("\u{1B}") == false)
         #expect(line?.contains("…") == true)
     }
@@ -121,7 +126,7 @@ struct WeekCommandTests {
         #expect(report.cardFileName == "rv-week-2026-11-28.svg")
         let svg = report.card
         #expect(svg.hasPrefix("<svg xmlns=\"http://www.w3.org/2000/svg\""))
-        #expect(svg.contains("your week with rv"))
+        #expect(svg.contains("rv week · Nov 22 – 28"))
         #expect(svg.contains("3,912"))
         #expect(svg.contains("echo &lt;b&gt;&amp;&quot;x&quot;"))
         #expect(svg.contains("<b>") == false)
@@ -131,7 +136,7 @@ struct WeekCommandTests {
     @Test("saving the card says so in place of the hint")
     func savedLine() {
         let text = WeekReport(tally: Self.fullWeek, calendar: Self.utc).text(saved: "rv-week-2026-11-28.svg")
-        #expect(text.hasSuffix("  ✓ Saved rv-week-2026-11-28.svg\n"))
+        #expect(text.hasSuffix("\n✓ Saved rv-week-2026-11-28.svg\n"))
         #expect(text.contains("--card") == false)
     }
 
@@ -163,7 +168,7 @@ struct WeekCommandTests {
         tally.skippedDays = ["2026-11-24"]
         let report = WeekReport(tally: tally, calendar: Self.utc)
         #expect(report.text().contains(
-            "\n\n  Skipped 1 decision-log day rv could not read (2026-11-24): counts may be short.\n\n  → rv log --week --card"))
+            "\n\n  Skipped 1 decision-log day rv could not read (2026-11-24): counts may be short.\n\n> Save it as an image: rv log --week --card"))
         let json = try RobotJSON.encode(report.robot, options: .compactISO8601)
         #expect(json.contains(#""skipped_days":["2026-11-24"]"#))
     }

@@ -8,6 +8,7 @@ import RVDomain
 import RVHistory
 import RVPolicy
 import RVService
+import RVPresentation
 
 /// `rv host list` / `rv host mode`: per-host guard posture plus the one
 /// host's wiring. Wiring reuses setup's per-host attach and uninstall's
@@ -134,7 +135,7 @@ enum HostModeRun {
         } catch let error as SetupError {
             return failure(error, command: .hostList)
         } catch {
-            return SetupOutcome(stdout: "", stderr: "rv host list failed: \(error)\n", exitCode: EX_SOFTWARE)
+            return SetupOutcome(stdout: "", stderr: CLIErrorLine.text("could not list the agents' hooks", detail: ["\(error)"]), exitCode: EX_SOFTWARE)
         }
     }
 
@@ -166,7 +167,7 @@ enum HostModeRun {
             if mode == .off, env.managedEnforce(env.home) {
                 return SetupOutcome(
                     stdout: "",
-                    stderr: "rv host mode failed: organization policy requires rv on \(host.rawValue)\n",
+                    stderr: CLIErrorLine.text("organization policy requires rv on \(host.rawValue)"),
                     exitCode: EX_NOPERM)
             }
             let store = store(env)
@@ -261,7 +262,7 @@ enum HostModeRun {
                 return failure(error, command: .hostMode)
             } catch OwnerConfigWriteError.unreadable {
                 return SetupOutcome(
-                    stdout: "", stderr: ConfigUnreadableRefusal.message(prefix: "rv host mode failed"),
+                    stdout: "", stderr: ConfigUnreadableRefusal.message,
                     exitCode: ConfigUnreadableRefusal.exitCode)
             } catch let unrecorded as ConfigChangeUnrecorded {
                 return SetupOutcome(
@@ -269,7 +270,7 @@ enum HostModeRun {
                     exitCode: ConfigChangeRefusal.exitCode)
             } catch {
                 return SetupOutcome(
-                    stdout: "", stderr: "rv host mode failed: unable to write config.json\n",
+                    stdout: "", stderr: CLIErrorLine.text("could not write config.json; the mode is unchanged"),
                     exitCode: EX_CANTCREAT)
             }
             if mode != .off {
@@ -286,14 +287,14 @@ enum HostModeRun {
             return failure(error, command: .hostMode)
         } catch OwnerConfigWriteError.unreadable {
             return SetupOutcome(
-                stdout: "", stderr: ConfigUnreadableRefusal.message(prefix: "rv host mode failed"),
+                stdout: "", stderr: ConfigUnreadableRefusal.message,
                 exitCode: ConfigUnreadableRefusal.exitCode)
         } catch let unrecorded as ConfigChangeUnrecorded {
             return SetupOutcome(
                 stdout: "", stderr: ConfigChangeRefusal.message(command: "host mode", unrecorded),
                 exitCode: ConfigChangeRefusal.exitCode)
         } catch {
-            return SetupOutcome(stdout: "", stderr: "rv host mode failed: \(error)\n", exitCode: EX_SOFTWARE)
+            return SetupOutcome(stdout: "", stderr: CLIErrorLine.text("could not change the mode", detail: ["\(error)"]), exitCode: EX_SOFTWARE)
         }
     }
 
@@ -320,9 +321,7 @@ enum HostModeRun {
             stdout: [
                 "\(host.rawValue)  block  \(wiring)  until \(until)",
                 why,
-                "  To keep it blocked, you type:",
-                "\(CommandVocabulary.Glyph.next.rawValue) \(keep)",
-            ].joined(separator: "\n") + "\n",
+            ].joined(separator: "\n") + "\n" + OwnerNext.line("To keep it blocked", command: keep),
             exitCode: 0)
     }
 
@@ -356,9 +355,7 @@ enum HostModeRun {
             stdout: [
                 "\(CommandVocabulary.Glyph.ask.rawValue) asks  \(proposal.mode.rawValue) \(host): you decide",
                 "  \(why)",
-                "  To do it, you type:",
-                "\(CommandVocabulary.Glyph.next.rawValue) \(command)",
-            ].joined(separator: "\n") + "\n",
+            ].joined(separator: "\n") + "\n" + OwnerNext.line("To do it", command: command),
             exitCode: EX_NOPERM)
     }
 

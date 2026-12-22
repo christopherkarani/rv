@@ -28,7 +28,7 @@ public enum BoxHomecomingScan {
         savedRoot: String, boxRoot: String, startedAt: Date, snapshot: BoxSnapshot? = nil
     ) -> Result<BoxReview, Failure> {
         var review: BoxReview
-        switch changes(savedRoot: savedRoot, boxRoot: boxRoot, startedAt: startedAt) {
+        switch changes(savedRoot: savedRoot, boxRoot: boxRoot, startedAt: startedAt, snapshot: snapshot) {
         case .failure(let failure): return .failure(failure)
         case .success(let value): review = value
         }
@@ -60,7 +60,9 @@ public enum BoxHomecomingScan {
         })
     }
 
-    private static func changes(savedRoot: String, boxRoot: String, startedAt: Date) -> Result<BoxReview, Failure> {
+    private static func changes(
+        savedRoot: String, boxRoot: String, startedAt: Date, snapshot: BoxSnapshot?
+    ) -> Result<BoxReview, Failure> {
         let saved: [String: BoxTreeEntry]
         let box: [String: BoxTreeEntry]
         var savedSkipped = Set<String>()
@@ -92,6 +94,7 @@ public enum BoxHomecomingScan {
                 savedRoot: savedRoot, boxRoot: boxRoot, startedAt: startedAt)
             if let change = BoxHomecoming.classify(
                 relative, saved: before, box: after, sameContent: same, lines: lines, startedAt: startedAt,
+                existedAtStart: snapshot.map { $0.stamps[relative] != nil },
                 linkStaysInside: { workspaceSymlinkTargetStaysInside(link: $0, target: $1, links: table) })
             {
                 changes.append(change)
@@ -120,7 +123,9 @@ public enum BoxHomecomingScan {
             if saved.size == box.size {
                 // Neither side was touched since the box started: the copy
                 // rv made then is still the saved file.
-                if saved.changedAt <= startedAt, box.changedAt <= startedAt { return (true, nil) }
+                if saved.changedAt <= startedAt, BoxHomecoming.changedInBox(box, startedAt: startedAt) == false {
+                    return (true, nil)
+                }
                 if BoxFileRead.sameBytes(savedPath, boxPath) == true { return (true, nil) }
             }
             // Only the box copy's masked keys differ (plan 5.3): unchanged.
@@ -168,6 +173,8 @@ public enum BoxHomecomingScan {
                 return .failure(.unreadable(directory))
             }
             let listed = Set(names)
+            // Another checkout inside the project reads as an empty folder.
+            if relative.isEmpty == false, isLinkedWorktree(directory, listed: listed) { continue }
             for name in names.sorted() {
                 if relative.isEmpty, skipAtRoot(name) { continue }
                 let child = relative.isEmpty ? name : relative + "/" + name
@@ -208,6 +215,8 @@ public enum BoxHomecomingScan {
                 return .failure(.unreadable(directory))
             }
             let listed = Set(names)
+            // Another checkout inside the project reads as an empty folder.
+            if relative.isEmpty == false, isLinkedWorktree(directory, listed: listed) { continue }
             for name in names {
                 let child = relative.isEmpty ? name : relative + "/" + name
                 if BoxGuestPlan.skipsInCopy(
@@ -226,6 +235,17 @@ public enum BoxHomecomingScan {
             }
         }
         return .success(stamps)
+    }
+
+    /// Whether `directory`, a folder below a walk's root, is another
+    /// checkout (``BoxGuestPlan/isLinkedWorktreeMarker(_:)``): no box copy
+    /// holds what is inside it, so every walk reads it as empty.
+    static func isLinkedWorktree(_ directory: String, listed: Set<String>) -> Bool {
+        guard listed.contains(BoxGuestPlan.gitMarkerName),
+            let marker = BoxFileRead.contents(
+                directory + "/" + BoxGuestPlan.gitMarkerName, limit: BoxGuestPlan.maximumGitMarkerBytes)
+        else { return false }
+        return BoxGuestPlan.isLinkedWorktreeMarker(marker)
     }
 
     /// Whether `path` is a folder itself, not a link to one.

@@ -6,6 +6,7 @@ import RVHistory
 import RVPolicy
 import RVTheme
 @testable import RVCLI
+import RVIPC
 
 /// `rv policy rollback`: preview by default, `--save` behind the same owner
 /// check as `rv policy apply --save`, then the store's gated rollback.
@@ -82,8 +83,8 @@ struct PolicyRollbackCommandTests {
                 }
             }
 
-            #expect(rollbackOutput.stderr == "rv: roll the machine policy back to r1 needs owner authentication, which was not given\n")
-            #expect(applyOutput.stderr.hasSuffix("needs owner authentication, which was not given\n"))
+            #expect(rollbackOutput.stderr == "✕ Roll the machine policy back to r1 needs owner authentication, which was not given.\n")
+            #expect(applyOutput.stderr.hasSuffix("needs owner authentication, which was not given.\n"))
             #expect(try fixture.snapshot() == before)
         }
     }
@@ -136,7 +137,7 @@ struct PolicyRollbackCommandTests {
             #expect(preview.stdout.contains("[blocking] verdict-relaxed"))
             #expect(preview.stdout.contains("preview only: --save would be refused"))
             #expect(saved.stdout.contains("refused: nothing was written"))
-            #expect(saved.stderr == "rv policy rollback: blocked by policy risk findings\n")
+            #expect(saved.stderr == "✕ Blocked by policy risk findings.\n")
             #expect(try fixture.snapshot() == before)
         }
     }
@@ -152,7 +153,7 @@ struct PolicyRollbackCommandTests {
                     try await PolicyRollbackCommand.parse(["1", "--save"]).run()
                 }
             }
-            #expect(empty.stderr == "rv policy rollback: unknown revision r1 (see rv policy list)\n")
+            #expect(empty.stderr == "✕ No revision r1.\n\n  See them:\n    rv policy list\n")
 
             try fixture.saveMachine([denyPush])
             try fixture.saveMachine([denyPush, allowDiscard])
@@ -165,7 +166,7 @@ struct PolicyRollbackCommandTests {
                     try await PolicyRollbackCommand.parse(["9"]).run()
                 }
             }
-            #expect(unknown.stderr == "rv policy rollback: unknown revision r9 (see rv policy list)\n")
+            #expect(unknown.stderr == "✕ No revision r9.\n\n  See them:\n    rv policy list\n")
 
             let display = fixture.store.machineRevisionsURL
             let lines = try String(contentsOf: display, encoding: .utf8)
@@ -180,8 +181,9 @@ struct PolicyRollbackCommandTests {
                     try await PolicyRollbackCommand.parse(["1", "--save"]).run()
                 }
             }
-            #expect(corrupted.stderr.hasPrefix("rv policy rollback: the policy revision log failed verification; nothing was changed. "))
-            #expect(corrupted.stderr.contains("the next policy save (for example rv policy apply --save) completes it"))
+            #expect(corrupted.stderr.hasPrefix("✕ The policy revision log failed verification; nothing was changed.\n"))
+            #expect(corrupted.stderr.contains("the next policy save completes it; otherwise the log was altered."))
+            #expect(corrupted.stderr.hasSuffix("  Finish an interrupted save:\n    rv policy apply --save\n"))
 
             try FileManager.default.removeItem(at: display)
             let missing = CLIOutputCapture()
@@ -193,7 +195,7 @@ struct PolicyRollbackCommandTests {
                     try await PolicyRollbackCommand.parse(["1", "--save"]).run()
                 }
             }
-            #expect(missing.stderr == "rv policy rollback: the policy revision log is missing; nothing was changed\n")
+            #expect(missing.stderr == "✕ The policy revision log is missing; nothing was changed.\n")
             #expect(try fixture.session.loadMachineDocument().rules == [denyPush, allowDiscard])
         }
     }
@@ -217,7 +219,7 @@ struct PolicyRollbackCommandTests {
             }
             #expect(preview.stdout.contains("rollback repo r1"))
             #expect(preview.stdout.contains("  - typed.git:discard-allow allow gitDiscardWorktree pathspec=- (repo)"))
-            #expect(preview.stderr == "rv policy rollback: unknown revision r3 (see rv policy list --repo)\n")
+            #expect(preview.stderr == "✕ No revision r3.\n\n  See them:\n    rv policy list --repo\n")
 
             try await withCLIProcess(
                 home: fixture.home, workspacePath: fixture.workspace.path,
@@ -330,7 +332,7 @@ struct PolicyRollbackCommandTests {
             #expect(output.stdout.contains("risk: none"))
             #expect(output.stdout.contains("[blocking]"))
             #expect(output.stdout.hasSuffix("refused: nothing was written\n"))
-            #expect(output.stderr == "rv policy rollback: blocked by policy risk findings\n")
+            #expect(output.stderr == "✕ Blocked by policy risk findings.\n")
             #expect(try String(contentsOf: fixture.store.machineFileURL, encoding: .utf8) == edited)
             #expect(try fixture.session.listRevisions(layer: .machine).count == 2)
         }
@@ -355,7 +357,7 @@ struct PolicyRollbackCommandTests {
                 }
             }
 
-            #expect(output.stderr == "rv policy rollback: policy changed since preview; nothing was rolled back. Re-run to review the new head.\n")
+            #expect(output.stderr == "✕ Policy changed since preview; nothing was rolled back.\n\n  Re-run to review the new head.\n")
             #expect(try fixture.session.loadMachineDocument().rules == [denyPush, allowDiscard, askReset])
             #expect(try fixture.session.listRevisions(layer: .machine).count == 3)
         }
@@ -481,8 +483,8 @@ struct PolicyRollbackCommandTests {
             #expect(json["outcome"] as? String == "preview")
             #expect((json["ceiling_refusal"] as? String)?.hasPrefix("git reset --soft exceeds the policy ceiling") == true)
             #expect(saved.stdout.hasSuffix("refused: nothing was written\n"))
-            #expect(saved.stderr.hasPrefix("rv policy rollback: refused: git reset --soft exceeds the policy ceiling"), "\(saved.stderr)")
-            #expect(saved.stderr.hasSuffix("; nothing was changed\n"))
+            #expect(saved.stderr.hasPrefix("✕ Refused: git reset --soft exceeds the policy ceiling"), "\(saved.stderr)")
+            #expect(saved.stderr.hasSuffix("; nothing was changed.\n"))
             #expect(try fixture.snapshot() == before)
         }
     }
@@ -490,7 +492,7 @@ struct PolicyRollbackCommandTests {
     @Test func showRevisionFailuresDoNotClaimAWrite() {
         let line = PolicyRollbackRun.failure(
             TypedRuleStoreError.logMissing, revision: 1, repo: false, command: "policy show")
-        #expect(line == "rv policy show: the policy revision log is missing\n")
+        #expect(line == "✕ The policy revision log is missing.\n")
     }
 
     @Test func showRevisionPrintsThatRevisionsTOML() async throws {
@@ -510,7 +512,7 @@ struct PolicyRollbackCommandTests {
             let entries = try fixture.session.listRevisions(layer: .machine)
             #expect(output.stdout == entries[0].toml)
             #expect(try PolicyDocumentTOML.parse(output.stdout).rules == [denyPush])
-            #expect(output.stderr == "rv policy show: unknown revision r4 (see rv policy list)\n")
+            #expect(output.stderr == "✕ No revision r4.\n\n  See them:\n    rv policy list\n")
             #expect(throws: (any Error).self) { try Policy.Show.parse(["--revision", "1", "--effective"]) }
             #expect(throws: (any Error).self) { try Policy.Show.parse(["--repo"]) }
         }

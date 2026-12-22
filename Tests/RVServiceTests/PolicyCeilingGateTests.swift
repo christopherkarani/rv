@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// The ceiling reaches the hook verdict through `PolicyStoreInputs.gather`,
 /// not only `PolicyWorkspace.loadEffectiveRules`.

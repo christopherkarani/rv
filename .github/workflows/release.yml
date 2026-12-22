@@ -85,6 +85,11 @@ jobs:
       - name: Install zig
         run: brew install zig
 
+      - name: Bundle the PostHog project key
+        env:
+          RV_POSTHOG_API_KEY: ${{ secrets.RV_POSTHOG_API_KEY }}
+        run: Scripts/bundle-posthog-key.sh
+
       - name: Stage release binaries
         run: Scripts/release.sh
 
@@ -290,6 +295,11 @@ jobs:
           pin="$(tr -d '[:space:]' < .swift-version)"
           swift --version | head -n 1 | grep -Eq "Swift version ${pin}( |$)"
 
+      - name: Bundle the PostHog project key
+        env:
+          RV_POSTHOG_API_KEY: ${{ secrets.RV_POSTHOG_API_KEY }}
+        run: Scripts/bundle-posthog-key.sh
+
       - name: Stage release binaries
         run: Scripts/release.sh
 
@@ -309,12 +319,18 @@ jobs:
           grep -q 'undo' /tmp/rv-cli-help.txt || { echo '::error::smoke check failed: grep -q undo /tmp/rv-cli-help.txt'; cat /tmp/rv-cli-help.txt; exit 1; }
           "$stage/rvd" --version > /tmp/rvd-version.txt || { echo "::error::rvd --version exited $?"; exit 1; }
           grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' /tmp/rvd-version.txt || { echo '::error::smoke check failed: rvd --version is not a bare version (a test build says more)'; cat /tmp/rvd-version.txt; exit 1; }
-          # No daemon beside the stage: the hook fails closed. With XDG_RUNTIME_DIR
-          # off the uid-derived path the miss is a connection failure, which asks
-          # the human (6f2feb0d); a deny is fine too. It must never allow.
+          # No daemon and no hook-local evaluator beside the hook: it fails
+          # closed. With XDG_RUNTIME_DIR off the uid-derived path the miss is a
+          # connection failure, which asks the human (6f2feb0d); a deny is fine
+          # too. It must never allow. The staged rv-hook-local (#751) would
+          # answer a plain `ls` itself when rvd is down, which is its job, so
+          # the hook runs from a copy of the stage without it.
           tmp_run="$(mktemp -d)"
+          bare="$(mktemp -d)"
+          cp -p "$stage"/* "$bare"/ 2>/dev/null || true
+          rm -f "$bare/rv-hook-local"
           printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' \
-            | HOME=/tmp XDG_RUNTIME_DIR="$tmp_run" "$stage/rv" hook --host claude > /tmp/hook-out.json || { echo "::error::rv hook exited $?"; cat /tmp/hook-out.json; exit 1; }
+            | HOME=/tmp XDG_RUNTIME_DIR="$tmp_run" "$bare/rv" hook --host claude > /tmp/hook-out.json || { echo "::error::rv hook exited $?"; cat /tmp/hook-out.json; exit 1; }
           grep -Eq '"permissionDecision":"(deny|ask)"' /tmp/hook-out.json || { echo '::error::smoke check failed: hook did not fail closed'; cat /tmp/hook-out.json; exit 1; }
 
       # The newest GLIBC_ symbol version any staged binary or library needs

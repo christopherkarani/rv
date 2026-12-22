@@ -79,8 +79,8 @@ struct SetupJSONTests {
             let object = try jsonObject(outcome.stdout)
             #expect(object["ok"] as? Bool == false)
             #expect(object["outcome"] as? String == "failed")
-            #expect((object["error"] as? String)?.hasPrefix("rv setup failed: /somewhere/else/rv-cli is not the installed rv") == true)
-            #expect(outcome.stderr.hasPrefix("rv setup failed:"))
+            #expect((object["error"] as? String)?.hasPrefix("✕ /somewhere/else/rv-cli is not the installed rv") == true)
+            #expect(outcome.stderr.hasPrefix("✕ /somewhere/else/rv-cli is not the installed rv"))
         }
     }
 

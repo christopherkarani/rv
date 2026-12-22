@@ -7,6 +7,7 @@ import RVTerm
 import Synchronization
 import Testing
 @testable import RVCLI
+import RVTheme
 
 // MARK: - rv check
 
@@ -97,7 +98,7 @@ struct CheckCommandTests {
         #expect(text.contains("  ✓ npm test\n"))
         #expect(text.contains("  ✕ git push --force origin main   rewrites main"))
         #expect(text.contains("  ◐ rm -rf build") && text.contains("would stop · runs in watch mode · deletes files"))
-        #expect(text.contains("→ rv why 'git push --force origin main'"))
+        #expect(text.contains("> rv why 'git push --force origin main'"))
         #expect(text.contains("rv check approves nothing"))
     }
 
@@ -314,7 +315,7 @@ struct NewsCommandTests {
         #expect(text.contains("  ◆ Watch mode keeps a record · 7 this week"))
         #expect(text.contains("  ◆ Plain note\n"))
         #expect(text.contains("refused") == false)
-        #expect(text.contains("→ rv blocks"))
+        #expect(text.contains("> rv blocks"))
     }
 
     @Test("numbers group the same on every locale")

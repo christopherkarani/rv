@@ -41,7 +41,7 @@ func workspaceRunTimeoutRefusesMalformedOrOutOfRange(raw: String) {
 @Test func theHostsTimeoutExits124NamingItsDeadline() {
     let stopped = WorkspaceRunTimeout.outcome(status: 9, timedOutAfter: 30)
     #expect(stopped.code == WorkspaceRunTimeout.timedOutExitCode)
-    #expect(stopped.message == "rv: runtime stopped after its 30-second timeout\n")
+    #expect(stopped.message == "✕ The runtime stopped after its 30-second timeout.\n")
 }
 
 @Test func aSIGKILLTheHostDidNotCallATimeoutKeepsItsStatus() {

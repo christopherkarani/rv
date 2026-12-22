@@ -36,6 +36,27 @@ struct BoxHomecomingTests {
         #expect(Self.classify(saved: Self.folder, box: Self.folder) == nil)
     }
 
+    /// The box disk keeps whole seconds: a file the agent wrote at 5.9 s
+    /// reads as 5 s, before a start at 5.4 s. It is still the agent's work
+    /// (found on the Mac, 19 Dec 2026: such files were dropped).
+    @Test func aWriteInTheSecondTheBoxStartedIsTheAgents() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000.4)
+        let sameSecond = Date(timeIntervalSince1970: 1_800_000_000)
+        let classify = { (saved: BoxTreeEntry?, box: BoxTreeEntry?, existed: Bool?) in
+            BoxHomecoming.classify(
+                "a.txt", saved: saved, box: box, sameContent: false, lines: nil, startedAt: start,
+                existedAtStart: existed, linkStaysInside: { _, _ in true })?.kind
+        }
+        // Not in the saved tree when the box started: the agent made it.
+        #expect(classify(nil, Self.file(sameSecond), false) == .added)
+        // There at the start and gone from yours now: you removed it.
+        #expect(classify(nil, Self.file(sameSecond), true) == .yoursKept)
+        // Without the start snapshot, the old reading stands.
+        #expect(classify(nil, Self.file(sameSecond), nil) == .yoursKept)
+        #expect(classify(nil, Self.file(sameSecond.addingTimeInterval(-1)), false) == .yoursKept)
+        #expect(classify(Self.file(Self.before), Self.file(sameSecond), nil) == .changed)
+    }
+
     /// The rule: bringing changes home never overwrites newer human edits.
     @Test func yourNewerEditsAreNeverOverwritten() {
         // You changed it outside after the box started; the box left it.

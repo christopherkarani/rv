@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import RVDomain
 @testable import RVEngine
@@ -66,6 +67,25 @@ struct RealShapeReadingTests {
         #expect(writes.paths.contains("a") == false)
     }
 
+    /// A name stored to several literals inside the working folder (an
+    /// edit script that sets `p` once per file) reads as a write to every
+    /// one of them at each `open(p, 'w')`: never fewer paths than the
+    /// program writes.
+    @Test("a name stored to several folder paths writes each")
+    func pythonNameStoredTwice() {
+        let edit = pythonFileWrites(
+            "p='s/a.mjs'\ns=open(p).read()\nopen(p,'w').write(s)\np='s/b.mjs'\ns=open(p).read()\nopen(p,'w').write(s)")
+        #expect(edit.opaque == false && Set(edit.paths) == ["s/a.mjs", "s/b.mjs"], "\(edit.paths)")
+        for code in [
+            "p='a'\np=input()\nopen(p,'w').write('x')",
+            "p='a'\np='../x'\nopen(p,'w').write('x')",
+            "p='a'\np='~/.zshrc'\nopen(p,'w').write('x')",
+        ] {
+            let writes = pythonFileWrites(code)
+            #expect(writes.opaque || writes.paths.isEmpty, "\(code): \(writes.paths)")
+        }
+    }
+
     @Test("a literal adjacent to another is no single binding")
     func pythonAdjacentLiterals() {
         let writes = pythonFileWrites("p = '/Users/me/.zsh' 'rc'\nopen(p,'w').write('x')")
@@ -110,7 +130,9 @@ struct RealShapeReadingTests {
         ]
     )
     func dynamicArithmeticFailsClosed(command: String) {
-        #expect(splitSegments(command).contains(unscannableSegment), "\(splitSegments(command))")
+        // Its own dynamic `sh -c` marker, limited like `unscannableSegment`.
+        #expect(splitSegments(command).contains(unknownArithmeticSegment), "\(splitSegments(command))")
+        #expect(analyzeSemantics(ShellCommand(rawValue: unknownArithmeticSegment)).innermost == .unwrapLimited)
     }
 
     @Test("an interpreter with two heredocs on one line is not read as the first body's program")

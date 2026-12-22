@@ -33,15 +33,24 @@ struct UnstoredHostModeProposals: HostModeProposalSink {
 struct HostModeRequester: Equatable, Sendable {
     var atTerminal: Bool
     var callingHosts: Set<HookHost>
+    /// Why `atTerminal` is false, for a refusal that says so: stdin and
+    /// stdout were not both a terminal, and which agent variables were set
+    /// (names only, `AgentHostMarkers.markerNames`).
+    var hasTerminal = true
+    var markerNames: [String] = []
 
     /// No terminal, no known host: the least authority, and the default.
     static let unattended = HostModeRequester(atTerminal: false, callingHosts: [])
 
     static func live() -> HostModeRequester {
-        let callingHosts = AgentHostMarkers.callingHosts(in: CLIProcess.environment())
+        let environment = CLIProcess.environment()
+        let callingHosts = AgentHostMarkers.callingHosts(in: environment)
+        let hasTerminal = CLIProcess.stdinIsTTY() && CLIProcess.stdoutIsTTY()
         return HostModeRequester(
-            atTerminal: CLIProcess.stdinIsTTY() && CLIProcess.stdoutIsTTY() && callingHosts.isEmpty,
-            callingHosts: callingHosts)
+            atTerminal: hasTerminal && callingHosts.isEmpty,
+            callingHosts: callingHosts,
+            hasTerminal: hasTerminal,
+            markerNames: AgentHostMarkers.markerNames(in: environment))
     }
 }
 

@@ -835,9 +835,9 @@ private let tooLongToAskNote =
 /// `kTimeoutText` / `kConnectionText` in `Sources/rv-c/hook_fallback.c`
 /// (pinned by `ClaudeAdapterHookTests.cDownReasons_matchHookFallbackSource`).
 private let cTimeoutMessage = cDownStop(
-    "rv.hook/timeout", why: "rv's daemon was slow, so this command was stopped.", fix: "rv doctor", again: cRetryAgain)
+    "rv.hook/timeout", why: "rv was too slow to answer, so nothing ran", fix: "rv doctor", again: cRetryAgain)
 private let cConnectionMessage =
-    cDownStop("rv.hook/connection", why: "rv lost its daemon before a verdict", fix: "rv doctor", owner: "Zoë")
+    cDownStop("rv.hook/connection", why: "rv lost its connection before it answered", fix: "rv doctor", owner: "Zoë")
 
 /// The C hook's Claude `ask` reply for `reason` (`render_ask`).
 private func claudeAskWire(reason: String, exit: Int32 = 0) -> AdapterStub {

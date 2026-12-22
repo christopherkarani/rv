@@ -6,6 +6,7 @@ import RVPolicy
 import RVPresentation
 import RVService
 import RVTUI
+import RVTheme
 #if os(macOS) || os(Linux)
 import RVIsolation
 #endif
@@ -23,6 +24,7 @@ struct DoctorEnvironment {
     var box: DoctorBoxView? = nil
     /// Running box helpers (`BoxHelperFix`). Nil where doctor does not probe.
     var boxHelpers: DoctorBoxHelpersView? = nil
+    var vmsOn: [DoctorVMOn] = []
     /// Proves each wired agent through its own hook (`DoctorHookEntrypoints`).
     /// Nil skips proofs; `proofs` holds what it found once `collect` ran it.
     var prove: (@Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult])? = nil
@@ -46,6 +48,10 @@ struct DoctorEnvironment {
     var rvdHealth: String? = nil
     /// rvd's answer rate over the last week in one line (`RVDUptime`).
     var rvdUptime: String? = nil
+    /// The week in `rvdUptime` was perfect (or had no calls).
+    var rvdUptimePerfect: Bool = false
+    /// `rv observe on` is in force (`observingAll(home:)`).
+    var observingAll: Bool = false
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -63,6 +69,11 @@ struct DoctorEnvironment {
         let missNotes = HookMissNotes.read(
             url: HookMissNotes.url(configDirectory: URL(fileURLWithPath: paths.configDirectory)),
             now: Int64(Date().timeIntervalSince1970))
+        let uptime = RVDUptime.make(events: health, misses: missNotes, now: Date())
+        let observing = observingAll(home: home)
+        let liveProve: @Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult] = { snapshot, paths in
+            await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
+        }
         return DoctorEnvironment(
             home: home,
             pathEntries: pathEntries,
@@ -73,9 +84,11 @@ struct DoctorEnvironment {
             install: install,
             box: liveBox(environment: environment),
             boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date()),
-            prove: { snapshot, paths in
-                await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
-            },
+            vmsOn: BoxHelperFix.vmsOn(home: home.rawValue),
+            // The proof call keeps guarding under `rv observe on` (rvd, the
+            // C hook and the wrappers check `rv_proof`), so it runs while
+            // observing too; its stop stays out of the records.
+            prove: liveProve,
             wiredMemory: WiredAgentsRecord(
                 configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
             ).read(),
@@ -88,8 +101,18 @@ struct DoctorEnvironment {
             },
             week: DoctorHistoryRun.week(home: home, now: Int64(Date().timeIntervalSince1970)),
             rvdHealth: rvdHealthLine(health, now: Date()),
-            rvdUptime: RVDUptime.make(events: health, misses: missNotes, now: Date()).line
+            rvdUptime: uptime.line,
+            rvdUptimePerfect: uptime.missed == 0 && uptime.stalls == 0 && uptime.selfRestarts == 0
+                && uptime.unexpectedExits == 0,
+            observingAll: observing
         )
+    }
+
+    /// Whether `rv observe on` is in force, read the way rvd and the
+    /// hooks read it (`observingSince`). Doctor uses it to read a proof
+    /// that answered allow as an agent being watched; it decides nothing.
+    static func observingAll(home: HomeDirectory) -> Bool {
+        DoctorRun.observingSince(home: home) != nil
     }
 
     /// The last day of rvd's own health log in one line; nil when nothing
@@ -113,7 +136,10 @@ struct DoctorEnvironment {
     #if os(macOS)
     /// The same read-only scans as `rv workspace leftovers`.
     struct LeftoversProbe {
-        var sessions: () -> Int = { WorkspaceHosts.leftovers().count }
+        var sessions: () -> [DoctorUnfinishedRun] = {
+            unfinished(
+                WorkspaceHosts.leftovers(), home: CLIProcess.environment()["HOME"], now: Date())
+        }
         /// Stranded images (nil when unknown), unattached image files, and
         /// the folders stranded images with no session record hide.
         var disk: () -> (Int?, Int, [String]) = {
@@ -123,24 +149,72 @@ struct DoctorEnvironment {
                 disk.strandedMounts.compactMap(\.mountPoint).map(DisplayedText.field)
             )
         }
+        /// The lifecycle log read (or there is none).
+        var runsKnown: () -> Bool = { WorkspaceHosts.lifecycleLogReadable() }
+        /// Project folders set aside for a box that is gone.
+        var parked: () -> [DoctorParkedFolder] = {
+            let home = CLIProcess.environment()["HOME"]
+            guard let home else { return [] }
+            return DoctorEnvironment.parked(WorkspaceHosts.parkedSavedFolders(home: home), home: home, now: Date())
+        }
     }
 
     static func liveLeftovers(probe: LeftoversProbe = LeftoversProbe()) -> DoctorLeftoversView {
         let (stranded, unattached, hidden) = probe.disk()
-        return .summary(
-            DoctorLeftoversSummary(
-                sessions: probe.sessions(),
-                strandedImages: stranded,
-                unattachedImageFiles: unattached,
-                hiddenFolders: hidden
-            )
+        let runs = probe.sessions()
+        var summary = DoctorLeftoversSummary(
+            sessions: runs.count,
+            strandedImages: stranded,
+            unattachedImageFiles: unattached,
+            hiddenFolders: hidden,
+            unfinished: runs,
+            parked: probe.parked()
         )
+        summary.runsKnown = probe.runsKnown()
+        return .summary(summary)
+    }
+
+    /// Each run the lifecycle log never closed, by its folder: `ncba_demo`,
+    /// `~/ncba_demo`, the day it last moved, and whether recovery is blocked.
+    static func unfinished(
+        _ leftovers: [WorkspaceLeftover], home: String?, now: Date, calendar: Calendar = .current
+    ) -> [DoctorUnfinishedRun] {
+        leftovers.map { leftover in
+            let place = BoxHelperFix.place(leftover.project, home: home)
+            let inHome = place != DisplayedText.field(leftover.project) && place != "~"
+            var blocked = false
+            if case .blocked = leftover.attachment { blocked = true }
+            return DoctorUnfinishedRun(
+                place: place, path: inHome ? "~/" + place : DisplayedText.field(leftover.project),
+                since: BoxHelperFix.day(leftover.recordedAt, now: now, calendar: calendar), blocked: blocked)
+        }
     }
     #else
     static func liveLeftovers() -> DoctorLeftoversView {
         .notApplicable
     }
     #endif
+
+    /// Each parked folder as a command takes it (`~/.rv-saved-2E52…`),
+    /// with the day it last changed when that is not today.
+    static func parked(
+        _ folders: [ParkedSavedFolder], home: String?, now: Date, calendar: Calendar = .current
+    ) -> [DoctorParkedFolder] {
+        func shown(_ path: String) -> String {
+            let place = BoxHelperFix.place(path, home: home)
+            let inHome = place != DisplayedText.field(path) && place != "~"
+            return inHome ? "~/" + place : DisplayedText.field(path)
+        }
+        return folders.map { folder in
+            DoctorParkedFolder(
+                path: shown(folder.path),
+                since: folder.modified.flatMap { BoxHelperFix.day($0, now: now, calendar: calendar) },
+                was: folder.original.map(shown),
+                putBack: folder.originalFree
+                    ? folder.original.map { DoctorPutBack(saved: folder.path, original: $0) } : nil,
+                guessed: folder.guessed)
+        }
+    }
 }
 
 struct DoctorOutcome: Equatable, Sendable {
@@ -208,7 +282,7 @@ enum DoctorRun {
         } catch {
             return DoctorOutcome(
                 stdout: "",
-                stderr: "rv doctor failed: unable to inspect Host adapters\n",
+                stderr: CLIErrorLine.text("rv doctor could not inspect the host adapters"),
                 exitCode: 1
             )
         }
@@ -224,7 +298,7 @@ enum DoctorRun {
                 // failure stays diagnosable from stderr.
                 return DoctorOutcome(
                     stdout: "",
-                    stderr: "rv doctor failed: unable to render robot JSON (\(error))\n",
+                    stderr: CLIErrorLine.text("rv doctor could not render its JSON (\(error))"),
                     exitCode: 1
                 )
             }
@@ -336,6 +410,7 @@ enum DoctorRun {
         )
         model.box = environment.box
         model.boxHelpers = environment.boxHelpers
+        model.vmsOn = environment.vmsOn
         model.proofs = environment.proofs
         model.lostHooks = HookHost.setupSlotOrder.filter {
             environment.wiredMemory.contains($0) && snapshot.hosts.installation(for: $0).state == .missing
@@ -343,22 +418,42 @@ enum DoctorRun {
         if let notes = environment.missNotes {
             model.speed = DoctorSpeedCheck.view(
                 timing: environment.speedTiming, notes: notes, instances: environment.rvdInstances,
-                now: environment.now)
+                now: environment.now, observingSince: observingSince(home: environment.home))
         }
         if let more = environment.more {
-            model.checks = DoctorMoreChecks.checks(
-                more(diagnostics, model.judgeEnabled), paths: paths, minimumMacOS: minimumMacOS)
+            let facts = more(diagnostics, model.judgeEnabled)
+            model.checks = DoctorMoreChecks.checks(facts, paths: paths, minimumMacOS: minimumMacOS)
+            if let image = facts.agentImage, image.ready == true { model.agentImageReady = "agent image \(image.version)" }
             let superseded = model.checks.reduce(into: Set<String>()) { $0.formUnion($1.supersedes) }
             model.problems.removeAll { superseded.contains($0.id) }
         }
         model.week = environment.week
         model.rvdHealth = environment.rvdHealth
         model.rvdUptime = environment.rvdUptime
+        model.rvdUptimePerfect = environment.rvdUptimePerfect
+        model.observingAll = environment.observingAll
         let config = GuardConfig.read(home: environment.home)
-        model.modeWord = modeWord(
-            GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
-            paused: config.activePause(at: Date()) != nil)
+        model.modeWord = observingSince(home: environment.home) != nil
+            ? observingWord
+            : modeWord(
+                GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
+                paused: config.activePause(at: Date()) != nil)
         return model
+    }
+
+    /// `rv observe on`, read the way rvd and the hooks read it.
+    static let observingWord = "observing (rv observe off stops it)"
+
+    /// When `rv observe on` started (distant past when the switch has no
+    /// start time), or nil when rv is not observing.
+    static func observingSince(home: HomeDirectory) -> Date? {
+        guard ManagedGate.pinsEnforce(home: home) == false,
+              let config = ObserveAllSwitch.config(
+                  configFile: ObserveAllSwitch.configFile(home: home),
+                  managedDirectory: ManagedPolicyLocation.installedDirectory),
+              config.observesAll
+        else { return nil }
+        return config.observeSince ?? .distantPast
     }
 
     /// rv's one posture, `guarding`. Watch mode is gone (0.4.0): the owner's

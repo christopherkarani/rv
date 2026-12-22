@@ -6,6 +6,7 @@ import RVHooks
 import RVIPC
 import RVPolicy
 @testable import RVCLI
+import ArgumentParser
 
 private func grokFixture(_ name: String) throws -> String {
     let url = URL(fileURLWithPath: #filePath)
@@ -53,7 +54,7 @@ private func expectResetHardMapperDeny(_ wire: HookWire, exit: Int32) throws {
         command: ShellCommand(rawValue: "git reset --hard")
     ))
     #expect(json["rule"] as? String == "core.git/reset-hard")
-    #expect(json["next"] as? String == "run it yourself, in your terminal; no unlock for this one · rv why")
+    #expect(json["next"] as? String == meantItLine)
     #expect(wire.exitCode == exit)
 }
 
@@ -167,19 +168,16 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["rule"] as? String == "core.git/reset-hard")
     #expect(json["next"] as? String == cardNext(resetHardAskCard()))
     #expect(wire.exitCode == expected.exit)
-    #expect(text == "✕ Stopped · destroys uncommitted changes\nrv stopped this. Don't retry it or a variant of it.\n"
-        + "Owner:   only your user can run it, in their own terminal.\n"
-        + "You:     run it yourself, in your terminal\n         no unlock for this one · rv why")
+    #expect(text == "✕ Stopped · destroys uncommitted changes\n  git reset --hard\n"
+        + "Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.")
     #expect(text.contains("Terminal") == false)
     #expect(text.contains("allow-once") == false)
     #expect(text.components(separatedBy: "✕ Stopped").count == 2)
 }
 
-@Test func hookRun_grokDenyThroughDaemonForwardsCode() async throws {
-    // Step 8B.1: the code-carrying grok deny arrives only through the
-    // daemon (nil transport is the static deny bytes). The CLI forwards
-    // the daemon's decision/reason/next/exit verbatim.
-    let code = try #require(AllowOnceUnlockCode(validating: "abc123"))
+@Test func hookRun_grokDenyThroughDaemonForwardsTheStop() async throws {
+    // The grok deny arrives through the daemon; the CLI forwards the
+    // daemon's decision/reason/next/exit verbatim.
     let denied = EvaluationResult(
         outcome: .deny(
             Deny(
@@ -194,7 +192,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
         from: denied,
         command: ShellCommand(rawValue: "git reset --hard"),
         using: GrokHostCodec(),
-        intent: .firstCall(verdict: .deny, unlockCode: .code(code))
+        intent: .firstCall(verdict: .ask, unlockCode: nil)
     )
     let transport = ScriptedTransport(
         ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
@@ -216,9 +214,9 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let json = try denyJSON(outcome.stdout)
     #expect(json["decision"] as? String == "deny")
     let reason = try #require(json["reason"] as? String)
-    #expect(allowOnceUnlockCode(in: reason) == code)
-    #expect(json["next"] as? String
-        == "rv unlock \(code.rawValue)  runs it once; rv keeps a copy first; no always for this one: it loses work")
+    #expect(reason.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
+    #expect(reason.contains("rv unlock") == false)
+    #expect(json["next"] as? String == meantItLine)
     #expect(outcome.exitCode == 0)
 }
 
@@ -234,8 +232,8 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let expected = try grokExpected("deny-indeterminate-oversize")
     let wire = try await runHook(stdin: grokOversizeHookStdin())
     let reason = try #require(try denyJSON(wire.stdout)["reason"] as? String)
-    #expect(reason.hasPrefix("✕ Stopped   "))
-    #expect(reason.contains("(rv.indeterminate/commandTooLarge)\nwhy     \(indeterminateStopWhy(.commandTooLarge))\n"))
+    #expect(reason.hasPrefix("✕ Stopped · \(indeterminateStopWhy(.commandTooLarge))\n"))
+    #expect(reason.contains("rv.indeterminate") == false)
     #expect(wire.exitCode == expected.exit)
     #expect(wire.stdout.contains("core.git") == false)
     #expect(wire.stdout.contains("reset-hard") == false)
@@ -278,7 +276,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["decision"] as? String == "deny")
     #expect(json["reason"] as? String == malformedHookSentence(.unreadable))
     #expect(json["rule"] == nil)
-    #expect(json["next"] as? String == stopWho(malformedHookSentence(.unreadable)))
+    #expect(json["next"] as? String == hookCallStopNotice(.malformed(.unreadable)).you)
     #expect(probe.commands.isEmpty)
     #expect(wire.stdout == expected.stdout)
     #expect(wire.exitCode == expected.exit)
@@ -303,7 +301,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
         probe.record(command, result: EvaluationResult(outcome: .plain))
     }
     #expect(probe.commands.isEmpty)
-    #expect(wire.stdout.contains("(rv.indeterminate/corePacksUnavailable)"))
+    #expect(wire.stdout.contains(indeterminateStopWhy(.corePacksUnavailable)))
     #expect(wire.stdout.contains("core.secrets") == false)
 }
 
@@ -390,7 +388,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["decision"] as? String == "deny")
     #expect(json["reason"] as? String == malformedHookSentence(.missingCommand))
     #expect(json["rule"] == nil)
-    #expect(json["next"] as? String == stopWho(malformedHookSentence(.missingCommand)))
+    #expect(json["next"] as? String == hookCallStopNotice(.malformed(.missingCommand)).you)
     #expect(probe.commands.isEmpty)
     #expect(wire.stdout == expected.stdout)
     #expect(wire.exitCode == expected.exit)
@@ -415,7 +413,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let wire = try await runHook(stdin: try grokFixture("deny-reason-is-one-line.json"))
     try expectResetHardAskDeny(wire, exit: expected.exit)
     let parsed = try grokDenyObject(wire.stdout)
-    #expect(parsed.reason.split(separator: "\n").count == 4)
+    #expect(parsed.reason.split(separator: "\n").count == 3)
     #expect(parsed.reason.contains("═") == false)
     #expect(parsed.reason.contains("\u{001B}") == false)
 }
@@ -613,7 +611,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["decision"] as? String == "deny")
     #expect(json["rule"] as? String == "core.git/reset-hard")
     #expect(wire.exitCode == 1)
-    #expect(wire.stdout.contains("\\nYou:     "))
+    #expect(wire.stdout.contains("Don't retry it"))
     #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
     #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
     #expect(wire.stdout.contains("hostNative") == false)
@@ -661,7 +659,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["decision"] as? String == "deny")
     #expect(json["rule"] as? String == "core.git/reset-hard")
     #expect(wire.exitCode == 1)
-    #expect(wire.stdout.contains("\\nYou:     "))
+    #expect(wire.stdout.contains("Don't retry it"))
     #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
     #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
     #expect(wire.stdout.contains("hostNative") == false)
@@ -957,7 +955,7 @@ private func assertClaudeAskDenyWire(stdout: String, exitCode: Int32) throws {
     let output = try #require(json["hookSpecificOutput"] as? [String: Any])
     #expect(output["permissionDecision"] as? String == "deny")
     #expect((json["systemMessage"] as? String)?.contains("\n  You    ") == true)
-    #expect((output["permissionDecisionReason"] as? String)?.hasPrefix("rv stopped this") == true)
+    #expect((output["permissionDecisionReason"] as? String)?.hasPrefix("✕ Stopped · ") == true)
     #expect(output["ruleId"] as? String == "core.git:reset-hard")
     #expect(exitCode == 0)
     #expect(stdout.contains("hostNative") == false)

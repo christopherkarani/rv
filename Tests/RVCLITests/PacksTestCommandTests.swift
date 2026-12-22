@@ -6,6 +6,7 @@ import RVPacks
 import RVPolicy
 import RVService
 @testable import RVCLI
+import RVPresentation
 
 /// G4: `rv packs test <pack>` runs a pack's examples and shows each rule.
 @Suite("rv packs test")
@@ -46,7 +47,7 @@ struct PacksTestCommandTests {
                 try await command.run()
             }
         }
-        #expect(capture.stderr == "rv: no pack is named database.rediss. Did you mean database.redis? rv packs --all lists every pack.\n")
+        #expect(capture.stderr == "✕ No pack is named database.rediss. Did you mean database.redis?\n\n  Every pack:\n    rv packs --all\n")
     }
 
     @Test func json_reportsEveryRule() async throws {

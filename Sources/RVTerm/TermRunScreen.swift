@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// A box run drawn like a deploy: a breadcrumb, a header of facts, turns as
 /// steps (finished ones folded to one line, the one in progress open with
@@ -21,18 +22,20 @@ public enum TermRunScreen {
     /// `inline` puts each turn's stops under it (no wall beside the steps).
     static func stepLines(_ run: TermRun, state: TermState, width: Int, inline: Bool = true) -> [[TermSpan]] {
         var out: [[TermSpan]] = []
-        let filter = state.wouldStopsOnly
+        let filter = state.stopsOnly
         let earlier = run.earlierTurns
-        if let first = earlier.first, let last = earlier.last {
+        if !earlier.isEmpty {
+            // The box numbers turns across every run it held; this run
+            // counts its own from 1, so the earlier ones fold unnumbered.
             let files = earlier.reduce(0) { $0 + $1.files }
-            let which = earlier.count == 1 ? "turn \(first.number)" : "turns \(first.number)–\(last.number)"
+            let which = earlier.count == 1 ? "1 turn" : "\(earlier.count) turns"
             out.append([TermSpan("▸ ", .ghost), TermSpan("↺ ", .mute), TermSpan(which, .mute),
                         TermSpan("  from earlier runs in this box · \(files == 1 ? "1 file" : "\(files) files")", .ghost)])
         }
-        for turn in run.ownTurns {
+        for (index, turn) in run.ownTurns.enumerated() {
             let start = max(run.began(turn), run.facts.started)
             let took = turn.ended.timeIntervalSince(start)
-            let label = turn.kind == .start ? "start" : "turn \(turn.number)"
+            let label = turn.kind == .start ? "start" : "turn \(index + 1)"
             let wall = wallSummary(run.lines(in: turn))
             // A turn that just ended: the shimmer crosses its name, then
             // it stays bright until it settles.
@@ -61,20 +64,14 @@ public enum TermRunScreen {
                 ?? max(run.facts.turns.last?.ended ?? run.facts.started, run.facts.started)
             out.append(aligned([
                 TermSpan("▾ ", .ghost), busy ? TermSpan(spin(state.now) + " ", .watch) : TermSpan("○ ", .mute),
-                TermSpan("turn \((run.facts.turns.last?.number ?? 0) + 1)", .fg), TermSpan("  " + words, .mute),
+                TermSpan("turn \(run.turnNumber)", .fg), TermSpan("  " + words, .mute),
             ], right: [TermSpan(duration(state.now.timeIntervalSince(since)), .mute)], width: width))
             for line in current where inline { out.append(wallLine(line, state: state, width: width)) }
-            for ask in run.asks.prefix(2) {
-                out.append([TermSpan("  ⏺ ", .agent, bold: true), TermSpan(TermScreen.clock(ask.since, calendar: state.calendar, seconds: true), .mute),
-                            TermSpan("  " + TermScreen.fit(ask.summary, width - 24), .fg)])
-                out.append([TermSpan("        "), TermSpan("a", .soft, bold: true), TermSpan(" allow  ", .mute),
-                            TermSpan("d", .soft, bold: true), TermSpan(" deny", .mute)])
-            }
         } else {
             // A finished run keeps what was stopped after its last turn.
             for line in current where inline && line.verdict != .ran { out.append(wallLine(line, state: state, width: width)) }
         }
-        if out.isEmpty { out.append([TermSpan(inline ? "  Nothing crossed the box wall yet." : "  No turns yet.", .mute)]) }
+        if out.isEmpty { out.append([TermSpan(inline ? "  Nothing left the box yet." : "  rv kept no steps for this run.", .mute)]) }
         return out
     }
 
@@ -96,6 +93,7 @@ public enum TermRunScreen {
         case .ran: TermSpan("  ", .ghost)
         case .wouldStop: TermSpan("◐ ", .watch, bold: true)
         case .stopped: TermSpan("✕ ", .stop, bold: true)
+        case .failed: TermSpan("✕ ", .stop)
         }
         var right: [TermSpan] = []
         var detail = line.detail ?? ""
@@ -124,19 +122,19 @@ public enum TermRunScreen {
     static func footer(_ canvas: inout TermCanvas, _ state: TermState, _ run: TermRun, row: Int) {
         var keys: [(String, String)]
         if state.confirmingUndo != nil {
-            let line: [TermSpan] = [TermSpan("Undo the newest turn?", .fg, bold: true),
-                                    TermSpan(" Its files go back inside the box.   ", .mute),
+            let line: [TermSpan] = [TermSpan("Rewind the last turn?", .fg, bold: true),
+                                    TermSpan(canvas.width >= 100 ? " Its files go back inside the box; r brings them again.   "
+                                                                     : " Its files go back inside the box.   ", .mute),
                                     TermSpan("⏎", .soft, bold: true), TermSpan(" yes  ", .mute), TermSpan("esc", .soft, bold: true),
                                     TermSpan(" no", .mute)]
             canvas.segs(1, row, line, limit: canvas.width - 2)
             return
-        } else if !run.asks.isEmpty {
-            keys = [("a", "allow"), ("d", "deny"), ("esc", "back")]
         } else if run.isRunning {
-            keys = [("c", "changes"), ("u", "undo turn"), ("U", "rewind"), ("f", state.wouldStopsOnly ? "everything" : "stops only"),
-                    ("esc", "back")]
+            keys = [("c", "changes"), ("u", "rewind last turn"), ("U", "rewind to a turn"), ("esc", "back")]
+        } else if run.facts.stranded {
+            keys = [("h", "land its files"), ("e", "reopen"), ("esc", "back")]
         } else {
-            keys = [("e", "reopen"), ("h", "bring home"), ("esc", "back")]
+            keys = [("e", "reopen in its box"), ("esc", "back")]
         }
         keys.insert(("ctrl-k", "everything"), at: keys.count - 1)
         // Narrow: ctrl-k goes first, then the keys just before esc.
@@ -191,6 +189,35 @@ public enum TermRunScreen {
 
     // MARK: - Words
 
+    /// A line from the box's edge in plain words, and the grey detail at
+    /// its right: `reached api.anthropic.com` · `first time`, `asked for a
+    /// key rv doesn't hold` · `refused`. Never a status code.
+    static func edgeWords(_ line: TermWallLine) -> (text: String, detail: String) {
+        let times = line.count > 1 ? "×\(line.count)" : ""
+        let stopped = line.verdict == .stopped
+        switch line.kind {
+        case .key:
+            if line.verdict == .failed { return ("sent " + (line.note ?? "a request rv couldn't read"), line.detail ?? "failed, not stopped") }
+            if stopped {
+                let site = line.note.map { " for \($0)" } ?? ""
+                if line.subject == TermWall.unknownKey { return ("asked for a key rv doesn't hold" + site, line.detail ?? "refused") }
+                return ("tried to use \(line.subject)" + site, line.detail ?? "stopped")
+            }
+            return ("used \(line.subject)" + (line.note.map { " " + $0 } ?? ""), times)
+        case .net:
+            if line.verdict == .failed {
+                let host = line.subject.hasSuffix(":443") ? String(line.subject.dropLast(4)) : line.subject
+                return ("\(line.note ?? "couldn't reach") \(host)", times.isEmpty ? "failed, not stopped" : "failed " + times)
+            }
+            if stopped { return ("tried to reach \(line.subject)", "stopped") }
+            return ("reached \(line.subject)", line.verdict == .wouldStop ? "noted" : times.isEmpty ? "first time" : times)
+        case .gh:
+            return ("GitHub " + line.subject, stopped ? "stopped" : times)
+        case .upload:
+            return ("tried to upload to \(line.subject)", "stopped" + (line.detail.map { " · " + $0 } ?? ""))
+        }
+    }
+
     /// Right-aligns `right` against `width`.
     static func aligned(_ left: [TermSpan], right: [TermSpan], width: Int) -> [TermSpan] {
         let gap = width - TermScreen.length(left) - TermScreen.length(right)
@@ -201,10 +228,10 @@ public enum TermRunScreen {
     /// `0.4s`, `48s`, `3m 02s`, `1h 05m`.
     public static func duration(_ seconds: TimeInterval) -> String {
         let whole = max(0, Int(seconds))
-        if seconds < 10 { return String(format: "%.1fs", max(0, seconds)) }
+        if seconds < 10 { return tenths(max(0, seconds)) + "s" }
         if whole < 60 { return "\(whole)s" }
-        if whole < 3_600 { return "\(whole / 60)m " + String(format: "%02ds", whole % 60) }
-        return "\(whole / 3_600)h " + String(format: "%02dm", (whole % 3_600) / 60)
+        if whole < 3_600 { return "\(whole / 60)m " + (whole % 60).paddedDigits(width: 2) + "s" }
+        return "\(whole / 3_600)h " + ((whole % 3_600) / 60).paddedDigits(width: 2) + "m"
     }
 
     /// `/Users/chris/code/app` as `~/code/app`.
@@ -219,4 +246,15 @@ public enum TermRunScreen {
     static func host(_ state: TermState) -> String {
         state.hostName.map { TermScreen.fit($0, 18) } ?? "this Mac"
     }
+}
+
+/// `%.1f`, as before. `String(format:)` is `@unsafe` in Darwin Foundation
+/// (C varargs) and plain in swift-corelibs-foundation, so only Darwin marks it.
+private func tenths(_ value: Double) -> String {
+    #if canImport(Darwin)
+    // unsafe: the format names exactly one Double, and one Double is passed.
+    return unsafe String(format: "%.1f", value)
+    #else
+    return String(format: "%.1f", value)
+    #endif
 }

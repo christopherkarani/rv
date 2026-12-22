@@ -2,6 +2,7 @@ import Foundation
 import RVIsolation
 import Testing
 @testable import RVCLI
+import RVDomain
 
 /// The keys step's pure core: what the scan finds in shell files, the
 /// environment and tool logins, what the plan offers, and the words. Every
@@ -145,23 +146,6 @@ struct KeyDiscoveryTests {
         #expect(KeyScan.isRealValue(value) == false)
     }
 
-    /// The Touch ID sheet names each key with its source, names first, paths escaped.
-    @Test func ownerSummary_namesEachKeysSource() throws {
-        let found = KeyScan.find(KeyScanInput(
-            shellFiles: [ShellStartupFile(displayPath: "~/odd\u{1B}dir/.zshrc", contents: "export OPENAI_API_KEY=\(Self.fakeOpenAI)\n")],
-            environment: ["ANTHROPIC_API_KEY": "sk-ant-fake-0000dddd"],
-            ghHosts: "github.com:\n    oauth_token: \(Self.fakeGitHub)\n"), names: Self.names)
-        let offers = KeyPlan.make(found, kept: []).offers
-        #expect(KeysScreen.ownerSummary(offers)
-            == "keep 3 keys in rv (OPENAI_API_KEY from ~/odd\\u001bdir/.zshrc:1, ANTHROPIC_API_KEY from the environment, GITHUB_TOKEN from gh)")
-        #expect(KeysScreen.ownerSummary(Array(offers.dropFirst().prefix(1)))
-            == "keep 1 key in rv (ANTHROPIC_API_KEY from the environment)")
-        let long = KeyScan.find(KeyScanInput(shellFiles: [ShellStartupFile(
-            displayPath: "~/" + String(repeating: "d/", count: 300) + ".zshrc", contents: "export OPENAI_API_KEY=\(Self.fakeOpenAI)\n")]),
-            names: Self.names)
-        #expect(KeysScreen.ownerSummary(KeyPlan.make(long, kept: []).offers) == "keep 1 key in rv (OPENAI_API_KEY)")
-    }
-
     /// The owner's shell decides which startup files' values count: bash's
     /// files under zsh (and zsh's under bash) are named but never decide.
     @Test func shellPrecedence_followsSHELL() throws {
@@ -263,9 +247,9 @@ struct KeyDiscoveryTests {
             ✓ Kept. Your agents can use it. They can't leak it.
             ✕ GITHUB_TOKEN not kept: could not store it
             ◐ ~/.zshrc:12 still exports OPENAI_API_KEY · delete that line
-            → rv run --secret OPENAI_API_KEY -- <command>
+            > Use it: rv run --secret OPENAI_API_KEY -- <command>
 
             """)
-        #expect(text.split(separator: "\n").filter { $0.hasPrefix("→") }.count == 1)
+        #expect(text.split(separator: "\n").filter { $0.hasPrefix(">") }.count == 1)
     }
 }

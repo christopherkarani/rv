@@ -32,7 +32,7 @@ public enum SecretGitHook {
     /// commit goes on: a teammate without rv must not be blocked by a
     /// scanner they never installed.
     static let missingNotice =
-        "rv secrets: rv not found, so staged files were not scanned; reinstall rv, "
+        "rv is not installed here, so staged files were not scanned. Reinstall rv, "
         + "or remove this check with `rv secrets hook uninstall` or by deleting the lines between the rv secrets markers in this hook"
 
     /// rv is run from `rvPath` (where install ran from) when that is still
@@ -51,7 +51,7 @@ public enum SecretGitHook {
             # Managed by rv; `rv secrets hook uninstall` removes only this block.
             # Scans staged content and prints path:line  rule, never a value.
             if [ "$(git config --local --bool \(killSwitch))" = "false" ]; then
-              echo "rv secrets: staged-content scan skipped (git config --local \(killSwitch) is false)" >&2
+              echo "rv skipped its staged-content scan (git config --local \(killSwitch) is false)" >&2
             else
               rv_secrets_bin=''\(pinned)
               if [ -z "$rv_secrets_bin" ]; then rv_secrets_bin="$(command -v rv 2>/dev/null || true)"; fi

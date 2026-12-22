@@ -1,6 +1,7 @@
 import ArgumentParser
 import RVDomain
 import RVTheme
+import Foundation
 
 /// Q1's new names (`rv why`, `rv unlock`, `rv guard <host>`, `rv watch
 /// <host>`, `rv secrets add`) run the command they name before help, the
@@ -46,20 +47,38 @@ public enum CommandAlias {
     /// parse (a missing argument, a refused flag, a help request the
     /// parser answers), in the words typed; nil when it parses or no alias
     /// ran. Printed and exited with the parser's own code.
-    public static func parseRefusal(typed: [String], expanded: [String]) -> (text: String, code: Int32)? {
-        guard typed != expanded else { return nil }
+    public static func parseRefusal(
+        typed given: [String], expanded: [String], environment: [String: String] = [:], stderrIsTTY: Bool = false
+    ) -> (text: String, code: Int32)? {
+        guard given != expanded else { return nil }
+        let typed = CommandVocabulary.appFirst(given)
         // rv ink: `rv auth login` with no app asks which, with the ways out.
         if typed.count == 2, typed[0] == "auth", ["login", "logout"].contains(typed[1]) {
             let verb = typed[1]
             let question = verb == "login" ? "Sign in to which app?" : "Sign out of which app?"
-            let apps = ["github", "vercel", "codex", "agy"].map { "rv auth \(verb) \($0)" }
+            let apps = ["github", "vercel", "codex", "agy"].map { "rv auth \($0) \(verb)" }
             return (Ink(colorOffPalette).error(question, commands: apps).dropLast().description, 64)
         }
         do {
             _ = try RV.parseAsRoot(expanded)
             return nil
         } catch {
-            return (inTypedWords(RV.fullMessage(for: error), typed: typed), RV.exitCode(for: error).rawValue)
+            let code = RV.exitCode(for: error).rawValue
+            // A help page the parser answers prints as it is; a mistake ends
+            // in rv ink, as the old spelling's does (`CLIErrorRender`).
+            guard code != 0 else { return (inTypedWords(RV.fullMessage(for: error), typed: typed), code) }
+            let palette = BoxInk.palette(isTerminal: stderrIsTTY, environment: environment)
+            var text = CLIErrorRender.message(for: error, arguments: expanded, palette: palette) ?? ""
+            if text.hasSuffix("\n") { text.removeLast() }
+            // `rv guard nope` points to `rv guard --help`, the name typed,
+            // not the `rv host mode --help` it runs.
+            if let alias = CommandVocabulary.Alias.leading(typed),
+                alias.runs.contains(CommandVocabulary.Alias.hostSlot)
+            {
+                text = text.replacingOccurrences(
+                    of: CLIErrorRender.helpCommand(expanded), with: alias.invocation + " --help")
+            }
+            return (inTypedWords(text, typed: typed), code)
         }
     }
 
@@ -68,7 +87,8 @@ public enum CommandAlias {
     /// This puts the words the person typed back: each `rv <runs>` that
     /// ends at a word boundary becomes the alias's invocation. Aliases that
     /// take a host (`rv guard claude`) keep the parser's words.
-    public static func inTypedWords(_ text: String, typed arguments: [String]) -> String {
+    public static func inTypedWords(_ text: String, typed given: [String]) -> String {
+        let arguments = CommandVocabulary.appFirst(given)
         guard let alias = CommandVocabulary.Alias.leading(arguments),
             alias.runs.contains(CommandVocabulary.Alias.hostSlot) == false
         else { return text }
@@ -83,6 +103,10 @@ public enum CommandAlias {
             result += endsAWord ? invocation : target
             rest = rest[range.upperBound...]
         }
-        return result + rest
+        guard alias == .authLogin || alias == .authLogout else { return result + rest }
+        // A usage line shows the app first, as help does: `rv auth <provider> login`.
+        let verb = alias == .authLogin ? "login" : "logout"
+        return (result + rest).replacingOccurrences(
+            of: "rv auth \(verb) <provider>", with: "rv auth <provider> \(verb)")
     }
 }

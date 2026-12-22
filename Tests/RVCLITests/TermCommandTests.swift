@@ -5,6 +5,7 @@ import RVPolicy
 import RVTerm
 import Testing
 @testable import RVCLI
+import RVTheme
 
 /// `rv term` over a real config folder: what it reads, and the frame it
 /// draws from it. Never touches `~/.config/rv`.
@@ -54,13 +55,42 @@ struct TermCommandTests {
         var state = TermState(now: now)
         sources.refresh(&state, now: now)
         let lines = Self.text(TermScreen.render(state, width: 80, height: 24))
-        print(lines.joined(separator: "\n"))
         #expect(lines.count == 24)
         #expect(lines.allSatisfy { $0.count <= 80 })
         #expect(lines.contains { $0.contains("Nothing needs you.") })
-        #expect(lines.contains { $0.contains("5 commands checked today  ·  1 stopped") })
-        #expect(lines.contains { $0.contains("Stopped       ✕ ") })
-        #expect(lines.contains { $0.contains("latest 11:55  git reset --hard") && $0.hasSuffix("w why") })
+        #expect(lines.contains { $0 == "   Today   5 commands  ·  ✕ 1 stopped  ·  ◐ 1 would stop" })
+        // The one-line strip shows the would-stop and the stop in their minutes.
+        #expect(lines.contains { $0.contains("Last 30 minutes") && $0.contains("◐····✕") })
+        #expect(lines.contains { $0.hasPrefix("   Last 30 minutes") && $0.hasSuffix("5  ✕ 1  ◐ 1") })
+    }
+
+    /// Observe set per agent (as `rv setup --observe` does) is observe:
+    /// the header must not say rv is guarding.
+    @Test func observeForAnAgentIsObserve() throws {
+        let home = try Self.fixture(now: Self.noon())
+        let config = RVPolicyPaths.configDirectory(home: home)
+        try Data(#"{"guard":{"hosts":{"claude":"observe"}}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+        #expect(TermSources(home: home).mode() == .watching)
+    }
+
+    /// `rv observe on` writes `guard.observe = "all"`.
+    @Test func observeOnIsObserve() throws {
+        let home = try Self.fixture(now: Self.noon())
+        let config = RVPolicyPaths.configDirectory(home: home)
+        try Data(#"{"guard":{"observe":"all"}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+        #expect(TermSources(home: home).mode() == .watching)
+        try Data(#"{"guard":{"observe":"none"}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+        #expect(TermSources(home: home).mode() == .guarding)
+    }
+
+    /// A rule with no harm line still reads in words, from its pack's
+    /// reason: never its id.
+    @Test func aRuleWithoutAHarmLineReadsInWords() throws {
+        let row = TermRow(time: Date(), event: .wouldStop, agent: "claude", text: "echo done > $LOG_FILE",
+                          cwd: "~/src/rv", rule: "core.filesystem:redirect-truncate-dynamic-path")
+        let card = try #require(TermStopCards.card(row))
+        #expect(!card.headline.isEmpty)
+        #expect(!card.headline.contains("redirect-truncate") && !card.headline.contains("redirect truncate dynamic path"))
     }
 
     @Test func streamPairsTheWouldStopWithItsCommand() throws {
@@ -69,9 +99,8 @@ struct TermCommandTests {
         var sources = TermSources(home: home)
         var state = TermState(now: now, start: .stream)
         sources.refresh(&state, now: now)
-        let lines = Self.text(TermScreen.render(state, width: 100, height: 24))
-        print(lines.joined(separator: "\n"))
-        #expect(lines.contains { $0.contains("◐  claude   rm -rf build") })
+        let lines = Self.text(TermScreen.render(state, width: 132, height: 24))
+        #expect(lines.contains { $0.contains("◐  claude        rm -rf build") && $0.contains("deleting files") })
         #expect(state.rows.first { $0.text == "rm -rf build" }?.rule == "core.filesystem:rm-rf")
         #expect(lines.contains { $0.contains("✕") && $0.contains("git reset --hard") })
         #expect(lines.filter { $0.contains("git reset --hard") }.count == 1)

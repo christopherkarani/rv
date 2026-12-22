@@ -86,8 +86,8 @@ enum KeepCore {
     }
 }
 
-/// The owner check before rv keeps a key: Touch ID or the login password,
-/// the one `rv setup keys` asks for. The terminal and agent-marker gate
+/// The owner check before rv replaces a kept key: Touch ID or the login
+/// password. Keeping a new name does not ask. The terminal and agent-marker gate
 /// (`KeysGate`) alone is not proof: markers can be unset and a pty faked.
 struct KeepOwnerCheck: Sendable {
     /// nil when the owner approved `summary`; else the refusal line.
@@ -102,9 +102,14 @@ struct KeepOwnerCheck: Sendable {
         }
     }
 
-    /// `keep STRIPE_SECRET_KEY in rv (from your clipboard)`.
+    /// `keep STRIPE_SECRET_KEY in rv (an Anthropic key at config.ts:3)`: the commit check's offer.
     static func summary(_ names: [String], origin: String) -> String {
         UserPresence.ownerSummary("keep \(names.joined(separator: ", ")) in rv (\(origin))")
+    }
+
+    /// The Touch ID sheet's words: `replace your STRIPE_SECRET_KEY key`.
+    static func replaceSummary(_ name: String) -> String {
+        UserPresence.ownerSummary("replace your \(DisplayedText.field(name)) key")
     }
 }
 
@@ -157,7 +162,9 @@ enum KeepRun {
         case .success(let made): plan = made
         }
         var text = KeepScreen.heading(plan, source: source)
-        if let refused = await owner.confirm(KeepOwnerCheck.summary([plan.name], origin: source.phrase)) {
+        // Only replacing a kept key checks the owner: a new name loses
+        // nothing and always goes to rv's own gateway for that provider.
+        if plan.replaces, let refused = await owner.confirm(KeepOwnerCheck.replaceSummary(plan.name)) {
             return Outcome(text: text + KeepScreen.ownerRefused(refused), code: OwnerConfirmation.refusalExitCode)
         }
         // rv ink: the live call spins on a terminal, and the ✓ line ends

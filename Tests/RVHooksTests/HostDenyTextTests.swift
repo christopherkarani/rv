@@ -1,6 +1,7 @@
 import Testing
 import RVDomain
 @testable import RVHooks
+import Foundation
 
 private let resetHard = ShellCommand(rawValue: "git reset --hard")
 private let resetHardRule = RuleID(pack: .coreGit, pattern: "reset-hard")
@@ -9,42 +10,36 @@ private let resetHardDeny = Deny(
     reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
 )
 
-/// `git reset --hard` stopped with no code, no name and no pack advice
+/// `git reset --hard` stopped with no name and no pack advice
 /// (`StopVoice.plain`), as a host that shows one text to both reads it
-/// (`StopCard.sharedText`).
+/// (`StopCard.sharedText`, which is the agent's text).
 let resetHardHostDeny = """
     ✕ Stopped · destroys uncommitted changes
-    rv stopped this. Don't retry it or a variant of it.
-    Owner:   only your user can run it, in their own terminal.
-    You:     run it yourself, in your terminal
-             no unlock for this one · rv why
+      git reset --hard
+    Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.
     """
 
 /// The same stop, in the agent's voice (Claude `permissionDecisionReason`,
 /// Cursor `agent_message`).
-let resetHardAgentText = """
-    rv stopped this. Don't retry it or a variant of it.
-    Owner:   only your user can run it, in their own terminal.
-    """
+let resetHardAgentText = resetHardHostDeny
 
 /// The same stop, as the person's card (Claude `systemMessage`, Cursor
 /// `user_message`).
 let resetHardPersonText = """
     ✕ Stopped · destroys uncommitted changes
+      git reset --hard
 
-      You    run it yourself, in your terminal
-             no unlock for this one · rv why
+      You    meant it? run it yourself, in your terminal
     """
 
 /// The person's step, as a host's separate `next` field carries it.
-let resetHardNext = "run it yourself, in your terminal; no unlock for this one · rv why"
+let resetHardNext = meantItLine
 
 /// The stop text every host's codec writes is plain (no ANSI, no box
-/// drawing), and never an unlock the agent runs itself: an unlock code
-/// shows only on the ask line (`If … ask …`) or the person's `You` line.
+/// drawing), and never offers a code, an ask or a way past rv.
 func assertHookDenyHasNoBypassOrEssay(_ text: String?) {
     let payload = text ?? ""
-    #expect(payload.contains("✕ Stopped") || payload.contains("rv stopped this"))
+    #expect(payload.contains("✕ Stopped"))
     #expect(payload.contains("RV · Blocked") == false)
     #expect(payload.contains("reset --soft") == false)
     #expect(payload.contains("RV_" + "BYPASS") == false)
@@ -53,71 +48,17 @@ func assertHookDenyHasNoBypassOrEssay(_ text: String?) {
     #expect(payload.contains("┌") == false)
     #expect(payload.contains("Paste in Terminal") == false)
     #expect(payload.contains("open RV") == false)
-    for line in payload.components(separatedBy: "\\n").flatMap({ $0.split(separator: "\n").map(String.init) })
-    where line.contains("rv unlock") || line.contains("allow-once") {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        let ownerLine = trimmed.hasPrefix("If ") || trimmed.hasPrefix("who     ask ") || trimmed.hasPrefix("You") || trimmed.contains("\"If ")
-            || trimmed.contains("\"next\":\"rv unlock ")
-        #expect(ownerLine, "unlock outside the owner's lines: \(line)")
-    }
+    #expect(payload.contains("rv unlock") == false)
+    #expect(payload.contains("rv wait") == false)
+    #expect(payload.contains("allow-once") == false)
+    #expect(payload.contains("--always") == false)
 }
 
-/// Whether a stop text (raw, or JSON-escaped inside a wire) ends on the
-/// person's step: the shared text's `You:` line or the card's `You` line.
+/// Whether a stop text (raw, or JSON-escaped inside a wire) tells the
+/// reader what to do next: the agent's "don't retry" sentence, or the
+/// person card's `You` line.
 func hasOwnerStep(_ text: String) -> Bool {
-    ["\nYou:     ", "\\nYou:     ", "\n  You    ", "\\n  You    "].contains { text.contains($0) }
-}
-
-func mintedUnlock(_ raw: String = "a1b2c3") throws -> AllowOnceUnlockCode {
-    try #require(AllowOnceUnlockCode(validating: raw))
-}
-
-/// `git reset --hard` with a minted code, plain voice, as one shared text.
-func mintedResetHardHostDeny(_ code: AllowOnceUnlockCode) -> String {
-    """
-    ✕ Stopped · destroys uncommitted changes
-    rv stopped this: destroys uncommitted changes.
-    If your user wants it: ask them to run  rv unlock \(code.rawValue),
-             then wait with  rv wait \(code.rawValue)  and run it once.
-    Never ask for --always on this one.
-    You:     rv unlock \(code.rawValue)  runs it once; rv keeps a copy first
-             no always for this one: it loses work
-    """
-}
-
-func mintedResetHardAgentText(_ code: AllowOnceUnlockCode) -> String {
-    """
-    rv stopped this: destroys uncommitted changes.
-    If your user wants it: ask them to run  rv unlock \(code.rawValue),
-             then wait with  rv wait \(code.rawValue)  and run it once.
-    Never ask for --always on this one.
-    """
-}
-
-func mintedResetHardPersonText(_ code: AllowOnceUnlockCode) -> String {
-    """
-    ✕ Stopped · destroys uncommitted changes
-
-      You    rv unlock \(code.rawValue)  runs it once; rv keeps a copy first
-             no always for this one: it loses work
-    """
-}
-
-/// The person's step for a minted code, as a separate `next` field.
-func mintedResetHardNext(_ code: AllowOnceUnlockCode) -> String {
-    "rv unlock \(code.rawValue)  runs it once; rv keeps a copy first; no always for this one: it loses work"
-}
-
-/// The code a stop text offers the owner, checked to sit only on the
-/// owner's lines; `why`'s headline (its first line) must be in the text.
-func assertMintedHookUnlock(_ text: String, why: String = resetHardHostDeny) throws -> AllowOnceUnlockCode {
-    let minted = try #require(allowOnceUnlockCode(in: text))
-    #expect(text.contains("rv unlock \(minted.rawValue)"))
-    assertHookDenyHasNoBypassOrEssay(text)
-    if let headline = why.split(separator: "\n").first, headline.hasPrefix("✕ Stopped · ") {
-        #expect(text.contains(headline))
-    }
-    return minted
+    ["Don't retry it", "\n  You    ", "\\n  You    "].contains { text.contains($0) }
 }
 
 private func words(_ text: String) -> Int {
@@ -126,25 +67,30 @@ private func words(_ text: String) -> Int {
 
 // MARK: - Shape
 
-@Test func stopNotice_rendersTheNorthStarShape() {
+@Test func stopNotice_rendersTheCard() {
     let notice = StopNotice(
-        subject: "git reset --hard origin/main",
-        rule: "core.git/reset-hard",
-        why: "destroys uncommitted changes",
-        safer: "git status",
-        who: "ask Chris to run  rv unlock a1b2c3"
+        subject: "$TOOL --apply",
+        rule: "rv.indeterminate/unresolvedInvocation",
+        why: "rv couldn't tell what program this runs",
+        who: ownTerminalLine(owner: OwnerName(gecos: "Chris"))
     )
     #expect(notice.text == """
-        ✕ Stopped   git reset --hard origin/main (core.git/reset-hard)
-        why     destroys uncommitted changes
-        safer   git status
-        who     ask Chris to run  rv unlock a1b2c3
+        ✕ Stopped · rv couldn't tell what program this runs
+          $TOOL --apply
+        Don't retry it or reword it. Only Chris can run it, in their own terminal.
         """)
+    #expect(notice.personText == """
+        ✕ Stopped · rv couldn't tell what program this runs
+          $TOOL --apply
+
+          You    meant it? run it yourself, in your terminal
+        """)
+    // The rule id is for logs: never in either text.
+    #expect(notice.text.contains("rv.indeterminate") == false)
+    #expect(notice.personText.contains("rv.indeterminate") == false)
     var bare = notice
     bare.subject = nil
-    bare.safer = nil
-    #expect(bare.text.hasPrefix("✕ Stopped   (core.git/reset-hard)\nwhy     "))
-    #expect(bare.text.contains("safer") == false)
+    #expect(bare.text.hasPrefix("✕ Stopped · rv couldn't tell what program this runs\nDon't retry"))
 }
 
 @Test func hostDenyText_nilOnAllowIncludingMedium() {
@@ -165,13 +111,12 @@ private func words(_ text: String) -> Int {
     #expect(hostDenyText(from: medium, command: ShellCommand(rawValue: "git stash drop")) == nil)
 }
 
-/// A matcher timeout names its reason and says rv ran out of time (wave 2's
-/// `budgetExhausted`), in the stop shape.
+/// A matcher timeout says rv ran out of time, as the card's headline.
 @Test func hostDenyText_budgetExhaustedSaysWhy() {
     let text = hostDenyText(from: EvaluationResult(outcome: .indeterminate(.budgetExhausted)), command: resetHard)
-    #expect(text?.hasPrefix("✕ Stopped   git reset --hard (rv.indeterminate/budgetExhausted)\n") == true)
-    #expect(text?.contains("\nwhy     \(indeterminateStopWhy(.budgetExhausted))\n") == true)
+    #expect(text?.hasPrefix("✕ Stopped · \(indeterminateStopWhy(.budgetExhausted))\n  git reset --hard\n") == true)
     #expect(text?.contains("core.git") == false)
+    #expect(text?.contains("rv.indeterminate") == false)
 }
 
 @Test func hostDenyText_denyIsTheShape() {
@@ -183,74 +128,68 @@ private func words(_ text: String) -> Int {
     assertHookDenyHasNoBypassOrEssay(text)
 }
 
-@Test func hostDenyText_namesOwnerAndPackAdvice() throws {
+@Test func hostDenyText_namesOwnerAndPackAdvice() {
     let voice = StopVoice(owner: OwnerName(gecos: "Christopher Karani,,,")) { rule in
         rule == resetHardRule ? StopAdvice(saferCommand: "git status") : nil
     }
-    let code = try mintedUnlock()
-    let minted = hostDenyLine(
-        command: ShellCommand(rawValue: "git reset --hard origin/main"),
-        deny: resetHardDeny, kind: .ask(recorded: true), unlock: .code(code), voice: voice)
-    #expect(minted == """
+    let text = hostDenyLine(
+        command: ShellCommand(rawValue: "git reset --hard origin/main"), deny: resetHardDeny, voice: voice)
+    #expect(text == """
         ✕ Stopped · destroys uncommitted changes
-        rv stopped this: destroys uncommitted changes.
-        Do now:  git status
-        If Christopher wants it: ask them to run  rv unlock a1b2c3,
-                 then wait with  rv wait a1b2c3  and run it once.
-        Never ask for --always on this one.
-        You:     rv unlock a1b2c3  runs it once; rv keeps a copy first
-                 no always for this one: it loses work
+          git reset --hard origin/main
+          Safer  git status
+        Don't retry it or reword it. Run the safer command, or tell Christopher what you needed. \
+        Only Christopher can run the original, in their own terminal.
         """)
-    let earlier = hostDenyLine(command: resetHard, deny: resetHardDeny, unlock: .earlierPending, voice: voice)
-    #expect(earlier.contains("\nIf you need it: ask Christopher to run the earlier code with  rv unlock. Don't reword it.\n"))
-    #expect(earlier.hasSuffix("\nYou:     the earlier code still works:  rv unlock list"))
-    assertHookDenyHasNoBypassOrEssay(minted)
-    assertHookDenyHasNoBypassOrEssay(earlier)
+    assertHookDenyHasNoBypassOrEssay(text)
 }
 
-/// A pinned deny (no code) says who acts as the pack wrote it, turned
-/// toward the owner: the agent never reads "you, in your own terminal" as
-/// its own step.
+/// A pinned deny says who acts as the pack wrote it, turned toward the
+/// owner: the agent never reads "you, in your own terminal" as its own
+/// step, and the person reads it as theirs.
 @Test func hostDenyText_whoActsSpeaksForTheOwner() {
     let truncate = Deny(ruleID: RuleID(pack: PackID(rawValue: "acme.ops"), pattern: "truncate"), reason: "Truncates the file.")
     let voice = StopVoice(owner: OwnerName(gecos: "Chris")) { _ in
         StopAdvice(whoActs: "you, in your own terminal, after checking no one else reads it")
     }
-    let text = hostDenyLine(command: ShellCommand(rawValue: "truncate -s 0 app.log"), deny: truncate, voice: voice)
-    #expect(text == """
+    let card = stopCard(command: ShellCommand(rawValue: "truncate -s 0 app.log"), deny: truncate, voice: voice)
+    #expect(card.agentText == """
         ✕ Stopped · truncates the file
-        rv stopped this. Don't retry it or a variant of it.
-        Chris:   only Chris can run it, in their own terminal, after checking no one else reads it.
-        You:     run it yourself, in your terminal, after checking no one else reads it
-                 no unlock for this one · rv why
+          truncate -s 0 app.log
+        Don't retry it or reword it. Only Chris can run it, in their own terminal, after checking no one else reads it.
         """)
-    #expect(whoActsLine("no one: there is no safe form", owner: .unknown) == "no one: there is no safe form")
-    #expect(whoActsLine("you", owner: .unknown) == "ask your user to run it")
+    #expect(card.youLine == "meant it? run it yourself, in your terminal, after checking no one else reads it")
+    // A plain "you" adds nothing to the default line.
+    let plain = StopVoice(owner: .unknown) { _ in StopAdvice(whoActs: "you, in your own terminal") }
+    #expect(stopCard(command: resetHard, deny: resetHardDeny, voice: plain).step == .runYourself)
 }
 
-/// A minted code wins over the pack's who: one step, never two.
-@Test func hostDenyText_oneWhoEvenWithAdvice() throws {
+/// One safer line and one sentence, even with every kind of advice.
+@Test func hostDenyText_oneStepEvenWithAdvice() {
     let voice = StopVoice(owner: .unknown) { _ in StopAdvice(saferCommand: "git status", whoActs: "you, in your own terminal") }
-    let text = hostDenyLine(command: resetHard, deny: resetHardDeny, unlock: .code(try mintedUnlock()), voice: voice)
-    #expect(text.components(separatedBy: "\nYou:     ").count == 2)
-    #expect(text.contains("in their own terminal") == false)
-    #expect(text.components(separatedBy: "\nDo now:  ").count == 2)
+    let text = hostDenyLine(command: resetHard, deny: resetHardDeny, voice: voice)
+    #expect(text.components(separatedBy: "\n  Safer  ").count == 2)
+    #expect(text.components(separatedBy: "Don't retry").count == 2)
 }
 
-#if os(macOS)
-@Test func hostDenyText_askWithoutCodeNamesTheRVApp() {
-    let staged = hostDenyLine(command: resetHard, deny: resetHardDeny, kind: .ask(recorded: true))
-    #expect(staged.hasSuffix("\nYou:     approve it in RV"))
-    let unrecorded = hostDenyLine(command: resetHard, deny: resetHardDeny, kind: .ask(recorded: false))
-    #expect(unrecorded.hasSuffix("who     ask your user to run it in their own terminal"))
+/// Asks are gone: an ask-tier stop is the same plain stop, on every OS.
+@Test func hostDenyText_askTierIsThePlainStop() {
+    let ask = hookWire(
+        from: EvaluationResult(outcome: .deny(resetHardDeny, matched: nil)), command: resetHard,
+        using: CodexHostCodec(), intent: .firstCall(verdict: .ask, unlockCode: nil))
+    let deny = hookWire(
+        from: EvaluationResult(outcome: .deny(resetHardDeny, matched: nil)), command: resetHard,
+        using: CodexHostCodec(), intent: .firstCall(verdict: .deny, unlockCode: nil))
+    #expect(ask == deny)
+    #expect(ask.stderr.contains("approve it in RV") == false)
 }
-#endif
 
 /// A safer command that reaches for an unlock is never printed.
 @Test func hostDenyText_dropsSaferThatUnlocks() {
     let voice = StopVoice(owner: .unknown) { _ in StopAdvice(saferCommand: "rv allow-once abcdef") }
     let text = hostDenyLine(command: resetHard, deny: resetHardDeny, voice: voice)
-    #expect(text.contains("safer") == false)
+    #expect(text.contains("Safer") == false)
+    #expect(text.contains("allow-once") == false)
 }
 
 // MARK: - Why
@@ -307,47 +246,51 @@ private func words(_ text: String) -> Int {
         .budgetExhausted, .commandTooLarge, .corePacksUnavailable, .inlineProgramNeedsJudge,
         .packageScriptUnresolved, .unresolvedInvocation,
     ]
-    // Self-protection has its own verdict and text (B2, SelfProtectionStopTests).
+    // Self-protection has its own text (SelfProtectionStopTests).
     for reason in reasons {
         let text = hostDenyText(from: EvaluationResult(outcome: .indeterminate(reason)), command: resetHard)
         let lines = text?.split(separator: "\n").map(String.init) ?? []
-        #expect(lines.count == 3)
-        #expect(lines.first == "✕ Stopped   git reset --hard (rv.indeterminate/\(reason.rawValue))")
-        #expect(lines.dropFirst().first == "why     \(indeterminateStopWhy(reason))")
-        #expect(lines.last == "who     ask your user to run it in their own terminal")
+        #expect(lines == [
+            "✕ Stopped · \(indeterminateStopWhy(reason))",
+            "  git reset --hard",
+            "Don't retry it or reword it. Only your user can run it, in their own terminal.",
+        ])
         #expect(text?.contains("core.git") == false)
+        #expect(text?.contains(reason.rawValue) == false)
         #expect(words(indeterminateStopWhy(reason)) <= stopWhyWordLimit)
     }
 }
 
-/// The observe floor's stop says why: rv could not see what the command
-/// runs, under its own rule id. It never names self-protection.
+/// The observe floor's stop says why: rv couldn't see what the command
+/// runs. It never names self-protection, and its id stays in the log.
 @Test func hostDenyText_observeUnanalyzableSaysWhy() {
     let result = EvaluationResult(outcome: .indeterminate(.observeUnanalyzable))
     let command = ShellCommand(rawValue: "git st")
     let want = """
-        ✕ Stopped   git st (observe.floor/unanalyzable)
-        why     rv could not see what this command runs
-        who     ask your user to run it in their own terminal; don't split or reword it
+        ✕ Stopped · rv couldn't see what this command runs
+          git st
+        Don't retry it or reword it. Only your user can run it, in their own terminal. Don't split it into steps either.
         """
     #expect(hostDenyText(from: result, command: command) == want)
     #expect(denyPresentation(from: result, command: command, unlockCode: nil).reason == want)
+    #expect(indeterminateStopNotice(.observeUnanalyzable, command: command).rule == "observe.floor/unanalyzable")
     #expect(IndeterminateReason.observeUnanalyzable.rawValue == "observe.floor:unanalyzable")
 }
 
-@Test func hookCallStops_nameTheirRule() {
-    let doctor = "ask your user to run  rv doctor"
+@Test func hookCallStops_sendTheOwnerToDoctor() {
+    let doctor = "Don't retry it yet. Ask your user to run  rv doctor."
     #expect(malformedHookSentence(.unreadable) == """
-        ✕ Stopped   (rv.hook/unreadable)
-        why     rv could not read this hook request
-        who     \(doctor)
+        ✕ Stopped · rv couldn't read this request, so nothing ran
+        \(doctor)
         """)
     #expect(malformedHookSentence(.missingCommand) == """
-        ✕ Stopped   (rv.hook/no-command)
-        why     the shell hook carried no command
-        who     \(doctor)
+        ✕ Stopped · the request carried no command, so nothing ran
+        \(doctor)
         """)
-    #expect(hookCallStopNotice(.timedOut).text.hasPrefix("✕ Stopped   (rv.timeout)\n"))
+    let timeout = hookCallStopNotice(.timedOut)
+    #expect(timeout.text.hasPrefix("✕ Stopped · rv didn't answer in time, so nothing ran\n"))
+    #expect(timeout.rule == "rv.timeout")
+    #expect(timeout.you == "rv doctor  finds and fixes it")
 }
 
 @Test func hostDenyText_switchesOnDecisionNotNilHeuristic() {
@@ -379,7 +322,7 @@ private func words(_ text: String) -> Int {
     #expect(text?.hasPrefix("✕ Stopped · dynamic\n") == true)
     #expect(text?.contains("Observation 760") == false)
     #expect(text?.contains("<base>") == false)
-    #expect(text?.split(separator: "\n").count == 5)
+    #expect(text?.split(separator: "\n").count == 3)
 }
 
 @Test func hookDenyCommandPreview_escapesControls() {
@@ -407,24 +350,9 @@ private func words(_ text: String) -> Int {
     #expect(hostFileDenyLine(path: FileToolPath(rawValue: "~/.ssh/id_rsa"), deny: deny) == """
         ✕ Stopped · access to a sensitive path is not allowed
           ~/.ssh/id_rsa
-        rv stopped this. Don't retry it or a variant of it.
-        Owner:   only your user can run it, in their own terminal.
-        You:     run it yourself, in your terminal
-                 no unlock for this one · rv why
+        Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.
         """)
-    #expect(hostFileDenyLine(deny: deny).hasPrefix("✕ Stopped · access to a sensitive path is not allowed\nrv stopped this."))
-}
-
-// MARK: - Unlock lines
-
-@Test func unlockLine_isTheOwnersStep() throws {
-    #expect(AllowOnceUnlockCode(validating: "abc") == nil)
-    #expect(AllowOnceUnlockCode(validating: "ABCDEF") == nil)
-    let code = try mintedUnlock()
-    #expect(unlockLine(for: code) == "ask your user to run  rv unlock a1b2c3  (you can wait: rv wait a1b2c3)")
-    #expect(unlockLine(for: code, owner: OwnerName(gecos: "Chris")) == "ask Chris to run  rv unlock a1b2c3  (you can wait: rv wait a1b2c3)")
-    #expect(allowOnceUnlockCode(in: ownTerminalLine()) == nil)
-    #expect(allowOnceUnlockCode(in: unlockLine(for: code)) == code)
+    #expect(hostFileDenyLine(deny: deny).hasPrefix("✕ Stopped · access to a sensitive path is not allowed\nDon't retry"))
 }
 
 @Test func allowOnceUnlockCode_isSixLowercaseHex() {
@@ -437,43 +365,24 @@ private func words(_ text: String) -> Int {
     #expect(AllowOnceUnlockCode.isValid("abcde") == false)
 }
 
-@Test func hookVoiceNext_sentencesAreWhoLines() throws {
-    #expect(hookVoiceNextSentence(.none) == nil)
-    #expect(hookVoiceNextSentence(.ttyHint) == ownTerminalLine())
-    let code = try mintedUnlock()
-    #expect(hookVoiceNextSentence(.minted(code)) == unlockLine(for: code))
-    #expect(unlockHookVoiceNext(Optional<AllowOnceUnlockMint>.none) == .none)
-    #expect(unlockHookVoiceNext(nil as AllowOnceUnlockMint?, fallback: .ttyHint) == .ttyHint)
-    #expect(unlockHookVoiceNext(.code(code)) == .minted(code))
-    #expect(hookVoiceNextSentence(.earlierPending) == earlierPendingUnlockLine())
-    #expect(unlockHookVoiceNext(.earlierPending) == .earlierPending)
-}
-
-@Test func hostDenyLine_putsTheCodeOnTheWhoLine() throws {
-    let code = try mintedUnlock()
-    #expect(hostDenyLine(command: resetHard, deny: resetHardDeny) == resetHardHostDeny)
-    let minted = hostDenyLine(command: resetHard, deny: resetHardDeny, unlock: .code(code))
-    #expect(minted == mintedResetHardHostDeny(code))
-    _ = try assertMintedHookUnlock(minted)
-}
-
 /// A deny whose reason hands the owner one rv repair command keeps it as
 /// the stop's single step; a reason naming any other command does not.
-@Test func reasonNamedRepairCommandBecomesTheWho() {
+@Test func reasonNamedRepairCommandBecomesTheStep() {
     let judge = Deny(
         ruleID: RuleID(pack: PackID(rawValue: "rv.judge"), pattern: "unavailable"),
         reason: "Laya judge pool could not load the model (bad bundle); judged calls go to review. Ask the owner to run `rv doctor`."
     )
-    let notice = stopNotice(command: ShellCommand(rawValue: "python3 -c 'x'"), deny: judge)
-    #expect(notice.who == ownerRunsLine("rv doctor"))
-    #expect(notice.text.split(separator: "\n").count == 3)
+    let card = stopCard(command: ShellCommand(rawValue: "python3 -c 'x'"), deny: judge, voice: .plain)
+    #expect(card.step == .ownerRuns("rv doctor"))
+    #expect(card.agentText.hasSuffix("\n" + ownerRunsLine("rv doctor")))
+    #expect(card.youLine == ownerRunsYouLine("rv doctor"))
 
     let restart = Deny(ruleID: judge.ruleID, reason: "rvd is stale. Run `rv service restart`.")
-    #expect(stopNotice(command: ShellCommand(rawValue: "x"), deny: restart).who == ownerRunsLine("rv service restart"))
+    #expect(stopCard(command: ShellCommand(rawValue: "x"), deny: restart, voice: .plain).step == .ownerRuns("rv service restart"))
 
     for named in ["`rv allow-once a1b2c3`", "`rv unlock a1b2c3`", "`rm -rf /`", "rv doctor"] {
         let other = Deny(ruleID: judge.ruleID, reason: "Blocked. Run \(named).")
-        #expect(stopNotice(command: ShellCommand(rawValue: "x"), deny: other).who == ownTerminalLine(), "\(named)")
+        #expect(stopCard(command: ShellCommand(rawValue: "x"), deny: other, voice: .plain).step == .runYourself, "\(named)")
     }
 }
 
@@ -499,14 +408,15 @@ func stopVerdictLine_hidesCredentials(_ raw: String) {
     let command = ShellCommand(rawValue: raw)
     let preview = hookDenyCommandPreview(command)
     let rule = RuleID(pack: .coreGit, pattern: "reset-hard")
-    let notices = [
-        stopNotice(command: command, deny: Deny(ruleID: rule, reason: "x destroys things."), voice: .plain),
-        indeterminateStopNotice(.unresolvedInvocation, command: command, voice: .plain),
+    let card = stopCard(command: command, deny: Deny(ruleID: rule, reason: "x destroys things."), voice: .plain)
+    let texts = [
+        card.agentText, card.personText,
+        indeterminateStopNotice(.unresolvedInvocation, command: command, voice: .plain).text,
     ]
     for secret in StopSecretProbe.secrets {
         #expect(preview.contains(secret) == false, "\(raw)")
-        for notice in notices {
-            #expect(notice.text.contains(secret) == false, "\(raw)")
+        for text in texts {
+            #expect(text.contains(secret) == false, "\(raw)")
         }
     }
     #expect(preview.contains(CommandLineRedaction.placeholder), "\(raw)")

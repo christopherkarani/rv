@@ -8,6 +8,7 @@ import Foundation
 import Testing
 import RVIsolation
 @testable import RVCLI
+import RVDomain
 
 struct WorkspaceTransferCommandTests {
     @Test func transfersAreRefusedWithoutOwnerAuthenticationBeforeTouchingAnyPath() async throws {
@@ -33,6 +34,18 @@ struct WorkspaceTransferCommandTests {
         #endif
         #expect(FileManager.default.fileExists(atPath: root + "/ws") == false)
         #expect(FileManager.default.fileExists(atPath: root + "/out") == false)
+    }
+
+    /// The sheet names the folder too, so `~/.ssh/config` never reads as
+    /// just "config", and a long path keeps its start and its end.
+    @Test func theSheetNamesTheFolderNotJustTheFile() {
+        #expect(WorkspaceTransferRun.sheetPath("/Users/c/.ssh/config", home: "/Users/c") == "~/.ssh/config")
+        #expect(WorkspaceTransferRun.sheetPath("/Users/cc/x", home: "/Users/c") == "/Users/cc/x")
+        #expect(WorkspaceTransferRun.sheetPath("/tmp/a\u{1B}b", home: nil) == "/tmp/a\\x1bb")
+        let long = WorkspaceTransferRun.sheetPath(
+            "/Users/c/Library/Application Support/Google/Chrome/Default", home: "/Users/c")
+        #expect(long == "~/Library/Ap…Google/Chrome/Default")
+        #expect(long.count <= 34)
     }
 
     @Test func relativePathsKeepTheirParentReferencesForTheTransferToRefuse() throws {

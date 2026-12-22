@@ -5,6 +5,7 @@ import RVPolicy
 import RVUndo
 import Testing
 @testable import RVService
+import RVHistory
 
 /// Ask-tier routing: the agent's own prompt where it has one; with no
 /// prompt, a run only after rv kept the way back, else the stop.
@@ -68,13 +69,13 @@ struct AskRoutingTests {
         #expect(NestedAgentLaunch.launchesUnprompted(#"echo 'claude --dangerously-skip-permissions' > notes.md"#) == false)
     }
 
-    @Test("prompt per agent and mode")
+    /// No asks in the free product (Chris, 18 Dec): no agent's own prompt
+    /// is used, in any mode.
+    @Test("no agent prompt is used, in any mode")
     func prompts() {
-        #expect(AgentPrompt.of(host: .claude, permissionMode: nil) == .native)
-        #expect(AgentPrompt.of(host: .claude, permissionMode: "default") == .native)
-        #expect(AgentPrompt.of(host: .claude, permissionMode: "auto") == .native)
-        #expect(AgentPrompt.of(host: .claude, permissionMode: "dontAsk") == .refuses)
-        #expect(AgentPrompt.of(host: .claude, permissionMode: "bypassPermissions") == AgentPrompt.none)
+        for mode in [nil, "default", "auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"] {
+            #expect(AgentPrompt.of(host: .claude, permissionMode: mode) == AgentPrompt.none, "\(mode ?? "nil")")
+        }
         #expect(AgentPrompt.of(host: .cursor, permissionMode: nil) == AgentPrompt.none)
         #expect(AgentPrompt.of(host: .codex, permissionMode: "default") == AgentPrompt.none)
     }
@@ -156,13 +157,15 @@ struct AskRoutingTests {
         #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git branch -D feature"},"cwd":"/tmp/ws","session_id":"s1","permission_mode":"\#(mode)"}"#
     }
 
-    @Test("Claude Code asks in its own prompt; dontAsk gets the ask and refuses it")
-    func claudeNativeAsk() async {
-        for mode in ["default", "acceptEdits", "dontAsk"] {
+    /// No asks in the free product (Chris, 18 Dec): Claude Code gets the
+    /// plain stop in every permission mode, never its own prompt.
+    @Test("Claude Code gets the plain stop in every mode, never its own prompt")
+    func claudeGetsStopNotAsk() async {
+        for mode in ["default", "acceptEdits", "dontAsk", "plan"] {
             let wire = await hookWire(host: .claude, stdin: Self.claudeStdin(mode: mode), world: Self.world(Self.branchDelete()))
-            #expect(wire.stdout.contains(#""permissionDecision":"ask""#), "\(mode)")
-            // The prefix rv's Claude adapter forwards on (`_RV_ASK_PREFIX`).
-            #expect(wire.stdout.contains(#""permissionDecisionReason":"rv: "#), "\(mode)")
+            #expect(wire.stdout.contains(#""permissionDecision":"deny""#), "\(mode): \(wire.stdout)")
+            #expect(wire.stdout.contains(#""permissionDecision":"ask""#) == false, "\(mode)")
+            #expect(wire.stdout.contains(#""permissionDecisionReason":"✕ Stopped · "#), "\(mode)")
             #expect(wire.exitCode == 0)
         }
     }

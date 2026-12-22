@@ -135,6 +135,37 @@ private func ownersIgnoredWithinCopyClock(_ dirfd: Int32) -> Bool? {
     }
 }
 
+/// Whether the folder at `dirfd` holds a `.git` file naming a linked
+/// worktree. A `.git` that is a folder, a link or too large is no marker.
+/// `nil` is the copy clock, or a `.git` that is there but can't be read:
+/// the walk then stops rather than read the folder one way here and
+/// another way in the next walk (publish would take the difference for
+/// the agent's removals).
+func holdsLinkedWorktreeMarkerWithinCopyClock(_ dirfd: Int32) -> Bool? {
+    let allowance = diskImageTreeSyscallAllowance(
+        deadline: CooperativeLaunchStop.cancelClock?.deadline
+    )
+    if let allowance, allowance <= 0 { return nil }
+    let answer = treeSyscallValue(dirfd, allowance: allowance) { copy -> Bool? in
+        defer { close(copy) }
+        let marker = BoxGuestPlan.gitMarkerName.withCString {
+            openat(copy, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        }
+        guard marker >= 0 else { return errno == ELOOP || errno == ENOENT ? false : nil }
+        defer { close(marker) }
+        let limit = BoxGuestPlan.maximumGitMarkerBytes
+        var status = stat()
+        guard fstat(marker, &status) == 0 else { return nil }
+        guard status.st_mode & S_IFMT == S_IFREG, status.st_size <= limit else { return false }
+        var buffer = [UInt8](repeating: 0, count: limit + 1)
+        let count = read(marker, &buffer, buffer.count)
+        guard count >= 0 else { return nil }
+        guard count <= limit else { return false }
+        return BoxGuestPlan.isLinkedWorktreeMarker(buffer.prefix(count))
+    }
+    return answer ?? nil
+}
+
 func readlinkWithinCopyClock(_ dirfd: Int32, _ name: String) -> String? {
     let allowance = diskImageTreeSyscallAllowance(
         deadline: CooperativeLaunchStop.cancelClock?.deadline
@@ -479,6 +510,13 @@ func directoryNamesAndSkipped(_ dirfd: Int32, isWorkspaceRoot: Bool) -> (names: 
         return nil
     }
     let siblings = Set(listed)
+    // Another checkout inside the project (a linked worktree): every walk
+    // reads it as empty (BoxGuestPlan.isLinkedWorktreeMarker), so the copy
+    // holds the folder alone and publish never writes or removes its names.
+    if isWorkspaceRoot == false, siblings.contains(BoxGuestPlan.gitMarkerName) {
+        guard let linked = holdsLinkedWorktreeMarkerWithinCopyClock(dirfd) else { return nil }
+        if linked { return ([], []) }
+    }
     var names: [String] = []
     var skipped: [String] = []
     for name in listed {

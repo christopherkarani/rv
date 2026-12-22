@@ -82,13 +82,13 @@ struct MCPListOffTests {
         #expect(list.contains("✕ off · mcp.json is untrusted"))
         #expect(list.contains("1 host entry in 1 file: 1 off"))
         let lines = list.split(separator: "\n")
-        #expect(lines.last == "→ rv mcp trust")
+        #expect(lines.last == "> rv mcp trust")
 
         #expect(edited.passes == false)
         let check = MCPRun.checkText(edited, home: fixture.home)
         #expect(check.contains("off  wax  cursor"))
         #expect(check.contains("off  wax  cursor ~/.cursor/mcp.json\n  ✕ off · mcp.json is untrusted\n"))
-        #expect(check.split(separator: "\n").last == "→ rv mcp trust")
+        #expect(check.split(separator: "\n").last == "> rv mcp trust")
     }
 
     @Test func withoutAKeyCustodianNothingIsGoverned() throws {
@@ -98,7 +98,7 @@ struct MCPListOffTests {
         let row = try #require(report.rows.first { $0.name == "wax" })
         #expect(row.status == "off")
         #expect(row.offReason == "off · mcp.json can't be trusted without a key custodian")
-        #expect(MCPRun.nextLines(report) == ["→ sudo rv mcp custodian install"])
+        #expect(MCPRun.nextLines(report) == ["> sudo rv mcp custodian install"])
     }
 
     @Test func anOffRowsFixIsTheLastLineNotAFixLine() {
@@ -122,7 +122,7 @@ struct MCPListOffTests {
         let row = try #require(report.rows.first { $0.name == "wax" })
         #expect(row.status == "off")
         #expect(row.offReason == "off · secret WAX_TOKEN is not set up")
-        #expect(MCPRun.nextLines(report) == ["→ rv secrets add WAX_TOKEN"])
+        #expect(MCPRun.nextLines(report) == ["> rv secrets add WAX_TOKEN"])
     }
 
     /// What `rv mcp serve --server wax` answers the host with, from the
@@ -140,7 +140,7 @@ struct MCPListOffTests {
         }
         #expect(refusal.cause == .untrusted)
         #expect(refusal.log.hasSuffix("not launching MCP servers"))
-        #expect(refusal.agentMessage == "✕ wax is off · mcp.json is untrusted · nothing ran\n→ ask your user: rv mcp trust")
+        #expect(refusal.agentMessage == "✕ wax is off · mcp.json is untrusted · nothing ran\n> Ask your user: rv mcp trust")
 
         let sameUser = fixture.environment(.file(configDirectory: fixture.config, honorsGrants: false))
         guard case .failure(let custodian) = MCPRun.upstreamPlan(

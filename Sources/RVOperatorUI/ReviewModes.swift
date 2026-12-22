@@ -31,7 +31,7 @@ enum LaunchReview: ReviewMode {
     /// authentication prompt. The trusted review window already shows
     /// exactly what is under review; the prompt proves presence only.
     static var authenticationReason: String {
-        "Authenticate to authorize the selected workspace launch."
+        "start the selected box"
     }
 }
 
@@ -63,7 +63,7 @@ enum ActionReview: ReviewMode {
     /// Distinct from the launch prompt so the human can tell which type of
     /// authority the authentication is for.
     static var authenticationReason: String {
-        "Authenticate to allow the selected agent action once."
+        "allow the selected agent action once"
     }
 }
 
@@ -98,7 +98,7 @@ enum HookReview: ReviewMode {
     /// Distinct from the launch and action prompts so the human can tell
     /// which type of authority the authentication is for.
     static var authenticationReason: String {
-        "Authenticate to allow the selected coding-agent command once."
+        "allow the selected command once"
     }
 
     /// Nil from older servers means available, matching previous behavior.

@@ -7,13 +7,15 @@ extension HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv log [--all] [--rule <text>] [--host <host>] [--json] [--robot] [--plain] [--no-color]", description: "Every run on this Mac and what rv stopped in it"),
-                HelpRow(name: "rv log <run> [--all] [--json]", description: "One run in full: its id from the runs table, or the start of it"),
+                HelpRow(name: "rv log [--all]", description: "Today, your week, and each agent run on this Mac: what it ran and what rv stopped"),
+                HelpRow(name: "rv log <run> [--all]", description: "One run: its number (rv log 1), last, or its id or the start of it. --all lists its every row"),
+                HelpRow(name: "rv log other", description: "Calls that came with no agent run: scripts and tests"),
+                HelpRow(name: "rv log [--rule <text>] [--host <host>] [--json] [--robot] [--plain] [--no-color]", description: "The row list, filtered, or as JSON"),
                 HelpRow(name: "rv log --week [--card]", description: "Your week: commands checked, where rv stepped in, one habit worth a rule"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--week", description: "The weekly recap instead of the rows; --card also saves it as an image"),
-                HelpRow(name: "--all", description: "Every row, judge notes too (default: the newest 20)"),
+                HelpRow(name: "--all", description: "Every run on the board; with a run, its every row, judge notes too"),
                 HelpRow(name: "--rule", description: "Only rules whose id contains this text"),
                 HelpRow(name: "--host", description: "Only this agent"),
                 HelpRow(name: "--json", description: "The rows shown and the summary counts, as JSON"),
@@ -21,7 +23,12 @@ extension HelpCatalog {
                 HelpRow(name: "--plain", description: "Disable color"),
                 HelpRow(name: "--no-color", description: "Disable color"),
             ]),
-            HelpSection(heading: "Runs", rows: [
+            HelpSection(heading: "Board", rows: [
+                HelpRow(name: "#1", description: "Runs are numbered newest first; rv log 1 opens one"),
+                HelpRow(name: "marks", description: "✕ stopped: it did not run. ↶ ran after rv kept a copy (rv undo). ◐ would stop: observe mode let it run. ✓ nothing to say"),
+                HelpRow(name: "left out", description: "rv doctor's own checks, and calls with no agent run (rv log other)"),
+            ]),
+            HelpSection(heading: "Runs (row list)", rows: [
                 HelpRow(name: "run", description: "The agent session's id, as short as it can be and still name one run"),
                 HelpRow(name: "agent", description: "The host that ran it"),
                 HelpRow(name: "age", description: "Since its newest row"),
@@ -33,7 +40,7 @@ extension HelpCatalog {
                 HelpRow(name: "verdict", description: "✕ Stopped: it did not run. ◐ Would stop: watch mode let it run"),
                 HelpRow(name: "rule", description: "The rule that matched"),
                 HelpRow(name: "command", description: "The command, credentials redacted, from rvd's decision log; the file for a file tool. Without the log, the tool. Cut with … to fit a terminal, whole when piped"),
-                HelpRow(name: "code", description: "Names the call: the same code its rv blocks row and decision-log row carry. Not an unlock code"),
+                HelpRow(name: "code", description: "Names the call: the same code its rv blocks row and decision-log row carry"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "week", description: "rv log --week --json prints the recap as JSON. Its old name, rv week, still works"),
@@ -43,7 +50,8 @@ extension HelpCatalog {
         ],
         examples: [
             "rv log",
-            "rv log cc8a1",
+            "rv log 1",
+            "rv log other",
             "rv log --rule core.git",
             "rv log --host claude --all",
             "rv log --json",

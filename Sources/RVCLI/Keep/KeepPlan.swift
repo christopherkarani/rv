@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVTheme
+import RVPresentation
 
 /// What `rv keep` will do with one value, decided before anything is sent
 /// or stored. Pure: a function of the value, the name asked for, and what
@@ -106,7 +107,7 @@ enum KeepScreen {
         case false?: line += " · clipboard changed since, left alone"
         case nil: break
         }
-        if let seconds { line += " " + Ink.timing(seconds) }
+        if let took = Ink.worthTiming(seconds) { line += " " + took }
         return line + "\n"
     }
 
@@ -117,11 +118,11 @@ enum KeepScreen {
             return "✕ \(place) no key in it. Nothing kept.\n\n  Copy the key, then run:\n    rv keys add\n"
         case .unknownProvider(let name):
             let target = name.map(DisplayedText.field) ?? "NAME"
-            return "✕ rv can't tell whose key this is · nothing kept\n→ "
+            return "✕ rv can't tell whose key this is · nothing kept\n> Name it: "
                 + "\(CommandVocabulary.Alias.secretsAdd.invocation) \(target)\n"
         case .alreadyKept(let name):
             let field = DisplayedText.field(name)
-            return "◐ rv already keeps \(field) · nothing changed\n→ rv keys add \(field)\n"
+            return "◐ rv already keeps \(field) · nothing changed\n> Replace it: rv keys add \(field)\n"
         case .mismatch(let name, let key, let host):
             return "✕ That's \(key.phrase), but \(DisplayedText.field(name)) sends to \(host) · nothing kept\n"
         }
@@ -130,8 +131,11 @@ enum KeepScreen {
     /// The provider said no: nothing is kept and the clipboard stays.
     static func rejected(_ key: RecognisedKey?, check: KeyCheck) -> String {
         let who = key?.provider.displayName ?? "The provider"
-        return "✕ \(who) turned it down (\(check.label.filter(\.isNumber))) · nothing kept\n→ copy a fresh key, then rv keys add\n"
+        return "✕ \(who) turned it down (\(check.label.filter(\.isNumber))) · nothing kept" + rejectedNext
     }
+
+    /// The way on after a provider said no; callers that say more drop it.
+    static let rejectedNext = "\n> Copy a fresh key, then: rv keys add\n"
 
     static func notStored(_ name: String, reason: String) -> String {
         "✕ \(DisplayedText.field(name)) not kept: \(reason)\n"
@@ -145,7 +149,7 @@ enum KeepScreen {
     static let emptyClipboard = "✕ Your clipboard is empty. Nothing kept.\n\n  Copy the key, then run:\n    rv keys add\n"
 
     static func noClipboard(_ why: String) -> String {
-        "✕ rv can't read the clipboard: \(why) · nothing kept\n→ rv keys add < key.txt\n"
+        "✕ rv can't read the clipboard: \(why) · nothing kept\n> Read it from a file: rv keys add < key.txt\n"
     }
 
     static func gate(_ gate: KeysGate) -> String? {

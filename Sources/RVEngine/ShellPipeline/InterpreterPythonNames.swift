@@ -1,23 +1,27 @@
 import Foundation
 
 /// `arguments` with a bare-name first argument (`open(p, 'w')`) replaced by
-/// the string literal the program binds that name to, when it binds it
-/// exactly once, as a whole statement, to one plain literal (`p = 'a/b.txt'`)
-/// and every other mention of the name is a load passed to a call
-/// (`open(p)`, `print(p)`). Anything else leaves the arguments as they are,
-/// so the write stays unresolvable: a second store, a chained or tuple
-/// target, a loop, import, parameter, keyword or walrus, `match`/`case`,
-/// a star import, `exec`/`eval`/`globals`/`__dict__`/`sys.modules`/
+/// each string literal the program binds that name to, one argument list
+/// per literal: every store is a whole statement binding one plain literal
+/// (`p = 'a/b.txt'`), and every other mention of the name is a load passed
+/// to a call (`open(p)`, `print(p)`). A name stored more than once (`p =
+/// 'a.mjs'` … `p = 'b.mjs'`), each a path inside the working folder, reads
+/// as a write to each of its literals at every such call, which is never
+/// fewer writes than the program makes.
+/// Anything else leaves the arguments as they are, so the write stays
+/// unresolvable: a store of anything but a literal, a chained or tuple
+/// target, a loop, import, parameter, keyword or walrus, `match`/`case`, a
+/// star import, `exec`/`eval`/`globals`/`__dict__`/`sys.modules`/
 /// `builtins`/`setattr`, or an `os.chdir` that moves a relative path.
-func resolvingPythonName(_ arguments: [String], in code: String) -> [String] {
+func resolvingPythonName(_ arguments: [String], in code: String) -> [[String]] {
     guard let first = arguments.first,
         let name = first.trimmingCharacters(in: .whitespaces).wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/),
-        let value = pythonLiteralBinding(String(name.output), in: code)
-    else { return arguments }
-    return ["'" + value + "'"] + arguments.dropFirst()
+        let values = pythonLiteralBindings(String(name.output), in: code)
+    else { return [arguments] }
+    return values.map { ["'" + $0 + "'"] + arguments.dropFirst() }
 }
 
-private func pythonLiteralBinding(_ name: String, in code: String) -> String? {
+private func pythonLiteralBindings(_ name: String, in code: String) -> [String]? {
     let masked = maskingLiteralsAndComments(code, language: .python)
     let word = NSRegularExpression.escapedPattern(for: name)
     let rebinding = [
@@ -28,30 +32,50 @@ private func pythonLiteralBinding(_ name: String, in code: String) -> String? {
         #"\b(?:for|import|as|global|nonlocal|del|def|class|lambda)\b[^\n:;]*\b"# + word + #"\b"#,
     ]
     guard rebinding.allSatisfy({ matches(masked, pattern: $0) == false }) else { return nil }
-    // One store, as a whole statement; every other mention a load inside a
+    // Each store a whole statement; every other mention a load inside a
     // call's parentheses.
-    var store: Range<String.Index>?
+    var stores: [Range<String.Index>] = []
     for span in statementSpans(masked) {
         let text = masked[span]
         let mentions = nameMentions(name, in: text)
         guard mentions.isEmpty == false else { continue }
         if let assignment = lastAssignment(text), mentions.contains(where: { $0 < assignment }) {
-            guard store == nil, mentions.count == 1 else { return nil }
-            store = span
+            guard mentions.count == 1 else { return nil }
+            stores.append(span)
             continue
         }
         guard mentions.allSatisfy({ isCallArgumentLoad(at: $0, length: name.count, in: text) }) else { return nil }
     }
-    guard let span = store else { return nil }
+    guard stores.isEmpty == false else { return nil }
+    var values: [String] = []
+    for span in stores {
+        guard let value = literalStored(name, span: span, masked: masked, code: code) else { return nil }
+        if values.contains(value) == false { values.append(value) }
+    }
+    // A second store places a path only inside the working folder: every
+    // literal relative, with no `~`, `$` or `..` component.
+    if stores.count > 1, values.contains(where: { isAbsoluteOrEscaping($0) }) { return nil }
+    return values
+}
+
+private func isAbsoluteOrEscaping(_ path: String) -> Bool {
+    path.hasPrefix("/") || path.hasPrefix("~") || path.contains("$")
+        || path.split(separator: "/").contains("..")
+}
+
+/// The plain literal one whole-statement store binds `name` to, or nil.
+private func literalStored(_ name: String, span: Range<String.Index>, masked: String, code: String) -> String? {
+    let word = NSRegularExpression.escapedPattern(for: name)
     // The mask keeps every UTF-16 offset, so the span reads the same text.
     let lower = masked.utf16.distance(from: masked.startIndex, to: span.lowerBound)
     let upper = masked.utf16.distance(from: masked.startIndex, to: span.upperBound)
     let units = Array(code.utf16)
     guard units.count == masked.utf16.count, upper <= units.count,
-        let slice = String(utf16CodeUnits: Array(units[lower..<upper]), count: upper - lower) as String?
+        let slice = String(decoding: units[lower..<upper], as: UTF16.self) as String?
     else { return nil }
     let original = slice.trimmingCharacters(in: .whitespaces)
     let literal = #"^"# + word + #"\s*=\s*(?:'([^'"\\\n]*)'|"([^'"\\\n]*)")$"#
+    // swallow: no regex means no literal value is proven, so the name stays unknown
     guard let regex = try? NSRegularExpression(pattern: literal),
         let match = regex.firstMatch(in: original, range: NSRange(original.startIndex..., in: original))
     else { return nil }

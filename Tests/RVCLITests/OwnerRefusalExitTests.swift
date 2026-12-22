@@ -41,7 +41,7 @@ struct OwnerRefusalExitTests {
             var disable = try Packs.Disable.parse(["core.git"])
             await #expect(throws: ExitCode(EX_NOPERM)) { try await disable.run() }
         }
-        #expect(out.stderr == "rv: disable packs core.git needs owner authentication, which was not given\n")
+        #expect(out.stderr == "✕ Disable packs core.git needs owner authentication, which was not given.\n")
         #expect(out.stderr.contains("Usage") == false)
     }
 
@@ -52,13 +52,13 @@ struct OwnerRefusalExitTests {
             var command = try Safety.parse(["strict"])
             await #expect(throws: ExitCode(EX_NOPERM)) { try await command.run() }
         }
-        #expect(out.stderr == "rv: set safety to strict needs owner authentication, which was not given\n")
+        #expect(out.stderr == "✕ Set safety to strict needs owner authentication, which was not given.\n")
         #expect(SafetyRun.show(home: home, workspace: nil) == "normal")
     }
 
     @Test func checkThrowsTheRefusalForCallersThatWordItThemselves() async throws {
         try await withCLIProcess {
-            await #expect(throws: OwnerConfirmation.Refused("rv: x needs owner authentication, which was not given")) {
+            await #expect(throws: OwnerConfirmation.Refused("x needs owner authentication, which was not given")) {
                 try await OwnerConfirmation.check("x")
             }
         }

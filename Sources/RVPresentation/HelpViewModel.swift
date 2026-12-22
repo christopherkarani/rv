@@ -97,6 +97,8 @@ public struct HelpViewModel: Equatable, Sendable {
 public enum HelpStanding: Equatable, Sendable {
     /// `● 10 agents covered`.
     case covered(agents: Int)
+    /// `◐ observing 10 agents · rv observe off` (`rv observe on`).
+    case observing(agents: Int)
     /// `◐ not set up · start here: rv claude`.
     case notSetUp(start: String)
 }

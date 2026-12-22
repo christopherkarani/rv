@@ -3,6 +3,7 @@ import Foundation
 import RVHistory
 import RVIPC
 import RVPolicy
+import RVTheme
 
 /// The one table of owner-gate refusals shared by `rv allow-once`, `rv egress
 /// approve/deny`, `rv allowlist` mutations, and the workspace review queue.
@@ -43,14 +44,15 @@ enum OwnerGateRefusal: Sendable, Equatable {
     /// (TTY, format, store, a row that changed under review).
     static let exitCode: Int32 = 2
 
-    /// The owner check refused or could not confirm the owner: EX_NOPERM,
-    /// like every other owner-gated command (`OwnerConfirmation`). Other
-    /// gate refusals keep `exitCode`.
+    /// The owner check refused or could not confirm the owner, or it needs
+    /// a person at their own terminal: EX_NOPERM (77, "needs you"), like
+    /// every other owner-gated command (`OwnerConfirmation`). Other gate
+    /// refusals keep `exitCode`.
     var exitCode: Int32 {
         switch self {
-        case .authRequired, .throttled, .notApproved, .ownerCheckUnconfirmed:
+        case .authRequired, .throttled, .notApproved, .ownerCheckUnconfirmed, .ttyRequired:
             OwnerConfirmation.refusalExitCode
-        case .ttyRequired, .robotRefused, .changedDuringReview, .storeUnavailable,
+        case .robotRefused, .changedDuringReview, .storeUnavailable,
             .notShowable, .notIssuedByService:
             Self.exitCode
         case .unrecorded:
@@ -133,8 +135,21 @@ enum OwnerGateRefusal: Sendable, Equatable {
         }
     }
 
-    func message(command: String, subject: Subject) -> String {
-        "rv \(command): \(text(subject: subject))\n"
+    /// The refusal as the one look's error (docs/cli-style.md#errors):
+    /// `✕ What happened.` with no `rv <command>:` lead.
+    func message(command: String, subject: Subject, ink: Ink = CLIErrorLine.stderrInk) -> String {
+        CLIErrorLine.text(headline(subject: subject), ink: ink)
+    }
+
+    /// `text(subject:)` as a sentence that stands on its own.
+    func headline(subject: Subject) -> String {
+        switch self {
+        case .ttyRequired:
+            "Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. "
+                + "Run it in your own Terminal"
+        default:
+            text(subject: subject)
+        }
     }
 }
 

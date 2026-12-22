@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import Testing
 @testable import RVCLI
+import RVPresentation
 
 /// Help pages and help dispatch agree with the real parser: what help
 /// advertises parses, what the parser accepts is advertised, and `--help`

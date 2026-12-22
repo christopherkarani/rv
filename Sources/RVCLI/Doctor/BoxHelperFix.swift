@@ -22,6 +22,30 @@ enum BoxHelperFix {
         #endif
     }
 
+    /// Project micro-VMs still on, each by its folder.
+    static func vmsOn(home: String?) -> [DoctorVMOn] {
+        #if os(macOS)
+        vmsOn(BoxHelperProbe.vmHolds() ?? [], home: home)
+        #else
+        []
+        #endif
+    }
+
+    static func vmsOn(
+        _ holds: [BoxVMHold], home: String?, now: Date = Date(), calendar: Calendar = .current
+    ) -> [DoctorVMOn] {
+        holds.compactMap { hold in
+            guard let workspace = hold.workspace else { return nil }
+            let place = place(workspace, home: home)
+            let inHome = place != DisplayedText.field(workspace) && place != "~"
+            return DoctorVMOn(
+                place: place, path: inHome ? "~/" + place : DisplayedText.field(workspace), memoryMiB: hold.memoryMiB,
+                pid: hold.pid, workspace: workspace, empty: hold.empty == true,
+                since: hold.startSeconds.map { onSince(Date(timeIntervalSince1970: TimeInterval($0)), now: now, calendar: calendar) },
+                olderRv: hold.olderRv == true)
+        }
+    }
+
     /// The scan as doctor shows it: places home-relative, and the day a
     /// helper started when that is not today.
     static func view(
@@ -59,27 +83,42 @@ enum BoxHelperFix {
 
     /// `9 Dec` when the helper started on another day than `now`.
     static func since(_ facts: BoxHelperFacts, now: Date, calendar: Calendar) -> String? {
-        let started = Date(timeIntervalSince1970: TimeInterval(facts.startSeconds))
-        guard calendar.isDate(started, inSameDayAs: now) == false else { return nil }
+        day(Date(timeIntervalSince1970: TimeInterval(facts.startSeconds)), now: now, calendar: calendar)
+    }
+
+    /// `03:11` today, `18 Dec 21:50` on another day.
+    static func onSince(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = calendar.isDate(date, inSameDayAs: now) ? "HH:mm" : "d MMM HH:mm"
+        return formatter.string(from: date)
+    }
+
+    /// `9 Dec` when `date` is on another day than `now`.
+    static func day(_ date: Date, now: Date, calendar: Calendar) -> String? {
+        guard calendar.isDate(date, inSameDayAs: now) == false else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.dateFormat = "d MMM"
-        return formatter.string(from: started)
+        return formatter.string(from: date)
     }
 
     /// The lines after a stop: `✓ Stopped 2 old box helpers · rv_test's
     /// files kept [0.6s]`, and one line for each helper that is still
     /// running or was left alone.
     static func resultLines(
-        _ report: BoxHelperStopReport, helpers: [DoctorBoxHelper], seconds: Double, ink: Ink
+        _ report: BoxHelperStopReport, helpers: [DoctorBoxHelper], seconds: Double, ink: Ink, closing: Bool = false
     ) -> [String] {
         let gone = Set(report.stopped + report.alreadyGone)
         let ended = helpers.filter { gone.contains($0.pid) }
         var lines: [String] = []
         if ended.isEmpty == false {
-            let text = BoxHelperWords.stopped(ended.count, places: ended.compactMap(\.place))
+            let text = closing
+                ? BoxHelperWords.closed(ended) : BoxHelperWords.stopped(ended.count, places: ended.compactMap(\.place))
             lines.append(ink.doneLine(text, seconds: seconds))
         }
         for helper in helpers where report.failed.contains(helper.pid) {
@@ -118,22 +157,73 @@ enum BoxHelperFix {
     /// Stops `helpers` (SIGTERM, then SIGKILL if one lingers) under a
     /// spinner and prints the result. True when every one is gone. Never
     /// deletes a file. Only after the person's yes, at a terminal.
-    static func stop(_ helpers: [DoctorBoxHelper], palette: Palette) -> Bool {
+    /// `closing`: that yes was to closing their boxes, agents and all
+    /// (`BoxHelperStopper.mayStop`).
+    static func stop(_ helpers: [DoctorBoxHelper], palette: Palette, closing: Bool = false) -> Bool {
         #if os(macOS)
         let clock = ContinuousClock()
         let started = clock.now
-        let spinner = InkSpinner.start(
-            "Stopping \(helpers.count == 1 ? "1 old box helper" : "\(helpers.count) old box helpers")…",
-            palette: palette)
-        let report = BoxHelperProbe.stopper().stop(helpers.map(\.facts))
+        let words = closing
+            ? BoxHelperWords.closing(helpers)
+            : "Stopping \(helpers.count == 1 ? "1 old box helper" : "\(helpers.count) old box helpers")"
+        let spinner = InkSpinner.start(words + "…", palette: palette)
+        let report = BoxHelperProbe.stopper().stop(helpers.map(\.facts), closing: closing)
         spinner.stop()
         let elapsed = started.duration(to: clock.now).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        let lines = resultLines(report, helpers: helpers, seconds: seconds, ink: Ink(palette))
-        CommandContext.writeStderr(lines.map { $0 + "\n" }.joined())
+        let lines = resultLines(report, helpers: helpers, seconds: seconds, ink: Ink(palette), closing: closing)
+        // The mockup indents the lines a yes to closing produced.
+        let indent = closing ? "  " : ""
+        CommandContext.writeStderr(lines.map { indent + $0 + "\n" }.joined())
         return report.allGone
         #else
         return false
+        #endif
+    }
+
+    /// A folder path compared by where it really is.
+    static func canonical(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Turns off each box VM after the yes (`BoxHelperProbe.stopHold`);
+    /// one ✓ line for those that ended, one ✕ line for the rest.
+    static func stopVMs(_ vms: [DoctorVMOn], palette: Palette, indent: String = "", askedPerson: Bool = false) {
+        guard vms.isEmpty == false else { return }
+        #if os(macOS)
+        let ink = Ink(palette)
+        let started = ContinuousClock.now
+        let spinner = InkSpinner.start(
+            vms.count == 1 ? "Turning off 1 box VM…" : "Turning off \(vms.count) box VMs…", palette: palette)
+        // A yes without a seat list: the box log is read again first, so a
+        // run that never finished is never stopped behind the question.
+        // A run there that never finished since the check (a box started
+        // and crashed while the question waited) keeps its VM too.
+        let logWhole = askedPerson == false || WorkspaceHosts.lifecycleLogReadable()
+        let runs = askedPerson ? Set(WorkspaceHosts.leftovers().map { canonical($0.project) }) : []
+        let stopped = logWhole
+            ? vms.filter { vm in
+                runs.contains(canonical(vm.workspace)) == false
+                    && BoxHelperProbe.stopHold(pid: vm.pid, workspace: vm.workspace, askedPerson: askedPerson)
+            }
+            : []
+        spinner.stop()
+        let parts = started.duration(to: .now).components
+        let seconds = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+        var lines: [String] = []
+        if stopped.isEmpty == false {
+            let mib = stopped.compactMap(\.memoryMiB).reduce(0, +)
+            let what = stopped.count == 1 ? "Turned off \(stopped[0].place)'s box VM" : "Turned off \(stopped.count) box VMs"
+            lines.append(ink.doneLine(
+                what + ink.detail(" · files kept" + (mib > 0 ? ", up to \(DoctorMemoryWords.memory(mib)) back" : "")),
+                seconds: seconds))
+        }
+        let left = vms.filter { vm in stopped.contains(vm) == false }
+        if left.isEmpty == false {
+            lines.append("\(ink.stopped) \(BoxHelperWords.list(left.map(\.place))) still on: rv couldn't turn \(left.count == 1 ? "it" : "them") off\n  "
+                + ink.detail("see: ") + ink.command("rv doctor --details"))
+        }
+        CommandContext.writeStderr(lines.map { indent + $0 + "\n" }.joined())
         #endif
     }
 }

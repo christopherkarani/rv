@@ -140,7 +140,7 @@ extension MCPHostSetup {
                 report.changed += changed
                 order.append(path)
                 pending[path] = MCPSetupPlan.Write(path: file.path, data: Data(text.utf8), records: records, changed: changed)
-            case .json(let keyPath, _, let opencode):
+            case .json(let fileKeyPath, _, let opencode):
                 let path = file.path.path
                 let root: JSONValue
                 if let known = roots[path] {
@@ -152,6 +152,11 @@ extension MCPHostSetup {
                     root = parsed
                 }
                 roots[path] = root
+                // OpenCode 2 groups servers under `mcp.servers` (the inventory
+                // reads them there): rewrite them there, or they keep running
+                // around the gateway beside rv's entry.
+                let keyPath = opencode && value(at: fileKeyPath + ["servers"], in: root)?.objectValue != nil
+                    ? fileKeyPath + ["servers"] : fileKeyPath
                 if let oneEntry, file.scope == .user {
                     switch oneEntryJSON(
                         root: root, file: file, keyPath: keyPath, opencode: opencode, names: filter ?? [],

@@ -3,6 +3,7 @@ import RVDomain
 import RVPresentation
 import RVTheme
 @testable import RVTUI
+import Foundation
 
 @Test func testRenderer_colorOff_hasNoEscape() {
     let vm = testViewModel(
@@ -117,7 +118,8 @@ git reset --hard discards ALL uncommitted changes in your working directory \\ A
     #expect(lines.contains { $0.contains("Suggestions") })
     #expect(lines.contains { $0.contains("Preview first") })
     #expect(lines.contains { $0.contains("$ git diff && git status") })
-    #expect(lines.contains { $0.contains("Next") && $0.contains("rv unlock") })
+    #expect(lines.contains { $0.contains("Next") && $0.contains("run it yourself, in your terminal") })
+    #expect(!text.contains("rv unlock"))
     #expect(!text.contains("μs"))
     #expect(lines.allSatisfy { $0.count <= 80 })
 }
@@ -348,10 +350,10 @@ private func isTreeSpacer(_ line: String) -> Bool {
     let pattern = try #require(lines.first { stripCSI($0).hasPrefix("Pattern:") })
     let result = try #require(lines.first { stripCSI($0).hasPrefix("Result:") })
     let heading = try #require(lines.first { stripCSI($0).contains("Why this is dangerous:") })
-    #expect(pack.contains(on.muted))
+    #expect(pack.contains(on.silver))
     #expect(pack.contains(on.heading))
     #expect(pattern.contains(on.mark))
-    #expect(result.contains(on.muted))
+    #expect(result.contains(on.silver))
     #expect(result.contains(on.deny))
     #expect(heading.contains(on.silver))
     #expect(!heading.contains(on.heading))

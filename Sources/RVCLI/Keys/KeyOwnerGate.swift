@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVPolicy
+import RVPresentation
 
 /// The owner steps every key change takes (`rv secrets edit`, `rv keys
 /// forget`, its undo): the same gate as `rv setup keys` (a terminal the
@@ -46,7 +47,7 @@ struct KeyOwnerSteps {
         do {
             authorization = try await confirmOwner(UserPresence.ownerSummary(summary))
         } catch {
-            CommandContext.writeStderr("\(error)\n")
+            CommandContext.writeStderr(OwnerConfirmation.refusalText(error))
             return .declined
         }
         if let approved = style.approvedLine { CommandContext.writeStdout(approved) }

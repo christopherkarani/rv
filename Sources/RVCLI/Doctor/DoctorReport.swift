@@ -9,6 +9,7 @@ import RVPresentation
 import RVService
 import RVTheme
 import ArgumentParser
+import RVIPC
 
 /// `rv doctor --report`: a redacted bundle to send rv's makers. Versions,
 /// rvd's timings, the hook miss counts and the latest rvd sample (macOS).
@@ -227,7 +228,7 @@ enum DoctorReportRun {
         } catch let exit as ExitCode {
             throw exit
         } catch {
-            try ctx.emit(stdout: "", stderr: "rv doctor --report: could not write the report (\(error))\n", exitCode: 1)
+            try ctx.emit(stdout: "", stderr: CLIErrorLine.text("could not write the report", detail: ["\(error)"]), exitCode: 1)
         }
     }
 }

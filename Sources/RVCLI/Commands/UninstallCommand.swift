@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVPolicy
 import RVTheme
+import RVPresentation
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -47,8 +48,29 @@ struct Uninstall: AsyncParsableCommand {
         let palette: Palette? = if case .pretty(let palette) = resolved.appearance { palette } else { nil }
         let home = CLIProcess.home()
         let interactive = palette != nil && isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
+        // The opener (bold pass B6): the header, what rv did, one grey
+        // pause line, then Touch ID. The header's right side becomes the
+        // count once the steps start (`UninstallScreen`).
+        var opener: InkSteps?
+        var opened: UninstallOpened?
         if let palette, let home {
-            CommandContext.writeStdout(Self.question(home: home, ink: Ink(palette)))
+            var steps = InkSteps.stdout(palette: palette)
+            steps.margin = "  "
+            let ink = Ink(palette)
+            let layout = OwnedPaths(home: home)
+            let opening = UninstallOpening.read(layout: layout, now: started)
+            let width = Self.width(columns: steps.columns)
+            steps.line(UninstallScreen.header(right: opening.headerRight(), ink: ink, width: width))
+            steps.line()
+            if let stats = opening.statsLine(now: started, ink: ink) {
+                steps.line(steps.margin + stats, pause: 500_000_000)
+            }
+            steps.line(steps.margin + ink.detail(UninstallOpening.pauseLine) + ink.command(UninstallOpening.pauseCommand)
+                + ink.detail(UninstallOpening.pauseTail), pause: 900_000_000)
+            steps.line()
+            opener = steps
+            opened = UninstallOpened(
+                headerRowsAbove: 0, headerRight: opening.headerRight(), since: opening.since, width: width)
         }
         // Uninstall sheds oversight (hooks, config, LaunchAgent): a
         // same-user agent must not run it unattended. One fresh
@@ -59,19 +81,23 @@ struct Uninstall: AsyncParsableCommand {
         do {
             checkedBy = try await CLIOwnerAuth.requireAuthenticatedOrLocalWhenDaemonDown(
                 reason: purge
-                    ? "Authenticate to uninstall rv and delete its data and the secret values it stored."
-                    : "Authenticate to uninstall rv (removes its hooks, config and background service).",
-                action: .uninstall)
+                    ? "uninstall rv and delete its data and kept keys"
+                    : "uninstall rv",
+                action: .uninstall,
+                beforeDaemonAsk: { opener?.begin(Self.waitingWords) })
         } catch {
+            opener?.abandon()
             let output = setupFailureOutput(.ownerAuthenticationRequired, command: .uninstall)
             try CeremonyCLI.emit(SetupOutcome(
                 stdout: "", stderr: output.stderr, exitCode: output.exitCode))
         }
-        if let palette {
-            let ink = Ink(palette)
-            CommandContext.writeStdout(ink.doneLine(Self.confirmedWords(checkedBy)) + "\n")
+        if var steps = opener {
+            let words = Self.confirmedWords(checkedBy)
+            steps.finish(minimum: 400_000_000) { .done(UninstallScreen.column(words), detail: Ink.worthTiming($0)) }
+            opener = steps
         }
-        // A box still open: ask once (terminal only), default No.
+        // A box an agent works in now: ask once (terminal only), default No.
+        // Boxes nothing works in, and parked folders, come home on their own.
         if let home {
             let boxes = UninstallBoxes.open(home: home)
             if boxes.isEmpty == false {
@@ -92,17 +118,25 @@ struct Uninstall: AsyncParsableCommand {
                 var steps = InkSteps.stdout(palette: palette ?? colorOffPalette)
                 let words = boxes.count == 1 ? "1 box" : "\(boxes.count) boxes"
                 let closed = steps.step("Stopping \(words)", { UninstallBoxes.close(boxes) }, end: { closed, seconds in
-                    closed ? .done("Stopped \(words)", detail: Ink.timing(seconds)) : .stopped("Couldn't stop it, so nothing was removed")
+                    closed ? .done("Stopped \(words)", detail: Ink.worthTiming(seconds)) : .stopped("Couldn't stop it, so nothing was removed")
                 })
                 guard closed else {
                     CommandContext.writeStdout(ink.hint("Bring it home, then try again:", command: "rv box done") + "\n")
                     throw ExitCode(ExitStatus.stopped.rawValue)
                 }
+                if var o = opener { o.line(); o.line(); opener = o }
             }
         }
-        if palette != nil { CommandContext.writeStdout("\n") }
+        if let steps = opener {
+            opened?.headerRowsAbove = steps.rowsWritten
+        }
         var ask: (@Sendable () -> Bool)?
-        if interactive { ask = { Uninstall.askDelete() } }
+        var reason: (@Sendable () -> Int?)?
+        if interactive {
+            let ink = Ink(palette ?? colorOffPalette)
+            ask = { Uninstall.askDelete(ink: ink) }
+            if AgentHostMarkers.underAnAgent(in: CLIProcess.environment()) == false { reason = { Uninstall.askReason(ink: ink) } }
+        }
         let outcome = SetupFlow.live().run(
             SetupIntent(
                 kind: .uninstall,
@@ -111,6 +145,8 @@ struct Uninstall: AsyncParsableCommand {
                 removeModels: removeModels,
                 purge: purge,
                 askDelete: ask,
+                askReason: reason,
+                uninstallOpened: opened,
                 startedAt: started
             ),
             clock: LiveSetupCeremonyClock(),
@@ -150,11 +186,50 @@ struct Uninstall: AsyncParsableCommand {
         }
     }
 
-    /// `Delete these too? [y/N]`: only `y` deletes.
-    static func askDelete() -> Bool {
-        CommandContext.writeStdout("Delete these too? [y/N] ")
+    /// `? Delete these too? (y/N)`: only `y` deletes.
+    static func askDelete(ink: Ink) -> Bool {
+        CommandContext.writeStdout("\(ink.command("?")) Delete these too? \(ink.detail("(y/N)")) ")
         let answer = (readLine() ?? "").trimmingCharacters(in: .whitespaces).lowercased()
         return answer == "y" || answer == "yes"
+    }
+
+    /// `? What made you leave?` and one key: 1 to 4, Enter (or anything
+    /// else) skips. The key is read raw, so no Enter is needed after it.
+    static func askReason(ink: Ink) -> Int? {
+        CommandContext.writeStdout(UninstallScreen.reasonQuestion(ink: ink))
+        let key = Self.readOneKey()
+        // The question's two lines give way to the answer's.
+        CommandContext.writeStdout("\r\u{1B}[2K\u{1B}[1A\r\u{1B}[2K\(ink.command("?")) What made you leave?\n")
+        guard let key, let digit = Int(String(key)), (1...4).contains(digit) else { return nil }
+        return digit
+    }
+
+    /// One byte from the terminal, without waiting for Enter or echoing it.
+    static func readOneKey() -> Character? {
+        var saved = termios()
+        guard tcgetattr(STDIN_FILENO, &saved) == 0 else { return nil }
+        var raw = saved
+        raw.c_lflag &= ~tcflag_t(ICANON | ECHO)
+        _ = tcsetattr(STDIN_FILENO, TCSANOW, &raw)
+        defer { _ = tcsetattr(STDIN_FILENO, TCSANOW, &saved) }
+        var byte: UInt8 = 0
+        guard read(STDIN_FILENO, &byte, 1) == 1 else { return nil }
+        return Character(UnicodeScalar(byte))
+    }
+
+    static var waitingWords: String {
+#if os(macOS)
+        "Waiting for Touch ID"
+#else
+        "Waiting for you"
+#endif
+    }
+
+    /// The width right-aligned text lines up to: the page's 66 columns,
+    /// or the terminal's when it is narrower.
+    static func width(columns: Int) -> Int {
+        guard columns > 0 else { return 66 }
+        return max(40, min(columns - 2, 66))
     }
 
     static func helpText() -> String {

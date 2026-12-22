@@ -1,9 +1,11 @@
+import ArgumentParser
 import Foundation
 import RVHistory
 import RVIsolation
 import RVPolicy
 import Testing
 @testable import RVCLI
+import Synchronization
 
 /// `rv keys forget NAME` (v6b "Forget, with a safety net", Q1 name) and
 /// the typo check `rv secrets remove` gained.
@@ -40,7 +42,7 @@ struct KeysForgetTests {
         #expect(capture.stdout == """
               Forget GITHUB_TOKEN? ⏎   password · ✓
             ✓ Forgot GITHUB_TOKEN · running agents lose it on their next call
-            → rv keys
+            > rv keys
 
             """)
         #expect(capture.stderr.isEmpty)
@@ -90,7 +92,7 @@ struct KeysForgetTests {
             ✓ Forgot B · agents already running keep it until they stop
               Its value stays at op://x/y/z; rv no longer uses it.
               Profiles ci still list it; their launches fail until you take it out.
-            → rv keys
+            > rv keys
 
             """)
     }
@@ -110,7 +112,17 @@ struct KeysForgetTests {
         defer { fixture.tearDown() }
         let capture = CLIOutputCapture()
         #expect(try await forget(fixture, "NOPE", capture: capture) == 2)
-        #expect(capture.stderr == "✕ No key called NOPE.\n→ rv keys\n")
+        #expect(capture.stderr == "✕ No key called NOPE.\n> rv keys\n")
+    }
+
+    /// `rv keys forget` with no name and no picker (a pipe, an agent): the
+    /// usage error names each key's exact command; no question is asked.
+    @Test func noName_offATerminal_listsTheCommands() throws {
+        let error = KeysForgetRun.nameMissing(["GITHUB_TOKEN", "OPEN_KEY"])
+        #expect(error.what == "Name the key to forget.")
+        #expect(error.examples == ["rv keys forget GITHUB_TOKEN", "rv keys forget OPEN_KEY"])
+        #expect(KeysForgetRun.nameMissing([]).examples == ["rv keys"])
+        #expect(try KeysForget.parse([]).name == nil)
     }
 
     @Test func anAgentOrARefusalForgetsNothing() async throws {

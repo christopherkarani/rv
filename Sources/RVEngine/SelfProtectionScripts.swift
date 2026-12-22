@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 // Routes into rv that the launcher parser (`launchedCommandHeads`) does not
 // follow: a script an interpreter or runner executes, the command
@@ -70,6 +71,7 @@ func scriptReachesPastItself(_ launched: LaunchedCommand) -> Bool {
     {
         return true
     }
+    if let reach = plainPythonReach(launched) { return reach }
     if scriptViews(script).contains(where: { scriptTokens($0).contains(where: namesRVBinary) }) { return true }
     if outsideInputMarkers.contains(where: script.contains) { return true }
     if codeIdentifiers(script).contains(where: loaderIdentifiers.contains) { return true }
@@ -377,10 +379,24 @@ func readsProgramFromStdin(_ launched: LaunchedCommand) -> Bool {
         // A word after an option may be that option's value (bash alone
         // takes `-o x`, `-init-file x`, `--rcfile x`): keep looking.
         if index > 0, isOptionWord(operands[index - 1]), operands[index - 1].contains("=") == false { continue }
-        // The script operand; one that may expand to anything may be stdin.
-        return isUnmodelledOperand(operand)
+        // The script operand; one that may expand to anything may be stdin,
+        // unless it ends in a literal file name (`$R/rec.py`, `$S/t.sh`).
+        return isUnmodelledOperand(operand) && endsInLiteralFileName(operand) == false
     }
     return true
+}
+
+/// `$R/rec.py`, `"$S"/t.sh`: a word whose last path component is literal
+/// text holding a letter and a dot, never `stdin`, a descriptor number or
+/// a process substitution. Whatever the front expands to, the word names
+/// that file, not stdin.
+func endsInLiteralFileName(_ word: String) -> Bool {
+    let plain = word.filter { $0 != "\"" && $0 != "'" }
+    guard let slash = plain.lastIndex(of: "/"), plain.hasPrefix("<(") == false else { return false }
+    let name = plain[plain.index(after: slash)...]
+    return name.contains(".") && name.contains(where: \.isLetter)
+        && name.contains(where: { "$`*?[]{}()<>\\".contains($0) }) == false
+        && name.lowercased().contains("stdin") == false
 }
 
 /// `$X`, a backtick or a glob: may expand to any path, stdin included.
@@ -521,4 +537,64 @@ func carriesWrappedBareRV(_ text: String, givesPTY: Bool = false) -> Bool {
         if givesPTY || tokens.contains(where: ptyWords.contains) { return true }
         return zip(tokens, tokens.dropFirst()).contains { $0 == "env" && scrubsEnvironment($1) }
     }
+}
+
+// MARK: - Python that reads data or runs a named file
+
+/// For a plain Python run, whether it reaches past itself; nil when the run
+/// is not one this reads (another program, a launcher or assignment in
+/// front, an option outside `-IEsSuBOqbR`, `-W x`, `-X x`, a module, `-i`).
+///
+/// - `python3 -I -c PROG …` (isolated, so no module in the working
+///   directory shadows an import): PROG reads what it is given as data
+///   unless it can start a process or run code it builds
+///   (`pythonMayRunCode`), the same reading a heredoc program gets.
+///   `json.load(sys.stdin)` then cannot reach rv. Without `-I` this is nil.
+/// - `python3 FILE ARGS…`: FILE's text is not on the line at all; its
+///   arguments are what the line hands it. They reach past it only when
+///   they name rv with a weakening word (`carriesWeakeningRV`): a recorder
+///   told to run `rv pi` does not, one told to run `rv uninstall` does.
+func plainPythonReach(_ launched: LaunchedCommand) -> Bool? {
+    let argv = launched.guardArgv
+    guard let program = argv.first, isPythonHead(program), launched.launchers.isEmpty,
+          launched.assignments.isEmpty, launched.headIsDynamic == false, launched.truncated == false
+    else { return nil }
+    var index = 1
+    var isolated = false
+    while index < argv.count {
+        let word = argv[index]
+        if word == "-c" || matchesPythonFlags(word, endingIn: "c") {
+            guard index + 1 < argv.count else { return true }
+            // Without `-I` an inline program imports from the working
+            // directory first (`import json` runs a `json.py` there): it
+            // stays floored (`acceptedFloors`).
+            guard isolated || word.contains("I") else { return nil }
+            return pythonMayRunCode(argv[index + 1])
+        }
+        if matchesPythonFlags(word, endingIn: nil) {
+            isolated = isolated || word.contains("I")
+            index += 1
+            continue
+        }
+        if word == "-W" || word == "-X" { index += 2; continue }
+        if word.hasPrefix("-") { return nil }
+        // The script file: never stdin, never expanding to an option.
+        guard word.hasPrefix("<") == false, isStdinPath(word) == false,
+              isUnmodelledOperand(word) == false || endsInLiteralFileName(word)
+        else { return nil }
+        return carriesWeakeningRV(argv.dropFirst(index + 1).joined(separator: " "))
+    }
+    return nil
+}
+
+/// `-I`, `-IS`, `-Ic`: a cluster of the flags that leave stdin alone,
+/// optionally ending in `c`.
+private func matchesPythonFlags(_ word: String, endingIn last: Character?) -> Bool {
+    guard word.hasPrefix("-"), word.hasPrefix("--") == false, word.count > 1 else { return false }
+    var letters = Array(word.dropFirst())
+    if let last {
+        guard letters.last == last, letters.count > 1 else { return false }
+        letters.removeLast()
+    }
+    return letters.allSatisfy { "IEsSuBOqbR".contains($0) }
 }

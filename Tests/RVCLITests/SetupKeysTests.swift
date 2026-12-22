@@ -5,6 +5,9 @@ import RVPolicy
 import RVTheme
 import Testing
 @testable import RVCLI
+import RVDomain
+import RVIPC
+import Synchronization
 
 /// `rv setup keys` and the keys step after `rv setup`, end to end on a temp
 /// HOME with a fake keychain. Every value is fake, and every test checks
@@ -67,8 +70,7 @@ struct SetupKeysTests {
 
     func run(
         _ mode: SetupKeysRun.Mode, _ machine: Machine, environment: [String: String] = [:], tty: Bool = true,
-        answer: String? = "\n", owner: Bool = true, style: KeysPromptStyle = .questionThenPassword,
-        capture: CLIOutputCapture
+        answer: String? = "\n", owner: Bool = true, capture: CLIOutputCapture
     ) async throws -> Int32 {
         let secrets = machine.environment()
         return try await withCLIProcess(
@@ -76,8 +78,7 @@ struct SetupKeysTests {
             ownerAuthOutcome: owner ? .authenticated : nil, output: capture
         ) {
             await SetupKeysRun.run(
-                mode, home: machine.home, environment: environment, secrets: secrets, palette: colorOffPalette,
-                style: style)
+                mode, home: machine.home, environment: environment, secrets: secrets, palette: colorOffPalette)
         }
     }
 
@@ -99,11 +100,10 @@ struct SetupKeysTests {
         #expect(code == 0)
         #expect(capture.stdout == """
             ◆ rv found 2 keys · OPENAI_API_KEY in ~/.zshrc:3 · GITHUB_TOKEN from gh
-              Keep them? ⏎   password · ✓
-            ✓ Kept. Your agents can use them. They can't leak them.
+              Keep them? ⏎ ✓ Kept. Your agents can use them. They can't leak them.
             ◐ ~/.zshrc:3 still exports OPENAI_API_KEY · delete that line
             ◐ gh's login file still holds GITHUB_TOKEN · agents can read it
-            → rv run --secret OPENAI_API_KEY --secret GITHUB_TOKEN -- <command>
+            > Use them: rv run --secret OPENAI_API_KEY --secret GITHUB_TOKEN -- <command>
 
             """)
         #expect(capture.stderr.isEmpty)
@@ -124,29 +124,29 @@ struct SetupKeysTests {
         try expectNoValue(capture, machine)
     }
 
-    /// macOS (v6c): no question; the Touch ID sheet is the one question,
-    /// and no method is claimed afterwards (it may have been the password).
-    @Test func touchIDSheet_isTheOnlyQuestion() async throws {
+    /// New keys lose nothing, so the plain question is the only one: no
+    /// Touch ID sheet or password (a refused owner check changes nothing),
+    /// and nothing is kept without the answer.
+    @Test func newKeys_askOnePlainQuestion_andNoOwnerCheck() async throws {
         let machine = try Machine()
         defer { machine.tearDown() }
         let capture = CLIOutputCapture()
-        #expect(try await run(.explicit, machine, answer: nil, style: .touchIDSheet, capture: capture) == 0)
+        #expect(try await run(.explicit, machine, owner: false, capture: capture) == 0)
         #expect(capture.stdout.hasPrefix("""
             ◆ rv found 2 keys · OPENAI_API_KEY in ~/.zshrc:3 · GITHUB_TOKEN from gh
-            ✓ Kept. Your agents can use them. They can't leak them.
+              Keep them? ⏎ ✓ Kept. Your agents can use them. They can't leak them.
 
             """))
-        #expect(capture.stdout.contains("Keep them") == false)
-        #expect(capture.stdout.contains("Touch ID") == false)
+        #expect(capture.stdout.contains("password") == false)
+        #expect(capture.stderr.isEmpty)
         #expect(machine.stored("OPENAI_API_KEY") == Data(Self.fakeOpenAI.utf8))
 
-        let cancelled = try Machine()
-        defer { cancelled.tearDown() }
+        let unanswered = try Machine()
+        defer { unanswered.tearDown() }
         let refused = CLIOutputCapture()
-        #expect(try await run(.explicit, cancelled, answer: nil, owner: false, style: .touchIDSheet, capture: refused)
-            == OwnerConfirmation.refusalExitCode)
-        #expect(refused.stdout.hasSuffix("from gh\n  Nothing changed.\n→ rv setup keys\n"))
-        #expect(cancelled.stored("OPENAI_API_KEY") == nil)
+        #expect(try await run(.explicit, unanswered, answer: nil, capture: refused) == 0)
+        #expect(refused.stdout.hasSuffix("from gh\n  Keep them? ⏎   Nothing changed.\n> Ask again: rv setup keys\n"))
+        #expect(unanswered.stored("OPENAI_API_KEY") == nil)
     }
 
     /// Ctrl-D (end of input with no newline) and no answer at all are a no, never Enter.
@@ -156,7 +156,7 @@ struct SetupKeysTests {
         defer { machine.tearDown() }
         let capture = CLIOutputCapture()
         #expect(try await run(.explicit, machine, answer: answer, capture: capture) == 0)
-        #expect(capture.stdout.hasSuffix("  Keep them? ⏎   Nothing changed.\n→ rv setup keys\n"))
+        #expect(capture.stdout.hasSuffix("  Keep them? ⏎   Nothing changed.\n> Ask again: rv setup keys\n"))
         #expect(machine.stored("OPENAI_API_KEY") == nil)
     }
 
@@ -211,20 +211,9 @@ struct SetupKeysTests {
         defer { machine.tearDown() }
         let capture = CLIOutputCapture()
         #expect(try await run(.explicit, machine, answer: answer, capture: capture) == 0)
-        #expect(capture.stdout.hasSuffix("  Keep them? ⏎   Nothing changed.\n→ rv setup keys\n"))
+        #expect(capture.stdout.hasSuffix("  Keep them? ⏎   Nothing changed.\n> Ask again: rv setup keys\n"))
         #expect(machine.stored("OPENAI_API_KEY") == nil)
         #expect(try SecretsRun.configuration(machine.environment()).get().secrets.isEmpty)
-        try expectNoValue(capture, machine)
-    }
-
-    @Test func ownerRefused_keepsNothing_andExits77() async throws {
-        let machine = try Machine()
-        defer { machine.tearDown() }
-        let capture = CLIOutputCapture()
-        #expect(try await run(.explicit, machine, owner: false, capture: capture) == OwnerConfirmation.refusalExitCode)
-        #expect(capture.stderr.contains("needs owner authentication"))
-        #expect(capture.stdout.hasSuffix("  Nothing changed.\n→ rv setup keys\n"))
-        #expect(machine.stored("OPENAI_API_KEY") == nil)
         try expectNoValue(capture, machine)
     }
 
@@ -265,11 +254,11 @@ struct SetupKeysTests {
         #expect(machine.stored("OPENAI_API_KEY") == nil)
     }
 
-    @Test func afterSetup_ownerRefusalKeepsSetupsExitCode() async throws {
+    @Test func afterSetup_aNoKeepsSetupsExitCode() async throws {
         let machine = try Machine()
         defer { machine.tearDown() }
         let capture = CLIOutputCapture()
-        #expect(try await run(.afterSetup, machine, owner: false, capture: capture) == 0)
+        #expect(try await run(.afterSetup, machine, answer: "n\n", capture: capture) == 0)
         #expect(capture.stdout.hasPrefix("\n◆ rv found 2 keys · OPENAI_API_KEY in ~/.zshrc:3 · GITHUB_TOKEN from gh\n"))
         #expect(machine.stored("OPENAI_API_KEY") == nil)
     }

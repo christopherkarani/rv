@@ -84,12 +84,11 @@ struct LinuxCHookTests {
         process.waitUntilExit()
         let out = String(data: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         // No daemon in this probe: the C hook itself answers with the
-        // unreachable fallback (Grok has no ask primitive, so deny). Mint-on-deny needs a live
-        // service (pinned by HookReviewCeremonyTests + c-hook-proof AC-001),
-        // so no unlock code and no per-rule reason appear here.
+        // unreachable fallback (Grok has no ask primitive, so deny): the
+        // plain card, with no per-rule reason and no code.
         #expect(out.contains("\"decision\":\"deny\""))
-        #expect(out.contains("(rv.hook/unreachable)"))
-        #expect(allowOnceUnlockCode(in: out) == nil)
+        #expect(out.contains("rv wasn't running, so nothing ran"))
+        #expect(out.contains("rv unlock") == false)
         #expect(out.contains("git reset --hard") == false)
         #expect(out.contains("\"decision\":\"allow\"") == false)
         #expect(out.contains("RV_" + "BYPASS") == false)

@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Keeps an agent from adding ungoverned MCP servers by rewriting a host's
 /// MCP config (`MCPHostConfigPaths`) while rv's MCP gateway is in use. The
@@ -142,6 +143,15 @@ func mcpHostConfigUnmodeledWrite(
     for command in launched {
         if command.truncated || command.headIsDynamic { return true }
         let named = command.argv.dropFirst().contains(where: MCPHostConfigPaths.mentions)
+        // A sed `w` write the filesystem writer parse judges too: one that
+        // names a guarded file counts here as well, whatever else reads it.
+        if ["sed", "gsed"].contains(commandName(command.head)),
+           sedScriptTexts(Array(command.guardArgv.dropFirst())).contains(where: { script in
+               sedScriptEffects(script).writeTargets.contains(where: MCPHostConfigPaths.mentions)
+           })
+        {
+            return true
+        }
         switch classify(command) {
         case .reader, .modeled:
             continue

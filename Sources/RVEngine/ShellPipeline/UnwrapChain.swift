@@ -14,7 +14,20 @@ extension ShellPipeline {
         depth: Int,
         layers: [WrapperKind]
     ) -> UnwrapOutcome? {
-        let segments = splitSegments(maskNonExecutingHeredocBodies(text))
+        // A chain that ends in a heredoc-fed program (`cd dir; python3 -
+        // <<'EOF' … EOF`): that last segment keeps its body, so the
+        // program is judged as it would be alone instead of losing its
+        // body to the split.
+        // Commands after its terminator line (`… EOF` then `grep -n x f`)
+        // are segments of their own.
+        let segments: [String]
+        if let split = chainHeredocSplit(text) {
+            segments = (split.head.isEmpty ? [] : splitSegments(maskNonExecutingHeredocBodies(split.head)))
+                + [split.tail]
+                + (split.rest.isEmpty ? [] : splitSegments(maskNonExecutingHeredocBodies(split.rest)))
+        } else {
+            segments = splitSegments(maskNonExecutingHeredocBodies(text))
+        }
         // A single segment still differs from the text when a head was
         // stripped (`time sudo rm -r ~`), so its wrappers peel too.
         guard segments.count > 1 || segments.first != text else { return nil }
@@ -94,4 +107,148 @@ func peeledSegments(_ segment: String) -> [String] {
         return [segment]
     }
     return splitSegments(unwrapped.command.rawValue)
+}
+
+/// `text` cut before its last chain segment when that segment feeds a
+/// quoted heredoc and nothing follows the terminator line (`cd dir;
+/// python3 - <<'EOF' … EOF`): the head, and the segment with its body,
+/// both verbatim. Nil when the body cannot be placed, the delimiter is
+/// unquoted (the shell expands the body), the segment the split yields
+/// is not the header's literal tail, an earlier segment holds a heredoc
+/// too, or the segment is a pipe's right side.
+func chainHeredocTail(_ text: String) -> (head: String, tail: String)? {
+    guard let heredoc = locateHeredoc(text), heredoc.delimiterQuoted,
+          let range = heredoc.bodyRange
+    else { return nil }
+    let after = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+    guard after.isEmpty == false, after.contains(where: \.isWhitespace) == false else { return nil }
+    let header = String(heredoc.header.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
+    let segments = splitSegments(header)
+    guard segments.count > 1,
+          let last = segments.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+          last.contains("<<"), header.hasSuffix(last),
+          segments.dropLast().allSatisfy({ mayHoldHeredoc($0) == false })
+    else { return nil }
+    let cut = header.count - last.count
+    let head = String(text.prefix(cut))
+    let headEnd = head.reversed().drop(while: { $0 == " " || $0 == "\t" })
+    guard let separator = headEnd.first, separator == ";" || separator == "\n"
+            || (separator == "&" && headEnd.dropFirst().first == "&")
+            || (separator == "|" && headEnd.dropFirst().first == "|")
+    else { return nil }
+    return (head, String(text.dropFirst(cut)))
+}
+
+/// `chainHeredocTail`, or a quoted heredoc segment with commands after
+/// its terminator line (`cd dir && python3 - <<'EOF' … EOF` then `grep -n
+/// x f`): the chain before it (empty when it starts the text), the
+/// segment with its body up to its terminator line, and the text after
+/// that line, all verbatim. `rest` is empty only in the
+/// `chainHeredocTail` case. Nil under `chainHeredocTail`'s conditions on
+/// the head, or when the terminator line cannot be found.
+func chainHeredocSplit(_ text: String) -> (head: String, tail: String, rest: String)? {
+    if let split = chainHeredocTail(text) { return (split.head, split.tail, "") }
+    guard let heredoc = locateHeredoc(text), heredoc.delimiterQuoted, let range = heredoc.bodyRange,
+          text.hasPrefix(heredoc.header + "\n")
+    else { return nil }
+    let header = String(heredoc.header.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
+    let segments = splitSegments(header)
+    // The operator is read off the last segment alone: an earlier one
+    // holds no `<<` outside single quotes (`sed 's|[1<<20]|…|'`).
+    guard let last = segments.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+          last.contains("<<"), header.hasSuffix(last),
+          segments.dropLast().allSatisfy({ mayHoldHeredoc($0) == false }),
+          let operatorRange = HeredocAside.lastOperator(in: last),
+          let terminatorEnd = HeredocAside.terminatorEnd(
+              text, after: range.upperBound, operator: String(last[operatorRange])),
+          terminatorEnd < text.endIndex
+    else { return nil }
+    let rest = String(text[terminatorEnd...])
+    guard rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return nil }
+    let cut = header.count - last.count
+    let head = String(text.prefix(cut))
+    if head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+        let headEnd = head.reversed().drop(while: { $0 == " " || $0 == "\t" })
+        guard let separator = headEnd.first, separator == ";" || separator == "\n"
+                || (separator == "&" && headEnd.dropFirst().first == "&")
+                || (separator == "|" && headEnd.dropFirst().first == "|")
+        else { return nil }
+    }
+    let tailEnd = text.index(before: terminatorEnd)
+    let start = text.index(text.startIndex, offsetBy: cut)
+    return (head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : head,
+            String(text[start..<tailEnd]), rest)
+}
+
+/// Whether `segment` may open a heredoc: a `<<` anywhere but inside single
+/// quotes (`sed 's|[1<<20]|…|'` opens none). Any `<<` in a segment with a
+/// substitution counts: fails closed.
+private func mayHoldHeredoc(_ segment: String) -> Bool {
+    guard segment.contains("<<") else { return false }
+    // Quotes nest inside a substitution (`"$(echo "it's")"`): not followed here.
+    if segment.contains("$(") || segment.contains("`") { return true }
+    enum Quote { case bare, single, ansi, double }
+    var quote = Quote.bare
+    var chars = segment.makeIterator()
+    var previous: Character?
+    while let char = chars.next() {
+        let before = previous
+        previous = char
+        switch quote {
+        case .single:
+            if char == "'" { quote = .bare }
+        case .ansi:
+            if char == "\\" { _ = chars.next(); previous = nil } else if char == "'" { quote = .bare }
+        case .bare, .double:
+            if char == "\\" { _ = chars.next(); previous = nil; continue }
+            if char == "\"" { quote = quote == .double ? .bare : .double; continue }
+            if char == "'", quote == .bare { quote = before == "$" ? .ansi : .single; continue }
+            if char == "<", before == "<" { return true }
+        }
+    }
+    return false
+}
+
+/// An interpreter fed its program by a quoted heredoc, alone or as the
+/// last segment of a chain (`cd dir && python3 - <<'EOF' … EOF`), that
+/// the unwrap judges whole: it reads only (`.notWrapper`) or its effects
+/// peel to shell (`tee -- file`). `head` is the chain before it without
+/// its trailing separator (empty when alone); `program` is the segment
+/// with its body, verbatim. Its body lines are the interpreter's, not
+/// commands of their own. Nil for a shell fed a heredoc (its lines are
+/// commands), a program rv cannot judge, or text after the terminator
+/// (`interpreterHeredocChain` takes that).
+public func interpreterHeredocProgram(_ text: String) -> (head: String, program: String)? {
+    guard let chain = interpreterHeredocChain(text), chain.rest.isEmpty else { return nil }
+    return (chain.head, chain.program)
+}
+
+/// `interpreterHeredocProgram`, also with commands after the terminator
+/// line (`python3 - <<'EOF' … EOF` then `grep -n x f`): `rest` is that
+/// text, verbatim, read as commands of its own (empty when none).
+public func interpreterHeredocChain(_ text: String) -> (head: String, program: String, rest: String)? {
+    let split: (head: String, tail: String, rest: String)
+    if let chained = chainHeredocSplit(text) {
+        split = chained
+    } else if let heredoc = locateHeredoc(text), heredoc.delimiterQuoted, let range = heredoc.bodyRange,
+              splitSegments(heredoc.header).count == 1 {
+        let after = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard after.isEmpty == false, after.contains(where: \.isWhitespace) == false else { return nil }
+        split = ("", text, "")
+    } else {
+        return nil
+    }
+    switch peelExecutingSink(split.tail, workingDirectory: nil) {
+    case .notWrapper?:
+        break
+    case .next(_, let kind, _)? where kind == .python || kind == .node || kind == .ruby:
+        break
+    default:
+        return nil
+    }
+    var head = Substring(split.head)
+    while let last = head.last, last == " " || last == "\t" || last == "\n" || last == ";" || last == "&" || last == "|" {
+        head.removeLast()
+    }
+    return (String(head), split.tail, split.rest)
 }

@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVIPC
 
 struct AllowlistCommandRunTests {
     @Test func add_missingHome() async throws {
@@ -71,7 +72,8 @@ struct AllowlistCommandRunTests {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allowlist add: this makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal (rvd is not reachable to save it as a proposal). Nothing changed\n")
+        #expect(out.stderr == "✕ This makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal.\n\n"
+            + "  rvd is not reachable to save it as a proposal. Nothing changed.\n")
         #expect(AllowlistCLI.store(home: home).loadForValidate(workspacePath: nil) == .missing)
     }
 
@@ -100,7 +102,7 @@ struct AllowlistCommandRunTests {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allowlist add: store unavailable\n")
+        #expect(out.stderr == "✕ Store unavailable.\n")
     }
 
     @Test func add_invalidExistingTOML() async throws {
@@ -139,8 +141,8 @@ struct AllowlistCommandRunTests {
             }
         }
         #expect(out.stderr == """
-            rv allowlist add: could not write allowlist.toml
-            rv allowlist remove: could not write allowlist.toml
+            ✕ Could not write allowlist.toml.
+            ✕ Could not write allowlist.toml.
 
             """)
     }
@@ -162,7 +164,8 @@ struct AllowlistCommandRunTests {
                 try await tty.run()
             }
         }
-        #expect(out.stderr == "rv allowlist add-command: this makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal (rvd is not reachable to save it as a proposal). Nothing changed\n")
+        #expect(out.stderr == "✕ This makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal.\n\n"
+            + "  rvd is not reachable to save it as a proposal. Nothing changed.\n")
     }
 
     @Test func addCommand_lockAndParseErrors() async throws {
@@ -176,7 +179,7 @@ struct AllowlistCommandRunTests {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allowlist add-command: store unavailable\n")
+        #expect(out.stderr == "✕ Store unavailable.\n")
         try FileManager.default.removeItem(at: lock)
         let file = RVPolicyPaths.allowlistFile(inConfigDir: RVPolicyPaths.configDirectory(home: home))
         try "broken".write(to: file, atomically: true, encoding: .utf8)
@@ -204,11 +207,11 @@ struct AllowlistCommandRunTests {
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, ownerAuthOutcome: .authenticated, output: out) {
             var tty = try AllowlistRemove.parse(["core.git:reset-hard"])
-            await #expect(throws: ExitCode(2)) {
+            await #expect(throws: ExitCode(77)) {
                 try await tty.run()
             }
         }
-        #expect(out.stderr == "rv allowlist remove: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
+        #expect(out.stderr == "✕ Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal.\n")
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
             var ok = try AllowlistRemove.parse(["core.git:reset-hard"])
             try await ok.run()
@@ -246,7 +249,7 @@ struct AllowlistCommandRunTests {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allowlist remove: store unavailable\n")
+        #expect(out.stderr == "✕ Store unavailable.\n")
         try FileManager.default.removeItem(at: lock)
         let file = RVPolicyPaths.allowlistFile(inConfigDir: RVPolicyPaths.configDirectory(home: home))
         try FileManager.default.createDirectory(

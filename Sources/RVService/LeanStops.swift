@@ -113,7 +113,7 @@ enum LeanStops {
             // A dynamic command head the reader claims as a write
             // (`flock f -c 'true; $(printf rm) -rf ~'`) is a program rv
             // cannot name, never a write to cut.
-            let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command))
+            guard let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command)) else { return false }
             return actions.isEmpty == false
                 && actions.allSatisfy { action in
                     action.targets.contains(where: { heads.contains($0.apparent) }) == false
@@ -126,7 +126,7 @@ enum LeanStops {
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?, .unresolvedPath?:
             guard let action = result.analysis.filesystemAction else { return false }
-            let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command))
+            guard let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command)) else { return false }
             return action.targets.contains(where: { heads.contains($0.apparent) }) == false
                 && cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
         default:
@@ -178,7 +178,11 @@ enum LeanStops {
         var copies: [CopyFirst] = []
         var wholeCut = isCut(result, command: command.rawValue, cwd: cwd, home: home)
         if wholeCut, deny.ruleID == homeRedirectRule {
-            copies += homeRedirectCopies(command.rawValue, cwd: cwd, home: home)
+            // Every file the command replaces, the writes beside the
+            // redirect too (`cp … ~/Documents/x > ~/logs/a.log`), is copied
+            // first; when rv can't list them, the cut doesn't hold.
+            guard let kept = homeRedirectCut(command.rawValue, cwd: cwd, home: home, verdict: nil) else { return nil }
+            copies += kept
         }
         if let target = copyFirstTarget(result, segment: command.rawValue) {
             guard let cwd else { return nil }
@@ -187,9 +191,16 @@ enum LeanStops {
         }
         // A chain whose first command a plain launcher runs (`nohup a > log
         // 2>&1 & b`) reads as that launcher around the compound: its
-        // segments decide, as for any compound.
+        // segments decide, as for any compound. So does a pipe into
+        // `xargs` of a command rv cannot name whole (`git ls-files | xargs
+        // file`): the `xargs file` segment is read on its own like the rest.
+        // So does a chain with an interpreter program the unwrap read
+        // through (`cd x && python3 - <<'EOF' … EOF`, `cd x; perl -pi -e
+        // 's/a/b/' f`): each segment is read on its own, and so is each
+        // command the program peels to.
         let compound = result.analysis.innermost == .unknown
-            && result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout].contains($0) }
+            && (result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout, .xargs].contains($0) }
+                || result.analysis.wrappers.allSatisfy { [.python, .node, .ruby, .perl].contains($0) })
         if compound == false, wholeCut == false { return nil }
         guard let segmentVerdict else { return nil }
         // A data heredoc's lines (`<?xml …?>`) are no segments of their own.
@@ -213,7 +224,7 @@ enum LeanStops {
             guard let tracked = trackedWritesOnly(
                 command, cwd: cwd, home: home, cleanedTemporary: temporary.flatMap(\.targets))
             else { return nil }
-            cutSegment = cutSegment || (tracked && result.analysis == .unknown && isWriteRule(deny.ruleID))
+            cutSegment = cutSegment || (tracked && (result.analysis == .unknown || compound) && isWriteRule(deny.ruleID))
         }
         for segment in segments {
             if temporary.contains(where: { $0.segment == segment }) {
@@ -350,11 +361,24 @@ enum LeanStops {
     /// Whether `segment` may move the shell: any word is a directory verb
     /// (`cd ~`, `command cd ~`, `time pushd x`), or its head is one the
     /// shell expands first (`$(echo cd)`, `c\d`, `[c]d`). Erring wide only
-    /// reads more commands in the folder the move leaves.
+    /// reads more commands in the folder the move leaves. Plain `NAME=value`
+    /// words alone run no command in this shell, whatever the value: a
+    /// `$(…)` in it runs in a subshell (`T=$(mktemp -d)`), and the commands
+    /// inside are segments of their own.
     private static func changesDirectory(_ segment: String) -> Bool {
-        if ShellPipeline.tokenize(segment).contains(where: { directoryVerbs.contains($0.lexeme) }) { return true }
+        let words = ShellPipeline.tokenize(segment)
+        if words.contains(where: { directoryVerbs.contains($0.lexeme) }) { return true }
+        if words.isEmpty == false, words.allSatisfy(isPlainAssignment) { return false }
         guard let head = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first else { return false }
         return head.contains(where: { "$`\\*?[{'\"".contains($0) })
+    }
+
+    /// An unquoted `NAME=value` word.
+    private static func isPlainAssignment(_ word: ShellPipeline.Token) -> Bool {
+        guard word.wasQuoted == false, let equals = word.lexeme.firstIndex(of: "=") else { return false }
+        let name = word.lexeme[..<equals]
+        guard let first = name.first, first == "_" || (first.isASCII && first.isLetter) else { return false }
+        return name.allSatisfy { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
     }
 
     /// A target rv can name for sure: an absolute path from no variable,
@@ -378,11 +402,22 @@ enum LeanStops {
         switch action {
         case .delete, .read:
             return false
+        case .move where action.targets.contains(where: movesThroughShellText):
+            // `mv f 'a;b' "$T"`: the pack's `mv-dynamic-path` reads the
+            // view, where a quoted `;`, `|` or line break ends the
+            // command before `$T`. The quote-aware parse still sees it.
+            return false
         case .create, .overwrite, .chmod, .move:
             return action.targets.allSatisfy {
                 $0.protectedMatch == nil && isGitPath($0) == false && namesStartupPlace($0.canonical) == false
             }
         }
+    }
+
+    /// A move operand the shell expands or unescapes (`$T`, `` `x` ``,
+    /// `a\b`): what `mv-dynamic-path` stops when it can see it.
+    private static func movesThroughShellText(_ target: FilesystemTarget) -> Bool {
+        target.apparent.contains(where: { "$`\\".contains($0) })
     }
 
     /// Sources at least two levels below `home`, the destination strictly

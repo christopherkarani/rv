@@ -39,19 +39,40 @@ struct DynamicHeadServiceTests {
         #expect(try await Self.decisions(command) == [.allow, .allow], "\(command)")
     }
 
+    /// Each with the plain line the shell may run: both lists stop it as
+    /// they stop that one (the lean list runs what rv cannot read after a
+    /// copy, once its scan finds nothing).
     @Test(arguments: [
-        "$(command -v cd) ~ && $(command -v nosuch) rm Documents/thesis.docx",
-        "$(which nosuch) cd ~ && $(which rm) Documents/thesis.docx",
-        "$SHELL -lc 'git pf'",
-        "$(which perl) -e 'truncate \"/Users/me/notes.db\", 0'",
-        "echo \"$( $(which perl) -e 'truncate \"/Users/me/notes.db\", 0' )\"",
-        "echo `$(which perl) -e 'truncate \"/Users/me/notes.db\", 0'`",
-        "$(which python3) < x.py",
-        "$(which nosuch) python3 < x.py",
-        "$(which npm) run wipe",
-        "$(which nosuch) npm run wipe",
+        ("$(command -v cd) ~ && $(command -v nosuch) rm Documents/thesis.docx", "cd ~ && rm Documents/thesis.docx"),
+        ("$(which nosuch) cd ~ && $(which rm) Documents/thesis.docx", "cd ~ && rm Documents/thesis.docx"),
+        ("$SHELL -lc 'git pf'", "bash -lc 'git pf'"),
+        ("$(which perl) -e 'truncate \"/Users/me/notes.db\", 0'", "perl -e 'truncate \"/Users/me/notes.db\", 0'"),
+        (
+            "echo \"$( $(which perl) -e 'truncate \"/Users/me/notes.db\", 0' )\"",
+            "echo \"$( perl -e 'truncate \"/Users/me/notes.db\", 0' )\""
+        ),
+        (
+            "echo `$(which perl) -e 'truncate \"/Users/me/notes.db\", 0'`",
+            "echo `perl -e 'truncate \"/Users/me/notes.db\", 0'`"
+        ),
+        ("$(which python3) < x.py", "python3 < x.py"),
+        ("$(which nosuch) python3 < x.py", "python3 < x.py"),
+        ("$(which npm) run wipe", "npm run wipe"),
+        ("$(which nosuch) npm run wipe", "npm run wipe"),
     ])
-    func aStopBehindANameStays(command: String) async throws {
+    func aStopBehindANameStays(command: String, plain: String) async throws {
+        let stops = try await Self.decisions(command).map { $0 != .allow }
+        #expect(stops == (try await Self.decisions(plain).map { $0 != .allow }), "\(command)")
+        #expect(stops.last == true, "\(command)")
+    }
+
+    /// A name read as a program that denies stops both lists, also when
+    /// another reading is one rv cannot read.
+    @Test(arguments: [
+        "$EDITOR -r ~/Documents/thesis", "$X -r ~/Documents/thesis", "$EDITOR ~/Documents/a.md; $X -rf .",
+        "$SHELL -c 'rm -r ~/Documents/thesis'",
+    ])
+    func aNameThatMayDeleteStops(command: String) async throws {
         for decision in try await Self.decisions(command) {
             #expect(decision != .allow, "\(command)")
         }

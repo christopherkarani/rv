@@ -145,10 +145,12 @@ enum TuneExport {
         }
     }
 
+    /// A command `SecretResidue` doubts is left out: the export feeds
+    /// judge training, and a row that may still hold a key never leaves.
     static func rows(_ labels: [TuneLabel]) -> [Row] {
         var latest: [String: TuneLabel] = [:]
         var order: [String] = []
-        for label in labels {
+        for label in labels where SecretResidue.mayHoldSecret(label.command) == false {
             if latest[label.command] == nil { order.append(label.command) }
             if let kept = latest[label.command], kept.time > label.time { continue }
             latest[label.command] = label

@@ -4,13 +4,14 @@ import Testing
 import RVDomain
 import RVPolicy
 import RVService
+import RVPacks
 
 @Suite struct PacksFacadeTests {
-    @Test func packsJSON_freshHomeHasDayOneEnabledOfNinetyFive() throws {
+    @Test func packsJSON_freshHomeHasDayOneEnabledOfEightyNine() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         let snapshot = try PacksFacade.list(home: home)
-        #expect(snapshot.totalCount == 95)
+        #expect(snapshot.totalCount == 89)
         #expect(snapshot.enabledCount == dayOnePackIDs.count)
         #expect(Set(snapshot.packs.filter(\.enabled).map(\.id)) == Set(dayOnePackIDs))
     }
@@ -30,16 +31,19 @@ import RVService
         #expect(!ids.contains("database.redis"))
     }
 
-    @Test func enablePresetAndUnknownFailsWithoutWrite() throws {
+    @Test func enableCategoryAndUnknownFailsWithoutWrite() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
 
-        let preset = try PacksFacade.enable(home: home, ids: ["careful_company_running_windows"])
-        #expect(preset.enabledCount == 35)
-        #expect(!Set(try PacksFacade.effectiveIDs(home: home).map(\.rawValue)).contains("windows.filesystem"))
+        let category = try PacksFacade.enable(home: home, ids: ["kubernetes"])
+        #expect(category.enabledCount == dayOnePackIDs.count + 3)
 
         let before = try PacksConfigStore.load(home: home)
 
+        // The Windows preset is gone: naming it is an unknown name.
+        #expect(throws: PacksCommandError.unknownID(.id(PackID(rawValue: "careful_company_running_windows")))) {
+            _ = try PacksFacade.enable(home: home, ids: ["careful_company_running_windows"])
+        }
         #expect(throws: PacksCommandError.unknownID(.id(PackID(rawValue: "windows.filesystem")))) {
             _ = try PacksFacade.enable(home: home, ids: ["windows.filesystem"])
         }
@@ -110,9 +114,9 @@ import RVService
         try Data([0xFF, 0xFE, 0x5B, 0x70]).write(to: PacksConfigStore.configURL(home: home))
         let ids = try PacksFacade.effectiveIDs(home: home)
         #expect(ids.contains(PackID(rawValue: "cloud.aws")))
-        #expect(ids.count == 95)
+        #expect(ids.count == 89)
         let snapshot = try PacksFacade.list(home: home)
-        #expect(snapshot.enabledCount == 95)
+        #expect(snapshot.enabledCount == 89)
     }
 
     @Test func effectiveIDs_permissionDeniedParentFailsClosedToEveryPack() throws {
@@ -131,7 +135,7 @@ import RVService
         // read. That must not read as "no config" (day-one).
         let ids = try PacksFacade.effectiveIDs(home: home)
         #expect(ids.contains(PackID(rawValue: "cloud.aws")))
-        #expect(ids.count == 95)
+        #expect(ids.count == 89)
         #expect(throws: PacksConfigError.unreadable) {
             _ = try PacksConfigStore.load(home: home)
         }
@@ -176,7 +180,7 @@ import RVService
 
         _ = try PacksFacade.enable(home: home, selections: [
             .category("kubernetes"),
-            .preset("careful_company_running_windows"),
+            .category("database"),
             .id(PackID(rawValue: "strict_git")),
         ])
         _ = try PacksFacade.disable(home: home, selections: [.id(PackID(rawValue: "core.git"))])
@@ -184,7 +188,7 @@ import RVService
         let text = try String(contentsOf: url, encoding: .utf8)
         let config = PacksConfigStore.parse(text)
         #expect(config.enabled == [
-            "careful_company_running_windows",
+            "database",
             "kubernetes",
             "strict_git",
         ])
@@ -193,13 +197,35 @@ import RVService
         let snapshot = try PacksFacade.list(home: home)
         let enabled = Set(snapshot.packs.filter(\.enabled).map(\.id.rawValue))
         #expect(enabled.contains("kubernetes.helm"))
-        #expect(enabled.contains("careful_company_running_windows.chat"))
+        #expect(enabled.contains("database.sqlite"))
         #expect(enabled.contains("strict_git"))
         #expect(!enabled.contains("core.git"))
-        #expect(!enabled.contains("windows.filesystem"))
-        // day-one without core.git + kubernetes×3 + ccw category∪preset×32 + strict_git
-        #expect(snapshot.enabledCount == dayOnePackIDs.count - 1 + 3 + 32 + 1)
-        #expect(snapshot.totalCount == 95)
+        // day-one without core.git + kubernetes×3 + database×8 + strict_git
+        #expect(snapshot.enabledCount == dayOnePackIDs.count - 1 + 3 + 8 + 1)
+        #expect(snapshot.totalCount == 89)
+    }
+
+    /// An old `[packs]` line naming the retired Windows preset or a pack
+    /// of it reads as nothing: no problem reported, every other change
+    /// still goes through, and the rest of the line still applies.
+    @Test func retiredWindowsNamesInConfigAreIgnoredQuietly() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        try PacksConfigStore.save(
+            PacksConfig(
+                enabled: ["careful_company_running_windows", "careful_company_running_windows.chat", "cloud.aws"],
+                disabled: ["careful_company_running_windows.upload"]
+            ),
+            home: home
+        )
+        #expect(try PacksFacade.configProblems(home: home).isEmpty)
+        let ids = Set(try PacksFacade.effectiveIDs(home: home).map(\.rawValue))
+        #expect(ids.contains("cloud.aws"))
+        #expect(ids.contains { $0.hasPrefix("careful_company_running_windows") } == false)
+        #expect(ids.contains("backup.borg") == false)
+        let changed = try PacksFacade.enable(home: home, ids: ["database.sqlite"])
+        #expect(changed.enabledCount == dayOnePackIDs.count + 2)
+        try PacksFacade.preflight(home: home, ids: ["database.redis"])
     }
 
     @Test func stringVerbArgsAndTokenArgsAgree() throws {

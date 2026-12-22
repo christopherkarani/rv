@@ -105,11 +105,12 @@ enum BoxDefaultText {
             + ["  \(Glyph.next.rawValue) Undo: rv box default off"]
     ).joined(separator: "\n") + "\n"
 
-    /// What off means, said truly: `rv opencode` always runs in its own
-    /// workspace; off only drops rv box's front door and the review.
-    static let offMeans = "rv opencode keeps its own workspace without a review, and other agents start in a box only with rv box"
+    /// What off means, said truly: `rv opencode`, like `rv claude`, always
+    /// starts in a box; off only leaves its changes there until
+    /// `rv box done` instead of reviewing them on the way out.
+    static let offMeans = "boxed agents leave their changes in the box until rv box done"
 
-    static let turnedOff = "  \(Glyph.done.rawValue) Boxed by default is off. rv opencode keeps its own workspace without a review, and other agents start in a box only with rv box.\n"
+    static let turnedOff = "  \(Glyph.done.rawValue) Boxed by default is off. Boxed agents leave their changes in the box until rv box done.\n"
         + "  \(Glyph.next.rawValue) Turn it back on: rv box default on\n"
 
     static func already(on: Bool) -> String {

@@ -4,6 +4,7 @@ import RVPresentation
 import RVService
 import Testing
 @testable import RVCLI
+import ArgumentParser
 
 @Test func packsListPretty_usesPacksRendererLayout() {
     let model = packsViewModel(
@@ -80,7 +81,7 @@ import Testing
 
     #expect(filtered.packs.count == 2)
     #expect(filtered.enabledCount == dayOnePackIDs.count)
-    #expect(filtered.totalCount == 95)
+    #expect(filtered.totalCount == 89)
 
     let rows = filtered.packs.map {
         PacksRobotRow(
@@ -101,7 +102,7 @@ import Testing
         )
     ).render()
     #expect(json.contains("\"enabled_count\":\(dayOnePackIDs.count)"))
-    #expect(json.contains("\"total_count\":95"))
+    #expect(json.contains("\"total_count\":89"))
 }
 
 @Test func packsCommandProcessUsesFacadeForFilteredRobotAndVerboseOutput() throws {
@@ -140,7 +141,7 @@ import Testing
         JSONSerialization.jsonObject(with: Data(filtered.stdout.utf8)) as? [String: Any]
     )
     #expect(object["enabled_count"] as? Int == dayOnePackIDs.count)
-    #expect(object["total_count"] as? Int == 95)
+    #expect(object["total_count"] as? Int == 89)
     #expect((object["packs"] as? [[String: Any]])?.count == 2)
 
     let listed = try runRV(

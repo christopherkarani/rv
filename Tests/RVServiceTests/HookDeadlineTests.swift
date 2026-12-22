@@ -115,7 +115,8 @@ struct HookDeadlineTests {
         #expect(env.allowOnceRows().isEmpty)
         #expect(env.denialRecords().isEmpty)
 
-        // Control: the same consult inside the budget does write them.
+        // Control: the same consult inside the budget logs its stop, and
+        // still files no pending row or code (no asks in the free product).
         let inTime = await env.runtime.dispatch(
             IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: Self.askStdin))),
             context: peerHookContext(),
@@ -125,9 +126,9 @@ struct HookDeadlineTests {
             Issue.record("expected hookEvaluate, got \(inTime.result)")
             return
         }
-        #expect(reply.stdout.contains("timed out") == false)
-        #expect(try await env.pending.list(now: Self.now).count == 1)
-        #expect(env.allowOnceRows().isEmpty == false)
+        #expect(reply.stdout.contains(lateWords) == false)
+        #expect(try await env.pending.list(now: Self.now).isEmpty)
+        #expect(env.allowOnceRows().isEmpty)
         #expect(env.denialRecords().isEmpty == false)
     }
 
@@ -135,7 +136,7 @@ struct HookDeadlineTests {
         let env = try DeadlineEnv()
         defer { env.tearDown() }
         let deadline = HookDeadline(receivedAt: .now, budget: .milliseconds(200))
-        let world = hookWorld(
+        var world = hookWorld(
             evaluate: { command, _ in
                 // The evaluation itself outlives the budget.
                 try? await Task.sleep(for: .milliseconds(400))
@@ -153,6 +154,10 @@ struct HookDeadlineTests {
                 Issue.record("pending row must not be written past the deadline")
             }
         )
+        world.countStop = { _ in
+            Issue.record("the stop must not be counted past the deadline")
+            return 1
+        }
         let gated = HookEvaluateWorld.deadlineGuarded(world)
         let reply = try await HookDoor.run(
             host: .pi, stdin: Self.askStdin, world: gated, deadline: deadline)
@@ -160,7 +165,7 @@ struct HookDeadlineTests {
         let json = try #require(
             JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any])
         #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("timed out"))
+        #expect(reply.stdout.contains(lateWords))
     }
 
     /// The budget runs out after the pre-spend check but before the spend:
@@ -198,7 +203,7 @@ struct HookDeadlineTests {
 
         #expect(deadline.hasTripped)
         #expect(await env.grantStillLive())
-        #expect(reply.stdout.contains("timed out"))
+        #expect(reply.stdout.contains(lateWords))
     }
 
     @Test func inTimeHookEvaluateStillConsumesTheGrant() async throws {
@@ -215,10 +220,13 @@ struct HookDeadlineTests {
             Issue.record("expected hookEvaluate, got \(wire.result)")
             return
         }
-        #expect(reply.stdout.contains("timed out") == false)
+        #expect(reply.stdout.contains(lateWords) == false)
         #expect(await env.grantStillLive() == false)
     }
 }
+
+/// The hook-call stop's words when rvd's answer comes too late.
+private let lateWords = "rv didn't answer in time, so nothing ran"
 
 private func assertDeny(_ wire: IPCResponse) throws {
     guard case .hookEvaluate(let reply) = wire.result else {
@@ -228,7 +236,7 @@ private func assertDeny(_ wire: IPCResponse) throws {
     let json = try #require(
         JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any])
     #expect(json["decision"] as? String == "deny")
-    #expect(reply.stdout.contains("timed out"))
+    #expect(reply.stdout.contains(lateWords))
 }
 
 private struct DeadlineEnv {

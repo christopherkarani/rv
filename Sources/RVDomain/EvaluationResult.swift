@@ -281,7 +281,8 @@ public struct EvaluationResult: Sendable, Equatable {
     /// (`$(which perl) -e …`): the texts a later check reads for it
     /// (`readings(of:)`). The first stands for the written line, with the
     /// names it gives in place; the rest are what else the shell may run.
-    /// Empty when the written text says it all. In-process only.
+    /// On a stop, the readings rv could not read or no judge scored. Empty
+    /// when the written text says it all. In-process only.
     public var headReadings: [ShellCommand] = []
 
     /// The texts a check of this allow reads for the `written` command.

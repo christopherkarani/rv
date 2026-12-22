@@ -5,6 +5,7 @@ import RVIsolation
 import RVTheme
 import Testing
 @testable import RVCLI
+import RVPresentation
 
 /// `rv box`'s functional core: argument resolution, project root, profile
 /// choice, launch shape and the exact words, all without a workspace host.
@@ -125,11 +126,11 @@ struct BoxPlanTests {
             Issue.record("expected refusals")
             return
         }
-        #expect(dash.text == "✕ Nothing to run after --.\n  → rv box --help\n")
-        #expect(flag.text == "✕ rv box has no --foo option.\n  → rv box --help\n")
-        #expect(name.text == "✕ my agent isn't an agent name.\n  → rv box -- 'my agent'\n")
-        #expect(setup.text == "✕ Only Mac boxes need a setup.\n  → rv box setup mac\n")
-        #expect(walls.text == "✕ Pick one wall: --linux or --mac.\n  → rv box --linux claude\n")
+        #expect(dash.text == "✕ Nothing to run after --.\n  > rv box --help\n")
+        #expect(flag.text == "✕ rv box has no --foo option.\n  > rv box --help\n")
+        #expect(name.text == "✕ my agent isn't an agent name.\n  > rv box -- 'my agent'\n")
+        #expect(setup.text == "✕ Only Mac boxes need a setup.\n  > rv box setup mac\n")
+        #expect(walls.text == "✕ Pick one wall: --linux or --mac.\n  > rv box --linux claude\n")
         #expect([dash, flag, name, setup, walls].allSatisfy { $0.exitCode == 64 })
     }
 
@@ -137,19 +138,19 @@ struct BoxPlanTests {
     func ignoredFlags() throws {
         let shellProfile = try Self.refusal(Self.start(profile: "main", []))
         #expect(shellProfile.text
-            == "✕ The box shell picks its own profile; --profile needs something to run.\n  → rv box --profile main claude\n")
+            == "✕ The box shell picks its own profile; --profile needs something to run.\n  > rv box --profile main claude\n")
         let shellVM = try Self.refusal(Self.start(linux: true, []))
         #expect(shellVM.text
-            == "✕ The box shell runs in the cage; --linux and --mac need something to run.\n  → rv box --linux -- sh\n")
+            == "✕ The box shell runs in the cage; --linux and --mac need something to run.\n  > rv box --linux -- sh\n")
         #expect(BoxPlan.checkFlags(linux: true, mac: false, profile: nil, target: .list([]))?.text
-            == "✕ rv box list takes no --linux, --mac or --profile.\n  → rv box list\n")
+            == "✕ rv box list takes no --linux, --mac or --profile.\n  > rv box list\n")
         #expect(BoxPlan.checkFlags(linux: false, mac: false, profile: "x", target: .setupMac)?.exitCode == 64)
         #expect(BoxPlan.checkFlags(linux: false, mac: false, profile: nil, target: .list(["--json"])) == nil)
     }
 
     @Test("a wall or profile flag after list or setup mac gets the same refusal as before it")
     func flagsAfterListOrSetup() throws {
-        let listText = "✕ rv box list takes no --linux, --mac or --profile.\n  → rv box list\n"
+        let listText = "✕ rv box list takes no --linux, --mac or --profile.\n  > rv box list\n"
         for words in [["list", "--linux"], ["list", "--mac", "--json"], ["list", "--json", "--profile", "main"], ["list", "--profile=main"]] {
             let parsed = try #require(try RV.parseAsRoot(["box"] + words) as? BoxCommand)
             #expect(parsed.words == words)
@@ -162,13 +163,13 @@ struct BoxPlanTests {
         guard case .failure(let setup) = BoxPlan.target(["setup", "mac", "--linux"]) else {
             Issue.record("setup mac --linux was not refused"); return
         }
-        #expect(setup.text == "✕ rv box setup mac takes no --linux, --mac or --profile.\n  → rv box setup mac\n")
+        #expect(setup.text == "✕ rv box setup mac takes no --linux, --mac or --profile.\n  > rv box setup mac\n")
         guard case .failure(let stray) = BoxPlan.target(["list", "--frob"]),
               case .failure(let word) = BoxPlan.target(["list", "all"]) else {
             Issue.record("stray list words were not refused"); return
         }
-        #expect(stray.text == "✕ rv box list has no --frob option.\n  → rv box list\n")
-        #expect(word.text == "✕ rv box list takes no all.\n  → rv box list\n")
+        #expect(stray.text == "✕ rv box list has no --frob option.\n  > rv box list\n")
+        #expect(word.text == "✕ rv box list takes no all.\n  > rv box list\n")
         #expect(BoxPlan.target(["list", "--json"]) == .success(.list(["--json"])))
         #expect(BoxPlan.target(["list", "--help"]) == .success(.list(["--help"])))
         // Every word the list check lets through, BoxListCommand parses.
@@ -214,7 +215,7 @@ struct BoxPlanTests {
         #expect(BoxPlan.projectRoot(from: Self.home, home: Self.home, hasGitEntry: { _ in true }) == .failure(expected))
         #expect(BoxPlan.projectRoot(from: Self.home + "/", home: Self.home, hasGitEntry: { _ in true }) == .failure(expected))
         let above = try Self.refusal(Self.start(["claude"], Self.surroundings(in: "/Users", repos: [])))
-        #expect(above.text == "✕ /Users holds your home folder, so it can't be a box.\n  → cd into a project folder, then run rv box again\n")
+        #expect(above.text == "✕ /Users holds your home folder, so it can't be a box.\n  > cd into a project folder, then run rv box again\n")
         // A repo at /Users would not help: the folder itself is refused first.
         #expect(BoxPlan.projectRoot(from: "/Users", home: Self.home, hasGitEntry: { _ in true }) == .failure(
             BoxRefusal(why: "/Users holds your home folder, so it can't be a box.", fix: BoxPlan.elsewhere)))
@@ -222,14 +223,14 @@ struct BoxPlanTests {
             Issue.record("/ must refuse")
             return
         }
-        #expect(root.text == "✕ The root folder can't be a box.\n  → cd into a project folder, then run rv box again\n")
-        #expect(BoxPlan.missingFolder.text == "✕ This folder no longer exists.\n  → cd into a project folder, then run rv box again\n")
+        #expect(root.text == "✕ The root folder can't be a box.\n  > cd into a project folder, then run rv box again\n")
+        #expect(BoxPlan.missingFolder.text == "✕ This folder no longer exists.\n  > cd into a project folder, then run rv box again\n")
     }
 
     @Test("no passwd home, no box")
     func noHome() {
         #expect(BoxPlan.projectRoot(from: Self.app, home: nil, hasGitEntry: { _ in true }) == .failure(BoxPlan.noHome))
-        #expect(BoxPlan.noHome.text == "✕ rv can't find your home folder, so it can't keep it out of a box.\n  → rv doctor\n")
+        #expect(BoxPlan.noHome.text == "✕ rv can't find your home folder, so it can't keep it out of a box.\n  > rv doctor\n")
     }
 
     /// macOS: `/Users` is a firmlink into the Data volume, so the same
@@ -326,7 +327,7 @@ struct BoxPlanTests {
             Issue.record("ambiguous profiles must refuse")
             return
         }
-        #expect(refusal.text == "✕ 2 profiles serve claude here: a, b.\n  → rv box --profile a claude\n")
+        #expect(refusal.text == "✕ 2 profiles serve claude here: a, b.\n  > rv box --profile a claude\n")
     }
 
     @Test("--profile must serve this project; the rv init fix names a free id")
@@ -343,7 +344,7 @@ struct BoxPlanTests {
             Issue.record("a profile that does not serve this project must refuse")
             return
         }
-        #expect(taken.text == "✕ No profile site serves /Users/chris/code/app.\n  → rv init --profile-id site-2\n")
+        #expect(taken.text == "✕ No profile site serves /Users/chris/code/app.\n  > rv init --profile-id site-2\n")
         #expect(fresh.fix == "rv init --project /Users/chris/code/app --profile-id x")
         #expect(BoxPlan.freeProfileID("main", policy: .empty) == "main")
         #expect(BoxPlan.freeProfileID("main", policy: RuntimeResourcePolicy(profiles: [main, Self.profile("main-2")])) == "main-3")
@@ -366,7 +367,7 @@ struct BoxPlanTests {
         let refused = try Self.refusal(Self.start(
             linux: true, profile: "main", ["claude"],
             Self.surroundings(policy: RuntimeResourcePolicy(profiles: [initStyle]))))
-        #expect(refused.text == "✕ Profile main shares host files, which a VM box can't see.\n  → rv box --profile main claude\n")
+        #expect(refused.text == "✕ Profile main shares host files, which a VM box can't see.\n  > rv box --profile main claude\n")
     }
 
     // MARK: Launch
@@ -397,7 +398,7 @@ struct BoxPlanTests {
             ["claude"], Self.surroundings(policy: RuntimeResourcePolicy(profiles: [main]), path: planted)))
         #expect(refusal.text == """
             ✕ The claude on your PATH is inside this project, so it can't have profile main's keys.
-              → link claude in profile main (executableLinks in ~/.config/rv/runtime-resources.json)
+              > link claude in profile main (executableLinks in ~/.config/rv/runtime-resources.json)
 
             """)
         // A symlink outside that resolves inside counts too.
@@ -436,7 +437,7 @@ struct BoxPlanTests {
     @Test("a missing agent is one line and one fix")
     func agentMissing() throws {
         let refusal = try Self.refusal(Self.start(["codex"]))
-        #expect(refusal.text == "✕ No codex on your PATH.\n  → rv box -- /full/path/to/codex\n")
+        #expect(refusal.text == "✕ No codex on your PATH.\n  > rv box -- /full/path/to/codex\n")
         #expect(refusal.exitCode == 1)
     }
 
@@ -502,39 +503,27 @@ struct BoxPlanTests {
         let launch = Self.launchFor(.cage, keys: .placeholders(["ANTHROPIC_API_KEY"]))
         #expect(BoxPlan.headerLine(launch, home: Self.home) == "◆ rv · box for ~/code/app\n")
         #expect(BoxPlan.launchedLines(launch, seconds: 0.43, home: Self.home, workingDirectory: Self.app) == """
-              ✓ sealed    writes stay in the box until you bring them home
+              ✓ sealed    writes land when the box ends · rv undo takes them back
               ✓ keys      ANTHROPIC_API_KEY via rv · the value never enters
               ✓ network   public HTTPS through rv · LAN closed
               ready in 0.4 s
 
             """)
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.app, home: Self.home)
-            == "  → bring it home: rv box done\n")
-        // rv box done finds the box from anywhere inside the project.
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.app + "/src", home: Self.home)
-            == "  → bring it home: rv box done\n")
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.home, home: Self.home)
-            == "  → bring it home: cd ~/code/app && rv box done\n")
     }
 
     @Test("Claude in the micro-VM: the boxed resume stands in for Claude's own hint")
-    func exitLineOffersTheBoxedResume() {
+    func theBoxedResume() {
         let id = "38d18e77-4e63-4db2-a4a6-1d532ffd8332"
         let resume = BoxPlan.resumeCommand(sessionID: id)
         #expect(resume == "rv claude --resume \(id)")
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.app, home: Self.home, resume: resume)
-            == "  → bring it home: rv box done\n  → pick it up again: rv claude --resume \(id)\n")
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.home, home: Self.home, resume: resume)
-            == "  → bring it home: cd ~/code/app && rv box done\n  → pick it up again: cd ~/code/app && rv claude --resume \(id)\n")
-        // Above the review `rv box done` opens, the resume line stands alone.
-        #expect(BoxPlan.resumeLine(project: Self.app, workingDirectory: Self.app, home: Self.home, resume: resume)
-            == "  → pick it up again: rv claude --resume \(id)\n")
         // Claude named no session: its picker, still boxed.
         #expect(BoxPlan.resumeCommand(sessionID: nil) == "rv claude --resume")
         #expect(BoxPlan.offersResume(agentName: "claude", wall: .linux))
         // The cage's home is gone after the run, and other agents print no such hint.
         #expect(BoxPlan.offersResume(agentName: "claude", wall: .cage) == false)
-        #expect(BoxPlan.offersResume(agentName: "codex", wall: .linux) == false)
+        // Codex in the micro-VM keeps its sessions too (box ending choice 11).
+        #expect(BoxPlan.offersResume(agentName: "codex", wall: .linux))
+        #expect(BoxPlan.codexResumeCommand(sessionID: id) == "rv codex resume \(id)")
         #expect(BoxPlan.offersResume(agentName: nil, wall: .linux) == false)
     }
 
@@ -543,11 +532,11 @@ struct BoxPlanTests {
         let linux = Self.launchFor(.linux, keys: .none(next: "keys need the cage: rv box claude"))
         #expect(BoxPlan.headerLine(linux, home: Self.home) == "◆ rv · linux box for ~/code/app · alpine 3.20\n")
         #expect(BoxPlan.launchedLines(linux, seconds: 1.04, home: Self.home, workingDirectory: Self.app + "/src") == """
-              ✓ sealed    writes stay in the box until you bring them home
+              ✓ sealed    writes land when the box ends · rv undo takes them back
               ◐ keys      none staged
               ✓ network   public HTTPS through rv · no network card
               ready in 1.0 s · starts in ~/code/app
-              → keys need the cage: rv box claude
+              > keys need the cage: rv box claude
 
             """)
         let mac = Self.launchFor(.mac, keys: .profile(id: "main", secrets: ["A", "B"]))
@@ -587,13 +576,13 @@ struct BoxPlanTests {
         let mac = MicroVMLaunchOptions(image: "dev", guest: .macOS)!
         let linux = MicroVMLaunchOptions(image: "alpine:3.20")!
         #expect(BoxPlan.refusal(.notPrepared(mac)).text
-            == "◐ Mac boxes need a one-time setup: about 26 GB to download.\n  → rv box setup mac\n")
+            == "◐ Mac boxes need a one-time setup: about 26 GB to download.\n  > rv box setup mac\n")
         #expect(BoxPlan.refusal(.helperMissing(.linux)).text
-            == "✕ Linux boxes need rv-microvm next to rv.\n  → reinstall rv, or build it: Scripts/build-microvm.sh\n")
+            == "✕ Linux boxes need rv-microvm next to rv.\n  > reinstall rv, or build it: Scripts/build-microvm.sh\n")
         #expect(BoxPlan.refusal(.prepareFailed(linux, status: 3)).text
-            == "✕ The Linux image alpine:3.20 could not be fetched (rv-microvm exit 3).\n  → rv doctor\n")
+            == "✕ The Linux image alpine:3.20 could not be fetched (rv-microvm exit 3).\n  > rv doctor\n")
         #expect(BoxPlan.refusal(.prepareFailed(mac, status: 1)).text
-            == "✕ The Mac image could not be set up (rv-macvm exit 1).\n  → rv doctor\n")
+            == "✕ The Mac image could not be set up (rv-macvm exit 1).\n  > rv doctor\n")
         // rv workspace run keeps its own words.
         #expect(WorkspaceMicroVM.Unready.notPrepared(mac).message
             == "macOS image dev is not prepared; build it once with: rv-macvm prepare --image dev")
@@ -601,7 +590,7 @@ struct BoxPlanTests {
             == "micro-VM image alpine:3.20 could not be prepared (rv-microvm exit 3)")
     }
 
-    @Test("every host failure gets a → fix")
+    @Test("every host failure gets a > fix")
     func hostRefusals() {
         let trustText = "the workspace host was refused: pinned to another build; any host this start launched "
             + "was stopped; run 'rv doctor', and 'rv workspace leftovers' for anything it left"
@@ -617,15 +606,15 @@ struct BoxPlanTests {
         #expect(WorkspaceCommandRun.ensureFailureText(.timedOut, hostTrustReason: nil) == timedOutText)
         #endif
         #expect(BoxPlan.hostRefusal(trustText).text
-            == "✕ Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.\n  → see the fix (it needs an administrator): rv doctor\n")
+            == "✕ Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.\n  > see the fix (it needs an administrator): rv doctor\n")
         #expect(BoxPlan.hostRefusal(WorkspaceCommandRun.hostNotReachableText).text
-            == "✕ The box helper started but rv can't reach it.\n  → check on it: rv workspace status\n")
+            == "✕ The box helper started but rv can't reach it.\n  > check on it: rv workspace status\n")
         #expect(BoxPlan.hostRefusal(timedOutText).text
-            == "✕ The box is taking longer than usual to start.\n  → check on it: rv workspace status\n")
+            == "✕ The box is taking longer than usual to start.\n  > check on it: rv workspace status\n")
         #expect(BoxPlan.hostRefusal(startingText).text
-            == "◐ The box is still starting in the background.\n  → run rv box again once it is ready: rv workspace status\n")
+            == "◐ The box is still starting in the background.\n  > run rv box again once it is ready: rv workspace status\n")
         #expect(BoxPlan.hostRefusal("runtime resource profile 'main' is unavailable for this project").text
-            == "✕ The profile for this box doesn't serve this project.\n  → write one for this project: rv init\n")
+            == "✕ The settings rv keeps for this folder's box are out of date.\n  > run rv box again; if it repeats: rv doctor\n")
     }
 
     @Test("paths show under ~ and copy back safely")
@@ -644,29 +633,66 @@ struct BoxListTests {
 
     @Test("no boxes points at rv box")
     func empty() {
-        #expect(BoxListRender.text([], home: "/Users/chris", timeZone: Self.utc) == "◆ rv · no boxes\n  → rv box claude\n")
+        #expect(BoxListRender.text([], home: "/Users/chris", timeZone: Self.utc)
+            == "rv box list · no boxes\n\n> Nothing here yet. Start one: rv box claude\n")
         #expect(BoxListRender.text([], home: nil, platformNote: "boxes run on macOS only today", timeZone: Self.utc)
-            == "◆ rv · no boxes · boxes run on macOS only today\n")
+            == "rv box list · no boxes · boxes run on macOS only today\n")
     }
 
-    @Test("boxes newest first, one line each, the fix last")
+    @Test("working boxes first, then the ones that didn't end, then rv doctor's; one way to close")
     func rows() {
         let app = UUID(), site = UUID(), stuck = UUID()
         let boxes = [
             BoxListing(project: "/Users/chris/code/site", workspace: site, state: .unfinished,
                        lastActive: Date(timeIntervalSince1970: 1_763_510_400), walls: ["cage"]),
             BoxListing(project: "/Users/chris/code/app", workspace: app, state: .open,
-                       lastActive: Date(timeIntervalSince1970: 1_763_769_600), walls: ["cage", "vm"]),
+                       lastActive: Date(timeIntervalSince1970: 1_763_769_600), walls: ["cage", "vm"],
+                       memoryInUseMiB: 1024),
             BoxListing(project: "/tmp/try", workspace: stuck, state: .blocked,
                        lastActive: Date(timeIntervalSince1970: 1_763_337_600)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc) == """
-            ◆ rv · 3 boxes
-              ✓ ~/code/app    open · cage · vm · Nov 22
-              ◐ ~/code/site   never finished · cage · Nov 19 · rv workspace start --workspace ~/code/site
-              ✕ /tmp/try      blocked · Nov 17 · rv workspace status --workspace /tmp/try
+            rv box list · 3 boxes · 1 running · 1 didn't end · 1.0 GB in use
+
+                ~/code/app    an agent rv can't name   1.0 GB
+              ◐ ~/code/site   didn't end · Nov 19 · work waiting
+              ✕ /tmp/try      blocked · Nov 17 · rv doctor
+
+            > Close boxes: rv box close · one: rv box close ~/code/site · all: rv box close --all
 
             """)
+    }
+
+    @Test("an open box nothing runs in, a stuck start, and test boxes folded into one line (Chris, 19 Dec)")
+    func leftovers() {
+        let now = Date(timeIntervalSince1970: 1_766_145_600)
+        let boxes = [
+            BoxListing(project: "/Users/chris/rv_test", workspace: UUID(), state: .open,
+                       lastActive: now.addingTimeInterval(-60), walls: ["vm"],
+                       running: [.init(agent: "claude", place: "ttys004", seconds: 41 * 60)], runningNow: 1,
+                       memoryInUseMiB: 1024),
+            BoxListing(project: "/Users/chris/qa-pi-4", workspace: UUID(), state: .open,
+                       lastActive: now.addingTimeInterval(-3_600), walls: ["vm"],
+                       agents: [.init(agent: "pi", ordinal: 0, branch: nil, detached: false)], runningNow: 0,
+                       memoryInUseMiB: 1229),
+            BoxListing(project: "/Users/chris/qa-pi-3", workspace: UUID(), state: .unfinished,
+                       lastActive: now.addingTimeInterval(-7_200), walls: ["vm"]),
+            BoxListing(project: "/private/tmp/rv-containment-0F2D/repo/ws", workspace: UUID(), state: .starting,
+                       lastActive: now.addingTimeInterval(-9_000)),
+        ]
+        #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc, now: now) == """
+            rv box list · 3 boxes · 1 running · 2 didn't end · 1 VM on · 2.2 GB in use
+
+                ~/rv_test   claude · ttys004 · 41 min   1.0 GB
+              ◐ ~/qa-pi-4   pi · its window closed · Dec 19   1.2 GB
+              ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting
+              + 1 test box in a temp folder
+
+            > Close boxes: rv box close · one: rv box close ~/qa-pi-4 · all: rv box close --all
+
+            """)
+        #expect(BoxListRender.kind(boxes[3], now: now) == .stuck)
+        #expect(BoxListRender.kind(boxes[3], now: boxes[3].lastActive.addingTimeInterval(5)) == .starting)
     }
 
     @Test("walls come from the runtimes started in that workspace")
@@ -736,24 +762,29 @@ struct BoxCommandTests {
 struct BoxInkTests {
     static let color = Palette(for: ColorCapability(colorsEnabled: true))
 
-    @Test("refusals: red ✕, blue →; the words stay plain")
+    @Test("refusals: red ✕, a grey >; the words stay plain")
     func refusal() {
+        let color = Self.color
         let refusal = BoxRefusal(why: "No codex on your PATH.", fix: "rv box -- /full/path/to/codex")
-        #expect(BoxInk.paint(refusal.text, palette: Self.color)
-            == "\u{1B}[1;31m✕\u{1B}[0m No codex on your PATH.\n  \u{1B}[1;34m→\u{1B}[0m rv box -- /full/path/to/codex\n")
+        #expect(BoxInk.paint(refusal.text, palette: color)
+            == color.deny + "✕" + color.reset + " No codex on your PATH.\n  "
+                + color.silver + ">" + color.reset + " rv box -- /full/path/to/codex\n")
         let setup = BoxRefusal(mark: .setup, why: "Mac boxes need a one-time setup.", fix: "rv box setup mac")
-        #expect(BoxInk.paint(setup.text, palette: Self.color)
-            == "\u{1B}[1;33m◐\u{1B}[0m Mac boxes need a one-time setup.\n  \u{1B}[1;34m→\u{1B}[0m rv box setup mac\n")
+        #expect(BoxInk.paint(setup.text, palette: color)
+            == color.mark + "◐" + color.reset + " Mac boxes need a one-time setup.\n  "
+                + color.silver + ">" + color.reset + " rv box setup mac\n")
     }
 
     @Test("rv's ◆ and the ✓ lines")
     func headerAndList() {
-        #expect(BoxInk.paint(BoxListRender.text([], home: nil), palette: Self.color)
-            == "\u{1B}[1m◆\u{1B}[0m rv · no boxes\n  \u{1B}[1;34m→\u{1B}[0m rv box claude\n")
+        let ink = Ink(Self.color)
+        #expect(BoxInk.paint(BoxListRender.text([], home: nil, ink: ink), palette: Self.color)
+            == ink.header("box list", right: "no boxes") + "\n\n" + ink.hint("Nothing here yet. Start one:", command: "rv box claude") + "\n")
+        #expect(BoxInk.paint("  ◆ rv box\n", palette: Self.color) == "  " + Self.color.fact + "◆" + Self.color.reset + " rv box\n")
         #expect(BoxInk.paint("  ✓ sealed    writes stay in the box\n", palette: Self.color)
-            == "  \u{1B}[1;32m✓\u{1B}[0m sealed    writes stay in the box\n")
+            == "  " + Self.color.allow + "✓" + Self.color.reset + " sealed    writes stay in the box\n")
         // A glyph that is not a line's lead, or not followed by a space, stays plain.
-        #expect(BoxInk.paint("  ready in 0.4 s · → x\n→x\n", palette: Self.color) == "  ready in 0.4 s · → x\n→x\n")
+        #expect(BoxInk.paint("  ready in 0.4 s · > x\n>x\n", palette: Self.color) == "  ready in 0.4 s · > x\n>x\n")
     }
 
     @Test("plain when piped, with NO_COLOR, with TERM=dumb, or in CI")

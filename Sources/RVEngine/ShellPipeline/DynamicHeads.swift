@@ -418,29 +418,32 @@ extension ShellPipeline {
     }
 }
 
-/// The door's verdict with dynamic heads read as programs
-/// (`ShellPipeline.headReadings`). `door` judges each reading.
+/// What the door's verdict becomes with dynamic heads read as programs
+/// (`ShellPipeline.headReadings`), or nil when `written` stands. `judge`
+/// judges each reading whole.
 ///
 /// When the written line allows, a reading that stops tightens it. When
 /// the written line stops on the filesystem reader's unnamed-head rule
 /// (an outside write or an unresolved path), one of the readings is what
 /// the shell runs (`HeadReadings.liftable`) and the neutral reading
 /// allows, that stop came from the head alone: the readings decide, and
-/// allow when none stops. Any other stop stands. The allow carries the
-/// readings (`EvaluationResult.headReadings`), so a later check of the
-/// command text sees the programs too.
+/// allow when none stops. This is the one place such a stop is lifted. Any
+/// other stop stands. An allow carries the readings
+/// (`EvaluationResult.headReadings`), so a later check of the command text
+/// sees the programs too.
 ///
-/// A verdict read here is reported on the written line (no `judgedText`):
-/// the lean cut rules then see its dynamic heads and never cut a write
-/// they cannot name.
+/// A stop read here is reported on the written line (no `judgedText`): the
+/// lean cut rules then see its dynamic heads and never cut a write they
+/// cannot name. A reading rv cannot read never hides one that denies, and
+/// carries its text for the lean list's scan.
 func judgingDynamicHeads(
     _ written: EvaluationResult,
     command: ShellCommand,
-    door: (ShellCommand) -> EvaluationResult
-) -> EvaluationResult {
-    guard let readings = ShellPipeline.headReadings(of: command.rawValue) else { return written }
+    judge: (ShellCommand) -> EvaluationResult
+) -> EvaluationResult? {
+    guard let readings = ShellPipeline.headReadings(of: command.rawValue) else { return nil }
     func judged(_ text: String) -> EvaluationResult {
-        var result = door(ShellCommand(rawValue: text))
+        var result = judge(ShellCommand(rawValue: text))
         result.judgedText = nil
         result.matchingView = written.matchingView
         return result
@@ -453,28 +456,33 @@ func judgingDynamicHeads(
         guard program == "git", result.decision == .indeterminate(.unresolvedInvocation) else { return result }
         return EvaluationResult(outcome: .plain, matchingView: written.matchingView)
     }
-    func verdicts(_ neutral: String?) -> [(String, EvaluationResult)] {
-        readings.programs.map { ($0.text, guessed($0.program, $0.text)) }
+    func stop(_ neutral: String?) -> EvaluationResult? {
+        let verdicts = readings.programs.map { ($0.text, guessed($0.program, $0.text)) }
             + (readings.exact + [neutral].compactMap { $0 }).map { ($0, judged($0)) }
-    }
-    func strongest(_ verdicts: [(String, EvaluationResult)]) -> EvaluationResult? {
-        var stop = strongestStop(of: verdicts, judge: { judged($0.rawValue) })
-        stop?.judgedText = nil
+        let stops = verdicts.filter { $0.1.decision != .allow }
+        let read = stops.filter { isUnread($0.1) == false }
+        guard var stop = strongestStop(of: read.isEmpty ? stops : read, judge: { judged($0.rawValue) }) else { return nil }
+        stop.judgedText = nil
+        stop.headReadings = isUnread(stop) ? stops.map { ShellCommand(rawValue: $0.0) } : []
         return stop
     }
     switch written.decision {
     case .allow:
-        return strongest(verdicts(readings.neutral == command.rawValue ? nil : readings.neutral)) ?? written
+        if let stop = stop(readings.neutral == command.rawValue ? nil : readings.neutral) { return stop }
+        guard readings.named != command.rawValue else { return nil }
+        var allowed = written
+        allowed.headReadings = [ShellCommand(rawValue: readings.named)]
+        return allowed
     case .deny(let deny):
         let headRule = BuiltinRule(deny.ruleID) == .outOfRepoWrite || BuiltinRule(deny.ruleID) == .unresolvedPath
-        guard headRule, readings.liftable, readings.neutral != command.rawValue else { return written }
+        guard headRule, readings.liftable, readings.neutral != command.rawValue else { return nil }
         var neutral = judged(readings.neutral)
-        guard neutral.decision == .allow else { return written }
-        if let stop = strongest(verdicts(nil)) { return stop }
+        guard neutral.decision == .allow else { return nil }
+        if let stop = stop(nil) { return stop }
         neutral.headReadings = ([readings.named] + readings.exact).map(ShellCommand.init(rawValue:))
             + neutral.headReadings
         return neutral
     case .indeterminate:
-        return written
+        return nil
     }
 }

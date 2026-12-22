@@ -4,6 +4,7 @@ import RVDomain
 import RVIPC
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// The SDK `evaluate` reply carries, under observe, the verdict enforce
 /// would have returned (`wouldBe`) next to the observed allow, so SDK

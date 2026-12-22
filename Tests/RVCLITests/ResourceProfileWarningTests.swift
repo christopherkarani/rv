@@ -1,5 +1,6 @@
 import Testing
 @testable import RVCLI
+import ArgumentParser
 
 // UX-06: a missing --resource-profile warning must name the remedy: the flag
 // itself, the operator file where profile IDs are defined, and `rv init`,
@@ -14,7 +15,7 @@ import Testing
 
 @Test func workspaceRunMissingProfileWarningNamesRemedy() {
     let warning = WorkspaceCommandRun.missingProfileWarning
-    #expect(warning.contains("rv workspace run"))
+    #expect(warning.hasPrefix("No --resource-profile selected"))
     #expect(warning.contains("--resource-profile <id>"))
     #expect(warning.contains("runtime-resources.json"))
     #expect(warning.contains("credentials are unstaged"))

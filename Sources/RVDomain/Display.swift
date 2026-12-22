@@ -1,3 +1,4 @@
+import Foundation
 /// Incomplete-eval sentence shared by hook voice and TTY copy.
 public let incompleteEvalSentence =
     "rv could not finish evaluating this command. Run it in Terminal."
@@ -12,9 +13,15 @@ public let observeUnanalyzableSentence =
 public let budgetExhaustedSentence =
     "rv ran out of time checking this long or complex command, so it could not tell whether it is safe. Split it into smaller commands, or run it in Terminal."
 
+/// Self-protection (`IndeterminateReason.selfProtection`): rv finished;
+/// the command changes rv itself, which only the owner may do.
+public let selfProtectionSentence =
+    "rv protects itself: agents can't change rv's own settings. Only you can, by typing it in your own terminal."
+
 /// The sentence a person reads for an indeterminate verdict.
 public func indeterminateSentence(_ reason: IndeterminateReason) -> String {
     switch reason {
+    case .selfProtection: selfProtectionSentence
     case .observeUnanalyzable: observeUnanalyzableSentence
     case .budgetExhausted: budgetExhaustedSentence
     default: incompleteEvalSentence
@@ -91,7 +98,7 @@ public enum DisplayedText {
             case 0x0D: escaped += "\\r"
             default:
                 if needsEscape(scalar) {
-                    escaped += String(format: "\\u%04x", scalar.value)
+                    escaped += "\\u" + scalar.value.paddedDigits(width: 4, radix: 16)
                 } else {
                     escaped.unicodeScalars.append(scalar)
                 }
@@ -111,7 +118,7 @@ public enum DisplayedText {
         for scalar in text.unicodeScalars {
             if needsEscape(scalar), scalar.value >= 0x80 {
                 for unit in String(scalar).utf16 {
-                    escaped += String(format: "\\u%04x", unit)
+                    escaped += "\\u" + unit.paddedDigits(width: 4, radix: 16)
                 }
             } else {
                 escaped.unicodeScalars.append(scalar)

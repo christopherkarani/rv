@@ -6,6 +6,7 @@ import RVHistory
 import RVPolicy
 import RVTheme
 @testable import RVCLI
+import RVIPC
 
 struct OperatorCommandRunTests {
     @Test func testAndExplain_emptyAndAllowAndDeny() async throws {
@@ -56,7 +57,7 @@ struct OperatorCommandRunTests {
                 try await Safety.parse([]).run()
             }
         }
-        #expect(missingHomeOutput.stderr == "rv safety: HOME is not set\n")
+        #expect(missingHomeOutput.stderr == "✕ HOME is not set, so rv cannot find its folder.\n")
         #expect(missingHomeOutput.stdout.isEmpty)
         let home = try isolatedHome()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
@@ -530,7 +531,8 @@ struct OperatorCommandRunTests {
 
     @Test func cliAppearance_liveResolver() throws {
         try withCLIProcess(environment: ["CI": "1"]) {
-            #expect(CLIAppearance.resolve(json: false, robot: false, plain: false, noColor: false) == .robot)
+            // The one look: CI gets words without colour, not JSON.
+            #expect(CLIAppearance.resolve(json: false, robot: false, plain: false, noColor: false) == .pretty(colorOffPalette))
         }
         try withCLIProcess(environment: [:], stdoutIsTTY: false) {
             _ = CLIAppearance.resolve(json: true, robot: false, plain: false, noColor: false)

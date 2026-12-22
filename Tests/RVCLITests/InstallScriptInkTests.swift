@@ -1,4 +1,5 @@
 import Foundation
+@testable import RVCLI
 import Testing
 
 /// Fake box helpers need setsid and perl (to set argv), as on Linux CI.
@@ -34,6 +35,8 @@ private func processArguments() -> [String] {
         var bin: URL { home.appendingPathComponent(".local/bin") }
         var shim: URL { root.appendingPathComponent("shim") }
         var setupLog: String { (try? String(contentsOf: home.appendingPathComponent("setup.log"), encoding: .utf8)) ?? "" }
+        /// The RV_INSTALL_* contract the last `rv setup` was given, sorted.
+        var setupEnvironment: String { (try? String(contentsOf: home.appendingPathComponent("setup.env"), encoding: .utf8)) ?? "" }
 
         init(darwin: Bool = true) throws {
             root = FileManager.default.temporaryDirectory
@@ -49,15 +52,25 @@ private func processArguments() -> [String] {
 
         /// A local stage whose `rv --version` prints `version` and whose
         /// `rv setup` logs its contract and exits `setupExit` (or `rollbackExit`
-        /// when RV_FROM_INSTALL=rollback). `extra` names more helpers to ship.
-        func stage(_ version: String, setupExit: Int = 0, rollbackExit: Int = 0, extra: [String] = []) throws -> URL {
+        /// when RV_FROM_INSTALL=rollback). `rv upgrade --rehearse` logs and
+        /// exits `rehearseExit`. `extra` names more helpers to ship.
+        func stage(_ version: String, setupExit: Int = 0, rollbackExit: Int = 0, rehearseExit: Int = 0, extra: [String] = []) throws -> URL {
             let src = root.appendingPathComponent("stage-\(version)-\(UUID().uuidString)")
             try writeExecutableScript(
                 at: src.appendingPathComponent("rv"),
                 source: """
                 #!/bin/sh
                 if [ "$1" = --version ]; then echo "\(version)"; exit 0; fi
+                if [ "$1" = upgrade ]; then
+                  printf 'v=\(version) from=%s lead=[%s] argv=%s\\n' "${RV_INSTALL_FROM_VERSION-}" "${RV_INSTALL_LEAD-}" "$*" >> "$HOME/rehearse.log"
+                  exit \(rehearseExit)
+                fi
                 printf 'v=\(version) from=%s fromver=%s started=%s argv=%s\\n' "${RV_FROM_INSTALL-}" "${RV_INSTALL_FROM_VERSION-}" "${RV_INSTALL_STARTED_AT-}" "$*" >> "$HOME/setup.log"
+                env | grep -E '^RV_INSTALL_(PAINTED|NEW_VERSION|PLATFORM|PATH_ADDED|BOX_PARTS)=' | sort > "$HOME/setup.env"
+                if [ -n "${RV_INSTALL_BOX_PARTS-}" ]; then
+                  while [ ! -f "$RV_INSTALL_BOX_PARTS/status" ]; do sleep 0.05; done
+                  cat "$RV_INSTALL_BOX_PARTS/status" > "$HOME/box.status"
+                fi
                 if [ "${RV_FROM_INSTALL-}" = rollback ]; then exit \(rollbackExit); fi
                 exit \(setupExit)
 
@@ -111,8 +124,8 @@ private func processArguments() -> [String] {
         let run = try box.run(try box.stage("0.4.0"), ["TERM": "xterm-256color"])
         #expect(run.status == 0, "\(run.stderr)")
         let lines = run.stdout.split(separator: "\n", omittingEmptySubsequences: false)
-        #expect(lines.first == "rv 0.4.0 · macOS 26 · Apple Silicon", "\(run.stdout)")
-        #expect(run.stdout.contains("\n✓ Installed in ~/.local/bin ["), "\(run.stdout)")
+        #expect(lines.first == "rv install · 0.4.0 · macOS 26 · Apple Silicon", "\(run.stdout)")
+        #expect(run.stdout.contains("\n  ✓ Got the guard           0.0 MB · local build ["), "\(run.stdout)")
         for text in [run.stdout, run.stderr] {
             #expect(text.contains("\u{1B}") == false, "\(text)")
             #expect(text.contains("\r") == false, "\(text)")
@@ -132,11 +145,16 @@ private func processArguments() -> [String] {
         let run = try box.run(try box.stage("0.4.0"), ["RV_INSTALL_FORCE_PROGRESS": "1", "TERM": "xterm-256color"])
         #expect(run.status == 0, "\(run.stderr)")
         #expect(run.seconds >= 0.45)
-        #expect(run.stdout.contains("\r\u{1B}[2K\u{1B}[38;5;75m⠋\u{1B}[0m Installing\u{1B}[38;5;244m…\u{1B}[0m"), "\(run.stdout.debugDescription)")
-        let grey = try #require(run.stdout.range(of: "\u{1B}[38;5;244m✓\u{1B}[0m Installed in ~/.local/bin"))
-        let green = try #require(run.stdout.range(of: "\u{1B}[1;32m✓\u{1B}[0m Installed in ~/.local/bin"))
+        #expect(run.stdout.contains("\r\u{1B}[2K  \u{1B}[38;5;75m⠋\u{1B}[0m Getting the guard\u{1B}[38;5;244m…\u{1B}[0m"), "\(run.stdout.debugDescription)")
+        let grey = try #require(run.stdout.range(of: "  \u{1B}[38;5;244m✓\u{1B}[0m Got the guard"))
+        let green = try #require(run.stdout.range(of: "  \u{1B}[1;32m✓\u{1B}[0m Got the guard"))
         #expect(grey.upperBound < green.lowerBound)
-        #expect(run.stdout.contains("\u{1B}[38;5;244mrv 0.4.0 · macOS 26 · Apple Silicon\u{1B}[0m"))
+        // The bold header: the badge, the word, the version, the machine
+        // pushed right, 66 wide.
+        let header = try #require(run.stdout.split(separator: "\n").first.map(String.init))
+        #expect(header.hasPrefix("\u{1B}[1;7m rv \u{1B}[0m  \u{1B}[1minstall\u{1B}[0m  \u{1B}[38;5;244m0.4.0\u{1B}[0m "), "\(header.debugDescription)")
+        #expect(header.hasSuffix("\u{1B}[38;5;244mmacOS 26 · Apple Silicon\u{1B}[0m"), "\(header.debugDescription)")
+        #expect(InkSteps.stripEscapes(header).count == 66, "\(header.debugDescription)")
     }
 
     @Test func noColorKeepsMotionWithoutColour() throws {
@@ -144,10 +162,62 @@ private func processArguments() -> [String] {
         defer { try? FileManager.default.removeItem(at: box.root) }
         let run = try box.run(try box.stage("0.4.0"), ["RV_INSTALL_FORCE_PROGRESS": "1", "NO_COLOR": "1"])
         #expect(run.status == 0, "\(run.stderr)")
-        #expect(run.stdout.contains("\r\u{1B}[2K⠋ Installing…"), "\(run.stdout.debugDescription)")
+        #expect(run.stdout.contains("\r\u{1B}[2K  ⠋ Getting the guard…"), "\(run.stdout.debugDescription)")
         #expect(run.stdout.contains("\u{1B}[3") == false)
         #expect(run.stdout.contains("\u{1B}[1;") == false)
-        #expect(run.stdout.contains("✓ Installed in ~/.local/bin ["))
+        #expect(run.stdout.contains("✓ Got the guard"))
+    }
+
+    // MARK: The bold look (fresh installs)
+
+    /// rv takes the screen after the guard: install.sh tells it what it
+    /// drew (header, blank line, one step) so rv can fold that step into
+    /// its verdict and give the header its pill.
+    @Test func freshInstallTellsRvWhatItDrew() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/bin/zsh"])
+        #expect(run.status == 0, "\(run.stderr)")
+        let contract = box.setupEnvironment
+        #expect(contract.contains("RV_INSTALL_PAINTED=3,1\n"), "\(contract)")
+        #expect(contract.contains("RV_INSTALL_NEW_VERSION=0.4.0\n"), "\(contract)")
+        #expect(contract.contains("RV_INSTALL_PLATFORM=macOS 26 · Apple Silicon\n"), "\(contract)")
+        // An upgrade keeps its own look and gets none of it.
+        #expect(try box.run(try box.stage("0.4.1")).status == 0)
+        #expect(box.setupEnvironment.isEmpty, "\(box.setupEnvironment)")
+    }
+
+    /// Box parts come after the guard (B2): they land in the background
+    /// while rv runs, rv sees their progress and status, and the installer
+    /// waits for them before it ends.
+    @Test func boxPartsLandInTheBackgroundWhileRvRuns() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let parts = ["rv-pty-claim", "rv-microvm", "rv-guest-relay", "rv-macvm", "rv-macvm-agent"]
+        let run = try box.run(try box.stage("0.4.0", extra: parts))
+        #expect(run.status == 0, "\(run.stderr)")
+        for part in parts {
+            #expect(box.body(part).contains("\(part) 0.4.0"), "\(part)")
+        }
+        let status = (try? String(contentsOf: box.home.appendingPathComponent("box.status"), encoding: .utf8)) ?? ""
+        #expect(status.hasPrefix("ok "), "\(status)")
+        let contract = box.setupEnvironment
+        let line = try #require(contract.split(separator: "\n").first { $0.hasPrefix("RV_INSTALL_BOX_PARTS=/") })
+        // The job's directory is gone once the installer ends.
+        #expect(FileManager.default.fileExists(atPath: String(line.dropFirst("RV_INSTALL_BOX_PARTS=".count))) == false)
+        // The guard's step doesn't count them.
+        #expect(run.stdout.contains("✓ Got the guard"), "\(run.stdout)")
+    }
+
+    /// Linux has no box parts to fetch later: nothing waits.
+    @Test func linuxFreshInstallHasNoBoxPartsJob() throws {
+        let box = try Sandbox(darwin: false)
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        let runtime = box.root.appendingPathComponent("runtime")
+        try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let run = try box.run(try box.stage("0.4.0"), ["XDG_RUNTIME_DIR": runtime.path])
+        #expect(run.status == 0, "\(run.stderr)")
+        #expect(box.setupEnvironment.contains("RV_INSTALL_BOX_PARTS=\n"), "\(box.setupEnvironment)")
     }
 
     // MARK: Upgrade
@@ -190,6 +260,66 @@ private func processArguments() -> [String] {
         let log = box.setupLog
         #expect(log.contains("v=0.4.0 from=upgrade fromver=0.3.0"), "\(log)")
         #expect(log.contains("v=0.3.0 from=rollback fromver= started= argv=setup\n"), "\(log)")
+    }
+
+    /// Setup exits 70 when the new rvd answers but lets the test stop
+    /// through: that version is not guarding either, so the old one goes
+    /// back the same way (never switch on a fail).
+    @Test func upgradePutsTheOldVersionBackWhenTheTestStopGetsThrough() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        #expect(try box.run(try box.stage("0.3.0")).status == 0)
+        let run = try box.run(try box.stage("0.4.0", setupExit: 70))
+        #expect(run.status == 75, "\(run.stderr)")
+        for name in ["rv-cli", "rvd", "rv-workspace-host"] {
+            #expect(box.body(name).contains("\(name) 0.3.0"), "\(name): \(box.body(name))")
+        }
+        #expect(run.stdout.contains("◆ rv 0.3.0 is still guarding this Mac. Nothing was lost."), "\(run.stdout)")
+        #expect(box.setupLog.contains("v=0.3.0 from=rollback"), "\(box.setupLog)")
+    }
+
+    /// A Mac upgrade rehearses with the new version before anything is
+    /// placed: 70 (a core stop would get through) switches nothing.
+    @Test func upgradeNeverSwitchesWhenTheRehearsalLosesACoreStop() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        #expect(try box.run(try box.stage("0.3.0")).status == 0)
+        let run = try box.run(try box.stage("0.4.0", rehearseExit: 70))
+        #expect(run.status == 70, "\(run.stderr)")
+        for name in ["rv-cli", "rvd", "rv-workspace-host"] {
+            #expect(box.body(name).contains("\(name) 0.3.0"), "\(name): \(box.body(name))")
+        }
+        let rehearsed = (try? String(contentsOf: box.home.appendingPathComponent("rehearse.log"), encoding: .utf8)) ?? ""
+        #expect(rehearsed == "v=0.4.0 from=0.3.0 lead=[] argv=upgrade --rehearse\n", "\(rehearsed)")
+        #expect(box.setupLog.contains("v=0.4.0") == false, "\(box.setupLog)")
+    }
+
+    /// The version an upgrade replaced stays on the shelf, flat like a
+    /// stage, and only the two newest stay (bold pass B8).
+    @Test func upgradeKeepsTheVersionItReplaced() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        for version in ["0.3.0", "0.4.0", "0.5.0", "0.6.0"] {
+            let run = try box.run(try box.stage(version))
+            #expect(run.status == 0, "\(version): \(run.stderr)")
+        }
+        let shelf = box.bin.appendingPathComponent(".rv-versions")
+        let kept = (try? FileManager.default.contentsOfDirectory(atPath: shelf.path))?.sorted() ?? []
+        #expect(kept == ["0.4.0", "0.5.0"], "\(kept)")
+        let cli = (try? String(contentsOf: shelf.appendingPathComponent("0.5.0/rv-cli"), encoding: .utf8)) ?? ""
+        #expect(cli.contains("rv-cli 0.5.0"), "\(cli)")
+        #expect(FileManager.default.fileExists(atPath: box.bin.appendingPathComponent(".rv-previous").path) == false)
+    }
+
+    /// A rehearsal that can't run leaves the decision to the test stop.
+    @Test func upgradeGoesOnWhenTheRehearsalCannotRun() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        #expect(try box.run(try box.stage("0.3.0")).status == 0)
+        let run = try box.run(try box.stage("0.4.0", rehearseExit: 64))
+        #expect(run.status == 0, "\(run.stderr)")
+        #expect(box.body("rvd").contains("rvd 0.4.0"))
+        #expect((run.stdout + run.stderr).contains("Couldn't rehearse 0.4.0; the test stop decides"), "\(run.stdout)")
     }
 
     /// The hook-local door ships beside the hook on both systems, is
@@ -256,10 +386,13 @@ private func processArguments() -> [String] {
         let src = try box.stage("0.4.0")
         let first = try box.run(src, ["SHELL": "/bin/zsh"])
         #expect(first.status == 0, "\(first.stderr)")
-        #expect(first.stdout.contains("✓ Installed in ~/.local/bin [") && first.stdout.contains("\n  added it to PATH in ~/.zshrc\n"), "\(first.stdout)")
+        // The bold look adds it quietly: rv's one next step says to open a new tab.
+        #expect(first.stdout.contains("✓ Got the guard") && first.stdout.contains("PATH") == false, "\(first.stdout)")
+        #expect(box.setupEnvironment.contains("RV_INSTALL_PATH_ADDED=1\n"), "\(box.setupEnvironment)")
         let second = try box.run(src, ["SHELL": "/bin/zsh"])
         #expect(second.status == 0, "\(second.stderr)")
         #expect(second.stdout.contains("PATH") == false, "\(second.stdout)")
+        #expect(box.setupEnvironment.contains("RV_INSTALL_PATH_ADDED=0\n"), "\(box.setupEnvironment)")
         let zshrc = try String(contentsOf: box.home.appendingPathComponent(".zshrc"), encoding: .utf8)
         #expect(zshrc == "export PATH=\"$HOME/.local/bin:$PATH\" # added by rv installer\n", "\(zshrc)")
     }
@@ -274,8 +407,8 @@ private func processArguments() -> [String] {
         try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/usr/bin/bash", "XDG_RUNTIME_DIR": runtime.path])
         #expect(run.status == 0, "\(run.stderr)")
-        #expect(run.stdout.hasPrefix("rv 0.4.0 · Linux · x86_64\n"), "\(run.stdout)")
-        #expect(run.stdout.contains("  added it to PATH in ~/.bashrc"), "\(run.stdout)")
+        #expect(run.stdout.hasPrefix("rv install · 0.4.0 · Linux · x86_64\n"), "\(run.stdout)")
+        #expect(box.setupEnvironment.contains("RV_INSTALL_PATH_ADDED=1\n"), "\(box.setupEnvironment)")
         #expect(try String(contentsOf: bashrc, encoding: .utf8)
             == "alias ll='ls -l'\nexport PATH=\"$HOME/.local/bin:$PATH\" # added by rv installer\n")
     }
@@ -289,7 +422,7 @@ private func processArguments() -> [String] {
         defer { try? FileManager.default.removeItem(at: box.root) }
         let run = try box.run(try box.stage("0.4.0"), ["SHELL": shell])
         #expect(run.status == 0, "\(run.stderr)")
-        #expect(run.stdout.contains("  added it to PATH in ~/\(file)\n"), "\(run.stdout)")
+        #expect(box.setupEnvironment.contains("RV_INSTALL_PATH_ADDED=1\n"), "\(box.setupEnvironment)")
         let text = try String(contentsOf: box.home.appendingPathComponent(file), encoding: .utf8)
         #expect(text == line + " # added by rv installer\n", "\(text)")
     }
@@ -312,7 +445,9 @@ private func processArguments() -> [String] {
         defer { try? FileManager.default.removeItem(at: box.root) }
         let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/bin/tcsh"])
         #expect(run.status == 0)
-        #expect(run.stdout.contains("◐ rv isn't on your PATH yet\n  add this line to your shell file:\n  export PATH=\"$HOME/.local/bin:$PATH\"\n"), "\(run.stdout)")
+        #expect(run.stdout.contains("  ◐ rv isn't on your PATH yet\n    add this line to your shell file:\n    export PATH=\"$HOME/.local/bin:$PATH\"\n"), "\(run.stdout)")
+        // A line rv can't count above its own: nothing up there is rewritten.
+        #expect(box.setupEnvironment.contains("RV_INSTALL_PAINTED=0,0\n"), "\(box.setupEnvironment)")
     }
 
     @Test(.enabled(if: getuid() != 0, "root writes a read-only file"))
@@ -324,7 +459,7 @@ private func processArguments() -> [String] {
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: zshrc.path)
         let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/bin/zsh"])
         #expect(run.status == 0)
-        #expect(run.stdout.contains("◐ rv isn't on your PATH yet\n  ~/.zshrc is read-only; add this line to your shell file:\n"), "\(run.stdout)")
+        #expect(run.stdout.contains("  ◐ rv isn't on your PATH yet\n    ~/.zshrc is read-only; add this line to your shell file:\n"), "\(run.stdout)")
         #expect(try String(contentsOf: zshrc, encoding: .utf8) == "# mine\n")
     }
 

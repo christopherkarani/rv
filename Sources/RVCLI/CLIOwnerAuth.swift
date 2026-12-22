@@ -51,7 +51,7 @@ enum CLIOwnerAuth {
         do {
             return try await OwnerConfirmation.check(reason)
         } catch {
-            CommandContext.writeStderr("\(error)\n")
+            CommandContext.writeStderr(OwnerConfirmation.refusalText(error))
             throw AllowOnceAuthError.required
         }
         #endif
@@ -83,14 +83,14 @@ enum CLIOwnerAuth {
     }
 
     static let mintPromptNotice =
-        "rv allow-once mint: approve only the Touch ID or password prompt that names this exact command "
-        + "(\"pre-arm a code to allow once …\"); decline any other"
+        "Approve only the Touch ID or password prompt that names this exact command "
+        + "(\"pre-arm a code to allow once …\"); decline any other."
 
     /// The agent holds the code too and can raise rvd's prompt itself, so
     /// the owner is told which prompt is theirs.
     static func redeemPromptNotice(code: String) -> String {
-        "rv allow-once: approve only the Touch ID or password prompt for code \(code) "
-            + "(it names the full command); decline any other"
+        "Approve only the Touch ID or password prompt for code \(code) "
+            + "(it names the full command); decline any other."
     }
 
     /// Owner proof for allow-once redeem on Linux, asked for once rvd has
@@ -109,7 +109,7 @@ enum CLIOwnerAuth {
         return nil
         #else
         if let locked = OwnerConfirmation.refusalIfAccountLocked() {
-            FileHandle.standardError.write(Data("rv: \(locked)\n".utf8))
+            FileHandle.standardError.write(Data(CLIErrorLine.text(locked).utf8))
             throw AllowOnceAuthError.required
         }
         guard let password = OwnerConfirmation.ownerPasswordForRvd(

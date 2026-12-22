@@ -47,17 +47,34 @@ public enum RVInstallPathGuard {
         if destructive.isEmpty == false || redirects.isEmpty == false {
             let model = InstallPathModel(home: home)
             let bases = trackedBases(launched, raw: raw, cwd: cwd, model: model)
+            let readSources = readOnlyLinkSources(raw)
             for command in destructive {
                 let operands = command.guardArgv.dropFirst().filter { isAssignmentWord($0) == false }
                 if copiesNamedFilesInto(command.guardArgv, raw: raw, model: model, bases: bases) { continue }
+                if let link = linkDestination(command.guardArgv) {
+                    // DEST may be a folder: the link then lands as DEST/<source name>.
+                    let landings = [link.destination] + link.sources.map { source in
+                        link.destination + "/" + (source.split(separator: "/").last.map(String.init) ?? source)
+                    }
+                    if landings.contains(where: { model.touches(word: $0, bases: bases) }) { return true }
+                    if Set(link.sources).isSubset(of: readSources) { continue }
+                }
                 if operands.contains(where: { model.touches(word: $0, bases: bases) }) { return true }
             }
             // A redirect writes its exact target, even with no command (`> rvd`).
             if redirects.contains(where: { model.touchesExact(word: $0, bases: bases) }) { return true }
             // An assignment or `xargs` input that names an exact install file,
             // beside a destructive program (`f=~/.local/bin/rvd; rm $f`).
+            // A link's source the command only reads (`readOnlyLinkSources`)
+            // is no such name, when that is every place the word appears.
+            let linkSources = destructive.compactMap { linkDestination($0.guardArgv)?.sources }.flatMap { $0 }
+                .filter { readSources.contains($0) }
+            let anchored = anchoredWords(raw)
             if destructive.isEmpty == false,
-               anchoredWords(raw).contains(where: { model.isProtected(word: $0, bases: nil) }) {
+               anchored.contains(where: { word in
+                   model.isProtected(word: word, bases: nil)
+                       && anchored.count(where: { $0 == word }) > linkSources.count(where: { $0 == word })
+               }) {
                 return true
             }
         }
@@ -80,6 +97,29 @@ public enum RVInstallPathGuard {
 }
 
 // MARK: commands
+
+/// Where `ln [-sfnv] SOURCE… DEST` lands: DEST, or a link inside it named
+/// for a source; with one operand, that name in the working folder. Its
+/// sources count as read only when `readOnlyLinkSources` says nothing
+/// else reaches through the link. Nil (read as before) for any flag but
+/// bare `-s -f -n -v -h -F -L -P` runs (`-t`, `-b`, `--suffix` rename), a
+/// flag after the first operand, or an operand that is not plain text.
+private func linkDestination(_ argv: [String]) -> (sources: [String], destination: String)? {
+    guard argv.first == "ln" else { return nil }
+    var words = Array(argv.dropFirst())
+    while let flag = words.first, flag.hasPrefix("-") {
+        guard flag.count > 1, flag.dropFirst().allSatisfy({ "sfnvhFLP".contains($0) }) else { return nil }
+        words.removeFirst()
+    }
+    guard words.isEmpty == false,
+          words.allSatisfy({ $0.hasPrefix("-") == false && $0.contains(where: { "$`*?[{".contains($0) }) == false })
+    else { return nil }
+    // One operand: the link lands in the working folder under its name.
+    guard words.count >= 2 else {
+        return (words, words[0].split(separator: "/").last.map(String.init) ?? words[0])
+    }
+    return (Array(words.dropLast()), words[words.count - 1])
+}
 
 /// A plain `cp a.plist b.plist ~/Library/LaunchAgents/` (or `install`):
 /// it writes only `<folder>/<name of each source>`. The folder holds rv's
@@ -549,7 +589,8 @@ private let jobSamples = [
 ]
 
 private func globMatches(_ pattern: String, _ name: String) -> Bool {
-    fnmatch(pattern, name, 0) == 0
+    // unsafe: the Strings pass to fnmatch as C strings that live for the call.
+    unsafe fnmatch(pattern, name, 0) == 0
 }
 
 private func foldedComponents(_ path: String) -> [String] {

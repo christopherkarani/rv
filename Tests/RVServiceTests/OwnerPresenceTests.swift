@@ -365,11 +365,32 @@ struct OwnerPresenceTests {
         #expect(reply.result == .confirmOwnerAction(ConfirmOwnerActionReply(outcome: .approved, presence: .daemonPrompt)))
         // The prompt shows rvd's escaped copy of the summary: an invisible
         // character is shown, never dropped.
-        #expect(prompt.reasons.withLock { $0 } == ["an rv command asks: set safety to\\u0007 strict"])
+        #expect(prompt.reasons.withLock { $0 } == ["set safety to\\u0007 strict"])
         let lines = try auditLines(home)
         #expect(lines.count == 1)
         #expect(lines.first?.contains("\"owner.action\"") == true)
         #expect(lines.first?.contains("set safety to") == true)
+    }
+
+    /// A short sheet line, when the command gives one, is what the sheet
+    /// says; the audit still records the full summary. One that is empty,
+    /// too long or not one printable line falls back to the summary.
+    @Test func theSheetSaysTheShortLineAndTheAuditKeepsTheSummary() async throws {
+        let prompt = FakeAuthenticator(approve: true)
+        let (runtime, home, url) = try runtime(checker: FakeChecker(accepted: "secret"), authenticator: prompt)
+        defer { try? FileManager.default.removeItem(at: url) }
+        for sheet in ["turn off the core.git protection", String(repeating: "x", count: ConfirmOwnerActionParams.maxSheetCharacters + 1)] {
+            _ = await runtime.dispatch(
+                IPCRequest(method: .confirmOwnerAction(ConfirmOwnerActionParams(
+                    summary: "disable pack core.git (stops git reset --hard)", sheet: sheet, proof: nil, clientSemver: "1.0.0"))),
+                context: Self.unroledXPCContext())
+        }
+        #expect(prompt.reasons.withLock { $0 } == [
+            "turn off the core.git protection", "disable pack core.git (stops git reset --hard)",
+        ])
+        let lines = try auditLines(home)
+        #expect(lines.count == 2)
+        #expect(lines.allSatisfy { $0.contains("stops git reset --hard") })
     }
 
     /// The prompt is the only text the macOS owner reads before the CLI
@@ -386,7 +407,7 @@ struct OwnerPresenceTests {
                 clientSemver: "1.0.0"))),
             context: Self.unroledXPCContext())
         #expect(spoofed.result == .confirmOwnerAction(ConfirmOwnerActionReply(outcome: .approved, presence: .daemonPrompt)))
-        #expect(prompt.reasons.withLock { $0 } == ["an rv command asks: export policy to /tmp/\\u202etxt.exe\\u2028discarding nothing"])
+        #expect(prompt.reasons.withLock { $0 } == ["export policy to /tmp/\\u202etxt.exe\\u2028discarding nothing"])
 
         let tail = ", discarding its unpublished changes"
         let long = "abandon workspace /" + String(repeating: "a", count: ConfirmOwnerActionParams.maxSummaryBytes) + tail

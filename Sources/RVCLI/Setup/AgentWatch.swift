@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVPresentation
 
 /// New agents get guarded on their own (install mockup, choice 5): a
 /// LaunchAgent (`dev.rv.agent-watch`, macOS) or a systemd user path unit
@@ -270,7 +271,7 @@ extension SetupRun {
             AgentWatch.Note.record(changes: lines, layout: layout, files: files)
             return SetupOutcome(stdout: "", exitCode: 0)
         } catch {
-            AgentWatch.Note.record(problem: "the agent watch stopped: \(setupFailureOutput(error, command: .setup).stderr.split(separator: "\n").first ?? "")", layout: layout, files: files)
+            AgentWatch.Note.record(problem: "the agent watch stopped: \(setupFailurePhrase(error, command: .setup))", layout: layout, files: files)
             return SetupOutcome(stdout: "", exitCode: 1)
         }
     }

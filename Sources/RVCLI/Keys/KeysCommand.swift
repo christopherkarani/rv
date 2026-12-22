@@ -3,6 +3,8 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVPolicy
+import RVIsolation
+import RVTheme
 
 /// `rv keys`: every key rv keeps, at a glance (`KeysGlance`).
 struct Keys: AsyncParsableCommand {
@@ -27,14 +29,15 @@ struct KeysList: AsyncParsableCommand {
         let secrets = SecretsEnvironment.live(home: try ctx.requireHome())
         let started = Date()
         switch KeysListRun.report(secrets, now: started) {
-        case .failure(let failure): try ctx.fail("rv keys: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let report):
             if ctx.explicitRobot {
                 ctx.writeStdout(try RobotJSON.encode(report, options: .pretty))
             } else if case .pretty(let palette) = ctx.appearance {
                 ctx.writeStdout(KeysGlance.text(
                     report, now: Date(), palette: palette,
-                    seconds: palette.colorsEnabled ? Date().timeIntervalSince(started) : nil))
+                    seconds: palette.colorsEnabled ? Date().timeIntervalSince(started) : nil,
+                    width: min(80, terminalColumns(isTerminal: CLIProcess.stdoutIsTTY()))))
             } else {
                 ctx.writeStdout(KeysGlance.text(report, now: Date()))
             }
