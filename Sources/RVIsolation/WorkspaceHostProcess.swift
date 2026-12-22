@@ -4,6 +4,7 @@ import Foundation
 import RVDomain
 import RVIPC
 import RVPolicy
+import Synchronization
 
 /// `rvd` is the user-wide hook and policy service. It does not
 /// own a workspace volume, owner lock, or runtime process group. A workspace
