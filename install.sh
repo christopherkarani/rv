@@ -402,7 +402,95 @@ os="$(uname -s)"
 arch="$(uname -m)"
 ver=""
 
+# --- analytics -----------------------------------------------------------------
+# Where installs fail, before rv is on the machine: `install_started` once
+# the script runs, `install_failed` with the step it stopped at and its exit
+# code. Names and codes only, never a path, host or anything typed. The
+# random id goes to rv setup (RV_ANALYTICS_ID), so PostHog joins these to
+# the `install` event setup sends; an upgrade keeps the id rv already has.
+# Off with DO_NOT_TRACK=1, RV_ANALYTICS=0, CI, "analytics": {"enabled":
+# false} in ~/.config/rv/config.json, or no key (open trees: the release
+# workflow writes it into the line below, Scripts/bundle-posthog-key.sh).
+posthog_key=""
+posthog_url="${RV_POSTHOG_HOST:-https://us.i.posthog.com}/batch/"
+ana_on=0
+ana_id=""
+ana_step="start"
+ana_sent_fail=0
+
+ana_word() {
+  printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '_' | cut -c1-64
+}
+
+ana_init() {
+  [ -n "$posthog_key" ] || return 0
+  [ -z "${DO_NOT_TRACK:-}" ] || [ "${DO_NOT_TRACK:-}" = "0" ] || return 0
+  case "$(ana_word "${RV_ANALYTICS:-}")" in 0|false|off|no) return 0 ;; esac
+  [ -z "${CI:-}" ] || [ "${CI:-}" = "0" ] || [ "${CI:-}" = "false" ] || return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  ana_config="${HOME:-/nonexistent}/.config/rv/config.json"
+  if [ -f "$ana_config" ] && tr -d ' \t\r\n' < "$ana_config" 2>/dev/null \
+    | grep -q -e '"analytics":{"enabled":false' -e '"analytics.enabled":false'; then
+    return 0
+  fi
+  ana_id_file="${HOME:-/nonexistent}/.config/rv/analytics-id"
+  if [ -f "$ana_id_file" ]; then
+    ana_id="$(ana_word "$(head -c 64 "$ana_id_file" 2>/dev/null)")"
+  fi
+  if [ -z "$ana_id" ]; then
+    if [ -r /proc/sys/kernel/random/uuid ]; then
+      ana_id="$(cat /proc/sys/kernel/random/uuid)"
+    elif command -v uuidgen >/dev/null 2>&1; then
+      ana_id="$(uuidgen)"
+    fi
+    ana_id="$(ana_word "$ana_id")"
+  fi
+  [ -n "$ana_id" ] || return 0
+  ana_on=1
+  export RV_ANALYTICS_ID="$ana_id"
+}
+
+# ana_send EVENT WAIT [KEY VALUE]...: one event; WAIT=1 waits up to 3 s.
+ana_send() {
+  [ "$ana_on" = 1 ] || return 0
+  ana_event="$1"
+  ana_wait="$2"
+  shift 2
+  ana_props="\"distinct_id\":\"$ana_id\",\"os\":\"$(ana_word "$os")\",\"arch\":\"$(ana_word "$arch")\""
+  ana_props="$ana_props,\"os_version\":\"$(ana_word "${ver:-$(uname -r)}")\",\"\$process_person_profile\":false"
+  ana_props="$ana_props,\"rv_version\":\"$(ana_word "${new_version:-unknown}")\",\"install_kind\":\"$(ana_word "${install_kind:-fresh}")\""
+  while [ $# -ge 2 ]; do
+    ana_props="$ana_props,\"$(ana_word "$1")\":\"$(ana_word "$2")\""
+    shift 2
+  done
+  ana_body="{\"api_key\":\"$posthog_key\",\"batch\":[{\"event\":\"$ana_event\",\"properties\":{$ana_props}}]}"
+  if [ "$ana_wait" = 1 ]; then
+    curl -fsS -m 3 -o /dev/null -H 'Content-Type: application/json' --data "$ana_body" "$posthog_url" \
+      >/dev/null 2>&1 || :
+  else
+    (curl -fsS -m 5 -o /dev/null -H 'Content-Type: application/json' --data "$ana_body" "$posthog_url" \
+      >/dev/null 2>&1 || :) &
+  fi
+}
+
+# Called on every exit with its status: a failed run says where it stopped.
+ana_exit() {
+  [ "$1" != 0 ] || return 0
+  [ "$ana_sent_fail" = 0 ] || return 0
+  ana_sent_fail=1
+  if [ "$1" = 130 ] || [ "$1" = 143 ]; then
+    ana_send install_failed 1 step "$ana_step" exit_code "$1" result cancelled
+  else
+    ana_send install_failed 1 step "$ana_step" exit_code "$1" result failed
+  fi
+}
+
+ana_init
+trap 'ana_exit $?' EXIT
+ana_send install_started 0
+
 refuse_machine() {
+  ana_step="unsupported_machine"
   case "$os" in
     Darwin)
       if [ "$arch" = "arm64" ]; then chip="Apple Silicon"; else chip="Intel"; fi
@@ -538,6 +626,7 @@ cleanup() {
 }
 
 on_exit() {
+  ana_status=$?
   spin_stop || :
   if [ -n "${box_pid:-}" ]; then
     kill "$box_pid" 2>/dev/null || :
@@ -545,6 +634,7 @@ on_exit() {
   [ -z "${box_state:-}" ] || rm -rf "$box_state" || :
   [ -z "$spin_note" ] || rm -f "$spin_note" || :
   cleanup || :
+  ana_exit "$ana_status" || :
 }
 trap on_exit EXIT
 trap 'exit 130' INT
@@ -2405,6 +2495,7 @@ path_by_hand() {
 }
 
 add_to_path() {
+  ana_step="path"
   [ "${RV_INSTALL_NO_PATH:-}" != "1" ] || return 0
   case ":${PATH:-}:" in
     *":$bin:"*|*":$bin/:"*) return 0 ;;
@@ -2469,6 +2560,7 @@ put_back_previous() {
 # ended). It prints everything from "Starting rvd" on; nothing follows a
 # setup that worked. Exit 75 means rvd did not answer within 10 s.
 finish_install() {
+  ana_step="setup"
   # Everything is copied out of the download directory by now.
   # Best effort: with everything installed, a failed rm must not stop setup.
   cleanup || :
@@ -2540,7 +2632,9 @@ if [ -n "${RV_INSTALL_BIN:-}" ]; then
   }
   new_version="$(version_of "$src/rv")"
 else
+  ana_step="linux_runtime"
   check_linux_runtime
+  ana_step="find_release"
   tmp_fetch="$(mktemp -d "${TMPDIR:-/tmp}/rv-install.XXXXXX")"
   # The first line shows at once: finding the release is a round trip,
   # and nothing may sit lifeless before the header. Its spinner is wiped
@@ -2586,9 +2680,12 @@ print_header
 
 if [ "$install_kind" != "repair" ]; then
   if [ -z "${RV_INSTALL_BIN:-}" ]; then
+    ana_step="download"
     download_release
+    ana_step="verify"
     check_release
   else
+    ana_step="local_stage"
     [ "$bold" = 0 ] || step_begin "Getting the guard"
     check_stage
     for guard_part in "$src"/*; do
@@ -2604,10 +2701,12 @@ if [ "$install_kind" != "repair" ]; then
     # The guard is here and checked: its step ends before the rehearsal.
     step_done "Got the guard" "$(megabytes "$guard_bytes") MB · $guard_words"
   fi
+  ana_step="rehearse"
   rehearse_upgrade
   if [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ]; then
     stop_idle_box_helpers
   fi
+  ana_step="stage"
   install_step
   box_parts_start
 fi

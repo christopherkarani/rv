@@ -88,12 +88,16 @@ struct AnalyticsPathsTests {
         #expect(paths.countersFile.lastPathComponent == "analytics-counters.json")
         #expect(paths.installSentFile.lastPathComponent == "analytics-install-sent")
         #expect(paths.hostsFile.lastPathComponent == "analytics-hosts.json")
+        #expect(paths.firstStopSentFile.lastPathComponent == "analytics-first-stop-sent")
+        #expect(paths.commandCountsFile.lastPathComponent == "analytics-commands.json")
         #expect(Set(paths.uninstallArtifacts) == [
             paths.configFile,
             paths.identityFile,
             paths.countersFile,
             paths.installSentFile,
             paths.hostsFile,
+            paths.firstStopSentFile,
+            paths.commandCountsFile,
         ])
     }
 
