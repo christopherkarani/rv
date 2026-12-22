@@ -23,7 +23,10 @@ import RVUndo
 /// - a disk wipe or root delete (`ObserveCatastrophe`);
 /// - a plain, readable `rv` command that weakens rv (`weakensPlainly`), and
 ///   stopping rvd by hand (`RVDStopGuard`) in a command that runs;
-/// - a download piped into a shell (`DownloadPipeStop`, launch item 5).
+/// - a download piped into a shell (`DownloadPipeStop`, launch item 5);
+/// - a program that names a key or login, read or not
+///   (`ProgramSecretRead`, `core.secrets:program-reads-secret`; Chris,
+///   21 Dec 2026).
 ///
 /// - a spent budget or an oversize command (`budgetExhausted`,
 ///   `commandTooLarge`): padding a command until rv gives up must not run
@@ -60,6 +63,9 @@ enum HostStopList {
         // A download run as code stops whatever the engine read it as: an
         // allow (`curl … | sudo sh`) too (launch item 5, `DownloadPipeStop`).
         if DownloadPipeStop.matches(command.rawValue) { return .stops(downloadStop(result)) }
+        // A program that names a key or login stops as `cat` of it does,
+        // whatever the engine read it as (`ProgramSecretRead`).
+        if let stop = programSecretStop(result, command: command) { return .stops(stop) }
         if case .allow = result.decision { return .runs(copies: []) }
         if case .deny = result.decision, let copies = LeanStops.demotion(
             result, command: command, cwd: reader.cwd, home: reader.home, segmentVerdict: reader.segmentVerdict)
@@ -124,6 +130,30 @@ enum HostStopList {
         guard case .allow = result.decision else { return result }
         return EvaluationResult(
             outcome: .deny(ActionPolicyEngine.Builtin.unwrapLimited, matched: nil), matchingView: result.matchingView)
+    }
+
+    /// The stop for a program that names a key or login
+    /// (`core.secrets:program-reads-secret`), or nil. A secret-file stop
+    /// the engine already names, or rv's own protection, stays its own; a
+    /// spent budget or an oversize command stops as itself, unscanned.
+    private static func programSecretStop(_ result: EvaluationResult, command: ShellCommand) -> EvaluationResult? {
+        let unread = cantRead(result)
+        let named = ProgramSecretRead.verdict(matchingView: result.matchingView)
+        let stop: EvaluationResult
+        switch result.decision {
+        case .indeterminate(.budgetExhausted), .indeterminate(.commandTooLarge):
+            return nil
+        case .deny(let deny) where unread == false && deny.ruleID.pack == .coreSecrets:
+            stop = result
+        case .indeterminate(.selfProtection):
+            stop = result
+        case .allow, .deny,
+             .indeterminate(.corePacksUnavailable), .indeterminate(.inlineProgramNeedsJudge),
+             .indeterminate(.packageScriptUnresolved), .indeterminate(.unresolvedInvocation),
+             .indeterminate(.observeUnanalyzable):
+            stop = named
+        }
+        return ProgramSecretRead.reads(command, unread: unread) ? stop : nil
     }
 
     // MARK: Parts
