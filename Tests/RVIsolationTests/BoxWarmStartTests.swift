@@ -32,6 +32,43 @@ struct BoxWarmStartTests {
             == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
     }
 
+    /// Ctrl-C during a box's first boot, then the same command again: the
+    /// bookkeeping says boot a second time while the first boot still runs.
+    /// The slot has the second one wait until the first VM is gone.
+    @Test func aRunThatLeavesWhileItsBoxBootsNeverLeavesTwoVMs() {
+        var holder = BoxWarmHolder()
+        var slot = BoxVMSlot()
+        #expect(holder.admit(agent: "claude", relayPorts: [1], now: 0)
+            == .start(session: 1, ordinal: 0, stopFirst: false, action: .boot))
+        let first = slot.begin()
+        #expect(first == 1)
+        #expect(holder.end(1, now: 1) == .stop)
+        #expect(slot.vacate() == true, "a boot under way is a VM to stop")
+        #expect(slot.vacate() == false, "once")
+        #expect(holder.admit(agent: "claude", relayPorts: [2], now: 2)
+            == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
+        #expect(slot.begin() == nil)
+        // The first boot ends: its VM is nobody's but the stop's.
+        #expect(slot.booted(1) == false)
+        #expect(slot.failed(1) == false, "and it takes no session of the second run with it")
+        #expect(slot.begin() == nil)
+        slot.stopped()
+        #expect(slot.begin() == 2)
+        #expect(slot.booted(2) == true)
+        #expect(slot.begin() == nil)
+    }
+
+    @Test func aFailedBootLeavesRoomForTheNext() {
+        var slot = BoxVMSlot()
+        #expect(slot.vacate() == false)
+        #expect(slot.begin() == 1)
+        #expect(slot.failed(1) == true)
+        #expect(slot.begin() == 2)
+        #expect(slot.booted(1) == false)
+        #expect(slot.booted(2) == true)
+        #expect(slot.vacate() == true)
+    }
+
     /// The boot run leaves while a lane session runs: the boot relays to
     /// the departed run's Mac ports shut, a port both runs relay stays open
     /// until the last of them ends, and then the VM stops.
