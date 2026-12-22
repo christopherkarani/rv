@@ -117,7 +117,7 @@ struct LeanStopsTests {
             "cd ~ || cd /tmp; echo \"$(rm -r rv-lean-doc)\"",
             "source env.sh; echo \"$(rm -r src)\"",
             // A body rv cannot read never hides the stop of another one.
-            "coproc x { ls; }; echo \"$( true; bash -c \"rm ../rv-lean-other.txt\"\n)\"",
+            "echo \"$(coproc x { ls; })\" \"\u{0600}$( true; bash -c \"rm ../rv-lean-other.txt\"\n)\"",
             "echo \"$(coproc x { ls; })\" \"$( true; bash -c \"rm ../rv-lean-other.txt\"\n)\"",
             // An agent launched with its prompts off is asked about even
             // when the reader stops the line first on a write lean cuts.

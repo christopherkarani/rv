@@ -33,13 +33,15 @@ struct HiddenCommandTests {
 
     /// Two bodies that deny are judged again as one script, so a reader
     /// that cuts one deny still sees the other; a weaker joint verdict
-    /// never replaces the strongest.
+    /// never replaces the strongest, which still names both.
     @Test func bodiesThatDenyAreJudgedTogether() {
         var verdicts = ["a": Self.unpinned, "c": Self.pinned, "a\nc": Self.pinned]
         let together = Self.judged("echo $(a) $(c)", verdicts)
         #expect(together.judgedText == ShellCommand(rawValue: "a\nc"))
         verdicts["a\nc"] = Self.unpinned
-        #expect(Self.judged("echo $(a) $(c)", verdicts).judgedText == ShellCommand(rawValue: "c"))
+        let kept = Self.judged("echo $(a) $(c)", verdicts)
+        #expect(kept.decision == Self.pinned.decision)
+        #expect(kept.judgedText == ShellCommand(rawValue: "a\nc"))
     }
 
     /// The written matching view stays the grant key; the body is named.
