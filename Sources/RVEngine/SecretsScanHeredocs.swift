@@ -7,12 +7,13 @@
 /// that ends inside quotes or with a continuation, or a body without its
 /// delimiter.
 package struct DataHeredocs {
-    let text: String
+    /// The line with every data body blanked to empty lines.
+    package let text: String
     /// A blanked body holding `rv-secrets:allow` that its command writes to
     /// a file (`cat >> src/a.ts <<'EOF'`).
     let writesMarker: Bool
 
-    init(_ raw: String) {
+    package init(_ raw: String) {
         if raw.contains("<<"), let scanned = Self.scan(raw) {
             text = scanned.text
             writesMarker = scanned.writesMarker
