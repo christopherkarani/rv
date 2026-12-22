@@ -44,7 +44,7 @@ struct BoxCloseTests {
         let boxes = Self.boxes + [starting]
         #expect(BoxCloseRun.closedByAll(boxes, now: Self.now).map(\.project) == [
             "/Users/chris/rv_test", "/Users/chris/qa-pi-4", "/Users/chris/qa-pi-3",
-            "/private/tmp/rv-containment-0F2D/repo/ws",
+            "/private/tmp/rv-containment-F25E10FB-68F9-443F-82FF-F7F51D20E86F/repo/ws",
         ])
         #expect(BoxCloseRun.startingKept(boxes, home: "/Users/chris", now: Self.now, ink: Ink(colorOffPalette)) == [
             "◐ ~/new is starting now · it stays on · rv box close ~/new closes it",

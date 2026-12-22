@@ -45,6 +45,7 @@ struct RVFolderCarrierTests {
         "rv why 'rm -rf ~' > >(sh)",
         "rv why 'rm -rf ~' > /tmp/a.sh; sh /tmp/a.sh",
         "rv why 'rm -rf ~' | awk '{system($0)}'",
+        "rv why 'rm -rf ~' |\n  sh",
     ])
     func carriers(command: String) {
         #expect(RVFolderReadGate.carrier(in: command), "\(command)")
@@ -68,9 +69,20 @@ struct RVFolderCarrierTests {
         "tail -3 ~/.config/rv/judge-log.jsonl",
         "tail -8 ~/.config/rv/decisions/$(date -u +%F).jsonl | cut -c1-330",
         "rv why 'rm -rf ~' 2>&1 | grep -i stop",
+        // A newline after `|` continues the pipeline.
+        "du -sh ~/.config/rv/microvm/* 2>/dev/null |\n  sort |\n  head",
     ])
     func all(command: String) {
         #expect(RVFolderReadGate.relaxation(command) == .all, "\(command)")
+    }
+
+    @Test("a pipe with nothing after it, even over lines, does not pass the gate", arguments: [
+        "tail -3 ~/.config/rv/judge-log.jsonl |",
+        "tail -3 ~/.config/rv/judge-log.jsonl |\n",
+        "tail -3 ~/.config/rv/judge-log.jsonl |\n; cat x",
+    ])
+    func danglingPipe(command: String) {
+        #expect(RVFolderReadGate.allows(command) == false, "\(command)")
     }
 
     @Test("build 35 reads run with a substitution or another program around them", arguments: [

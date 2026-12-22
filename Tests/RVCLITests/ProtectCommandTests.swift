@@ -108,11 +108,11 @@ struct ProtectCommandTests {
         try await withCLIProcess(home: home, protectProbe: Self.rvdStops("database.redis"), output: capture) {
             try await Protect.parse(["redis"]).run()
         }
-        #expect(capture.stdout.contains("rv would stop a test redis-cli FLUSHALL (observe mode logs it instead)"), "\(capture.stdout)")
+        #expect(capture.stdout.contains("It would have stopped a test redis-cli FLUSHALL, but rv is only watching"), "\(capture.stdout)")
         #expect(capture.stdout.contains("now stop") == false, "\(capture.stdout)")
         let overview = CLIOutputCapture()
         try await withCLIProcess(home: home, output: overview) { try await Protect.parse([]).run() }
-        #expect(overview.stdout.contains("◐ Observe mode: nothing stops"), "\(overview.stdout)")
+        #expect(overview.stdout.contains("◆ rv protect · watching, nothing stops"), "\(overview.stdout)")
         #expect(try ProtectView.overview(home: home, onPath: { _ in false }).observing)
     }
 

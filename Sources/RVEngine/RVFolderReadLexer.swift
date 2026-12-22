@@ -131,6 +131,11 @@ struct RVFolderReadLexer {
             return endWord()
         case "\n":
             index += 1
+            // A newline right after `|` continues the pipeline, as the
+            // shell reads it (`du x |⏎ sort`): the next line is piped too.
+            if current.piped, current.words.isEmpty, current.redirects.isEmpty, inWord == false, pendingRedirect == nil {
+                return skipHeredocBodies()
+            }
             guard endCommand(nextPiped: false) else { return false }
             return skipHeredocBodies()
         case "#" where inWord == false:

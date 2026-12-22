@@ -64,6 +64,11 @@ enum ProtectFlow {
             case .hidden(let command):
                 // Stopped, but not by this pack: true to say, not proof of it.
                 steps.finish { _ in .watched("Another pack stops \(PackStops.shown(command)) first, so \(name) isn't tested by itself") }
+            case .ran where ObservingState.current(home: home).machine:
+                // rvd's own answer while the machine observes is that it
+                // runs: no proof either way, and not a fault.
+                steps.finish { _ in .watched("rv is observing, so a test stop runs") }
+                steps.detail("\(name) is saved. rv log lists what it would stop.")
             case .ran(let command):
                 steps.finish { _ in .stopped("rvd let a test \(PackStops.shown(command)) through") }
                 steps.detail("\(name) is saved, but rvd isn't using it.")

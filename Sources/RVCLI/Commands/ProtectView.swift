@@ -13,8 +13,10 @@ import RVService
 enum ProtectView {
     /// Bare `rv protect`. `onPath` answers whether a command is on PATH.
     static func overview(
-        home: HomeDirectory, now: Date = Date(), observing: Bool = false, onPath: (String) -> Bool
+        home: HomeDirectory, now: Date = Date(), observing: Bool? = nil, onPath: (String) -> Bool
     ) throws -> ProtectOverview {
+        // One answer for every screen: left out, it is read from this HOME.
+        let observing = observing ?? ObservingState.current(home: home).isMachineWide
         let snapshot = try PacksFacade.list(home: home)
         let list = try PackToolList.load(home: home, onPath: onPath)
         // Nothing is counted from a log that is off: "quiet" would be a guess.
@@ -106,8 +108,9 @@ enum ProtectView {
     /// worst first: only checks that really stop a command on this Mac
     /// (`PackStops`); the ones that run with a way back stand apart.
     static func details(
-        home: HomeDirectory, target: ProtectTarget, observing: Bool = false, now: Date = Date()
+        home: HomeDirectory, target: ProtectTarget, observing: Bool? = nil, now: Date = Date()
     ) throws -> ProtectDetails {
+        let observing = observing ?? ObservingState.current(home: home).isMachineWide
         let on = Set(try PacksFacade.list(home: home).packs.filter(\.enabled).map(\.id))
         let stops = try PackStops.of(documents(home: home, target: target))
         let week = PackWeek.load(home: home, now: now, watching: observing)
