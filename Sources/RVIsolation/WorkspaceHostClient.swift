@@ -131,7 +131,9 @@ public enum WorkspaceHostFailure: Error, Sendable, Equatable {
     /// The overall timeout came while the host this call spawned was still
     /// mounting or recovering. It keeps running in the background.
     case stillStarting
-    case hostExited(Int32)
+    /// The host quit before it was ready: its exit code, and the last
+    /// lines it wrote, when rv could read them (``WorkspaceHostSaid``).
+    case hostExited(Int32, said: String? = nil)
     case control(WorkspaceClientFailure)
     /// A stranded rv image with no host or record is mounted over the project.
     case strandedMount(AttachedWorkspaceImage)

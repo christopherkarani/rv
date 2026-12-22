@@ -244,6 +244,20 @@ struct BoxStartFailureTests {
         #expect(BoxStartFailure.notReadyInTime.why.contains("busy") == false)
     }
 
+    /// 22 Dec 2026: `rv opencode` said only "The box helper quit while the
+    /// box was starting." Its own last words now follow on a line.
+    @Test func aHelperThatQuitSaysWhy() {
+        let message = "workspace host failed: workspace host failed: apply(cancelled)"
+        #if os(macOS)
+        #expect(WorkspaceCommandRun.text(WorkspaceHostFailure.hostExited(1, said: "workspace host failed: apply(cancelled)")) == message)
+        #expect(WorkspaceCommandRun.text(WorkspaceHostFailure.hostExited(1)) == "workspace host failed")
+        #endif
+        #expect(BoxStartFailure.refusal(message).why == "The box helper quit while the box was starting.")
+        #expect(BoxStartFailure.helperSaid(message) == "  box helper said: workspace host failed: apply(cancelled)\n")
+        #expect(BoxStartFailure.helperSaid("workspace host failed") == nil)
+        #expect(BoxStartFailure.helperSaid("workspace host failed to start") == nil)
+    }
+
     @Test func aStartFailureNoteKeepsItsLastLinesAndOnlyThisStartsOne() throws {
         #expect(BoxStartFailureNote.text([]) == nil)
         #expect(BoxStartFailureNote.text(["a", " ", "b\u{1b}[31m", "c", "d"]) == "b[31m · c · d")

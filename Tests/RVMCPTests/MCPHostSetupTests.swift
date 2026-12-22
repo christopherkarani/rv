@@ -194,6 +194,38 @@ struct MCPImportTests {
         #expect((try? malformed.get()) == nil)
     }
 
+    /// 22 Dec 2026: an `rv` server (`rv mcp serve`) picked up from a host
+    /// config would start rv's gateway inside rv's gateway without end. It
+    /// is refused alone, before anything is resolved; the others serve.
+    @Test func plannerNeverStartsRvsOwnGateway() throws {
+        let configuration = MCPConfiguration(servers: [
+            MCPServerDefinition(
+                name: "rv", command: "/Users/me/.local/bin/rv", args: ["mcp", "serve"],
+                sandbox: MCPSandboxPolicy(network: false)),
+            MCPServerDefinition(
+                name: "cli", command: "rv-cli", args: ["mcp", "serve", "--server", "wax"],
+                sandbox: MCPSandboxPolicy(network: false)),
+            MCPServerDefinition(
+                name: "wax", command: "/Users/me/.local/bin/wax-mcp", sandbox: MCPSandboxPolicy(network: false)),
+        ])
+        let planned = try MCPLaunchPlanner.plan(
+            servers: ["rv", "cli", "wax"], configuration: configuration, secrets: SecretsConfiguration(),
+            resolver: SecretResolver { _ in .failure(.notFound("unused")) }, baseEnvironment: [:]
+        ).get()
+        #expect(planned.map(\.1.server) == ["rv", "cli", "wax"])
+        guard case .refused("rv", .rvGateway) = planned[0].1, case .refused("cli", .rvGateway) = planned[1].1 else {
+            Issue.record("expected rv and cli refused: \(planned.map(\.1))")
+            return
+        }
+        #expect(planned[2].1.process != nil)
+        #expect(MCPServeRefusal.cause(ofPlanned: [planned[0].1], configuration: configuration) == .rvGateway("rv"))
+        let refusal = MCPServeRefusal(servers: ["rv"], cause: .rvGateway("rv"), log: "")
+        #expect(refusal.reason == "it runs rv's own MCP gateway, which already serves every server")
+        #expect(refusal.next == "rv mcp remove rv")
+        #expect(MCPGatewaySelf.starts(command: "/opt/x/wax", arguments: ["mcp", "serve"]) == false)
+        #expect(MCPGatewaySelf.starts(command: "/Users/me/.local/bin/rv", arguments: ["mcp", "list"]) == false)
+    }
+
     /// A `${secret:}` in a local server's args is never resolved or put in
     /// argv: the server is refused alone, defined secret or not.
     @Test func plannerRefusesArgSecretsWithoutResolvingThem() throws {

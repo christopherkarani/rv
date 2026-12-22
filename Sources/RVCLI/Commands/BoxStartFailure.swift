@@ -189,6 +189,18 @@ enum BoxStartFailure {
          "  box said: \(DisplayedText.field(reason))\n")
     }
 
+    /// The box helper's own last words when it quit while the box was
+    /// starting (`workspace host failed: …`, ``WorkspaceHostSaid``), as a
+    /// detail line; nil for any other message.
+    static func helperSaid(_ message: String) -> String? {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "workspace host failed: "
+        guard trimmed.hasPrefix(prefix) else { return nil }
+        let said = String(trimmed.dropFirst(prefix.count))
+        guard said.isEmpty == false else { return nil }
+        return "  box helper said: \(DisplayedText.field(said))\n"
+    }
+
     /// Whether `message` is the host's word for a box that never checked
     /// in: the case a note from the box explains.
     static func neverCheckedIn(_ message: String) -> Bool {
