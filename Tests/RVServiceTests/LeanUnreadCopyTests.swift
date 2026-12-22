@@ -67,13 +67,13 @@ struct LeanUnreadCopyTests {
         }
     }
 
-    @Test("an ignored secret is never copied: a program that may change it stops, any other runs")
+    @Test("an ignored secret is never copied: the program still runs, with what can be kept")
     func ignoredSecretsStop() async throws {
         let place = try Self.place()
         defer { LeanStopsTests.remove(place) }
         try Self.write(".env", "TOKEN=x", place)
         let anywhereRuns = await Self.runs(Self.anywhere, place)
-        withKnownIssue("Open question for Chris (build 36 merge): main stops a program when a copy it needs cannot be kept; build 36 keeps what it can and runs it") { #expect(anywhereRuns == false) }
+        #expect(anywhereRuns, "keeps what it can and runs (Chris, 22 Dec 2026)")
         #expect(await Self.runs(Self.databases, place))
         #expect(await Self.runs(Self.reader, place))
         #expect(Self.kept(place).contains(".env") == false)
@@ -86,10 +86,10 @@ struct LeanUnreadCopyTests {
         try Self.write("node_modules/a/.npmrc", "token", place)
         #expect(await Self.runs(Self.anywhere, place))
         let namedRuns = await Self.runs(Self.anywhere + "\necho node_modules", place)
-        withKnownIssue("Open question for Chris (build 36 merge): main stops a program when a copy it needs cannot be kept; build 36 keeps what it can and runs it") { #expect(namedRuns == false) }
+        #expect(namedRuns, "keeps what it can and runs (Chris, 22 Dec 2026)")
     }
 
-    @Test("a file a link leads out of the project stops the program that writes it")
+    @Test("a file a link leads out of the project is not copied: the program still runs")
     func linkOutStops() async throws {
         let place = try Self.place()
         defer { LeanStopsTests.remove(place) }
@@ -99,7 +99,7 @@ struct LeanUnreadCopyTests {
         try FileManager.default.createSymbolicLink(
             at: place.repo.appendingPathComponent("notes"), withDestinationURL: URL(fileURLWithPath: place.lean.rawValue))
         let linkedRuns = await Self.runs(command, place)
-        withKnownIssue("Open question for Chris (build 36 merge): main stops a program when a copy it needs cannot be kept; build 36 keeps what it can and runs it") { #expect(linkedRuns == false) }
+        #expect(linkedRuns, "keeps what it can and runs (Chris, 22 Dec 2026)")
     }
 
     @Test("a day of unread programs never pushes out the copy kept before a checkout")

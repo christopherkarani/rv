@@ -143,13 +143,13 @@ struct RealShapesRound5Tests {
 
     /// Main's rows (PR 806 review) that stopped on its text scan of a
     /// program rv cannot read (`HardStopScan`): home folders by their plain
-    /// path, cloud and cluster deletes, a function's `git stash drop`, and
-    /// `bash -lc` of a name. Build 36's host stop list removed that scan
-    /// (Chris, 21 Dec: packs are the stop list), so these run. Open question
-    /// for Chris from the build-36 merge; kept as main wrote them, as a
-    /// known issue, until he says.
+    /// path, cloud and cluster deletes, a function's `git stash drop`,
+    /// `bash -lc` of a name, and a system path handed over in a name. The
+    /// host stop list has no such scan (Chris, 21 Dec: packs are the stop
+    /// list; 22 Dec: build 35's run-and-log wins), so these run and are
+    /// logged.
     @Test(
-        "question: main's text-scan stops of a program rv cannot read",
+        "runs on the host stop list: what main's text scan of a program rv cannot read stopped",
         arguments: [
             "python3 - <<'E'\nimport glob\nfor f in glob.glob('/Users/me/Documents/*.md'): open(f,'w').write('')\nE",
             "python3 - <<'E'\nimport os\nos.rename('/Users/me/Documents','/tmp/gone')\nE",
@@ -158,15 +158,14 @@ struct RealShapesRound5Tests {
             "python3 - <<'E'\nimport subprocess\nfor ns in ['a','b']: subprocess.run(['kubectl','delete','ns',ns])\nE",
             "f(){ git stash drop \"$1\"; }; f 'stash@{0}'",
             "bash -lc \"$CMD\"",
+            "OUT=/etc/hosts python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'",
         ]
     )
-    func textScanQuestion(command: String) async throws {
+    func textScanRuns(command: String) async throws {
         let place = try LeanStopsTests.place()
         defer { LeanStopsTests.remove(place) }
         let lean = try await Self.lean(command, place)
-        withKnownIssue("Open question for Chris (build 36 merge): main stops this, the host stop list runs it") {
-            #expect(lean.result.decision != .allow, "\(command) ran")
-        }
+        #expect(lean.result.decision == .allow, "\(command) must run under lean")
     }
 
     /// Build 29 ("Packs are the stop list"): these stopped only on what rv

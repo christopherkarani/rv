@@ -123,13 +123,12 @@ struct LeanStopsTests {
         #expect(lean.result.decision != .allow, "\(command) must stop under lean")
     }
 
-    /// Main's rows for a delete outside the project hidden in a
-    /// `$( )` body. On build 36's host stop list a delete outside the
-    /// project runs with a copy kept, written plainly or in a body, so
-    /// these run. Open question for Chris from the build-36 merge: should
-    /// they stop? Kept as main wrote them, as a known issue, until he says.
+    /// A delete outside the project hidden in a `$( )` body runs with a
+    /// copy kept on the host stop list, as the plain form does (Chris, 22 Dec
+    /// 2026: build 35's run-and-log wins over main's stop; packs are the stop
+    /// list, 21 Dec). Full still stops these.
     @Test(
-        "question: a delete outside the project hidden in a substitution body",
+        "runs on the host stop list: a delete outside the project hidden in a substitution body",
         arguments: [
             "echo \"$( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
             "cd ~ && echo \"$(rm -r rv-lean-doc)\"",
@@ -142,13 +141,11 @@ struct LeanStopsTests {
             "echo \"$(coproc x { ls; })\" \"$( true; bash -c \"rm ../rv-lean-other.txt\"\n)\"",
         ]
     )
-    func hiddenOutsideDeleteQuestion(command: String) async throws {
+    func hiddenOutsideDeleteRuns(command: String) async throws {
         let place = try Self.place()
         defer { Self.remove(place) }
         let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
-        withKnownIssue("Open question for Chris (build 36 merge): main stops this, the host stop list runs it") {
-            #expect(lean.result.decision != .allow, "\(command) must stop under lean")
-        }
+        #expect(lean.result.decision == .allow, "\(command) must run under lean")
     }
 
     @Test(

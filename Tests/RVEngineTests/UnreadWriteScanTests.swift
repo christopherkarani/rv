@@ -114,17 +114,6 @@ struct UnreadWriteScanTests {
         #expect(Self.reachesOutside(text), "\(text)")
     }
 
-    /// Main's `HardStopScan` stopped this on its kept-path check (`/etc/`),
-    /// not on the write scan; build 36 removed that scan (Chris, 21 Dec:
-    /// packs are the stop list). Open question for Chris from the build-36
-    /// merge; kept as main wrote it, as a known issue, until he says.
-    @Test func aSystemPathHandedOverIsAQuestion() {
-        let text = "OUT=/etc/hosts python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'"
-        withKnownIssue("Open question for Chris (build 36 merge): main's text scan stopped this") {
-            #expect(Self.reachesOutside(text), "\(text)")
-        }
-    }
-
     @Test("a file call, a command or a redirect names a path under any root", arguments: [
         python("open('/data/x', encoding='utf8', mode='w').write('x')"),
         python("open(file='/data/x', mode='w').write('x')"),
