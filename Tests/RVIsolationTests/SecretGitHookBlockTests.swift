@@ -67,8 +67,8 @@ import Testing
         let lines = result.stderr.split(separator: "\n")
         #expect(lines.count == 1, "\(result.stderr)")
         #expect(result.stderr.contains("rv secrets"))
-        #expect(result.stderr.contains("not found"))
-        #expect(result.stderr.contains("reinstall rv"))
+        #expect(result.stderr.contains("not installed"))
+        #expect(result.stderr.contains("Reinstall rv"))
         #expect(result.stderr.contains("rv secrets markers"))
         // The notice must not be mistaken for the block's own marker line.
         #expect(SecretGitHook.missingNotice.contains(SecretGitHook.beginMarker) == false)
@@ -138,7 +138,7 @@ import Testing
             # Managed by rv; `rv secrets hook uninstall` removes only this block.
             # Scans staged content and prints path:line:rule, never a value.
             if [ "$(git config --bool rv.secretsScan)" = "false" ]; then
-              echo "rv secrets: staged-content scan skipped (git config rv.secretsScan is false)" >&2
+              echo "rv skipped its staged-content scan (git config rv.secretsScan is false)" >&2
             else
               '/old/rv' secrets hook run || exit $?
             fi

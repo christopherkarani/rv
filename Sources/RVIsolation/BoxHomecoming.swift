@@ -223,7 +223,8 @@ public enum BoxHomecoming {
     /// nothing changed.
     public static func classify(
         _ relative: String, saved: BoxTreeEntry?, box: BoxTreeEntry?, sameContent: Bool,
-        lines: BoxLineCount?, startedAt: Date, linkStaysInside: (String, String) -> Bool
+        lines: BoxLineCount?, startedAt: Date, existedAtStart: Bool? = nil,
+        linkStaysInside: (String, String) -> Bool
     ) -> BoxPathChange? {
         func change(_ kind: BoxPathChange.Kind, lines: BoxLineCount? = lines) -> BoxPathChange {
             BoxPathChange(relative: relative, kind: kind, saved: saved, box: box, lines: lines)
@@ -270,10 +271,25 @@ public enum BoxHomecoming {
             // An untouched copy with no saved name: you removed it outside
             // the box after it started, and it stays removed. (`review`
             // hands a folder back to the box when the box put work in it.)
-            if box.changedAt <= startedAt { return change(.yoursKept, lines: nil) }
+            //
+            // The box disk keeps whole seconds, so a copy and a write in the
+            // second the box started read the same: the start snapshot says
+            // whether the name was there (19 Dec 2026, such writes were lost).
+            if box.changedAt <= startedAt {
+                guard changedInBox(box, startedAt: startedAt), existedAtStart == false else {
+                    return change(.yoursKept, lines: nil)
+                }
+            }
             if leaves(box) { return change(.cannotComeHome(.linkLeavesProject), lines: nil) }
             return change(.added, lines: box.isDirectory ? nil : lines)
         }
+    }
+
+    /// Whether the box's copy may have changed after the box started: the
+    /// box disk keeps whole seconds, so a write at 5.9 s reads as 5 s, before
+    /// a start at 5.4 s. True for any time in the start's own second.
+    static func changedInBox(_ box: BoxTreeEntry, startedAt: Date) -> Bool {
+        box.changedAt.timeIntervalSince1970 >= startedAt.timeIntervalSince1970.rounded(.down)
     }
 
     /// Groups `changes` into the review. `names` is every name in either

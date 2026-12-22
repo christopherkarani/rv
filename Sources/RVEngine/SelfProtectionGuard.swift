@@ -14,7 +14,8 @@ import RVDomain
 /// managed policy, setting a host to anything but `block`
 /// (`rv host mode <host> observe|off`), moving files across a workspace's
 /// wall (`rv workspace upload|download`), bringing a box's work home
-/// (`rv box done`, `rv workspace close`), turning boxed by default on or
+/// (`rv box done`, `rv workspace close`), moving the spend budget
+/// (`rv usage $20 a day`, `+$10 today`, `off`), turning boxed by default on or
 /// off (`rv box default on|off`), switching rv to observe
 /// (`rv setup --observe`), moving found keys into rv's store
 /// (`rv setup keys`), answering the judge's calls (`rv tune`, whose
@@ -51,6 +52,14 @@ public enum SelfProtectionGuard {
         // names (`pythonMayRunCode`): a script that rewrites a source file.
         if shellOnStdin == false, readers.allSatisfy(isPlainPythonStdinReader),
            let program = quotedHeredocProgram(command.rawValue), pythonMayRunCode(program) == false
+        {
+            return false
+        }
+        // The one reader holds the line's one heredoc (`python3 - <<'E'`):
+        // that body is its stdin, whatever pipes run elsewhere on the line.
+        if shellOnStdin == false, readers.count == 1, let reader = readers.first,
+           isPlainPythonStdinReader(reader), reader.guardArgv.contains(where: { $0.hasPrefix("<<") }),
+           let program = soleQuotedHeredocProgram(command.rawValue), pythonMayRunCode(program) == false
         {
             return false
         }
@@ -417,9 +426,13 @@ private func parseXargsOptions(_ words: [String]) -> ParsedXargs? {
 /// same argv, so invoking `rv-cli` directly is the same Swift CLI.
 let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 
+/// `rv upgrade` words that only read: the rehearsal install.sh runs, the
+/// kept versions, and colour switches.
+let upgradeReadOnlyWords: Set<String> = ["--rehearse", "--list", "--plain", "--no-color"]
+
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
-    "workspace", "proposals", "protect", "pause", "rule", "box",
+    "workspace", "proposals", "protect", "pause", "observe", "auto", "rule", "box",
 ]
 
 /// `--propose` makes the CLI send a loosen to rvd as a proposal and never
@@ -490,6 +503,13 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     if verb == "setup" {
         return args[(verbIndex + 1)...].contains { $0 == "--observe" || $0 == "keys" || isUnmodelledWord($0) }
     }
+    // `rv upgrade` switches the version that guards (and `--undo` steps
+    // back to an older one): the owner's, like uninstall. The rehearsal
+    // and the list of kept versions only read.
+    if verb == "upgrade" {
+        let rest = args[(verbIndex + 1)...]
+        return rest.isEmpty || rest.allSatisfy { upgradeReadOnlyWords.contains($0) } == false
+    }
     // `rv tune` answers teach the judge (H5): the owner's, like a loosen.
     // Only the listing and the export read, and change nothing.
     if verb == "tune" {
@@ -521,6 +541,12 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     }
     // `rv keep [NAME]` stores a key in rv: owner only, like `secrets set`.
     if verb == "keep" { return true }
+    // `rv usage <amount> a day`, `+$10 today`, `off`: the owner's spend
+    // line, which an agent must not move. `rv usage` and `rv usage
+    // --json` only read.
+    if verb == "usage" || verb == "budget" {
+        return args[(verbIndex + 1)...].contains { $0 != "--json" || isUnmodelledWord($0) }
+    }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])
     let flags = Set(rest.filter { $0.hasPrefix("-") })
@@ -686,6 +712,14 @@ private func isWeakeningSub(
         // `rv pause <duration>` watches every host; bare `rv pause` (the
         // countdown) and `rv pause --end` (back now) carry no positional.
         return true
+    case "observe":
+        // `rv observe on` lets every command run. Off and the bare status
+        // only tighten or read, but like pause every form stays the owner's.
+        return true
+    case "auto":
+        // `rv auto on` only adds the judge's stops; bare `rv auto` reads.
+        // `off`, or any other or unmodelled word, is the owner's.
+        return sub != "on" || tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
     case "host":
         // `mode <host> block` is the one tightening form; a missing, extra,
         // unknown or unmodelled word fails closed. `--json`/`--robot` take

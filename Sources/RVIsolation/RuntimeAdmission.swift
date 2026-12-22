@@ -489,13 +489,7 @@ final class RuntimeAdmissionSession: Sendable {
         parkPollInterval: TimeInterval = 1,
         parkTimeout: TimeInterval = 20 * 60
     ) {
-        state = Mutex(
-            ChannelState(
-                binding: binding,
-                requestRead: requestRead,
-                responseWrite: responseWrite
-            )
-        )
+        state = Mutex(ChannelState(binding: binding, requestRead: requestRead, responseWrite: responseWrite))
         self.configuration = configuration
         self.subject = RuntimeAdmissionSubject(
             session: binding.session,
@@ -531,6 +525,11 @@ final class RuntimeAdmissionSession: Sendable {
     }
 
     /// Reads whatever is currently available. A finished session drops bytes.
+    /// The granted request pipe's read end, or -1; the watch sleeps on it.
+    var requestReadDescriptor: Int32 {
+        state.withLock { $0.binding?.phase == .active ? $0.requestRead : -1 }
+    }
+
     func service() {
         guard state.withLock({ $0.binding?.phase == .active }) else {
             state.withLock { $0.buffer.removeAll() }

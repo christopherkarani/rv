@@ -31,7 +31,7 @@ struct SetupKeys: AsyncParsableCommand {
 
 /// The keys step: find the well-known keys agents can read (shell startup
 /// files, this environment, the gh and Vercel logins), list them by name,
-/// ask once, check the owner, and keep each in rv the way
+/// ask once, and keep each in rv the way
 /// `rv secrets add NAME` would. Values go from the file straight to the
 /// keychain writer; none is printed, logged or sent anywhere.
 enum SetupKeysRun {
@@ -49,9 +49,7 @@ enum SetupKeysRun {
         environment: [String: String],
         secrets: SecretsEnvironment,
         palette: Palette,
-        terminal: KeysTerminal = .current(),
-        style: KeysPromptStyle = .platform,
-        confirmOwner: (String) async throws -> Void = { _ = try await OwnerConfirmation.check($0) }
+        terminal: KeysTerminal = .current()
     ) async -> Int32 {
         let explicit = mode == .explicit
         let gate = KeysGate.decide(
@@ -78,23 +76,16 @@ enum SetupKeysRun {
             return 0
         }
         say(lead + KeysScreen.found(plan.offers) + notes)
-        if style.asksFirst {
-            CommandContext.writeStdout(KeysScreen.question(plan.offers.count))
-            // No answer (Ctrl-D, the time limit, no terminal) is a no.
-            let answer = terminal.readAnswer()?.trimmingCharacters(in: .whitespaces).lowercased()
-            guard let answer, answer.isEmpty || answer == "y" || answer == "yes" else {
-                say(KeysScreen.declined)
-                return 0
-            }
-        }
-        do {
-            try await confirmOwner(KeysScreen.ownerSummary(plan.offers))
-        } catch {
-            CommandContext.writeStderr("\(error)\n")
+        // One plain question, no Touch ID sheet or password: a new key
+        // loses nothing (only names rv does not keep yet are offered), and
+        // replacing or forgetting a kept key still checks the owner.
+        CommandContext.writeStdout(KeysScreen.question(plan.offers.count))
+        // No answer (Ctrl-D, the time limit, no terminal) is a no.
+        let answer = terminal.readAnswer()?.trimmingCharacters(in: .whitespaces).lowercased()
+        guard let answer, answer.isEmpty || answer == "y" || answer == "yes" else {
             say(KeysScreen.declined)
-            return explicit ? OwnerConfirmation.refusalExitCode : 0
+            return 0
         }
-        if let approved = style.approvedLine { say(approved) }
         let moved = keep(plan.offers, secrets: secrets)
         let exposures = plan.offers.filter { moved.kept.contains($0.name) }
             .flatMap { KeyPlan.exposures(of: $0.name, sightings: $0.sightings) }
@@ -106,7 +97,7 @@ enum SetupKeysRun {
     static func keptNames(_ secrets: SecretsEnvironment, explicit: Bool) -> Set<String>? {
         switch SecretsRun.configuration(secrets) {
         case .failure(let failure):
-            if explicit { CommandContext.writeStderr("rv setup keys: \(failure.message)\n") }
+            if explicit { CommandContext.writeStderr(CLIErrorLine.text(failure.message)) }
             return nil
         case .success(let configuration):
             return Set(configuration.secrets.map(\.name))
@@ -115,8 +106,8 @@ enum SetupKeysRun {
 
     /// Each offer kept as `rv secrets add NAME` keeps a well-known name: the
     /// gateway defaults, least-privilege allow rules, the rv keychain. What
-    /// rv keeps is read again first: a name kept while the owner was being
-    /// asked is never replaced.
+    /// rv keeps is read again first: a name kept while the question was
+    /// open is never replaced.
     static func keep(
         _ offers: [KeyOffer], secrets: SecretsEnvironment
     ) -> (kept: [String], failed: [(name: String, reason: String)]) {

@@ -96,7 +96,7 @@ struct SecretsCommandTests {
         defer { fixture.tearDown() }
         let configuration = try SecretsRun.configuration(fixture.environment()).get()
         let text = SecretsRun.listText(SecretsRun.list(configuration, profiles: []))
-        #expect(text == "No secrets configured. Add one with:\n→ rv secrets add NAME\n")
+        #expect(text == "> Nothing here yet. Add one: rv secrets add NAME\n")
     }
 
     @Test func setDefinesANewGatewaySecretAndStoresTheValueInTheKeychain() throws {
@@ -113,7 +113,7 @@ struct SecretsCommandTests {
             "✓ Stored OPENAI_API_KEY in \(SecretKeychain.storeName) (rv.secrets).\n"
                 + "  Delivery: gateway → api.openai.com via $OPENAI_BASE_URL; commands get a stand-in, never the value.\n"))
         // An agents filter keeps it out of `rv run`: a profile is the way in.
-        #expect(text.hasSuffix("→ add \"OPENAI_API_KEY\" to a profile's \"secrets\" in runtime-resources.json\n"))
+        #expect(text.hasSuffix("> Use it: add \"OPENAI_API_KEY\" to a profile's \"secrets\" in runtime-resources.json\n"))
         #expect(fixture.keychain.items.withLock { $0["rv.secrets/OPENAI_API_KEY"] } == Data("sk-real-value-123".utf8))
 
         var info = stat()
@@ -209,7 +209,7 @@ struct SecretsCommandTests {
             agents: [], description: nil, environment: environment).get()
         #expect(open.hasSuffix(
             "note: ACME_KEY may be used with any method and path on api.acme.example; narrow it with --allow, e.g. --allow read-only.\n"
-                + "→ rv run --secret ACME_KEY -- <command>\n"))
+                + "> Use it: rv run --secret ACME_KEY -- <command>\n"))
         let rotated = try SecretsRun.set(
             name: "ACME_KEY", value: Data("acme-5678".utf8), definition: nil, agents: [], description: nil,
             environment: environment).get()
@@ -592,12 +592,12 @@ struct SecretsCommandTests {
                                  placeholderPrefix: "sk-"),
             agents: [], description: nil, environment: fixture.environment()
         ).get()
-        #expect(text.hasSuffix("→ rv run --secret OPENAI_API_KEY -- <command>\n"))
+        #expect(text.hasSuffix("> Use it: rv run --secret OPENAI_API_KEY -- <command>\n"))
         #expect(text.contains("runtime-resources.json") == false)
         #expect(text.contains("sk-real-value-123") == false)
         // Lines the command adds after set (profile wiring) go above it.
         let wired = SecretsRun.insertingBeforeNextStep("Wired OPENAI_API_KEY into profile main.\n", into: text)
-        #expect(wired.hasSuffix("Wired OPENAI_API_KEY into profile main.\n→ rv run --secret OPENAI_API_KEY -- <command>\n"))
+        #expect(wired.hasSuffix("Wired OPENAI_API_KEY into profile main.\n> Use it: rv run --secret OPENAI_API_KEY -- <command>\n"))
     }
 
     @Test func setRerunAfterAFailedStoreStoresTheValueUnderTheSameEnvironmentDefinition() throws {
@@ -1068,7 +1068,7 @@ struct SecretsCommandTests {
         #expect(leaked.failed)
         // One glyph line per finding, then the fix, never the off switch:
         // whoever commits may be an agent.
-        #expect(leaked.text == "✕ leak.txt:1  GH_TOKEN\n→ use it: rv run --secret GH_TOKEN -- <command>\n")
+        #expect(leaked.text == "✕ leak.txt:1  GH_TOKEN\n> use it: rv run --secret GH_TOKEN -- <command>\n")
         #expect(leaked.text.contains("rv.secretsScan") == false)
         #expect(leaked.text.contains("rv-secrets:allow") == false)
         #expect(leaked.text.contains(value) == false)
@@ -1090,10 +1090,11 @@ struct SecretsCommandTests {
         let color = Palette(for: ColorCapability(colorsEnabled: true))
         let painted = try SecretsRun.hookRun(workTree: work, environment: fixture.environment(), palette: color).get()
         #expect(painted.failed)
-        // Red ✕ and blue →, as in the policy refusals; the rest of each line stays plain.
-        #expect(painted.text == "\u{1B}[1;31m✕\u{1B}[0m leak.txt:1  aws-access-key-id\n\u{1B}[1;34m→\u{1B}[0m move it: rv secrets add AWS_ACCESS_KEY_ID\n")
+        // Red ✕ and a grey >, the next step's mark; the rest of each line stays plain.
+        #expect(painted.text == color.deny + "✕" + color.reset + " leak.txt:1  aws-access-key-id\n"
+            + color.silver + ">" + color.reset + " move it: rv secrets add AWS_ACCESS_KEY_ID\n")
         let plain = try SecretsRun.hookRun(workTree: work, environment: fixture.environment()).get()
-        #expect(plain.text == "✕ leak.txt:1  aws-access-key-id\n→ move it: rv secrets add AWS_ACCESS_KEY_ID\n")
+        #expect(plain.text == "✕ leak.txt:1  aws-access-key-id\n> move it: rv secrets add AWS_ACCESS_KEY_ID\n")
     }
 
     @Test func hookFindsPatternsPastTheFirstMebibyteAndReportsOversizedFiles() throws {
@@ -1114,7 +1115,7 @@ struct SecretsCommandTests {
         let result = try SecretsRun.hookRun(workTree: work, environment: fixture.environment()).get()
         #expect(result.failed)
         #expect(result.text.contains("✕ big.txt:120001  aws-access-key-id\n"))
-        #expect(result.text.hasSuffix("→ move it: rv secrets add AWS_ACCESS_KEY_ID\n"))
+        #expect(result.text.hasSuffix("> move it: rv secrets add AWS_ACCESS_KEY_ID\n"))
         #expect(result.text.contains("not scanned (over 8 MiB): huge.bin"))
         #expect(result.text.contains(token) == false)
 
@@ -1154,7 +1155,7 @@ struct SecretsCommandTests {
         try git(work, ["config", "rv.secretsScan", "false"])
         let skipped = try runHook()
         #expect(skipped.status == 0)
-        #expect(skipped.stderr.contains("scan skipped"))
+        #expect(skipped.stderr.contains("skipped its staged-content scan"))
     }
 
     @Test func scanAndHookRunRefuseWhatOrganizationPolicyForbidsWithoutResolvingIt() throws {
@@ -1267,7 +1268,7 @@ struct SecretsCommandTests {
               could not check AWS_DEV: the AWS profile did not return usable credentials
               could not check OP_KEY: organization policy: OP_KEY uses a onePassword source, which is not allowed
               could not check MISSING: not found: host $MISSING
-            → rv run --secret PLAIN -- <command>   uses them without the file
+            > rv run --secret PLAIN -- <command>   uses them without the file
 
             """)
         #expect(try RobotJSON.encode(scanned, options: .pretty) == #"""
@@ -1307,8 +1308,8 @@ struct SecretsCommandTests {
             could not check OP_KEY: organization policy: OP_KEY uses a onePassword source, which is not allowed
             could not check MISSING: not found: host $MISSING
             warning: 4 secrets not checked; the commit is not blocked for these
-            → use it: rv run --secret PLAIN -- <command>
-            → use it: rv run --secret GH -- <command>
+            > use it: rv run --secret PLAIN -- <command>
+            > use it: rv run --secret GH -- <command>
 
             """)
         #expect(reads.withLock { $0 }.contains { $0.kind == .onePassword } == false, "a forbidden source is never read")
@@ -1778,7 +1779,7 @@ struct SecretsCommandTests {
     }
 }
 
-/// Real login Keychain: set → check → remove through the CLI logic.
+/// Real login Keychain: set > check > remove through the CLI logic.
 /// Opt in with `RV_LIVE_KEYCHAIN=1`.
 @Suite("SecretsCommandLiveKeychain", .enabled(if: ProcessInfo.processInfo.environment["RV_LIVE_KEYCHAIN"] == "1"))
 struct SecretsCommandLiveKeychainTests {

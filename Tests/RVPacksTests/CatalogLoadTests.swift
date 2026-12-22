@@ -6,9 +6,6 @@ import RVDomain
 let frozenPackIDs: Set<String> = [
     "apigateway.apigee", "apigateway.aws", "apigateway.kong",
     "backup.borg", "backup.rclone", "backup.restic", "backup.velero",
-    "careful_company_running_windows.chat", "careful_company_running_windows.email",
-    "careful_company_running_windows.guardrails", "careful_company_running_windows.transfer",
-    "careful_company_running_windows.tunnel", "careful_company_running_windows.upload",
     "cdn.cloudflare_workers", "cdn.cloudfront", "cdn.fastly",
     "cicd.circleci", "cicd.github_actions", "cicd.gitlab_ci", "cicd.jenkins",
     "cloud.aws", "cloud.azure", "cloud.gcp",
@@ -36,22 +33,22 @@ let frozenPackIDs: Set<String> = [
     "system.disk", "system.permissions", "system.services",
 ]
 
-@Test func catalogLoad_decodesNinetyFivePacksWithoutWindowsOSCatalogs() throws {
+/// rv does not run on Windows: no Windows catalog, no Windows egress
+/// category or preset.
+@Test func catalogLoad_decodesEightyNinePacksWithoutWindowsCatalogs() throws {
     let index = try PackRegistry.loadIndex()
-    #expect(index.packCount == 95)
-    #expect(index.categories.count == 26)
+    #expect(index.packCount == 89)
+    #expect(index.categories.count == 25)
     #expect(index.categories["windows"] == nil)
-    #expect(index.categories["careful_company_running_windows"]?.count == 6)
-    #expect(
-        index.presets["careful_company_running_windows"]?
-            .contains(PackID(unchecked: "windows.filesystem")) == false
-    )
-    #expect(index.presets["careful_company_running_windows"]?.count == 26)
+    #expect(index.categories["careful_company_running_windows"] == nil)
+    #expect(index.presets.isEmpty)
+    #expect(index.tiers["careful_company_running_windows"] == nil)
+    #expect(index.packIDs.allSatisfy { PackIndex.retiredSelections.contains($0.rawValue) == false })
     #expect(Set(index.defaultEnabled) == Set(dayOnePackIDs))
     #expect(Set(index.packIDs.map(\.rawValue)) == frozenPackIDs)
 
     let documents = try PackRegistry.loadAllDocuments()
-    #expect(documents.count == 95)
+    #expect(documents.count == 89)
     #expect(Set(documents.map(\.id.rawValue)) == frozenPackIDs)
 }
 
@@ -97,7 +94,7 @@ let frozenPackIDs: Set<String> = [
     }
 }
 
-@Test func catalogLoad_resourcesAreIndexPlusNinetyFive() throws {
+@Test func catalogLoad_resourcesAreIndexPlusEightyNine() throws {
     let packsDir = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -108,7 +105,7 @@ let frozenPackIDs: Set<String> = [
         includingPropertiesForKeys: nil
     ).filter { $0.pathExtension == "json" }
     let names = Set(jsonFiles.map(\.lastPathComponent))
-    #expect(names.count == 96)
+    #expect(names.count == 90)
     #expect(names.contains("index.json"))
     #expect(names.contains("core.git.json"))
     #expect(names.contains("core.filesystem.json"))

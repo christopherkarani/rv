@@ -3,9 +3,10 @@ import Foundation
 import RVMicroVMCore
 import Synchronization
 
-/// Dev servers in the box, opened on the Mac (``BoxPortWatch``): once a
-/// second the holder asks the guest relay's `fwd=` socket which ports are
-/// listening, asks the owner once per new port (a dialog, since the agent
+/// Dev servers in the box, opened on the Mac (``BoxPortWatch``): the
+/// holder asks the guest relay's `fwd=` socket which ports are listening
+/// (every second while the box is busy, every ``quietPollSeconds`` once
+/// it has been quiet a while, and not at all while it rests), asks the owner once per new port (a dialog, since the agent
 /// owns the terminal), remembers the answer in `vm.json`, and binds the
 /// Mac's 127.0.0.1:<port> for a yes. Each accepted connection opens a new
 /// `fwd=` connection whose first line names the port.
@@ -17,9 +18,15 @@ final class BoxPortForwarder: Sendable {
     private struct State {
         var watch: BoxPortWatch
         var grants: BoxPortGrants
-        var listeners: [Int: Int32] = [:]
+        var listeners: [Int: (fd: Int32, stop: ListenerStop)] = [:]
         var note: (@Sendable (String) -> Void)?
     }
+
+    /// Busy: something happened in the box this recently.
+    static let busySeconds: Double = 60
+    /// How often a quiet box is asked (a dev server a background job
+    /// starts shows up within this).
+    static let quietPollSeconds: Double = 10
 
     private let hostSocket: String
     private let projectName: String
@@ -27,21 +34,31 @@ final class BoxPortForwarder: Sendable {
     private let state: Mutex<State>
     private let stopped = Atomic<Bool>(false)
     private let budget = BridgeBudget()
+    private let activity: BoxActivity?
+    /// Set while the VM rests: a paused guest answers nothing.
+    private let resting = Atomic<Bool>(false)
+    /// Ends the poll's sleep early: on stop, and on waking from a rest.
+    private let nudge = DispatchSemaphore(value: 0)
 
-    private init(hostSocket: String, projectName: String, layout: BoxProjectVMLayout, reserved: Set<Int>, grants: BoxPortGrants) {
+    private init(
+        hostSocket: String, projectName: String, layout: BoxProjectVMLayout, reserved: Set<Int>,
+        grants: BoxPortGrants, activity: BoxActivity?
+    ) {
         self.hostSocket = hostSocket
         self.projectName = projectName
         self.layout = layout
+        self.activity = activity
         self.state = Mutex(State(watch: BoxPortWatch(reserved: reserved), grants: grants))
     }
 
     /// `reserved`: rv's relayed ports and the ports published at boot.
     static func start(
-        hostSocket: String, project: String, layout: BoxProjectVMLayout, reserved: Set<Int>
+        hostSocket: String, project: String, layout: BoxProjectVMLayout, reserved: Set<Int>,
+        activity: BoxActivity? = nil
     ) -> BoxPortForwarder {
         let forwarder = BoxPortForwarder(
             hostSocket: hostSocket, projectName: (project as NSString).lastPathComponent, layout: layout,
-            reserved: reserved, grants: BoxVMRecordFile.read(layout).forwardGrants)
+            reserved: reserved, grants: BoxVMRecordFile.read(layout).forwardGrants, activity: activity)
         Thread.detachNewThread { [forwarder] in forwarder.pollLoop() }
         return forwarder
     }
@@ -64,21 +81,44 @@ final class BoxPortForwarder: Sendable {
 
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
-        // Each accept loop sees its port gone and closes its listener.
-        state.withLock { $0.listeners = [:] }
+        // Each accept loop's stop fires; it closes its listener.
+        let listeners = state.withLock { state -> [(fd: Int32, stop: ListenerStop)] in
+            defer { state.listeners = [:] }
+            return Array(state.listeners.values)
+        }
+        listeners.forEach { $0.stop.fire() }
+        nudge.signal()
+    }
+
+    /// The VM is about to pause: ask the guest nothing until ``wake()``.
+    func rest() { resting.store(true, ordering: .releasing) }
+
+    /// The VM runs again: ask at once, then on the usual beat.
+    func wake() {
+        resting.store(false, ordering: .releasing)
+        nudge.signal()
     }
 
     // MARK: The poll
 
     private func pollLoop() {
         while stopped.load(ordering: .acquiring) == false {
-            if let text = list() {
+            if resting.load(ordering: .acquiring) == false, let text = list() {
                 let ports = BoxGuestListeners.ports(procNet: text)
                 let actions = state.withLock { state in state.watch.observe(ports, grants: state.grants) }
                 perform(actions)
             }
-            Thread.sleep(forTimeInterval: 1)
+            _ = nudge.wait(timeout: .now() + nextPollSeconds())
         }
+    }
+
+    /// One second while the box is busy (an agent's new dev server opens
+    /// at once); longer once it has been quiet; a day while it rests (its
+    /// wake nudges the loop).
+    private func nextPollSeconds() -> Double {
+        if resting.load(ordering: .acquiring) { return 86_400 }
+        guard let activity else { return 1 }
+        return activity.now - activity.last < Self.busySeconds ? 1 : Self.quietPollSeconds
     }
 
     /// The guest's `/proc/net/tcp*` text, nil when the relay did not answer.
@@ -111,7 +151,7 @@ final class BoxPortForwarder: Sendable {
             case .open(let port, let browse):
                 open(port, browse: browse)
             case .close(let port):
-                _ = state.withLock { $0.listeners.removeValue(forKey: port) }
+                state.withLock { $0.listeners.removeValue(forKey: port) }?.stop.fire()
             case .note(let line):
                 note(line)
             }
@@ -163,9 +203,13 @@ final class BoxPortForwarder: Sendable {
             perform(state.withLock { $0.watch.openFailed(port) })
             return
         }
-        state.withLock { $0.listeners[port] = fd }
-        Thread.detachNewThread { [self] in acceptLoop(port: port, listener: fd) }
-        note(BoxPortForward.openedLine(port: port))
+        let stop = ListenerStop()
+        state.withLock { $0.listeners[port] = (fd, stop) }
+        Thread.detachNewThread { [self] in acceptLoop(port: port, listener: fd, stop: stop) }
+        // The line lands in the agent's screen. An ephemeral listener (an
+        // agent's own server, a sign-in callback) is nothing to visit, so
+        // it opens quietly.
+        if BoxPortForward.isEphemeral(port) == false { note(BoxPortForward.openedLine(port: port)) }
         if browse {
             let browser = Process()
             browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -175,27 +219,27 @@ final class BoxPortForwarder: Sendable {
     }
 
     private func isCurrent(port: Int, listener: Int32) -> Bool {
-        stopped.load(ordering: .acquiring) == false && state.withLock { $0.listeners[port] == listener }
+        stopped.load(ordering: .acquiring) == false && state.withLock { $0.listeners[port]?.fd == listener }
     }
 
-    private func acceptLoop(port: Int, listener: Int32) {
+    private func acceptLoop(port: Int, listener: Int32, stop: ListenerStop) {
         defer { close(listener) }
         guard let request = BoxPortForwardWire.connectRequest(port: port) else { return }
-        while isCurrent(port: port, listener: listener) {
-            var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            if poll(&descriptor, 1, 250) <= 0 { continue }
+        while isCurrent(port: port, listener: listener), stop.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
+            // Wakes a resting box before the bridge reaches into it.
+            activity?.touch()
             guard budget.tryAcquire() else {
                 close(client)
                 continue
             }
-            Thread.detachNewThread { [budget, hostSocket] in
+            Thread.detachNewThread { [budget, hostSocket, activity] in
                 if let upstream = connectUnix(path: hostSocket) {
                     SocketBridge.suppressSigpipe(upstream)
                     if writeAll(upstream, Array(request.utf8)) {
-                        SocketBridge.bridge(client: client, upstream: upstream)
+                        SocketBridge.bridge(client: client, upstream: upstream, activity: activity)
                     } else {
                         close(upstream)
                         close(client)

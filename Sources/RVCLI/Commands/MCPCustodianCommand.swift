@@ -436,19 +436,18 @@ struct MCPCustodianInstall: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp custodian install", json: false, robot: false, plain: true, noColor: true)
         #if os(Linux)
         switch MCPCustodianSetup.installPlan(MCPCustodianSetup.liveHost()) {
-        case .failure(let refusal): try ctx.fail("rv mcp custodian install: \(refusal.message)\n")
+        case .failure(let refusal): try ctx.failError(refusal.message)
         case .success(let steps):
             if let failure = MCPCustodianSetup.run(steps, log: { ctx.writeStdout("  \($0)\n") }) {
-                try ctx.fail(
-                    "rv mcp custodian install: stopped at \(failure). Run `sudo rv mcp custodian uninstall` to undo "
-                        + "what was done\n")
+                try ctx.failError(
+                    "stopped at \(failure)", label: "Undo what was done:", commands: ["sudo rv mcp custodian uninstall"])
             }
             ctx.writeStdout(
                 "installed. MCP approvals and mcp.json trust are signed by the custodian from now on; signing asks "
                     + "for your login password. `rv mcp trust` signs your mcp.json with its key\n")
         }
         #else
-        try ctx.fail("rv mcp custodian install: Linux only; on macOS the custodian is RVApprovals.app\n")
+        try ctx.failError("the custodian installs on Linux only; on macOS it is RVApprovals.app")
         #endif
     }
 }
@@ -464,17 +463,17 @@ struct MCPCustodianUninstall: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp custodian uninstall", json: false, robot: false, plain: true, noColor: true)
         #if os(Linux)
         switch MCPCustodianSetup.uninstallPlan(MCPCustodianSetup.liveHost(), purge: purge) {
-        case .failure(let refusal): try ctx.fail("rv mcp custodian uninstall: \(refusal.message)\n")
+        case .failure(let refusal): try ctx.failError(refusal.message)
         case .success(let steps):
             if let failure = MCPCustodianSetup.run(steps, log: { ctx.writeStdout("  \($0)\n") }) {
-                try ctx.fail("rv mcp custodian uninstall: stopped at \(failure)\n")
+                try ctx.failError("stopped at \(failure)")
             }
             ctx.writeStdout(purge
                 ? "removed, keys included\n"
                 : "removed. The keys are kept in \(MCPCustodianSetup.state); --purge deletes them\n")
         }
         #else
-        try ctx.fail("rv mcp custodian uninstall: Linux only\n")
+        try ctx.failError("the custodian is on Linux only")
         #endif
     }
 }

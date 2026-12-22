@@ -59,7 +59,7 @@ struct OperatorPropose: AsyncParsableCommand {
         case .success(let reply):
             print("operation \(reply.operationID.uuidString) status \(reply.status)")
         case .failure(let error):
-            CommandContext.writeStderr("rv operator propose: \(describe(error))\n")
+            CommandContext.writeStderr(CLIErrorLine.text("The launch was not proposed: \(describe(error))"))
             throw ExitCode.failure
         }
     }
@@ -151,7 +151,7 @@ struct OperatorProposalStatus: AsyncParsableCommand {
             }
             print(line)
         case .failure(let error):
-            CommandContext.writeStderr("rv operator proposal-status: \(describe(error))\n")
+            CommandContext.writeStderr(CLIErrorLine.text("No proposal status: \(describe(error))"))
             throw ExitCode.failure
         }
     }

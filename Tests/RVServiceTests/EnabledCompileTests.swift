@@ -9,7 +9,7 @@ import RVPolicy
 struct EnabledCompileTests {
     @Test func dayOneEnabledCompilesDayOnePackIDs() throws {
         let all = try PackRegistry.loadAll()
-        #expect(all.count == 95)
+        #expect(all.count == 89)  // 95 less the six Windows egress packs (removed 18 Dec)
         let session = EvaluateSession(snapshots: all, enabledPacks: dayOnePackIDs)
         #expect(session.compiledPackIDs == dayOnePackIDs)
         #expect(session.corePacksReady)

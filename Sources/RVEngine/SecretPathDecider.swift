@@ -1,3 +1,4 @@
+import Foundation
 import RVDomain
 
 /// The secret-path decision: everything a caller must supply to ask
@@ -51,13 +52,14 @@ public struct SecretPathDecider: Sendable {
 
     /// `firstHit(in:)`, sharing the view's candidate scan through `memo`;
     /// resolution and exemptions are this decider's, every time.
-    func firstHit(in view: MatchingView, memo: inout EvaluationMemo) -> RuleMatch? {
+    func firstHit(in view: MatchingView, topLevel: [String]? = nil, memo: inout EvaluationMemo) -> RuleMatch? {
         SecretPathGuard.firstHit(
             in: view,
             catalog: catalog,
             includeMetadata: includeMetadata,
             resolution: resolution,
             exempts: { path, rule in allowPaths.exempts(path, rule: rule, home: home) },
+            topLevel: topLevel,
             memo: &memo
         )
     }
@@ -70,18 +72,22 @@ public struct SecretPathDecider: Sendable {
         return fold(result, memo: &memo)
     }
 
-    func fold(_ result: EvaluationResult, memo: inout EvaluationMemo) -> EvaluationResult {
-        VerdictFloor.hold(result, proposedFold(result, memo: &memo))
+    /// `topLevel`: the matching views of the command's top-level pieces
+    /// (`topLevelViews`), when the caller has the command.
+    func fold(_ result: EvaluationResult, topLevel: [String]? = nil, memo: inout EvaluationMemo) -> EvaluationResult {
+        VerdictFloor.hold(result, proposedFold(result, topLevel: topLevel, memo: &memo))
     }
 
-    private func proposedFold(_ result: EvaluationResult, memo: inout EvaluationMemo) -> EvaluationResult {
+    private func proposedFold(
+        _ result: EvaluationResult, topLevel: [String]?, memo: inout EvaluationMemo
+    ) -> EvaluationResult {
         switch result.outcome {
         case .quickRejected, .plain, .safeOnly, .hit:
             break
         case .deny, .indeterminate:
             return result
         }
-        guard let matched = firstHit(in: result.matchingView, memo: &memo) else {
+        guard let matched = firstHit(in: result.matchingView, topLevel: topLevel, memo: &memo) else {
             return result
         }
         return EvaluationResult(
@@ -118,7 +124,8 @@ public struct SecretPathDecider: Sendable {
         {
             return SecretsScanGuard.deny(searchText: result.matchingView.rawValue)
         }
-        let folded = fold(result, memo: &memo)
+        let topLevel = topLevelViews(command, memo: &memo)
+        let folded = fold(result, topLevel: topLevel, memo: &memo)
         guard folded == result, escalatesToAliasPass(result) else { return folded }
         // The Linux secret store is a keyring reached over D-Bus, not a path.
         if catalog.rules.isEmpty == false, memo.touchesSecretService(command) {
@@ -151,7 +158,9 @@ public struct SecretPathDecider: Sendable {
             return folded
         }
         let revealed = memo.secretScanView(command)
-        guard revealed != result.matchingView, var matched = firstHit(in: revealed, memo: &memo) else { return folded }
+        let revealedTop = topLevel + topLevelViews(command, revealing: true, memo: &memo)
+        guard revealed != result.matchingView, var matched = firstHit(in: revealed, topLevel: revealedTop, memo: &memo)
+        else { return folded }
         matched.searchText = result.matchingView.rawValue
         return EvaluationResult(
             outcome: .deny(Deny(ruleID: matched.ruleID, reason: matched.reason), matched: matched),
@@ -226,6 +235,32 @@ public struct SecretPathDecider: Sendable {
             return false
         case .quickRejected, .plain, .safeOnly, .hit:
             return true
+        }
+    }
+}
+
+extension SecretPathDecider {
+    /// The matching view of each top-level piece of `command` (split
+    /// outside quotes, substitutions and groups), trimmed: a segment one of
+    /// them begins with stands outside every substitution, whatever quoted
+    /// parentheses the whole view shows before it.
+    ///
+    /// A heredoc body is data the split does not know (`x=$(cat <<'E'⏎)⏎E⏎
+    /// tail log)` holds a `)` that closes nothing): with one heredoc, its
+    /// body placed exactly (`locateHeredoc`), the split runs with the body
+    /// taken out; any other `<<` gives no pieces.
+    ///
+    /// `revealing`: each piece's secret-scan view (`secretScanView`) instead.
+    func topLevelViews(_ command: ShellCommand, revealing: Bool = false, memo: inout EvaluationMemo) -> [String] {
+        var raw = command.rawValue
+        if raw.contains("<<") {
+            guard let heredoc = locateHeredoc(raw), let body = heredoc.bodyRange else { return [] }
+            raw.replaceSubrange(body, with: "")
+            guard raw.components(separatedBy: "<<").count == 2 else { return [] }
+        }
+        return splitTopLevel(raw).map { piece in
+            let view = revealing ? memo.secretScanView(ShellCommand(rawValue: piece)) : memo.matchingView(piece)
+            return view.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 }

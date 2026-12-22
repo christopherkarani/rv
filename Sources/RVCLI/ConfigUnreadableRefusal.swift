@@ -20,8 +20,9 @@ enum ConfigUnreadableRefusal {
         "fix config.json by hand, then retry",
     ]
 
-    /// `"<prefix>: <phrase>"` and the detail lines, newline-terminated.
-    static func message(prefix: String) -> String {
-        (["\(prefix): \(phrase)"] + detail).joined(separator: "\n") + "\n"
+    /// The one look's error (docs/cli-style.md#errors): the phrase in bold,
+    /// the detail grey under it.
+    static var message: String {
+        CLIErrorLine.text(phrase, detail: detail)
     }
 }

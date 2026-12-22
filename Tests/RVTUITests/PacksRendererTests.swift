@@ -86,11 +86,11 @@ private func renderGrouped(
     ])
     let lines = renderGrouped(model)
     let text = lines.joined(separator: "\n")
-    #expect(lines.first == "Available Packs")
+    #expect(lines[2] == "Available Packs")
     #expect(text.contains("● core.git"))
     #expect(text.contains("○ core.filesystem"))
     #expect(text.contains("Legend: ● = enabled, ○ = disabled"))
-    #expect(text.contains("Enable a pack: rv packs enable <id> (disable: rv packs disable <id>)"))
+    #expect(text.contains("Protect a tool: rv protect <tool> (turn it off: rv protect <tool> off)"))
     #expect(text.contains("config.toml") == false, "packs are toggled with the CLI, not by hand-editing")
 }
 
@@ -245,7 +245,7 @@ private func renderGrouped(
 
     let on = Palette(for: ColorCapability(colorsEnabled: true))
     let painted = PacksRenderer().render(vm, palette: on)
-    #expect(painted[0].contains(on.muted))
+    #expect(painted[0].contains(on.silver))
     #expect(painted[1].contains(on.allow))
 }
 
@@ -258,7 +258,10 @@ private func renderGrouped(
     #expect(frame.maxPatterns == 10)
     #expect(frame.collapsed == false)
     let lines = PacksRenderer().render(frame, palette: colorOffPalette)
-    #expect(lines.first == "Available Packs")
+    // The one look: the header, a gap, then the tree.
+    #expect(lines.first == "rv packs · 1 of 1 on")
+    #expect(lines[2] == "Available Packs")
+    #expect(lines.last == "> Protect a tool: rv protect <tool> (turn it off: rv protect <tool> off)")
 }
 
 @Test func packsRenderer_colorOn_paintsTreeLegend() {
@@ -269,8 +272,9 @@ private func renderGrouped(
     let palette = Palette(for: ColorCapability(colorsEnabled: true))
     let lines = renderGrouped(model, palette: palette)
     #expect(lines.contains { $0.contains(palette.allow) && $0.contains("●") })
-    #expect(lines.contains { $0.contains(palette.muted) && $0.contains("○") })
-    #expect(lines.contains { $0.contains(palette.muted) && $0.contains("Legend") })
+    #expect(lines.contains { $0.contains(palette.silver) && $0.contains("○") })
+    #expect(lines.contains { $0.contains(palette.silver) && $0.contains("Legend") })
+    #expect(lines.first?.contains(palette.badge + " rv ") == true)
 }
 
 // G4: `rv packs test` frame.

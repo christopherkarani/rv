@@ -95,6 +95,18 @@ public struct ProtectTools: Sendable {
         return .nearest(target)
     }
 
+    /// For a name rv does not know: the pack whose keywords or
+    /// description mention it (`atlas` → a pack that says Atlas), else nil.
+    public func closest(_ typed: String) -> ProtectTarget? {
+        let word = typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard word.count >= 3 else { return nil }
+        let hit = documents.values.sorted { $0.id.rawValue < $1.id.rawValue }.first { document in
+            document.keywords.contains { $0.lowercased() == word }
+                || document.description.lowercased().contains(word)
+        }
+        return hit.flatMap { target($0.id) }
+    }
+
     public func target(_ id: PackID) -> ProtectTarget? {
         guard let document = documents[id] else { return nil }
         return ProtectTarget(

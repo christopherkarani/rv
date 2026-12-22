@@ -374,7 +374,7 @@ struct CustodianSocketServiceTests {
         #expect(mac(service, 1, .grant, ["call"]) == .presenceRequired)
         // `beginFreshAuth` ends it at once.
         #expect(prove(service, 1, uid: owner))
-        #expect(service.handle(1, .key(scope: scope, request: .beginFreshAuth), now: start) == .key(.status(.enrolled)))
+        #expect(service.handle(1, .key(scope: scope, request: .beginFreshAuth()), now: start) == .key(.status(.enrolled)))
         #expect(mac(service, 1, .grant, ["call"]) == .presenceRequired)
     }
 

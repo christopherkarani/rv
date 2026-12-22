@@ -47,17 +47,36 @@ struct StatusCommandTests {
             ],
             secrets: 2, consoleConnected: true
         ))
-        #expect(text == """
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(lines[0] == "rv · ◐ watching 6 agents · 0.3.0")
+        #expect(lines[1] == "")
+        #expect(lines[2] == "  Today       3 would stop  ·  0 stopped")
+        #expect(lines[3] == "  This week   0 stopped  ·  3 would stop")
+        // Six agents in one state share one entry: three named, then the rest.
+        #expect(lines[4].hasPrefix("  Agents      ") && lines[4].contains(" +3 ◐ watching"), "\(lines[4])")
+        #expect(lines[5] == "  Keys        2 locked  ·  console ● connected")
+        #expect(lines[7].hasPrefix("    ◐ core.git:push-force  would stop "))
+        #expect(lines[7].hasSuffix("claude · 2m ago"))
+        #expect(text.hasSuffix("\n> See what rv saw today: rv log\n"))
+    }
 
-              ◆ rv  ◐ watching 6 agents · 0.3.0
+    @Test func observingAllSaysObservingAndHowToStop() {
+        let text = Self.render(StatusInputs(
+            version: "0.3.0", service: .running, agents: [.claude: .observe, .codex: .observe],
+            events: [Self.watchedPush], secrets: 0, consoleConnected: false, observingAll: true
+        ))
+        #expect(text.contains("nothing stops · end it: rv observe off"), "\(text)")
+        #expect(text.hasPrefix("rv · watching · nothing stops"), "\(text)")
+        #expect(text.contains("rv log"), "\(text)")
+    }
 
-              today     3 would stop  ·  0 stopped
-              last      2m  claude   core.git:push-force   ◐ would stop
-              secrets   2 locked  ·  console ● connected
-
-              > See what rv saw today: rv log
-
-            """)
+    @Test func observingAllWithRvdDownSaysCommandsRun() {
+        let text = Self.render(StatusInputs(
+            version: "0.3.0", service: .down, agents: [.claude: .observe],
+            events: [], secrets: 0, consoleConnected: false, observingAll: true
+        ))
+        #expect(text.contains("rvd is not running"), "\(text)")
+        #expect(text.contains("observing, so commands run unchecked"), "\(text)")
     }
 
     @Test func guardingWithAStopToday() {
@@ -68,15 +87,19 @@ struct StatusCommandTests {
                                  what: "core.git:reset-hard")],
             secrets: 0, consoleConnected: false
         ))
+        // The one look, colour off: the header reads as one line, the
+        // bar is two spaces, and a stop today points at its story.
         #expect(text == """
+            rv · ● on · guarding 1 agent · 0.3.0
 
-              ◆ rv  ● guarding 1 agent · 0.3.0
+              Today       412 checked  ·  1 stopped
+              This week   1 stopped
+              Agents      claude ● guarding
+              Keys        0 locked  ·  console not connected
 
-              today     412 commands checked  ·  0 would stop  ·  1 stopped
-              last      2h  claude   core.git:reset-hard   ✕ stopped
-              secrets   0 locked  ·  console not connected
+                ✕ core.git:reset-hard                                        claude · 2h ago
 
-              > See what rv saw today: rv log
+            > See why: rv why
 
             """)
     }
@@ -86,9 +109,9 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [.claude: .enforce, .codex: .enforce, .cursor: .observe],
             events: [], secrets: 1, consoleConnected: false
         ))
-        #expect(text.contains("◆ rv  ● guarding 2 agents  ·  ◐ watching 1 · 0.3.0"))
-        #expect(text.contains("last      nothing stopped this week"))
-        #expect(text.hasSuffix("  > Check every part of rv: rv doctor\n"))
+        #expect(text.hasPrefix("rv · ● guarding 2 agents · ◐ watching 1 · 0.3.0\n"))
+        #expect(text.contains("  This week   nothing stopped this week"))
+        #expect(text.hasSuffix("\n> Check every part of rv: rv doctor\n"))
     }
 
     @Test func rvdDownSaysSoAndNamesTheRestart() {
@@ -96,16 +119,17 @@ struct StatusCommandTests {
             version: "0.3.0", service: .down, agents: [.claude: .observe],
             events: [Self.watchedPush], secrets: 0, consoleConnected: false
         ))
-        #expect(text.contains("◆ rv  ✕ rvd is not running"))
-        #expect(text.hasSuffix("  > rv can't check commands until it runs: rv service restart\n"))
+        #expect(text.hasPrefix("rv · off · ✕ rvd is not running"))
+        #expect(text.contains("Agents") == false)
+        #expect(text.hasSuffix("\n> rv can't check commands until it runs: rv service restart\n"))
     }
 
     @Test func notSetUpPointsAtSetup() {
         let text = Self.render(StatusInputs(
             version: "0.3.0", service: .notInstalled, agents: [:], events: [], secrets: 0, consoleConnected: false
         ))
-        #expect(text.contains("◆ rv  ○ not set up"))
-        #expect(text.hasSuffix("  > Cover your agents: rv setup\n"))
+        #expect(text.hasPrefix("rv · off · ○ not set up"))
+        #expect(text.hasSuffix("\n> Cover your agents: rv setup\n"))
     }
 
     @Test func runningWithNoAgentsPointsAtSetup() {
@@ -113,7 +137,7 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [:], events: [], secrets: 0, consoleConnected: false
         ))
         #expect(text.contains("● running, no agents connected"))
-        #expect(text.hasSuffix("  > Connect your agents: rv setup\n"))
+        #expect(text.hasSuffix("\n> Connect your agents: rv setup\n"))
     }
 
     @Test func ledgerOffSaysNothingIsCounted() {
@@ -121,8 +145,8 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [.claude: .observe],
             events: [], eventsRecorded: false, secrets: 0, consoleConnected: false
         ))
-        #expect(text.contains("today     not counted, rv keeps no log"))
-        #expect(text.contains("last      not kept"))
+        #expect(text.contains("  Today    not counted, rv keeps no log"))
+        #expect(text.contains("This week") == false)
     }
 
     @Test func statusIsFourLinesAndTheNextCommandLast() {
@@ -131,8 +155,63 @@ struct StatusCommandTests {
             events: [Self.watchedPush], secrets: 2, consoleConnected: true
         ))
         let lines = text.split(separator: "\n").filter { $0.trimmingCharacters(in: .whitespaces).isEmpty == false }
-        #expect(lines.count == 5)
+        // Header, four rows, the card, the next command.
+        #expect(lines.count == 7)
         #expect(lines.last?.hasSuffix(": rv log") == true)
+    }
+
+    /// The bold look in colour: the white badge and the folder bold, the
+    /// stop on a red bar, the week as a sparkline beside its number.
+    @Test func colourDrawsTheBadgeTheBarAndTheWeek() {
+        let colour = Palette(for: ColorCapability(colorsEnabled: true))
+        var events = [StatusEvent(time: Self.now.addingTimeInterval(-240), agent: "claude", stopped: true,
+                                  what: "rewrites history others pulled")]
+        events.append(StatusEvent(time: Self.now.addingTimeInterval(-3 * 86_400), agent: "codex", stopped: true,
+                                  what: "core.git:reset-hard"))
+        let text = StatusRun.text(StatusInputs(
+            version: "0.4.0", service: .running, agents: [.claude: .enforce, .codex: .enforce],
+            events: events, secrets: 4, consoleConnected: false, folder: "~/code/app"
+        ), now: Self.now, calendar: Self.utc, palette: colour, width: 96)
+        let ink = Ink(colour)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(lines[0].hasPrefix(ink.badge + "  " + ink.name("~/code/app")))
+        #expect(Ink.visibleWidth(lines[0]) == 96)
+        #expect(lines.contains { $0.hasPrefix("  " + ink.bad("▌") + " " + ink.bad("✕")) })
+        #expect(text.contains(ink.spark([0, 0, 0, 1, 0, 0, 1])))
+        #expect(text.contains("2 stopped"))
+        #expect(text.contains("\u{1B}[") && lines.last == "")
+    }
+
+    /// The week row counts the last seven days and names the busiest one.
+    @Test func theWeekCountsSevenDaysAndNamesTheBusiest() {
+        let day: TimeInterval = 86_400
+        let events = [
+            StatusEvent(time: Self.now.addingTimeInterval(-60), agent: "claude", stopped: true, what: "a"),
+            StatusEvent(time: Self.now.addingTimeInterval(-2 * day), agent: "claude", stopped: true, what: "b"),
+            StatusEvent(time: Self.now.addingTimeInterval(-2 * day - 60), agent: "claude", stopped: false, what: "c"),
+            StatusEvent(time: Self.now.addingTimeInterval(-9 * day), agent: "claude", stopped: true, what: "old"),
+        ]
+        let model = StatusViewModel(StatusInputs(
+            version: "0.4.0", service: .running, agents: [.claude: .enforce], events: events,
+            secrets: 0, consoleConnected: false
+        ), now: Self.now, calendar: Self.utc)
+        #expect(model.week == [0, 0, 0, 0, 2, 0, 1])
+        #expect(model.stoppedThisWeek == 2)
+        #expect(model.wouldStopThisWeek == 1)
+        // 1_764_252_000 is a Thursday; two days back is a Tuesday.
+        #expect(model.busiestDay == "Tuesday")
+        let text = StatusRun.text(StatusInputs(
+            version: "0.4.0", service: .running, agents: [.claude: .enforce], events: events,
+            secrets: 0, consoleConnected: false
+        ), now: Self.now, calendar: Self.utc, palette: colorOffPalette)
+        #expect(text.contains("  This week   2 stopped  ·  1 would stop  ·  most on Tuesday\n"))
+    }
+
+    @Test func aFolderUnderHomeReadsWithATilde() throws {
+        let home = try #require(HomeDirectory(validating: "/Users/chris"))
+        #expect(StatusRun.folder("/Users/chris/code/app", home: home) == "~/code/app")
+        #expect(StatusRun.folder("/Users/chris", home: home) == "~")
+        #expect(StatusRun.folder("/opt/app", home: home) == "/opt/app")
     }
 
     // MARK: - Counting
@@ -209,9 +288,10 @@ struct StatusCommandTests {
         #expect(inputs.secrets == 1)
         #expect(inputs.events.count == 2)
         let text = StatusRun.text(inputs, now: Self.now, calendar: Self.utc, palette: colorOffPalette)
-        #expect(text.contains("today     1 would stop  ·  0 stopped"))
-        #expect(text.contains("last      5m  claude   Read ~/.ssh/id_ed25519   ◐ would stop"))
-        #expect(text.contains("secrets   1 locked"))
+        #expect(text.contains("  Today       1 would stop  ·  0 stopped"))
+        #expect(text.contains("    ◐ Read ~/.ssh/id_ed25519  would stop"))
+        #expect(text.contains("claude · 5m ago"))
+        #expect(text.contains("  Keys        1 locked"))
         #expect(text.contains("sk-live-do-not-print") == false)
         #expect(text.contains("OPENAI_API_KEY") == false)
     }
@@ -233,12 +313,67 @@ struct StatusCommandTests {
         #expect(sessions.withLock { $0 } == 0)
     }
 
+    /// The decision log counts the whole day (the ledger keeps only 200
+    /// rows), and rv doctor's proof rows count nowhere, ledger twin included.
+    @Test func todayCountsTheWholeLogAndLeavesOutDoctorProofs() throws {
+        let home = try isolatedHome()
+        let configDirectory = RVPolicyPaths.configDirectory(home: home)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        let log = DecisionLog(configDirectory: configDirectory)
+        let ledger = DenialLedger(configDirectory: configDirectory)
+        let push = RuleID(rawValue: "core.git:push-force")!
+        for index in 0..<250 {
+            let time = Self.now.addingTimeInterval(-Double(index + 1))
+            let id = String(format: "%012x", index + 1)
+            log.append(DecisionRecord(
+                time: time, verdict: .allowed, host: .hook(.claude), tool: .bash, command: "git push -f",
+                id: id, wouldBe: DecisionWouldBe(verdict: .denied, rule: push.rawValue)), now: Self.now, prunes: false)
+            ledger.append(DenialLedgerRecord(
+                timestamp: time, host: .hook(.claude), tool: .bash, ruleID: push,
+                category: .pack(.coreGit), path: "", observed: true, id: id), now: Self.now)
+        }
+        let probeID = "fffffffffff0"
+        let probeTime = Self.now.addingTimeInterval(-0.5)
+        log.append(DecisionRecord(
+            time: probeTime, verdict: .allowed, host: .hook(.claude), tool: .bash, command: "rm -rf /",
+            id: probeID, wouldBe: DecisionWouldBe(verdict: .denied, rule: "core.filesystem:rm-rf-root-home"),
+            tag: DecisionRecord.doctorTag), now: Self.now, prunes: false)
+        ledger.append(DenialLedgerRecord(
+            timestamp: probeTime, host: .hook(.claude), tool: .bash,
+            ruleID: RuleID(rawValue: "core.filesystem:rm-rf-root-home")!, category: .pack(.coreFilesystem),
+            path: "", observed: true, id: probeID), now: Self.now)
+
+        // An untagged proof call from before doctor skipped it while observing.
+        let proofTime = Self.now.addingTimeInterval(-0.25)
+        log.append(DecisionRecord(
+            time: proofTime, verdict: .allowed, host: .hook(.claude), tool: .bash, command: "rm -rf ~",
+            session: HookProof.sessionPrefix + "0f3c", id: "ffffffffffff",
+            wouldBe: DecisionWouldBe(verdict: .denied, rule: "core.filesystem:rm-rf-root-home")),
+            now: Self.now, prunes: false)
+        ledger.append(DenialLedgerRecord(
+            timestamp: proofTime, host: .hook(.claude), tool: .bash,
+            ruleID: RuleID(rawValue: "core.filesystem:rm-rf-root-home")!, category: .pack(.coreFilesystem),
+            path: "", observed: true, session: HookProof.sessionPrefix + "0f3c", id: "ffffffffffff"), now: Self.now)
+
+        let events = StatusRun.todayEvents(
+            configDirectory: configDirectory, home: home, now: Self.now, calendar: Self.utc)
+        let model = StatusViewModel(StatusInputs(
+            version: "0.3.2", service: .running, agents: [.claude: .observe], events: events,
+            secrets: 0, consoleConnected: false
+        ), now: Self.now, calendar: Self.utc)
+        #expect(model.wouldStopToday == 250)
+        #expect(model.stoppedToday == 0)
+        #expect(events.contains { $0.time == probeTime || $0.time == proofTime } == false)
+    }
+
     @Test func ledgerRowsBecomeEventsWithoutArgv() {
         let bash = StatusRun.event(DenialLedgerRecord(
             timestamp: Self.now, host: .hook(.codex), tool: .bash, ruleID: RuleID(rawValue: "core.git:reset-hard")!,
             category: .pack(.coreGit), path: ""
         ))
-        #expect(bash == StatusEvent(time: Self.now, agent: "codex", stopped: true, what: "core.git:reset-hard"))
+        // The stop card's harm, not the rule id (N15); still never argv.
+        #expect(bash == StatusEvent(
+            time: Self.now, agent: "codex", stopped: true, what: "throws away changes you haven't committed"))
         let judge = StatusRun.event(DenialLedgerRecord(
             timestamp: Self.now, host: .hook(.claude), tool: .bash, ruleID: RuleID(rawValue: "core.judge:laya-block")!,
             category: .pack(.coreJudge), path: "", observed: true

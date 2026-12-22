@@ -37,12 +37,39 @@ func parseGitSegments(
     raw: String,
     context: GitAnalysisContext
 ) -> [GitAction] {
-    let plumbing = shellPlumbingIsUnquoted(raw)
+    let quotedAngles = quotedAnglePieces(raw)
     return splitSegments(view).flatMap { splitSegments(ShellPipeline.stripLeadingAssignmentPrefixes($0)) }
         .flatMap(peeledSegments)
         .compactMap { segment in
-            parseGitInvocation(gitWords(segment, dropRedirects: plumbing), context: context, dropPlumbing: plumbing)
+            let plumbing = segmentPlumbingIsUnquoted(segment, quotedAngles: quotedAngles)
+            return parseGitInvocation(gitWords(segment, dropRedirects: plumbing), context: context, dropPlumbing: plumbing)
         }
+}
+
+/// The `<`/`>`-holding pieces of the quoted words of `raw`, as the
+/// quote-dropping view writes them: each quoted word split on spaces,
+/// keeping the pieces that hold a `<` or `>`. Nil when a quoted word holds
+/// a quote, a backslash, a `$` or a backquote, because the view may then
+/// write it differently and no piece can be looked for.
+func quotedAnglePieces(_ raw: String) -> [String]? {
+    var pieces: [String] = []
+    for token in ShellPipeline.tokenize(raw)
+    where token.wasQuoted && token.lexeme.contains(where: { $0 == "<" || $0 == ">" }) {
+        if token.lexeme.contains(where: { "\\\"'$`".contains($0) }) { return nil }
+        pieces += token.lexeme.split(whereSeparator: \.isWhitespace).map(String.init)
+            .filter { $0.contains(where: { $0 == "<" || $0 == ">" }) }
+    }
+    return pieces
+}
+
+/// Whether `segment`'s redirects are the shell's own: no quoted
+/// `<`/`>` piece of the command shows in it. A quoted `<b>` in a commit
+/// message one segment back leaves `git checkout --detach X 2>&1` with its
+/// redirect; a quoted `'>'` shows in every segment holding a `>` and keeps
+/// every one of them a git word.
+func segmentPlumbingIsUnquoted(_ segment: String, quotedAngles: [String]?) -> Bool {
+    guard let quotedAngles else { return false }
+    return quotedAngles.allSatisfy { segment.contains($0) == false }
 }
 
 /// Whether no quoted word of `raw` holds a `<` or `>`. The matching view

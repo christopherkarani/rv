@@ -11,9 +11,47 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A malformed digest in `allowlist.toml` (`payload_digest` or `invocation_digest` that is not 64 lowercase hex) makes rv refuse the whole file, as a bad date already does: none of its exceptions apply, and `rv allowlist add` and `remove` refuse to write, until the line is fixed or removed by hand. Before, only that one exception was dead. rv never writes such a digest itself.
 - `rv unlock CODE --always` is also refused for a rule named `reset-hard`, `reset-merge` or `clean-force` in a custom pack, as it is for rv's own rules of those names.
 
+## [0.3.3] - 2026-12-21
+
+The first published release since 0.3.0: it also carries everything listed under 0.3.2 and 0.3.1, which were tagged but never published.
+
+The box release. Your agents run in their own small Linux VM on your Mac with your logins, rv stops only what it can't take back, and everything else runs after a copy you can restore with `rv undo`.
+
+### Added
+
+- Boxes. `rv claude`, `rv codex`, `rv pi` and `rv opencode` start the agent in a micro-VM with your folder, your sign-ins, your skills and your MCP servers, ready to work. The first start downloads the agent image once (it resumes if cut off) and shows its steps live, then folds them into one Ready line. Swift folders get a Swift add-on the first time. When the last agent leaves, the box ends by itself: the work lands in your real folder and you get a short receipt (what changed, time, memory, cost). `rv box list` shows boxes and VMs, `rv box close` ends one.
+- `rv observe on|off`: nothing stops, and every command rv would have stopped is logged. Handy while you try rv on real work; rv's own files and your secret files stay protected.
+- `rv usage`: what your box agents spent today and this week, with an optional daily line. At 80% and at the line you get a Mac notice; past the line the next model call is refused until you raise it.
+- `rv review on`: when Claude finishes a task in a box, Opus 5.5 reviews the whole change and Claude fixes what it finds.
+- `rv log` is a day board of numbered runs; `rv log 3` is one run's receipt; `rv log other` shows activity outside runs.
+- `rv auto on|off` turns the on-device judge on and off.
+- `rv upgrade --list` and `rv upgrade --undo`: versions sit side by side, and an upgrade rehearses on your last 7 days of commands before it switches.
+- `rv auth codex login` signs Codex in with your ChatGPT account for boxes.
+
+### Changed
+
+- What rv can't read runs after a copy instead of stopping. A script, inline program or shell arithmetic rv can't follow runs once rv has kept a copy of what it could change, and `rv undo` puts it back. Only what a copy can't take back still stops (deleting your home folder, rewriting main on the remote, wiping a disk and the like). On a replay of real agent commands, false stops fell again, round after round.
+- One plain stop card everywhere: what would have happened and what to do instead. No asks and no unlock codes.
+- One look across the CLI: every screen opens with the rv header, next steps start with a grey `>`, errors drop the `rv:` prefix, and times show only for work of 100 ms or more.
+- `rv term` was redesigned: Glance shows live agent cards with their last steps, Stream shows every step, and a run page tells one run's story, including what the agent did inside its box.
+- `rv doctor` was redesigned to match its mockup: it spins while it proves rv, plays its report line by line, and after a fix shows only what changed. An old box helper names the one folder it holds instead of "Boxes can't open on this Mac".
+- The install and uninstall screens take the bold look, and coming back says welcome back.
+- Touch ID sheets use plain words, one sheet per command.
+- `rv budget` is now `rv usage`.
+
+### Removed
+
+- The Windows preset and Windows-only packs. rv doesn't support Windows.
+
+### Security
+
+- rv hides more keys in the commands it keeps and shows (`rv log`, live events, stop text). It now knows 85 key prefixes from about 45 issuers (GitHub, Stripe, Slack, GitLab, AWS, Google, DigitalOcean, Vault, Fly, Supabase, Neon, PlanetScale, Netlify, Render, Tailscale, Docker, Pulumi, 1Password, Hugging Face, Groq, Replicate, Perplexity, xAI, LangSmith, SendGrid, Shopify, Linear, Notion, Postman, Databricks, Sentry, Grafana, PostHog personal keys, Figma, Square, Meta, Atlassian, Bitbucket, age, npm, PyPI, and JWTs). A long random-looking string with no known prefix is hidden too (mixed case with digits, 20+ characters, `RandomKeyShape`; hex of 32+ characters except a 40-character git commit or 64-character SHA-256 digest). Secret-named pairs in query strings, form bodies and connection strings are hidden (`?access_token=`, `-d 'a=1&password=x'`, `;AccountKey=`). On 1,179 real agent commands from a Mac, 2 changed (a hashed file name and two opaque ids).
+- `rv tune --export` leaves out any answer whose command `SecretResidue`, a second and harsher check written apart from the redactor, doubts: a row that may still hold a key never leaves as judge training data.
+- A command that writes beside a log redirect into your home folder (`cp a ~/Documents/x > ~/logs/a.log`) runs only after rv has kept a copy of every file it replaces. Before, under a busy Mac, the copy could time out and the command ran anyway.
+
 ## [0.3.2] - 2026-12-13
 
-The first published release since 0.3.0: it also carries everything listed under 0.3.1.
+Tagged but never published (its release build failed its Linux smoke test); these changes ship in 0.3.3, with everything listed under 0.3.1.
 
 ### Added
 
@@ -52,7 +90,7 @@ The first published release since 0.3.0: it also carries everything listed under
 
 ## [0.3.1] - 2026-12-12
 
-Tagged but never published (its release build failed on slow-runner tests); these changes ship in 0.3.2.
+Tagged but never published (its release build failed on slow-runner tests); these changes ship in 0.3.3.
 
 ### Changed
 
@@ -659,7 +697,8 @@ Tagged but never published (its release build failed on slow-runner tests); thes
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/christopherkarani/rv/compare/v0.3.0...v0.3.3
 [0.3.2]: https://github.com/christopherkarani/rv/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/christopherkarani/rv/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0

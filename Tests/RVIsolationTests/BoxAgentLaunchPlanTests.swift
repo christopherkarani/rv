@@ -113,7 +113,7 @@ struct BoxAgentLaunchPlanTests {
             Self.input(.claude, login: nil, lease: [:]),
             source: Self.source([
                 ".claude/settings.json": #"{"model":"opus","permissions":{"allow":["Bash(ls:*)"],"defaultMode":"plan"}}"#,
-                ".claude.json": #"{"oauthAccount":{"x":1},"mcpServers":{"fs":{"command":"mcp-fs"}}}"#,
+                ".claude.json": #"{"oauthAccount":{"x":1},"mcpServers":{"fs":{"command":"npx","args":["mcp-fs"]}}}"#,
             ]))
         let settings = try #require(Self.json(plan.home.file(".claude/settings.json")))
         #expect(settings["skipDangerousModePermissionPrompt"] as? Bool == true)
@@ -150,7 +150,7 @@ struct BoxAgentLaunchPlanTests {
         let claude = BoxAgentLaunchPlan.plan(Self.input(.claude, login: nil, lease: [:]), source: Self.source())
         #expect(claude.notes.isEmpty)
         let none = BoxAgentLaunchPlan.plan(Self.input(.agy, login: nil, lease: [:]), source: Self.source())
-        #expect(none.notes == ["rv holds no Antigravity (Gemini API key) login; sign in once: rv auth login agy"])
+        #expect(none.notes == ["rv holds no Antigravity (Gemini API key) login; sign in once: rv auth agy login"])
         let unleased = BoxAgentLaunchPlan.plan(Self.input(.agy, login: .geminiAPIKey, lease: [:]), source: Self.source())
         #expect(unleased.notes.first?.contains("GEMINI_API_KEY is not in this box's profile") == true)
         #expect(unleased.home.file(".gitconfig") != nil)

@@ -96,4 +96,41 @@ struct UndoCommandTests {
         #expect(painted == [colour.fact + "◆ rv undo" + colour.reset + colour.silver
             + " nothing kept for ~/code/app in the last 7 days" + colour.reset])
     }
+
+    /// The bold look's picker rows: age, agent, command, what came back;
+    /// the files that come back under the list. Colour off, no ink at all.
+    @Test("the picker shows each moment and the files that come back")
+    func pickerRows() {
+        var files = Self.manifest(.files, tally: UndoTally())
+        files.command = "rm -rf src/legacy"
+        files.tally.files = 12
+        files.paths = (1...8).map { "src/legacy/f\($0).swift" }
+        var older = Self.manifest(.skipped, tally: UndoTally(), notes: ["Too big to keep a copy."])
+        older.host = "codex"
+        let items = screen.pickerItems([files, older], now: Self.at.addingTimeInterval(240))
+        #expect(items.map(\.row) == [
+            "4m   claude   rm -rf src/legacy              12 files",
+            "4m   codex    git reset --hard origin/main   no copy",
+        ])
+        #expect(items[0].preview == [
+            "  ↶ src/legacy/f1.swift", "  ↶ src/legacy/f2.swift", "  ↶ src/legacy/f3.swift",
+            "  ↶ src/legacy/f4.swift", "  ↶ src/legacy/f5.swift", "  ↶ src/legacy/f6.swift", "  + 2 more",
+        ])
+        #expect(items[1].preview == ["  Too big to keep a copy."])
+        #expect(screen.pickerHeader(width: 80) == "rv undo · pick a moment · ↑↓ move  ⏎ rewind  esc")
+        let colour = UndoScreen(palette: Palette(for: ColorCapability(colorsEnabled: true)), home: "/Users/chris")
+        #expect(colour.pickerHeader(width: 80).contains(" rv "))
+    }
+
+    /// No picker (a pipe, an agent): never a question, the list and the
+    /// exact command that restores one.
+    @Test("without a terminal, several moments list with the command to type")
+    func needsTerminalWithSeveral() {
+        var newer = Self.manifest(.files, tally: UndoTally())
+        newer.id = "20270115-150000-beef"
+        let lines = screen.needsTerminal(others: [newer, Self.manifest(.git, tally: UndoTally())])
+        #expect(lines.first == "Restoring is the person's call, at a terminal.")
+        #expect(lines.last == "> Restore one, in your terminal: rv undo 20270115-150000-beef")
+        #expect(lines.contains { $0.hasSuffix("20270115-140300-abcd") })
+    }
 }

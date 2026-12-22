@@ -7,6 +7,7 @@ Sources/RVDomain/BoxHelper.swift 1
 Sources/RVDomain/PolicyLoadStatus.swift 2
 Sources/RVDomain/RuntimeAdmission.swift 4
 Sources/RVDomain/RuntimeAdmissionCodec.swift 3
+Sources/RVDomain/SpendUsage.swift 1
 Sources/RVDomain/WorkspaceLaunchIntent.swift 3
 Sources/RVPolicy/AgentDefinitionStore.swift 2
 Sources/RVPolicy/AllowOnceStore.swift 2

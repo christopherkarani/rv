@@ -48,6 +48,9 @@ struct AgentLoginTests {
         #expect(codex.acceptedValue("sk-rvph_" + String(repeating: "0", count: 32)) == nil, "never store a placeholder")
         #expect(codex.acceptedValue("sk-abc\ndef" + String(repeating: "x", count: 20)) == nil)
         #expect(codex.acceptedValue("sk-") == nil)
+        // An OpenRouter key would be sent to api.openai.com.
+        #expect(codex.acceptedValue("sk-or-v1-" + String(repeating: "a", count: 64)) == nil)
+        #expect(BoxAgentLogin.opencode.recipe.acceptedValue("sk-or-v1-" + String(repeating: "a", count: 64)) == nil)
         #expect(codex.acceptedValue("Login successful. Press Enter") == nil)
         #expect(BoxAgentLogin.agy.recipe.acceptedValue("AIza" + String(repeating: "k", count: 35)) != nil)
         #expect(BoxAgentLogin.codex.recipe.acceptedValue("not-an-openai-key-at-all") == nil)

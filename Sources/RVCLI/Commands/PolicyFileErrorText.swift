@@ -5,7 +5,7 @@ import RVPolicy
 /// Words for a policy file that does not load: the file and line, what is
 /// wrong, and the fix. Replaces the old one-size "invalid policy file".
 enum PolicyFileErrorText {
-    /// `  ✕ <file>:<line>  <problem>` then `  → <fix>`.
+    /// `  ✕ <file>:<line>  <problem>` then `  > <fix>`.
     static func text(_ problem: PolicyDocumentProblem, file: String) -> String {
         problem.lines(file: DisplayedText.field(file)).map { "  \($0)\n" }.joined()
     }
@@ -17,7 +17,7 @@ enum PolicyFileErrorText {
             return text(problem, file: file)
         case .load(let problem):
             let (what, fix) = loadWords(problem)
-            return "  ✕ \(DisplayedText.field(file))  \(what)\n  → \(fix)\n"
+            return "  ✕ \(DisplayedText.field(file))  \(what)\n  > \(fix)\n"
         }
     }
 
@@ -28,9 +28,9 @@ enum PolicyFileErrorText {
 
     /// The layer failures, or the old line when the file changed between
     /// the load and this read (nothing left to point at).
-    static func layers(_ failures: [PolicyFileFailure], command: String) -> String {
+    static func layers(_ failures: [PolicyFileFailure]) -> String {
         guard failures.isEmpty == false else {
-            return "rv \(command): invalid policy file\n"
+            return CLIErrorLine.text("invalid policy file")
         }
         return failures.map(text).joined()
     }

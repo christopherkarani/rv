@@ -22,7 +22,7 @@ struct PythonAdapterStrictInputTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let rvPath = root.appendingPathComponent("missing-rv").path
         let adapter = root.appendingPathComponent("rv-guard.py")
-        try HostAdapterResources.load(for: host).rendered(rvPath: rvPath)
+        try HostAdapterResources.load(for: host).rendered(rvPath: rvPath).guardingTestOwner()
             .write(to: adapter, atomically: true, encoding: .utf8)
 
         let process = Process()

@@ -17,6 +17,9 @@ public struct HouseRules: Equatable, Sendable {
         case watching
         /// Enforce: risky commands are stopped.
         case guarding
+        /// `rv observe on`: the owner chose that nothing stops; every
+        /// command runs and what rv would stop is logged.
+        case observingAll
     }
 
     /// One rule from the repo's `.rv/policy.toml` that stops or holds a
@@ -95,6 +98,8 @@ public struct HouseRules: Equatable, Sendable {
             return "\(rv) is \(CommandVocabulary.PlannedWord.watching): only catastrophic commands and rv's files stop."
         case .guarding:
             return "\(rv) is \(CommandVocabulary.PlannedWord.guarding): risky commands are stopped."
+        case .observingAll:
+            return "\(rv) is observing: commands run, and rv logs each one it would stop for your person to review."
         }
     }
 

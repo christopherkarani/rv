@@ -66,7 +66,17 @@ extension ShellPipeline {
                 guard let readings = spliceReadings(word, marking: marksTildes), readings.isEmpty == false,
                       let source = slice(word.span.utf8),
                       readsAlone(source, as: readings, marking: marksTildes)
-                else { return .unreadable }
+                else {
+                    // An operand that also globs (`ls ~/Application\ Support/rv*`)
+                    // has no static reading: spelled with its globs kept.
+                    guard let head = simple.words.first, head.span != word.span,
+                          simple.words.contains(where: { $0.span == word.span }),
+                          let source = slice(word.span.utf8),
+                          let pattern = globKeptSpelling(word, source: source)
+                    else { return .unreadable }
+                    edits.append((word.span.utf8, pattern))
+                    continue
+                }
                 edits.append((word.span.utf8, readings.map { spliceText($0, like: word) }.joined(separator: " ")))
             }
             let ordered = simple.words.map(\.span.utf8).sorted { $0.lowerBound < $1.lowerBound }
@@ -140,6 +150,36 @@ extension ShellPipeline {
             default: false
             }
         }
+    }
+
+    /// An operand word made of static parts and globs, spelled with each
+    /// static part quoted and each glob left bare (`~/Application\ Support/rv*`
+    /// → `~/Application' 'Support/rv*`), so the shell matches the same
+    /// files. Nil when a part depends on the environment or expands into
+    /// several words (a brace), or when the source alone is not this word.
+    static func globKeptSpelling(_ word: ShellSyntax.Word, source: String) -> String? {
+        guard word.parts.contains(where: { if case .glob = $0 { true } else { false } }) else { return nil }
+        let alone = ShellSyntax.parse(source)
+        guard alone.ambiguous == false, alone.script.simpleCommands.count == 1,
+              let only = alone.script.simpleCommands.first, only.words.count == 1, only.redirects.isEmpty,
+              only.assignments.isEmpty, only.words[0].parts == word.parts
+        else { return nil }
+        var text = ""
+        for (index, part) in word.parts.enumerated() {
+            switch part {
+            case .glob(let glob):
+                text += glob
+            case .tilde(let user) where index == 0:
+                text += "~" + (user ?? "")
+            case .brace, .tilde, .parameter, .commandSubstitution, .arithmetic, .processSubstitution:
+                return nil
+            default:
+                guard let value = ShellSyntax.Word(parts: [part], span: word.span).readings(.bash, max: 1)?.first
+                else { return nil }
+                text += ShellSyntax.quoted(value)
+            }
+        }
+        return text
     }
 
     /// The word's source text, parsed on its own, is one word with the same

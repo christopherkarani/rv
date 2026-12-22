@@ -192,7 +192,7 @@ func codexHonorPath_missingReasonExitTwoWithWhitespaceStderrIsNotEnough(_ missin
     )
     try assertCodexHonorPath(
         wire,
-        reason: hostDenyLine(command: command, deny: deny, kind: .ask(recorded: true))
+        reason: hostDenyLine(command: command, deny: deny)
     )
     #expect(HostNativeAsk.leftoverAskIsPermit == false)
     #expect(hasOwnerStep(wire.stdout))

@@ -387,15 +387,15 @@ enum BoxVMHomecoming {
         guard rename(layout.homecomingArchive, claimed) == 0 else { return nil }
         defer { unlink(claimed) }
         let fd = open(claimed, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return "rv: " + Failure.unreadable.message + "; its changes stay in the box" }
+        guard fd >= 0 else { return "rv could not bring the box's changes home (" + Failure.unreadable.message + "); they stay in the box" }
         defer { close(fd) }
         switch apply(archive: fd, boxRoot: boxRoot, baseline: readBaseline(layout.homecomingBaseline)) {
         case .failure(let failure):
-            return "rv: " + failure.message + "; the box's changes did not all come home"
+            return "rv could not bring all the box's changes home (" + failure.message + ")"
         case .success(let result):
             _ = writeBaseline(result.baseline, to: layout.homecomingBaseline)
             let count = result.plan.writes.count + result.plan.removals.count
-            return count == 0 ? nil : "rv: brought the box's changes home for review (rv review)"
+            return count == 0 ? nil : "rv brought the box's changes home for review (rv review)"
         }
     }
 
@@ -596,6 +596,20 @@ enum BoxVMHomecoming {
             else { return false }
             done += UInt64(want)
         }
+        return true
+    }
+
+    /// Leaves ``BoxProjectVMLayout/homecomingLanded`` for `project`'s box
+    /// once a landing closed it, so its next boot records the box's tree
+    /// as what the Mac gave (``BoxLandedSettle``). False when it could not.
+    @discardableResult
+    package static func markLanded(configDirectory: URL, project: String) -> Bool {
+        guard let layout = layout(configDirectory: configDirectory, workspace: project),
+            ensurePrivateFolder(layout.homecoming)
+        else { return false }
+        let fd = open(layout.homecomingLanded, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        close(fd)
         return true
     }
 

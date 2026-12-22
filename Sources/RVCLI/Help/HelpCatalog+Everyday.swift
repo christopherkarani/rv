@@ -41,6 +41,23 @@ extension HelpCatalog {
         ]
     )
 
+    static let review = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv review on", description: "When Claude finishes the code for a task in a box, Opus 5.5 reviews the whole change and Claude fixes what it finds"),
+                HelpRow(name: "rv review off", description: "Turn it off"),
+                HelpRow(name: "rv review", description: "Whether it is on"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "from the next box", description: "Boxes already open keep running as they are"),
+                HelpRow(name: ".rv/review.md", description: "What to check in this project, read as it was when the box started"),
+                HelpRow(name: "your Claude plan", description: "The review runs in the box on Claude's sign-in there"),
+            ]),
+        ]
+    )
+
     static let news = HelpViewModel(
         title: "",
         blurb: "",

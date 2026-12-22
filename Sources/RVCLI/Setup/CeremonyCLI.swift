@@ -17,7 +17,9 @@ enum CeremonyCLI {
         )
         let animate: Bool
         if case .pretty = appearance {
-            animate = CLIProcess.stdoutIsTTY()
+            // Since the one look CI and agents get pretty words too; motion
+            // stays only for a person at a terminal (`InkMotion.allowed`).
+            animate = InkMotion.allowed(environment: CLIProcess.environment(), isTerminal: CLIProcess.stdoutIsTTY())
         } else {
             animate = false
         }

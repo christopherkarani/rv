@@ -488,25 +488,47 @@ public struct PolicyWorkspace: Sendable {
             rule: savedRule, displaced: displaced, document: saved, revision: revision, hash: hash))
     }
 
-    /// `rv rule keep <id>`: the owner makes an agent's rule that would end
-    /// on its own permanent. Nil when no live rule `id` is waiting to end
-    /// (nothing is written then).
-    public func keepRule(_ id: RuleID, layer: PolicyDocumentLayer, now: Date = Date()) throws -> PolicyDocumentRule? {
-        var kept: PolicyDocumentRule?
+    /// What the owner does to one live rule of theirs: `rv rule keep <id>`
+    /// makes an agent's rule that would end on its own permanent;
+    /// `rv protect "<sentence>" off` takes back the live rule with that
+    /// predicate and verdict (a stop or an ask, never an allow, which
+    /// removing would tighten through another door).
+    public enum LiveRuleChange: Sendable, Equatable {
+        case keep(RuleID)
+        case remove(predicate: PolicyPredicate, verdict: TypedRuleVerdict)
+    }
+
+    /// Applies `change` to the layer. Nil when no live rule matches
+    /// (nothing is written then). The caller checks the owner first:
+    /// both changes loosen what an agent's rule promised.
+    public func changeLiveRule(
+        _ change: LiveRuleChange, layer: PolicyDocumentLayer, now: Date = Date()
+    ) throws -> PolicyDocumentRule? {
+        if case .remove(_, .allow) = change { return nil }
+        var changed: PolicyDocumentRule?
         do {
             _ = try updateDocument(layer: layer) { existing in
-                guard let index = existing.rules.firstIndex(where: {
-                    $0.id == id && $0.expiresAt != nil && $0.isLive(at: now)
-                }) else { throw RuleSaveStop() }
                 var next = existing
-                next.rules[index].expiresAt = nil
-                kept = next.rules[index]
+                switch change {
+                case .keep(let id):
+                    guard let index = existing.rules.firstIndex(where: {
+                        $0.id == id && $0.expiresAt != nil && $0.isLive(at: now)
+                    }) else { throw RuleSaveStop() }
+                    next.rules[index].expiresAt = nil
+                    changed = next.rules[index]
+                case .remove(let predicate, let verdict):
+                    guard let index = existing.rules.firstIndex(where: {
+                        $0.predicate == predicate && $0.verdict == verdict && $0.isLive(at: now)
+                    }) else { throw RuleSaveStop() }
+                    changed = next.rules.remove(at: index)
+                    try loadCeiling()?.requireContained(next)
+                }
                 return next
             }
         } catch is RuleSaveStop {
             return nil
         }
-        return kept
+        return changed
     }
 
     /// What `rv rule undo` would do, read from the layer's revision log,

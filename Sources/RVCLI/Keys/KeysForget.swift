@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVIsolation
+import RVTheme
 
 /// `rv keys forget NAME` (v6b "Forget, with a safety net", with Q1's name):
 /// the owner removes a key from rv, and rv says what happens to agents
@@ -148,13 +149,56 @@ struct KeysForget: AsyncParsableCommand {
             """
     )
 
-    @Argument(help: "The key to forget.") var name: String
+    @Argument(help: "The key to forget. Left out at your terminal, rv lets you pick one.") var name: String?
 
     func run() async throws {
         let home = try CommandContext.requireHome(command: "keys forget")
+        let secrets = SecretsEnvironment.live(home: home)
+        let chosen: String
+        if let name {
+            chosen = name
+        } else {
+            let names = (try? SecretsRun.configuration(secrets).get())?.secrets.map(\.name) ?? []
+            let environment = CLIProcess.environment()
+            guard names.isEmpty == false, CLIProcess.context == nil, InkPicker.available(environment: environment) else {
+                throw KeysForgetRun.nameMissing(names)
+            }
+            guard let picked = KeysForgetRun.pick(names, palette: CommandContext.current(command: "keys", json: false, robot: false, plain: false, noColor: false).appearance.palette) else {
+                CommandContext.writeStdout("  Nothing changed.\n")
+                return
+            }
+            chosen = picked
+        }
         let code = await KeysForgetRun.run(
-            name: name, secrets: .live(home: home), owner: .live(environment: CLIProcess.environment()))
+            name: chosen, secrets: secrets, owner: .live(environment: CLIProcess.environment()))
         if code != 0 { throw ExitCode(code) }
+    }
+}
+
+extension KeysForgetRun {
+    /// `rv keys forget` with no name off a terminal (a pipe, an agent):
+    /// never a question, the exact commands instead.
+    static func nameMissing(_ names: [String]) -> CLIUsageError {
+        guard names.isEmpty == false else {
+            return CLIUsageError("Name the key to forget. rv keeps no keys yet.", examples: [listCommand])
+        }
+        return CLIUsageError(
+            "Name the key to forget.",
+            examples: names.prefix(8).map { "\(command) \(DisplayedText.field($0))" })
+    }
+
+    /// The picker over key names: ` rv  keys forget  pick a key`.
+    static func pick(_ names: [String], palette: Palette) -> String? {
+        let ink = Ink(palette)
+        let width = min(80, terminalColumns(isTerminal: true))
+        CommandContext.writeStdout(ink.header(
+            "keys forget", note: "pick a key", right: "↑↓ move  ⏎ forget  esc", width: width) + "\n\n")
+        let items = names.map { name in
+            InkPicker.Item(
+                row: DisplayedText.field(name), search: name,
+                preview: ["  " + ink.detail("Touch ID or your password comes next; nothing is forgotten before.")])
+        }
+        return InkPicker(ink: ink).run(items).map { names[$0] }
     }
 }
 
