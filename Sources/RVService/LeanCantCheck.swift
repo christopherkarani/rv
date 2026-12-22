@@ -103,11 +103,11 @@ extension LeanStops {
         guard cantCheck(result, command: command.rawValue), let cwd, let segmentVerdict,
               let place = unreadPlace(command.rawValue, cwd: cwd, home: home)
         else { return nil }
-        guard var parts = segments(of: command) else { return nil }
+        guard var parts = segments(of: command), let hidden = hiddenCommands(of: command) else { return nil }
         // A command `$( )` or a heredoc hides is a part too: the verdict
-        // names one of them, and another may stop on its own. A text whose
-        // hidden commands rv cannot list is one it cannot read: the scan.
-        for hidden in hiddenCommands(of: command) ?? [] {
+        // names one of them, and another may stop on its own. One the parse
+        // could not find is text rv cannot read: the scan decides.
+        for hidden in hidden.commands {
             guard let inner = segments(of: hidden) else { return nil }
             parts += [hidden.rawValue] + inner
         }

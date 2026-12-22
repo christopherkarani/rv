@@ -24,13 +24,19 @@ extension ShellPipeline {
     /// its nesting cap, or it lost its place or the shells may split the
     /// text differently (`ParseResult.ambiguous`).
     public static func substitutionBodies(of command: String) -> [String]? {
+        let read = readableBodies(of: command)
+        return read.areAll ? read.bodies : nil
+    }
+
+    /// The bodies the parse found, and whether they are all of them.
+    static func readableBodies(of command: String) -> (bodies: [String], areAll: Bool) {
         let utf8 = Array(command.utf8)
-        guard mayHoldBody(utf8) else { return [] }
+        guard mayHoldBody(utf8) else { return ([], true) }
         let parse = ShellSyntax.parse(command)
-        if parse.ambiguous || parse.unresolved.contains(where: { $0.site == .limit }) { return nil }
         var walk = BodyWalk(utf8: utf8, moves: parse.script.simpleCommands.contains(where: BodyWalk.moves))
         _ = walk.walk(parse.script, from: [])
-        return walk.bodies
+        let isWhole = parse.ambiguous == false && parse.unresolved.contains(where: { $0.site == .limit }) == false
+        return (walk.bodies, isWhole)
     }
 
     /// Whether the text could hold a substitution or a heredoc: a backtick,
@@ -384,22 +390,22 @@ private func stopStrength(_ result: EvaluationResult) -> StopStrength {
     }
 }
 
-/// Every hidden command of `command` (`ShellPipeline.substitutionBodies`),
-/// nested ones included, each text once. Nil when one could be missing:
-/// one not read, or more than `HiddenCommandBudget.judgements`.
-package func hiddenCommands(of command: ShellCommand) -> [ShellCommand]? {
-    guard var pending = ShellPipeline.substitutionBodies(of: command.rawValue) else { return nil }
+/// Every hidden command of `command` (`ShellPipeline.substitutionBodies`)
+/// the parse found, nested ones included, each text once, and whether they
+/// are all of them. Nil past `HiddenCommandBudget.judgements`.
+package func hiddenCommands(of command: ShellCommand) -> (commands: [ShellCommand], areAll: Bool)? {
+    var (pending, areAll) = ShellPipeline.readableBodies(of: command.rawValue)
     var found: [ShellCommand] = []
     var seen: Set<[UInt8]> = []
     while let body = pending.popLast() {
         guard seen.insert(Array(body.utf8)).inserted else { continue }
-        guard found.count < HiddenCommandBudget.judgements,
-              let inner = ShellPipeline.substitutionBodies(of: body)
-        else { return nil }
+        guard found.count < HiddenCommandBudget.judgements else { return nil }
         found.append(ShellCommand(rawValue: body))
-        pending += inner
+        let inner = ShellPipeline.readableBodies(of: body)
+        pending += inner.bodies
+        areAll = areAll && inner.areAll
     }
-    return found
+    return (found, areAll)
 }
 
 /// `dynamicSegmentHeads` of `command` and of its `hiddenCommands`: a
@@ -407,6 +413,6 @@ package func hiddenCommands(of command: ShellCommand) -> [ShellCommand]? {
 /// reading the written command must see the body's dynamic heads too. Nil
 /// when a body could be missing.
 package func dynamicHeadsWithBodies(_ command: ShellCommand) -> Set<String>? {
-    guard let hidden = hiddenCommands(of: command) else { return nil }
-    return hidden.reduce(into: dynamicSegmentHeads(command)) { $0.formUnion(dynamicSegmentHeads($1)) }
+    guard let hidden = hiddenCommands(of: command), hidden.areAll else { return nil }
+    return hidden.commands.reduce(into: dynamicSegmentHeads(command)) { $0.formUnion(dynamicSegmentHeads($1)) }
 }
