@@ -89,7 +89,7 @@ struct GuardConfigTests {
     func ladder() {
         let config = GuardConfig(mode: .observe, hosts: [.claude: .block, .codex: .off, .grok: .observe])
         let resolve = { (host: HookHost?, environment: [String: String]) in
-            GuardModeResolution.resolve(config, host: host, environment: environment)
+            GuardModeResolution.resolve(config, host: host, environment: environment, now: Date())
         }
         #expect(resolve(nil, [:]) == .observe)
         #expect(resolve(.claude, [:]) == .enforce)
@@ -100,10 +100,10 @@ struct GuardConfigTests {
         #expect(resolve(nil, ["RV_GUARD_MODE": "enforce"]) == .enforce)
 
         let enforcing = GuardConfig(mode: .enforce, hosts: [.claude: .observe])
-        #expect(GuardModeResolution.resolve(enforcing, host: .claude, environment: ["RV_GUARD_MODE": "observe"]) == .observe)
-        #expect(GuardModeResolution.resolve(enforcing, host: nil, environment: ["RV_GUARD_MODE": "observe"]) == .enforce)
-        #expect(GuardModeResolution.resolve(.empty, host: nil, environment: ["RV_GUARD_MODE": "observe"]) == .enforce)
-        #expect(GuardModeResolution.resolve(.empty, host: .claude, environment: ["RV_GUARD_MODE": "bogus"]) == .enforce)
+        #expect(GuardModeResolution.resolve(enforcing, host: .claude, environment: ["RV_GUARD_MODE": "observe"], now: Date()) == .observe)
+        #expect(GuardModeResolution.resolve(enforcing, host: nil, environment: ["RV_GUARD_MODE": "observe"], now: Date()) == .enforce)
+        #expect(GuardModeResolution.resolve(.empty, host: nil, environment: ["RV_GUARD_MODE": "observe"], now: Date()) == .enforce)
+        #expect(GuardModeResolution.resolve(.empty, host: .claude, environment: ["RV_GUARD_MODE": "bogus"], now: Date()) == .enforce)
     }
 
     @Test("machineMode ignores hosts and the environment")

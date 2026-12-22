@@ -196,7 +196,7 @@ public enum PolicyDocumentTOML {
     public static func mergeLayer(
         existing: [PolicyDocumentRule],
         incoming: [PolicyDocumentRule],
-        now: Date = Date()
+        now: Date
     ) -> [PolicyDocumentRule] {
         var merged = existing
         for rule in incoming {

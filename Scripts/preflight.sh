@@ -73,6 +73,7 @@ Available checks:
   core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
   no-run-output         No committed .log, or .txt/.json/.jsonl under docs/ (run output goes on the PR)
   core-purity           No Date()/FileManager/ProcessInfo in RVDomain/RVPacks (ratchet)
+  clock-injected        No Date()/Date.now in RVDomain or RVPolicy, default arguments included
   hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
   agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
@@ -750,6 +751,7 @@ ALL_CHECKS=(
   core-imports
   no-run-output
   core-purity
+  clock-injected
   hook-wire
   corpus-landmines-full
   agent-text-refs
@@ -804,6 +806,7 @@ run_check() {
     core-imports) check_agent_rule core-imports ;;
     no-run-output) check_agent_rule no-run-output ;;
     core-purity) check_agent_rule core-purity ;;
+    clock-injected) check_agent_rule clock-injected ;;
     hook-wire) check_agent_rule hook-wire ;;
     corpus-landmines-full) check_agent_rule corpus-landmines-full ;;
     agent-text-refs) check_agent_rule agent-text-refs ;;

@@ -23,7 +23,7 @@ struct HostGuardModeTests {
             #"{"guard":{"mode":"observe","hosts":{"claude":"block","cursor":"observe","codex":"off","grok":"loud"}}}"#
         )
         func mode(_ env: [String: String], _ host: HookHost?) -> GuardMode {
-            GuardModeResolution.resolve(config, host: host, environment: env)
+            GuardModeResolution.resolve(config, host: host, environment: env, now: Date())
         }
         #expect(mode([:], .claude) == .enforce)
         #expect(mode([:], .cursor) == .observe)
@@ -37,8 +37,8 @@ struct HostGuardModeTests {
         #expect(mode(["RV_GUARD_MODE": "observe"], .claude) == .enforce)
         #expect(mode(["RV_GUARD_MODE": "observe"], .cursor) == .observe)
         let bare = try Self.config(#"{"guard":{"hosts":{"cursor":"observe"}}}"#)
-        #expect(GuardModeResolution.resolve(bare, host: .claude, environment: [:]) == .enforce)
-        #expect(GuardModeResolution.resolve(bare, host: nil, environment: [:]) == .enforce)
+        #expect(GuardModeResolution.resolve(bare, host: .claude, environment: [:], now: Date()) == .enforce)
+        #expect(GuardModeResolution.resolve(bare, host: nil, environment: [:], now: Date()) == .enforce)
     }
 
     @Test("gather reads the evaluating host's entry; tty has none")

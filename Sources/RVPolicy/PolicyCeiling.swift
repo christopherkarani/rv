@@ -90,21 +90,21 @@ public struct PolicyCeiling: Sendable, Equatable {
     /// Containment of the rules evaluation enforces (`deny`, `ask`) in one
     /// layer. Rules the document leaves out, and its `allow` rules (a no-op
     /// at evaluation), never exceed.
-    public func check(_ document: PolicyDocument) -> PolicyContainmentResult {
-        let enforced = document.typedRules(origin: .repo).filter { $0.verdict != .allow }
+    public func check(_ document: PolicyDocument, at now: Date) -> PolicyContainmentResult {
+        let enforced = document.typedRules(origin: .repo, at: now).filter { $0.verdict != .allow }
         return PolicyContainment.check(candidate: enforced, ceiling: typedRules)
     }
 
     /// The layer's `allow` rules against the ceiling. An exceeding witness
     /// here is advisory: evaluation ignores the allow and the ceiling holds.
-    public func advisory(_ document: PolicyDocument) -> PolicyContainmentResult {
-        let allows = document.typedRules(origin: .repo).filter { $0.verdict == .allow }
+    public func advisory(_ document: PolicyDocument, at now: Date) -> PolicyContainmentResult {
+        let allows = document.typedRules(origin: .repo, at: now).filter { $0.verdict == .allow }
         return PolicyContainment.check(candidate: allows, ceiling: typedRules)
     }
 
     /// Throws `exceeds` or `indeterminate` unless `document` is contained.
-    public func requireContained(_ document: PolicyDocument) throws {
-        switch check(document) {
+    public func requireContained(_ document: PolicyDocument, at now: Date) throws {
+        switch check(document, at: now) {
         case .contained:
             return
         case .exceeds(let witness):

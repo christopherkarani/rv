@@ -75,7 +75,7 @@ struct RuleCommandTests {
         #expect(abs(end.timeIntervalSince(before) - 3600) < 5)
         // The evaluator reads it now, and not after it ends.
         let document = try PolicyWorkspace(home: home).loadMachineDocument()
-        #expect(document.typedRules(origin: .machine).count == 1)
+        #expect(document.typedRules(origin: .machine, at: Date()).count == 1)
         #expect(document.typedRules(origin: .machine, at: end).isEmpty)
     }
 
@@ -314,7 +314,7 @@ struct RuleCommandTests {
         let reset: PolicyPredicate = .gitReset(mode: .hard)
         try PolicyWorkspace(home: home).upsert(
             PolicyDocumentRule(id: RuleID(pack: .typedGit, pattern: "t-allow"), verdict: .allow, predicate: reset),
-            layer: .machine)
+            layer: .machine, now: Date())
         _ = try await Self.add(home, ["x"], compiler: Self.preview(.deny, reset), terminal: true, owner: .authenticated)
         #expect(try Self.machineRules(home).map(\.verdict) == [.deny])
         let result = try await Self.undo(home, terminal: true, owner: .authenticated)

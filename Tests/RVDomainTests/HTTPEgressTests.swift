@@ -128,7 +128,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: transfer,
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         #expect(result == .failure(.opened(.cancelled)))
     }
@@ -261,7 +261,7 @@ struct HTTPEgressTests {
         let receipt = try HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/a").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         ).get()
         #expect(receipt.status == 200)
         #expect(receipt.body == Data("hi-ok".utf8))
@@ -277,7 +277,7 @@ struct HTTPEgressTests {
         _ = try HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: first.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         ).get()
         let second = ScriptedTransfer(chunks: [
             .bytes(Data("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".utf8))
@@ -285,7 +285,7 @@ struct HTTPEgressTests {
         _ = try HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/next").destination,
             transfer: second.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         ).get()
         let written = String(decoding: second.written, as: UTF8.self)
         #expect(written.contains("Cookie") == false)
@@ -301,7 +301,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/start").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         guard case .failure(.opened(.redirect(let status, let location))) = result else {
             Issue.record("expected a redirect failure, got \(result)")
@@ -322,7 +322,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         guard case .failure(.opened(.redirect(_, let location))) = result else {
             Issue.record("expected redirect, got \(result)")
@@ -340,7 +340,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         #expect(result == .failure(.opened(.responseTooLarge)))
         #expect(script.reads == 1)
@@ -365,7 +365,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         #expect(result == .failure(.opened(.responseTooLarge)))
         #expect(script.stopped)
@@ -391,7 +391,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(5),
+            deadline: Date().addingTimeInterval(5), now: { Date() },
             shouldStop: gate.shouldStop
         )
         #expect(result == .failure(.opened(.cancelled)))
@@ -406,7 +406,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         #expect(result == .failure(.notOpened(.forbiddenDestination)))
         #expect(script.written.isEmpty)
@@ -524,7 +524,7 @@ struct HTTPEgressTests {
         let receipt = try HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/fixture").destination,
             transfer: transfer,
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         ).get()
         #expect(receipt.status == 204)
         #expect(receipt.body.isEmpty)

@@ -147,7 +147,8 @@ enum PolicyDraftRun {
                 savedDocument = try ConfigChangeAudit.$authorization.withValue(authorization) {
                     try PolicyWorkspace(home: home, workspace: workspace).upsert(
                         preview.rule,
-                        layer: repo ? .repo : .machine
+                        layer: repo ? .repo : .machine,
+                        now: Date()
                     )
                 }
             }

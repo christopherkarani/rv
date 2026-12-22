@@ -327,6 +327,36 @@ def check_core_purity(rebaseline: bool) -> list[str]:
     return [e + " — take the clock, file system or environment as a parameter" for e in errs]
 
 
+# ─── clock-injected: the decision core reads time only from its caller ──────
+
+WALL_CLOCK = re.compile(
+    r"\bDate\(\)|\bDate\.now\b|\bDate\.init\b|\bDate\(timeIntervalSinceNow"
+    # The same reads with the type left out: `.now` with nothing before it
+    # (`= .now`, `{ .now }`, `at: .now`), and `.init()` where a Date is wanted.
+    r"|(?<![\w)\]}?!.])\.now\b"
+    r"|\bDate\b[?!)]*\s*(?:=\s*\{?|\{)\s*(?:return\s+)?\.init\(\s*(?:\)|timeIntervalSinceNow\b)")
+# A line may keep a wall-clock seam only with this marker and a reason.
+CLOCK_SEAM = "// wall-clock seam:"
+CLOCK_MODULES = ("RVDomain", "RVPolicy")
+CLOCK_HELP = """  RVDomain and RVPolicy take time as a value, default arguments included:
+    bad:  func typedRules(origin: TypedRuleOrigin, at now: Date = Date())
+    good: func typedRules(origin: TypedRuleOrigin, at now: Date)
+  The shell (RVCLI, RVService, rvd) reads its clock once and passes it in.
+  A deliberate seam keeps `// wall-clock seam: <why>` on the same line."""
+
+
+def check_clock_injected(_: bool) -> list[str]:
+    errors = []
+    for module in CLOCK_MODULES:
+        for p in swift_files(SOURCES / module):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            raw = text.splitlines()
+            for i, line in enumerate(_code_only(text).splitlines(), 1):
+                if WALL_CLOCK.search(line) and CLOCK_SEAM not in raw[i - 1]:
+                    errors.append(f"{rel(p)}:{i}: reads the wall clock")
+    return errors + [CLOCK_HELP] if errors else []
+
+
 # ─── hook-wire: one deny sentence; never infer allow from nil deny text ─────
 
 INDETERMINATE_SENTENCE = "could not finish evaluating this command"
@@ -1465,6 +1495,7 @@ CHECKS = {
     "core-imports": check_core_imports,
     "no-run-output": check_no_run_output,
     "core-purity": check_core_purity,
+    "clock-injected": check_clock_injected,
     "hook-wire": check_hook_wire,
     "corpus-landmines-full": check_corpus_landmines,
     "agent-text-refs": check_agent_text_refs,
