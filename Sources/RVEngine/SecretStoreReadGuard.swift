@@ -24,7 +24,7 @@ public enum SecretStoreReadGuard {
     static let patternName = "secret-store-read"
     public static let ruleID = RuleID(pack: .coreSecrets, pattern: patternName)
     static let reason =
-        "Reading a key straight from the Keychain, 1Password or Varlock is not allowed. "
+        "Reading a key straight out of the Keychain or a password manager is not allowed. "
         + "Run the program that needs it with rv run <command>."
 
     public static func readsStore(_ command: ShellCommand) -> Bool {
