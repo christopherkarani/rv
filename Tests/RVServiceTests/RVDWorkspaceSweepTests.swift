@@ -22,6 +22,17 @@ import RVIsolation
         #expect(lines[1].contains("could not put /q back"))
     }
 
+    @Test func aFailureSaysWhyOnceUntilTheReasonChanges() {
+        var first = report(failed: ["/q"])
+        first.reasons = ["/q": "the box's disk did not detach"]
+        #expect(RVDWorkspaceSweep.lines(first, previous: report())
+            == ["rvd: could not put /q back: the box's disk did not detach; every sweep and rv start tries again"])
+        #expect(RVDWorkspaceSweep.lines(first, previous: first).isEmpty)
+        var next = first
+        next.reasons = ["/q": "something else is at its name"]
+        #expect(RVDWorkspaceSweep.lines(next, previous: first).count == 1)
+    }
+
     @Test func aVolumeLeftAloneIsLoggedOnceNotEveryMinute() {
         let first = report(inUse: ["/busy"], unclaimed: ["/unknown"])
         #expect(RVDWorkspaceSweep.lines(first, previous: report()).count == 2)

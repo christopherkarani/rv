@@ -79,6 +79,28 @@ struct HostKilledMidStartTests {
         #expect(FileManager.default.fileExists(atPath: parent.marker) == false)
     }
 
+    /// A host killed after the mount and before the copy: the volume is
+    /// empty, and still a mount.
+    @Test func anEmptyMountIsDetachedToo() throws {
+        let parent = try Parent()
+        defer { try? FileManager.default.removeItem(at: parent.root) }
+        try FileManager.default.createDirectory(at: parent.workspace, withIntermediateDirectories: true)
+        var mounted = true
+        var reasons: [OrphanedSavedBlock] = []
+        #expect(recoverOrphanedSavedTree(
+            at: parent.workspace.path, detachMarkedMount: { _, _ in false }, isMounted: { _ in mounted },
+            blocked: { reasons.append($0) }) == .blocked)
+        #expect(reasons == [.stillMounted])
+        #expect(FileManager.default.fileExists(atPath: parent.saved.path))
+        let detach: (String, String) -> Bool = { _, token in
+            mounted = false
+            return token == "ABCDEF012345"
+        }
+        #expect(recoverOrphanedSavedTree(
+            at: parent.workspace.path, detachMarkedMount: detach, isMounted: { _ in mounted }) == .restored)
+        #expect(FileManager.default.fileExists(atPath: parent.workspace.appendingPathComponent("file.txt").path))
+    }
+
     /// Something else holds the name: never clobbered.
     @Test func foreignContentsBlockRecovery() throws {
         let parent = try Parent()

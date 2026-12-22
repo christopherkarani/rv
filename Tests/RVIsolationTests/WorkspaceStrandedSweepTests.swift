@@ -126,6 +126,23 @@ struct WorkspaceStrandedSweepDiskTests {
         #expect(FileManager.default.fileExists(atPath: stranded.saved) == false)
     }
 
+    /// 22 Dec 2026: rvd retried one of these every minute for six hours.
+    @Test func sweepPutsTheProjectBackFromAnEmptyVolume() throws {
+        let tree = try ContainmentTree()
+        defer { tree.tearDown() }
+        let ws = tree.workspaceURL.path
+        let stranded = try Self.strand(tree)
+        defer { unlink(stranded.image.imagePath) }
+        for name in try FileManager.default.contentsOfDirectory(atPath: ws) {
+            try FileManager.default.removeItem(atPath: ws + "/" + name)
+        }
+
+        let report = Self.sweep(stranded.project, gates: tree.rootURL.appendingPathComponent("gates"))
+
+        #expect(report.restored == [stranded.project])
+        #expect(try String(contentsOfFile: ws + "/file.txt", encoding: .utf8) == "work\n")
+    }
+
     @Test func sweepLeavesAVolumeSomeoneIsStandingIn() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
