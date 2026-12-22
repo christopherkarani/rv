@@ -91,13 +91,17 @@ private struct Reader {
     private static let path = #"(?:pathlib\.)?Path\(\s*"# + literal + #"\s*\)"#
     private static let target = "(" + literal + "|" + path + "|" + name + ")"
     private static let writeMode = #"(?:mode\s*=\s*)?['"](?:[wax][bt+]*|r[bt]*\+[bt]*)['"]"#
-    private static let readMode = #"(?:(?:mode\s*=\s*)?['"]r[bt]?['"]|encoding\s*=|errors\s*=|newline\s*=)"#
+    /// Not a read when a `mode=` further on writes, or is a value.
+    private static let readMode =
+        #"(?:(?:mode\s*=\s*)?['"]r[bt]?['"]|(?:encoding|errors|newline)\s*=(?![^()\n]*\bmode\s*=(?!\s*['"]r[bt]?['"])))"#
 
     // MARK: Known writes and reads
 
     /// Calls that write the one file they name (group 1).
     private static let knownWrites = [
-        #"(?<![\w.])(?:(?:io|codecs|gzip)\.)?open\(\s*"# + target + #"\s*,\s*"# + writeMode + #"[^()\n]*\)"#,
+        #"(?<![\w.])(?:(?:io|codecs|gzip)\.)?open\(\s*(?:file\s*=\s*)?"# + target
+            + #"\s*,\s*(?:[^()\n]*,\s*)?"# + writeMode + #"[^()\n]*\)"#,
+        #"(?:pathlib\.)?Path\(\s*"# + target + #"\s*\)\.open\(\s*(?:[^()\n]*,\s*)?"# + writeMode + #"[^()\n]*\)"#,
         #"(?:pathlib\.)?Path\(\s*"# + target + #"\s*\)\.(?:write_text|write_bytes)\("#,
         #"(?<![\w.])("# + name + #")\.(?:write_text|write_bytes)\("#,
         #"(?<![\w.])("# + name + #")\.open\(\s*"# + writeMode + #"[^()\n]*\)"#,
@@ -268,19 +272,40 @@ private struct Reader {
             { return true }
             let place = #"(?:/(?:Users|home|root|Volumes|mnt|media|srv|Applications|private|var|opt)(?=[/'"])|~/|\$HOME/|\$\{HOME\}/|\.\.(?=[/'"]))"#
             let found = groups(#"(?<![\w./~$}-])("# + place + #"[^\s'"`;|&<>(){},\\]*)"#, skippingHeads: true)
-            return (found + assignedPaths()).contains { UnreadWriteScan.landing($0, project: project) == .outside }
+            return (found + assignedPaths() + calledPaths()).contains { UnreadWriteScan.landing($0, project: project) == .outside }
         }
     }
 
+    /// A path from the root, outside the system's folders, which
+    /// `HardStopScan` checks beside a write.
+    private static let rooted =
+        #"/(?!(?:usr|bin|sbin|lib\w*|etc|dev|proc|sys|nix|System|Library)\b)[^\s"'`;|&<>(){},\\:]++"#
+
     /// Paths the shell hands a program in a name (`OUT=/data/x python3 -c …`),
     /// under any root: before the program's own text a leading `/` is a path,
-    /// not a route or a regex. Not a search list (`PATH=/a:/b`), nor the
-    /// system's folders, which `HardStopScan` checks beside a write.
+    /// not a route or a regex. Not a search list (`PATH=/a:/b`).
     private mutating func assignedPaths() -> [String] {
         let program = groups(#"^([\s\S]*?)(?:<<|\s-(?:c|e|p|-eval|-print)\b)"#, in: written).first
-        return groups(
-            #"(?:^|[\s;&|(])[A-Za-z_]\w*=["']?(/(?!(?:usr|bin|sbin|lib\w*|etc|dev|proc|sys|nix|System|Library)\b)[^\s"'`;|&<>(){},\\:]++)(?!:)"#,
-            in: program ?? written)
+        return groups(#"(?:^|[\s;&|(])[A-Za-z_]\w*=["']?("# + Self.rooted + ")(?!:)", in: program ?? written)
+    }
+
+    /// Paths, under any root, in what takes a file: a call, a command, a
+    /// redirect. A path in any other string may be a route (`'/api/users'`).
+    private mutating func calledPaths() -> [String] {
+        let call = #"(?:\b(?:open\w*|join|Path|move|copy\w*|cp|cpSync|rename\w*|os\.replace|symlink\w*|link\w*|truncate\w*|chdir|makedirs|mkdir\w*|urlretrieve|FileIO|ZipFile|TarFile|createWriteStream|writeFile\w*|appendFile\w*|to_\w+|save\w*|dump\w*))\([^()\n]*?"#
+        let command = #"(?:mv|cp|rm|ln|install|rsync|ditto|truncate|tee|dd|patch|touch|mkdir)"#
+        let text = #"[rRbBfFuU]{0,2}["'`]("# + Self.rooted + ")"
+        var found = groups(call + text) + groups("[\"']" + command + #"["']\s*,[^\]\n]{0,2000}?"# + text)
+            + groups(#"\b"# + command + #"\s[^\n;&|]{0,2000}?(?<=[\s"'=])("# + Self.rooted + ")")
+            + groups(#"(?<![0-9&=<-])>{1,2}\s*["']?("# + Self.rooted + ")")
+        // A name set to such a path, then given to a call.
+        let set = #"(?<![\w.])("# + Self.name + #")\s*=\s*[rR]?["']"# + Self.rooted + #"["']"#
+        let names = Set(groups(set, in: written))
+        // Too many to look up one by one: each counts.
+        for name in names where names.count > 40 || matches(call + #"(?<![\w.])"# + name + #"\b"#) {
+            found += groups(#"(?<![\w.])"# + name + #"\s*=\s*[rR]?["']("# + Self.rooted + ")", in: written)
+        }
+        return found
     }
 
     // MARK: Names

@@ -107,6 +107,52 @@ struct UnreadWriteScanTests {
         #expect(HardStopScan.hit(in: text, project: Self.project) != nil, "\(text)")
     }
 
+    @Test("a file call, a command or a redirect names a path under any root", arguments: [
+        python("open('/data/x', encoding='utf8', mode='w').write('x')"),
+        python("open(file='/data/x', mode='w').write('x')"),
+        python("from pathlib import Path\nPath('/data/x').open('w')"),
+        python("from pathlib import Path\nPath('/data/x').open(encoding='utf8', mode='w')"),
+        python("from pathlib import Path\n(Path('/data') / n).write_text('x')"),
+        python("import os\nos.open('/data/x', os.O_WRONLY)"),
+        python("import os\nos.rename('a', '/data/x')"),
+        python("import os\nos.replace(a, '/data/x')"),
+        python("import os\nos.symlink('a', '/data/x')"),
+        python("import os\nos.truncate('/data/x', 0)"),
+        python("import os\nopen(os.path.join('/data', n), 'w')"),
+        python("import os\nd = '/data/out'\nfor n in x: open(os.path.join(d, n), 'w')"),
+        python("import shutil\nshutil.move('a', '/data/x')"),
+        python("import shutil\nshutil.copy(a[0], '/data/x')"),
+        python("open(f'/data/{n}', 'w')"),
+        python("import pandas as pd\ndf.to_csv('/data/x.csv')"),
+        python("import subprocess\nsubprocess.run(['cp', 'a', '/data/x'])"),
+        python("import os\nos.system('cp a /data/x')"),
+        python("import os\nos.system('echo a > /data/x')"),
+        "node -e \"const fs=require('fs');fs.renameSync('a','/data/x')\"",
+        "node -e \"const fs=require('fs');fs.copyFileSync(a,'/data/x')\"",
+        "node -e \"const fs=require('fs');fs.writeFileSync(`/data/${n}`,'x')\"",
+        "f(){ cp \"$1\" /data/x; }; f a",
+        "f(){ echo x > /data/x; }; f a",
+    ])
+    func aFileCallNamesAnyRoot(_ text: String) {
+        #expect(HardStopScan.hit(in: text, project: Self.project) != nil, "\(text)")
+    }
+
+    @Test("a keyword read is still a read", arguments: [
+        python("print(open('/data/x', encoding='utf8').read())"),
+        python("print(open('/data/x', encoding='utf8', mode='rb').read())"),
+        python("import sys\nopen(sys.argv[1], 'w').write(open('/data/x', encoding='utf8').read())"),
+        python("import sys\ns=open(sys.argv[1]).read().replace('/api/a','/api/b')\nopen(sys.argv[1],'w').write(s)"),
+        python("import sys\nurl='/api/a'\nopen(sys.argv[1],'w').write(url)"),
+    ])
+    func aReadOfAnyRootRuns(_ text: String) {
+        #expect(HardStopScan.hit(in: text, project: Self.project) == nil, "\(text)")
+    }
+
+    @Test func aModeAfterOtherKeywordsIsAWrite() {
+        let text = Self.python("open('a.txt', encoding='utf8', mode='w').write('x')")
+        #expect(HardStopScan.writes(in: text, project: Self.project) == .paths(["a.txt"]))
+    }
+
     @Test("project and temp paths, search lists and a program's own routes run", arguments: [
         "OUT=/work/app/x python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'",
         "OUT=/tmp/x python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'",
