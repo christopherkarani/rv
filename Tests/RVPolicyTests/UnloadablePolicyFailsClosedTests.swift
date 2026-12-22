@@ -50,9 +50,11 @@ struct UnloadablePolicyFailsClosedTests {
         let agent = PolicyDocumentRule(
             id: RuleID(pack: .typedGit, pattern: "t-push"), verdict: .deny,
             predicate: .gitPush(force: .any, branch: nil))
-        #expect(throws: TypedRuleStoreError.invalidFile) { try session.saveRule(agent, layer: .machine, confirmed: false) }
+        #expect(throws: TypedRuleStoreError.invalidFile) {
+            try session.saveRule(agent, layer: .machine, confirmed: false, now: Date())
+        }
         // The owner's own save does not read the other layer.
-        guard case .saved = try session.saveRule(agent, layer: .machine, confirmed: true) else {
+        guard case .saved = try session.saveRule(agent, layer: .machine, confirmed: true, now: Date()) else {
             Issue.record("expected the owner's rule to save")
             return
         }
