@@ -1,12 +1,11 @@
 import Foundation
 import RVDomain
 import RVPolicy
-import RVDomain
 
 extension JSONValue {
     /// The same value in RVDomain's model, which RVPolicy rules evaluate.
     /// The conversion itself is the `JSONSpellingValue` interface in
-    /// RVPolicy, shared with the managed-policy adapter: exact integers keep
+    /// RVDomain, shared with the managed-policy adapter: exact integers keep
     /// their digits, and anything `Double` would round fails closed as text.
     public var domainValue: ToolArgumentRule.Value {
         spellingValue.domainValue()
