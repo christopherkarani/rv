@@ -116,22 +116,22 @@ struct AuditOCSFSchemaTests {
     }
 
     /// Kinds are declared in one place, so the check above sees them all:
-    /// no writer mints a kind from a string literal, and only RVHistory
-    /// builds an `.unrecognized` kind (from what it reads).
+    /// no file, AuditEvent.swift included, mints a kind from a string
+    /// literal, and only RVHistory builds an `.unrecognized` kind (from what
+    /// it reads).
     @Test func noKindIsMintedOutsideItsDeclaration() throws {
         let sources = Self.repository.appendingPathComponent("Sources", isDirectory: true)
         let history = sources.appendingPathComponent("RVHistory", isDirectory: true).standardizedFileURL.path + "/"
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
         var offenders: [String] = []
         for case let file as URL in files where file.pathExtension == "swift" {
-            guard file.lastPathComponent != "AuditEvent.swift" else { continue }
             let text = try String(contentsOf: file, encoding: .utf8)
             if text.contains("AuditEventKind(rawValue: \"") { offenders.append(file.lastPathComponent) }
             if file.standardizedFileURL.path.hasPrefix(history) == false, text.contains(".unrecognized(") {
                 offenders.append(file.lastPathComponent)
             }
         }
-        #expect(offenders.isEmpty, "declare these kinds in AuditEvent.swift: \(offenders)")
+        #expect(offenders.isEmpty, "make each of these kinds a case of AuditEventKind.Fixed: \(offenders)")
     }
 
     /// Top-level attributes rv emitted before this check existed that
