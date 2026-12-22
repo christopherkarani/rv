@@ -313,12 +313,7 @@ enum WorkspaceDiscovery {
     }
 
     private static func canonical(_ project: WorkingDirectory) -> String? {
-        switch existingResolvedWorkspacePath(project) {
-        case .success(let path):
-            return path
-        case .failure:
-            return nil
-        }
+        try? existingResolvedWorkspacePath(project)
     }
 }
 #endif

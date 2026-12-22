@@ -214,7 +214,7 @@ struct WorkspaceHostTests {
         ).get()
         defer { close(raw) }
         #expect(WorkspaceControlSocket.writeFrame(fd: raw, body: body))
-        let reply = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2).get()
+        let reply = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2)
         guard case .frame(let refused) = WorkspaceControlCodec.decodeResponse(reply) else {
             Issue.record("unknown version must receive a protocol error")
             return
@@ -843,7 +843,7 @@ struct WorkspaceHostTests {
             )
         ))
         #expect(WorkspaceControlSocket.writeFrame(fd: fd, body: hello))
-        let greeting = try WorkspaceControlSocket.readFrame(fd: fd, timeout: 2).get()
+        let greeting = try WorkspaceControlSocket.readFrame(fd: fd, timeout: 2)
         guard case .frame(let welcomed) = WorkspaceControlCodec.decodeResponse(greeting),
             welcomed.ok == true
         else {
@@ -853,7 +853,7 @@ struct WorkspaceHostTests {
         let probeID = UUID()
         let probe = Data("{\"v\":1,\"id\":\"\(probeID.uuidString)\",\"op\":\"killProcess\"}".utf8)
         #expect(WorkspaceControlSocket.writeFrame(fd: fd, body: probe))
-        let raw = try WorkspaceControlSocket.readFrame(fd: fd, timeout: 2).get()
+        let raw = try WorkspaceControlSocket.readFrame(fd: fd, timeout: 2)
         guard case .frame(let reply) = WorkspaceControlCodec.decodeResponse(raw) else {
             Issue.record("unknown op must receive a typed failure echo")
             return
@@ -1068,15 +1068,15 @@ struct WorkspaceHostTests {
     /// End-to-end staging behavior is pinned without sockets by
     /// `legacyLaunchStagesNoFilteredFileCredentials` and
     /// `nilTagKeychainSelectionIgnoresHost`.
-    @Test func wireHookSelectionNeverSelectsStaging() {
-        #expect(legacyLaunchHookSelection(nil) == .success(nil))
-        #expect(legacyLaunchHookSelection("agent-A") == .success(nil))
-        #expect(legacyLaunchHookSelection("agent-B") == .success(nil))
-        #expect(legacyLaunchHookSelection("muse") == .success(.muse))
-        #expect(legacyLaunchHookSelection("codex") == .success(.codex))
-        #expect(legacyLaunchHookSelection("opencode") == .success(.opencode))
-        #expect(legacyLaunchHookSelection("not a tag!") == .failure(.invalidRequest))
-        #expect(legacyLaunchHookSelection("") == .failure(.invalidRequest))
+    @Test func wireHookSelectionNeverSelectsStaging() throws {
+        #expect(try legacyLaunchHookSelection(nil) == nil)
+        #expect(try legacyLaunchHookSelection("agent-A") == nil)
+        #expect(try legacyLaunchHookSelection("agent-B") == nil)
+        #expect(try legacyLaunchHookSelection("muse") == .muse)
+        #expect(try legacyLaunchHookSelection("codex") == .codex)
+        #expect(try legacyLaunchHookSelection("opencode") == .opencode)
+        #expect(throws: WorkspaceControlCode.invalidRequest) { try legacyLaunchHookSelection("not a tag!") }
+        #expect(throws: WorkspaceControlCode.invalidRequest) { try legacyLaunchHookSelection("") }
     }
 
     @Test(.enabled(if: peerTrustCI, "TRANSITIONAL-PEER-AUTH: code-identity roles reject test binaries and scoped operator permits deny launch/terminal ops; re-enable when test trust + permits land")) func malformedHookTagIsRefusedBeforeSpawn() throws {
@@ -1091,7 +1091,7 @@ struct WorkspaceHostTests {
         )
         let helloBody = try #require(WorkspaceControlCodec.encodeRequest(hello))
         #expect(WorkspaceControlSocket.writeFrame(fd: raw, body: helloBody))
-        _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2).get()
+        _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2)
         let launch = WorkspaceControlRequestFrame(
             id: UUID(),
             payload: .launchRuntime(.init(
@@ -1105,7 +1105,7 @@ struct WorkspaceHostTests {
         )
         let launchBody = try #require(WorkspaceControlCodec.encodeRequest(launch))
         #expect(WorkspaceControlSocket.writeFrame(fd: raw, body: launchBody))
-        let reply = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 10).get()
+        let reply = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 10)
         guard case .frame(let refused) = WorkspaceControlCodec.decodeResponse(reply) else {
             Issue.record("malformed-hook launch response did not decode")
             return

@@ -134,7 +134,7 @@ public enum BoxLanding {
             ? .keepAll : .keep(Set(split.review.items.map(\.id)).subtracting(held))
         let landing = BoxLandingManifest.of(split.review, choice: choice)
         machine.step(.bringingHome(files: landing.files, added: landing.lines.added, removed: landing.lines.removed))
-        guard case .success(let yoursBefore) = BoxHomecomingScan.state(machine.source.savedRoot) else {
+        guard let yoursBefore = try? BoxHomecomingScan.state(machine.source.savedRoot) else {
             return .unreadable(machine.source.savedRoot)
         }
         let now = machine.now()
@@ -158,12 +158,12 @@ public enum BoxLanding {
         let late = machine.stillRunning()
         if late > 0 { return .stillRunning(late) }
         if let snapshot = machine.source.snapshot,
-            case .success(let names) = BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot),
+            let names = try? BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot),
             names.isEmpty == false
         {
             return .replaced(names)
         }
-        guard case .success(let yoursNow) = BoxHomecomingScan.state(machine.source.savedRoot) else {
+        guard let yoursNow = try? BoxHomecomingScan.state(machine.source.savedRoot) else {
             return .unreadable(machine.source.savedRoot)
         }
         let edited = yoursNow.changed(since: yoursBefore)
@@ -195,13 +195,15 @@ public enum BoxLanding {
     }
 
     private static func scan(_ machine: BoxLandingMachine) -> Scanned {
-        switch BoxHomecomingScan.review(
-            savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot,
-            startedAt: machine.source.startedAt, snapshot: machine.source.snapshot)
-        {
-        case .failure(.unreadable(let path)): return .stop(.unreadable(path))
-        case .failure(.tooLarge): return .stop(.tooLarge)
-        case .success(let review): return .review(review)
+        do {
+            return .review(try BoxHomecomingScan.review(
+                savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot,
+                startedAt: machine.source.startedAt, snapshot: machine.source.snapshot))
+        } catch {
+            switch error {
+            case .unreadable(let path): return .stop(.unreadable(path))
+            case .tooLarge: return .stop(.tooLarge)
+            }
         }
     }
 

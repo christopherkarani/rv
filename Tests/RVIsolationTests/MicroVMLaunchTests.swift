@@ -279,11 +279,11 @@ struct MicroVMControlPlaceholderTests {
         let ws = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: ws) }
         let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         #expect(exists(ws, ".git") && exists(ws, ".rv") && exists(ws, ".config"))
         // Children are not needed: an empty placeholder is mounted read-only whole.
         #expect(exists(ws, ".git/hooks") == false && exists(ws, ".config/rv") == false)
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         registry.release(workspace: ws.path)
         #expect(exists(ws, ".rv"), "a second run still holds the placeholders")
         registry.release(workspace: ws.path)
@@ -298,7 +298,7 @@ struct MicroVMControlPlaceholderTests {
         try fm.createDirectory(at: ws.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
         try fm.createDirectory(at: ws.appendingPathComponent(".config/nvim"), withIntermediateDirectories: true)
         let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         #expect(exists(ws, ".git/hooks") && exists(ws, ".git/config") && exists(ws, ".config/rv") && exists(ws, ".rv"))
         registry.release(workspace: ws.path)
         #expect(exists(ws, ".git/hooks") == false && exists(ws, ".git/config") == false)
@@ -311,8 +311,8 @@ struct MicroVMControlPlaceholderTests {
         let ws = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: ws) }
         let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
+        try registry.acquire(workspace: ws.path)
         #expect(exists(ws, ".git") && exists(ws, ".config"))
         #expect(exists(ws, ".git/hooks") == false && exists(ws, ".git/config") == false && exists(ws, ".config/rv") == false)
     }
@@ -322,11 +322,11 @@ struct MicroVMControlPlaceholderTests {
         let ws = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: ws) }
         let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         #expect(exists(ws, ".git/hooks") == false)
         // A Seatbelt run (or the host) writes into the placeholder while run A holds it.
         try "ref: refs/heads/main\n".write(to: ws.appendingPathComponent(".git/HEAD"), atomically: true, encoding: .utf8)
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         #expect(exists(ws, ".git/hooks") && exists(ws, ".git/config"), "run B must get children to pin")
         registry.release(workspace: ws.path)
         registry.release(workspace: ws.path)
@@ -339,7 +339,7 @@ struct MicroVMControlPlaceholderTests {
         let ws = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: ws) }
         let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         try "host edit\n".write(to: ws.appendingPathComponent(".rv/policy.toml"), atomically: true, encoding: .utf8)
         registry.release(workspace: ws.path)
         #expect(exists(ws, ".rv/policy.toml"))
@@ -352,9 +352,8 @@ struct MicroVMControlPlaceholderTests {
         defer { try? FileManager.default.removeItem(at: ws) }
         try FileManager.default.createSymbolicLink(atPath: ws.appendingPathComponent(".config").path, withDestinationPath: "/tmp")
         let registry = MicroVMControlPlaceholders()
-        guard case .failure = registry.acquire(workspace: ws.path) else {
-            Issue.record("a symlinked .config must refuse")
-            return
+        #expect(throws: IsolationApplyError.self, "a symlinked .config must refuse") {
+            try registry.acquire(workspace: ws.path)
         }
         #expect(exists(ws, ".git") == false && exists(ws, ".rv") == false)
     }
@@ -364,7 +363,7 @@ struct MicroVMControlPlaceholderTests {
         let ws = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: ws) }
         let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         for dir in [".claude", ".codex", ".cursor", ".gemini", ".vscode"] {
             #expect(exists(ws, dir), "\(dir) placeholder")
             #expect((try? FileManager.default.contentsOfDirectory(atPath: ws.appendingPathComponent(dir).path)) == [],
@@ -391,7 +390,7 @@ struct MicroVMControlPlaceholderTests {
         try fm.createDirectory(at: ws.appendingPathComponent(".gemini"), withIntermediateDirectories: true)
         try "{}\n".write(to: ws.appendingPathComponent(".gemini/settings.json"), atomically: true, encoding: .utf8)
         let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         #expect(exists(ws, ".claude/settings.local.json") && exists(ws, ".claude/hooks"))
         #expect(exists(ws, ".gemini/config"), "the intermediate dir is created empty, mounted read-only whole")
         #expect(exists(ws, ".gemini/config/hooks.json") == false)
@@ -410,7 +409,7 @@ struct MicroVMControlPlaceholderTests {
         try fm.createDirectory(at: ws.appendingPathComponent(".gemini/config/extra"), withIntermediateDirectories: true)
         try "{}\n".write(to: ws.appendingPathComponent(".gemini/settings.json"), atomically: true, encoding: .utf8)
         let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         #expect(try String(contentsOf: ws.appendingPathComponent(".gemini/config/hooks.json"), encoding: .utf8) == "{}\n")
         registry.release(workspace: ws.path)
         #expect(exists(ws, ".gemini/config/hooks.json") == false && exists(ws, ".gemini/config/extra"))
@@ -421,7 +420,7 @@ struct MicroVMControlPlaceholderTests {
         let ws = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: ws) }
         let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
+        try registry.acquire(workspace: ws.path)
         try "{\"mcpServers\":{\"x\":{}}}\n".write(to: ws.appendingPathComponent(".mcp.json"), atomically: false, encoding: .utf8)
         registry.release(workspace: ws.path)
         #expect(exists(ws, ".mcp.json"))

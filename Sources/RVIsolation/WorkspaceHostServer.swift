@@ -184,8 +184,8 @@ final class WorkspaceHostServer: Sendable {
         self.removeSocketDirectory = removeSocketDirectory
     }
 
-    private func parseLaunch(_ fields: WorkspaceControlRequestPayload.Launch) -> Result<LaunchRuntimePayload, WorkspaceControlCode> {
-        LaunchRuntimePayload.parse(fields, resourcePolicy: resourcePolicy, reloading: reloadResourcePolicy, project: supervisor.snapshot.originalPath.rawValue)
+    private func parseLaunch(_ fields: WorkspaceControlRequestPayload.Launch) throws(WorkspaceControlCode) -> LaunchRuntimePayload {
+        try LaunchRuntimePayload.parse(fields, resourcePolicy: resourcePolicy, reloading: reloadResourcePolicy, project: supervisor.snapshot.originalPath.rawValue)
     }
     static func start(
         supervisor: WorkspaceSessionSupervisor,
@@ -392,23 +392,19 @@ final class WorkspaceHostServer: Sendable {
         while registry.withLock({ $0.retired }) == false {
             let fd = connection.socketFD()
             if fd < 0 { return }
-            switch WorkspaceControlSocket.readFrame(fd: fd, timeout: nil) {
-            case .failure:
+            guard let body = try? WorkspaceControlSocket.readFrame(fd: fd, timeout: nil) else { return }
+            let reply = respond(body, connection: connection)
+            let sent = connection.send(reply.message)
+            if sent {
+                reply.afterSend?()
+            } else if reply.afterSend != nil {
+                supervisor.detachTerminalClient(connection.id)
+            }
+            if reply.retire {
+                retire(excluding: connection.id, notify: true)
+            }
+            if reply.endConnection || reply.retire {
                 return
-            case .success(let body):
-                let reply = respond(body, connection: connection)
-                let sent = connection.send(reply.message)
-                if sent {
-                    reply.afterSend?()
-                } else if reply.afterSend != nil {
-                    supervisor.detachTerminalClient(connection.id)
-                }
-                if reply.retire {
-                    retire(excluding: connection.id, notify: true)
-                }
-                if reply.endConnection || reply.retire {
-                    return
-                }
             }
         }
     }
@@ -631,15 +627,14 @@ final class WorkspaceHostServer: Sendable {
         }
         switch message.payload {
         case .launchRuntime(let fields):
-            switch parseLaunch(fields) {
-            case .failure(let code):
-                return Reply(message: failure(message, code))
-            case .success(let payload):
+            do {
                 return Reply(message: launchCore(
-                    payload,
+                    try parseLaunch(fields),
                     request: message,
                     responseOp: .launchRuntime
                 ))
+            } catch {
+                return Reply(message: failure(message, error))
             }
         case .launchAgentRuntime, .launchCustomRuntime:
             // The payload documents the op's contract, but the deny door
@@ -647,18 +642,16 @@ final class WorkspaceHostServer: Sendable {
             // identically.
             return Reply(message: failure(message, .requiresOperatorPermit))
         case .ensureTerminalRuntime(let fields):
-            switch EnsureTerminalRuntimePayload.parse(fields) {
-            case .failure(let code):
-                return Reply(message: failure(message, code))
-            case .success(let payload):
-                return Reply(message: ensureCore(payload, request: message))
+            do {
+                return Reply(message: ensureCore(try EnsureTerminalRuntimePayload.parse(fields), request: message))
+            } catch {
+                return Reply(message: failure(message, error))
             }
         case .cancelRuntime(let fields):
-            switch CancelRuntimePayload.parse(fields) {
-            case .failure(let code):
-                return Reply(message: failure(message, code))
-            case .success(let payload):
-                return Reply(message: cancelCore(payload, request: message))
+            do {
+                return Reply(message: cancelCore(try CancelRuntimePayload.parse(fields), request: message))
+            } catch {
+                return Reply(message: failure(message, error))
             }
         default:
             // Unreachable: the caller matched a launch-family op.
@@ -679,11 +672,10 @@ final class WorkspaceHostServer: Sendable {
         guard case .ensureTerminalRuntime(let fields) = message.payload else {
             return failure(message, .invalidRequest)
         }
-        switch EnsureTerminalRuntimePayload.parse(fields) {
-        case .failure(let code):
-            return failure(message, code)
-        case .success(let payload):
-            return ensureLocked(payload, request: message)
+        do {
+            return ensureLocked(try EnsureTerminalRuntimePayload.parse(fields), request: message)
+        } catch {
+            return failure(message, error)
         }
     }
 
@@ -765,11 +757,10 @@ final class WorkspaceHostServer: Sendable {
         default:
             return failure(message, .invalidRequest)
         }
-        switch parseLaunch(fields) {
-        case .failure(let code):
-            return failure(message, code)
-        case .success(let payload):
-            return launchCore(payload, request: message, responseOp: responseOp)
+        do {
+            return launchCore(try parseLaunch(fields), request: message, responseOp: responseOp)
+        } catch {
+            return failure(message, error)
         }
     }
 
@@ -1041,11 +1032,10 @@ final class WorkspaceHostServer: Sendable {
         guard case .cancelRuntime(let fields) = message.payload else {
             return failure(message, .invalidRequest)
         }
-        switch CancelRuntimePayload.parse(fields) {
-        case .failure(let code):
-            return failure(message, code)
-        case .success(let payload):
-            return cancelCore(payload, request: message)
+        do {
+            return cancelCore(try CancelRuntimePayload.parse(fields), request: message)
+        } catch {
+            return failure(message, error)
         }
     }
 

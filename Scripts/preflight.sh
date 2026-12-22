@@ -107,6 +107,8 @@ Available checks:
   long-signatures       RVIsolation functions with 10+ parameters only go down (ratchet)
   raw-descriptors       RVIsolation descriptors closed by hand only go down (OwnedDescriptor)
   ignored-params        No RVIsolation function throws a parameter away with _ = name
+  bool-params           RVIsolation functions with 3+ Bool parameters only go down (ratchet)
+  result-returns        RVIsolation functions returning Result only go down; throw a typed error (ratchet)
 EOF
 }
 
@@ -796,6 +798,8 @@ ALL_CHECKS=(
   long-signatures
   raw-descriptors
   ignored-params
+  bool-params
+  result-returns
 )
 
 run_check() {
@@ -863,6 +867,8 @@ run_check() {
     long-signatures) check_agent_rule long-signatures ;;
     raw-descriptors) check_agent_rule raw-descriptors ;;
     ignored-params) check_agent_rule ignored-params ;;
+    bool-params) check_agent_rule bool-params ;;
+    result-returns) check_agent_rule result-returns ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

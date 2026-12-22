@@ -89,33 +89,20 @@ public enum SecretGitHook {
         return true
     }
 
-    public static func install(workTree: URL, rvPath: String) -> Result<String, SecretGitHookError> {
-        guard let hooks = hooksDirectory(workTree) else { return .failure(SecretGitHookError("\(workTree.path) is not a git repository")) }
+    public static func install(workTree: URL, rvPath: String) throws(SecretGitHookError) -> String {
+        guard let hooks = hooksDirectory(workTree) else { throw SecretGitHookError("\(workTree.path) is not a git repository") }
         let hook = hooks.appendingPathComponent("pre-commit")
         let saved = hooks.appendingPathComponent(legacySavedName)
         if isSymlink(hook) {
-            return .failure(SecretGitHookError("\(hook.path) is a symlink; add `rv secrets hook run` to its target yourself"))
+            throw SecretGitHookError("\(hook.path) is a symlink; add `rv secrets hook run` to its target yourself")
         }
-        var existing: String
-        switch readText(hook) {
-        case .failure(let error): return .failure(error)
-        case .success(let text): existing = text
-        }
+        var existing = try readText(hook)
         let legacy = isLegacy(existing)
-        if legacy {
-            switch readText(saved) {
-            case .failure(let error): return .failure(error)
-            case .success(let text): existing = text
-            }
-        }
+        if legacy { existing = try readText(saved) }
         let shared = hooksAreShared(hooks, workTree: workTree)
-        let updated: String
-        switch insert(block(rvPath: shared ? nil : rvPath), into: existing) {
-        case .failure(let error): return .failure(error)
-        case .success(let text): updated = text
-        }
+        let updated = try insert(block(rvPath: shared ? nil : rvPath), into: existing)
         guard OwnerOnlyFile.write(Data(updated.utf8), to: hook) else {
-            return .failure(SecretGitHookError("could not write \(hook.path)"))
+            throw SecretGitHookError("could not write \(hook.path)")
         }
         chmod(hook.path, 0o755)
         if legacy { unlink(saved.path) }
@@ -123,71 +110,71 @@ public enum SecretGitHook {
         let location = shared
             ? " (core.hooksPath, inside the repository: the block finds rv on PATH and writes no local path)"
             : configured ? " (core.hooksPath)" : ""
-        return .success("installed rv's block in \(hook.path)\(location). `rv secrets hook uninstall` removes only that block.\n")
+        return "installed rv's block in \(hook.path)\(location). `rv secrets hook uninstall` removes only that block.\n"
     }
 
     /// File text, or "" when the file does not exist. A file that exists but
     /// cannot be read as UTF-8 is an error, so install never overwrites it.
-    private static func readText(_ url: URL) -> Result<String, SecretGitHookError> {
-        guard FileManager.default.fileExists(atPath: url.path) else { return .success("") }
+    private static func readText(_ url: URL) throws(SecretGitHookError) -> String {
+        guard FileManager.default.fileExists(atPath: url.path) else { return "" }
         guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else {
-            return .failure(SecretGitHookError("\(url.path) is not readable UTF-8 text; add `rv secrets hook run` to it yourself"))
+            throw SecretGitHookError("\(url.path) is not readable UTF-8 text; add `rv secrets hook run` to it yourself")
         }
-        return .success(text)
+        return text
     }
 
-    public static func uninstall(workTree: URL) -> Result<String, SecretGitHookError> {
-        guard let hooks = hooksDirectory(workTree) else { return .failure(SecretGitHookError("\(workTree.path) is not a git repository")) }
+    public static func uninstall(workTree: URL) throws(SecretGitHookError) -> String {
+        guard let hooks = hooksDirectory(workTree) else { throw SecretGitHookError("\(workTree.path) is not a git repository") }
         let hook = hooks.appendingPathComponent("pre-commit")
         let saved = hooks.appendingPathComponent(legacySavedName)
         let existing = (try? String(contentsOf: hook, encoding: .utf8)) ?? ""
         if isLegacy(existing) {
-            guard unlink(hook.path) == 0 else { return .failure(SecretGitHookError("could not remove \(hook.path)")) }
-            guard FileManager.default.fileExists(atPath: saved.path) else { return .success("removed rv's pre-commit hook.\n") }
+            guard unlink(hook.path) == 0 else { throw SecretGitHookError("could not remove \(hook.path)") }
+            guard FileManager.default.fileExists(atPath: saved.path) else { return "removed rv's pre-commit hook.\n" }
             do { try FileManager.default.moveItem(at: saved, to: hook) } catch {
-                return .failure(SecretGitHookError("removed rv's hook but could not restore \(legacySavedName)"))
+                throw SecretGitHookError("removed rv's hook but could not restore \(legacySavedName)")
             }
-            return .success("removed rv's pre-commit hook and restored the previous one.\n")
+            return "removed rv's pre-commit hook and restored the previous one.\n"
         }
         guard let remainder = removingBlock(from: existing) else {
-            return .failure(SecretGitHookError("pre-commit has no rv secrets block"))
+            throw SecretGitHookError("pre-commit has no rv secrets block")
         }
         let onlyShebang = remainder.split(whereSeparator: \.isNewline).allSatisfy {
             $0.hasPrefix("#!") || $0.trimmingCharacters(in: .whitespaces).isEmpty
         }
         if onlyShebang {
-            guard unlink(hook.path) == 0 else { return .failure(SecretGitHookError("could not remove \(hook.path)")) }
-            return .success("removed rv's pre-commit hook.\n")
+            guard unlink(hook.path) == 0 else { throw SecretGitHookError("could not remove \(hook.path)") }
+            return "removed rv's pre-commit hook.\n"
         }
         guard OwnerOnlyFile.write(Data(remainder.utf8), to: hook) else {
-            return .failure(SecretGitHookError("could not write \(hook.path)"))
+            throw SecretGitHookError("could not write \(hook.path)")
         }
         chmod(hook.path, 0o755)
-        return .success("removed rv's block from \(hook.path); the rest of the hook is unchanged.\n")
+        return "removed rv's block from \(hook.path); the rest of the hook is unchanged.\n"
     }
 
     /// Replaces rv's block in place, or adds it right after the shebang so
     /// it runs before anything that could `exit 0` early.
-    static func insert(_ block: String, into existing: String) -> Result<String, SecretGitHookError> {
+    static func insert(_ block: String, into existing: String) throws(SecretGitHookError) -> String {
         if let marker = existing.range(of: beginMarker) {
             guard let remainder = removingBlock(from: existing) else {
-                return .failure(SecretGitHookError("pre-commit has an rv secrets block with no end marker"))
+                throw SecretGitHookError("pre-commit has an rv secrets block with no end marker")
             }
             let lineStart = existing[..<marker.lowerBound].lastIndex(of: "\n").map { existing.index(after: $0) }
                 ?? existing.startIndex
             let at = remainder.index(remainder.startIndex, offsetBy: existing.distance(from: existing.startIndex, to: lineStart))
-            return .success(String(remainder[..<at]) + block + String(remainder[at...]))
+            return String(remainder[..<at]) + block + String(remainder[at...])
         }
         guard existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
-            return .success("#!/bin/sh\n" + block)
+            return "#!/bin/sh\n" + block
         }
         let firstLine = existing.prefix { $0 != "\n" }
         guard isShellShebang(String(firstLine)) else {
-            return .failure(SecretGitHookError(
-                "pre-commit is not a shell script; add `rv secrets hook run` to it yourself"))
+            throw SecretGitHookError(
+                "pre-commit is not a shell script; add `rv secrets hook run` to it yourself")
         }
         let rest = existing.dropFirst(firstLine.count + 1)
-        return .success(String(firstLine) + "\n" + block + String(rest))
+        return String(firstLine) + "\n" + block + String(rest)
     }
 
     /// The hook without rv's block, or nil when there is no complete block.
@@ -232,44 +219,38 @@ public enum SecretGitHook {
     public static func scan(
         workTree: URL, secrets: [(name: String, value: SecretValue)],
         environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> Result<SecretLeakReport, SecretGitHookError> {
+    ) throws(SecretGitHookError) -> SecretLeakReport {
         let gitEnv = gitEnvironment(inheriting: environment)
         guard let git = SecretCommandProviders.executable("git", environment: ProcessInfo.processInfo.environment) else {
-            return .failure(SecretGitHookError("git is not installed"))
+            throw SecretGitHookError("git is not installed")
         }
-        let blobs: [StagedBlob]
-        switch staged(git: git, workTree: workTree, environment: gitEnv) {
-        case .failure(let error): return .failure(error)
-        case .success(let found): blobs = found
-        }
+        let blobs = try staged(git: git, workTree: workTree, environment: gitEnv)
         let top = gitOutput(workTree, ["rev-parse", "--show-toplevel"]).map { URL(fileURLWithPath: $0, isDirectory: true) }
         let ignore = top.map(SecretLeakIgnore.load(from:)) ?? SecretLeakIgnore(text: "")
         let limit = SecretLeakScanner.maximumFileBytes
         var findings: [SecretLeakFinding] = []
         for batch in batches(blobs.filter { $0.size <= limit }) {
-            switch read(batch, git: git, workTree: workTree, environment: gitEnv) {
-            case .failure(let error): return .failure(error)
-            case .success(let files): findings += SecretLeakScanner.scan(files: files, secrets: secrets, ignore: ignore)
-            }
+            let files = try read(batch, git: git, workTree: workTree, environment: gitEnv)
+            findings += SecretLeakScanner.scan(files: files, secrets: secrets, ignore: ignore)
         }
         let tooLarge = blobs.filter { $0.size > limit }.map(\.path).sorted()
-        return .success(SecretLeakReport(findings: SecretLeakScanner.sorted(findings), tooLarge: tooLarge))
+        return SecretLeakReport(findings: SecretLeakScanner.sorted(findings), tooLarge: tooLarge)
     }
 
     /// Added, copied, modified, or type-changed paths in the index, with blob
     /// ids and sizes. Submodule entries are commits, not content, and are left out.
     static func staged(
         git: String, workTree: URL, environment: [String: String], listingLimit: Int = listingBytes
-    ) -> Result<[StagedBlob], SecretGitHookError> {
+    ) throws(SecretGitHookError) -> [StagedBlob] {
         // The collector drops output past its cap and the child still exits 0,
         // so a full buffer means entries may be missing: fail closed.
         let tooMany = SecretGitHookError("too many staged files to list")
         guard let listed = BoundedProcess.run(
             git, ["-C", workTree.path, "diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", "--diff-filter=ACMT"],
             environment: environment, maximumOutputBytes: listingLimit)
-        else { return .failure(SecretGitHookError("git diff did not finish")) }
-        guard listed.status == 0 else { return .failure(SecretGitHookError("\(workTree.path) is not a git repository")) }
-        guard listed.stdout.count < listingLimit else { return .failure(tooMany) }
+        else { throw SecretGitHookError("git diff did not finish") }
+        guard listed.status == 0 else { throw SecretGitHookError("\(workTree.path) is not a git repository") }
+        guard listed.stdout.count < listingLimit else { throw tooMany }
         var entries: [(path: String, object: String)] = []
         let fields = splitNull(listed.stdout)
         var index = 0
@@ -281,25 +262,25 @@ public enum SecretGitHook {
             guard meta.count >= 5, meta[1] != "160000" else { continue }
             entries.append((path, String(meta[3])))
         }
-        guard entries.isEmpty == false else { return .success([]) }
+        guard entries.isEmpty == false else { return [] }
         let failed = SecretGitHookError("could not list the staged files")
         guard let checked = BoundedProcess.run(
             git, ["-C", workTree.path, "cat-file", "--batch-check"], environment: environment,
             maximumOutputBytes: listingLimit, input: Array(entries.map { $0.object + "\n" }.joined().utf8)),
             checked.status == 0
-        else { return .failure(failed) }
-        guard checked.stdout.count < listingLimit else { return .failure(tooMany) }
+        else { throw failed }
+        guard checked.stdout.count < listingLimit else { throw tooMany }
         let rows = String(decoding: checked.stdout, as: UTF8.self).split(separator: "\n")
-        guard rows.count == entries.count else { return .failure(failed) }
+        guard rows.count == entries.count else { throw failed }
         var blobs: [StagedBlob] = []
         for (entry, row) in zip(entries, rows) {
             let parts = row.split(separator: " ")
             guard parts.count == 3, parts[1] == "blob", let size = Int(parts[2]) else {
-                return .failure(SecretGitHookError("could not read the staged copy of \(DisplayedText.field(entry.path))"))
+                throw SecretGitHookError("could not read the staged copy of \(DisplayedText.field(entry.path))")
             }
             blobs.append(StagedBlob(path: entry.path, object: entry.object, size: size))
         }
-        return .success(blobs)
+        return blobs
     }
 
     static func batches(_ blobs: [StagedBlob]) -> [[StagedBlob]] {
@@ -322,29 +303,29 @@ public enum SecretGitHook {
     /// Blob contents straight from `git cat-file --batch` into memory.
     static func read(
         _ batch: [StagedBlob], git: String, workTree: URL, environment: [String: String]
-    ) -> Result<[(path: String, bytes: [UInt8])], SecretGitHookError> {
+    ) throws(SecretGitHookError) -> [(path: String, bytes: [UInt8])] {
         let failed = SecretGitHookError("could not read the staged files")
         let expected = batch.reduce(0) { $0 + $1.size + $1.object.count + 32 }
         guard let run = BoundedProcess.run(
             git, ["-C", workTree.path, "cat-file", "--batch"], environment: environment, timeout: 120,
             maximumOutputBytes: expected, input: Array(batch.map { $0.object + "\n" }.joined().utf8)),
             run.status == 0
-        else { return .failure(failed) }
+        else { throw failed }
         let output = run.stdout
         var files: [(path: String, bytes: [UInt8])] = []
         var cursor = 0
         for blob in batch {
             // "<id> blob <size>\n<content>\n"
-            guard cursor < output.count, let newline = output[cursor...].firstIndex(of: 10) else { return .failure(failed) }
+            guard cursor < output.count, let newline = output[cursor...].firstIndex(of: 10) else { throw failed }
             let header = String(decoding: output[cursor..<newline], as: UTF8.self)
             let start = newline + 1
             guard header == "\(blob.object) blob \(blob.size)", start + blob.size < output.count else {
-                return .failure(failed)
+                throw failed
             }
             files.append((blob.path, Array(output[start..<(start + blob.size)])))
             cursor = start + blob.size + 1
         }
-        return .success(files)
+        return files
     }
 
     private static var gitEnvironment: [String: String] { gitEnvironment(inheriting: ProcessInfo.processInfo.environment) }

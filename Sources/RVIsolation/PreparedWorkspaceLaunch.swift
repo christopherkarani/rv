@@ -62,7 +62,7 @@ struct CwdIdentityStamp: Hashable, Sendable, Equatable {
 /// existence and safety checks) plus the device/inode and mount source of
 /// the resolved directory. Nil on any failure: callers fail closed.
 func captureCwdIdentity(policyWorkspace: WorkingDirectory) -> CwdIdentityStamp? {
-    guard case .success(let resolved) = existingResolvedWorkspacePath(policyWorkspace),
+    guard let resolved = try? existingResolvedWorkspacePath(policyWorkspace),
         let identity = workspacePathIdentity(resolved),
         identity.isDirectory,
         let mountSource = workspaceMountSource(resolved)

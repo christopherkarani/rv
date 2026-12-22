@@ -53,7 +53,7 @@ struct BoxNestedCheckoutTests {
         let size = BoxCopySize.measure(saved.path)
         #expect(size.files == 3, "main.swift and the submodule's two files; nothing inside the other checkout")
 
-        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast).get()
+        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast)
         let paths = Set((review.items.flatMap(\.changes) + review.yours).map(\.relative))
         #expect(paths.contains { $0.hasPrefix(".claude/worktrees/feature/") } == false, "never listed as removed")
     }
@@ -70,7 +70,7 @@ struct BoxNestedCheckoutTests {
             at: box.appendingPathComponent(".worktrees/mine"), withIntermediateDirectories: true)
         try BoxReviewFixesTests.put(box, ".claude/worktrees/fix/.git", "gitdir: /p/.git/worktrees/fix\n")
         try BoxReviewFixesTests.put(box, ".claude/worktrees/fix/work.txt", "not committed\n")
-        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast).get()
+        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast)
         #expect(review.checkouts == [".claude/worktrees/fix"])
         #expect(review.items.flatMap(\.changes).contains { $0.relative.hasSuffix("work.txt") } == false)
     }

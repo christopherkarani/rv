@@ -61,11 +61,11 @@ struct BoxLiveFolderTests {
         try Self.write(saved, "web/Cargo.toml", bytes: 0)
         try Self.write(box, "web/Cargo.toml", bytes: 0)
         try Self.write(box, "web/target/debug/app", bytes: 10)
-        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date()).get()
+        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date())
         #expect(review.isEmpty)
-        let walked = try BoxHomecomingScan.walk(saved.path, budget: 100, skipAtRoot: { _ in false }).get()
+        let walked = try BoxHomecomingScan.walk(saved.path, budget: 100, skipAtRoot: { _ in false })
         #expect(walked.keys.allSatisfy { !$0.contains("node_modules") && !$0.contains(".build") })
-        let stamps = try BoxHomecomingScan.stamps(saved.path).get()
+        let stamps = try BoxHomecomingScan.stamps(saved.path)
         #expect(stamps.keys.allSatisfy { !$0.contains("node_modules") && !$0.contains(".build") })
     }
 

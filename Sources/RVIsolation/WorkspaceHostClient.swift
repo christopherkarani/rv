@@ -918,27 +918,25 @@ public final class WorkspaceClient: Sendable {
                 failStream(.disconnected)
                 return
             }
-            switch WorkspaceControlSocket.readFrame(fd: fd, timeout: nil) {
-            case .failure:
+            guard let data = try? WorkspaceControlSocket.readFrame(fd: fd, timeout: nil) else {
                 failStream(.disconnected)
                 return
-            case .success(let data):
-                switch WorkspaceControlCodec.decodeResponse(data) {
-                case .incompatible:
-                    failStream(.incompatibleProtocol)
-                    return
-                case .invalid:
+            }
+            switch WorkspaceControlCodec.decodeResponse(data) {
+            case .incompatible:
+                failStream(.incompatibleProtocol)
+                return
+            case .invalid:
+                failStream(.malformed)
+                return
+            case .frame(let message):
+                if events.deliver(message) == false {
                     failStream(.malformed)
                     return
-                case .frame(let message):
-                    if events.deliver(message) == false {
-                        failStream(.malformed)
-                        return
-                    }
-                    if message.operation == .workspaceClosed {
-                        failStream(.workspaceClosed)
-                        return
-                    }
+                }
+                if message.operation == .workspaceClosed {
+                    failStream(.workspaceClosed)
+                    return
                 }
             }
         }
@@ -958,24 +956,22 @@ public final class WorkspaceClient: Sendable {
         timeout: TimeInterval
     ) -> Result<WorkspaceControlResponseFrame, WorkspaceClientFailure> {
         guard state.open, state.fd >= 0 else { return .failure(.disconnected) }
-        switch WorkspaceControlSocket.readFrame(fd: state.fd, timeout: timeout) {
-        case .failure(.timedOut):
+        let data: Data
+        do {
+            data = try WorkspaceControlSocket.readFrame(fd: state.fd, timeout: timeout)
+        } catch {
             closeLocked(&state)
-            return .failure(.timedOut)
-        case .failure:
+            return .failure(error == .timedOut ? .timedOut : .disconnected)
+        }
+        switch WorkspaceControlCodec.decodeResponse(data) {
+        case .incompatible:
             closeLocked(&state)
-            return .failure(.disconnected)
-        case .success(let data):
-            switch WorkspaceControlCodec.decodeResponse(data) {
-            case .incompatible:
-                closeLocked(&state)
-                return .failure(.incompatibleProtocol)
-            case .invalid:
-                closeLocked(&state)
-                return .failure(.malformed)
-            case .frame(let message):
-                return .success(message)
-            }
+            return .failure(.incompatibleProtocol)
+        case .invalid:
+            closeLocked(&state)
+            return .failure(.malformed)
+        case .frame(let message):
+            return .success(message)
         }
     }
 

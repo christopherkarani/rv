@@ -1,0 +1,6 @@
+# functions returning Result per isolation module (only goes down)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+RVEgress 7
+RVIsolation 182
+RVIsolationCore 2
+RVSecrets 36

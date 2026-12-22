@@ -123,15 +123,14 @@ enum BoxDoneFlow {
             return .keptInBox
         }
         if let snapshot = machine.source.snapshot {
-            switch BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot) {
-            case .success(let names) where names.isEmpty:
-                break
-            case .success(let names):
-                machine.write(BoxDoneRender.replaced(names))
-                return .keptInBox
-            case .failure:
+            guard let names = try? BoxHomecomingScan.replaced(savedRoot: machine.source.savedRoot, snapshot: snapshot)
+            else {
                 machine.write(BoxDoneRender.unreadable(machine.source.savedRoot))
                 return .failed
+            }
+            if names.isEmpty == false {
+                machine.write(BoxDoneRender.replaced(names))
+                return .keptInBox
             }
         }
         guard let yoursNow = savedState(machine) else { return .failed }
@@ -152,32 +151,30 @@ enum BoxDoneFlow {
     /// The review as the two trees stand now; nil (and said) when they
     /// can't be read.
     private static func scan(_ machine: BoxDoneMachine) -> BoxReview? {
-        switch BoxHomecomingScan.review(
-            savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot,
-            startedAt: machine.source.startedAt, snapshot: machine.source.snapshot)
-        {
-        case .failure(.unreadable(let path)):
-            machine.write(BoxDoneRender.unreadable(path))
-            return nil
-        case .failure(.tooLarge):
-            machine.write(BoxDoneRender.tooLarge)
-            return nil
-        case .success(let review):
-            return review
+        do {
+            return try BoxHomecomingScan.review(
+                savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot,
+                startedAt: machine.source.startedAt, snapshot: machine.source.snapshot)
+        } catch {
+            return say(error, machine)
         }
     }
 
     private static func savedState(_ machine: BoxDoneMachine) -> BoxTreeState? {
-        switch BoxHomecomingScan.state(machine.source.savedRoot) {
-        case .success(let state):
-            return state
-        case .failure(.unreadable(let path)):
-            machine.write(BoxDoneRender.unreadable(path))
-            return nil
-        case .failure(.tooLarge):
-            machine.write(BoxDoneRender.tooLarge)
-            return nil
+        do {
+            return try BoxHomecomingScan.state(machine.source.savedRoot)
+        } catch {
+            return say(error, machine)
         }
+    }
+
+    /// Says why a tree could not be read; there is nothing to go on with.
+    private static func say<Value>(_ failure: BoxHomecomingScan.Failure, _ machine: BoxDoneMachine) -> Value? {
+        switch failure {
+        case .unreadable(let path): machine.write(BoxDoneRender.unreadable(path))
+        case .tooLarge: machine.write(BoxDoneRender.tooLarge)
+        }
+        return nil
     }
 
     private static func stopsForRunning(_ machine: BoxDoneMachine) -> Bool {

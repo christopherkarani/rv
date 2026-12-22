@@ -221,25 +221,20 @@ package enum BoxVMBoot {
         servicePorts: [Int],
         grants: BoxPortGrants,
         devices: BoxGuestDevices = .containerization
-    ) -> Result<BoxVMBootPlan, Refusal> {
-        guard layout.project == request.id else { return .failure(.layoutMismatch) }
-        guard BoxAgentSeat.isAgentName(user) else { return .failure(.userUnusable(user)) }
-        let steps: [BoxGuestStep]
-        switch BoxGuestPlan.steps(projectPath: request.project, home: home, seeded: seeded, devices: devices) {
-        case .failure(let refusal): return .failure(.guestPlan(refusal))
-        case .success(let value): steps = value
-        }
-        let relayPorts: [Int]
-        switch BoxRelayPlan.ports(services: servicePorts, grants: grants) {
-        case .failure(let refusal): return .failure(.relay(refusal))
-        case .success(let value): relayPorts = value
-        }
+    ) throws(Refusal) -> BoxVMBootPlan {
+        guard layout.project == request.id else { throw .layoutMismatch }
+        guard BoxAgentSeat.isAgentName(user) else { throw .userUnusable(user) }
+        let steps = try BoxGuestPlan.steps(
+            projectPath: request.project, home: home, seeded: seeded, devices: devices
+        ).mapError(Refusal.guestPlan).get()
+        let relayPorts = try BoxRelayPlan.ports(services: servicePorts, grants: grants)
+            .mapError(Refusal.relay).get()
         let reserved = Set(relayPorts)
         for port in request.publishPorts where grants.decide(port, .macToBox, reserved: reserved) != .open {
-            return .failure(.publishPortTaken(port))
+            throw .publishPortTaken(port)
         }
         let total = relayPorts.count + request.publishPorts.count
-        guard total <= BoxRelayPlan.maxPorts else { return .failure(.tooManyPorts(total)) }
+        guard total <= BoxRelayPlan.maxPorts else { throw .tooManyPorts(total) }
         let disks = [
             BoxDisk(
                 role: .project, hostPath: layout.projectDisk,
@@ -252,7 +247,7 @@ package enum BoxVMBoot {
                 role: .build, hostPath: layout.buildDisk, bytes: BoxDiskSizing.buildDiskBytes,
                 guestMount: BoxGuestPlan.buildMount, guestDevice: devices.build),
         ]
-        return .success(BoxVMBootPlan(
+        return BoxVMBootPlan(
             disks: disks,
             sourceShare: BoxGuestPlan.needsSourceShare(seeded: seeded) ? request.project : nil,
             bootDirectory: "\(layout.directory)/boot",
@@ -264,7 +259,7 @@ package enum BoxVMBoot {
             publishPorts: request.publishPorts,
             home: home,
             user: user
-        ))
+        )
     }
 }
 

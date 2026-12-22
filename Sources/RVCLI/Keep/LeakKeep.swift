@@ -235,7 +235,7 @@ enum LeakKeep {
         guard case .success(let configuration) = SecretsRun.configuration(secrets),
             case .success(let resolved) = SecretsRun.scannableValues(
                 configuration, environment: secrets, skippedPrefix: ""),
-            case .success(let report) = SecretGitHook.scan(workTree: workTree, secrets: resolved.values)
+            let report = try? SecretGitHook.scan(workTree: workTree, secrets: resolved.values)
         else { return nil }
         return report.findings
     }

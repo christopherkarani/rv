@@ -37,18 +37,14 @@ public enum FirecrackerProcess {
         id: String,
         standardOutput: FileHandle? = nil,
         standardError: FileHandle? = nil
-    ) -> Result<Process, Failure> {
-        let data: Data
-        switch machine.configuration() {
-        case .failure(let invalid): return .failure(.invalid(invalid))
-        case .success(let built): data = built
-        }
+    ) throws(Failure) -> Process {
+        let data = try machine.configuration().mapError(Failure.invalid).get()
         let path = configurationPath(runDirectory: runDirectory)
         let descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard descriptor >= 0 else { return .failure(.configurationNotWritten(path)) }
+        guard descriptor >= 0 else { throw .configurationNotWritten(path) }
         let written = data.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
         close(descriptor)
-        guard written == data.count else { return .failure(.configurationNotWritten(path)) }
+        guard written == data.count else { throw .configurationNotWritten(path) }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
@@ -61,9 +57,9 @@ public enum FirecrackerProcess {
         do {
             try process.run()
         } catch {
-            return .failure(.launchFailed(String(describing: error)))
+            throw .launchFailed(String(describing: error))
         }
-        return .success(process)
+        return process
     }
 }
 #endif

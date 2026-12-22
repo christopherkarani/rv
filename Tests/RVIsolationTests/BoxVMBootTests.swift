@@ -71,7 +71,7 @@ struct BoxVMBootTests {
         let plan = try BoxVMBoot.plan(
             request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: false,
             treeBytes: 1 << 20, servicePorts: [41000, 41001], grants: BoxPortGrants()
-        ).get()
+        )
         #expect(plan.sourceShare == "/Users/me/app")
         #expect(plan.planText.contains("seed\t/run/rv/source\t/rv/project/tree\t/rv/project/.seeded\n"))
         #expect(plan.planText.hasPrefix("no-nic\n"))
@@ -94,7 +94,7 @@ struct BoxVMBootTests {
         let plan = try BoxVMBoot.plan(
             request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: true,
             treeBytes: 0, servicePorts: [41000], grants: BoxPortGrants()
-        ).get()
+        )
         // Live folder: every start reads the folder's changes, then the
         // share goes before anything else runs.
         #expect(plan.sourceShare == "/Users/me/app")
@@ -113,7 +113,7 @@ struct BoxVMBootTests {
         let plan = try BoxVMBoot.plan(
             request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: false,
             treeBytes: 0, servicePorts: [], grants: BoxPortGrants()
-        ).get()
+        )
         #expect(plan.disks.map(\.role) == [.project, .home, .build])
         #expect(plan.disks.map(\.guestDevice) == ["/dev/vdc", "/dev/vdd", "/dev/vde"])
         #expect(plan.disks.map(\.guestMount) == ["/rv/project", "/home/rv", "/rv/build"])
@@ -135,39 +135,47 @@ struct BoxVMBootTests {
         let plan = try BoxVMBoot.plan(
             request: Self.request(publish: [3000]), layout: Self.layout, home: "/home/rv", user: "rv",
             seeded: true, treeBytes: 0, servicePorts: [41000], grants: grants
-        ).get()
+        )
         #expect(plan.relayPorts == [41000, 5432])
         #expect(plan.publishPorts == [3000])
-        let taken = BoxVMBoot.plan(
-            request: Self.request(publish: [5432]), layout: Self.layout, home: "/home/rv", user: "rv",
-            seeded: true, treeBytes: 0, servicePorts: [41000], grants: grants)
-        #expect(taken == .failure(.publishPortTaken(5432)))
-        let service = BoxVMBoot.plan(
-            request: Self.request(publish: [41000]), layout: Self.layout, home: "/home/rv", user: "rv",
-            seeded: true, treeBytes: 0, servicePorts: [41000], grants: grants)
-        #expect(service == .failure(.publishPortTaken(41000)))
+        #expect(throws: BoxVMBoot.Refusal.publishPortTaken(5432)) {
+            try BoxVMBoot.plan(
+                request: Self.request(publish: [5432]), layout: Self.layout, home: "/home/rv", user: "rv",
+                seeded: true, treeBytes: 0, servicePorts: [41000], grants: grants)
+        }
+        #expect(throws: BoxVMBoot.Refusal.publishPortTaken(41000)) {
+            try BoxVMBoot.plan(
+                request: Self.request(publish: [41000]), layout: Self.layout, home: "/home/rv", user: "rv",
+                seeded: true, treeBytes: 0, servicePorts: [41000], grants: grants)
+        }
     }
 
     @Test func relayAndPublishShareTheGuestRelayBound() {
-        let result = BoxVMBoot.plan(
-            request: Self.request(publish: [3000, 3001, 3002, 3003, 3004, 3005, 3006]), layout: Self.layout,
-            home: "/home/rv", user: "rv", seeded: true, treeBytes: 0, servicePorts: [41000, 41001],
-            grants: BoxPortGrants())
-        #expect(result == .failure(.tooManyPorts(9)))
+        #expect(throws: BoxVMBoot.Refusal.tooManyPorts(9)) {
+            try BoxVMBoot.plan(
+                request: Self.request(publish: [3000, 3001, 3002, 3003, 3004, 3005, 3006]), layout: Self.layout,
+                home: "/home/rv", user: "rv", seeded: true, treeBytes: 0, servicePorts: [41000, 41001],
+                grants: BoxPortGrants())
+        }
     }
 
     @Test func bootRefusesWhatTheGuestPlanRefuses() {
-        let reserved = BoxVMBoot.plan(
-            request: Self.request(project: "/home/rv/app"), layout: Self.layout, home: "/home/rv", user: "rv",
-            seeded: true, treeBytes: 0, servicePorts: [], grants: BoxPortGrants())
-        #expect(reserved == .failure(.guestPlan(.projectPathReserved)))
+        #expect(throws: BoxVMBoot.Refusal.guestPlan(.projectPathReserved)) {
+            try BoxVMBoot.plan(
+                request: Self.request(project: "/home/rv/app"), layout: Self.layout, home: "/home/rv", user: "rv",
+                seeded: true, treeBytes: 0, servicePorts: [], grants: BoxPortGrants())
+        }
         let other = BoxProjectVMLayout(stateRoot: "/state", project: BoxProjectID(String(repeating: "c", count: 32))!)
-        #expect(BoxVMBoot.plan(
-            request: Self.request(), layout: other, home: "/home/rv", user: "rv", seeded: true, treeBytes: 0,
-            servicePorts: [], grants: BoxPortGrants()) == .failure(.layoutMismatch))
-        #expect(BoxVMBoot.plan(
-            request: Self.request(), layout: Self.layout, home: "/home/rv", user: "root:0", seeded: true,
-            treeBytes: 0, servicePorts: [], grants: BoxPortGrants()) == .failure(.userUnusable("root:0")))
+        #expect(throws: BoxVMBoot.Refusal.layoutMismatch) {
+            try BoxVMBoot.plan(
+                request: Self.request(), layout: other, home: "/home/rv", user: "rv", seeded: true, treeBytes: 0,
+                servicePorts: [], grants: BoxPortGrants())
+        }
+        #expect(throws: BoxVMBoot.Refusal.userUnusable("root:0")) {
+            try BoxVMBoot.plan(
+                request: Self.request(), layout: Self.layout, home: "/home/rv", user: "root:0", seeded: true,
+                treeBytes: 0, servicePorts: [], grants: BoxPortGrants())
+        }
     }
 
     // MARK: record

@@ -236,12 +236,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         denialRecorder: (@Sendable (EgressProxyDenial) -> Void)? = nil
     ) -> Result<WorkspaceSessionSupervisor, WorkspaceSessionError> {
         let resolved: String
-        switch existingResolvedWorkspacePath(workspace) {
-        case .failure(let error):
-            return .failure(.apply(error))
-        case .success(let path):
-            resolved = path
-        }
+        do { resolved = try existingResolvedWorkspacePath(workspace) } catch { return .failure(.apply(error)) }
         guard let directory = WorkingDirectory(validating: resolved) else {
             return .failure(.apply(.workspacePathUnresolvable))
         }
@@ -284,12 +279,9 @@ final class WorkspaceSessionSupervisor: Sendable {
                 return .failure(.apply(.sessionRecordFailed))
             }
         }
-        switch rejectWorkspaceInodeAlias(resolved) {
-        case .failure(let error):
+        do { try rejectWorkspaceInodeAlias(resolved) } catch {
             releaseAdmission(owner: nil)
             return .failure(.apply(error))
-        case .success:
-            break
         }
         if blockingWorkIsCancelled() {
             releaseAdmission(owner: nil)
@@ -404,18 +396,17 @@ final class WorkspaceSessionSupervisor: Sendable {
         // Plan 5.3: keys in the project's files become placeholders in the
         // box copy before any runtime starts; publish puts the real ones back.
         // Fails closed: a copy rv could not mask never reaches a runtime.
-        switch BoxCopySecretMask.maskTree(
-            root: URL(fileURLWithPath: directory.rawValue),
-            mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
-        {
-        case .failure(let refusal):
-            StderrWriter.write(Data(("rv stopped the box from starting: " + refusal.message + "\n").utf8))
-            // The refusal is the answer, whatever closing the unused box says.
-            _ = supervisor.finish(publish: false)
-            return .failure(.apply(.resourceStagingFailed(refusal.message)))
-        case .success(let masked):
+        do {
+            let masked = try BoxCopySecretMask.maskTree(
+                root: URL(fileURLWithPath: directory.rawValue),
+                mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
             if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
             supervisor.boxCopyMask.withLock { $0 = masked }
+        } catch {
+            StderrWriter.write(Data(("rv stopped the box from starting: " + error.message + "\n").utf8))
+            // The refusal is the answer, whatever closing the unused box says.
+            _ = supervisor.finish(publish: false)
+            return .failure(.apply(.resourceStagingFailed(error.message)))
         }
         supervisor.beginLiveReview()
         return .success(supervisor)
@@ -660,12 +651,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         let policyWorkspace = snapshot.policyWorkspace
         let resolved: String
-        switch existingResolvedWorkspacePath(policyWorkspace) {
-        case .failure(let error):
-            return .failure(.preparationFailed(error))
-        case .success(let path):
-            resolved = path
-        }
+        do { resolved = try existingResolvedWorkspacePath(policyWorkspace) } catch { return .failure(.preparationFailed(error)) }
         // A closed workspace reports inactive, not a boundary failure:
         // close detaches the mounted volume, so the anchor below would
         // fail against the restored original. Precedence only — the

@@ -48,20 +48,12 @@ func superviseSeatbelt(
     guard let plannedWorkspace = request.plan.workspace else {
         return .failure(.containedGuaranteesUnsupported)
     }
-    switch existingResolvedWorkspacePath(plannedWorkspace) {
-    case .failure(let error):
-        return .failure(error)
-    case .success(let resolved):
-        guard resolved == workspace else {
-            return .failure(.workspacePathUnresolvable)
-        }
+    let resolved: String
+    do { resolved = try existingResolvedWorkspacePath(plannedWorkspace) } catch { return .failure(error) }
+    guard resolved == workspace else {
+        return .failure(.workspacePathUnresolvable)
     }
-    switch rejectWorkspaceInodeAlias(workspace) {
-    case .failure(let error):
-        return .failure(error)
-    case .success:
-        break
-    }
+    do { try rejectWorkspaceInodeAlias(workspace) } catch { return .failure(error) }
     if blockingWorkIsCancelled() {
         return .failure(.cancelled)
     }
@@ -577,9 +569,7 @@ func spawnSeatbeltProcessBody(
         // No placeholders for a macOS guest (Seatbelt inside) or a box seat
         // (a copy: stubs would fake a `.git`; the way home guards it).
         if guestKind == .linux, microVMBoxSeat(profile: microVM, command: request.command) == nil {
-            if case .failure(let error) = MicroVMControlPlaceholders.shared.acquire(workspace: workspace) {
-                return .failure(error)
-            }
+            do { try MicroVMControlPlaceholders.shared.acquire(workspace: workspace) } catch { return .failure(error) }
             placeholdersHeld = true
         }
         // Claude, Codex or Antigravity in the box VM: the same box home the

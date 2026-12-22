@@ -176,7 +176,7 @@ struct BoxReviewRoundTwoTests {
         try BoxReviewFixesTests.put(box, "notes/node_modules", "a file, not a folder\n")
         try BoxReviewFixesTests.put(box, "node_modules/pkg/index.js", "x\n")
         try BoxReviewFixesTests.put(box, "rust/target/debug/app", "bin\n")
-        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast).get()
+        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast)
         // Both sides were written after `startedAt`: the edit is listed as
         // one of yours kept; what matters is that it is listed at all.
         let paths = Set((review.items.flatMap(\.changes) + review.yours).map(\.relative))

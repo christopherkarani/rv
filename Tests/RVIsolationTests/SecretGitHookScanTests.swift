@@ -48,8 +48,9 @@ import Testing
         try git(work, ["add", "."])
         let git = try #require(SecretCommandProviders.executable("git", environment: ProcessInfo.processInfo.environment))
         let environment = SecretGitHook.gitEnvironment(inheriting: ProcessInfo.processInfo.environment)
-        #expect(try SecretGitHook.staged(git: git, workTree: work, environment: environment).get().count == 3)
-        let capped = SecretGitHook.staged(git: git, workTree: work, environment: environment, listingLimit: 64)
-        #expect(capped == .failure(SecretGitHookError("too many staged files to list")))
+        #expect(try SecretGitHook.staged(git: git, workTree: work, environment: environment).count == 3)
+        #expect(throws: SecretGitHookError("too many staged files to list")) {
+            try SecretGitHook.staged(git: git, workTree: work, environment: environment, listingLimit: 64)
+        }
     }
 }

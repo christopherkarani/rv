@@ -143,26 +143,21 @@ enum BoxCopySecretMask {
     /// under `maximumBytes`, a folder that can't be listed, or a rewrite
     /// that fails refuses the whole copy, since the box would otherwise
     /// see a real key.
-    static func maskTree(root: URL, mint: Mint, maximumBytes: Int = maximumFileBytes) -> Result<Manifest, Refusal> {
-        let listed: [String]
-        switch scan(root.path) {
-        case .failure(let refusal): return .failure(refusal)
-        case .success(let paths): listed = paths
-        }
+    static func maskTree(root: URL, mint: Mint, maximumBytes: Int = maximumFileBytes) throws(Refusal) -> Manifest {
         var files: [(path: String, text: String)] = []
-        for path in candidates(listed) {
+        for path in candidates(try scan(root.path)) {
             guard let data = read(path, in: root.path, limit: maximumBytes),
                 let text = String(data: data, encoding: .utf8)
-            else { return .failure(.unreadable(path)) }
+            else { throw .unreadable(path) }
             files.append((path, text))
         }
         let (masked, manifest) = mask(files: files, mint: mint)
         for (original, rewritten) in zip(files, masked) where original.text != rewritten.text {
             guard rewrite(original.path, in: root.path, text: rewritten.text) else {
-                return .failure(.notWritten(original.path))
+                throw .notWritten(original.path)
             }
         }
-        return .success(manifest)
+        return manifest
     }
 
     /// The largest file the mask reads, at seed and at homecoming alike.
@@ -177,7 +172,7 @@ enum BoxCopySecretMask {
     /// into the box. False when a file that needed it could not be
     /// rewritten; the caller then publishes nothing.
     static func unmaskTree(boxRoot: String, savedRoot: String, maximumBytes: Int = maximumFileBytes) -> Bool {
-        guard case .success(let listed) = scan(boxRoot) else { return false }
+        guard let listed = try? scan(boxRoot) else { return false }
         for path in candidates(listed) {
             guard let kind = ProjectSecretMask.kind(ofPath: path),
                 let boxData = read(path, in: boxRoot, limit: maximumBytes),
@@ -210,7 +205,7 @@ enum BoxCopySecretMask {
     /// is), plus `.git/config` at the top. Fails closed: a folder that
     /// can't be listed, more names than the review reads, or folders
     /// nested past `maximumDepth`.
-    static func scan(_ root: String, maximumDepth: Int = 64) -> Result<[String], Refusal> {
+    static func scan(_ root: String, maximumDepth: Int = 64) throws(Refusal) -> [String] {
         var found: [String] = []
         var seen = 0
         var pending = [""]
@@ -222,11 +217,11 @@ enum BoxCopySecretMask {
                 // nothing in it to mask (macOS keeps root-owned bookkeeping
                 // such as .fseventsd at the top of the box's volume). Only
                 // the project folder itself must be listable.
-                if relative.isEmpty { return .failure(.unlistable("the project folder")) }
+                if relative.isEmpty { throw .unlistable("the project folder") }
                 continue
             }
             seen += names.count
-            guard seen <= BoxHomecomingScan.maxEntries else { return .failure(.tooLarge) }
+            guard seen <= BoxHomecomingScan.maxEntries else { throw .tooLarge }
             for name in names.sorted() {
                 // The box volume's own bookkeeping (.fseventsd, .Trashes)
                 // is not project content; homecoming skips it the same way.
@@ -237,7 +232,7 @@ enum BoxCopySecretMask {
                     found.append(child)
                 case .directory?:
                     guard name != ".git" else { continue }
-                    guard child.split(separator: "/").count < maximumDepth else { return .failure(.tooLarge) }
+                    guard child.split(separator: "/").count < maximumDepth else { throw .tooLarge }
                     pending.append(child)
                 case nil:
                     continue  // vanished, or not ours to stat: same reasoning
@@ -251,7 +246,7 @@ enum BoxCopySecretMask {
         {
             found.append(".git/config")
         }
-        return .success(found.sorted())
+        return found.sorted()
     }
 
     /// The bytes of the regular file `root/relative`, reached one folder at

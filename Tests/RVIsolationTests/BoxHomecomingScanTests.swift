@@ -45,7 +45,7 @@ struct BoxHomecomingScanTests {
         }
 
         func review() throws -> BoxReview {
-            try BoxHomecomingScan.review(savedRoot: saved, boxRoot: box, startedAt: start).get()
+            try BoxHomecomingScan.review(savedRoot: saved, boxRoot: box, startedAt: start)
         }
 
         func apply(_ choice: BoxHomeChoice) throws -> BoxHomecomingApply.Outcome {

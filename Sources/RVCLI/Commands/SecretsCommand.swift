@@ -708,10 +708,7 @@ enum SecretsRun {
         }
         guard let text = String(data: data, encoding: .utf8) else { return .failure("\(path.path) is not UTF-8") }
         let imported: VarlockImportPlan
-        switch VarlockSchema.plan(text) {
-        case .failure(let error): return .failure(CommandFailure(error.message))
-        case .success(let plan): imported = plan
-        }
+        do { imported = try VarlockSchema.plan(text) } catch { return .failure(CommandFailure(error.message)) }
         let current: SecretsConfiguration
         switch configuration(environment) {
         case .failure(let failure): return .failure(failure)
@@ -834,9 +831,8 @@ enum SecretsRun {
         case .success(let resolved): (values, skipped) = resolved
         }
         let report: SecretLeakReport
-        switch SecretGitHook.scan(workTree: workTree, secrets: values) {
-        case .failure(let reason): return .failure(CommandFailure(reason.message))
-        case .success(let found): report = found
+        do { report = try SecretGitHook.scan(workTree: workTree, secrets: values) } catch {
+            return .failure(CommandFailure(error.message))
         }
         let findings = report.findings
         // `✕ path:line  rule` per finding (never the value), the fix last,
@@ -1302,9 +1298,10 @@ struct SecretsHookInstall: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "secrets hook install", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        switch SecretGitHook.install(workTree: workTree, rvPath: SecretsRun.rvPath()) {
-        case .failure(let error): try ctx.failError(error.message)
-        case .success(let text): ctx.writeStdout(text)
+        do throws(SecretGitHookError) {
+            ctx.writeStdout(try SecretGitHook.install(workTree: workTree, rvPath: SecretsRun.rvPath()))
+        } catch {
+            try ctx.failError(error.message)
         }
     }
 }
@@ -1316,9 +1313,10 @@ struct SecretsHookUninstall: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "secrets hook uninstall", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        switch SecretGitHook.uninstall(workTree: workTree) {
-        case .failure(let error): try ctx.failError(error.message)
-        case .success(let text): ctx.writeStdout(text)
+        do throws(SecretGitHookError) {
+            ctx.writeStdout(try SecretGitHook.uninstall(workTree: workTree))
+        } catch {
+            try ctx.failError(error.message)
         }
     }
 }

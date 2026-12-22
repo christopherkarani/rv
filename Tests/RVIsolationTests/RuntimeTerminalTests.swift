@@ -849,13 +849,13 @@ struct RuntimeTerminalTests {
             payload: .hello(.init(token: opened.server.endpoint.ownerToken))
         )
         #expect(writeFrame(raw, hello))
-        _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2).get()
+        _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2)
         let stolen = WorkspaceControlRequestFrame(
             id: UUID(),
             payload: .unknown(rawOperation: "stealTerminal")
         )
         #expect(writeFrame(raw, stolen))
-        let body = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2).get()
+        let body = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2)
         guard case .frame(let reply) = WorkspaceControlCodec.decodeResponse(body) else {
             Issue.record("unknown terminal operation must get a reply")
             return
@@ -1056,13 +1056,13 @@ struct RuntimeTerminalTests {
             payload: .hello(.init(token: opened.server.endpoint.ownerToken))
         )
         #expect(writeFrame(raw, hello))
-        _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2).get()
+        _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2)
         let subscribe = WorkspaceControlRequestFrame(
             id: UUID(),
             payload: .subscribeTerminal(.init(runtime: runtime.runtime))
         )
         #expect(writeFrame(raw, subscribe))
-        _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2).get()
+        _ = try WorkspaceControlSocket.readFrame(fd: raw, timeout: 2)
         #expect(healthy.subscribeTerminal(runtime.runtime).isSuccess)
         let seen = readUntil(healthy, contains: Data("END".utf8), seconds: 15)
         #expect(seen.contains(Data("END".utf8)))

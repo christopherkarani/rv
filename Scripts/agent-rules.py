@@ -1849,6 +1849,44 @@ def check_ignored_params() -> list[str]:
     return errs + [IGNORED_PARAMS_HELP] if errs else []
 
 
+# ─── bool-params: a call says what it decided ───────────────────────────────
+#
+# Three Bools in one signature are eight calls, of which a few make sense, and
+# two of them swapped still compile. One enum has only the states that exist.
+
+BOOL_PARAMS = 3
+BOOL_PARAMETER = re.compile(r"(?:inout\s+)?Bool\b(?!.*->)")
+
+
+def function_lines(path: Path, matches) -> list[int]:
+    """The line of each function in `path` that `matches(parameters, returns)`."""
+    code = _code_only(path.read_text(encoding="utf-8", errors="replace"))
+    return [_line_of(code, offset) for _, parameters, returns, _, offset in swift_functions(code)
+            if matches(parameters, returns)]
+
+
+def check_bool_params(rebaseline: bool) -> list[str]:
+    def matches(parameters, _returns) -> bool:
+        return sum(1 for _, kind in parameters if BOOL_PARAMETER.match(kind)) >= BOOL_PARAMS
+    return _module_ratchet(
+        "bool-params", "functions with 3+ Bool parameters per isolation module (only goes down)",
+        _sites(ISOLATION_MODULES, lambda path, _lines: function_lines(path, matches)), rebaseline,
+        "name the states in one enum, like DiskHold in Sources/RVIsolation/DiskHold.swift")
+
+
+# ─── result-returns: a failure passes up on its own ─────────────────────────
+#
+# A caller of a Result-returning function writes a five-line switch only to
+# hand the same error up. `throws(E)` is one `try`, and stays as exhaustive.
+
+def check_result_returns(rebaseline: bool) -> list[str]:
+    return _module_ratchet(
+        "result-returns", "functions returning Result per isolation module (only goes down)",
+        _sites(ISOLATION_MODULES, lambda path, _lines: function_lines(
+            path, lambda _parameters, returns: returns.startswith("Result<"))), rebaseline,
+        f"declare `throws(YourError) -> Value`; {SWIFT_GUIDE}#typed-throws")
+
+
 # ─── cli-style: the one look (docs/cli-style.md) ─────────────────────────────
 #
 # Per file and kind; a file not in the baseline must have none. Counts only go
@@ -2192,6 +2230,8 @@ CHECKS = {
     "long-signatures": check_long_signatures,
     "raw-descriptors": check_raw_descriptors,
     "ignored-params": lambda _rebaseline: check_ignored_params(),
+    "bool-params": check_bool_params,
+    "result-returns": check_result_returns,
     "cli-style": check_cli_style,
     "no-rank-int": check_no_rank_int,
     "error-description": check_error_description,
