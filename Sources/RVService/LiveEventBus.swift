@@ -36,24 +36,19 @@ package final class LiveEventBus: Sendable {
     private struct State {
         var slots: [LiveEvent?]
         var nextSequence: UInt64 = 1
-        var waiters: [UUID: Waiter] = [:]
+        var waiters = LiveEventWaiters<UUID, CheckedContinuation<Void, Never>>()
         var sinks: [@Sendable (LiveEvent) -> Void] = []
 
         var head: UInt64 { nextSequence - 1 }
-    }
 
-    private struct Waiter {
-        enum Phase {
-            /// Registered; the continuation is not installed yet.
-            case armed
-            case waiting(CheckedContinuation<Void, Never>)
-            /// Woken (publish, timeout or cancel) before it started waiting.
-            case fired
+        /// Numbers `payload` as the next event and writes it over the
+        /// oldest slot.
+        mutating func append(_ payload: LiveEventPayload, at time: Date) -> LiveEvent {
+            let event = LiveEvent(sequence: nextSequence, at: time, payload: payload)
+            slots[Int(nextSequence % UInt64(slots.count))] = event
+            nextSequence += 1
+            return event
         }
-
-        var phase: Phase
-        /// Counts against `maxWireWaiters`.
-        let wire: Bool
     }
 
     package init(capacity: Int = LiveEventBus.defaultCapacity, stream: UUID = UUID()) {
@@ -66,7 +61,7 @@ package final class LiveEventBus: Sendable {
     package var head: UInt64 { state.withLock { $0.head } }
 
     /// Wire polls waiting now, at most `maxWireWaiters`.
-    package var wireWaiters: Int { state.withLock { $0.waiters.values.filter(\.wire).count } }
+    package var wireWaiters: Int { state.withLock { $0.waiters.wireCount } }
 
     /// A sink added after the bus published: it would have missed events.
     package struct SinkAfterPublish: Error, Equatable {
@@ -96,24 +91,9 @@ package final class LiveEventBus: Sendable {
         // Sinks run under the lock that assigns the sequence, so concurrent
         // publishers never hand a sink events out of order.
         let woken = state.withLock { state -> [CheckedContinuation<Void, Never>] in
-            let sequence = state.nextSequence
-            let event = LiveEvent(sequence: sequence, at: time, payload: payload)
-            state.slots[slot(of: sequence)] = event
-            state.nextSequence = sequence + 1
+            let event = state.append(payload, at: time)
             for sink in state.sinks { sink(event) }
-            var woken: [CheckedContinuation<Void, Never>] = []
-            for (id, waiter) in state.waiters {
-                switch waiter.phase {
-                case .waiting(let continuation):
-                    woken.append(continuation)
-                    state.waiters[id] = nil
-                case .armed:
-                    state.waiters[id]?.phase = .fired
-                case .fired:
-                    break
-                }
-            }
-            return woken
+            return state.waiters.fireAll()
         }
         for continuation in woken { continuation.resume() }
     }
@@ -176,9 +156,7 @@ package final class LiveEventBus: Sendable {
         let arm = state.withLock { state -> Arm in
             // Published since the read: no wait.
             guard state.head == cursor else { return .published }
-            if wire, state.waiters.values.filter(\.wire).count >= Self.maxWireWaiters { return .capped }
-            state.waiters[id] = Waiter(phase: .armed, wire: wire)
-            return .armed
+            return state.waiters.arm(id, wire: wire, maxWire: Self.maxWireWaiters) ? .armed : .capped
         }
         switch arm {
         case .published: return true
@@ -193,15 +171,7 @@ package final class LiveEventBus: Sendable {
         }
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                let resumeNow = state.withLock { state -> Bool in
-                    guard let waiter = state.waiters[id] else { return true }
-                    if case .armed = waiter.phase {
-                        state.waiters[id]?.phase = .waiting(continuation)
-                        return false
-                    }
-                    state.waiters[id] = nil
-                    return true
-                }
+                let resumeNow = state.withLock { $0.waiters.park(id, continuation) }
                 if resumeNow { continuation.resume() }
             }
         } onCancel: {
@@ -210,33 +180,17 @@ package final class LiveEventBus: Sendable {
         timer?.cancel()
         // A wake that lands after the wait ended finds nothing to resume;
         // drop the entry it may have marked `fired`.
-        state.withLock { $0.waiters[id] = nil }
+        state.withLock { $0.waiters.drop(id) }
         return true
     }
 
     /// Ends one wait: resumes it, or marks it fired if it is not waiting yet.
     private func wake(_ id: UUID) {
-        let continuation = state.withLock { state -> CheckedContinuation<Void, Never>? in
-            guard let waiter = state.waiters[id] else { return nil }
-            switch waiter.phase {
-            case .waiting(let continuation):
-                state.waiters[id] = nil
-                return continuation
-            case .armed:
-                state.waiters[id]?.phase = .fired
-                return nil
-            case .fired:
-                return nil
-            }
-        }
+        let continuation = state.withLock { $0.waiters.wake(id) }
         continuation?.resume()
     }
 
     // MARK: - Pure paging
-
-    private func slot(of sequence: UInt64) -> Int {
-        Int(sequence % UInt64(capacity))
-    }
 
     /// The reply for one read of `state`. A missing or foreign stream, or
     /// a cursor past the head, cannot be trusted: a cursor-less first read
