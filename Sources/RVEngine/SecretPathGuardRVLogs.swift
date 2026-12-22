@@ -20,8 +20,13 @@ extension SecretPathGuard {
     /// the decision logs, the box step logs (`BoxStepsRecord`: agents'
     /// session logs mirrored by the holder, named after the log's own path,
     /// so a name may say "sessions"), the kernel and the guest tools rv
-    /// installs (`BoxCodeReview.installScript`).
-    static let readableFolders: [String] = ["decisions", "microvm/kernel", "microvm/steps", "microvm/guest"]
+    /// installs (`BoxCodeReview.installScript`), and the root disks rv
+    /// unpacks from the published image (`MicroVMPins.rootfs(forDigest:)`,
+    /// `<digest>.ext4`; a staged copy's name starts with `.`, which no glob
+    /// here reaches).
+    static let readableFolders: [String] = [
+        "decisions", "microvm/kernel", "microvm/steps", "microvm/guest", "microvm/rootfs",
+    ]
 
     /// First names under rv's config folder that hold a key, token or
     /// login, or a folder that may (the undo and backup copies of the
@@ -73,7 +78,11 @@ extension SecretPathGuard {
     private static let logReaders: Set<String> = [
         "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "cut",
         "shasum", "sha256sum", "md5", "md5sum", "stat", "ls", "du", "od", "hexdump", "xxd",
+        "sed", "file", "dumpe2fs", "debugfs",
     ]
+
+    /// Readers that print only in some shapes (`plainReaderFiles`).
+    private static let shapedReaders: Set<String> = ["sed", "file", "dumpe2fs", "debugfs"]
 
     /// `view` with the rv-config words of each plain log read blanked:
     /// `tail -2 ~/.config/rv/box-landings.jsonl | cut -c1-220`. A segment
@@ -88,7 +97,7 @@ extension SecretPathGuard {
         var blanked = view
         for segment in segments {
             let words = ShellPipeline.tokenize(segment)
-            guard let head = words.first, head.wasQuoted == false, logReaders.contains(head.lexeme),
+            guard let head = words.first, head.wasQuoted == false, logReaders.contains(readerProgram(head.lexeme)),
                   droppingPlainInput(
                       segment.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: ""))
                       .contains(where: { "`()<>".contains($0) }) == false,
@@ -104,6 +113,10 @@ extension SecretPathGuard {
                     || word.lexeme.contains("import") || word.lexeme.contains("include")
             }) { continue }
             if head.lexeme == "xxd", xxdOnlyPrints(words.dropFirst().map(\.lexeme)) == false { continue }
+            let program = readerProgram(head.lexeme)
+            if shapedReaders.contains(program), plainReaderFiles(program, words.dropFirst().map(\.lexeme)) == nil {
+                continue
+            }
             let named = words.dropFirst().map(\.lexeme).filter { $0.contains(".config/rv") }
             guard named.isEmpty == false, named.allSatisfy(isReadableRVLog) else { continue }
             var inSegment = String(blanked[range])

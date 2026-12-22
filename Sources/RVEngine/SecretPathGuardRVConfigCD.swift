@@ -16,8 +16,42 @@ extension SecretPathGuard {
     /// are given must be a readable one (`isReadableRVConfigName`).
     private static let cdContentReaders: Set<String> = [
         "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "cut", "sort", "uniq", "tr", "column",
-        "shasum", "sha256sum", "md5", "md5sum", "od", "hexdump", "xxd",
+        "shasum", "sha256sum", "md5", "md5sum", "od", "hexdump", "xxd", "sed", "file", "dumpe2fs", "debugfs",
     ]
+
+    /// Whole commands that open no file in the folder they run in.
+    private static let cdNeutralCommands: Set<[String]> = [
+        ["tmux", "ls"], ["tmux", "list-sessions"], ["rv", "box", "list"],
+    ]
+
+    /// Programs a `find` inside one of rv's log folders may run on what it
+    /// finds: every file there is one an agent may read.
+    private static let findReaders: Set<String> = ["ls", "stat", "cat", "head", "tail", "wc", "grep"]
+
+    /// Whether a `find` run in `folder` reads only inside it, and `folder`
+    /// is one of rv's log folders (`readableFolders`): its paths are
+    /// relative with no `..`, it follows no link out, and each command it
+    /// runs is a reader given only `{}` and options that name no file.
+    private static func findOnlyReadsInside(_ operands: [String], folder: String, findEnds: Bool) -> Bool {
+        guard readableFolders.contains(where: { folder == $0 || folder.hasPrefix($0 + "/") }),
+              folder.split(separator: "/").allSatisfy({ $0 != "." && $0 != ".." }),
+              findPaths(operands).allSatisfy({ path in
+                  path.hasPrefix("/") == false && path.hasPrefix("~") == false && path.contains("..") == false
+              }),
+              findOnlyLists(operands, cutAtSemicolon: findEnds, running: findReaders)
+        else { return false }
+        var inClause = false
+        for word in operands {
+            if word == "-exec" || word == "-execdir" { inClause = true; continue }
+            if [";", "\\;", "+", "\\"].contains(word) { inClause = false; continue }
+            guard inClause else { continue }
+            // An option naming a file (`grep -f../../mcp.json`) reads it.
+            if findReaders.contains(word) || word == "{}" { continue }
+            if word.hasPrefix("-"), word.contains("/") == false, word.contains("..") == false { continue }
+            return false
+        }
+        return true
+    }
 
     /// `view` with the folder of a plain `cd` into rv's config folder
     /// blanked, when every part after it (up to a plain `cd` elsewhere, or
@@ -60,17 +94,29 @@ extension SecretPathGuard {
     /// Whether every part in `region` only reads, as `blankingRVConfigCD`
     /// requires, run in `folder` (relative to rv's config folder).
     private static func regionOnlyReads(_ region: ArraySlice<String>, folder: String) -> Bool {
-        for segment in region {
+        var loops: [String: [String]] = [:]
+        for (offset, segment) in zip(region.indices, region) {
             let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { continue }
+            // `\;` read as `;` (`resolvingSpellings`) ends a find's piece at
+            // its `-exec` clause: it ends there only when what follows cannot
+            // be more of find's words (`endsBeforeShellCommand`).
+            let next = region[(offset + 1)...].lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { $0.isEmpty == false }
+            let findEnds = next.map { "!-(),\\'\"{}+".contains($0.first ?? " ") == false } ?? true
             // `find . \( -name a -o -name b \)`: find's own grouping words,
             // which the matching view may spell bare (`find . ( -name a )`).
             let core = blankingFindGroups(droppingPlainInput(
                 trimmed.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: "")
                     .replacingOccurrences(of: "\\(", with: "  ").replacingOccurrences(of: "\\)", with: "  ")))
-            guard core.contains(where: { "`()<>{};&\n".contains($0) }) == false else { return false }
+            // A find's own `{}` and `\;` end its `-exec` clause.
+            let shellText = core.hasPrefix("find ")
+                ? core.replacingOccurrences(of: " {} ", with: "  ").replacingOccurrences(of: "\\;", with: "  ")
+                    .replacingOccurrences(of: " {}", with: " ")
+                : core
+            guard shellText.contains(where: { "`()<>{};&\n".contains($0) }) == false else { return false }
+            if core.allSatisfy(\.isWhitespace) { continue }
             for stage in core.split(separator: "|", omittingEmptySubsequences: false) {
-                switch stageReads(String(stage), folder: folder) {
+                switch stageReads(String(stage), folder: folder, findEnds: findEnds, loops: &loops) {
                 case .reads: continue
                 case .leaves: return true
                 case .other: return false
@@ -101,11 +147,14 @@ extension SecretPathGuard {
     /// How one pipeline stage after the `cd` reads: only readable names
     /// (`reads`), a plain `cd` out of rv's folder that ends the region
     /// (`leaves`), or anything else.
-    private static func stageReads(_ stage: String, folder: String) -> StageReading {
+    private static func stageReads(
+        _ stage: String, folder: String, findEnds: Bool, loops: inout [String: [String]]
+    ) -> StageReading {
         let words = ShellPipeline.tokenize(stage)
         guard let head = words.first, head.wasQuoted == false else { return .other }
         let operands = words.dropFirst().map(\.lexeme)
-        switch head.lexeme {
+        if cdNeutralCommands.contains(words.map(\.lexeme)) { return .reads }
+        switch readerProgram(head.lexeme) {
         case "cd":
             // A plain folder outside rv's ends the region; anything else
             // (`cd ..`, `cd -`, `cd $D`) may land back inside.
@@ -117,29 +166,81 @@ extension SecretPathGuard {
             return .leaves
         case let name where cdPrinters.contains(name):
             return .reads
-        case let name where cdListers.contains(name):
-            return operands.allSatisfy({ $0.contains(where: { "$`".contains($0) }) == false }) ? .reads : .other
-        case "find":
-            guard findOnlyLists(operands),
+        case "for":
+            // `for d in */`: the list reads nothing; a reader of `$d/x` in
+            // the body is judged once per listed word (`*/x` is no
+            // readable name).
+            guard operands.count >= 2, operands[1] == "in",
+                  operands[0].isEmpty == false, operands[0].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
                   operands.allSatisfy({ $0.contains(where: { "$`".contains($0) }) == false })
             else { return .other }
+            loops[operands[0]] = Array(operands.dropFirst(2))
             return .reads
+        case "done":
+            return operands.isEmpty ? .reads : .other
+        case let name where cdListers.contains(name):
+            // A listing prints names whatever `$d` holds.
+            return operands.allSatisfy({ $0.contains("`") == false }) ? .reads : .other
+        case "find":
+            guard operands.allSatisfy({ $0.contains(where: { "$`".contains($0) }) == false }) else { return .other }
+            if findOnlyLists(operands, cutAtSemicolon: findEnds) { return .reads }
+            return findOnlyReadsInside(operands, folder: folder, findEnds: findEnds) ? .reads : .other
         case let name where cdContentReaders.contains(name):
             if ["grep", "egrep", "fgrep"].contains(name), operands.contains(where: isRecursiveGrepFlag) { return .other }
             // `sort -o x` and `uniq in out` write a file.
             if name == "sort", operands.contains(where: { $0.hasPrefix("-o") || $0.hasPrefix("--o") }) { return .other }
             if name == "uniq", operands.filter({ $0.hasPrefix("-") == false }).count > 1 { return .other }
             if name == "xxd", xxdOnlyPrints(operands) == false { return .other }
-            for operand in operands where operand.hasPrefix("-") == false {
-                // A name spelled from home or `/` is the scan's own.
-                if operand.hasPrefix("/") || operand.hasPrefix("~") { continue }
-                let inside = folder.isEmpty ? operand : folder + "/" + operand
-                guard isReadableRVConfigName(inside) else { return .other }
+            let shaped = plainReaderFiles(name, operands) ?? grepFiles(name, operands)
+            if shaped == nil, ["sed", "file", "dumpe2fs", "debugfs"].contains(name) { return .other }
+            for written in shaped ?? operands.filter({ $0.hasPrefix("-") == false }) {
+                guard let spellings = loopSpellings(written, loops: loops) else { return .other }
+                for operand in spellings {
+                    // A name spelled from home or `/` is the scan's own.
+                    if operand.hasPrefix("/") || operand.hasPrefix("~") { continue }
+                    let inside = folder.isEmpty ? operand : folder + "/" + operand
+                    guard isReadableRVConfigName(inside) else { return .other }
+                }
             }
             return .reads
         default:
             return .other
         }
+    }
+
+    /// `word` once per word of the loop that sets the one variable it
+    /// names (`$p/project.ext4` for `for p in a1 b2`), or `[word]` with no
+    /// variable. Nil for any other `$`, or a loop word that is not a plain
+    /// relative name (`/x`, `~/x`, `..`): the scan never sees it.
+    private static func loopSpellings(_ word: String, loops: [String: [String]]) -> [String]? {
+        guard word.contains("$") else { return [word] }
+        for (name, values) in loops {
+            let spelled = "$" + name
+            guard let found = word.range(of: spelled),
+                  word[found.upperBound...].first.map({ $0.isLetter || $0.isNumber || $0 == "_" }) != true
+            else { continue }
+            let spellings = values.map { word.replacingCharacters(in: found, with: $0) }
+            guard values.allSatisfy({ $0.hasPrefix("/") == false && $0.hasPrefix("~") == false && $0.contains("..") == false }),
+                  spellings.allSatisfy({ $0.contains("$") == false })
+            else { return nil }
+            return spellings
+        }
+        return nil
+    }
+
+    /// A `grep`'s operands past its pattern, when the secret-scan view shows
+    /// the pattern (`grep -E features:_state`): with no `-e` or `-f`, the
+    /// first operand that names no file (no `/`, no `.`) is the pattern.
+    /// Any other first operand is judged as a name, and fails closed when it
+    /// is no readable one. Nil for another program.
+    private static func grepFiles(_ name: String, _ operands: [String]) -> [String]? {
+        guard ["grep", "egrep", "fgrep"].contains(name) else { return nil }
+        var files = operands.filter { $0.hasPrefix("-") == false }
+        let given = operands.contains { $0.hasPrefix("-e") || $0.hasPrefix("-f") || $0.hasPrefix("--regexp") || $0.hasPrefix("--file") }
+        if given == false, let pattern = files.first, pattern.contains(where: { $0 == "/" || $0 == "." }) == false {
+            files.removeFirst()
+        }
+        return files
     }
 
     private static func isRecursiveGrepFlag(_ word: String) -> Bool {

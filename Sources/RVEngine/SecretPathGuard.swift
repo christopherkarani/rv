@@ -89,6 +89,7 @@ enum SecretPathGuard {
             var read = blankingUnconsumedListings(memo.segments(of: dated), in: dated, atTop: atTop)
             read = blankingReadableRVLogs(memo.segments(of: read), in: read, atTop: atTop)
             read = blankingRVConfigCD(memo.segments(of: read), in: read, atTop: atTop)
+            read = blankingRVConfigForLoops(memo.segments(of: read), in: read, atTop: atTop)
             view = dated == view ? read : keepingBlanks(of: read, from: dated, in: view)
         }
         let segments = memo.segments(of: view)

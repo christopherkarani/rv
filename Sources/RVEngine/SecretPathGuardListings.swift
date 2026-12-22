@@ -133,7 +133,9 @@ extension SecretPathGuard {
     /// what it found (`-exec ls -l {} \;`, `-exec stat -f '%N %z' {} +`):
     /// `ls` or `stat`, plainly named, with nothing else in the clause that
     /// runs, writes or follows a link.
-    static func findOnlyLists(_ arguments: [String], cutAtSemicolon: Bool = false) -> Bool {
+    static func findOnlyLists(
+        _ arguments: [String], cutAtSemicolon: Bool = false, running programs: Set<String> = ["ls", "stat"]
+    ) -> Bool {
         let actions: Set<String> = [
             "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
             "-L", "-H", "-follow",
@@ -142,7 +144,7 @@ extension SecretPathGuard {
         while let word = rest.first {
             rest = rest.dropFirst()
             guard actions.contains(word) || word.contains("exec") else { continue }
-            guard word == "-exec" || word == "-execdir", let program = rest.first, ["ls", "stat"].contains(program)
+            guard word == "-exec" || word == "-execdir", let program = rest.first, programs.contains(program)
             else { return false }
             let clause = rest.prefix { [";", "\\;", "+"].contains($0) == false }
             // A piece split at the `;` of `\;` ends in its backslash; the

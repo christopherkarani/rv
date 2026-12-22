@@ -31,11 +31,37 @@ struct BoxFolderReadsTests {
         "tail -8 ~/.config/rv/runtime-sessions.jsonl",
         "cd ~/.config/rv; tail -8 runtime-sessions.jsonl",
         "ls -la ~/.config/rv/workspaces/app-0123456789abcdef/bin",
+        // A week of box work (BoxFolderWeekShapesTests).
+        "cd ~/.config/rv/microvm/projects; for d in */; do echo \"== $d\"; ls -la \"$d\" | tail -n +4 | head -12; done | head -90",
+        "cd ~/.config/rv/microvm/projects; find . -name 'vm.json' -exec ls -la {} \\; 2>/dev/null",
+        "file ~/.config/rv/microvm/rootfs/* 2>/dev/null | cut -c1-200",
+        "D=/opt/e2/sbin; cd ~/.config/rv/microvm/projects; for p in 0a1b 2c3d; do echo \"== $p\"; "
+            + "$D/dumpe2fs -h $p/project.ext4 2>/dev/null | grep -E \"features:|state\"; "
+            + "$D/debugfs -c -R 'ls -l /' $p/project.ext4 2>/dev/null; done",
+        "cd ~/.config/rv/microvm/steps/0123abcd; find . -name '*.jsonl' -newer /tmp/mark -exec cat {} \\;",
+        "cd ~/.config/rv/microvm/steps/0123abcd; tmux ls",
+        "cd ~/.config/rv/microvm/steps/0123abcd; rv box list",
+        "sed -n 330,900p ~/.config/rv/microvm/guest/rv-review",
+        "cat ~/.config/rv/microvm/ready-stamp 2>/dev/null | head -c 300",
+        "for d in ~/.config/rv/workspaces/app*; do echo \"== $(basename $d)\"; ls -la $d | head -20; done",
     ])
     func readsRun(command: String) async throws {
         let verdict = try await Self.both(command)
         #expect(verdict.lean == .allow, "\(command) under lean: \(verdict.lean)")
         #expect(verdict.full == .allow, "\(command) under full: \(verdict.full)")
+    }
+
+    /// A step log read through `find -exec cat {} \;` with more after it,
+    /// as a week of box work ran it: lean runs it (the full list still
+    /// stops it).
+    @Test("a find that reads step logs, then more, runs under lean")
+    func stepLogFindRunsLean() async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let command = "cd ~/.config/rv/microvm/steps/0123abcd; find . -name '*.jsonl' -newer /tmp/mark "
+            + "-exec cat {} \\;; tmux ls; rv box list"
+        let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision == .allow, "\(lean.result.decision)")
     }
 
     @Test("key files, writes and recursive reads stop under lean and full", arguments: [
@@ -52,6 +78,12 @@ struct BoxFolderReadsTests {
         "rm -rf ~/.config/rv/microvm/steps",
         "echo x > ~/.config/rv/runtime-sessions.jsonl",
         "mv \(box)/project.ext4 /tmp/p.ext4",
+        "cd ~/.config/rv/microvm/projects; for p in 0a1b 2c3d; do cat $p/home.ext4; done",
+        "cd ~/.config/rv/microvm/steps/0123abcd; find ../../claude-login -exec cat {} \\;",
+        "for d in ~/.config/rv/workspaces/app*; do ls $d | xargs cat; done",
+        "debugfs -R 'dump /etc/passwd /tmp/p' \(box)/project.ext4",
+        "sed -i s/a/b/ ~/.config/rv/microvm/guest/rv-review",
+        "cp /tmp/x ~/.config/rv/microvm/ready-stamp",
     ])
     func keysStop(command: String) async throws {
         let verdict = try await Self.both(command)

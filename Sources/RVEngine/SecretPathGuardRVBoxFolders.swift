@@ -10,10 +10,12 @@ extension SecretPathGuard {
     /// layout, `BoxProjectVMLayout`, `BoxStepsRecord`, `BoxCodeReview`).
     /// Any other name there stops: it may be a sign-in folder rv adds
     /// later. `claude-login` is Claude's shared login file
-    /// (`BoxClaudeLogin.hostFolder`), so it is not here.
+    /// (`BoxClaudeLogin.hostFolder`), so it is not here. `ready-stamp`
+    /// holds an image name, the helper's path, size and time
+    /// (`MicroVMReadyStamp.key`).
     private static let readableMicroVMNames: Set<String> = [
         "kernel", "initfs", "store", "rootfs", "guest", "steps", "downloads", "projects",
-        ".lock", ".prepare-progress",
+        ".lock", ".prepare-progress", "ready-stamp",
     ]
 
     /// Names in one box's folder (`microvm/projects/<id>/`) that hold a

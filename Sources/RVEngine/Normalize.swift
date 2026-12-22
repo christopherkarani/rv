@@ -315,17 +315,23 @@ func applyRoleAwareQuotesDetailed(
         let revealed = revealSearchOperands && revealsFileOperands(commandBase)
         // A revealed quoted word stays one word: `grep "load .env" docs` must
         // not read as a `.env` operand, and `grep "" .env` keeps its pattern.
-        if revealed, token.wasQuoted, token.containsInlineCode == false, token.isRedirectStructural == false {
+        // `grep -E "a|b"; done`: a revealed word with its `;` glued on stays
+        // one word too, and keeps the `;` that ends its command.
+        let revealedGlued = token.wasQuoted && endsWithGluedSeparator(token)
+        if revealed, token.wasQuoted, token.containsInlineCode == false,
+           token.isRedirectStructural == false || revealedGlued
+        {
+            let data = revealedGlued ? String(decoded.dropLast()) : decoded
             // A backslash inside the word is kept: `find -name '\.env'` and
             // `.en\v` mean `.env` once the guard unescapes them. A trailing one
             // would escape the following separator and merge words: flatten it.
-            let keepsBackslash = decoded.hasSuffix("\\") == false
-            tokens[index].lexeme = decoded.isEmpty
+            let keepsBackslash = data.hasSuffix("\\") == false
+            tokens[index].lexeme = (data.isEmpty
                 ? "\"\""
-                : String(decoded.map {
+                : String(data.map {
                     ($0 == "\\" && keepsBackslash) ? $0
                         : ($0.isWhitespace || ";|&<>()\"'\\".contains($0) ? "_" : $0)
-                })
+                })) + (revealedGlued ? ";" : "")
         }
 
         if unquotedDataMaskSafe,
