@@ -49,6 +49,16 @@ struct LogBoardTests {
         #expect(board.run(named: "zz") == nil)
     }
 
+    /// A session id can start with digits: a number names a run only when
+    /// the board shows that number.
+    @Test func digitsThatAreNoRunNumberNameASession() {
+        let board = Self.board([Self.call(30, session: "5eab784f"), Self.call(5, session: "41907c22"), Self.call(3, session: "0012ab")])
+        #expect(board.run(named: "41907")?.session == "41907c22")
+        #expect(board.run(named: "0012")?.session == "0012ab")
+        #expect(board.run(named: "3")?.session == "5eab784f")
+        #expect(board.run(named: "01") == nil)
+    }
+
     @Test func rvChecksAndSessionlessCallsStayOffTheRuns() {
         let board = Self.board([
             Self.call(20, session: "rv-proof-1", kind: .wouldStop, command: "rm -rf ~", origin: .rvCheck),
