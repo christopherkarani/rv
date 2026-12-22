@@ -17,8 +17,9 @@ before claiming done. Done claims follow VERIFY.md when it exists.
 - Prove allow/deny in RVEngineTests / RVCorpusTests, not through a TTY.
 - Hook code switches on `Decision`; never infer allow from missing deny text.
   A missing rv binary and a down rvd are different holes; handle both.
-- Observe mode never relaxes rv's self-protection, rv's config dir, known
-  secret files, or the commit check.
+- A host on observe (`rv host mode <host> observe`) never relaxes rv's
+  self-protection, rv's config dir, known secret files, or the commit check.
+  `rv observe on` has no floor, on purpose: nothing stops while it is on.
 - A type two modules need belongs in the lower module (usually RVDomain).
 - `description` is diagnostic text for logs and test failures. Text a person
   reads goes through RVPresentation or `DisplayedText` (RVDomain), not a
