@@ -67,8 +67,9 @@ public enum RVFolderReadGate {
         var text = SecretPathGuard.writingRunTimeDates(command)
         guard text.contains("$(basename $") || text.contains("$(dirname $") else { return text }
         for program in ["basename", "dirname"] {
-            text = text.replacingOccurrences(
-                of: #"\$\("# + program + #" \$([A-Za-z_][A-Za-z0-9_]*)\)"#, with: "\\$$1", options: .regularExpression)
+            // A pattern that won't compile keeps the `$(`, which the lexer refuses.
+            text = EngineRegex(#"\$\("# + program + #" \$([A-Za-z_][A-Za-z0-9_]*)\)"#)
+                .replacingOrKeeping(in: text, with: "\\$$1")
         }
         return text
     }
