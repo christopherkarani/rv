@@ -14,22 +14,18 @@ struct SessionWatchWaiterTests {
         #expect(Darwin.pipe(&ends) == 0)
         defer { ends.forEach { close($0) } }
         waiter.watchRead(ends[0])
-        var start = ContinuousClock.now
-        waiter.wait()
+        let start = ContinuousClock.now
+        #expect(waiter.wait() == false)
         #expect(ContinuousClock.now - start >= .milliseconds(40))
-        // A byte wakes it before the cap. On a loaded CI Mac one wake can
-        // be scheduled late, so take the quickest of a few: a waiter that
-        // ignored the pipe would sleep the cap every time.
-        var quickest = Duration.seconds(1)
+        // Ask what ended the sleep, not how long it took: on a loaded CI Mac
+        // every wake can be scheduled later than the cap. A waiter that
+        // ignored the pipe would run out its time and answer false.
         for _ in 0..<5 {
             var byte: UInt8 = 1
-            _ = write(ends[1], &byte, 1)
-            start = ContinuousClock.now
-            waiter.wait()
-            quickest = min(quickest, ContinuousClock.now - start)
-            _ = read(ends[0], &byte, 1)
+            #expect(write(ends[1], &byte, 1) == 1)
+            #expect(waiter.wait())
+            #expect(read(ends[0], &byte, 1) == 1)
         }
-        #expect(quickest < .milliseconds(40))
     }
 
     @Test("a watched process exiting wakes it and asks for a walk")
