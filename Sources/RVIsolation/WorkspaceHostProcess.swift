@@ -153,14 +153,32 @@ public enum WorkspaceHostLauncher {
         var copied: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) }
         copied.append(nil)
         defer { copied.forEach { free($0) } }
+        // The host keeps its state under HOME: a test process hands it
+        // the scratch home it uses itself (``TestProcessHome``), never the
+        // owner's. Everywhere else this is the environment unchanged.
+        let scratchHome = scratchHomeEnvironment()?.map { strdup($0) }
+        defer { scratchHome?.forEach { free($0) } }
         var pid: pid_t = 0
         let spawned = copied.withUnsafeMutableBufferPointer { buffer in
             executable.path.withCString { path in
-                posix_spawn(&pid, path, &actions, &attributes, buffer.baseAddress, environ)
+                if let scratchHome {
+                    posix_spawn(&pid, path, &actions, &attributes, buffer.baseAddress, scratchHome + [nil])
+                } else {
+                    posix_spawn(&pid, path, &actions, &attributes, buffer.baseAddress, environ)
+                }
             }
         }
         guard spawned == 0, pid > 0 else { return .failure(.spawnFailed) }
         return .success(pid)
+    }
+
+    /// This process's environment with HOME set to the home rv uses here
+    /// (``HomeDirectory/process()``), only when that differs from HOME (a
+    /// test process); nil means pass the environment as it is.
+    static func scratchHomeEnvironment() -> [String]? {
+        let current = ProcessInfo.processInfo.environment
+        guard let home = HomeDirectory.processValidatedHome(), current["HOME"] != home else { return nil }
+        return current.filter { $0.key != "HOME" }.map { "\($0.key)=\($0.value)" } + ["HOME=\(home)"]
     }
 }
 
