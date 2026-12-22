@@ -713,7 +713,7 @@ package final class MCPRemoteUpstream: NSObject, URLSessionDataDelegate, @unchec
                 fail("MCP server \(name) closed its reply without answering")
             }
         case 401, 403:
-            let hint = authorizer == nil ? "check its headers in mcp.json" : "run `rv mcp connect \(name)`"
+            let hint = authorizer == nil ? "check its headers in mcp.json" : "run `rv mcp fix \(name)`"
             fail("MCP server \(name) \(Self.refusedCredentials) (HTTP \(status)); \(hint)")
         default:
             fail("MCP server \(name) returned HTTP \(status)")

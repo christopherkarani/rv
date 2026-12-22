@@ -226,7 +226,9 @@ struct KeyHealth: Equatable, Sendable {
 enum SecretsPlace {
     #if canImport(Darwin)
     static let store = "Keychain"
+    static let yours = "your Keychain"
     #else
     static let store = "your keyring"
+    static let yours = "your keyring"
     #endif
 }

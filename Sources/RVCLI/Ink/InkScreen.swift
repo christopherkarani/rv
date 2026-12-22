@@ -43,15 +43,27 @@ struct InkScreen {
         }
     }
 
-    /// Nil when this terminal can't be set to read single keys.
-    mutating func run<Action>(frame: () -> Frame, apply: (Key) -> Action?) -> Action? {
+    /// Nil when this terminal can't be set to read single keys. `tick`, in
+    /// tenths of a second, draws the frame again between keys, for a screen
+    /// that shows something happening; it is painted only when it changed.
+    mutating func run<Action>(tick: UInt8? = nil, frame: () -> Frame, apply: (Key) -> Action?) -> Action? {
         var screen = self
-        let action: Action?? = InkRaw.hold(.untilAKey) {
+        let action: Action?? = InkRaw.hold(tick.map(InkRaw.Patience.tenths) ?? .untilAKey) {
             screen.write("\u{1B}[?25l")
             defer { screen.write("\u{1B}[?25h") }
+            var shown: Frame?, idle = 0
             while true {
-                screen.draw(frame())
-                if let action = apply(Self.key(screen.read())) { return action }
+                let next = frame()
+                if next != shown { screen.draw(next) }
+                shown = next
+                let began = DispatchTime.now().uptimeNanoseconds
+                let bytes = screen.read()
+                if tick != nil, bytes.isEmpty {
+                    // A terminal that is gone answers at once, every time.
+                    idle = DispatchTime.now().uptimeNanoseconds - began < 5_000_000 ? idle + 1 : 0
+                    if idle < 20 { continue }
+                }
+                if let action = apply(Self.key(bytes)) { return action }
             }
         }
         self = screen

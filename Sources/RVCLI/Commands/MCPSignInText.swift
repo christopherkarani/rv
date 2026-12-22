@@ -8,12 +8,31 @@ enum MCPSignInText {
         var detail: [String]
         var label: String?
         var commands: [String]
+        /// Why, for `rv mcp add`, which says it in one line of its own.
+        var cause = MCPOAuthError.Cause.tryAgain
+    }
+
+    /// `Nobody signed in, so nothing was added.`: the one line `rv mcp add`
+    /// stops with. `title` is the server as people say it.
+    static func notAdded(_ title: String, address: String?, _ cause: MCPOAuthError.Cause) -> String {
+        switch cause {
+        case .notFinished: "No sign-in came back from your browser. Nothing was added."
+        case .unreachable: "\(address ?? title) doesn't answer. Nothing was added."
+        case .tryAgain: "\(title) didn't sign you in. Nothing was added."
+        case .notNeeded, .serverSetup, .splitSignIn, .needsClientID: "rv can't sign in to \(title). Nothing was added."
+        }
     }
 
     static func stop(_ server: String, _ error: MCPOAuthError) -> Stop {
+        var stop = words(server, error)
+        stop.cause = error.cause
+        return stop
+    }
+
+    private static func words(_ server: String, _ error: MCPOAuthError) -> Stop {
         let name = MCPDisplayedText.field(server)
         let what = "Couldn't sign in to \(name)"
-        let again = (label: "To try again:", commands: ["rv mcp connect \(name)"])
+        let again = (label: "To try again:", commands: ["rv mcp fix \(name)"])
         let off = (label: "To stop using it until then:", commands: ["rv mcp \(name) off"])
         switch error.cause {
         case .notNeeded:
@@ -40,7 +59,7 @@ enum MCPSignInText {
                 what: what,
                 detail: ["It signs in only apps it knows, and it doesn't know rv. If it gave you a client ID, rv can use that"],
                 label: "To sign in with it:", commands: ["rv mcp connect \(name) --client-id <id>"])
-        case .tryAgain:
+        case .tryAgain, .unreachable, .notFinished:
             return Stop(
                 what: what, detail: [MCPDisplayedText.field(error.message)], label: again.label, commands: again.commands)
         }

@@ -13,7 +13,7 @@ import Testing
 import ArgumentParser
 import RVPresentation
 
-/// Bare `rv mcp` on a terminal, as the page Chris approved on 21 Dec 2026
+/// Bare `rv mcp` on a terminal, as the page Chris approved on 22 Dec 2026
 /// draws it.
 @Suite("rv mcp glance")
 struct MCPGlanceTests {
@@ -35,61 +35,98 @@ struct MCPGlanceTests {
             name: name, command: "npx", args: ["-y", name], sandbox: sandboxed ? MCPSandboxPolicy() : nil)
     }
 
-    static func activity(_ days: [Int], _ agents: [(name: String, calls: Int)]) -> MCPActivity.Server {
-        MCPActivity.Server(days: days, agentsToday: agents, agentsThisWeek: agents.map(\.name))
+    static let calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        return calendar
+    }()
+    /// Tuesday 22 December 2026, 15:00.
+    static let now = Date(timeIntervalSince1970: 1_797_951_600)
+
+    static func used(_ agent: String, _ tool: String, _ ago: TimeInterval) -> MCPActivity.Server {
+        MCPActivity.Server(days: [0, 0, 0, 0, 0, 0, 1], last: .init(time: now.addingTimeInterval(-ago), tool: tool, agent: agent))
     }
 
     /// The approved page's `rv mcp` screen.
     static var frameInput: MCPGlance.Input {
-        let quiet = ["agentify-desktop", "chrome-devtools", "huggingface", "memory", "perplexity-ask"]
-        return MCPGlance.Input(
+        MCPGlance.Input(
             rows: [],
-            servers: (["wax", "playwright", "context7", "vercel", "hackerone", "computer-use", "stripe"] + quiet)
-                .map { server($0) },
-            health: ["hackerone": .signedOut],
+            servers: ["revenuecat", "stripe", "context7", "huggingface", "linear", "playwright", "wax"].map { server($0) },
+            health: ["revenuecat": .signedOut],
             activity: MCPActivity(servers: [
-                "playwright": activity([1, 2, 1, 5, 8, 3, 41], [("claude", 33), ("codex", 8)]),
-                "wax": activity([3, 5, 2, 6, 7, 5, 31], [("claude", 20), ("cursor", 11)]),
-                "context7": activity([1, 1, 2, 1, 3, 1, 12], [("codex", 12)]),
-                "vercel": activity([0, 0, 0, 0, 1, 0, 4], [("claude", 4)]),
+                "playwright": used("claude", "take_screenshot", 2),
+                "wax": used("cursor", "remember", 95),
+                "context7": used("codex", "query_docs", 1_560),
+                "huggingface": used("claude", "search_papers", 3 * 86_400),
             ]),
-            switches: MCPSwitches(everyone: ["computer-use", "stripe"], apps: [:]))
+            switches: MCPSwitches(everyone: ["stripe"], apps: [:]))
     }
 
-    static func text(_ input: MCPGlance.Input) -> String { MCPGlance.text(MCPGlance.glance(input, home: home)) }
+    static func text(_ input: MCPGlance.Input) -> String {
+        MCPGlance.text(MCPGlance.glance(input, home: home), now: now, calendar: calendar)
+    }
 
     // MARK: The frame
 
     @Test func theScreenIsTheApprovedOne() {
         let text = Self.text(Self.frameInput)
         #expect(text == """
-            ◆ rv mcp · 9 on · every agent and box
+            ◆ rv mcp · 5 on · every agent and box
 
-                                today
-              playwright        41   claude, codex · drives browser
-              wax               31   claude, cursor
-              context7          12   codex
-              vercel            4    claude
-              5 more, quiet today
+              ● playwright     claude   take screenshot                 2s ago
+              ● wax            cursor   remember                        1m ago
+              ● context7       codex    query docs                     26m ago
+              ● huggingface    claude   search papers                 Saturday
+              ● linear         not used yet
+              ▲ revenuecat     you haven't signed in
+              ○ stripe         off
 
-              ▲ hackerone  its sign-in ran out
-                > rv mcp fix
-
-              Off  computer-use · stripe
-
-              > rv mcp add linear   add one by name, or copy it first
+              > rv mcp fix revenuecat
+              > rv mcp playwright   open one, to turn it off or remove it
 
             """)
-        for line in text.split(separator: "\n") { #expect(line.count <= 80) }
+        for line in text.split(separator: "\n") { #expect(line.count <= 66) }
     }
 
-    /// Colour adds the week and moves nothing else.
-    @Test func colourAddsTheWeek() {
-        let palette = Palette(for: ColorCapability(colorsEnabled: true))
-        let lines = MCPGlance.lines(MCPGlance.glance(Self.frameInput, home: Self.home), ink: Ink(palette))
-        let row = lines.first { $0.contains("playwright") }
-        #expect(row?.contains("█") == true)
-        for line in lines { #expect(Ink.visibleWidth(line) <= 80, "\(line)") }
+    /// Chris, 22 Dec: something other than charts.
+    @Test func colourAddsNoChartAndMovesNothing() {
+        let ink = Ink(Palette(for: ColorCapability(colorsEnabled: true)))
+        let glance = MCPGlance.glance(Self.frameInput, home: Self.home)
+        let lines = MCPGlance.lines(glance, ink: ink, now: Self.now, calendar: Self.calendar)
+        #expect(lines.contains { $0.contains(where: "▁▂▃▄▅▆▇█".contains) } == false)
+        let plain = MCPGlance.rows(glance, ink: Ink(colorOffPalette), width: 80, now: Self.now, calendar: Self.calendar)
+        let coloured = MCPGlance.rows(glance, ink: ink, width: 80, now: Self.now, calendar: Self.calendar)
+        #expect(coloured.map(Ink.visibleWidth) == plain.map(\.count))
+    }
+
+    @Test func aServerInACallSpinsAndSaysNow() {
+        var input = Self.frameInput
+        input.activity.servers["wax"]?.running = .init(time: Self.now.addingTimeInterval(-1), tool: "recall", agent: "claude")
+        let glance = MCPGlance.glance(input, home: Self.home)
+        let rows = (0..<2).map {
+            MCPGlance.rows(glance, ink: Ink(colorOffPalette), width: 80, now: Self.now, beat: $0, calendar: Self.calendar)[0]
+        }
+        #expect(rows[0].hasPrefix("  \(Ink.spinnerFrames[0]) wax            claude   recall"))
+        #expect(rows[0].hasSuffix(" now"))
+        #expect(rows[0] != rows[1])
+    }
+
+    @Test func aLongNameAndANarrowTerminalStayOnTheirLine() {
+        var input = Self.frameInput
+        input.servers.append(Self.server("a-server-with-a-name-nobody-would-type"))
+        input.activity.servers["playwright"]?.last?.tool = String(repeating: "very_long_", count: 12)
+        let glance = MCPGlance.glance(input, home: Self.home)
+        for width in [50, 66, 80, 120] {
+            for row in MCPGlance.rows(glance, ink: Ink(colorOffPalette), width: width, now: Self.now, calendar: Self.calendar) {
+                #expect(row.count <= width, "\(row)")
+            }
+        }
+    }
+
+    @Test func aSignInThatRanOutIsNotOneNeverMade() {
+        var input = Self.frameInput
+        input.signedIn = ["revenuecat"]
+        #expect(Self.text(input).contains("▲ revenuecat     its sign-in ran out"))
     }
 
     /// Servers that can't start are never counted as on: his Mac said "8
@@ -99,7 +136,7 @@ struct MCPGlanceTests {
         input.health = [:]
         input.rows = ["wax-old", "memory-old", "puppeteer", "perplexity", "sequential-thinking"].map { Self.row($0, .dangling) }
         let glance = MCPGlance.glance(input, home: Self.home)
-        #expect(glance.on == 10)
+        #expect(glance.on == 6)
         #expect(glance.needs.first == .init(
             what: "5 can't start", why: "wax-old · memory-old · puppeteer +2", next: "rv mcp fix"))
         input.rows = [Self.row("wax-old", .dangling), Self.row("wax-old", .dangling, host: .codex)]
@@ -113,7 +150,7 @@ struct MCPGlanceTests {
         var entry = Self.row("rv", .governed)
         entry.governedServer = nil
         let glance = MCPGlance.glance(.init(rows: [entry], servers: [Self.server("github"), Self.server("wax")]), home: Self.home)
-        #expect(glance == .init(quiet: ["github", "wax"], on: 2))
+        #expect(glance == .init(servers: [.init(name: "github"), .init(name: "wax")], on: 2))
     }
 
     @Test func nothingYetPointsAtAdd() {
@@ -139,13 +176,16 @@ struct MCPGlanceTests {
             changedTools: ["worded": 2],
             waiting: ["waits": 2])
         let glance = MCPGlance.glance(input, home: Self.home)
-        #expect(glance.needs == [
-            .init(what: "waits", why: "2 calls wait for you", next: "rv mcp pending"),
-            .init(what: "nokey", why: "it needs a key, NOKEY_TOKEN", next: "rv keys add NOKEY_TOKEN"),
-            .init(what: "down", why: "it doesn't answer", next: "rv mcp fix"),
-            .init(what: "worded", why: "reworded 2 tools, agents keep the old wording", next: "rv mcp worded changes"),
+        #expect(glance.servers == [
+            .init(name: "waits", need: .init(what: "waits", why: "2 calls wait for you", next: "rv mcp pending", about: "see what it wants")),
+            .init(name: "nokey", need: .init(
+                what: "nokey", why: "it needs a key, NOKEY_TOKEN", next: "rv keys add NOKEY_TOKEN", about: "add it")),
+            .init(name: "down", need: .init(what: "down", why: "it doesn't answer", next: "rv mcp fix down", about: "try it again")),
+            .init(name: "worded", need: .init(
+                what: "worded", why: "reworded 2 tools", next: "rv mcp worded changes", about: "agents keep the old wording")),
+            .init(name: "blocked", isOff: true),
         ])
-        #expect(glance.off == ["blocked", "resting"])
+        #expect(glance.resting == ["resting"])
         #expect(glance.unshared == ["outside"])
         #expect(glance.on == 2)
         #expect(MCPGlance.heading(glance) == "2 on")
@@ -216,7 +256,7 @@ struct MCPGlanceTests {
         let usage = HelpCatalog.mcp.sections.first { $0.heading == "Usage" }
         #expect(usage?.rows.first?.name == "rv mcp")
         let names = usage?.rows.map(\.name) ?? []
-        for name in ["rv mcp add [<name>|<host>] [--server <name>...] [--preview]", "rv mcp fix", "rv mcp <server> [off|on [<app>]]", "rv mcp <server> changes"] {
+        for name in ["rv mcp add [<name>|<host>] [--server <name>...] [--preview]", "rv mcp fix [<server>]", "rv mcp remove [<server>|<host>|--apps]", "rv mcp <server> [off|on [<app>]]", "rv mcp <server> changes"] {
             #expect(names.contains(name), "\(name)")
         }
     }
@@ -277,7 +317,7 @@ struct MCPGlanceTests {
         let fixture = try Fixture()
         let text = try fixture.text()
         #expect(text.hasPrefix("◆ rv mcp · 0 on\n"))
-        #expect(text.contains("  ▲ 2 servers wait  rv's list was changed outside rv\n    > rv mcp fix\n"))
+        #expect(text.contains("  ▲ rv's list was changed outside rv  2 servers wait\n    > rv mcp fix\n"))
         #expect(text.contains("  In one app only  sequential-thinking\n"))
     }
 
@@ -286,14 +326,15 @@ struct MCPGlanceTests {
         #expect(MCPIntegrity.signCurrent(configDirectory: fixture.config, signing: fixture.signing))
         let input = try MCPGlanceRun.gather(fixture.environment, project: nil, rvExecutable: fixture.rv.path).get()
         let text = MCPGlance.text(MCPGlance.glance(input, home: fixture.home))
-        #expect(text.contains("Nothing used one today\n  wax\n"))
+        #expect(text.contains("  ● wax            not used yet\n"))
         #expect(text.contains("  In one app only  sequential-thinking\n"))
         // The command reaches the glance only as MCPInventoryRow's masked display.
         let sequential = try #require(input.rows.first { $0.name == "sequential-thinking" })
         #expect(sequential.command.contains("sk-live-0123456789abcdef") == false)
         #expect(text.contains("sk-live") == false)
         // Its key is named in mcp.json but not set up: serve would refuse it.
-        #expect(text.contains("  ▲ context7  it needs a key, CTX_TOKEN\n    > rv keys add CTX_TOKEN\n"))
+        #expect(text.contains("  ▲ context7       it needs a key, CTX_TOKEN\n"))
+        #expect(text.contains("  > rv keys add CTX_TOKEN\n"))
     }
 
     /// Every file and directory under `root`, with its bytes.
@@ -339,7 +380,7 @@ struct MCPGlanceTests {
         let input = try MCPGlanceRun.gather(fixture.environment, project: nil, rvExecutable: fixture.rv.path).get()
         #expect(input.waiting == ["wax": 1])
         #expect(MCPGlance.text(MCPGlance.glance(input, home: fixture.home))
-            .contains("  ▲ wax  1 call waits for you\n    > rv mcp pending\n"))
+            .contains("  ▲ wax            1 call waits for you\n"))
         #expect(Self.snapshot(fixture.home) == before)
     }
 

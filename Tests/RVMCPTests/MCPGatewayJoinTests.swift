@@ -95,6 +95,28 @@ struct MCPGatewayJoinTests {
         }
     }
 
+    /// `rv mcp remove notes` while an agent waits for it: the call it has
+    /// is answered, a new one is refused in words the agent can pass on.
+    @Test func aServerThatIsLeavingFinishesItsCallAndTakesNoMore() {
+        var harness = Self.serving()
+        _ = harness.client(Self.initialize("claude-code"))
+        let called = harness.client(#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"notes__read","arguments":{}}}"#)
+        let id = called.sent("tools/call").first?["id"]?.intValue ?? -1
+        #expect(harness.core.isAnswering("notes"))
+        _ = harness.core.startLeaving("notes")
+        #expect(harness.client(Self.list).toUpstream.isEmpty)
+        let refused = harness.client(#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"notes__read","arguments":{}}}"#)
+        #expect(refused.toUpstream.isEmpty)
+        let said = refused.toClient.first?["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue
+        #expect(said?.contains("your user removed notes") == true)
+        let answer = harness.upstream("notes", #"{"jsonrpc":"2.0","id":\#(id),"result":{"content":[{"type":"text","text":"hi"}]}}"#)
+        #expect(answer.toClient.first?["id"]?.intValue == 9)
+        #expect(harness.core.isAnswering("notes") == false)
+        // Put back before it had gone, it is there again.
+        _ = harness.core.stay("notes")
+        #expect(harness.client(Self.list).toUpstream.map(\.0) == ["notes"])
+    }
+
     @Test func everyCallNamesTheAppThatAsked() {
         var harness = Self.serving()
         _ = harness.client(Self.initialize("codex-mcp-client"))

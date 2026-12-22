@@ -28,6 +28,8 @@ struct KeyTyping: Equatable, Sendable {
     }
 
     private(set) var bytes: [UInt8] = []
+    /// A pasted setup runs over several lines; a key never does.
+    var takesLines = false
 
     /// A burst this long is a paste, and a paste needs no ⏎.
     private static let paste = 16
@@ -42,6 +44,7 @@ struct KeyTyping: Equatable, Sendable {
         if read.first == 27 { return .keepGoing }
         for byte in read {
             switch byte {
+            case 13 where takesLines && read.count >= Self.paste, 10 where takesLines && read.count >= Self.paste: bytes.append(10)
             case 13, 10: if bytes.isEmpty == false { return taken() }
             case 127, 8: if bytes.isEmpty == false { bytes.removeLast() }
             case 21: bytes = []
@@ -53,7 +56,7 @@ struct KeyTyping: Equatable, Sendable {
     }
 
     private mutating func taken() -> Outcome {
-        let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+        let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         bytes = []
         return .take(text)
     }
@@ -78,6 +81,10 @@ struct KeyWait {
     var words: String
     /// `esc to stop`.
     var under: String
+    /// What a paste that is no use gets as its answer.
+    var refusal = "That doesn't look like a key"
+    /// See `KeyTyping.takesLines`.
+    var takesLines = false
 
     /// Every value that arrives goes to `look`, with whether it was pasted
     /// here; `look` takes it or says why
@@ -89,11 +96,12 @@ struct KeyWait {
 
     private func wait(_ steps: inout InkSteps, stamp first: Int, look: (FoundKeyValue, _ pasted: Bool) -> Verdict) -> End {
         let typed = Locked(0)
-        let ink = steps.ink, words = words
+        let ink = steps.ink, words = words, refusal = refusal
         func begin(_ steps: inout InkSteps) {
             steps.begin(live: { KeyTyping.shown(typed.value, ink: ink) ?? words }, under: under)
         }
         var typing = KeyTyping(), stamp = first
+        typing.takesLines = takesLines
         begin(&steps)
         func offer(_ value: FoundKeyValue, _ steps: inout InkSteps, pasted: Bool) -> Bool {
             switch look(value, pasted) {
@@ -101,7 +109,7 @@ struct KeyWait {
             // Something else was copied, which is the person's own business.
             case .keepWaiting(nil) where pasted == false: return false
             case .keepWaiting(let said):
-                let why = said ?? "That doesn't look like a key"
+                let why = said ?? refusal
                 steps.finish { _ in .plain("  \(ink.warn(KeysBoard.triangle)) \(why)") }
                 begin(&steps)
                 return false

@@ -9,9 +9,22 @@ extension MCPRun {
     /// file in bold with its entries under it, the summary, then the fix
     /// for every `off` row as the `>` lines last. A pipe gets the same
     /// words with no colour.
-    static func listText(_ report: Report, home: URL, ink: Ink = Ink(colorOffPalette), width: Int = 80) -> String {
+    ///
+    /// `servers`: the ones rv runs itself, each with its state. The apps'
+    /// files name rv alone, so without these the list would not say which.
+    static func listText(
+        _ report: Report, servers: [(name: String, state: String, runs: String)] = [], home: URL, ink: Ink = Ink(colorOffPalette),
+        width: Int = 80
+    ) -> String {
         let counts = "mcp.json: \(report.servers) gateway, \(report.direct) direct, \(report.blocked) blocked"
         var lines = [ink.header(CommandVocabulary.Command.mcp.rawValue, right: counts, width: width)]
+        if servers.isEmpty == false {
+            lines += ["", "  " + ink.name("rv runs these, for every agent and box")]
+            let name = min(28, servers.map { reviewField($0.name).count }.max() ?? 0), state = servers.map(\.state.count).max() ?? 0
+            lines += servers.map {
+                "    \(MCPGlance.pad(reviewField($0.name), name))  \(MCPGlance.pad($0.state, state))  \(ink.detail(reviewField($0.runs)))"
+            }
+        }
         var currentFile: String?
         let shownNames = report.rows.map { reviewField($0.name) }
         let nameWidth = min(28, shownNames.map(\.count).max() ?? 0)

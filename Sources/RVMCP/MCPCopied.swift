@@ -287,7 +287,7 @@ public enum MCPCopied {
         return String(kept.prefix(48))
     }
 
-    static func isName(_ name: String) -> Bool {
+    public static func isName(_ name: String) -> Bool {
         (1...64).contains(name.utf8.count) && name.first?.isLetter != nil
             && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
             && name.first != "-" && name.first != "."

@@ -18,6 +18,12 @@ enum MCPAddServerRun {
         var known: MCPKnownServer?
         /// It came off the clipboard, so a key in it is wiped afterwards.
         var copied = false
+        /// A setup rv kept from before (`MCPKeptSetups`), put back as it was.
+        var kept: MCPServerDefinition?
+        /// The app whose own list it comes from.
+        var from: MCPHost?
+        /// The name the person typed, when rv had to wait for its setup.
+        var typed: String?
     }
 
     struct Request: Sendable {
@@ -36,6 +42,9 @@ enum MCPAddServerRun {
         var wipe: @Sendable () -> Bool = { false }
         /// Folders with a box open now.
         var boxes: @Sendable () -> [String] = { [] }
+        /// Asks the person one question; the last answer is always no.
+        var ask: @Sendable (InkChoice) -> Int = { $0.answers.count - 1 }
+        var restarter = MCPAppRestarter.none
     }
 
     /// A word after `rv mcp add`: a server on rv's list, or a setup given
@@ -48,6 +57,36 @@ enum MCPAddServerRun {
         }
         guard word.contains(" ") || word.contains("://") || word.hasPrefix("{") else { return nil }
         return MCPCopied.read(word).map { Ask(entries: $0, known: single($0)) }
+    }
+
+    /// A server the person removed, or could not sign in to, by its name.
+    static func ask(kept name: String, configDirectory: URL) -> Ask? {
+        guard let kept = MCPKeptSetups(configDirectory: configDirectory).find(name) else { return nil }
+        let transport: MCPTransport = kept.remote.map { .remote(url: $0.url.absoluteString) }
+            ?? .stdio(command: kept.command, args: kept.args)
+        let entry = MCPHostEntry(host: .cursor, scope: .user, configPath: "/kept", name: kept.name, transport: transport)
+        return Ask(entries: [entry], kept: kept)
+    }
+
+    /// A server one app has in its own list, for every agent.
+    static func ask(installed name: String, entries: [MCPHostEntry]) -> Ask? {
+        guard let entry = entries.first(where: {
+            $0.name.lowercased() == name.lowercased() && $0.governedServer == nil && $0.servesAll == false
+                && $0.isDisabled == false && $0.unreadable == nil
+        }) else { return nil }
+        return Ask(entries: [entry], known: single([entry]), from: entry.host)
+    }
+
+    /// What the person copied after rv asked for `name`: one server goes by
+    /// the name they typed.
+    static func ask(copied text: String, as name: String) -> Result<Ask, MCPCopied.Refusal> {
+        ask(clipboard: text).map { found in
+            var found = found
+            guard found.entries.count == 1, MCPCopied.isName(name) else { return found }
+            found.typed = name
+            if found.known == nil { found.entries[0].name = name }
+            return found
+        }
     }
 
     /// What is on the clipboard, when it is a server's setup.
@@ -111,15 +150,18 @@ enum MCPAddServerRun {
             home: environment.home, project: request.project, environment: environment.processEnvironment)
         let files = MCPHostFile.all(home: environment.home, project: request.project, environment: environment.processEnvironment)
         let known = ask.known
-        let adding: MCPAdoption.Adding
+        let kept = ask.kept
+        var adding: MCPAdoption.Adding
         switch MCPAdoption.adding(
             ask.entries, installed: inventory.entries, configuration: base.configuration, secrets: secrets, files: files,
             rvExecutable: request.rvExecutable, rvPath: request.rvPath,
-            completing: { completed($0, known: known) })
+            completing: { server in kept.map { put(back: $0, as: server.name) } ?? completed(server, known: known) })
         {
         case .failure(let error): return .failure(MCPAddServerText.stop(error.message, "Nothing changed.", ink: ink))
         case .success(let made): adding = made
         }
+        // The rules the person had set for it come back with it.
+        if let kept { for index in adding.plan.survey.imports.servers.indices { adding.plan.survey.imports.servers[index].tools = kept.tools } }
         let (survey, preview) = (adding.plan.survey, adding.plan.preview)
         if let skipped = survey.imports.skipped.first {
             return .failure(MCPAddServerText.stop(
@@ -133,24 +175,44 @@ enum MCPAddServerRun {
             return .success(true)
         }
 
-        // Signed in before the one confirmation; kept only after it.
-        var tokens: (name: String, tokens: MCPOAuthTokens)?
+        // Signed in before the one confirmation; kept only after it. A
+        // sign-in that fails adds nothing.
+        var tokens: [(name: String, tokens: MCPOAuthTokens)] = []
         var after = base.configuration
         after.servers += survey.imports.servers
-        if let known, known.signsIn, let server = survey.imports.servers.first, wantsSignIn(server) {
-            steps.begin("Sign in to \(known.title) in your browser")
+        for server in survey.imports.servers where signsInFirst(server, known: known) {
+            let title = title(server, ask)
+            steps.begin("Sign in to \(title) in your browser")
             switch await seams.signIn(server.name, after, secrets) {
             case .success(let issued):
-                tokens = (server.name, issued)
+                tokens.append((server.name, issued))
                 steps.finish { .done("Signed in, in your browser", detail: Ink.worthTiming($0)) }
+            // It answered without asking who you are.
+            case .failure(let failure) where failure.signIn?.cause == .notNeeded:
+                steps.finish { _ in .none }
             case .failure(let failure):
-                steps.finish { _ in .stopped("\(known.title) didn't sign you in. Nothing changed.") }
-                for line in failure.signIn?.detail ?? [] { steps.line("    " + ink.detail(CLIErrorLine.sentence(line))) }
-                return .failure(CommandFailure("  \(ink.hint("Try again:", command: "rv mcp add \(known.name)"))"))
+                let cause = failure.signIn?.cause ?? .tryAgain
+                steps.finish { _ in .stopped(MCPSignInText.notAdded(title, address: server.remote?.url.host, cause)) }
+                switch cause {
+                case .serverSetup, .splitSignIn, .needsClientID:
+                    for line in failure.signIn?.detail ?? [] { steps.line("    " + ink.detail(CLIErrorLine.sentence(line))) }
+                case .notNeeded, .unreachable, .notFinished, .tryAgain: break
+                }
+                // The person doesn't copy the setup a second time.
+                let keeps = known == nil && ask.from == nil && MCPKeptSetups(configDirectory: environment.configDirectory).keep(server)
+                let name = MCPDisplayedText.field(known?.name ?? server.name)
+                steps.line()
+                if cause == .needsClientID {
+                    steps.line("  " + MCPGlance.hint("rv mcp add \(name) --client-id <id>", "if it gave you one", ink))
+                } else {
+                    steps.line("  " + MCPGlance.hint(
+                        "rv mcp add \(name)", keeps ? "try again, rv kept the \(server.remote == nil ? "setup" : "address")" : "try again", ink))
+                }
+                return .failure(CommandFailure(""))
             }
         }
 
-        let again = known.map { "rv mcp add \($0.name)" } ?? "rv mcp add"
+        let again = (known?.name ?? kept?.name ?? ask.typed).map { "rv mcp add \(MCPDisplayedText.field($0))" } ?? "rv mcp add"
         steps.begin("Waiting for Touch ID")
         let rewrites = MCPAdoptText.diff(preview.changes, relaid: preview.relaid, home: environment.home)
         if case .failure(let failure) = await MCPAdoptRun.confirmAndImport(
@@ -165,7 +227,10 @@ enum MCPAddServerRun {
             return .failure(failure)
         }
         steps.finish { _ in .done("Touch ID") }
-        if let tokens, let failure = MCPRun.keep(tokens.tokens, for: tokens.name, environment: environment) { return .failure(failure) }
+        for (name, issued) in tokens {
+            if let failure = MCPRun.keep(issued, for: name, environment: environment) { return .failure(failure) }
+        }
+        for server in survey.imports.servers { MCPKeptSetups(configDirectory: environment.configDirectory).drop(server.name) }
         if case .failure(let error) = MCPAdoption.route(preview, configDirectory: environment.configDirectory) {
             if case .changed(let path) = error {
                 return .failure(CommandFailure(MCPAdoptRun.changedAfterImport(path, survey.imports, again: again, home: environment.home)))
@@ -178,19 +243,19 @@ enum MCPAddServerRun {
             steps.finish { _ in .done("Key\(one ? "" : "s") moved to rv keys", detail: wiped ? "clipboard wiped" : nil) }
         }
         return .success(await answer(
-            survey.imports.servers, adding: adding, preview: preview, configuration: after, secrets: secrets, known: known,
+            survey.imports.servers, adding: adding, preview: preview, ask: ask, configuration: after, secrets: secrets,
             environment: environment, seams: seams, steps: &steps, width: width))
     }
 
     /// The browser sign-in for a server that is not in mcp.json yet.
     static func signIn(
-        _ name: String, configuration: MCPConfiguration, secrets: SecretsConfiguration, home: HomeDirectory
+        _ name: String, clientID: String? = nil, configuration: MCPConfiguration, secrets: SecretsConfiguration, home: HomeDirectory
     ) async -> Result<MCPOAuthTokens, CommandFailure> {
         await withCheckedContinuation { done in
             // The flow waits on the browser, so off the cooperative pool.
             Thread.detachNewThread {
                 done.resume(returning: MCPRun.signIn(
-                    to: name, configuration: configuration, secrets: secrets, resolver: .live(home: home.rawValue),
+                    to: name, clientID: clientID, configuration: configuration, secrets: secrets, resolver: .live(home: home.rawValue),
                     flow: MCPOAuthFlow(present: { MCPConnect.open($0) })))
             }
         }
@@ -207,8 +272,8 @@ enum MCPAddServerRun {
 
     /// Asks each new server for its tools, then says who has it.
     private static func answer(
-        _ servers: [MCPServerDefinition], adding: MCPAdoption.Adding, preview: MCPRoutePreview, configuration: MCPConfiguration,
-        secrets: SecretsConfiguration, known: MCPKnownServer?, environment: MCPEnvironment, seams: Seams,
+        _ servers: [MCPServerDefinition], adding: MCPAdoption.Adding, preview: MCPRoutePreview, ask: Ask, configuration: MCPConfiguration,
+        secrets: SecretsConfiguration, environment: MCPEnvironment, seams: Seams,
         steps: inout InkSteps, width: Int
     ) async -> Bool {
         let ink = steps.ink
@@ -237,8 +302,13 @@ enum MCPAddServerRun {
         }
         MCPHealthFile(configDirectory: environment.configDirectory).note(answers.mapValues(\.health))
         let good = asked.filter { answers[$0.name]?.isAnswering == true }
+        let serving = MCPHost.allCases.filter(preview.serving.contains), joining = MCPHost.allCases.filter(preview.joining.contains)
         if good.isEmpty == false {
-            steps.finish { _ in .done(MCPAddServerText.everyAgent(good.map(\.name), of: servers.count)) }
+            let tools = good.reduce(0) { count, server in
+                if case .answers(let tools)? = answers[server.name] { count + tools } else { count }
+            }
+            let words = MCPAddServerText.nowHas(good.map(\.name), of: servers.count, serving: serving, joining: joining)
+            steps.finish { _ in .done(words, detail: MCPAddServerText.gained(tools, restart: joining.isEmpty == false)) }
             for line in MCPAddServerText.reach(preview, boxes: seams.boxes(), home: environment.home, ink: ink, width: width) {
                 steps.line(line)
             }
@@ -247,14 +317,80 @@ enum MCPAddServerRun {
         }
         for server in asked {
             guard let answer = answers[server.name] else { continue }
-            for line in MCPFixText.problem(server.name, answer, ink: ink) { steps.line(line) }
+            let before = environment.oauthTokens.holds(server.name)
+            for line in MCPFixText.problem(server.name, answer, signedInBefore: before, ink: ink) { steps.line(line) }
         }
         for line in MCPAddServerText.missing(adding.missing, ink: ink) { steps.line(line) }
-        if good.count == servers.count, let ask = known.flatMap(MCPAddServerText.question) {
+        if good.isEmpty == false { restart(joining, steps: &steps, seams: seams, width: width) }
+        if good.count == servers.count {
             steps.line()
-            steps.line("  \(ink.hintMark) Ask any of them: \(ink.name(ask))")
+            if let question = ask.known.flatMap(MCPAddServerText.question) {
+                steps.line("  \(ink.hintMark) Ask any of them: \(ink.name(question))")
+            } else if let first = good.first {
+                steps.line("  " + MCPGlance.hint("rv mcp \(MCPDisplayedText.field(first.name))", "what it can touch", ink))
+            }
         }
         return good.count == servers.count
+    }
+
+    /// An app reads its server list when it starts, so one that never had
+    /// rv's entry needs one restart, its last. Open ones are offered it.
+    private static func restart(_ joining: [MCPHost], steps: inout InkSteps, seams: Seams, width: Int) {
+        guard joining.isEmpty == false else { return }
+        let ink = steps.ink
+        let open = seams.restarter.running(joining), rest = joining.filter { open.contains($0) == false }
+        func say(_ text: String) {
+            for line in Ink.wrapped(text, width: max(20, width - 2), maxLines: 3) { steps.line("  " + line) }
+        }
+        steps.line()
+        if rest.isEmpty == false {
+            say("\(MCPAdoptText.spelledList(rest.map(\.displayName))) \(rest.count == 1 ? "gets" : "get") it the next time you start \(rest.count == 1 ? "it" : "them").")
+        }
+        guard open.isEmpty == false else { return }
+        let names = MCPAdoptText.spelledList(open.map(\.displayName)), one = open.count == 1
+        say("\(names) \(one ? "needs one restart, its" : "need one restart, their") last.")
+        guard seams.ask(InkChoice(ink: ink, question: "Restart \(one ? "it" : "them")?", answers: ["Yes", "later"])) == 0 else {
+            steps.line("  " + ink.detail("Restart \(one ? "it" : "them") when you're ready."))
+            return
+        }
+        steps.begin("Restarting \(names)")
+        let failed = seams.restarter.restart(open), back = open.filter { failed.contains($0) == false }
+        steps.finish { _ in
+            back.isEmpty ? .none : .done("\(MCPAdoptText.spelledList(back.map(\.displayName))) \(back.count == 1 ? "has" : "have") it too")
+        }
+        if failed.isEmpty == false {
+            steps.line("  \(ink.warn(MCPFixText.triangle)) Restart \(MCPAdoptText.spelledList(failed.map(\.displayName))) yourself, then \(failed.count == 1 ? "it has" : "they have") it too")
+        }
+    }
+
+    /// `kept` under the name it gets now.
+    private static func put(back kept: MCPServerDefinition, as name: String) -> MCPServerDefinition {
+        var server = kept
+        server.name = name
+        return server
+    }
+
+    /// As people say it: `Linear`, `RevenueCat` when rv's key list knows
+    /// the word, else the server's own name.
+    static func title(_ server: MCPServerDefinition, _ ask: Ask) -> String {
+        ask.known?.title ?? title(server.name)
+    }
+
+    static func title(_ name: String) -> String {
+        MCPDisplayedText.field(MCPKnownServers.find(name)?.title ?? spelled[name.lowercased()] ?? KeyBook.find(name)?.title ?? name)
+    }
+
+    /// Makers whose name is not spelled the way it is typed, and who have
+    /// no key of their own in rv's list.
+    private static let spelled = ["revenuecat": "RevenueCat", "posthog": "PostHog", "hubspot": "HubSpot", "clickup": "ClickUp"]
+
+    /// Whether rv asks a server how it signs people in before adding it:
+    /// every address but this Mac's own, where nothing signs in and the
+    /// program behind it may just not be open.
+    static func signsInFirst(_ server: MCPServerDefinition, known: MCPKnownServer?) -> Bool {
+        guard wantsSignIn(server), let host = server.remote?.url.host, ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) == false
+        else { return false }
+        return known?.signsIn ?? true
     }
 
     /// A remote server that brings no Authorization header of its own.
@@ -306,6 +442,11 @@ enum MCPAddServerText {
         CommandFailure("  \(ink.stopped) \(what)\n    \(ink.detail(next))")
     }
 
+    /// Why it stopped, and the command that comes next.
+    static func stop(_ what: String, next command: String, ink: Ink) -> CommandFailure {
+        CommandFailure("  \(ink.stopped) \(what)\n    \(ink.hintMark) \(ink.command(command))")
+    }
+
     static func refusal(_ refusal: MCPCopied.Refusal) -> String {
         switch refusal {
         case .noServer: "rv can't find a server in that"
@@ -322,6 +463,11 @@ enum MCPAddServerText {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// The word is nothing rv knows, and rv waits for its setup.
+    static func waiting(_ word: String) -> [String] {
+        ["  \(MCPDisplayedText.field(word)) isn't on rv's checked list.", "  Copy its address or setup from its site."]
+    }
+
     /// `✓ Linear's own server  mcp.linear.app`, or `✓ resend  and the key
     /// inside it` with what it will run in grey under it.
     static func found(_ ask: MCPAddServerRun.Ask, _ imports: MCPImportPlan, ink: Ink, width: Int) -> [String] {
@@ -331,16 +477,30 @@ enum MCPAddServerText {
             }
             return ["  \(ink.done) \(known.title)'s standard package  \(ink.detail(MCPDisplayedText.field(MCPAdoption.shown(server))))"]
         }
-        return imports.servers.flatMap { server -> [String] in
-            let name = MCPDisplayedText.field(server.name)
-            let keys = imports.secrets.filter { server.secrets.values.contains($0.definition.name) || header(server, $0.definition.name) }.count
-            let inside = keys == 0 ? "" : "  " + ink.detail(keys == 1 ? "and the key inside it" : "and the \(keys) keys inside it")
-            if let host = server.remote?.url.host { return ["  \(ink.done) \(ink.name(name))  \(ink.detail(host))\(inside)"] }
-            var lines = ["  \(ink.done) \(ink.name(name))\(inside)"]
-            lines += Ink.wrapped("runs " + MCPDisplayedText.field(MCPAdoption.shown(server)), width: max(20, width - 6), maxLines: 3)
-                .map { "    " + ink.detail($0) }
+        if let from = ask.from, let server = imports.servers.first {
+            var lines = ["  \(ink.done) \(ink.name(MCPDisplayedText.field(server.name)))  \(ink.detail("already in \(from.displayName), now for every agent"))"]
+            if server.remote == nil { lines += runs(server, ink: ink, width: width) }
             return lines
         }
+        return imports.servers.flatMap { server -> [String] in
+            let name = MCPDisplayedText.field(server.name)
+            // What the person was asked to copy is named as copied.
+            let copied = ask.typed.map { _ in MCPAddServerRun.title(server, ask) }
+            let keys = imports.secrets.filter { server.secrets.values.contains($0.definition.name) || header(server, $0.definition.name) }.count
+            let inside = keys == 0 ? "" : "  " + ink.detail(keys == 1 ? "and the key inside it" : "and the \(keys) keys inside it")
+            if let host = server.remote?.url.host {
+                let words = copied.map { "You copied \(possessive($0)) server" } ?? ink.name(name)
+                return ["  \(ink.done) \(words)  \(ink.detail(host))\(inside)"]
+            }
+            let words = copied.map { "You copied \(possessive($0)) setup" } ?? ink.name(name)
+            return ["  \(ink.done) \(words)\(inside)"] + runs(server, ink: ink, width: width)
+        }
+    }
+
+    /// The command a local server runs, always shown before Touch ID.
+    private static func runs(_ server: MCPServerDefinition, ink: Ink, width: Int) -> [String] {
+        Ink.wrapped("runs " + MCPDisplayedText.field(MCPAdoption.shown(server)), width: max(20, width - 6), maxLines: 3)
+            .map { "    " + ink.detail($0) }
     }
 
     private static func header(_ server: MCPServerDefinition, _ key: String) -> Bool {
@@ -350,6 +510,25 @@ enum MCPAddServerText {
     /// `Linear's`, `Hugging Face's`, `Chrome DevTools'`.
     static func possessive(_ name: String) -> String { name + (name.hasSuffix("s") ? "'" : "'s") }
 
+    static func tools(_ count: Int) -> String { count == 1 ? "1 tool" : "\(count) tools" }
+
+    /// `26 tools, no restart`: what the agents gained.
+    static func gained(_ tools: Int, restart: Bool) -> String? {
+        let parts = (tools > 0 ? [Self.tools(tools)] : []) + (restart ? [] : ["no restart"])
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// Who has it this second. An app that joins rv with this server has it
+    /// after one restart, so it is not in this sentence.
+    static func nowHas(_ good: [String], of all: Int, serving: [MCPHost], joining: [MCPHost]) -> String {
+        guard joining.isEmpty == false else { return everyAgent(good, of: all) }
+        let what = all == 1 ? "it" : MCPAdoptText.spelledList(good.map(MCPDisplayedText.field))
+        guard serving.isEmpty == false else {
+            return "\(all == 1 ? MCPDisplayedText.field(good[0]) : what) \(good.count == 1 ? "works" : "work")"
+        }
+        return "\(MCPAdoptText.spelledList(serving.map(word))) \(serving.count == 1 ? "has" : "have") \(what) now"
+    }
+
     static func everyAgent(_ good: [String], of all: Int) -> String {
         all == 1 ? "Every agent has it now"
             : good.count == all ? "Every agent has all \(all) now"
@@ -357,18 +536,14 @@ enum MCPAddServerText {
     }
 
     /// `claude · codex · cursor · 4 more · the box in ~/shop`, then the
-    /// apps that start using rv only after one restart.
+    /// apps whose settings rv could not change. Apps that join with this
+    /// server are named in the restart line instead.
     static func reach(_ preview: MCPRoutePreview, boxes: [String], home: URL, ink: Ink, width: Int) -> [String] {
-        let have = MCPHost.allCases.filter { preview.serving.contains($0) || preview.joining.contains($0) }.map(word)
-        var parts = Array(have.prefix(3))
-        if have.count > 3 { parts.append("\(have.count - 3) more") }
-        let places = boxes.map { MCPDisplayedText.field(MCPRun.abbreviate($0, home: home)) }
-        if places.count == 1 { parts.append("the box in \(places[0])") } else if places.count > 1 { parts.append("\(places.count) boxes") }
+        let have = MCPHost.allCases.filter(preview.serving.contains)
+        // The sentence above named them already, unless it said "every agent".
+        let apps = preview.joining.isEmpty ? MCPServerFacts.names(have) : nil
+        let parts = [apps, MCPServerFacts.boxes(boxes, home: home)].compactMap { $0 }
         var lines = parts.isEmpty ? [] : ["    " + ink.detail(parts.joined(separator: " · "))]
-        let first = MCPHost.allCases.filter(preview.joining.contains).map(word)
-        if first.isEmpty == false {
-            lines.append("    " + ink.detail("restart \(MCPAdoptText.spelledList(first)) once, the last time a new server needs it"))
-        }
         for (path, reason) in preview.unwritable.sorted(by: { $0.key < $1.key }) {
             lines += Ink.wrapped(
                 "\(MCPDisplayedText.field(MCPRun.abbreviate(path, home: home))): \(MCPDisplayedText.field(reason))",

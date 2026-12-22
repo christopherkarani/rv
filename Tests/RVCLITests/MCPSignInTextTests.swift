@@ -24,7 +24,7 @@ struct MCPSignInTextTests {
     }
 
     @Test func everyOtherStopHasOneNextStep() {
-        #expect(text(.tryAgain, "no sign-in arrived within 300 seconds").contains("rv mcp connect figma"))
+        #expect(text(.tryAgain, "no sign-in arrived within 300 seconds").contains("rv mcp fix figma"))
         #expect(text(.needsClientID).contains("rv mcp connect figma --client-id <id>"))
         #expect(text(.serverSetup, "x").contains("rv mcp figma off"))
         #expect(text(.notNeeded).contains("figma works without one"))

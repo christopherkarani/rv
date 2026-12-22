@@ -47,7 +47,8 @@ struct MCPFixTests {
         _ fixture: MCPCommandTests.Fixture, rv: String, presence: UserPresence = MCPCommandTests.present,
         hasTerminal: Bool = true, preview: Bool = false, answers: [Int] = [0], palette: Palette = colorOffPalette,
         check: @escaping @Sendable (String) -> MCPAnswer = { $0 == "MCP_DOCKER" ? .needsDocker : .answers(tools: 3) },
-        signIn: @escaping @Sendable (String) async -> Result<Void, CommandFailure> = { _ in .failure(CommandFailure("no")) }
+        signIn: @escaping @Sendable (String) async -> Result<Void, CommandFailure> = { _ in .failure(CommandFailure("no")) },
+        server: String? = nil
     ) async -> (result: Result<Bool, CommandFailure>, text: String, asked: [String]) {
         var steps = InkSteps(palette: palette, animate: false, write: { _ in })
         let left = Mutex(answers)
@@ -60,7 +61,7 @@ struct MCPFixTests {
             check: { servers in Dictionary(uniqueKeysWithValues: servers.map { ($0.name, check($0.name)) }) },
             signIn: signIn)
         let result = await MCPFixRun.run(
-            MCPFixRun.Request(project: nil, rvPath: rv, rvExecutable: rv, preview: preview),
+            MCPFixRun.Request(server: server, project: nil, rvPath: rv, rvExecutable: rv, preview: preview),
             environment: fixture.environment(presence: presence, hasTerminal: hasTerminal), steps: &steps, width: 66, seams: seams)
         return (result, steps.transcript, asked.withLock { $0 })
     }
@@ -190,6 +191,31 @@ struct MCPFixTests {
             signIn: { _ in signedIn.withLock { $0 = true }; return .success(()) })
         #expect(text.contains("✓ Signed in to wax, in your browser"))
         #expect(text.contains("All 7 servers answer"))
+    }
+
+    /// `rv mcp fix wax` looks at wax alone, and signs in to it.
+    @Test func oneNamedServerIsFixedAlone() async throws {
+        let fixture = MCPCommandTests.Fixture()
+        let rv = try Self.brokenMac(fixture)
+        _ = await Self.run(fixture, rv: rv)
+        let signedIn = Mutex(false)
+        let (result, text, asked) = await Self.run(
+            fixture, rv: rv,
+            check: { name in
+                if name != "wax" { Issue.record("asked \(name) too") }
+                return signedIn.withLock { $0 } ? .answers(tools: 26) : .needsSignIn
+            },
+            signIn: { _ in signedIn.withLock { $0 = true }; return .success(()) }, server: "wax")
+        print("=== rv mcp fix wax\n" + text)
+        #expect(try result.get())
+        #expect(asked.isEmpty)
+        #expect(text.hasPrefix("\n  ✓"))
+        #expect(text.contains("✓ Signed in to wax, in your browser"))
+        #expect(text.contains("✓ It answers  26 tools"))
+        #expect(text.hasSuffix("  > rv mcp\n"))
+        let unknown = await Self.run(fixture, rv: rv, server: "nothing")
+        guard case .failure(let failure) = unknown.result else { Issue.record("fixed a server rv has not"); return }
+        #expect(failure.message.contains("rv has no server called nothing"))
     }
 
     @Test func theAnswerIsReadFromWhatServeSaid() {

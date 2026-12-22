@@ -64,6 +64,19 @@ public struct MCPKnownServer: Sendable, Equatable {
         }
     }
 
+    /// Whether `definition` runs exactly this, with nothing of its own.
+    public func runs(_ definition: MCPServerDefinition) -> Bool {
+        guard definition.environment.isEmpty else { return false }
+        func trimmed(_ url: String) -> String { url.hasSuffix("/") ? String(url.dropLast()) : url }
+        switch transport {
+        case .stdio(let command, let args): return definition.remote == nil && definition.command == command && definition.args == args
+        case .remote(let url):
+            guard let remote = definition.remote else { return false }
+            return trimmed(remote.url.absoluteString) == trimmed(url)
+                && remote.headers.keys.allSatisfy { key != nil && $0.lowercased() == "authorization" }
+        }
+    }
+
     /// `definition` with what the list knows that a config entry cannot
     /// say: the sites it calls, and its key by the name rv keeps it under.
     public func completing(_ definition: MCPServerDefinition, keptKeys: Set<String>) -> MCPServerDefinition {

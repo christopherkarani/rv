@@ -14,6 +14,8 @@ import RVTheme
 /// tools, so what the last line says is something rv saw.
 enum MCPFixRun {
     struct Request: Sendable {
+        /// `rv mcp fix linear`: this one alone.
+        var server: String?
         var project: URL?
         /// The rv the apps launch.
         var rvPath: String
@@ -31,6 +33,8 @@ enum MCPFixRun {
         /// Signs in to one remote server in the browser.
         var signIn: @Sendable (String) async -> Result<Void, CommandFailure>
         var reading = MCPRepair.Reading.live
+        /// Whether rv holds a sign-in for a server.
+        var holdsSignIn: @Sendable (String) -> Bool = { _ in false }
         /// Keeps what each server answered, for the next `rv mcp`.
         var note: @Sendable ([String: MCPServerHealth]) -> Void = { _ in }
     }
@@ -58,10 +62,19 @@ enum MCPFixRun {
         let inventory = MCPInventory.discover(
             home: environment.home, project: request.project, environment: environment.processEnvironment)
         let files = MCPHostFile.all(home: environment.home, project: request.project, environment: environment.processEnvironment)
-        let plan = MCPRepair.plan(
+        var plan = MCPRepair.plan(
             entries: inventory.entries, configuration: base.configuration, rvExecutable: request.rvExecutable, files: files,
             backupDirectory: URL(fileURLWithPath: MCPHostSetup.backupDirectory(environment.configDirectory), isDirectory: true),
             reading: seams.reading)
+        var checked = base.configuration.servers
+        if let word = request.server {
+            if let server = checked.first(where: { $0.name.lowercased() == word.lowercased() }) {
+                checked = [server]
+                plan = MCPRepair.Plan()
+            } else if plan.servers.contains(word) == false, plan.lost.contains(where: { $0.name == word }) == false {
+                return .failure(MCPRemoveServerRun.unknown(word, ink: ink))
+            }
+        }
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         let paused = integrity.isTrusted == false && base.configuration.servers.isEmpty == false
@@ -69,9 +82,12 @@ enum MCPFixRun {
         steps.margin = "  "
         let wrong = plan.broken + (paused ? base.configuration.servers.count : 0)
         let servers = base.configuration.servers.count
-        steps.line(ink.header(
-            "mcp fix", state: wrong > 0 ? .watching : .on,
-            right: wrong > 0 ? MCPFixText.count(wrong) : "\(servers) server\(servers == 1 ? "" : "s")", width: width))
+        // One named server needs no count over it: its own lines say it all.
+        if request.server == nil || wrong > 0 {
+            steps.line(ink.header(
+                "mcp fix", state: wrong > 0 ? .watching : .on,
+                right: wrong > 0 ? MCPFixText.count(wrong) : "\(servers) server\(servers == 1 ? "" : "s")", width: width))
+        }
         steps.line()
         guard wrong > 0 || servers > 0 else {
             steps.line("  Nothing to fix: rv has no MCP servers yet.")
@@ -88,7 +104,6 @@ enum MCPFixRun {
             }
         }
 
-        var checked = base.configuration.servers
         if plan.isEmpty == false {
             switch await restore(
                 plan, request: request, base: base, secrets: secrets, keptKeys: keptKeys, inventory: inventory, files: files,
@@ -103,7 +118,12 @@ enum MCPFixRun {
         }
         if request.preview { return .success(wrong == 0) }
         guard checked.isEmpty == false else { return .success(plan.lost.isEmpty) }
-        return .success(await answer(checked, plan: plan, seams: seams, steps: &steps))
+        let good = await answer(checked, plan: plan, seams: seams, steps: &steps)
+        if good, request.server != nil {
+            steps.line()
+            steps.line("  \(ink.hintMark) \(ink.command("rv mcp"))")
+        }
+        return .success(good)
     }
 
     // MARK: mcp.json edited outside rv
@@ -281,7 +301,7 @@ enum MCPFixRun {
             steps.abandon()
             var signed: [MCPServerDefinition] = []
             for server in signIns {
-                let name = MCPDisplayedText.field(server.name)
+                let name = MCPAddServerRun.title(server.name)
                 steps.begin("Sign in to \(name) in your browser")
                 switch await seams.signIn(server.name) {
                 case .success:
@@ -289,6 +309,10 @@ enum MCPFixRun {
                     steps.finish { .done("Signed in to \(name), in your browser", detail: Ink.worthTiming($0)) }
                 case .failure(let failure):
                     steps.finish { _ in .watched("\(name) is still signed out") }
+                    // What it needs from the person beyond another try.
+                    if case .needsClientID? = failure.signIn?.cause, let command = failure.signIn?.commands.first {
+                        steps.line("    \(ink.hintMark) \(ink.command(command))")
+                    }
                     for line in failure.signIn?.detail ?? [] { steps.line("    " + ink.detail(CLIErrorLine.sentence(line))) }
                 }
             }
@@ -303,7 +327,7 @@ enum MCPFixRun {
         }
         for server in servers {
             guard let answer = answers[server.name] else { continue }
-            for line in MCPFixText.problem(server.name, answer, ink: ink) { steps.line(line) }
+            for line in MCPFixText.problem(server.name, answer, signedInBefore: seams.holdsSignIn(server.name), ink: ink) { steps.line(line) }
         }
         return answers.values.allSatisfy(\.isAnswering) && plan.lost.isEmpty
     }
@@ -314,6 +338,7 @@ struct MCPFix: AsyncParsableCommand {
         commandName: "fix",
         abstract: "Put right the MCP servers that can't start, then check that each one answers.")
 
+    @Argument(help: "One server. Default: every one that needs it.") var server: String?
     @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
     @Option(help: ArgumentHelp("rv path the apps should launch. Default: this rv.", visibility: .hidden)) var rvPath: String?
     @Flag(help: "Show what rv would put back; change nothing.") var preview = false
@@ -326,13 +351,14 @@ struct MCPFix: AsyncParsableCommand {
         let screen = ProtectScreen(ctx: ctx)
         var steps = screen.steps()
         let request = MCPFixRun.Request(
-            project: MCPRun.projectURL(project),
+            server: server, project: MCPRun.projectURL(project),
             rvPath: rvPath ?? MCPRun.rvExecutablePath(environment: environment.processEnvironment),
             rvExecutable: MCPExecutable.currentPath(), preview: preview)
         let check = MCPAnswerCheck(executable: request.rvExecutable)
         let seams = MCPFixRun.Seams(
             ask: { $0.ask() }, check: { await check.run($0) },
             signIn: { name in await MCPFixRun.signIn(name, environment: environment, home: home) },
+            holdsSignIn: environment.oauthTokens.holds,
             note: { MCPHealthFile(configDirectory: environment.configDirectory).note($0) })
         switch await MCPFixRun.run(request, environment: environment, steps: &steps, width: screen.width, seams: seams) {
         case .failure(let failure):
