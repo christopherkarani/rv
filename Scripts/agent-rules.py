@@ -183,17 +183,27 @@ CORE_IMPORTS = {
     "RVEngine": {"Foundation", "Darwin", "Glibc", "RVDomain"},
     "RVHooks": {"Foundation", "RVDomain"},
 }
-IMPORT = re.compile(r"^\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?([A-Za-z_][A-Za-z0-9_]*)")
+# An import starts a statement: at a line's start, after `;`, or after the end
+# of a block comment that began on an earlier line.
+IMPORT = re.compile(r"(?:^|;|\*/)\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?`?([A-Za-z_][A-Za-z0-9_]*)", re.M)
+_NOT_CODE = re.compile(r'"(?:\\.|[^"\\\n])*"|//.*|/\*.*?\*/')
+
+
+def imports(path: Path) -> list[tuple[int, str]]:
+    """(line, module) for every import in the file, several on a line included."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    # Strings and one-line comments go first, so nothing in them reads as `;` or `*/`.
+    text = _NOT_CODE.sub(lambda m: '""' if m[0].startswith('"') else " ", text)
+    return [(text.count("\n", 0, m.start(1)) + 1, m[1]) for m in IMPORT.finditer(text)]
 
 
 def check_core_imports(_: bool) -> list[str]:
     errors = []
     for module, allowed in CORE_IMPORTS.items():
         for p in swift_files(SOURCES / module):
-            for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                m = IMPORT.match(line)
-                if m and m.group(1) not in allowed:
-                    errors.append(f"{rel(p)}:{n}: {module} may import only {sorted(allowed)}, not {m.group(1)}")
+            for n, name in imports(p):
+                if name not in allowed:
+                    errors.append(f"{rel(p)}:{n}: {module} may import only {sorted(allowed)}, not {name}")
     return errors
 
 
@@ -218,6 +228,7 @@ MODULE_LAYERS = {
     "RVHistory": 1, "RVUndo": 1, "RVAnalytics": 1, "RVPresentation": 1,
     # 2 — policy, scanning and presentation built on layer 1.
     "RVPolicy": 2, "RVScan": 2, "RVGlance": 2, "RVTUI": 2, "RVTerm": 2,
+    "RVIsolationCore": 2,
     # 3 — isolation and the menu-bar views.
     "RVIsolation": 3, "RVGlanceUI": 3,
     # 4 — adapters over isolation.
@@ -234,12 +245,19 @@ MODULE_LAYERS = {
     "rv-terminal-probe": 9, "rv-workspace-host": 9,
 }
 
+# Layers agreed for modules an open PR adds (RVIsolationCore: #792). They may be
+# missing from Sources/, so that PR and this check can merge in either order.
+# Drop the name here once its directory is on main.
+COMING_MODULES = {"RVIsolationCore"}
+
 # Third-party and UI frameworks that only some modules may import, so a core
 # module can't grow a UI, argument-parsing or terminal dependency by accident.
 EXTERNAL_HOMES = {
     "ArgumentParser": {"RVCLI", "rv"},
     "SwiftUI": {"RVGlanceUI", "RVOperatorUI", "rv-menu", "rv-operator-ui"},
     "AppKit": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-operator-ui"},
+    # The umbrella that re-exports AppKit.
+    "Cocoa": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-operator-ui"},
     "SwiftTUICLI": {"RVWorkspaceTUI"},
     "SwiftTerm": {"RVWorkspaceTUI"},
 }
@@ -256,11 +274,7 @@ def check_module_layers(_: bool) -> list[str]:
             continue
         layer = MODULE_LAYERS[module]
         for p in swift_files(SOURCES / module):
-            for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                m = IMPORT.match(line)
-                if not m:
-                    continue
-                name = m.group(1)
+            for n, name in imports(p):
                 if name in by_import:
                     target = by_import[name]
                     if target == module:
@@ -269,7 +283,7 @@ def check_module_layers(_: bool) -> list[str]:
                         errors.append(f"{rel(p)}:{n}: {module} (layer {layer}) imports {target} (layer {MODULE_LAYERS[target]}) — import only lower layers; move the shared type down (usually to RVDomain)")
                 elif name in EXTERNAL_HOMES and module not in EXTERNAL_HOMES[name]:
                     errors.append(f"{rel(p)}:{n}: {module} imports {name}, which only {sorted(EXTERNAL_HOMES[name])} may import")
-    for stale in sorted(set(MODULE_LAYERS) - set(modules)):
+    for stale in sorted(set(MODULE_LAYERS) - set(modules) - COMING_MODULES):
         errors.append(f"MODULE_LAYERS lists {stale}, which is not a directory under Sources/ — remove it")
     return errors
 
