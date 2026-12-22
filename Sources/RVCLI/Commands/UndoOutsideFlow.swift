@@ -46,9 +46,9 @@ enum UndoOutsideFlow {
                 switch result {
                 case .success(.putBack(let files)):
                     let beside = besideWords(files)
-                    return .done(putBackWords(files), detail: [beside, Ink.timing(seconds)].compactMap { $0 }.joined(separator: " "))
+                    return .done(putBackWords(files), detail: [beside, Ink.worthTiming(seconds)].compactMap { $0 }.joined(separator: " "))
                 case .success:
-                    return .done("Put back", detail: Ink.timing(seconds))
+                    return .done("Put back", detail: Ink.worthTiming(seconds))
                 case .failure(let refusal):
                     return .stopped(UndoText.plain(refusal.note))
                 }
@@ -60,7 +60,7 @@ enum UndoOutsideFlow {
     static func question(_ paths: [String], screen: UndoScreen) -> String {
         let first = paths.first.map { screen.shown(UndoText.plain($0)) } ?? ""
         let more = paths.count > 1 ? " and \(paths.count - 1) more" : ""
-        return "  Put the old \(first)\(more) back?  \(screen.paint("[y/N]", screen.palette.muted)) "
+        return "  Put the old \(first)\(more) back?  \(screen.ink.detail("[y/N]")) "
     }
 
     /// `Put back report.pdf`, or `Put back 3 files`.

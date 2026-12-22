@@ -262,11 +262,13 @@ private func judgedSpellingMayName(_ word: String, budget: inout SpellingBudget)
     return false
 }
 
-/// The heads `launchedCommandHeads` reports for `unscannableSegment`, which
+/// The heads `launchedCommandHeads` reports for `unscannableSegment` (and
+/// `unknownArithmeticSegment`), which
 /// the segment splitter puts in place of a segment it could not scan: a
 /// head still `{`/`(` that does not peel (`{claude,zzqx} mcp add`), or
 /// reserved-word stripping that never settled. That segment's words are gone.
-private let unscannedHeads: Set<String> = Set(launchedCommandHeads(unscannableSegment).map(\.head))
+private let unscannedHeads: Set<String> = Set(
+    (launchedCommandHeads(unscannableSegment) + launchedCommandHeads(unknownArithmeticSegment)).map(\.head))
 
 /// Whether `command` stands for a segment the splitter could not scan.
 func isUnscannedLaunch(_ command: LaunchedCommand) -> Bool {
@@ -317,7 +319,12 @@ func carriesHostMCPText(_ launched: [LaunchedCommand], reads: inout HostTextRead
         // `ls mcp $DIR` re-read as `mcp $DIR`), as written, on a line that
         // defines no command (`commandsArePlain`).
         let operandsStayWords = reads.commandsArePlain && leavesOperandsAlone(command)
-        let literalOnly = isPrinter == false && (isNonExecutor(command) || operandsStayWords)
+        // An `awk` or `sed` whose quoted program only reads (`awkOnlyReads`,
+        // `sedOnlyReads`) is a reader too: its program and files are words,
+        // never run.
+        let literalOnly = isPrinter == false
+            && (isNonExecutor(command) || operandsStayWords || awkOnlyReads(command, line: line)
+                || sedOnlyReads(command, line: line))
         for word in args + values {
             for variant in reads.ordered([word, word.ansiCDecodedIfMarked, decodedWord(word)])
             where variant.contains(where: \.isWhitespace) {
@@ -410,9 +417,10 @@ private func isInertLine(_ raw: String, _ launched: [LaunchedCommand]) -> Bool {
 
 /// Whether `ShellPipeline.tokenize` may split or quote `text` differently
 /// from a shell, so its words cannot be trusted: a backslash escape it
-/// keeps as text where the shell does not (outside single quotes, a
-/// backslash before a quote or a blank, as in `'\''`, `"a \"b\""` or
-/// `a\ b`; `\'` inside `$'…'`), a zsh `=(…)` process substitution, which
+/// keeps as text where the shell does not (outside quotes, a backslash
+/// before a quote, as in `'\''`; `\'` inside `$'…'`; a `\"` inside double
+/// quotes is the shell's own `"`, and `a\ b` outside quotes the shell's own
+/// blank, which the tokenizer both decodes as bash does), a zsh `=(…)` process substitution, which
 /// runs its text with none of the characters the splitter knows, or `$IFS`
 /// / `${IFS…}`, which the shell splits into words where the tokenizer sees
 /// none (`claude${IFS}mcp add`). `$IFS` counts in any quoting and under any
@@ -430,8 +438,6 @@ func hasUnfollowableShellText(_ text: String) -> Bool {
             guard let next = iterator.next() else { return false }
             switch quote {
             case .bare where next == "'" || next == "\"": return true
-            case .bare where next.isWhitespace && next != "\n" && next != "\r\n": return true
-            case .double where next == "\"": return true
             case .ansi where next == "'": return true
             default: continue
             }

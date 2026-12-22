@@ -253,6 +253,37 @@ struct RuntimeTerminalTests {
         #expect(healthy.exitStatus == nil)
     }
 
+    /// Pi reprints its whole screen history on quit (~83 KB in under half
+    /// a second). A window that is still reading, only slower than the
+    /// burst, keeps every byte: the PTY read waits for room instead of
+    /// dropping it as "fell behind".
+    @Test func steadyButSlowSubscriberSurvivesABurstPastItsQueue() throws {
+        let terminal = try #require(RuntimeTerminal.open(rows: 24, columns: 80))
+        let slave = try openSlave(terminal.slavePath)
+        defer {
+            close(slave)
+            terminal.shutdownMaster()
+        }
+        terminal.startReader()
+        let steady = NoticeBox()
+        let id = UUID()
+        // 2 ms a notice: far slower than the burst, which lands at once,
+        // yet a full queue (PTY reads come in ~1 KB) drains well inside
+        // the stall time even on a loaded CI Mac, where a 10 ms sleep
+        // overslept past it.
+        #expect(terminal.subscribe(client: id, emit: { notice in
+            if case .output = notice { usleep(2_000) }
+            return steady.append(notice)
+        }).isSuccess)
+        terminal.activate(client: id)
+        #expect(writeAll(fd: slave, bytes: Data([0x01])))
+        #expect(waitUntil(seconds: 2) { steady.bytes == Data([0x01]) })
+        let payload = binaryPayload(count: 3 * TerminalStreamLimits.subscriberQueueBytes)
+        #expect(writeAll(fd: slave, bytes: payload))
+        #expect(waitUntil(seconds: 10) { steady.bytes == Data([0x01]) + payload })
+        #expect(steady.notices.contains { if case .overflow = $0 { true } else { false } } == false)
+    }
+
     @Test func resubscribeAfterOverflowResumesFromReplay() throws {
         let terminal = try #require(RuntimeTerminal.open(rows: 24, columns: 80))
         let slave = try openSlave(terminal.slavePath)

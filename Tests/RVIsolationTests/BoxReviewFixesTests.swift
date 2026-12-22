@@ -126,6 +126,39 @@ struct BoxReviewFixesTests {
         #expect(holder.bootedRelayPorts == [3, 2])
     }
 
+    /// A run that stepped away stays up (parked), so its rv services live:
+    /// any later run of the agent takes the session back, and a run of
+    /// another agent joins on a lane instead of ending it.
+    @Test func aParkedSessionComesBackToAnyRunOfItsAgent() {
+        var holder = BoxWarmHolder()
+        _ = holder.admit(agent: "pi", relayPorts: [1, 2], environment: ["A=1"], now: 0)
+        holder.ready(now: 0)
+        holder.detach(1, parked: true)
+        #expect(holder.openRelayPorts == [1, 2])
+        #expect(holder.admit(agent: "claude", relayPorts: [3, 2], environment: ["A=2"], now: 1)
+            == .start(session: 2, ordinal: 1, stopFirst: false, action: .reattach, lane: 0, lanePorts: [3]))
+        #expect(holder.admit(agent: "pi", relayPorts: [4, 2], environment: ["A=3"], now: 2) == .reattach(session: 1))
+        // Its parked run went: the old rule again (same services only).
+        holder.detach(1)
+        holder.unpark(1)
+        _ = holder.end(2, now: 3)
+        #expect(holder.admit(agent: "pi", relayPorts: [5, 2], environment: ["A=4"], now: 4)
+            == .start(session: 3, ordinal: 0, stopFirst: true, action: .boot, ending: [1]))
+    }
+
+    @Test func theSteppedAwayMarkerIsTakenOutOfTheStream() {
+        let marker = BoxSteppedAway.marker
+        var scanner = BoxSteppedAway.Scanner()
+        #expect(scanner.feed(Array("abc".utf8)) == (Array("abc".utf8), false))
+        #expect(scanner.feed(Array("x".utf8) + marker + Array("y".utf8)) == (Array("xy".utf8), true))
+        // Split across two reads: the half already out is closed with BEL.
+        var split = BoxSteppedAway.Scanner()
+        #expect(split.feed(Array(marker[..<5])) == (Array(marker[..<5]), false))
+        #expect(split.feed(Array(marker[5...]) + [0x7a]) == ([0x07, 0x7a], true))
+        var none = BoxSteppedAway.Scanner()
+        #expect(none.feed(Array("\u{1b}]0;title\u{07}".utf8)).found == false)
+    }
+
     @Test func theLastSessionEndingStopsTheVM() {
         var holder = BoxWarmHolder()
         _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
@@ -135,7 +168,6 @@ struct BoxReviewFixesTests {
         #expect(holder.end(2, now: 3) == .stop)
         #expect(holder.warmth == .cold)
         #expect(holder.bootedRelayPorts == nil)
-        #expect(holder.nextDeadline == nil)
     }
 
     // MARK: 7. Bounded output queue

@@ -47,10 +47,44 @@ enum SecretPathGuard {
         includeMetadata: Bool = false,
         resolution: SecretPathResolution? = nil,
         exempts: SecretPathExemption? = nil,
+        topLevel: [String]? = nil,
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         guard !catalog.rules.isEmpty else { return nil }
         let view = matchingView.rawValue
+        if let hit = firstHit(
+            inView: view, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
+            exempts: exempts, topLevel: topLevel, memo: &memo)
+        {
+            return hit
+        }
+        // A quote the view kept alone (`cat $(echo ')'; find ~/.config/rv)`
+        // reads `cat $(echo '); find …)`) swallows the words after it: read
+        // the view again with its quotes as blanks.
+        let singles = view.filter { $0 == "'" }.count
+        let doubles = view.filter { $0 == "\"" }.count
+        guard singles % 2 == 1 || doubles % 2 == 1 else { return nil }
+        let dequoted = String(view.map { $0 == "'" || $0 == "\"" ? " " : $0 })
+        return firstHit(
+            inView: dequoted, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
+            exempts: exempts, memo: &memo)
+    }
+
+    private static func firstHit(
+        inView matchingView: String,
+        catalog: SecretPathCatalog,
+        includeMetadata: Bool,
+        resolution: SecretPathResolution?,
+        exempts: SecretPathExemption?,
+        topLevel: [String]? = nil,
+        memo: inout EvaluationMemo
+    ) -> RuleMatch? {
+        var view = matchingView
+        if includeMetadata == false {
+            let atTop = TopLevelSegments(view: matchingView, pieces: topLevel ?? [])
+            view = blankingUnconsumedListings(memo.segments(of: view), in: view, atTop: atTop)
+            view = blankingReadableRVLogs(memo.segments(of: view), in: view, atTop: atTop)
+        }
         let segments = memo.segments(of: view)
         func scan(_ haystack: String, treatOverflowAsDenial: Bool, memo: inout EvaluationMemo) -> RuleMatch? {
             firstHit(
@@ -71,11 +105,89 @@ enum SecretPathGuard {
             // Whole-view fallback: every segment scan already ran to
             // completion (an overflow denies above), so an operand drop from
             // the joined scan is an aggregate of fully scanned segments, not
-            // a scan defect. Only a rule hit is significant here.
-            return scan(view, treatOverflowAsDenial: false, memo: &memo)
+            // a scan defect. Only a rule hit is significant here. A segment
+            // that only lists names (`ls ~/.config/rv`, `du -sh x`) was read
+            // whole above: its words are blanked, so the head of an earlier
+            // segment (`pgrep x; ls ~/.config/rv`) never claims them.
+            let joined = blankingSearchSegments(
+                segments, in: blankingMetadataSegments(segments, in: view, includeMetadata: includeMetadata))
+            return scan(joined, treatOverflowAsDenial: false, memo: &memo)
         }
         return scan(view, treatOverflowAsDenial: true, memo: &memo)
     }
+
+    /// `view` with each segment that a metadata head (`ls`, `stat`, `du`,
+    /// `test`) runs blanked to spaces, when metadata reads are not
+    /// guarded. A segment not found in `view` as written, or piped on to
+    /// another command, stays.
+    private static func blankingMetadataSegments(
+        _ segments: [String], in view: String, includeMetadata: Bool
+    ) -> String {
+        guard includeMetadata == false else { return view }
+        var blanked = view
+        for segment in segments {
+            let words = droppingListingWrapper(ShellPipeline.tokenize(segment))
+            guard let head = words.first, head.wasQuoted == false,
+                  let range = boundedRange(of: segment, in: blanked),
+                  // Its names piped on (`ls ~/.config/rv/* | xargs cat`) may be
+                  // opened, unless a text filter only prints them (`| head`).
+                  pipesOnlyToTextFilter(blanked[range.upperBound...])
+            else { continue }
+            guard headKind(basename(head.lexeme)) == .metadata else { continue }
+            blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
+        }
+        return blanked
+    }
+
+    /// What follows a segment: no pipe, or a pipeline of filters that
+    /// each print their input as text and open no name they read (`| head
+    /// -1 | wc -l`). `| head | xargs cat` opens what the listing named.
+    static func pipesOnlyToTextFilter(_ rest: Substring) -> Bool {
+        let trimmed = rest.drop(while: { $0 == " " || $0 == "\t" })
+        guard trimmed.first == "|", trimmed.dropFirst().first != "|" else { return true }
+        // The pipeline ends at the first list character or newline.
+        let pipeline = trimmed.prefix(while: { ";&\n".contains($0) == false })
+        if pipeline.contains("||") { return false }
+        return pipeline.split(separator: "|").allSatisfy { stage in
+            let head = stage.split(whereSeparator: { " \t)".contains($0) }).first.map(String.init) ?? ""
+            return textFilters.contains(head)
+        }
+    }
+
+    /// The first place `segment` stands in `text` as a whole segment: with
+    /// a blank or a list or pipe character (or nothing) on either side, so
+    /// `du x` is never found inside `du x/*`.
+    static func boundedRange(of segment: String, in text: String) -> Range<String.Index>? {
+        boundedRanges(of: segment, in: text, upTo: 1).first
+    }
+
+    /// The characters that end a segment in a view.
+    static let segmentEdges: Set<Character> = [" ", "\t", "\n", ";", "&", "|", "(", ")"]
+
+    /// How many times `segment` stands in `text` between segment edges
+    /// (overlapping copies counted too).
+    static func boundedOccurrences(of segment: String, in text: String) -> Int {
+        boundedRanges(of: segment, in: text, upTo: 2).count
+    }
+
+    private static func boundedRanges(of segment: String, in text: String, upTo limit: Int) -> [Range<String.Index>] {
+        guard segment.isEmpty == false else { return [] }
+        var ranges: [Range<String.Index>] = []
+        var from = text.startIndex
+        while from < text.endIndex, let found = text.range(of: segment, range: from..<text.endIndex) {
+            let before = found.lowerBound == text.startIndex
+                || segmentEdges.contains(text[text.index(before: found.lowerBound)])
+            let after = found.upperBound == text.endIndex || segmentEdges.contains(text[found.upperBound])
+            if before, after {
+                ranges.append(found)
+                if ranges.count == limit { break }
+            }
+            from = text.index(after: found.lowerBound)
+        }
+        return ranges
+    }
+
+    private static let textFilters: Set<String> = ["head", "tail", "wc", "sort", "uniq", "cut", "column", "tr"]
 
     /// The haystack's candidate operands, each expanded to the spellings it
     /// can open, flattened in scan order. Pure in (haystack, metadata, catalog).
@@ -271,6 +383,10 @@ enum SecretPathGuard {
         // its file whatever command follows.
         if head.hasPrefix("<") {
             return otherCandidates(argv)
+        }
+        // `timeout 30 find ~/.config/rv -name x` lists like the find it runs.
+        if let inner = listingWrapperInner(argv) {
+            return argvCandidates(inner, includeMetadata: includeMetadata)
         }
         let name = basename(head)
         let kind = headKind(name)

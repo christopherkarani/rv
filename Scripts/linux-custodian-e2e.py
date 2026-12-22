@@ -256,7 +256,7 @@ step("pending lists the call", approval in r.stdout and "write_note" in r.stdout
 
 # 7. the agent cannot approve it: no terminal, and no password
 r = rv("mcp", "approve", approval)
-step("approve without a terminal is refused", r.returncode != 0 and "not approved" in r.stderr, last(r.stderr))
+step("approve without a terminal is refused", r.returncode != 0 and "Not approved" in r.stderr, last(r.stderr))
 code, out = owner(["mcp", "approve", approval], [("confirmation code", typed), ("assword", "not-the-password")])
 step("approve with a wrong password is refused", code != 0 and "authentication failed" in out, last(out))
 reply = g.call(4, "write_note", {"note": "x"})

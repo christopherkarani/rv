@@ -65,7 +65,7 @@ struct ProposalsApprove: AsyncParsableCommand {
         let proof = try ProposalsRun.ownerProof(for: item)
         #if canImport(LocalAuthentication)
         CommandContext.writeStderr(
-            "rv: approve only the Touch ID or password prompt that names \(item.id) [\(item.contentHash.prefix(12))]; decline any other\n")
+            "Approve only the Touch ID or password prompt that names \(item.id) [\(item.contentHash.prefix(12))]; decline any other.\n")
         #endif
         let answer = await LoosenRoute.service().decideProposal(DecideProposalParams(
             id: item.id, contentHash: item.contentHash, decision: .approve, proof: proof,
@@ -79,14 +79,15 @@ struct ProposalsApprove: AsyncParsableCommand {
             do {
                 try OwnerConfirmation.accept(
                     .success(reply.owner ?? ConfirmOwnerActionReply(outcome: .declined)), summary: "approving \(item.id)")
-                try CommandContext.fail("rv: approving \(item.id) was not approved\n", exitCode: OwnerConfirmation.refusalExitCode)
+                try CommandContext.failError(
+                    "Approving \(item.id) was not approved", exitCode: OwnerConfirmation.refusalExitCode)
             } catch let refused as OwnerConfirmation.Refused {
-                try CommandContext.fail(refused.message + "\n", exitCode: OwnerConfirmation.refusalExitCode)
+                try CommandContext.fail(refused.text, exitCode: OwnerConfirmation.refusalExitCode)
             }
         case .applyFailed:
-            try CommandContext.fail(
-                "rv \(command): you approved \(item.id), but rv could not apply it: "
-                    + "\(DisplayedText.field(reply.problem ?? "unknown error")). Nothing changed; it is still waiting\n")
+            try CommandContext.failError(
+                "You approved \(item.id), but rv could not apply it: "
+                    + "\(DisplayedText.field(reply.problem ?? "unknown error")). Nothing changed; it is still waiting")
         default:
             try ProposalsRun.failDecision(reply, id: item.id, command: command)
         }
@@ -130,8 +131,9 @@ struct ProposalsReject: AsyncParsableCommand {
 enum ProposalsRun {
     static func parseID(_ raw: String, command: String) throws -> ProposalID {
         guard let id = ProposalID(rawValue: raw.trimmingCharacters(in: .whitespaces)) else {
-            try CommandContext.fail(
-                "rv \(command): \(DisplayedText.field(raw)) is not a proposal id (like p-21)\n", exitCode: 2)
+            try CommandContext.failError(
+                "\(DisplayedText.field(raw)) is not a proposal id (they look like p-21)",
+                label: "See them:", commands: ["rv \(ProposalsCommand.name)"], exitCode: 2)
         }
         return id
     }
@@ -141,12 +143,12 @@ enum ProposalsRun {
     static func requireOwnerTerminal(command: String, format: FormatFlags) throws {
         guard LoosenRoute.isOwnerTerminal() else {
             try CommandContext.fail(
-                "rv \(command): \(OwnerGateRefusal.ttyRequired.text(subject: .allowlistEntry))\n",
+                OwnerGateRefusal.ttyRequired.message(command: command, subject: .allowlistEntry),
                 exitCode: OwnerGateRefusal.ttyRequired.exitCode)
         }
         guard format.json == false, format.robot == false else {
             try CommandContext.fail(
-                "rv \(command): \(OwnerGateRefusal.robotRefused.text(subject: .allowlistEntry))\n",
+                OwnerGateRefusal.robotRefused.message(command: command, subject: .allowlistEntry),
                 exitCode: OwnerGateRefusal.robotRefused.exitCode)
         }
     }
@@ -154,7 +156,8 @@ enum ProposalsRun {
     static func load(includeDecided: Bool, command: String) async throws -> [ProposalItem] {
         let answer = await LoosenRoute.service().listProposals(ListProposalsParams(includeDecided: includeDecided))
         guard case .success(let reply) = answer, reply.readable else {
-            try CommandContext.fail("rv \(command): rvd is not reachable, so proposals cannot be read. Run rv doctor.\n")
+            try CommandContext.failError(
+                "rvd is not reachable, so proposals cannot be read", label: "Find out why:", commands: ["rv doctor"])
         }
         // A row whose content does not hash to its own hash is not shown as
         // approvable: rvd would refuse it anyway.
@@ -166,14 +169,15 @@ enum ProposalsRun {
     static func pendingItem(_ id: ProposalID, command: String) async throws -> ProposalItem {
         let items = try await load(includeDecided: true, command: command)
         guard let item = items.last(where: { $0.id == id }) else {
-            try CommandContext.fail("rv \(command): no proposal \(id). See them: rv \(ProposalsCommand.name)\n")
+            try CommandContext.failError(
+                "No proposal \(id)", label: "See them:", commands: ["rv \(ProposalsCommand.name)"])
         }
         guard item.status == .pending else {
-            try CommandContext.fail("rv \(command): \(id) is already \(ProposalText.status(item.status)); nothing changed\n")
+            try CommandContext.failError("Proposal \(id) is already \(ProposalText.status(item.status)); nothing changed")
         }
         let hash = LoosenProposalLedger.contentHash(id: item.id, change: item.change, from: item.from, cwd: item.cwd)
         guard hash == item.contentHash else {
-            try CommandContext.fail("rv \(command): \(id) does not match its fingerprint; nothing changed\n")
+            try CommandContext.failError("Proposal \(id) does not match its fingerprint; nothing changed")
         }
         return item
     }
@@ -187,13 +191,14 @@ enum ProposalsRun {
         #else
         if CLIProcess.context != nil { return nil }
         if let locked = OwnerConfirmation.refusalIfAccountLocked() {
-            try CommandContext.fail("rv: \(verb) \(item.id) was not done: \(locked)\n", exitCode: OwnerConfirmation.refusalExitCode)
+            try CommandContext.failError(
+                "\(verb) \(item.id) was not done: \(locked)", exitCode: OwnerConfirmation.refusalExitCode)
         }
         guard let password = OwnerConfirmation.ownerPasswordForRvd(
-            prompt: "rv: \(verb) \(item.id) [\(item.contentHash.prefix(12))]\nPassword for \(UserName.current ?? "your account"): ")
+            prompt: "\(CLIErrorLine.sentence(verb).dropLast()) \(item.id) [\(item.contentHash.prefix(12))]\nPassword for \(UserName.current ?? "your account"): ")
         else {
-            try CommandContext.fail(
-                "rv: \(verb) \(item.id) needs your login password at an interactive terminal\n",
+            try CommandContext.failError(
+                "\(verb) \(item.id) needs your login password, typed in your own terminal",
                 exitCode: OwnerConfirmation.refusalExitCode)
         }
         return OwnerProof(password: password)
@@ -208,26 +213,29 @@ enum ProposalsRun {
             return reply
         case .failure(.service(let error)) where error == String(describing: IPCError.authorizationDenied):
             // rvd raises its prompt only for the rv it was installed with.
-            try CommandContext.fail(
-                "rv \(command): rvd answers this only from the rv CLI installed beside it, "
-                    + "run at your terminal; nothing changed. Run rv doctor.\n",
-                exitCode: OwnerConfirmation.refusalExitCode)
+            try CommandContext.failError(
+                "rvd answers this only from the rv CLI installed beside it, run at your terminal; nothing changed",
+                label: "Find out why:", commands: ["rv doctor"], exitCode: OwnerConfirmation.refusalExitCode)
         case .failure:
-            try CommandContext.fail("rv \(command): rvd is not reachable; nothing changed. Run rv doctor.\n")
+            try CommandContext.failError(
+                "rvd is not reachable; nothing changed", label: "Find out why:", commands: ["rv doctor"])
         }
     }
 
     static func failDecision(_ reply: DecideProposalReply, id: ProposalID, command: String) throws -> Never {
         let why: String
         switch reply.outcome {
-        case .changed: why = "\(id) changed after it was shown; nothing changed. Look again: rv \(ProposalsCommand.name) \(id)"
+        case .changed:
+            try CommandContext.failError(
+                "Proposal \(id) changed after it was shown; nothing changed",
+                label: "Look again:", commands: ["rv \(ProposalsCommand.name) \(id)"])
         case .notFound: why = "no proposal \(id)"
-        case .notPending: why = "\(id) is already \(ProposalText.status(reply.proposal?.status ?? .expired)); nothing changed"
-        case .invalid: why = "\(id) cannot be applied: \(DisplayedText.field(reply.problem ?? "invalid"))"
+        case .notPending: why = "Proposal \(id) is already \(ProposalText.status(reply.proposal?.status ?? .expired)); nothing changed"
+        case .invalid: why = "Proposal \(id) cannot be applied: \(DisplayedText.field(reply.problem ?? "invalid"))"
         case .unavailable: why = "rvd could not read or write its proposals; nothing changed"
         case .approved, .rejected, .ownerRefused, .applyFailed: why = "unexpected answer from rvd; nothing changed"
         }
-        try CommandContext.fail("rv \(command): \(why)\n")
+        try CommandContext.failError(why)
     }
 
     /// The list, or one proposal. The next command comes last.

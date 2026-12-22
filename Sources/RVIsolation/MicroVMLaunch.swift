@@ -239,7 +239,8 @@ struct MicroVMSpawnCommand: Equatable {
 /// appear here: only their names (`--forward-env`). `homeStage` is the
 /// launch's ``BoxHomeStage`` token, passed only with a box seat, like
 /// `gatewayPort` (rv's secret gateway, which gh in the box reaches through
-/// ``BoxGitHubRelay``; passed only when it is also relayed).
+/// ``BoxGitHubRelay``; passed only when it is also relayed). `addons`
+/// (``BoxAddons``) are attached on a box seat only, and raise its memory.
 func microVMSpawnCommand(
     helper: String,
     claim: (path: String, slave: String)?,
@@ -250,7 +251,8 @@ func microVMSpawnCommand(
     nonce: String,
     command: IsolatedCommand,
     homeStage: String? = nil,
-    gatewayPort: Int? = nil
+    gatewayPort: Int? = nil,
+    addons: [BoxAgentImage.Addon] = []
 ) -> MicroVMSpawnCommand {
     var arguments: [String] = []
     let path: String
@@ -266,12 +268,18 @@ func microVMSpawnCommand(
         "--image", profile.options.image,
         "--workspace", profile.workspacePath,
     ]
+    let seat = microVMBoxSeat(profile: profile, command: command)
+    // Add-ons ride only on a box seat; they bring their own memory floor.
+    let attached = seat == nil ? [] : addons
     if let cpus = profile.options.cpus { arguments += ["--cpus", String(cpus)] }
-    if let memory = profile.options.memoryMiB { arguments += ["--memory-mib", String(memory)] }
-    if let seat = microVMBoxSeat(profile: profile, command: command) {
+    if let memory = BoxAddons.memoryMiB(base: profile.options.memoryMiB, addons: attached) {
+        arguments += ["--memory-mib", String(memory)]
+    }
+    if let seat {
         arguments += ["--box-id", seat.id.rawValue, "--box-agent", seat.agent]
         if let homeStage, BoxHomeStage.isToken(homeStage) { arguments += ["--box-home-stage", homeStage] }
         if let gatewayPort, relayPorts.contains(gatewayPort) { arguments += ["--gateway-port", String(gatewayPort)] }
+        for mount in BoxAddons.mounts(attached) { arguments += ["--addon", mount.argument] }
     }
     for port in relayPorts { arguments += ["--relay-port", String(port)] }
     for name in forwardedNames { arguments += ["--forward-env", name] }
@@ -362,6 +370,13 @@ func microVMRuntimeEnvironment(
     var environment = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
     if let home = hostEnvironment["HOME"], home.hasPrefix("/"), home.contains("\0") == false {
         environment.append("HOME=\(home)")
+    }
+    // rv-microvm hands COLORTERM to a terminal run (BoxTerminalEnvironment);
+    // without it the guest agent draws in 256 colours. Only the two
+    // values the guest accepts travel. TERM stays behind on purpose: the
+    // guest may lack the Mac terminal's terminfo, so it keeps its fallback.
+    if let colorTerm = hostEnvironment["COLORTERM"], colorTerm == "truecolor" || colorTerm == "24bit" {
+        environment.append("COLORTERM=\(colorTerm)")
     }
     environment += guest.map { "\(microVMForwardedPrefix)\($0.0)=\($0.1)" }
     return MicroVMRuntimeEnvironment(environment: environment, forwardedNames: guest.map(\.0))

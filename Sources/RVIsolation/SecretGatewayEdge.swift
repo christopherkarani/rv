@@ -115,7 +115,7 @@ extension SecretGateway {
         case .pass(let log):
             return .proceed(held: false, log: "edge pass: \(log)")
         case .stop(let reason):
-            return refuse(.edgeStopped, line: "rv stops this: \(reason)")
+            return refuse(.edgeStopped, line: "stopped: \(reason). No approval can allow this.")
         case .ask(let ask):
             switch edgeApproval(entry, token: token, ask: ask, method: method, url: url, route: route,
                 basePath: basePath, target: target, headers: headers, body: body)
@@ -171,16 +171,16 @@ extension SecretGateway {
     }
 
     /// Writes git's own answer to a held or refused push, so `git push`
-    /// prints `remote: rv: ...` and `! [remote rejected]` instead of "HTTP 403".
+    /// prints `remote: rv: ...` and `! [remote rejected] … (… by rv …)` instead of "HTTP 403".
     private func answerPush(
         _ client: Int32, push: GitReceivePackRequest, refusal: GatewayRefusal, line: String, entry: Entry,
         method: String, route: GatewayRoute, started: DispatchTime
     ) {
         let reason: String
         switch refusal {
-        case .approvalPending: reason = "rv: waiting for your OK; approve in rv, then git push again"
-        case .edgeStopped: reason = "rv: stopped; no approval can allow this"
-        default: reason = "rv: \(refusal.reason)"
+        case .approvalPending: reason = "waiting for your OK in rv; approve it there, then git push again"
+        case .edgeStopped: reason = "stopped by rv; no approval can allow this"
+        default: reason = "refused by rv: \(refusal.reason)"
         }
         let body = GitReceivePackReply.rejection(of: push, reason: reason, messages: [line])
         let record = SecretUseRecord(

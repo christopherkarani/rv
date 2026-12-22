@@ -99,7 +99,7 @@ public struct GatedEvaluate: Sendable {
     }
 
     private let source: Source
-    private let judge: any JudgePort
+    let judge: any JudgePort
 
     /// Creates a door around an Evaluate session.
     public init(_ session: EvaluateSession = EvaluateSession()) {
@@ -121,7 +121,7 @@ public struct GatedEvaluate: Sendable {
     /// call that would reach the judge reads it as unavailable, so it never
     /// waits on a slot or a model load, never takes an admission slot from
     /// a real call, and never logs a late answer.
-    func withoutJudge() -> GatedEvaluate {
+    package func withoutJudge() -> GatedEvaluate {
         GatedEvaluate(source: source, judge: SaferVetNoJudge())
     }
 
@@ -240,6 +240,9 @@ public struct GatedEvaluate: Sendable {
             }
             return (observed, effects)
         case .enforced(let enforced, _):
+            if let ran = Self.lettingFileRun(enforced, action: action, home: home, host: host, now: now, effects: effects) {
+                return ran
+            }
             // Checked on every enforced result, exactly as before effects
             // became values: past the deadline the check trips it, so
             // `HookDoor` swaps in the timeout deny even for an allow.
@@ -512,7 +515,7 @@ public struct GatedEvaluate: Sendable {
         // cooperative pool, as they were when they ran inside the offload.
         // A quiet proof call drops only its own denial rows (read here, on
         // the request's task, where the gate is bound).
-        let effects = HookProofGate.quieted(decided.effects)
+        let effects = HookProofGate.quieted(decided.effects, denied: HookProofGate.hides(decided.result))
         let overridesRecorded = await HookTiming.measure(.effects) {
             await JudgeOffload.run { Self.perform(effects, home: home) }
         }
@@ -604,7 +607,9 @@ public struct GatedEvaluate: Sendable {
         guard HookDeadline.permitsSideEffects() else {
             return Decided(result: HookCutoff.result, effects: [], disposition: .enforced)
         }
-        let (screened, safety, guardMode, offloaded) = await JudgeOffload.run { [self] in
+        // Doctor's proof call stays guarding under `rv observe on` (bound here).
+        let proofCall = HookProofGate.quiet
+        let (screened, safety, guardMode, offloaded, observesAll) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
             var effects: [GatedEffect] = []
             let result = HookCutoff.passed ? HookCutoff.result : HookTiming.measure(.policy) {
@@ -623,7 +628,7 @@ public struct GatedEvaluate: Sendable {
                     effects: &effects
                 )
             }
-            return (screened, gathered.store.safety, gathered.guardMode, effects)
+            return (screened, gathered.store.safety, gathered.guardMode, effects, gathered.observesAll)
         }
         var effects = offloaded
         let candidate: EvaluationResult
@@ -732,9 +737,11 @@ public struct GatedEvaluate: Sendable {
                                         withDenial: denialInTime || override == .allowOnce) {
             effects.append(row)
         }
-        return Decided(
+        return Self.lettingRun(Decided(
             result: finished, effects: effects,
-            disposition: .enforceBranch(configured: guardMode, floor: floor, finished: finished))
+            disposition: .enforceBranch(configured: guardMode, floor: floor, finished: finished)),
+            observesAll: observesAll && verb == .apply && proofCall == false,
+            request: request, cwd: cwd, host: host, tool: tool, now: now)
     }
 
     /// The run of an ask-tier stop (`AskTier.ask`) on an agent with no
@@ -802,7 +809,7 @@ public struct GatedEvaluate: Sendable {
     }
 
     /// Which door is asking. Shell doors run the script check and judge.
-    private enum Door {
+    enum Door {
         case file(FileToolAction)
         case shell(EvaluationRequest, inputs: EvaluationInputs, isPeek: Bool)
 
@@ -818,7 +825,7 @@ public struct GatedEvaluate: Sendable {
     /// enforcement would have acted on (observed denial row), before the
     /// packs-only floor when `basis` is `.packsOnly`. `enforced` is what the door
     /// acts on (Policy gate, denial row).
-    private enum Posture {
+    enum Posture {
         case observed(EvaluationResult, wouldBe: EvaluationResult, basis: WouldBeBasis)
         /// `floor` `.raised`: the observe floor stopped what enforce would let
         /// run (stopping rvd, writing rv's install: enforce fails closed
@@ -847,7 +854,7 @@ public struct GatedEvaluate: Sendable {
     /// The observe floor's reader for one segment of a shell command: the
     /// same pack and semantic evaluation as the whole command, with its
     /// audit rows dropped (the whole command's verdict records them).
-    private func segmentVerdict(
+    func segmentVerdict(
         _ door: Door, cwd: WorkingDirectory?, home: HomeDirectory?, now: Date
     ) -> ((ShellCommand) -> EvaluationResult)? {
         guard case .shell(let request, let inputs, _) = door else { return nil }
@@ -958,6 +965,12 @@ public struct GatedEvaluate: Sendable {
             if let log = judged.log {
                 effects.append(.judgeLog(log))
             }
+            if route == .shellLeanCandidate, let ran = leanUnreadProgram(
+                result, judged: judged.result, request: request, inputs: inputs, cwd: cwd, home: home, now: now,
+                isPeek: isPeek, host: host)
+            {
+                return ran
+            }
             return .enforced(judged.result, floor: floor)
         }
     }
@@ -991,47 +1004,10 @@ public struct GatedEvaluate: Sendable {
         return nil
     }
 
-    /// The watched posture for a deny the lean stop list cuts
-    /// (`LeanStops`), or nil when it stops.
-    ///
-    /// The cut stops are only the packs' and semantics' verdicts. With them
-    /// read as allows, the command must still clear the rest of enforce:
-    /// the package-script screen, the packs-only floor over an inline
-    /// program no judge scored, and a live judge. Otherwise a cut first
-    /// segment would carry a program enforce refuses on its own
-    /// (`echo hi > /tmp/x; python3 -c 'import shutil; shutil.rmtree(…)'`).
-    private func leanWatched(
-        _ result: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
-        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, host: LedgerHost, effects: inout [GatedEffect]
-    ) -> Posture? {
-        let door = Door.shell(request, inputs: inputs, isPeek: false)
-        let segments = segmentVerdict(door, cwd: cwd, home: home, now: now)
-        guard let copies = LeanStops.demotion(result, command: request.command, cwd: cwd, home: home, segmentVerdict: segments),
-              case .observed = ObserveFloor.rule(
-                  result, door: door.observeFloor,
-                  context: ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segments))
-        else { return nil }
-        var screenEffects: [GatedEffect] = []
-        let screened = scriptScreen(
-            result.observedAllow, request: request, cwd: cwd, home: home, inputs: inputs, now: now,
-            effects: &screenEffects)
-        guard screened.scriptDenied == false else { return nil }
-        let judged = JudgeRuntime.apply(
-            to: screened.result, command: request.command,
-            inputs: inputs, judge: judge, provenance: request.provenance, now: now,
-            cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
-            lateLog: Self.lateJudgeLog(home: home))
-        if let log = judged.log { effects.append(.judgeLog(log)) }
-        // A copy-first cut runs only once its copies are kept whole.
-        guard judged.result.decision == .allow, UndoHookPoint.keepFirst(
-            copies, command: request.command, host: host, home: home, isPeek: isPeek) else { return nil }
-        return .observed(result.observedAllow, wouldBe: result, basis: .judged)
-    }
-
     /// Where a prediction that answered after its caller gave up is logged:
     /// straight to the judge log, since the request's effects are long
     /// performed by then. nil without a home (nothing to log to).
-    private static func lateJudgeLog(home: HomeDirectory?) -> (@Sendable (GatedEffect.JudgeLogRow) -> Void)? {
+    static func lateJudgeLog(home: HomeDirectory?) -> (@Sendable (GatedEffect.JudgeLogRow) -> Void)? {
         guard let home else { return nil }
         return { @Sendable row in JudgeRuntime.appendLog(row, home: home) }
     }
@@ -1039,13 +1015,13 @@ public struct GatedEvaluate: Sendable {
     /// Package-script check over a pack-allow. A script deny is projected
     /// over the pack result; an unresolved graph is indeterminate before
     /// any judge runs. `scriptDenied` means the screen's result is final.
-    private struct ScriptScreen {
+    struct ScriptScreen {
         let result: EvaluationResult
         let allowSafeLane: Bool
         let scriptDenied: Bool
     }
 
-    private func scriptScreen(
+    func scriptScreen(
         _ result: EvaluationResult,
         request: EvaluationRequest,
         cwd: WorkingDirectory?,
@@ -1415,7 +1391,7 @@ public struct GatedEvaluate: Sendable {
 
     /// The denial row a final deny or an indeterminate refusal asks for;
     /// nil for an allow.
-    private static func denialRow(
+    static func denialRow(
         for result: EvaluationResult,
         path: String?,
         host: LedgerHost,
@@ -1480,7 +1456,7 @@ public struct GatedEvaluate: Sendable {
     }
 
     /// The ledger's `would_be` for an enforce authorization.
-    private static func ledgerWouldBe(_ authorization: HookAuthorization) -> LedgerWouldBe {
+    static func ledgerWouldBe(_ authorization: HookAuthorization) -> LedgerWouldBe {
         authorization == .ask ? .ask : .deny
     }
 

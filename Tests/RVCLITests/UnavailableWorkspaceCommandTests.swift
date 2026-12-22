@@ -52,7 +52,7 @@ struct UnavailableWorkspaceCommandTests {
             try await withCLIProcess(output: out) { try await WorkspaceCommandRun.abandon("/tmp/ws") }
         }
         #expect(out.stderr.contains("owner authentication"))
-        #expect(out.stderr.contains("abandon"))
+        #expect(out.stderr.contains("Abandon"))
     }
 
     #if os(macOS)

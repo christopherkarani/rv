@@ -26,6 +26,10 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
     /// The newest OpenCode run receipt's summary (`rv opencode`'s receipt
     /// on the way home): read only, a fixed script, no image change.
     case runs
+    /// What the agents did (rv term, ``BoxStepsWire``): with no words, the
+    /// session logs in the guest home; with a log and an offset, its new
+    /// lines as short rows. Read only, a fixed script, no image change.
+    case steps
     /// rv term's control center (``BoxTurnCall``). A unified diff of a
     /// span. Reads only.
     case diff
@@ -71,6 +75,7 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
         case .log: return [Self.guestPath] + chosen + ["log"]
         case .start: return [Self.guestPath, "checkpoint", "start"]
         case .runs: return ["/bin/sh", "-c", Self.runsScript]
+        case .steps: return BoxStepsWire.guestArguments
         case .diff, .stat, .preview, .restore, .rewind, .redo: return [Self.guestPath] + chosen + [rawValue]
         }
     }
@@ -79,7 +84,7 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
     package var takesWords: Bool {
         switch self {
         case .diff, .stat, .preview, .restore, .rewind: true
-        case .list, .undo, .start, .now, .log, .runs, .redo: false
+        case .list, .undo, .start, .now, .log, .runs, .steps, .redo: false
         }
     }
 
@@ -220,6 +225,13 @@ package struct BoxTurnCall: Equatable, Sendable {
     package static let now = BoxTurnCall(.now, [])
     package static let log = BoxTurnCall(.log, [])
     package static let runs = BoxTurnCall(.runs, [])
+    /// `steps`: the agent session logs in the guest home.
+    package static let steps = BoxTurnCall(.steps, [])
+
+    /// `steps <log> <offset>`: one log's rows after `offset`.
+    package static func steps(_ log: BoxStepsLog, from offset: BoxStepsOffset) -> BoxTurnCall {
+        BoxTurnCall(.steps, [log.path, offset.word])
+    }
     package static let redo = BoxTurnCall(.redo, [])
 
     /// `diff <span> [<path>]`: a unified diff, of one path when given.
@@ -268,6 +280,14 @@ package struct BoxTurnCall: Equatable, Sendable {
             guard words.count == 2, let number = BoxTurnNumber(word: words[0]), let path = BoxTurnPath(words[1])
             else { return nil }
             call = restore(number, path: path)
+        case .steps:
+            if words.isEmpty {
+                call = steps
+            } else {
+                guard words.count == 2, let log = BoxStepsLog(words[0]), let offset = BoxStepsOffset(word: words[1])
+                else { return nil }
+                call = steps(log, from: offset)
+            }
         case .list, .undo, .start, .now, .log, .runs, .redo:
             call = words.isEmpty ? BoxTurnCall(verb) : nil
         }

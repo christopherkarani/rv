@@ -123,15 +123,15 @@ struct ScanSessions: AsyncParsableCommand {
                 )
             )
         } catch SessionScanError.pathNotFound(let missing) {
-            try ctx.fail("rv scan: path not found: \(DisplayedText.field(missing))\n")
+            try ctx.failError("path not found: \(DisplayedText.field(missing))")
         } catch SessionScanError.listingFailed(let path) {
-            try ctx.fail("rv scan: listing failed: \(DisplayedText.field(path))\n")
+            try ctx.failError("listing failed: \(DisplayedText.field(path))")
         } catch SessionScanError.unreadableStore(let path) {
-            try ctx.fail("rv scan: unreadable store: \(DisplayedText.field(path))\n")
+            try ctx.failError("unreadable store: \(DisplayedText.field(path))")
         } catch SessionScanError.prepareFailed(let path) {
-            try ctx.fail("rv scan: prepare failed: \(DisplayedText.field(path))\n")
+            try ctx.failError("prepare failed: \(DisplayedText.field(path))")
         } catch SessionScanError.packsUnavailable {
-            try ctx.fail("rv scan: packs unavailable\n")
+            try ctx.failError("packs unavailable")
         } catch {
             throw error
         }

@@ -85,6 +85,11 @@ jobs:
       - name: Install zig
         run: brew install zig
 
+      - name: Bundle the PostHog project key
+        env:
+          RV_POSTHOG_API_KEY: ${{ secrets.RV_POSTHOG_API_KEY }}
+        run: Scripts/bundle-posthog-key.sh
+
       - name: Stage release binaries
         run: Scripts/release.sh
 
@@ -289,6 +294,11 @@ jobs:
           swift --version
           pin="$(tr -d '[:space:]' < .swift-version)"
           swift --version | head -n 1 | grep -Eq "Swift version ${pin}( |$)"
+
+      - name: Bundle the PostHog project key
+        env:
+          RV_POSTHOG_API_KEY: ${{ secrets.RV_POSTHOG_API_KEY }}
+        run: Scripts/bundle-posthog-key.sh
 
       - name: Stage release binaries
         run: Scripts/release.sh

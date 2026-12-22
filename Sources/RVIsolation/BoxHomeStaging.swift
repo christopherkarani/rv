@@ -44,10 +44,32 @@ public struct BoxHomeSource: Sendable {
     public var readFile: @Sendable (String) -> Data?
     /// Home-relative regular files under a folder, recursively, links skipped.
     public var listTree: @Sendable (String) -> [String]
+    /// The skills in a skills folder (``BoxSkillStaging``): a skill that is
+    /// a link to a folder inside the home is read where it points.
+    public var listSkills: @Sendable (String) -> [BoxSkillFolder]
+    /// A skill's file: skills folder, skill name, path inside the skill.
+    public var readSkillFile: @Sendable (String, String, String) -> Data?
 
-    public init(readFile: @escaping @Sendable (String) -> Data?, listTree: @escaping @Sendable (String) -> [String]) {
+    public init(
+        readFile: @escaping @Sendable (String) -> Data?, listTree: @escaping @Sendable (String) -> [String],
+        listSkills: (@Sendable (String) -> [BoxSkillFolder])? = nil,
+        readSkillFile: (@Sendable (String, String, String) -> Data?)? = nil
+    ) {
         self.readFile = readFile
         self.listTree = listTree
+        // Without its own, a source's skills are the folders its tree lists.
+        self.listSkills = listSkills ?? { root in
+            let files = listTree(root).filter { $0.hasPrefix(root + "/") }
+            let grouped = Dictionary(grouping: files) { String($0.dropFirst(root.count + 1).prefix { $0 != "/" }) }
+            return grouped.keys.sorted().compactMap { name in
+                let inside = grouped[name, default: []].compactMap { path -> String? in
+                    let sub = path.dropFirst(root.count + 1 + name.count)
+                    return sub.hasPrefix("/") ? String(sub.dropFirst()) : nil
+                }
+                return inside.isEmpty ? nil : BoxSkillFolder(name: name, files: inside.sorted(), bytes: 0)
+            }
+        }
+        self.readSkillFile = readSkillFile ?? { root, name, file in readFile("\(root)/\(name)/\(file)") }
     }
 }
 
@@ -59,7 +81,9 @@ public struct BoxHomeSource: Sendable {
 public enum BoxHomeStaging {
     static let maximumFileBytes = 1 << 20
     static let maximumTreeFiles = 512
-    static let maximumTotalBytes = 16 << 20
+    /// Skills included (``BoxSkillStaging``): a few hundred skills of
+    /// text fit, a skill of models or binaries does not.
+    static let maximumTotalBytes = 64 << 20
 
     enum Filter: Equatable {
         case asIs
@@ -78,6 +102,8 @@ public enum BoxHomeStaging {
     enum Item: Equatable {
         case file(String, Filter)
         case tree(String)
+        /// A skills folder, one skill at a time (``BoxSkillStaging``).
+        case skills(String)
     }
 
     static func items(_ agent: BoxAgentLogin) -> [Item] {
@@ -85,12 +111,12 @@ public enum BoxHomeStaging {
         case .claude:
             [
                 .file(".claude/settings.json", .claudeSettings), .file(".claude/CLAUDE.md", .asIs),
-                .tree(".claude/skills"), .tree(".claude/agents"), .tree(".claude/commands"),
+                .skills(".claude/skills"), .tree(".claude/agents"), .tree(".claude/commands"),
                 .tree(".claude/output-styles"), .file(".claude.json", .claudeMCP),
             ]
         case .codex:
             [.file(".codex/config.toml", .codexConfig), .file(".codex/AGENTS.md", .asIs), .tree(".codex/prompts"),
-             .tree(".codex/skills")]
+             .skills(".codex/skills")]
         case .agy:
             // The MCP file has `.mcp.json`'s shape: the same filter drops
             // Mac-only servers and masks keys.
@@ -101,12 +127,12 @@ public enum BoxHomeStaging {
             // refuse every call in a box with no rv binary.
             [.file(BoxOpenCodeHome.configPath, .openCodeConfig), .file(BoxOpenCodeHome.configJSONCPath, .openCodeConfig),
              .file(".config/opencode/AGENTS.md", .asIs), .tree(".config/opencode/agents"),
-             .tree(".config/opencode/commands"), .tree(".config/opencode/skills")]
+             .tree(".config/opencode/commands"), .skills(".config/opencode/skills")]
         case .pi:
             // Never `auth.json` (keys and sign-ins), sessions or the Mac's
             // extensions (rv's host-mode package among them).
             [.file(".pi/agent/settings.json", .jsonSettings), .file(BoxPiHome.modelsPath, .piModels),
-             .file(BoxPiHome.mcpPath, .claudeMCP), .file(".pi/agent/AGENTS.md", .asIs), .tree(".pi/agent/skills"),
+             .file(BoxPiHome.mcpPath, .claudeMCP), .file(".pi/agent/AGENTS.md", .asIs), .skills(".pi/agent/skills"),
              .tree(".pi/agent/prompts")]
         }
     }
@@ -171,6 +197,9 @@ public enum BoxHomeStaging {
                 for path in listed {
                     if let data = source.readFile(path) { stage(path, data, filter: .asIs) }
                 }
+            case .skills(let root):
+                let skipped = BoxSkillStaging.stage(root: root, source: source) { stage($0, $1, filter: .asIs) }
+                plan.leftOut += skipped
             }
         }
         if let login, login.agent == agent {
@@ -239,7 +268,7 @@ public enum BoxHomeStaging {
             for (name, raw) in (object["mcpServers"] as? [String: Any]) ?? [:] {
                 guard var server = raw as? [String: Any] else { continue }
                 // A server that runs a program on the Mac would only fail to start.
-                if let command = server["command"] as? String, MacOnlyCommand.matches(command) {
+                if MacOnlyCommand.server(command: server["command"], arguments: server["args"], url: server["url"]) {
                     masked += 1
                     continue
                 }
@@ -282,7 +311,7 @@ public enum BoxHomeStaging {
             // `[mcp_servers.<name>]` tables that run a Mac program would only
             // fail to start; Mac-only servers rv's gateway serves come back
             // as stand-ins (`BoxMCPStandIns`).
-            let text = String(decoding: data, as: UTF8.self)
+            let text = CodexMCPTables.joiningValues(String(decoding: data, as: UTF8.self))
             let macOnly = CodexMCPTables.macOnly(text)
             var masked = macOnly.count
             let lines = CodexMCPTables.dropping(macOnly, from: text).split(separator: "\n", omittingEmptySubsequences: false)
@@ -305,7 +334,7 @@ public enum BoxHomeStaging {
                     kept.append(String(line))
                 }
             }
-            return (Data(kept.joined(separator: "\n").utf8), masked)
+            return (Data(CodexMCPTables.reachingTheBoxProxy(kept.joined(separator: "\n")).utf8), masked)
         case .openCodeConfig:
             return BoxOpenCodeHome.filtered(data)
         }
@@ -346,12 +375,21 @@ public enum BoxHomeStaging {
         return dropped
     }
 
-    /// `${VAR}` or `$VAR`: the box's own environment fills it, not a copied value.
+    /// `${VAR}`, `$VAR` or OpenCode's `{env:VAR}`: the box's own environment
+    /// fills it, not a copied value.
     static func isReference(_ value: Any?) -> Bool {
         guard let text = value as? String else { return false }
         return text.hasPrefix("${") && text.hasSuffix("}") || (text.hasPrefix("$") && text.dropFirst().allSatisfy {
             $0.isLetter || $0.isNumber || $0 == "_"
-        })
+        }) || isOpenCodeReference(text)
+    }
+
+    /// OpenCode's `{env:VAR}` substitution. Not `{file:...}`: that copies a
+    /// file's contents, which may be a Mac secret file.
+    static func isOpenCodeReference(_ text: String) -> Bool {
+        guard text.hasPrefix("{env:"), text.hasSuffix("}") else { return false }
+        let name = text.dropFirst(5).dropLast()
+        return name.isEmpty == false && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
     }
 
     static func json(_ object: [String: Any]) -> Data? {
@@ -364,7 +402,11 @@ public enum BoxHomeStaging {
     public static func liveSource(hostHome: String) -> BoxHomeSource {
         BoxHomeSource(
             readFile: { relative in readRegularFile("\(hostHome)/\(relative)", relative: relative) },
-            listTree: { relative in listRegularFiles(hostHome: hostHome, relative: relative) })
+            listTree: { relative in listRegularFiles(hostHome: hostHome, relative: relative) },
+            listSkills: { root in BoxSkillStaging.listSkills(hostHome: hostHome, root: root) },
+            readSkillFile: { root, name, file in
+                BoxSkillStaging.readSkillFile(hostHome: hostHome, root: root, name: name, file: file)
+            })
     }
 
     static func safeRelative(_ path: String) -> Bool {
@@ -494,5 +536,25 @@ package enum MacOnlyCommand {
         if macPaths.contains(where: { text.contains($0) }) || text == "~" { return true }
         let first = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
         return macPrograms.contains((first as NSString).lastPathComponent)
+    }
+
+    /// A URL server on the Mac's own loopback (`http://127.0.0.1:3000/mcp`).
+    /// In the box, loopback is the VM's, so the server is out of reach there
+    /// as surely as a Mac program is: rv's bridge stands in for it.
+    package static func loopbackURL(_ text: String) -> Bool {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)),
+            let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        else { return false }
+        return host == "localhost" || host == "::1" || host.hasPrefix("127.")
+    }
+
+    /// An MCP server entry, by its `command` string and `args` or else its
+    /// `url`, that only the Mac can reach (``BoxMCPReach``).
+    package static func server(command: Any?, arguments: Any? = nil, url: Any?) -> Bool {
+        if let command = command as? String {
+            return BoxMCPReach.macOnly(command: command, arguments: (arguments as? [Any])?.compactMap { $0 as? String } ?? [])
+        }
+        return (url as? String).map(loopbackURL) ?? false
     }
 }

@@ -177,7 +177,7 @@ struct KeepTests {
         #expect(outcome.text == """
             ◆ rv an OpenAI key, from your clipboard
             ✕ OpenAI turned it down (401) · nothing kept
-            → copy a fresh key, then rv keys add
+            > Copy a fresh key, then: rv keys add
 
             """)
         #expect(stored(fixture, "OPENAI_API_KEY") == nil)
@@ -208,7 +208,7 @@ struct KeepTests {
         let again = await run(clipboard: FakeClipboard(FakeKeys.stripeLive), fixture: fixture)
         #expect(again == KeepRun.Outcome(text: """
             ◐ rv already keeps STRIPE_SECRET_KEY · nothing changed
-            → rv keys add STRIPE_SECRET_KEY
+            > Replace it: rv keys add STRIPE_SECRET_KEY
 
             """, code: 1))
         #expect(stored(fixture, "STRIPE_SECRET_KEY") == Data(FakeKeys.stripeTest.utf8))
@@ -250,7 +250,7 @@ struct KeepTests {
         let unknown = await run(clipboard: FakeClipboard("zz-" + String(repeating: "q1w2", count: 8)), fixture: fixture)
         #expect(unknown == KeepRun.Outcome(text: """
             ✕ rv can't tell whose key this is · nothing kept
-            → rv secrets add NAME
+            > Name it: rv secrets add NAME
 
             """, code: 1))
         let words = await run(clipboard: FakeClipboard("meeting notes for tuesday"), fixture: fixture)
@@ -278,26 +278,28 @@ struct KeepTests {
         #expect(clipboard.contents.withLock { $0 } == FakeKeys.stripeTest)
     }
 
-    /// The terminal gate is not proof of the owner (markers unset, a pty
-    /// faked under `script`): Touch ID or the password still decides.
-    @Test func theOwnerCheckDecidesEvenAtATerminal() async throws {
+    /// A new name loses nothing, so it keeps with no owner check. Replacing
+    /// a kept key does check: the terminal gate is not proof of the owner
+    /// (markers unset, a pty faked under `script`), Touch ID or the password decides.
+    @Test func onlyReplacingAKeptKeyChecksTheOwner() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        let clipboard = FakeClipboard(FakeKeys.stripeTest)
         let asked = Mutex<[String]>([])
         let refusing = KeepOwnerCheck { summary in
             asked.withLock { $0.append(summary) }
             return "rv: owner check refused"
         }
-        let outcome = await run(clipboard: clipboard, fixture: fixture, owner: refusing)
-        #expect(outcome == KeepRun.Outcome(text: """
-            ◆ rv a Stripe test key, from your clipboard
-            ✕ rv: owner check refused · nothing kept
+        let first = await run(clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture, owner: refusing)
+        #expect(first.code == 0)
+        #expect(asked.withLock { $0 }.isEmpty)
+        #expect(stored(fixture, "STRIPE_SECRET_KEY") == Data(FakeKeys.stripeTest.utf8))
 
-            """, code: OwnerConfirmation.refusalExitCode))
-        #expect(asked.withLock { $0 } == ["keep STRIPE_SECRET_KEY in rv (from your clipboard)"])
-        #expect(stored(fixture, "STRIPE_SECRET_KEY") == nil)
-        #expect(clipboard.contents.withLock { $0 } == FakeKeys.stripeTest)
+        let again = FakeClipboard(FakeKeys.stripeTest)
+        let replace = await run("STRIPE_SECRET_KEY", clipboard: again, fixture: fixture, owner: refusing)
+        #expect(replace.code == OwnerConfirmation.refusalExitCode)
+        #expect(replace.text.hasSuffix("✕ rv: owner check refused · nothing kept\n"))
+        #expect(asked.withLock { $0 } == ["replace your STRIPE_SECRET_KEY key"])
+        #expect(again.contents.withLock { $0 } == FakeKeys.stripeTest)
     }
 
     /// A key kept for another host (an Azure OpenAI gateway), whose shape rv

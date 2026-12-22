@@ -13,13 +13,13 @@ public struct TestRenderer: FrameRenderer {
         lines.append("")
         let briefing = denyBriefing(model)
         if let pack = briefing.pack {
-            lines += labeledField("Pack", pack, valueSlot: palette.heading, palette: palette, width: width)
+            lines += labeledField("Pack", pack, valueSlot: .name, palette: palette, width: width)
         }
         if let pattern = briefing.pattern {
-            lines += labeledField("Pattern", pattern, valueSlot: palette.mark, palette: palette, width: width)
+            lines += labeledField("Pattern", pattern, valueSlot: .warn, palette: palette, width: width)
         }
         if let reason = briefing.reason {
-            lines += labeledField("Reason", reason, valueSlot: "", palette: palette, width: width)
+            lines += labeledField("Reason", reason, valueSlot: .plain, palette: palette, width: width)
         }
         if let explanation = model.explanation {
             lines += labeledExplanation(
@@ -29,11 +29,11 @@ public struct TestRenderer: FrameRenderer {
             )
         }
         if let source = model.source {
-            lines += labeledField("Source", source, valueSlot: palette.muted, palette: palette, width: width)
+            lines += labeledField("Source", source, valueSlot: .detail, palette: palette, width: width)
         }
         lines.append(resultLine(model, palette: palette))
         if let note = model.observeNote {
-            lines += labeledField(observeNoteLabel, note, valueSlot: "", palette: palette, width: width)
+            lines += labeledField(observeNoteLabel, note, valueSlot: .plain, palette: palette, width: width)
         }
         return lines
     }
@@ -59,7 +59,7 @@ private func commandBlock(_ model: TestViewModel, palette: Palette, width: Int) 
         width: budget
     )
     var lines = [
-        paint(commandLabel, slot: palette.muted, reset: palette.reset)
+        Ink(palette).detail(commandLabel)
             + paintedCommand(
                 window.display,
                 start: window.start,
@@ -71,7 +71,7 @@ private func commandBlock(_ model: TestViewModel, palette: Palette, width: Int) 
         let caretCount = max(1, end - start)
         let caretPad = String(repeating: " ", count: commandLabel.count + start)
         let carets = String(repeating: "^", count: caretCount)
-        lines.append(caretPad + paint(carets, slot: palette.deny, reset: palette.reset))
+        lines.append(caretPad + Ink(palette).bad(carets))
         if let label = model.matchedLabel {
             lines += matchedLabelLines(label: label, hang: caretPad, palette: palette, width: width)
         }
@@ -86,14 +86,14 @@ private func matchedLabelLines(label: String, hang: String, palette: Palette, wi
     if hung.count <= width {
         return [
             hang
-                + paint(connector, slot: palette.muted, reset: palette.reset)
-                + paint(body, slot: palette.mark, reset: palette.reset)
+                + Ink(palette).detail(connector)
+                + Ink(palette).warn(body)
         ]
     }
     let fallback = String(repeating: " ", count: commandLabel.count)
     let chunks = wrapLine(connector + body, width: max(16, width - fallback.count))
     return chunks.map { chunk in
-        fallback + paint(chunk, slot: palette.mark, reset: palette.reset)
+        fallback + Ink(palette).warn(chunk)
     }
 }
 
@@ -112,7 +112,7 @@ private func paintedCommand(
     let before = String(display[..<lower])
     let matched = String(display[lower..<upper])
     let after = String(display[upper...])
-    return before + paint(matched, slot: palette.deny, reset: palette.reset) + after
+    return before + Ink(palette).bad(matched) + after
 }
 
 private func windowCommand(
@@ -189,34 +189,34 @@ private func clampedSpan(
 private func labeledField(
     _ label: String,
     _ value: String,
-    valueSlot: String,
+    valueSlot: Tone,
     palette: Palette,
     width: Int
 ) -> [String] {
     let prefix = "\(label): "
-    let paintedPrefix = paint(prefix, slot: palette.muted, reset: palette.reset)
+    let paintedPrefix = Ink(palette).detail(prefix)
     let budget = max(16, width - prefix.count)
     let chunks = wrapLine(value, width: budget)
     guard let first = chunks.first else {
         return [paintedPrefix]
     }
-    var lines = [paintedPrefix + paint(first, slot: valueSlot, reset: palette.reset)]
+    var lines = [paintedPrefix + Ink(palette).paint(first, valueSlot)]
     for chunk in chunks.dropFirst() {
-        lines.append(proseHang + paint(chunk, slot: valueSlot, reset: palette.reset))
+        lines.append(proseHang + Ink(palette).paint(chunk, valueSlot))
     }
     return lines
 }
 
 private func labeledExplanation(_ body: [String], palette: Palette, width: Int) -> [String] {
     guard !body.isEmpty else {
-        return [paint("Explanation:", slot: palette.muted, reset: palette.reset)]
+        return [Ink(palette).detail("Explanation:")]
     }
     var lines: [String] = []
     let prefix = "Explanation: "
-    let paintedPrefix = paint(prefix, slot: palette.muted, reset: palette.reset)
+    let paintedPrefix = Ink(palette).detail(prefix)
     let firstBudget = max(16, width - prefix.count)
     if body[0].isEmpty {
-        lines.append(paint("Explanation:", slot: palette.muted, reset: palette.reset))
+        lines.append(Ink(palette).detail("Explanation:"))
     } else {
         let wrapped = wrapLine(body[0], width: firstBudget)
         if let head = wrapped.first {
@@ -238,7 +238,7 @@ private func labeledExplanation(_ body: [String], palette: Palette, width: Int) 
                 lines.append("")
             }
             lines.append("")
-            lines.append(proseHang + paint(line, slot: palette.silver, reset: palette.reset))
+            lines.append(proseHang + Ink(palette).detail(line))
             continue
         }
         if line.hasPrefix("• ") {
@@ -273,7 +273,7 @@ private func paintedPreview(_ line: String, palette: Palette, width: Int) -> [St
     guard let colon = line.firstIndex(of: ":") else { return nil }
     let title = String(line[...colon])
     let rest = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
-    let paintedTitle = paint(title, slot: palette.silver, reset: palette.reset)
+    let paintedTitle = Ink(palette).detail(title)
     if rest.isEmpty {
         return [proseHang + paintedTitle]
     }
@@ -291,21 +291,21 @@ private func paintedPreview(_ line: String, palette: Palette, width: Int) -> [St
 }
 
 private func resultLine(_ model: TestViewModel, palette: Palette) -> String {
-    let slot: String
+    let tone: Tone
     switch model.resultTone {
     case .allow:
-        slot = palette.allow
+        tone = .good
     case .deny:
-        slot = palette.deny
+        tone = .bad
     case .incomplete:
-        slot = palette.muted
+        tone = .detail
     }
-    let head = paint("Result: ", slot: palette.muted, reset: palette.reset)
+    let head = Ink(palette).detail("Result: ")
     // Observe words (`◐ Would stop (rule)`, `✕ Stopped (rule)`): the
     // glyph takes its own ink and the words read bold, as the artifact
     // draws an event head.
     if leadsWithGlyph(model.resultWord) {
-        return head + paintLeadingGlyph(model.resultWord, rest: palette.fact, palette: palette)
+        return head + paintLeadingGlyph(model.resultWord, rest: .name, palette: palette)
     }
-    return head + paint(model.resultWord, slot: slot, reset: palette.reset)
+    return head + Ink(palette).paint(model.resultWord, tone)
 }

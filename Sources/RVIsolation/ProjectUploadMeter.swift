@@ -35,20 +35,20 @@ final class ProjectUploadMeter: Sendable {
         var text: String {
             switch self {
             case .counting(let host, let total):
-                "rv: upload to \(host) (a host rv hasn't seen): \(total) bytes so far, passed"
+                "Upload to \(host), a host rv hasn't seen: \(total) bytes so far, passed"
             case .asked(let host, let total):
-                "rv: upload to \(host) passed \(UnknownHostUploadMeter.threshold / 1024) KB (\(total / 1024) KB); asking"
+                "Upload to \(host) passed \(UnknownHostUploadMeter.threshold / 1024) KB (\(total / 1024) KB); rv is asking you"
             case .askedAll(let host, let total):
-                "rv: uploads to hosts rv hasn't seen passed \(total / 1024) KB in all (now \(host)); asking"
+                "Uploads to hosts rv hasn't seen passed \(total / 1024) KB in all (now \(host)); rv is asking you"
             case .allowed(let host):
                 host == UnknownHostUploadMeter.allSites
-                    ? "rv: uploads to new hosts allowed for this project (each still asks past its own limit)"
-                    : "rv: uploads to \(host) allowed for this project"
+                    ? "Uploads to new hosts allowed for this project (each still asks past its own limit)"
+                    : "Uploads to \(host) allowed for this project"
             case .refused(let host):
                 host == UnknownHostUploadMeter.allSites
-                    ? "rv: uploads to new hosts refused for this project"
-                    : "rv: uploads to \(host) refused for this project"
-            case .unavailable(let host): "rv: upload to \(host) held: no one to ask, refused"
+                    ? "Uploads to new hosts refused for this project"
+                    : "Uploads to \(host) refused for this project"
+            case .unavailable(let host): "Upload to \(host) refused: rv had no one to ask"
             }
         }
     }

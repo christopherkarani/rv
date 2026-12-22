@@ -51,8 +51,24 @@ extension SetupRun {
         // Motion only for a person at a terminal (`InkMotion.allowed`): the
         // caller says stdout is one; CI, RV_NO_MOTION and a dumb TERM say no.
         let moves = animate && streams && InkMotion.allowed(environment: CLIProcess.environment(), isTerminal: true)
-        let steps = InkSteps(palette: palette, animate: moves, write: write ?? { _ in })
+        var steps = InkSteps(palette: palette, animate: moves, write: write ?? { _ in })
+        if moves {
+            steps.columns = terminalColumns(isTerminal: true)
+            steps.screenRows = terminalRows(isTerminal: true)
+        } else if streams, isatty(STDOUT_FILENO) == 1 {
+            // No motion, but a terminal still has a width lines must fit.
+            steps.columns = terminalColumns(isTerminal: true)
+        }
+        // install.sh drew the bold header (B13): its steps indent two, so
+        // rv's do too, in a pipe as on a terminal.
+        let installPainted = story == .fresh
+            ? InstallPainted.fromEnvironment(CLIProcess.environment(), columns: steps.columns) : nil
+        if installPainted != nil { steps.margin = "  " }
         var screen = SetupScreen(steps: steps, story: story, version: ProductVersion.semver)
+        screen.fromInstaller = installPainted != nil
+        // A plain uninstall kept the data and left a note: coming back (B12).
+        if story == .fresh { screen.returning = LeftNote.read(configDirectory: layout.configDirectory) }
+        if moves { screen.painted = installPainted }
         let tail = env.rvdLogTail
         screen.rvdSaid = tail
 
@@ -71,9 +87,13 @@ extension SetupRun {
         }
 
         let report = performed.report
-        let findings = SetupFindings.make(
+        var findings = SetupFindings.make(
             before: performed.before, report: report, recorded: recorded, story: story, layout: layout,
             hookFiles: hookFiles, now: Date())
+        let hookFilesAfter = SetupFindings.hookFiles(layout: layout, files: files)
+        findings.changedOnDisk = findings.wrote.filter { host in
+            performed.before.state(for: host) != .wired || hookFiles[host] != hookFilesAfter[host]
+        }
         let summary: String? = if case .upgrade = story {
             SetupSummary.line(agents: findings.guarded.count, layout: layout, files: files, now: Date())
         } else {
@@ -89,7 +109,21 @@ extension SetupRun {
                 proven = screen.testStop(
                     observing: GuardConfig.read(home: env.home).machineMode == .observe, proof)
             }
-            if proven {
+            if proven, story == .fresh {
+                // Fresh install (bold pass): the proof folds into the
+                // verdict, then what was found, the promise, one next step.
+                screen.freshVerdict(findings)
+                if watchModeGone { screen.watchModeGone() }
+                if let parts = InstallBoxParts.fromEnvironment(CLIProcess.environment()) {
+                    screen.boxParts(parts)
+                }
+                let painted = screen.painted ?? InstallPainted.fromEnvironment(CLIProcess.environment(), columns: 0)
+                InstallRecord.add(nil, configDirectory: layout.configDirectory)
+                if screen.returning != nil { LeftNote.remove(configDirectory: layout.configDirectory) }
+                screen.freshEnd(
+                    found: env.found(), things: env.takeBackCount(), newTab: painted?.pathAdded ?? false,
+                    findings: findings)
+            } else if proven {
                 screen.verdict(findings, seconds: Date().timeIntervalSince(startedAt ?? began))
                 if watchModeGone { screen.watchModeGone() }
                 screen.after(findings)

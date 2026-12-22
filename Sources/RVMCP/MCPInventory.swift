@@ -219,7 +219,8 @@ public struct MCPHostFile: Sendable, Equatable {
             return standard
         case .codexUser:
             return .codexTOML
-        case .opencodeUser, .opencodeUserJSONC, .opencodeProject:
+        case .opencodeUser, .opencodeUserJSONC, .opencodeProject, .opencodeProjectJSONC, .opencodeProjectDirectory,
+             .opencodeProjectDirectoryJSONC:
             return .json(keyPath: ["mcp"], lenient: true, opencode: true)
         case .vscodeUser, .vscodeProject:
             return .json(keyPath: ["servers"], lenient: true, opencode: false)

@@ -344,7 +344,7 @@ struct HookAdmissionTests {
             slowLog: SlowHookLog(write: { line in lines.withLock { $0.append(line) } }), admission: gate)
         let json = try #require(JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any])
         #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("timed out"))
+        #expect(reply.stdout.contains("rv didn't answer in time, so nothing ran"))
         #expect(lines.withLock { $0 }.contains { $0.contains("turned away (busy)") })
         gate.release(held)
     }

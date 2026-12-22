@@ -6,7 +6,7 @@ import Glibc
 import Foundation
 
 /// Codex's ChatGPT sign-in, held by rv (pieces 3.2, 3.3). Offered by
-/// `rv auth login codex` (Chris approved it after the lawyer's read of
+/// `rv auth codex login` (Chris approved it after the lawyer's read of
 /// OpenAI's terms; `docs/plans/box-logins-spike.md`).
 ///
 /// rv's session is its own: rv runs the official `codex login` with
@@ -156,13 +156,28 @@ public enum CodexChatGPTLogin {
         guard let refresh = tokens["refresh_token"] as? String, OAuthTokenMinter.usableToken(refresh) else {
             return .failure(.missing("tokens.refresh_token"))
         }
-        let claims = (tokens["id_token"] as? String).flatMap(jwtClaims)
-        let auth = claims?["https://api.openai.com/auth"] as? [String: Any]
-        guard let account = (tokens["account_id"] as? String) ?? (auth?["chatgpt_account_id"] as? String),
-            safeClaim(account)
+        let claims = (tokens["id_token"] as? String).map(authClaims)
+        guard let account = (tokens["account_id"] as? String) ?? claims?.account, safeClaim(account)
         else { return .failure(.missing("account id")) }
+        return .success(Session(refreshToken: refresh, accountID: account, planType: claims?.plan))
+    }
+
+    /// The account an access token rv minted names: OpenAI's access tokens
+    /// carry the same `https://api.openai.com/auth` claims as the id token.
+    /// For a sign-in whose account record is gone (``accountFile``), so
+    /// boxes do not lose the login without a word. Host-side only.
+    public static func account(fromReleased value: SecretValue) -> Account? {
+        let token = OAuthAccessToken(value)?.token ?? value
+        let claims = authClaims(String(decoding: token.bytes, as: UTF8.self))
+        return claims.account.flatMap { Account(accountID: $0, planType: claims.plan) }
+    }
+
+    /// The account id and plan (a safe one, else none) in a token's
+    /// `https://api.openai.com/auth` claims.
+    static func authClaims(_ token: String) -> (account: String?, plan: String?) {
+        let auth = jwtClaims(token)?["https://api.openai.com/auth"] as? [String: Any]
         let plan = (auth?["chatgpt_plan_type"] as? String).flatMap { safeClaim($0) ? $0 : nil }
-        return .success(Session(refreshToken: refresh, accountID: account, planType: plan))
+        return (auth?["chatgpt_account_id"] as? String, plan)
     }
 
     /// The `oauth` source the gateway refreshes from, host-side. Nil only
@@ -177,9 +192,9 @@ public enum CodexChatGPTLogin {
     }
 
     /// The box's `~/.codex/auth.json`: both tokens are placeholders, the
-    /// id token is unsigned and carries only the account id and plan, and
-    /// `last_refresh` is launch time so Codex does not try to refresh for
-    /// days. A refresh it tries anyway sends only a placeholder.
+    /// id token is unsigned (`unsignedJWT`) and carries only the account id
+    /// and plan, and `last_refresh` is launch time so Codex does not try to
+    /// refresh for days. A refresh it tries anyway sends only a placeholder.
     public static func boxAuthFile(
         accessPlaceholder: String, refreshPlaceholder: String, session: Session, now: Date
     ) -> Data? {
@@ -228,13 +243,19 @@ public enum CodexChatGPTLogin {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    /// `alg: none`, empty signature: it proves nothing and is worth nothing.
+    /// `alg: none` and a fixed signature segment: it proves nothing and is
+    /// worth nothing. Codex (0.174, `token_data.rs` `decode_jwt_payload`)
+    /// refuses an id token with an empty segment, and an unreadable
+    /// `auth.json` stops it at start, so the segment is never empty.
     static func unsignedJWT(claims: [String: Any]) -> String? {
         guard let header = try? JSONSerialization.data(withJSONObject: ["alg": "none", "typ": "JWT"], options: .sortedKeys),
             let body = try? JSONSerialization.data(withJSONObject: claims, options: .sortedKeys)
         else { return nil }
-        return base64URL(header) + "." + base64URL(body) + "."
+        return base64URL(header) + "." + base64URL(body) + "." + placeholderSignature
     }
+
+    /// `rv-stand-in`, base64url: a signature segment that is not a signature.
+    static let placeholderSignature = BoxHomeStage.codexStandInSignature
 
     static func base64URL(_ data: Data) -> String {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
@@ -251,5 +272,15 @@ public enum CodexChatGPTLogin {
     static func safeClaim(_ text: String) -> Bool {
         (1...128).contains(text.utf8.count)
             && text.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 95 }
+    }
+}
+
+extension OAuthSource {
+    /// rv's own ChatGPT sign-in (`rv auth codex login`): Codex's client, its
+    /// token endpoint and rv's own refresh-token item. rv ran that sign-in in
+    /// its own folder, so no other app holds this grant.
+    var isRvsOwnGrant: Bool {
+        refreshToken == CodexChatGPTLogin.refreshItem && clientID == CodexChatGPTLogin.clientID
+            && tokenURL == CodexChatGPTLogin.tokenURL
     }
 }

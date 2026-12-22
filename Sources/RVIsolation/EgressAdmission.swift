@@ -48,6 +48,14 @@ enum EgressAdmissionVerdict: Sendable, Equatable {
     /// `admitted` never carries `allowedIPs`: an unlisted host dials public
     /// unicast only.
     indirect case audited(EgressAdmissionVerdict)
+
+    /// The ladder already refused it.
+    var refuses: Bool {
+        switch self {
+        case .deny: true
+        case .tunnel, .forward, .audited: false
+        }
+    }
 }
 
 /// Pure admission ladder shared by both request shapes. Order (SEC-001):

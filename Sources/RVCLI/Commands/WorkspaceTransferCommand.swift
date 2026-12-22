@@ -79,9 +79,13 @@ enum WorkspaceTransferRun {
         let hostSource = absolute(source)
         let target = destination ?? URL(fileURLWithPath: hostSource).lastPathComponent
         let resolved = try resolvedParent(of: hostSource)
+        // Kept (not cut): a box can reach the network, and only rv's own
+        // folder is refused below, so this sheet is what stops an agent
+        // sending ~/.ssh or a key file into a box.
         try await OwnerConfirmation.require(
             "upload \(WorkspaceTransfer.escaped(resolved.display)) into the workspace at \(project) as \(WorkspaceTransfer.escaped(target))"
-                + (gitignore ? "" : ", ignoring .gitignore")
+                + (gitignore ? "" : ", ignoring .gitignore"),
+            sheet: "copy \(sheetPath(resolved.display)) into the box"
         )
         let workspace = try liveWorkspaceVolume(project)
         var request = WorkspaceUploadRequest(
@@ -107,7 +111,8 @@ enum WorkspaceTransferRun {
         let resolved = try resolvedParent(of: hostDestination)
         try await OwnerConfirmation.require(
             "download \(WorkspaceTransfer.escaped(source)) from the workspace at \(project) to \(WorkspaceTransfer.escaped(resolved.display))"
-                + (gitignore ? "" : ", ignoring .gitignore")
+                + (gitignore ? "" : ", ignoring .gitignore"),
+            sheet: "copy \(sheetPath(resolved.display)) out of the box"
         )
         let workspace = try liveWorkspaceVolume(project)
         var request = WorkspaceDownloadRequest(
@@ -143,6 +148,19 @@ enum WorkspaceTransferRun {
         let parent = String(cString: real)
         free(real)
         return (parent, (parent == "/" ? "" : parent) + "/" + url.lastPathComponent)
+    }
+
+    /// A path for the Touch ID sheet: the folder too, never just the name
+    /// (`~/.ssh/config`, not `config`), home as `~`, escaped, and cut in the
+    /// middle past 34 characters so the sheet line stays under rvd's limit.
+    static func sheetPath(_ path: String, home: String? = CLIProcess.home()?.rawValue) -> String {
+        var shown = path
+        if let home, home.count > 1, shown == home || shown.hasPrefix(home + "/") {
+            shown = "~" + shown.dropFirst(home.count)
+        }
+        let escaped = WorkspaceTransfer.escaped(shown)
+        guard escaped.count > 34 else { return escaped }
+        return String(escaped.prefix(12)) + "…" + String(escaped.suffix(21))
     }
 
     /// Relative to the shell's directory, not standardized: a `..` the

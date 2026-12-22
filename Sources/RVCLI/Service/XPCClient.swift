@@ -158,7 +158,14 @@ public struct XPCServiceTransport: ServiceTransport {
     }
 
     private func perform(_ body: Data, timeoutMs: Int, on client: XPCEvaluateClient) async throws -> Data {
-        try await withThrowingTaskGroup(of: Data.self) { group in
+        #if DEBUG
+        // A debug build run under a scratch HOME (the test suites), or with a
+        // scratch home handed in through `CLIProcess`, never reaches the
+        // owner's running rvd: it would judge and log the test's commands in
+        // the owner's real log. It reads as rvd being down.
+        if OwnerHomeIsolation.onScratchHome() { throw ServiceTransportError.connectFailed }
+        #endif
+        return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 try await client.perform(body)
             }

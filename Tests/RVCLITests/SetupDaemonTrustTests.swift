@@ -30,7 +30,7 @@ func setup_untrustedRvd_refusesBeforeWritingAnything(force: Bool) throws {
 
         #expect(outcome.exitCode != 0)
         #expect(outcome.stdout.isEmpty)
-        #expect(outcome.stderr.contains("rv setup failed: hooks would reject the installed rvd"))
+        #expect(outcome.stderr.contains("✕ Hooks would reject the installed rvd"))
         #expect(outcome.stderr.contains(untrusted.reason!))
         #expect(outcome.stderr.contains("RV_RELEASE_SIGN=1 Scripts/release.sh"))
         #expect(outcome.stderr.contains("sudo rm '/Library/Application Support/RV/peer-trust.json'"))
@@ -68,6 +68,6 @@ func setup_untrustedRvd_refusesBeforeWritingAnything(force: Bool) throws {
         let outcome = SetupRun.setup(environment)
         #expect(outcome.exitCode == EX_UNAVAILABLE)
         #expect(outcome.stderr.contains("rvd not found"))
-        #expect(outcome.stderr.contains("hooks would reject") == false)
+        #expect(outcome.stderr.contains("Hooks would reject") == false)
     }
 }

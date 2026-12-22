@@ -147,8 +147,8 @@ struct JudgeLateHookDoorTests {
     }
 
     /// The judge goes late at the cutoff `JudgeAdmission` keeps for it
-    /// (`expiresAt - replyMargin`): review, pending row and unlock code all
-    /// land, and the judge-late row is logged.
+    /// (`expiresAt - replyMargin`): the stop goes out in time, with no
+    /// pending row or unlock code (no asks), and the judge-late row is logged.
     @Test func aStuckPredictionRepliesReviewWithAPendingRowInsideTheBudget() async throws {
         let rig = try Self.rig(handBack: { $0 - JudgeAdmission.replyMargin })
         defer { rig.remove() }
@@ -157,11 +157,12 @@ struct JudgeLateHookDoorTests {
 
         // The door handed the judge this request's hook deadline.
         #expect(rig.judge.seenDeadline == rig.deadline.expiresAt)
-        // A review, not the timeout deny: every side effect landed in time.
+        // The plain stop, not the timeout deny: it landed in time.
         #expect(rig.deadline.requiresTimeoutReply == false)
-        #expect(reply.stdout.contains("timed out") == false)
-        #expect(try await rig.pending.list(now: Self.now).count == 1)
-        #expect(Self.unlockRows(rig).isEmpty == false)
+        #expect(reply.stdout.contains("rv didn't answer in time") == false)
+        #expect(reply.stdout.contains("✕ Stopped · "), "\(reply.stdout)")
+        #expect(try await rig.pending.list(now: Self.now).isEmpty)
+        #expect(Self.unlockRows(rig).isEmpty)
         let home = try #require(HomeDirectory(validating: rig.homeURL.path))
         let row = try #require(try judgeLog(home).first)
         #expect(row["note"] as? String == "judge-late; context: partial")
@@ -178,7 +179,7 @@ struct JudgeLateHookDoorTests {
 
         #expect(rig.judge.seenDeadline == rig.deadline.expiresAt)
         #expect(rig.deadline.requiresTimeoutReply)
-        #expect(reply.stdout.contains("timed out"))
+        #expect(reply.stdout.contains("rv didn't answer in time, so nothing ran"))
         #expect(try await rig.pending.list(now: Self.now).isEmpty)
         #expect(Self.unlockRows(rig).isEmpty)
     }

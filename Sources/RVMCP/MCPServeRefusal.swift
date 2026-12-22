@@ -144,7 +144,7 @@ public struct MCPServeRefusal: Error, Sendable, Equatable {
 
     /// The two lines the agent sees, in the v6 "off" frame's words.
     public var agentMessage: String {
-        "✕ \(subject) off · \(reason) · nothing ran\n→ ask your user: \(next)"
+        "✕ \(subject) off · \(reason) · nothing ran\n> Ask your user: \(next)"
     }
 
     /// JSON-RPC server error (implementation-defined range).

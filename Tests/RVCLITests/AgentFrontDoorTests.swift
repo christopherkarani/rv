@@ -10,6 +10,29 @@ import Testing
 
 @Suite("rv claude, rv codex, rv agy")
 struct AgentFrontDoorTests {
+    /// Codex's detached app-server cannot start in the cage: there it runs
+    /// without one. The micro-VM and other agents keep their words as typed.
+    @Test func codexInTheCageRunsWithoutItsBackgroundServer() {
+        let knows = { true }
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["resume", "x"], knowsNoDaemon: knows)
+            == ["--no-daemon", "resume", "x"])
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["--no-daemon"], knowsNoDaemon: knows)
+            == ["--no-daemon"])
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .linux, arguments: [], knowsNoDaemon: knows) == [])
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "claude", wall: .cage, arguments: [], knowsNoDaemon: knows) == [])
+        // An older Codex (0.142) refuses the flag: it starts as typed.
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["x"], knowsNoDaemon: { false })
+            == ["x"])
+    }
+
+    /// A window whose folder was replaced and whose shell names none: rv
+    /// says so instead of starting somewhere it guessed.
+    @Test func aWindowWithNoFolderIsToldToCdBack() {
+        let refusal = BoxAgentFrontDoor.folderGone(agent: "claude")
+        #expect(refusal.text.contains("This window's folder no longer exists"))
+        #expect(refusal.fix == "cd into the project folder, then run rv claude again")
+    }
+
     @Test func theFrontDoorsParseAndPassEveryWordThrough() throws {
         let claude = try #require(try RV.parseAsRoot(["claude", "--resume", "-p", "fix it"]) as? ClaudeCommand)
         #expect(claude.agentArguments == ["--resume", "-p", "fix it"])
@@ -83,7 +106,7 @@ struct AgentFrontDoorTests {
     @Test func theFirstRunReadsLikeOneHeaderAndCheckLines() {
         let plain = BoxInk.palette(isTerminal: false, environment: [:])
         #expect(BoxFrontDoorLines.header(agent: "claude", project: "/Users/a/rv_test", home: "/Users/a", palette: plain)
-            == "◆ rv claude  ~/rv_test\n")
+            == "rv claude · ~/rv_test\n")
         #expect(BoxFrontDoorLines.readyLines(wall: .linux, seconds: 2.14, firstStart: false, next: nil, palette: plain)
             == "✓ Box ready  Linux micro-VM  [2.1s]\n")
         let first = BoxFrontDoorLines.readyLines(wall: .linux, seconds: 3, firstStart: true, next: nil, palette: plain)
@@ -141,7 +164,7 @@ struct AgentFrontDoorTests {
     }
 }
 
-@Suite("rv auth login codex (ChatGPT)")
+@Suite("rv auth codex login (ChatGPT)")
 struct LoginCodexChatGPTTests {
     static let idToken: String = {
         let claims: [String: Any] = ["https://api.openai.com/auth": ["chatgpt_account_id": "acct_42", "chatgpt_plan_type": "plus"]]
@@ -204,6 +227,40 @@ struct LoginCodexChatGPTTests {
             #expect(String(decoding: data, as: UTF8.self).contains("rt_REAL_refresh") == false, "\(file)")
         }
         #expect(LoginFirstRun.offer(agentName: "codex", executable: "codex", configuration: configuration, atTerminal: true) == nil)
+        // A launch reads the record rv kept, with nothing to say.
+        var notes: [String] = []
+        #expect(LoginCodexChatGPT.account(configuration: configuration, environment: environment, say: { notes.append($0) })
+            == CodexChatGPTLogin.Account(accountID: "acct_42", planType: "plus"))
+        let empty = try SecretsConfiguration.decode(Data(#"{"version":1,"secrets":[]}"#.utf8)).get()
+        _ = unlink(CodexChatGPTLogin.accountFile(configDirectory: fixture.directory).path)
+        #expect(LoginCodexChatGPT.account(configuration: empty, environment: environment, say: { notes.append($0) }) == nil)
+        #expect(notes.isEmpty)
+        // A sign-in ChatGPT refused (rv's recorded block): the box starts
+        // without it, with one line naming the fix.
+        let block = OAuthRefreshBlock.stateFile(item, configDirectory: fixture.directory)
+        try FileManager.default.createDirectory(at: block.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"recovery":"reauthorize","token":"old"}"#.utf8).write(to: block)
+        #expect(LoginCodexChatGPT.account(configuration: configuration, environment: environment, say: { notes.append($0) }) == nil)
+        #expect(notes.count == 1 && notes.first?.contains("sign in once more: rv auth codex login") == true)
+        #expect(LoginCodexChatGPT.account(configuration: empty, environment: environment, say: { notes.append($0) }) == nil)
+        #expect(notes.count == 1)
+        // Codex says it itself, as a stop before the box (`codexRefusal`).
+        #expect(LoginCodexChatGPT.account(
+            configuration: configuration, environment: environment, sayRefused: false, say: { notes.append($0) }) == nil)
+        #expect(notes.count == 1)
+        #expect(LoginCodexChatGPT.refused(configuration: configuration, environment: environment))
+        #expect(LoginCodexChatGPT.refused(configuration: empty, environment: environment) == false)
+        // A refused sign-in is offered again in place, at a terminal.
+        #expect(LoginFirstRun.offer(
+            agentName: "codex", executable: "codex", configuration: configuration, atTerminal: true,
+            codexAccount: CodexChatGPTLogin.Account(accountID: "acct_42", planType: "plus"), codexSignInRefused: true) == .codex)
+        #expect(LoginFirstRun.offer(
+            agentName: "codex", executable: "codex", configuration: configuration, atTerminal: false,
+            codexSignInRefused: true) == nil)
+        let stop = try #require(LoginCodexChatGPT.codexRefusal(held: ["RV_GIT_GITHUB"], refused: true))
+        #expect(stop.fix == "sign in once more: rv auth codex login")
+        #expect(LoginCodexChatGPT.codexRefusal(held: ["RV_GIT_GITHUB", "OPENAI_API_KEY"], refused: true) == nil)
+        #expect(LoginCodexChatGPT.codexRefusal(held: [], refused: false) == nil)
 
         // Logout takes the definition, the refresh token and the record.
         #expect(try LoginCodexChatGPT.logout(environment: environment).get() != nil)
@@ -309,6 +366,138 @@ struct BoxAgentProfileWiringTests {
         #expect(BoxAgentProfileWiring.plan(
             agent: "agy", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(profiles: [mine]),
             held: ["RV_GIT_GITHUB"]) == .attach(profileID: "main", secrets: ["RV_GIT_GITHUB"]))
+    }
+
+    /// The store refuses a profile that names a variable twice or stages
+    /// more than 16 secrets; the box then started with no login at all.
+    @Test func theWiredProfileStaysOneTheStoreAccepts() throws {
+        var mine = RuntimeResourceProfile(id: "main", projects: [Self.project], agents: ["opencode"])
+        mine.keychain = [RuntimeResourceProfile.KeychainEntry(service: "s", account: "a", env: "ANTHROPIC_API_KEY")]
+        mine.environment = [RuntimeResourceProfile.Environment(name: "OPENAI_API_KEY", hostVariable: "OPENAI_API_KEY")]
+        let wiring = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(profiles: [mine]),
+            held: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"])
+        #expect(wiring == .attach(profileID: "main", secrets: ["OPENROUTER_API_KEY"]))
+
+        let many = (1...20).map { "KEY_\($0)" }
+        guard case .create(let made) = BoxAgentProfileWiring.plan(
+            agent: "pi", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(), held: many)
+        else {
+            Issue.record("expected a new profile")
+            return
+        }
+        #expect(made.secrets == Array(many.prefix(16)))
+        let written = RuntimeResourcePolicyFile.encode(RuntimeResourcePolicy(profiles: [made]))
+        #expect((try? RuntimeResourcePolicyStore.decode(written).get()) != nil)
+    }
+
+    /// Chris's Mac, 19 Dec 2026: 32 profiles (the store's cap), nearly all
+    /// rv-made for test folders, so a new folder's profile was refused and
+    /// the box started with no logins. Folders now share one.
+    @Test func aNewFolderJoinsAProfileWithTheSameAgentAndSecrets() {
+        let other = RuntimeResourceProfile(
+            id: "box-opencode", projects: ["/Users/me/qa-1"], agents: ["opencode"], secrets: ["ANTHROPIC_API_KEY"],
+            managedBy: RuntimeResourceProfile.managedByRV)
+        let policy = RuntimeResourcePolicy(profiles: [other])
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: policy, held: ["ANTHROPIC_API_KEY"])
+            == .join(profileID: "box-opencode", project: Self.project))
+        // Other secrets, or a profile the user wrote: a profile of its own.
+        guard case .create = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: policy,
+            held: ["ANTHROPIC_API_KEY", "RV_GIT_GITHUB"])
+        else {
+            Issue.record("different secrets must not share")
+            return
+        }
+        var users = other
+        users.managedBy = nil
+        guard case .create = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(profiles: [users]),
+            held: ["ANTHROPIC_API_KEY"])
+        else {
+            Issue.record("a profile the user wrote is never joined")
+            return
+        }
+    }
+
+    /// A shared profile whose secrets would change for one folder: that
+    /// folder leaves it; the others keep theirs.
+    @Test func aFolderWhoseSecretsChangeLeavesASharedProfile() {
+        let shared = RuntimeResourceProfile(
+            id: "box-opencode", projects: ["/Users/me/qa-1", Self.project], agents: ["opencode"],
+            secrets: ["ANTHROPIC_API_KEY"], managedBy: RuntimeResourceProfile.managedByRV)
+        let wiring = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(profiles: [shared]),
+            held: ["ANTHROPIC_API_KEY", "RV_GIT_GITHUB"])
+        guard case .leave("box-opencode", Self.project, .create(let made)) = wiring else {
+            Issue.record("expected leave then create, got \(wiring)")
+            return
+        }
+        #expect(made.projects == [Self.project])
+        #expect(made.secrets == ["ANTHROPIC_API_KEY", "RV_GIT_GITHUB"])
+        #expect(made.id == "box-opencode-2")
+    }
+
+    /// A full file makes room only from rv-made profiles: gone folders are
+    /// forgotten and same-agent, same-secret profiles merge. The user's
+    /// profiles and the default stay as they are.
+    @Test func aFullFileMergesRvMadeProfilesAndForgetsGoneFolders() {
+        func made(_ id: String, _ project: String, secrets: [String] = ["ANTHROPIC_API_KEY"]) -> RuntimeResourceProfile {
+            RuntimeResourceProfile(
+                id: id, projects: [project], agents: ["opencode"], secrets: secrets,
+                managedBy: RuntimeResourceProfile.managedByRV)
+        }
+        let users = RuntimeResourceProfile(id: "mine", projects: ["/gone/mine"], agents: ["opencode"])
+        let policy = RuntimeResourcePolicy(
+            profiles: [made("a", "/qa/1"), users, made("b", "/qa/2"), made("c", "/gone/3"),
+                       made("d", "/qa/4", secrets: ["OPENAI_API_KEY"]), made("e", "/qa/5")],
+            defaultProfile: "e")
+        let compacted = BoxAgentProfileWiring.compacted(policy, exists: { $0.hasPrefix("/gone") == false })
+        #expect(compacted.profiles.map(\.id) == ["a", "mine", "d", "e"])
+        #expect(compacted.profiles[0].projects == ["/qa/1", "/qa/2"])
+        #expect(compacted.profiles[1] == users)
+        #expect(compacted.profiles[3].projects == ["/qa/5"])
+        #expect((try? RuntimeResourcePolicyStore.decode(RuntimeResourcePolicyFile.encode(compacted)).get()) != nil)
+    }
+
+    /// Through the real file: 32 rv-made profiles, one per test folder; a
+    /// new folder still gets its profile, and a file nothing frees says so.
+    @Test func applyMakesRoomInAFullFileOrSaysTooManyProfiles() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-wiring-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let full = RuntimeResourcePolicy(profiles: (1...32).map { index in
+            RuntimeResourceProfile(
+                id: "box-opencode-\(index)", projects: ["/qa/\(index)"], agents: ["opencode"],
+                secrets: ["KEY_\(index % 2)"], managedBy: RuntimeResourceProfile.managedByRV)
+        })
+        guard case .success = RuntimeResourcePolicyFile.write(full, configDirectory: directory) else {
+            Issue.record("could not write the fixture")
+            return
+        }
+        let wiring = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: full, held: ["OTHER_KEY"])
+        guard case .success = wiring.apply(configDirectory: directory, exists: { _ in true }) else {
+            Issue.record("a full file of rv's own profiles must make room")
+            return
+        }
+        let after = try RuntimeResourcePolicyStore.load(from: directory).get()
+        #expect(after.profiles.count == 3)
+        #expect(after.profiles.contains { $0.projects == [Self.project] && $0.secrets == ["OTHER_KEY"] })
+
+        let users = RuntimeResourcePolicy(profiles: (1...32).map { index in
+            RuntimeResourceProfile(id: "mine-\(index)", projects: ["/mine/\(index)"])
+        })
+        guard case .success = RuntimeResourcePolicyFile.write(users, configDirectory: directory) else {
+            Issue.record("could not write the fixture")
+            return
+        }
+        guard case .failure(let failure) = wiring.apply(configDirectory: directory, exists: { _ in true }) else {
+            Issue.record("nothing to free: the launch must say so")
+            return
+        }
+        #expect(failure.message.contains("too many box profiles"))
     }
 
     @Test func nothingHeldOrAnAmbiguousChoiceChangesNothing() {

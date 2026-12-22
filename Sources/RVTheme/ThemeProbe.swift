@@ -69,6 +69,11 @@ public struct ThemeProbe: Equatable, Sendable {
     /// Terminal background the palette is drawn for. `.dark` unless
     /// `BackgroundProbe` found a light one or `RV_THEME` said so.
     public var background: TerminalBackground
+    /// How many colours stdout's terminal draws (truecolor gets the exact
+    /// Vercel hues).
+    public var depth: ColorDepth
+    /// Links, tab progress, title and notifications (`TerminalPowers`).
+    public var powers: TerminalPowers
 
     public var stdinIsTTY: Bool { terminal.stdinIsTTY }
     public var stdoutIsTTY: Bool { terminal.stdoutIsTTY }
@@ -85,11 +90,30 @@ public struct ThemeProbe: Equatable, Sendable {
         terminal.isBrowseEligible && forbid.isBrowseEligible
     }
 
-    public init(terminal: TTYPair, forbid: OutputForbid, columns: Int = 80, background: TerminalBackground = .dark) {
+    public init(
+        terminal: TTYPair,
+        forbid: OutputForbid,
+        columns: Int = 80,
+        background: TerminalBackground = .dark,
+        depth: ColorDepth = .ansi256,
+        powers: TerminalPowers = .none
+    ) {
         self.terminal = terminal
         self.forbid = forbid
         self.columns = max(16, columns)
         self.background = background
+        self.depth = depth
+        self.powers = powers
+    }
+
+    /// The palette for this probe in `mode`: colour, background, depth and links.
+    public func palette(mode: OutputMode) -> Palette {
+        Palette(
+            for: ColorCapability(probe: self, mode: mode),
+            background: background,
+            depth: depth,
+            hyperlinks: powers.links && mode == .pretty
+        )
     }
 
     /// Spec-locked 10-field construction. Prefer `init(terminal:forbid:columns:)`.

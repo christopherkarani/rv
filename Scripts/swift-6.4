@@ -79,4 +79,18 @@ if [[ -z "$SWIFT" || ! -x "$SWIFT" ]]; then
 fi
 
 export PATH="$TOOLCHAIN_BIN:$PATH"
+
+# Build plans made before a restart name a Metal toolchain mount that is
+# gone (Scripts/drop-stale-metal-plans.sh).
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  scratch="$ROOT/.build"
+  prev=""
+  for arg in "$@"; do
+    if [[ "$prev" == "--scratch-path" ]]; then scratch="$arg"; fi
+    case "$arg" in --scratch-path=*) scratch="${arg#--scratch-path=}" ;; esac
+    prev="$arg"
+  done
+  "$ROOT/Scripts/drop-stale-metal-plans.sh" "$scratch"
+fi
+
 exec "$SWIFT" "$@"
