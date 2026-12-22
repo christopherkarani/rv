@@ -3,8 +3,8 @@ name: mutation
 # Mutation testing of the decision core (docs/mutation-testing.md). Here a
 # surviving mutant is a lead for a new test, filed from the merged report,
 # not a red build; mutation-pr.yml gates a PR's changed lines and reads
-# this workflow's merged report as the list of known survivors. A pull request that
-# changes the runner itself gets a small smoke run so the script is proved
+# this workflow's merged reports to tell which gaps main already has. A pull
+# request that changes the runner itself gets a small smoke run so the script is proved
 # against real `swift` before nightly depends on it.
 on:
   pull_request:
@@ -37,21 +37,32 @@ concurrency:
 env:
   # Nightly spends its budget on verdict flips and fail-closed guards first;
   # the other operators run on demand.
-  MODULE: ${{ inputs.module || 'RVEngine' }}
   OPERATORS: ${{ inputs.operators || 'deny-to-allow,indeterminate-to-allow,drop-early-return,negate-guard' }}
   MAX_MUTANTS: ${{ github.event_name == 'pull_request' && '4' || inputs.max_mutants }}
 
 jobs:
   mutate:
-    name: mutate ${{ matrix.shard }}/${{ strategy.job-total }}
+    name: mutate ${{ matrix.slice }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     strategy:
       fail-fast: false
+      # One shard on a pull request (smoke), eight otherwise. Nightly gives
+      # RVPacks one of the eight: its ~25 fail-closed mutants fit in a shard,
+      # and a ninth job would take a runner slot pull requests queue for.
       matrix:
-        # One shard on a pull request (smoke), eight otherwise.
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1]' || '[1,2,3,4,5,6,7,8]') }}
+        slice: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["RVEngine 1/1"]'
+          || github.event_name == 'schedule' && '["RVEngine 1/7","RVEngine 2/7","RVEngine 3/7","RVEngine 4/7","RVEngine 5/7","RVEngine 6/7","RVEngine 7/7","RVPacks 1/1"]'
+          || format('["{0} 1/8","{0} 2/8","{0} 3/8","{0} 4/8","{0} 5/8","{0} 6/8","{0} 7/8","{0} 8/8"]', inputs.module)) }}
     steps:
+      - name: Module and shard
+        env:
+          SLICE: ${{ matrix.slice }}
+        run: |
+          echo "MODULE=${SLICE% *}" >> "$GITHUB_ENV"
+          echo "SHARD=${SLICE#* }" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - name: Cache official Swift Linux tarball
@@ -89,8 +100,6 @@ jobs:
           echo "$bin" >> "$GITHUB_PATH"
 
       - name: Mutants in this shard
-        env:
-          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           ops=(); [ "$OPERATORS" = all ] || ops=(--operators "$OPERATORS")
           max=(); [ -z "$MAX_MUTANTS" ] || max=(--max-mutants "$MAX_MUTANTS")
@@ -99,20 +108,18 @@ jobs:
       # 300 minutes of mutants, then the report: a shard that runs out of
       # time marks the rest "not-run" rather than losing what it measured.
       - name: Run mutants
-        env:
-          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           ops=(); [ "$OPERATORS" = all ] || ops=(--operators "$OPERATORS")
           max=(); [ -z "$MAX_MUTANTS" ] || max=(--max-mutants "$MAX_MUTANTS")
           Scripts/mutate.py run --module "$MODULE" "${ops[@]}" "${max[@]}" \
             --shard "$SHARD" --budget-minutes 300 \
-            --out "mutation-$MODULE-${{ matrix.shard }}.json" --summary "$GITHUB_STEP_SUMMARY"
+            --out "mutation-$MODULE-${{ strategy.job-index }}.json" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload shard report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: mutation-shard-${{ matrix.shard }}
+          name: mutation-shard-${{ strategy.job-index }}
           path: mutation-*.json
           if-no-files-found: warn
 
@@ -131,7 +138,10 @@ jobs:
           path: shards
       - name: Merge
         run: |
-          Scripts/mutate.py merge shards/*.json --out "mutation-$MODULE.json" --summary "$GITHUB_STEP_SUMMARY"
+          for module in RVEngine RVPacks RVPolicy; do
+            compgen -G "shards/mutation-$module-*.json" > /dev/null || continue
+            Scripts/mutate.py merge shards/mutation-"$module"-*.json --out "mutation-$module.json" --summary "$GITHUB_STEP_SUMMARY"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: mutation-report

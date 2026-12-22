@@ -2,13 +2,20 @@ name: mutation (changed lines)
 
 # A pull request that changes RVEngine or RVPacks Swift gets the four
 # fail-closed mutation operators on the lines it changed
-# (docs/mutation-testing.md). A new survivor (one the latest nightly report
-# does not already list) fails the check with an annotation at its line.
+# (docs/mutation-testing.md). A new survivor (code this change adds, that no
+# test pins) fails the run with an annotation at its line; a gap main already
+# has does not.
+#
+# The answer is the "mutation verdict" check, not the job colours: success
+# only when every mutant was judged, failure on a new survivor, and neutral
+# (grey, does not block) with "N of M judged" when the time cap or a compile
+# error left some without a result.
 #
 # Never on the critical path: this workflow needs nothing from pr.yml and
 # runs beside it, and every shard stops starting mutants 20 minutes after
-# it starts, under the `swift test` job's ~23 minute median. Mutants left
-# over at the cap are a warning, not a failure; nightly covers them.
+# it starts, under the `swift test` job's ~23 minute median. Nothing else
+# judges the mutants left over at the cap: nightly has a budget of its own
+# and also runs out, so judge them locally when they matter.
 on:
   pull_request:
     paths:
@@ -29,7 +36,7 @@ env:
   # (runner load), then ~2.5 min each. One shard per module: every extra
   # shard takes a hosted-runner slot that other PRs' blocking jobs queue
   # behind (measured on #788: the trial's own `swift test` queued while its
-  # shards ran). Nightly judges what the cap leaves.
+  # shards ran).
   PER_SHARD: "3"
   MAX_SHARDS: "1"
 
@@ -53,22 +60,31 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, math, os, subprocess
           per, cap = int(os.environ["PER_SHARD"]), int(os.environ["MAX_SHARDS"])
-          entries, total = [], 0
+          entries, total, skipped = [], 0, []
           for module in ("RVEngine", "RVPacks"):
               out = subprocess.check_output(["Scripts/mutate.py", "list", "--module", module,
                                              "--operators", os.environ["OPERATORS"],
                                              "--changed-since", "HEAD^1", "--json"])
-              n = len(json.loads(out))
+              found = json.loads(out)
+              skipped += [m for m in found if m["skip"]]
+              n = sum(not m["skip"] for m in found)
               total += n
               shards = min(cap, math.ceil(n / per))
               entries += [{"module": module, "shard": f"{k}/{shards}"} for k in range(1, shards + 1)]
               print(f"{module}: {n} mutants on changed lines, {shards} shard(s)", file=__import__('sys').stderr)
           print(f"matrix={json.dumps({'include': entries})}")
           print(f"total={total}")
+          # Report-shaped, so the verdict lists skips even when no job runs.
+          json.dump({"mutants": [], "skipped": skipped}, open("mutation-pr-skipped.json", "w"))
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutation-pr-skipped
+          path: mutation-pr-skipped.json
+          retention-days: 14
 
   mutate:
-    name: mutate ${{ matrix.module }} ${{ matrix.shard }}
+    name: run mutants ${{ matrix.module }} ${{ matrix.shard }}
     needs: plan
     if: ${{ needs.plan.outputs.total != '0' }}
     runs-on: ubuntu-24.04
@@ -117,29 +133,40 @@ jobs:
           bin="$(Scripts/install-official-swift-linux.sh --print-bin)"
           echo "$bin" >> "$GITHUB_PATH"
 
-      # Survivors the nightly already found are known gaps, not this PR's.
-      # Without the report every survivor counts as new (stricter).
-      - name: Latest nightly report
+      # What main's nightly runs judged tells a gap main already has from one
+      # this PR makes. Any run that uploaded a merged report counts, red ones
+      # too: one shard with a red baseline does not spoil the others. Five
+      # nights, newest first, because no single night judges every mutant.
+      # With no report, code already on main is "unknown", never "new".
+      - name: Nightly reports from main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mutation.yml/runs?event=schedule&status=success&per_page=1" \
-            --jq '.workflow_runs[0].id' || true)"
-          if [ -n "$run_id" ] && gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name mutation-report --dir nightly; then
-            ls nightly
-          else
-            echo "::notice::no nightly mutation report; every survivor counts as new"
-            mkdir -p nightly
-          fi
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mutation-report&per_page=50" --jq '
+            [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
+              and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | sort_by(.created_at) | reverse | .[:5][] | .workflow_run.id' || true)"
+          mkdir -p nightly
+          n=0
+          for id in $runs; do
+            n=$((n + 1))
+            gh run download "$id" --repo "$GITHUB_REPOSITORY" --name mutation-report --dir "nightly/$n" || true
+          done
+          ls -R nightly
+          compgen -G 'nightly/*/*.json' > /dev/null || echo "::notice::no nightly mutation report; survivors already on main show as unknown"
 
       - name: Run mutants on changed lines
         run: |
-          known=(); for f in nightly/*.json; do [ -e "$f" ] && known+=(--known-survivors "$f"); done
+          known=(); for f in nightly/*/*.json; do [ -e "$f" ] && known+=(--known-survivors "$f"); done
+          status=0
           Scripts/mutate.py run --module "${{ matrix.module }}" --operators "$OPERATORS" \
             --changed-since HEAD^1 --shard "${{ matrix.shard }}" \
             --stop-at "$STOP_AT" --timeout-factor 2 "${known[@]}" \
             --annotate --fail-on-survivor \
-            --out "mutation-pr-${{ matrix.module }}.json" --summary "$GITHUB_STEP_SUMMARY"
+            --out "mutation-pr-${{ matrix.module }}-${{ strategy.job-index }}.json" --summary "$GITHUB_STEP_SUMMARY" || status=$?
+          # 3: no new survivor, but not everything was judged. Not this
+          # job's failure; the verdict check says so and is not green.
+          [ "$status" -eq 3 ] || exit "$status"
 
       - name: Upload report
         if: ${{ !cancelled() }}
@@ -149,3 +176,45 @@ jobs:
           path: mutation-pr-*.json
           if-no-files-found: warn
           retention-days: 14
+
+  # The one check to read. A job can only end green or red, so the verdict is
+  # a check run of its own, which can also be neutral.
+  verdict:
+    name: post the mutation verdict
+    needs: [plan, mutate]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        # A report that is missing leaves its mutants unjudged, below.
+        continue-on-error: true
+        with:
+          pattern: mutation-pr-*
+          merge-multiple: true
+          path: shards
+      - name: Decide
+        env:
+          PLANNED: ${{ needs.plan.outputs.total }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          shopt -s nullglob
+          reports=(shards/*.json)
+          # Exit 1 is a new survivor: the check posted below is the red one.
+          Scripts/mutate.py gate "${reports[@]}" --planned "$PLANNED" --head-sha "$HEAD_SHA" \
+            --out verdict.json --summary "$GITHUB_STEP_SUMMARY" || [ -s verdict.json ]
+      # A fork's token cannot post a check: then this job is red unless the
+      # verdict is success, so a missing check never reads as a pass.
+      - name: Post
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input verdict.json --jq .html_url && exit 0
+          echo "::error title=mutation verdict::$(jq -r '"\(.conclusion): \(.output.title)"' verdict.json)"
+          [ "$(jq -r .conclusion verdict.json)" = success ]
