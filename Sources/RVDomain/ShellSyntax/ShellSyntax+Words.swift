@@ -292,13 +292,14 @@ extension ShellSyntax.Parser {
     /// The script after `$(`, `<(` or `>(`, up to its `)`. Read as a fresh
     /// parse: closers of the enclosing text do not apply inside.
     mutating func parseNestedScript(open: Int) -> ShellSyntax.Script {
-        let saved = (keywordStops, caseDepth, braceGroups, parenDepth)
+        let saved = (keywordStops, caseDepth, braceGroups, parenDepth, inSubstitution)
         keywordStops = []
         caseDepth = 0
         braceGroups = 0
         parenDepth = 1
+        inSubstitution = true
         let script = parseScript()
-        (keywordStops, caseDepth, braceGroups, parenDepth) = saved
+        (keywordStops, caseDepth, braceGroups, parenDepth, inSubstitution) = saved
         if peek(index) == Self.closeParen {
             index += 1
         } else {
@@ -815,7 +816,7 @@ extension ShellSyntax.Parser {
     mutating func readPendingHeredocs() {
         let queue = pending
         pending = []
-        for heredoc in queue {
+        for (position, heredoc) in queue.enumerated() {
             let bodyStart = index
             var body: [UInt8] = []
             var terminated = false
@@ -850,6 +851,22 @@ extension ShellSyntax.Parser {
                     break
                 }
                 let next = lineEnd < end ? lineEnd + 1 : lineEnd
+                if inSubstitution, logical.starts(with: heredoc.delimiter),
+                   logical.dropFirst(heredoc.delimiter.count).contains(Self.closeParen)
+                {
+                    // `EOF)`: every bash ends the body here and reads on
+                    // from the `)`. Anything between the two (`EOF x)`)
+                    // ends it only in some, so the text is ambiguous.
+                    let close = lineStart + heredoc.delimiter.count
+                    if position == queue.count - 1, heredoc.delimiter.isEmpty == false, segment == lineStart,
+                       bytes[close] == Self.closeParen
+                    {
+                        index = close
+                        terminated = true
+                        break
+                    }
+                    recordSyntax(at: lineStart)
+                }
                 if logical.elementsEqual(heredoc.delimiter) {
                     index = next
                     terminated = true
