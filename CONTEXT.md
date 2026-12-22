@@ -27,7 +27,7 @@ Terms the code and reviews use with one meaning. Add a term when a module is nam
 
 **Observe floor** — what observe never relaxes: rv's own self-protection (an agent-issued rv command that weakens rv, `SelfProtectionGuard`), rv's config dir (`core.secrets:home-rv-config`), every other secret file rv knows (`SecretPathCatalog`: `.env`, keys, cloud and host logins), and the commit check's off switch (`core.secrets:secrets-scan`, `SecretsScanGuard`). On every door those stay enforced, so an observe host cannot loosen another host or the global guard. On a shell door every floor rule reads the same texts: the command, program text it feeds a shell, interpreter or scheduler, and their re-readings (`ObserveTexts`). `ObserveFloor`.
 
-**False stop** — a benign command an agent runs that the hook stops (any verdict that is not allow: a deny or an indeterminate). The false-stop budget is the count of false stops on the replay corpus (`Tests/RVServiceTests/Fixtures/false-stop/`) under the lean and full stop lists; it may only go down. `FalseStopBudgetTests`.
+**False stop** — a benign command an agent runs that the hook stops (any verdict that is not allow: a deny or an indeterminate). The false-stop budget is the count of false stops on the replay corpus (`Tests/RVServiceTests/Fixtures/false-stop/`) under the lean and full stop lists; it may only go down (`maximumStops`). `FalseStopBudgetTests`.
 
 **Observed block** — a denial-ledger row for an observe-mode evaluation that enforcement would have denied (`"observed": true`; `command.observed` in the audit trail). The agent was not blocked. `"would_be"` says whether the enforced hook would have denied or asked for human approval (`HookAuthorization.project`).
 

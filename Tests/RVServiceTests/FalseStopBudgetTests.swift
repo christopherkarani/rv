@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import RVDomain
+import RVHistory
 import RVPolicy
 @testable import RVService
 
@@ -12,12 +13,15 @@ import RVPolicy
 /// The stops it makes today are the budget, listed in
 /// `Fixtures/false-stop/baseline.tsv`. A change that stops one more corpus
 /// command fails here and names it; a change that stops one fewer fails
-/// until the baseline drops that row, so the budget only ratchets down.
+/// until the baseline drops that row, and a budgeted stop whose verdict
+/// changes fails too. The baseline holds exactly `maximumStops` rows per
+/// profile and recording refuses more, so the budget only ratchets down.
 ///
 /// Tightening the shell matcher must not raise this. Fix the matcher, not the
-/// baseline. Accepting a new stop on purpose is a reviewed decision: re-record
-/// with `RV_FALSE_STOP_RECORD=1 swift test --filter FalseStopBudget` and say
-/// why in the PR. The corpus only grows (`minimumCorpusSize`).
+/// baseline. Accepting a new stop on purpose is a reviewed decision: raise
+/// `maximumStops`, re-record with
+/// `RV_FALSE_STOP_RECORD=1 swift test --filter FalseStopBudget` and say why in
+/// the PR. The corpus only grows (`minimumCorpusSize`).
 ///
 /// Run: `swift test --filter RVServiceTests.FalseStopBudget`
 @Suite("False-stop budget")
@@ -41,12 +45,23 @@ struct FalseStopBudgetTests {
         let rate = Double(stops.count) / Double(corpus.count) * 100
         print("false-stop budget [\(profile.rawValue)]: \(stops.count)/\(corpus.count) stop (\(String(format: "%.1f", rate))%)")
 
+        #expect(
+            stops.count <= profile.maximumStops,
+            """
+            \(stops.count) false stops [\(profile.rawValue)], at most \(profile.maximumStops): fix the matcher. \
+            Raising `maximumStops` is a reviewed decision; nothing is recorded above it.
+            """
+        )
         if FalseStopBaseline.recording {
+            guard stops.count <= profile.maximumStops else { return }
             try FalseStopBaseline.record(stops, profile: profile)
             return
         }
 
         let budget = try FalseStopBaseline.load(profile: profile)
+        #expect(
+            budget.count == profile.maximumStops,
+            "the baseline holds \(budget.count) stops [\(profile.rawValue)]; set `maximumStops` to match")
         let corpusSet = Set(corpus)
         let stale = budget.keys.filter { corpusSet.contains($0) == false }.sorted()
         #expect(stale.isEmpty, "baseline rows not in the corpus [\(profile.rawValue)]:\n\(stale.joined(separator: "\n"))")
@@ -59,7 +74,18 @@ struct FalseStopBudgetTests {
             command(s) now stop that ran before.
             \(added.map { "  \(stops[$0, default: "?"])  <-  \($0.debugDescription)" }.joined(separator: "\n"))
             Fix the matcher. To accept a stop on purpose, re-record with \
-            RV_FALSE_STOP_RECORD=1 and justify the baseline diff in the PR.
+            RV_FALSE_STOP_RECORD=1, raise `maximumStops` and justify both in the PR.
+            """
+        )
+
+        let changed = stops.filter { command, verdict in budget[command].map { $0 != verdict } ?? false }
+            .keys.sorted()
+        #expect(
+            changed.isEmpty,
+            """
+            \(changed.count) budgeted stop(s) changed verdict [\(profile.rawValue)]; re-record with \
+            RV_FALSE_STOP_RECORD=1 and say why in the PR:
+            \(changed.map { "  \(budget[$0, default: "?"]) -> \(stops[$0, default: "?"])  <-  \($0.debugDescription)" }.joined(separator: "\n"))
             """
         )
 
@@ -68,7 +94,7 @@ struct FalseStopBudgetTests {
             freed.isEmpty,
             """
             \(freed.count) budgeted stop(s) now allow [\(profile.rawValue)]; lower the \
-            budget with RV_FALSE_STOP_RECORD=1:
+            budget with RV_FALSE_STOP_RECORD=1 and lower `maximumStops`:
             \(freed.map { "  was \(budget[$0, default: "?"])  <-  \($0.debugDescription)" }.joined(separator: "\n"))
             """
         )
@@ -82,6 +108,15 @@ enum FalseStopProfile: String, CaseIterable, Sendable, CustomTestStringConvertib
     case full
 
     var testDescription: String { rawValue }
+
+    /// The false-stop budget: how many corpus commands may stop. Lower it
+    /// when a fix frees one; never raise it to turn a matcher change green.
+    var maximumStops: Int {
+        switch self {
+        case .lean: 25
+        case .full: 33
+        }
+    }
 
     var configJSON: String {
         switch self {
