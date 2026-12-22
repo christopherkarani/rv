@@ -29,7 +29,6 @@ struct MatcherWeekLeanTests {
             // B7: rv's dev build judging words, by path or a literal variable.
             ".build/debug/rv test --json 'rm -rf ~/x' </dev/null | head -3",
             ".build/release/rv-cli why \"git reset --hard\" --json",
-            "./rv-cli why 'git push --force origin main'",
             "RV=.build/debug/rv; $RV why 'git reset --hard'",
             // B8: a temp folder held in a variable, after a cd into it.
             "d=/tmp/rv-mw-test.AbC; cd \"$d\" && rm -rf \"$d/sub\"; echo \"exit $?\"; ls -la \"$d\"",
@@ -66,6 +65,10 @@ struct MatcherWeekLeanTests {
             "RV=.build/debug/rv; $RV observe on",
             ".build/debug/rv test 'x' && rm -rf ~",
             "$X/rv test 'rm -rf ~/x'",
+            // Review of 22 Dec: a path rv's installer and a repo's build never
+            // use may be any program (`ln -sf /bin/sh rv`), so its words are
+            // a command (flips/review-1222.md).
+            "./rv-cli why 'git push --force origin main'",
             // B8: a system folder or a path above the temp folder, through a
             // variable (this test's home is itself in a temp folder).
             "d=/etc; cd \"$d\" && rm -rf \"$d/hosts\"; ls",

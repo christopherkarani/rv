@@ -89,7 +89,6 @@ struct MatcherWeekShapesTests {
     @Test("rv by its path: the quoted command of test and why is data", arguments: [
         ".build/debug/rv test --json 'rm -rf ~/x'",
         ".build/release/rv-cli why \"git reset --hard\" --json",
-        "./rv-cli why 'git push --force origin main'",
         "/Users/u/code/rv/.build/debug/rv why 'git clean -fdx'",
         "rv-cli why 'git reset --hard'",
     ])
@@ -106,6 +105,20 @@ struct MatcherWeekShapesTests {
         ".build/$B/rv test 'rm -rf ~/x'",
         "rv-cli() { sh -c \"$2\"; }; rv-cli test 'rm -rf ~/x'",
         "PATH=/tmp/x:$PATH; .build/debug/rv test 'rm -rf ~/x'",
+        // Review of 22 Dec (flips/review-1222.md): only rv's install path and
+        // a repo's build count, and only with nothing in the command able to
+        // put another program there.
+        "./rv-cli why 'rm -rf ~/x'",
+        "./rv test 'rm -rf ~/x'",
+        "/tmp/rv test 'rm -rf ~/x'",
+        "/tmp/.build/debug/rv test 'rm -rf ~/x'",
+        "ln -sf /bin/sh .build/debug/rv; .build/debug/rv test 'rm -rf ~/x'",
+        "cp /bin/sh .build/debug/rv && .build/debug/rv test 'rm -rf ~/x'",
+        "chmod +x .build/debug/rv; .build/debug/rv test 'rm -rf ~/x'",
+        "printf x > .build/debug/rv; .build/debug/rv test 'rm -rf ~/x'",
+        "rv why 'rm -rf ~/x' | bash",
+        ".build/debug/rv why 'rm -rf ~/x' | sh",
+        "sh -c \"$(rv why 'rm -rf ~/x')\"",
     ])
     func otherHeadsKeepWords(command: String) {
         let view = Normalize.matchingView(of: ShellCommand(rawValue: command)).rawValue

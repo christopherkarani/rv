@@ -201,26 +201,28 @@ func isLiteralRVHead(_ head: String) -> Bool {
 private let rvInstallHeads: Set<String> = ["~/.local/bin/rv", "/usr/local/bin/rv", "/opt/homebrew/bin/rv"]
 
 /// A head whose quoted words pack fix 4 reads as data (`rv why '…'`):
-/// rv's own (`isLiteralRVHead`), `rv-cli`, or a path spelled out whose file
-/// name is `rv` or `rv-cli` (a dev build's `.build/debug/rv`, `./rv-cli`).
-/// A dynamic head (`$B/rv`) never counts; one a literal assignment in the
-/// same command names is written out before this reads it
-/// (`resolvingLiteralAssignments`). Such a path may be another program,
-/// whose own file rv never reads either: only its quoted words are data.
-func isRVNamedHead(_ head: String) -> Bool {
-    if isLiteralRVHead(head) || head == "rv-cli" { return true }
-    guard head.contains("/"), head.hasSuffix("/") == false,
-          head.contains(where: { "$`*?[]{}\\'\"=".contains($0) }) == false,
-          head.dropFirst().contains("~") == false
-    else { return false }
-    let name = head.split(separator: "/").last.map(String.init) ?? head
-    return name == "rv" || name == "rv-cli"
+/// rv's own (`isLiteralRVHead`), `rv-cli`, rv-cli where the installer puts
+/// it, or a repo's own build (`.build/debug/rv`, `isRVBuildProduct`). A
+/// path head counts only when nothing in `text`, the whole command, may
+/// put another program there first (`ln -sf /bin/sh .build/debug/rv`,
+/// `commandMayReplaceProgram`). Any other path named rv (`./rv`,
+/// `/tmp/rv`) may be any program, and its words are a command. A dynamic
+/// head (`$B/rv`) never counts; one a literal assignment in the same
+/// command names is written out before this reads it
+/// (`resolvingLiteralAssignments`).
+func isRVNamedHead(_ head: String, in text: String) -> Bool {
+    if head == "rv" || head == "rv-cli" { return true }
+    guard isLiteralRVHead(head) || isRVInstalledCLIHead(head) || isRVBuildProduct(head) else { return false }
+    return commandMayReplaceProgram(text) == false
 }
 
 /// False when the command can make a bare `rv` mean another program: a
-/// PATH change, an alias, a function, `hash -p`, or a sourced file.
+/// PATH change, an alias, a function, `hash -p`, or a sourced file. False
+/// too when what rv prints may run as a command (`rv why '…' | bash`,
+/// `rvOutputMayRun`).
 func rvHeadIsTrusted(_ text: String) -> Bool {
     matches(text, pattern: #"PATH\s*\+?=|\b(alias|function|enable|source)\b|\bhash\s+-|(^|[\s;&|(])rv(-cli)?\s*\(|(^|[\s;&|(])\.\s"#) == false
+        && rvOutputMayRun(text) == false
 }
 
 /// rv subcommands whose operands are a command rv only reads and judges,

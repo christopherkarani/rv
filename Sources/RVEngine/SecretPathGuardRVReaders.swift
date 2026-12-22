@@ -8,13 +8,24 @@ import RVDomain
 /// Split from `SecretPathGuardRVLogs.swift`.
 extension SecretPathGuard {
     /// The program a command word runs: the word itself, or the last name
-    /// of a plain absolute path (`/opt/homebrew/opt/e2fsprogs/sbin/dumpe2fs`).
-    /// A path with an expansion or glob stays as written, and reads as no
-    /// reader.
-    static func readerProgram(_ word: String) -> String {
-        guard word.hasPrefix("/"), word.contains(where: { "$`*?[{\\".contains($0) }) == false else { return word }
-        return PathText.lastComponent(word)
+    /// of a plain path in a system program folder
+    /// (`/opt/homebrew/opt/e2fsprogs/sbin/dumpe2fs`, `isSystemProgramPath`),
+    /// when nothing in `view` may put another program there first
+    /// (`commandMayReplaceProgram`). Any other path (`/tmp/x/cat`, a repo's
+    /// `bin/cat`) stays as written and reads as no reader, and so does a
+    /// path to a shell word (`/usr/bin/cd` changes no folder of this shell).
+    static func readerProgram(_ word: String, in view: String) -> String {
+        guard word.hasPrefix("/"), isSystemProgramPath(word), commandMayReplaceProgram(view) == false else { return word }
+        let name = PathText.lastComponent(word)
+        return shellWords.contains(name) ? word : name
     }
+
+    /// Words a shell runs itself, or that change how it runs what follows.
+    private static let shellWords: Set<String> = [
+        "cd", "pushd", "popd", "for", "do", "done", "while", "until", "if", "then", "else", "fi", "case", "esac",
+        "eval", "exec", "source", ".", "command", "builtin", "export", "read", "declare", "typeset", "local",
+        "set", "unset", "alias", "hash", "enable",
+    ]
 
     /// The file operands of a reader that only prints (`sed -n 330,900p f`,
     /// `file f`, `dumpe2fs -h disk.ext4`, `debugfs -c -R 'ls -l /' disk`),
@@ -139,6 +150,15 @@ extension SecretPathGuard {
         return files
     }
 
+    /// A loop name rv follows: letters, digits and `_`, and never one the
+    /// shell reads to place or run things (`HOME` moves `~`; `PATH`,
+    /// `CDPATH`, `IFS` change what a name runs, where `cd` lands, how a
+    /// word splits).
+    static func isPlainLoopName(_ name: String) -> Bool {
+        name.isEmpty == false && name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" })
+            && ["HOME", "PATH", "CDPATH", "IFS", "ENV", "BASH_ENV", "ZDOTDIR"].contains(name) == false
+    }
+
     /// Programs a `for` loop body may run on each name: they print it or
     /// list it, never open a file's content.
     private static let loopListers: Set<String> = ["echo", "printf", "ls", "stat", "du"]
@@ -159,7 +179,7 @@ extension SecretPathGuard {
         for segment in segments {
             let words = ShellPipeline.tokenize(segment)
             guard words.count >= 4, words[0].lexeme == "for", words[0].wasQuoted == false, words[2].lexeme == "in",
-                  words[1].lexeme.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
+                  isPlainLoopName(words[1].lexeme),
                   let range = boundedRange(of: segment, in: blanked),
                   standsOutsideSubstitution(blanked[..<range.lowerBound]) || atTop.begins(segment),
                   loopOnlyLists(blanked[range.upperBound...], name: words[1].lexeme)
@@ -187,6 +207,23 @@ extension SecretPathGuard {
         return word[range.upperBound...].contains("$") == false
     }
 
+    /// Whether the text after a loop's `done` cannot reach what the loop
+    /// listed: the name keeps its last value after `done` (`for d in
+    /// ~/.config/rv; do ls $d; done; cat $d/seats.json`), so no `$name`,
+    /// no `${…}` (`${d}`, `${!x}`), no `eval` and no `~` (which `for HOME`
+    /// would have moved) may follow.
+    private static func namesNoLoopValue(_ after: Substring, name: String) -> Bool {
+        if after.contains("${") || after.contains("~") { return false }
+        if matches(String(after), pattern: #"\beval\b"#) { return false }
+        var rest = after[...]
+        while let found = rest.range(of: "$" + name) {
+            let next = rest[found.upperBound...].first
+            if next.map({ $0.isLetter || $0.isNumber || $0 == "_" }) != true { return false }
+            rest = rest[found.upperBound...]
+        }
+        return true
+    }
+
     /// Whether the text after a `for` header (`; do … ; done | head`) is a
     /// body that only prints or lists, then output only to the terminal or
     /// a text filter.
@@ -202,7 +239,8 @@ extension SecretPathGuard {
         }
         let after = text[end.upperBound...]
         guard after.first.map({ " \t\n;|&)".contains($0) }) ?? true,
-              pipesOnlyToTextFilter(after), writesNoOutput(after)
+              pipesOnlyToTextFilter(after), writesNoOutput(after),
+              namesNoLoopValue(after, name: name)
         else { return false }
         var body = String(text[..<end.lowerBound])
         for spelled in ["$(basename $\(name))", "$(dirname $\(name))"] {

@@ -97,7 +97,7 @@ extension SecretPathGuard {
         var blanked = view
         for segment in segments {
             let words = ShellPipeline.tokenize(segment)
-            guard let head = words.first, head.wasQuoted == false, logReaders.contains(readerProgram(head.lexeme)),
+            guard let head = words.first, head.wasQuoted == false, logReaders.contains(readerProgram(head.lexeme, in: view)),
                   droppingPlainInput(
                       segment.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: ""))
                       .contains(where: { "`()<>".contains($0) }) == false,
@@ -108,12 +108,12 @@ extension SecretPathGuard {
             else { continue }
             // jq loads modules from its library path (`-L ~/.config`,
             // `import "rv/mcp" as $m`): any library word keeps the segment.
-            if head.lexeme == "jq", words.contains(where: { word in
+            let program = readerProgram(head.lexeme, in: view)
+            if program == "jq", words.contains(where: { word in
                 word.lexeme.hasPrefix("-L") || word.lexeme.hasPrefix("--library-path")
                     || word.lexeme.contains("import") || word.lexeme.contains("include")
             }) { continue }
-            if head.lexeme == "xxd", xxdOnlyPrints(words.dropFirst().map(\.lexeme)) == false { continue }
-            let program = readerProgram(head.lexeme)
+            if program == "xxd", xxdOnlyPrints(words.dropFirst().map(\.lexeme)) == false { continue }
             if shapedReaders.contains(program), plainReaderFiles(program, words.dropFirst().map(\.lexeme)) == nil {
                 continue
             }

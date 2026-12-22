@@ -69,7 +69,7 @@ extension SecretPathGuard {
                   let folder = rvConfigFolderRest(words[1].lexeme),
                   let range = boundedRange(of: segment, in: blanked),
                   standsOutsideSubstitution(blanked[..<range.lowerBound]) || atTop.begins(segment),
-                  regionOnlyReads(segments[(index + 1)...], folder: folder)
+                  regionOnlyReads(segments[(index + 1)...], folder: folder, view: blanked, after: range.upperBound)
             else { continue }
             var inSegment = String(blanked[range])
             if let found = boundedRange(of: words[1].lexeme, in: inSegment) {
@@ -93,11 +93,26 @@ extension SecretPathGuard {
 
     /// Whether every part in `region` only reads, as `blankingRVConfigCD`
     /// requires, run in `folder` (relative to rv's config folder).
-    private static func regionOnlyReads(_ region: ArraySlice<String>, folder: String) -> Bool {
+    ///
+    /// A plain `cd` elsewhere ends the region only when it surely ran
+    /// before all that follows (`leavesForGood`); after `;`, `||` or in a
+    /// pipeline or group it may have failed or changed no folder of this
+    /// shell, so what follows is still judged as read in `folder` (and the
+    /// scan judges it from the `cd`'s folder as well).
+    private static func regionOnlyReads(
+        _ region: ArraySlice<String>, folder: String, view: String, after start: String.Index
+    ) -> Bool {
         var loops: [String: [String]] = [:]
+        var cursor = start
         for (offset, segment) in zip(region.indices, region) {
             let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { continue }
+            let tail = String(view[cursor...])
+            let placed = boundedRange(of: trimmed, in: tail).map { found -> Range<String.Index> in
+                let lower = view.index(cursor, offsetBy: tail.distance(from: tail.startIndex, to: found.lowerBound))
+                return lower..<view.index(lower, offsetBy: trimmed.count)
+            }
+            if let placed { cursor = placed.upperBound }
             // `\;` read as `;` (`resolvingSpellings`) ends a find's piece at
             // its `-exec` clause: it ends there only when what follows cannot
             // be more of find's words (`endsBeforeShellCommand`).
@@ -116,9 +131,11 @@ extension SecretPathGuard {
             guard shellText.contains(where: { "`()<>{};&\n".contains($0) }) == false else { return false }
             if core.allSatisfy(\.isWhitespace) { continue }
             for stage in core.split(separator: "|", omittingEmptySubsequences: false) {
-                switch stageReads(String(stage), folder: folder, findEnds: findEnds, loops: &loops) {
+                switch stageReads(String(stage), folder: folder, findEnds: findEnds, view: view, loops: &loops) {
                 case .reads: continue
-                case .leaves: return true
+                case .leaves:
+                    if let placed, leavesForGood(placed, in: view) { return true }
+                    continue
                 case .other: return false
                 }
             }
@@ -142,19 +159,46 @@ extension SecretPathGuard {
         return String(chars)
     }
 
+    /// Whether the `cd` at `range` in `view` surely ran before everything
+    /// after it: it stands alone (no pipe or group before it), and all that
+    /// follows is joined to it by `&&`, with no `;`, `||`, newline,
+    /// background `&` or group end after it. Anything else may run after a
+    /// `cd` that failed (`cd /x; cat mcp.json`, `cd /x || true; …`) or ran
+    /// in a subshell (`cd /x | true`, `(cd /x && a); …`).
+    private static func leavesForGood(_ range: Range<String.Index>, in view: String) -> Bool {
+        let before = view[..<range.lowerBound].reversed().first(where: { $0 != " " && $0 != "\t" })
+        guard before.map({ "|(){}`!".contains($0) == false }) ?? true else { return false }
+        let rest = view[range.upperBound...].drop(while: { $0 == " " || $0 == "\t" })
+        guard rest.hasPrefix("&&") else { return false }
+        let chars = Array(rest)
+        var index = 0
+        while index < chars.count {
+            let char = chars[index]
+            if ";\n(){}`".contains(char) { return false }
+            if char == "|", index + 1 < chars.count, chars[index + 1] == "|" { return false }
+            if char == "&" {
+                guard index + 1 < chars.count, chars[index + 1] == "&" else { return false }
+                index += 2
+                continue
+            }
+            index += 1
+        }
+        return true
+    }
+
     private enum StageReading { case reads, leaves, other }
 
     /// How one pipeline stage after the `cd` reads: only readable names
     /// (`reads`), a plain `cd` out of rv's folder that ends the region
     /// (`leaves`), or anything else.
     private static func stageReads(
-        _ stage: String, folder: String, findEnds: Bool, loops: inout [String: [String]]
+        _ stage: String, folder: String, findEnds: Bool, view: String, loops: inout [String: [String]]
     ) -> StageReading {
         let words = ShellPipeline.tokenize(stage)
         guard let head = words.first, head.wasQuoted == false else { return .other }
         let operands = words.dropFirst().map(\.lexeme)
         if cdNeutralCommands.contains(words.map(\.lexeme)) { return .reads }
-        switch readerProgram(head.lexeme) {
+        switch readerProgram(head.lexeme, in: view) {
         case "cd":
             // A plain folder outside rv's ends the region; anything else
             // (`cd ..`, `cd -`, `cd $D`) may land back inside.
@@ -170,8 +214,9 @@ extension SecretPathGuard {
             // `for d in */`: the list reads nothing; a reader of `$d/x` in
             // the body is judged once per listed word (`*/x` is no
             // readable name).
-            guard operands.count >= 2, operands[1] == "in",
-                  operands[0].isEmpty == false, operands[0].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
+            // A loop over `HOME`, `PATH`, `CDPATH` or `IFS` moves `~` or
+            // what a name runs (`for HOME in .; do cat ~/mcp.json`).
+            guard operands.count >= 2, operands[1] == "in", isPlainLoopName(operands[0]),
                   operands.allSatisfy({ $0.contains(where: { "$`".contains($0) }) == false })
             else { return .other }
             loops[operands[0]] = Array(operands.dropFirst(2))

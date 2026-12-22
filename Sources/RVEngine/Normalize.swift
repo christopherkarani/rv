@@ -93,6 +93,7 @@ func applyRoleAwareQuotesDetailed(
     let unquotedDataMaskSafe = tokens.contains { tokenHasShellMeta($0.lexeme) } == false
     let rvHeadsTrusted = rvHeadIsTrusted(wholeCommand ?? "")
         && rvHeadIsTrusted(tokens.map(\.lexeme).joined(separator: " "))
+    let rvHeadText = wholeCommand ?? tokens.map(\.lexeme).joined(separator: " ")
 
     // The tokenizer splits on blanks only, so a separator glued to a word
     // (`cd /x; grep 'a|b' f`, `ls|grep 'p'`) never reaches the separator
@@ -123,7 +124,7 @@ func applyRoleAwareQuotesDetailed(
             case nil: commandBase = basename(head)
             }
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(head)
+            rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(head, in: rvHeadText)
             continue
         }
         if tokens[index].wasAnsiC,
@@ -184,13 +185,13 @@ func applyRoleAwareQuotesDetailed(
                 if let command = next {
                     commandBase = command
                     sedScriptPending = (command == "sed")
-                    rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(decoded)
+                    rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(decoded, in: rvHeadText)
                 }
                 continue
             }
             commandBase = basename(decoded)
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(decoded)
+            rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(decoded, in: rvHeadText)
             continue
         }
 
