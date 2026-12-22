@@ -1,7 +1,7 @@
 import RVDomain
 import Testing
 
-/// The two laws `VerdictFloor.hold` enforces for every floor, checked
+/// The three laws `VerdictFloor.hold` enforces for every floor, checked
 /// over every pair of a representative set of results (each outcome
 /// kind, pinned and unpinned denies, each review bind).
 @Suite struct VerdictFloorLawTests {
@@ -33,6 +33,18 @@ import Testing
     @Test func aPinnedDenyNeverBecomesUnlockable() {
         for original in Self.samples where HookAuthorization.isPinned(original) {
             guard case .deny = original.decision else { continue }
+            for proposed in Self.samples {
+                let held = VerdictFloor.hold(original, proposed)
+                if case .deny = held.decision { #expect(HookAuthorization.isPinned(held)) }
+            }
+        }
+    }
+
+    /// An indeterminate is run in Terminal or not at all; a floor must not
+    /// trade it for a deny a person can unlock.
+    @Test func anIndeterminateNeverBecomesUnlockable() {
+        for original in Self.samples {
+            guard case .indeterminate = original.decision else { continue }
             for proposed in Self.samples {
                 let held = VerdictFloor.hold(original, proposed)
                 if case .deny = held.decision { #expect(HookAuthorization.isPinned(held)) }
