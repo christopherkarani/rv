@@ -332,4 +332,16 @@ struct RealShapesReplayTests {
         let lean = await Self.lean(command, place)
         #expect(lean.result.decision != .allow, "\(command) must stop under lean")
     }
+
+    /// 22 Dec 2026: a helper written through a data heredoc, whose text
+    /// names `node_modules` paths, read as a hidden runner, so lean stopped
+    /// it as "rv could not finish". Its text is a file's, not commands: it
+    /// runs and is logged as the home write full stops.
+    @Test("runs: a helper written through a data heredoc, then run")
+    func heredocHelperRuns() async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = await Self.lean(PackageScriptGateHeredocTests.helperWrite, place)
+        #expect(lean.result.decision == .allow, "\(lean.result.decision)")
+    }
 }

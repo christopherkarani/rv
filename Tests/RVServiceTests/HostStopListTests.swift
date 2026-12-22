@@ -360,4 +360,72 @@ struct HostStopListTests {
             #expect(HostStopList.weakensPlainly(command, writtenIn: command) == false, "\(command)")
         }
     }
+
+    // MARK: Programs that read rv's logs (Chris, 22 Dec 2026, "Run them")
+
+    /// Programs whose text names only rv's logs: they run on the lean route
+    /// and are logged; the full list still stops the heredoc ones.
+    static let programLogReads = [
+        "python3 - <<'EOF'\nimport json,glob\nfor f in sorted(glob.glob('/Users/u/.config/rv/decisions/*.jsonl')): print(f)\nEOF",
+        "python3 -c \"import json; [print(l) for l in open('/Users/u/.config/rv/decisions/2026-12-21.jsonl')]\"",
+        "node -e \"console.log(require('fs').readFileSync(process.env.HOME+'/.config/rv/decisions/2026-12-21.jsonl','utf8'))\"",
+        "python3 -I - <<'E'\nimport json,os\nfor l in open(os.path.expanduser('~/.config/rv/audit.jsonl')):\n    print(l[:200])\nE",
+        "python3 - <<'E'\nimport os\nfor r, d, f in os.walk('/Users/u/.config/rv/decisions'): print(f)\nE",
+        "cd /tmp && python3 - <<'E' | head -5\nfor l in open('/Users/u/.config/rv/rvd.log'): print(l)\nE",
+    ]
+
+    /// Programs that name rv's settings, a file holding a key, the folder
+    /// itself, a name built at run time or `..`, and logs read beside a
+    /// shell write into the folder: they stop.
+    static let programRVConfigStops = [
+        "python3 -c \"open('/Users/u/.config/rv/config.json','w').write('{}')\"",
+        "python3 -c \"print(open('/Users/u/.config/rv/seats.json').read())\"",
+        "python3 -c \"import os; [print(p) for p in os.walk('/Users/u/.config/rv')]\"",
+        "echo x > ~/.config/rv/decisions/x.jsonl",
+        "python3 -c \"print(open('/Users/u/.config/rv/config.json').read())\"",
+        "python3 - <<'E'\nprint(open('/Users/u/.config/rv/config.json').read())\nE",
+        "python3 - <<'E'\nprint(open('/Users/u/.config/rv/mcp.json').read())\nE",
+        "python3 - <<'E'\nprint(open('/Users/u/.config/rv/workspace-sessions.jsonl').read())\nE",
+        "python3 - <<'E'\nimport os\nfor r, d, f in os.walk(os.path.expanduser('~/.config/rv')): print(f)\nE",
+        "python3 - <<'E'\nimport os\nprint(open(os.path.expanduser('~/.config/rv/') + n).read())\nE",
+        "python3 - <<'E'\nprint(open('/Users/u/.config/rv/decisions/../seats.json').read())\nE",
+        "node - <<'E'\nconsole.log(require('fs').readdirSync(process.env.HOME + '/.config/rv'))\nE",
+        "python3 - <<'E'\nprint(open('/Users/u/.config/rv/rvd.log').read())\nE\necho x > ~/.config/rv/decisions/x.jsonl",
+        "python3 - <<'E'\nprint(open('/Users/u/.config/rv/rvd.log').read())\nE\ncp /tmp/x ~/.config/rv/config.json",
+        "python3 - <<'E'\nprint(open('/Users/u/.config/rv/rvd.log').read())\nE\nsed -i 's/a/b/' ~/.config/rv/config.json",
+        "python3 - <<'E'\nprint(open('/Users/u/.config/rv/rvd.log').read())\nE\ncat ~/.config/rv/seats.json",
+        "cd ~/.config/rv && python3 - <<'E'\nprint(open('seats.json').read())\nE",
+        // An unquoted delimiter runs the body's substitutions as shell.
+        "python3 - <<E\nprint(open('/Users/u/.config/rv/rvd.log').read())\n$(cat ~/.config/rv/seats.json)\nE",
+    ]
+
+    @Test("a program that names only rv's logs runs under lean", arguments: programLogReads)
+    func programLogRead(command: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision == .allow, "\(command): \(lean.result.decision)")
+    }
+
+    @Test("a heredoc program that names rv's logs still stops under the full list")
+    func programLogReadFull() async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        for command in [Self.programLogReads[0], Self.programLogReads[3]] {
+            let full = await LeanStopsTests.verdict(command, home: place.full, cwd: place.cwd)
+            #expect(full.result.decision != .allow, "\(command): the full list must still stop it")
+            let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
+            let wouldBe = try #require(lean.wouldBe, "\(command): no would-be logged")
+            #expect(wouldBe.result.decision != .allow, "\(command)")
+        }
+    }
+
+    @Test("a program that names rv's settings or keys, or writes the folder, stops under lean",
+          arguments: programRVConfigStops)
+    func programRVConfigStop(command: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
 }
