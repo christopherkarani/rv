@@ -31,11 +31,19 @@ enum DoctorGlanceFit {
             if current.isEmpty == false, used + gap + size > width, size > 0 {
                 // Break at the row's last ` · ` when it leaves the line at
                 // least half full; else between these two words.
+                // A clause ending in `;` breaks the same way (`… unanswered;`
+                // then `1810 calls, 0 over 1 s`), keeping its `;`.
                 var carry: [String] = []
-                if let dot = current.lastIndex(of: "·"), dot > 0,
+                let dot = current.lastIndex(of: "·")
+                let clause = current.lastIndex { $0.hasSuffix(";") }
+                if let dot, dot > 0, dot >= (clause ?? 0),
                    start + Ink.visibleWidth(current[..<dot].joined(separator: " ")) >= width / 2 {
                     carry = Array(current[(dot + 1)...])
                     current = Array(current[..<dot])
+                } else if let clause, clause + 1 < current.count,
+                          start + Ink.visibleWidth(current[...clause].joined(separator: " ")) >= width / 2 {
+                    carry = Array(current[(clause + 1)...])
+                    current = Array(current[...clause])
                 }
                 lines.append(current)
                 current = Array(carry.drop { $0.isEmpty })

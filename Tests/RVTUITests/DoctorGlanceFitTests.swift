@@ -73,6 +73,16 @@ struct DoctorGlanceFitTests {
         #expect(lines.allSatisfy { Ink.visibleWidth($0) <= 72 })
     }
 
+    /// 22 Dec at 110 columns: the last day's line left `over 1 s` alone.
+    @Test func aClauseBreaksAtItsSemicolon() {
+        let line = "            last day: 3 unexpected exits, 4 restarts by you, about 103 min unanswered; 1810 calls, 0 over 1 s"
+        let lines = DoctorGlanceFit.fit(line, width: 100, hang: 12)
+        #expect(lines == [
+            "            last day: 3 unexpected exits, 4 restarts by you, about 103 min unanswered;",
+            "            1810 calls, 0 over 1 s",
+        ])
+    }
+
     @Test func aBrokenColouredLineCarriesItsColour() {
         let grey = "\u{1B}[90m"
         let line = "  rvd       " + grey + "running · answers in 31 ms · last day: 17 unexpected exits, 11 restarts" + DoctorGlanceFit.reset
