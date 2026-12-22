@@ -10,17 +10,20 @@ import Testing
 /// with no host and no session record, is loud everywhere it can be seen.
 @Suite("Stranded mount over a project")
 struct StrandedMountSurfaceTests {
-    static let utc = TimeZone(identifier: "UTC")!
-
     @Test func boxListShowsEachHiddenFolderWithItsFix() throws {
         let stranded = [
             StrandedBoxMount(folder: "/Users/chris/code/rv", device: "/dev/disk20s2", restoresOnStart: false),
             StrandedBoxMount(folder: "/Users/chris/code/app", device: "/dev/disk7s2", restoresOnStart: true),
         ]
-        #expect(BoxListRender.text([], home: "/Users/chris", timeZone: Self.utc, stranded: stranded) == """
-            ◆ rv box list · no boxes
-              ✕ ~/code/app   stranded mount · files hidden · rv workspace start --workspace ~/code/app
-              ✕ ~/code/rv   stranded mount · files hidden · hdiutil detach /dev/disk20s2
+        let rows = BoxRows.rows([], stranded: stranded, now: Date())
+        #expect(BoxListView(rows: rows, home: "/Users/chris").text() == """
+            ◆ rv box list · nothing running · 2 need you
+
+              ✕ ~/code/app    your files are hidden behind a dead box
+              ✕ ~/code/rv     your files are hidden behind a dead box
+
+              > rv box close ~/code/app   puts your files back
+              > rv claude                 starts a box in this folder
 
             """)
         let json = try RobotJSON.encode(
@@ -31,13 +34,12 @@ struct StrandedMountSurfaceTests {
             == #"{"boxes":[],"schema":"rv.boxes.v1"}"#)
     }
 
-    @Test func boxListKeepsBoxesAndAddsHiddenFoldersBelow() {
-        let box = BoxListing(project: "/Users/chris/code/site", workspace: UUID(), state: .open,
-                             lastActive: Date(timeIntervalSince1970: 1_763_769_600))
+    @Test func aHiddenFolderComesFirstAndCounts() {
+        let box = BoxListing(project: "/Users/chris/code/site", workspace: UUID(), state: .open, lastActive: Date())
         let stranded = [StrandedBoxMount(folder: "/Users/chris/code/rv", device: "/dev/disk20s2", restoresOnStart: false)]
-        let text = BoxListRender.text([box], home: "/Users/chris", timeZone: Self.utc, stranded: stranded)
-        #expect(text.hasPrefix(BoxListRender.text([box], home: "/Users/chris", timeZone: Self.utc)))
-        #expect(text.hasSuffix("  ✕ ~/code/rv   stranded mount · files hidden · hdiutil detach /dev/disk20s2\n"))
+        let rows = BoxRows.rows([box], stranded: stranded, now: Date())
+        #expect(rows.map(\.id) == ["/Users/chris/code/rv", "/Users/chris/code/site"])
+        #expect(BoxRows.summary(rows, now: Date(), memory: true) == "1 working · 1 needs you")
     }
 
     #if os(macOS)

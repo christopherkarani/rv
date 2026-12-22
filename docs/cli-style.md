@@ -119,10 +119,14 @@ under an agent, in CI, or with `RV_NO_MOTION=1`.
 
 ## Pickers
 
-`InkPicker` for choosing among things (rv undo, protect, keys forget, box
-list): arrow keys, type to filter, a preview, Enter picks, Esc leaves. Only
+`InkPicker` for choosing among things (rv undo, protect, keys forget): arrow keys, type to filter, a preview, Enter picks, Esc leaves. Only
 when `InkPicker.available` is true; otherwise print the list and the exact
 command to type, and never wait for input.
+
+`InkBoard` for a list that stays open to act on (box list): ↑↓ move, Enter
+opens a row, Space ticks, one letter per action (`x` closes), Esc leaves the
+list on screen. It asks in the same place before anything an agent or a file
+would lose. Same condition as `InkPicker`.
 
 ## Terminal powers
 

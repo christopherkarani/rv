@@ -31,6 +31,8 @@ public struct Palette: Equatable, Sendable {
     public var pillGood: String
     public var pillWarn: String
     public var pillOff: String
+    /// The grey behind the row under the cursor (`Ink.selected`).
+    public var selection: String
     /// The terminal draws OSC 8 links (`Ink.link`). Off unless
     /// `TerminalPowers` found a terminal that does.
     public var hyperlinks: Bool
@@ -52,6 +54,7 @@ public struct Palette: Equatable, Sendable {
         pillGood: String = "",
         pillWarn: String = "",
         pillOff: String = "",
+        selection: String = "",
         hyperlinks: Bool = false
     ) {
         self.colorsEnabled = colorsEnabled
@@ -70,6 +73,7 @@ public struct Palette: Equatable, Sendable {
         self.pillGood = pillGood
         self.pillWarn = pillWarn
         self.pillOff = pillOff
+        self.selection = selection
         self.hyperlinks = hyperlinks
     }
 }
@@ -125,6 +129,7 @@ extension Palette {
             pillGood: "\u{001B}[1;" + hues.onPill + ";" + hues.greenBack + "m",
             pillWarn: "\u{001B}[1;" + hues.onPill + ";" + hues.amberBack + "m",
             pillOff: "\u{001B}[1;7;2m",
+            selection: "\u{001B}[" + hues.rowBack + "m",
             hyperlinks: hyperlinks
         )
     }
@@ -133,6 +138,7 @@ extension Palette {
     struct Hues {
         var red, green, amber, blue, grey: String
         var redBack, greenBack, amberBack, onPill: String
+        var rowBack: String
 
         init(background: TerminalBackground, truecolor: Bool) {
             switch (background, truecolor) {
@@ -140,18 +146,18 @@ extension Palette {
                 red = "38;2;217;45;54"; green = "38;2;26;138;74"; amber = "38;2;163;82;0"
                 blue = "38;2;0;104;214"; grey = "38;2;107;107;107"
                 redBack = "48;2;217;45;54"; greenBack = "48;2;26;138;74"; amberBack = "48;2;163;82;0"
-                onPill = "38;2;255;255;255"
+                onPill = "38;2;255;255;255"; rowBack = "48;2;232;232;237"
             case (.light, false):
                 red = "31"; green = "38;5;28"; amber = "38;5;130"; blue = "38;5;25"; grey = "38;5;240"
-                redBack = "48;5;160"; greenBack = "48;5;28"; amberBack = "48;5;130"; onPill = "38;5;231"
+                redBack = "48;5;160"; greenBack = "48;5;28"; amberBack = "48;5;130"; onPill = "38;5;231"; rowBack = "48;5;254"
             case (_, true):
                 red = "38;2;255;97;102"; green = "38;2;69;212;131"; amber = "38;2;245;176;65"
                 blue = "38;2;82;168;255"; grey = "38;2;143;143;143"
                 redBack = "48;2;255;97;102"; greenBack = "48;2;69;212;131"; amberBack = "48;2;245;176;65"
-                onPill = "38;2;0;0;0"
+                onPill = "38;2;0;0;0"; rowBack = "48;2;37;36;46"
             case (_, false):
                 red = "31"; green = "32"; amber = "33"; blue = "38;5;75"; grey = "38;5;244"
-                redBack = "48;5;203"; greenBack = "48;5;78"; amberBack = "48;5;215"; onPill = "38;5;16"
+                redBack = "48;5;203"; greenBack = "48;5;78"; amberBack = "48;5;215"; onPill = "38;5;16"; rowBack = "48;5;236"
             }
         }
     }

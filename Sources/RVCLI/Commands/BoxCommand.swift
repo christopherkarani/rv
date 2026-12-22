@@ -30,8 +30,8 @@ struct BoxCommand: AsyncParsableCommand {
         HelpRow(
             name: "rv box [--linux | --mac] [--profile <id>] -- <command> [args...]",
             description: "Run any command in the box"),
-        HelpRow(name: "rv box list [--json]", description: "Every box: what runs in it, for how long, its memory, and the ones that didn't end; --json writes schema rv.boxes.v1"),
-        HelpRow(name: "rv box close [<folder> | --all]", description: "End boxes now: their work lands (rv undo in the folder takes it back) and they stop. With no folder, pick at your terminal; the ones that didn't end are ticked"),
+        HelpRow(name: "rv box list [--json]", description: "Every box: what its agent does now, for how long, its memory, and what needs you. At your terminal it stays open: ↑↓ move, enter opens one, space ticks, x closes, esc leaves. --json writes schema rv.boxes.v1"),
+        HelpRow(name: "rv box close [<folder> | --all]", description: "End boxes now: their work lands (rv undo in the folder takes it back) and they stop. Also puts back a folder hidden behind a dead box, frees one whose box lost its disk, and clears what rv's own tests left. With no folder, pick at your terminal; the ones that didn't end are ticked"),
         HelpRow(name: "rv box sent [--all] [--json]", description: "What the agent sent out, from rv's audit trail: uploads to new sites with bytes, API calls by service with refusals, pushes by repo and branch, and what rv blocked. Last session by default; --all for 30 days; --json writes schema rv.box.sent.v1. Never a secret value"),
         HelpRow(name: "rv box setup mac", description: "Build the Mac box image now, in the foreground (about 26 GB)"),
         HelpRow(name: "rv box tidy [--yes]", description: "Move old box images to a 7-day trash; boxes with unsaved work are never touched. --yes answers the one question, so a script or an agent may run it"),
@@ -83,7 +83,7 @@ struct BoxCommand: AsyncParsableCommand {
                 return
             }
             let list = try BoxListCommand.parse(rest)
-            try list.run()
+            try await list.run()
         case .sent(let rest):
             if rest.contains(where: { $0 == "--help" || $0 == "-h" }) {
                 _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
@@ -109,7 +109,7 @@ struct BoxCommand: AsyncParsableCommand {
                 _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
                 return
             }
-            try BoxCloseRun.run(request)
+            try await BoxCloseRun.run(request)
         case .defaultSwitch(let request):
             if words.contains(where: { $0 == "--help" || $0 == "-h" }) {
                 _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
@@ -128,39 +128,51 @@ struct BoxCommand: AsyncParsableCommand {
 
 /// `rv box list`. Not a registered subcommand: `BoxCommand` hands it the
 /// words after `list`.
-struct BoxListCommand: ParsableCommand {
+struct BoxListCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
-        abstract: "List boxes, newest first."
+        abstract: "Every box, and what needs you."
     )
 
     @OptionGroup
     var format: FormatFlags
 
-    func run() throws {
+    func run() async throws {
         let ctx = CommandContext.current(command: "box list", format: format)
         #if os(macOS)
         let home = try ctx.requireHome()
-        let boxes = BoxRun.listings(home: home)
-        let stranded = BoxRun.strandedMounts()
-        let shownHome = BoxRun.canonical(home.rawValue)
-        let platformNote: String? = nil
-        #else
-        let boxes: [BoxListing] = []
-        let stranded: [StrandedBoxMount] = []
-        let shownHome: String? = nil
-        let platformNote: String? = "boxes run on macOS only today"
-        #endif
         if ctx.explicitRobot {
-            ctx.writeStdout(
-                try RobotJSON.encode(BoxListRender.document(boxes, stranded: stranded), options: .compactISO8601) + "\n")
-        } else {
-            ctx.writeStdout(BoxInk.paint(
-                BoxListRender.text(
-                    boxes, home: shownHome, platformNote: platformNote, stranded: stranded,
-                    ink: Ink(ctx.appearance.palette)),
-                palette: ctx.appearance.palette))
+            let document = BoxListRender.document(BoxRun.listings(home: home), stranded: BoxRun.strandedMounts())
+            ctx.writeStdout(try RobotJSON.encode(document, options: .compactISO8601) + "\n")
+            return
         }
+        let shownHome = BoxRun.canonical(home.rawValue)
+        let ink = Ink(ctx.appearance.palette)
+        let environment = CLIProcess.environment()
+        // A person at a terminal gets the list as drawn; an agent, a pipe
+        // or CI plain words and whole paths, never what an agent did.
+        guard isatty(STDOUT_FILENO) == 1, AgentHostMarkers.underAnAgent(in: environment) == false else {
+            let now = Date()
+            let rows = BoxRows.rows(BoxRun.listings(home: home), stranded: BoxRun.strandedNow(), now: now)
+            ctx.writeStdout(BoxListView(rows: rows, home: shownHome, now: now).plain())
+            return
+        }
+        let seams = BoxBoardRun.Seams.live(
+            home: home, shownHome: shownHome, configDirectory: RVPolicyPaths.configDirectory(home: home))
+        if InkPicker.available(environment: environment) {
+            let rows = seams.read(false)
+            if await BoxBoardRun.run(rows, seams: seams, home: shownHome, ink: ink) { return }
+        }
+        ctx.writeStdout(BoxListView(
+            rows: seams.read(true), home: shownHome, columns: InkLiveLine.window().columns, ink: ink).text())
+        #else
+        let note = "boxes run on macOS only today"
+        if ctx.explicitRobot {
+            ctx.writeStdout(try RobotJSON.encode(BoxListRender.document([]), options: .compactISO8601) + "\n")
+        } else {
+            ctx.writeStdout(BoxListView(rows: [], ink: Ink(ctx.appearance.palette)).text(platformNote: note))
+        }
+        #endif
     }
 }
 
@@ -687,7 +699,8 @@ enum BoxRun {
     }
 
     /// Open workspaces and leftovers, with the walls their runtimes used.
-    static func listings(home: HomeDirectory) -> [BoxListing] {
+    /// `memory` false skips the slow part, reading what each VM holds.
+    static func listings(home: HomeDirectory, memory: Bool = true) -> [BoxListing] {
         let runtimeLog = RVPolicyPaths.configDirectory(home: home)
             .appendingPathComponent("runtime-sessions.jsonl", isDirectory: false)
         let runtimes = RuntimeSessionLog.records(at: runtimeLog).map { (workspace: $0.workspaceSession, backend: $0.backend) }
@@ -695,6 +708,7 @@ enum BoxRun {
             var workspace = found.workspace
             let state: BoxListing.State
             var runningNow: Int?
+            var block: BoxListing.Block?
             switch found.attachment {
             case .live(let endpoint):
                 state = .open
@@ -703,7 +717,9 @@ enum BoxRun {
             case .starting: state = .starting
             case .orphaned, .staleEndpoint: state = .unfinished
             case .recovering: state = .recovering
-            case .blocked: state = .blocked
+            case .blocked(let why):
+                state = .blocked
+                block = why.reason == .missingVolume ? .lostDisk : .unsure
             case .absent, .unsupported: return nil
             }
             let configDirectory = RVPolicyPaths.configDirectory(home: home)
@@ -728,11 +744,11 @@ enum BoxRun {
                 project: found.project, workspace: workspace, state: state, lastActive: found.recordedAt,
                 walls: BoxListRender.walls(for: workspace, runtimes: runtimes), agents: seats, running: running,
                 runningNow: runningNow.map { $0 + seats.filter(\.detached).count },
-                restingSince: roster?.restingSince.map { Date(timeIntervalSince1970: $0) })
+                restingSince: roster?.restingSince.map { Date(timeIntervalSince1970: $0) }, block: block)
         }
         let holds = BoxHelperProbe.vmHolds() ?? []
         // No box, no memory to look for in every app's VM.
-        return withHolds(found, holds: holds, inUse: found.isEmpty && holds.isEmpty ? [:] : BoxVMMemory.inUse())
+        return withHolds(found, holds: holds, inUse: memory == false || (found.isEmpty && holds.isEmpty) ? [:] : BoxVMMemory.inUse())
     }
 
     /// Micro-VMs still on: their memory on their box's row, and a row of
@@ -779,6 +795,12 @@ enum BoxRun {
             return StrandedBoxMount(
                 folder: folder, device: image.device ?? image.imagePath, restoresOnStart: mount.restoresOnStart)
         }
+    }
+
+    /// `strandedMounts`, asking `hdiutil` only when the kernel's own table
+    /// shows a volume like rv's with no live box behind it.
+    static func strandedNow() -> [StrandedBoxMount] {
+        WorkspaceHosts.mayHaveStrandedMounts() ? strandedMounts() : []
     }
     #endif
 
