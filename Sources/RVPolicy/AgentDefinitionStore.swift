@@ -163,7 +163,10 @@ public enum AgentDefinitionStore {
         _ data: Data, resourcePolicy: RuntimeResourcePolicy
     ) -> Result<AgentDefinitionSet, AgentDefinitionStoreError> {
         guard data.count <= maximumBytes else { return .failure(.oversized) }
-        guard let document = try? JSONDecoder().decode(AgentDefinitionDocument.self, from: data) else {
+        let document: AgentDefinitionDocument
+        do {
+            document = try JSONDecoder().decode(AgentDefinitionDocument.self, from: data)
+        } catch {
             return .failure(.invalidDocument)
         }
         guard document.version == 1 else { return .failure(.unsupportedVersion) }

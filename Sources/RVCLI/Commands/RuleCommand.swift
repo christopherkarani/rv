@@ -100,6 +100,10 @@ struct RuleAdd: AsyncParsableCommand {
             try CommandContext.failError("refused: \(PolicySaveRefusal.tooLarge)", detail: ["Nothing changed"])
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
+        } catch TypedRuleStoreError.invalidFile where session.documentFailures().isEmpty == false {
+            // Either layer: an agent's save reads the other one's cooldowns too.
+            try CommandContext.fail(
+                session.documentFailures().map { PolicyFileErrorText.text($0) }.joined() + "  Nothing changed.\n")
         } catch {
             try CommandContext.failError("the policy file cannot be written", detail: ["Nothing changed"])
         }

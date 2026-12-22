@@ -253,8 +253,9 @@ public struct TypedRuleStore: Sendable {
     /// a concurrent save of those fields is never clobbered by a stale read.
     public func saveMachine(_ rules: [TypedRule]) throws {
         try commitMachine {
-            let existing = (try? loadMachineDocument()) ?? PolicyDocument()
-            return Self.replacingRules(of: existing, with: rules)
+            // A missing file loads as empty; one that does not load throws,
+            // so its safety level and allow paths are never reset to defaults.
+            Self.replacingRules(of: try loadMachineDocument(), with: rules)
         }
     }
 
@@ -305,7 +306,7 @@ public struct TypedRuleStore: Sendable {
             let chain = try reconcileInterruptedSave(verified: try loadVerifiedChain())
             let recordedAtMs = currentMs()
             let document = try withFileLock(at: machineLockURL) {
-                let replacing = try? loadMachineDocument()
+                let replacing = try? loadMachineDocument() // swallow: audit context; unloadable prior = unknown
                 let document = try next()
                 try saveUnlocked(
                     document,
@@ -543,8 +544,8 @@ public struct TypedRuleStore: Sendable {
     /// and allow paths, read under the repo `.policy.lock`.
     public func saveRepo(_ rules: [TypedRule], workspace: URL) throws {
         try commitRepo(workspace: workspace) {
-            let existing = (try? loadRepoDocument(workspace: workspace)) ?? PolicyDocument()
-            return Self.replacingRules(of: existing, with: rules)
+            // As `saveMachine(_:)`: a repo file that does not load throws.
+            Self.replacingRules(of: try loadRepoDocument(workspace: workspace), with: rules)
         }
     }
 
@@ -575,7 +576,7 @@ public struct TypedRuleStore: Sendable {
         let lock = file.deletingLastPathComponent()
             .appendingPathComponent(".policy.lock", isDirectory: false)
         return try withFileLock(at: lock) {
-            let replacing = try? loadRepoDocument(workspace: workspace)
+            let replacing = try? loadRepoDocument(workspace: workspace) // swallow: audit context, as above
             let document = try next()
             try saveUnlocked(
                 document,
@@ -821,8 +822,8 @@ public struct TypedRuleStore: Sendable {
         target: Int,
         chain: MachineRevisionLog.VerifiedChain
     ) throws {
-        guard let display = try? readRevisions(from: machineRevisionsURL) else { return }
-        if (try? MachineRevisionLog.checkDisplay(chain, matches: display)) == nil {
+        guard let display = try? readRevisions(from: machineRevisionsURL) else { return } // swallow: see above
+        if (try? MachineRevisionLog.checkDisplay(chain, matches: display)) == nil { // swallow: a mismatch is the case
             let liveText = liveMachineText()
             guard case .sealTail = MachineRevisionLog.reconcile(chain, display: display, liveTOML: liveText) else {
                 return
@@ -926,7 +927,7 @@ public struct TypedRuleStore: Sendable {
         do {
             return try load()
         } catch TypedRuleStoreError.invalidFile {
-            return nil
+            return nil // swallow: documented above; the gate then judges by the head alone
         }
     }
 
@@ -1069,7 +1070,7 @@ public struct TypedRuleStore: Sendable {
     /// (reconcile, rollback binding), read like a load: nil when it is
     /// absent or refused, never a blocking read.
     private func liveMachineText() -> String? {
-        try? Self.readPolicyFile(
+        try? Self.readPolicyFile( // swallow: nil (absent or refused) is documented above
             machineFileURL, as: { String(validating: $0, as: UTF8.self) }, else: .notUTF8)
     }
 
@@ -1182,9 +1183,9 @@ public struct TypedRuleStore: Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return []
         }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            throw TypedRuleStoreError.invalidFile
-        }
+        guard let data = FileManager.default.contents(atPath: url.path),
+            let text = String(data: data, encoding: .utf8)
+        else { throw TypedRuleStoreError.invalidFile }
         var entries: [PolicyRevision] = []
         for (offset, line) in text.split(separator: "\n", omittingEmptySubsequences: true).enumerated() {
             guard let data = String(line).data(using: .utf8) else {
@@ -1278,10 +1279,8 @@ public struct TypedRuleStore: Sendable {
         to url: URL
     ) throws {
         if FileManager.default.fileExists(atPath: url.path) {
-            guard let handle = try? FileHandle(forWritingTo: url) else {
-                throw TypedRuleStoreError.invalidFile
-            }
             do {
+                let handle = try FileHandle(forWritingTo: url)
                 try handle.seekToEnd()
                 try handle.write(contentsOf: lineData)
                 try handle.close()
@@ -1384,9 +1383,10 @@ public struct TypedRuleStore: Sendable {
             )
         }
         return try MachineRevisionLog.verify(
+            // swallow: an unreadable file reads as missing, which verify refuses as logCorrupted
             logBytes: try? Data(contentsOf: machineLogFileURL),
-            tipBytes: try? Data(contentsOf: machineLogTipFileURL),
-            keyBytes: try? Data(contentsOf: machineLogKeyFileURL)
+            tipBytes: try? Data(contentsOf: machineLogTipFileURL), // swallow: as above
+            keyBytes: try? Data(contentsOf: machineLogKeyFileURL) // swallow: as above
         )
     }
 
@@ -1398,7 +1398,7 @@ public struct TypedRuleStore: Sendable {
     private func reconcileInterruptedSave(
         verified chain: MachineRevisionLog.VerifiedChain
     ) throws -> MachineRevisionLog.VerifiedChain {
-        let entries = (try? readRevisions(from: machineRevisionsURL)) ?? []
+        let entries = (try? readRevisions(from: machineRevisionsURL)) ?? [] // swallow: documented above
         let liveText = liveMachineText()
         switch MachineRevisionLog.reconcile(chain, display: entries, liveTOML: liveText) {
         case .unchanged:

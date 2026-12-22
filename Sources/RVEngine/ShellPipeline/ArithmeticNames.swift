@@ -104,11 +104,14 @@ public func resolvingArithmeticLiterals(_ command: ShellCommand) -> ShellCommand
     var values: [String: String] = [:]
     for name in numbers {
         let escaped = NSRegularExpression.escapedPattern(for: name)
-        guard raw.range(of: #"\bfor\s+"# + escaped + #"\b"#, options: .regularExpression) == nil,
-              // swallow: no regex leaves this name unresolved, as for any unproven name
-              let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_$])"# + escaped + #"=([0-9]+)(?![0-9])"#)
-        else { continue }
-        let found = regex.matches(in: raw, range: NSRange(raw.startIndex..., in: raw))
+        // A broken pattern leaves the name unresolved, as for any unproven name.
+        let found: [NSTextCheckingResult]
+        do {
+            guard try EngineRegex(#"\bfor\s+"# + escaped + #"\b"#).firstMatch(in: raw) == nil else { continue }
+            found = try EngineRegex(#"(?<![A-Za-z0-9_$])"# + escaped + #"=([0-9]+)(?![0-9])"#).matches(in: raw)
+        } catch {
+            continue
+        }
         guard found.count == 1, raw.components(separatedBy: name + "=").count == 2,
               let range = Range(found[0].range(at: 1), in: raw)
         else { continue }
@@ -119,9 +122,10 @@ public func resolvingArithmeticLiterals(_ command: ShellCommand) -> ShellCommand
     for span in arithmeticBodies(chars).reversed() {
         var body = String(chars[span])
         for (name, value) in values {
-            body = body.replacingOccurrences(
-                of: #"\$?(?<![A-Za-z0-9_])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![A-Za-z0-9_])"#,
-                with: value, options: .regularExpression)
+            // A kept name stays a name, which the reader does not take for a number.
+            body = EngineRegex(
+                #"\$?(?<![A-Za-z0-9_])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![A-Za-z0-9_])"#
+            ).replacingOrKeeping(in: body, with: NSRegularExpression.escapedTemplate(for: value))
         }
         chars.replaceSubrange(span, with: Array(body))
     }
@@ -151,16 +155,17 @@ func arithmeticIsStatic(_ body: String, numbers: Set<String>) -> Bool {
     }
     chars = kept
     var text = String(chars).replacingOccurrences(of: "$((", with: " ((")
-    text = text.replacingOccurrences(
-        of: #"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"#, with: " $1 ", options: .regularExpression)
-    text = text.replacingOccurrences(of: #"\$([A-Za-z_][A-Za-z0-9_]*)"#, with: " $1 ", options: .regularExpression)
-    guard text.contains(where: { "$`'\"[]#\\{}".contains($0) }) == false else { return false }
-    // swallow: no regex means not proven static, which keeps the command checked
-    guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*"#) else {
+    // A broken pattern is not proven static, which keeps the command checked.
+    let names: [NSTextCheckingResult]
+    do {
+        text = try EngineRegex.bracedParameter.replacing(in: text, with: " $1 ")
+        text = try EngineRegex.bareParameter.replacing(in: text, with: " $1 ")
+        guard text.contains(where: { "$`'\"[]#\\{}".contains($0) }) == false else { return false }
+        names = try EngineRegex.shellName.matches(in: text)
+    } catch {
         return false
     }
-    let range = NSRange(text.startIndex..., in: text)
-    return regex.matches(in: text, range: range).allSatisfy { match in
+    return names.allSatisfy { match in
         Range(match.range, in: text).map { numbers.contains(String(text[$0])) } ?? false
     }
 }
@@ -202,18 +207,20 @@ private func closingParen(_ chars: [Character], open: Int) -> Int? {
 /// (after an optional `export`), or a `for NAME in <digits>…` header:
 /// each name with its offset in `piece`.
 private func numberAssignments(_ piece: String, loopsOK: Bool) -> [(String, Int, Bool)] {
-    let name = #"[A-Za-z_][A-Za-z0-9_]*"#
-    let loop = #"^for\s+("# + name + #")\s+in(?:\s+[0-9]+)+\s*;?\s*(?:do)?\s*$"#
-    if loopsOK, let match = firstMatch(loop, in: piece), let range = Range(match.range(at: 1), in: piece) {
-        return [(String(piece[range]), piece.distance(from: piece.startIndex, to: range.lowerBound), false)]
+    // A broken pattern proves no assignment, so no name is treated as a number.
+    let assignments: [NSTextCheckingResult]
+    do {
+        if loopsOK, let match = try EngineRegex.numberLoopHeader.firstMatch(in: piece),
+           let range = Range(match.range(at: 1), in: piece) {
+            return [(String(piece[range]), piece.distance(from: piece.startIndex, to: range.lowerBound), false)]
+        }
+        guard try EngineRegex.numberAssignmentPiece.firstMatch(in: piece) != nil else { return [] }
+        assignments = try EngineRegex.numberAssignment.matches(in: piece)
+    } catch {
+        return []
     }
-    let whole = #"^(?:export\s+)?(?:"# + name + #"=(?:[0-9]+|\$\(date \+%s\))(?:\s+|$))+$"#
-    guard firstMatch(whole, in: piece) != nil,
-          // swallow: no regex proves no assignment, so no name is treated as a number
-          let regex = try? NSRegularExpression(pattern: "(" + name + #")=([0-9]+|\$\(date \+%s\))"#)
-    else { return [] }
     var found: [(String, Int, Bool)] = []
-    for match in regex.matches(in: piece, range: NSRange(piece.startIndex..., in: piece)) {
+    for match in assignments {
         guard let range = Range(match.range(at: 1), in: piece), let value = Range(match.range(at: 2), in: piece)
         else { continue }
         found.append((String(piece[range]), piece.distance(from: piece.startIndex, to: range.lowerBound),
@@ -222,9 +229,15 @@ private func numberAssignments(_ piece: String, loopsOK: Bool) -> [(String, Int,
     return found
 }
 
+/// The first match of a pattern whose absence proves nothing: a pattern
+/// that does not compile reads as no match, so the text stays unproven.
+/// Its caller is `arithmeticStep`, which #806 adds to this file.
 private func firstMatch(_ pattern: String, in text: String) -> NSTextCheckingResult? {
-    // swallow: no regex is no match, which proves nothing
-    (try? NSRegularExpression(pattern: pattern))?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+    do {
+        return try EngineRegex(pattern).firstMatch(in: text)
+    } catch {
+        return nil // swallow: no match is the closed answer here
+    }
 }
 
 /// Offsets where `name` stands as a name of its own.
@@ -258,6 +271,19 @@ private func loopDepthChange(_ piece: String) -> Int {
 
 /// A word that can set a name rv cannot see.
 private func hidesAssignment(_ text: String) -> Bool {
-    let pattern = #"(?<![A-Za-z0-9_.\-])(?:eval|source|read|readarray|mapfile|declare|typeset|local|readonly|let|getopts|unset|printf\s+-v)(?![A-Za-z0-9_\-])|(?:^|[;&|(\n])\s*\.\s"#
-    return text.range(of: pattern, options: .regularExpression) != nil
+    EngineRegex.hiddenAssignment.isMatched(in: text, whenBroken: true)
+}
+
+extension EngineRegex {
+    static let bracedParameter = EngineRegex(#"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"#)
+    static let bareParameter = EngineRegex(#"\$([A-Za-z_][A-Za-z0-9_]*)"#)
+    static let shellName = EngineRegex(#"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*"#)
+    static let numberLoopHeader = EngineRegex(
+        #"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in(?:\s+[0-9]+)+\s*;?\s*(?:do)?\s*$"#)
+    static let numberAssignmentPiece = EngineRegex(
+        #"^(?:export\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:[0-9]+|\$\(date \+%s\))(?:\s+|$))+$"#)
+    static let numberAssignment = EngineRegex(#"([A-Za-z_][A-Za-z0-9_]*)=([0-9]+|\$\(date \+%s\))"#)
+    /// A word that can set a name rv cannot see (`read`, `eval`, `. file`).
+    static let hiddenAssignment = EngineRegex(
+        #"(?<![A-Za-z0-9_.\-])(?:eval|source|read|readarray|mapfile|declare|typeset|local|readonly|let|getopts|unset|printf\s+-v)(?![A-Za-z0-9_\-])|(?:^|[;&|(\n])\s*\.\s"#)
 }

@@ -156,6 +156,7 @@ public struct AllowlistStore: Sendable {
     private func mutate(_ body: (inout [AllowlistEntry]) throws -> Void) throws {
         let file = OwnerConfigFile<[AllowlistEntry]>(
             url: fileURL, lockURL: RVPolicyPaths.allowlistLockFile(inConfigDir: baseDirectory), empty: [],
+            // swallow: nil makes OwnerConfigFile throw `unreadable` and write nothing
             parse: { data in String(data: data, encoding: .utf8).flatMap { try? AllowlistTOML.parse($0) } },
             render: { Data(AllowlistTOML.render($0).utf8) })
         do {
@@ -194,11 +195,16 @@ public struct AllowlistStore: Sendable {
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
             return false
         }
-        let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey])
-        let parentValues = try? url.deletingLastPathComponent()
-            .resourceValues(forKeys: [.isSymbolicLinkKey])
-        let isLink = (values?.isSymbolicLink == true) || (parentValues?.isSymbolicLink == true)
-        guard isLink else { return false }
+        // A link flag that cannot be read counts as a link: the resolved
+        // path below still decides.
+        func mayBeLink(_ url: URL) -> Bool {
+            do {
+                return try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true
+            } catch {
+                return true
+            }
+        }
+        guard mayBeLink(url) || mayBeLink(url.deletingLastPathComponent()) else { return false }
         let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
         let workspace = URL(fileURLWithPath: workspacePath)
             .resolvingSymlinksInPath()

@@ -89,6 +89,7 @@ Available checks:
   one-json-type         JSON value enums live in RVDomain only (ratchet)
   typed-throws          Decision-core files declare what they throw (ratchet; docs/swift.md)
   swallowed-errors      try? per decision-core file can't grow (ratchet; docs/swift.md)
+  engine-regex          rv's regexes go through EngineRegex; none reads a compile error as no match
   verdict-default       No default: arm in a switch over allow/deny/ask/indeterminate (ratchet)
   modern-idioms         filter{}.count and #expect(throws: any Error) only go down (docs/swift.md)
   memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
@@ -767,6 +768,7 @@ ALL_CHECKS=(
   one-json-type
   typed-throws
   swallowed-errors
+  engine-regex
   verdict-default
   modern-idioms
   memory-safety
@@ -822,6 +824,7 @@ run_check() {
     one-json-type) check_agent_rule one-json-type ;;
     typed-throws) check_agent_rule typed-throws ;;
     swallowed-errors) check_agent_rule swallowed-errors ;;
+    engine-regex) check_agent_rule engine-regex ;;
     verdict-default) check_agent_rule verdict-default ;;
     modern-idioms) check_agent_rule modern-idioms ;;
     memory-safety) check_agent_rule memory-safety ;;

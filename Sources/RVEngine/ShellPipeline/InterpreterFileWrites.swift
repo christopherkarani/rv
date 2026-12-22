@@ -29,11 +29,11 @@ func writeProxyCommand(_ paths: [String]) -> String {
 /// matched at an identifier start or after a `.`; `parenless` also accepts
 /// `callee 'arg', ...` (ruby).
 struct CallPattern: Sendable {
-    fileprivate let regex: NSRegularExpression?
+    let regex: EngineRegex
 
     fileprivate init(_ callee: String, parenless: Bool = false) {
         let tail = parenless ? #"(?:\s*\(|[ \t]+(?=[\w"'$:@/.~-]))"# : #"\s*\("#
-        regex = try? NSRegularExpression(pattern: "(?<![\\w$])(?:\(callee))\(tail)")
+        regex = EngineRegex("(?<![\\w$])(?:\(callee))\(tail)")
     }
 
     static let pythonFunctions = CallPattern("open|ZipFile|TarFile|FileIO")
@@ -47,18 +47,25 @@ struct CallPattern: Sendable {
 }
 
 /// Top-level (depth-0, outside string literals) argument texts of every
-/// call matching `pattern`. Nil when the pattern failed to compile: callers
-/// treat that as an unresolvable write (fail closed).
+/// call matching `pattern`. Nil when the pattern failed to compile or a
+/// call's arguments cannot be delimited: callers treat that as an
+/// unresolvable write (fail closed).
 func callArguments(
     in code: String, pattern: CallPattern, locatingIn language: LiteralMaskLanguage? = nil
 ) -> [[String]]? {
-    guard let regex = pattern.regex else { return nil }
-    let chars = Array(code)
-    var calls: [[String]] = []
     // Call sites are located with literals blanked (a word inside prose is
     // not a call); the arguments are still read from the original text.
     let searchable = language.map { maskingLiteralsAndComments(code, language: $0) } ?? code
-    for match in regex.matches(in: searchable, range: NSRange(searchable.startIndex..., in: searchable)) {
+    let found: [NSTextCheckingResult]
+    do {
+        found = try pattern.regex.matches(in: searchable)
+    } catch {
+        // swallow: nil is an unresolvable write here, the same as an undelimited call
+        return nil
+    }
+    let chars = Array(code)
+    var calls: [[String]] = []
+    for match in found {
         guard let end = Range(match.range, in: code).map({ code.distance(from: code.startIndex, to: $0.upperBound) })
         else { continue }
         guard let arguments = splitArguments(chars, from: end, parenless: chars[end - 1] != "(") else {
@@ -190,10 +197,8 @@ private enum ModeLiteral {
 
 private func classifyMode(_ expression: String) -> ModeLiteral {
     let text = expression.trimmingCharacters(in: .whitespaces)
-    if text.range(
-        of: #"^(?:File|IO)::RDONLY(?:\s*\|\s*(?:File|IO)::(?:BINARY|NONBLOCK|NOCTTY))*$"#,
-        options: .regularExpression
-    ) != nil {
+    // A broken pattern proves nothing read-only.
+    if EngineRegex.rubyReadOnlyMode.isMatched(in: text, whenBroken: false) {
         return .readOnly
     }
     guard text.count >= 2, let quote = text.first, quote == "\"" || quote == "'", text.last == quote else {
@@ -353,7 +358,8 @@ private func nodeFsResidue(_ code: String) -> String {
         (nodeFsReceiver + #"\s*\.\s*("# + nodeReaderNames + #")\b"#, "$1"),
     ]
     for (pattern, template) in steps {
-        text = text.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        // Kept text stays in the residue, which reads as an unmodeled fs use.
+        text = EngineRegex(pattern).replacingOrKeeping(in: text, with: template)
     }
     return text
 }
@@ -447,12 +453,18 @@ func rubyFileWrites(_ code: String) -> InterpreterWrites {
 func removingBenignEval(_ code: String, arithmeticLiterals: Bool, blockEval: Bool) -> String {
     var program = code
     if arithmeticLiterals {
-        program = program.replacingOccurrences(
-            of: #"eval\(\s*(["'])[0-9+\-*/%().\s]*\1\s*\)"#, with: "0", options: .regularExpression
-        )
+        // A kept `eval(` still fires the marker.
+        program = EngineRegex.arithmeticEvalCall.replacingOrKeeping(in: program, with: "0")
     }
     if blockEval {
-        program = program.replacingOccurrences(of: #"\beval\s*\{"#, with: "{", options: .regularExpression)
+        program = EngineRegex.perlBlockEval.replacingOrKeeping(in: program, with: "{")
     }
     return program
+}
+
+extension EngineRegex {
+    static let rubyReadOnlyMode = EngineRegex(
+        #"^(?:File|IO)::RDONLY(?:\s*\|\s*(?:File|IO)::(?:BINARY|NONBLOCK|NOCTTY))*$"#)
+    static let arithmeticEvalCall = EngineRegex(#"eval\(\s*(["'])[0-9+\-*/%().\s]*\1\s*\)"#)
+    static let perlBlockEval = EngineRegex(#"\beval\s*\{"#)
 }

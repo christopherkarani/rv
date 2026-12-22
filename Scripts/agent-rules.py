@@ -902,6 +902,9 @@ def check_typed_throws(rebaseline: bool) -> list[str]:
 # `try?` whose line (or the line above) says `// swallow: <why nil is safe>`
 # is on record and not counted.
 TRY_OPTIONAL = re.compile(r"\btry\?")
+# Every form of catch, one that names its error included: `catch is any Error`
+# takes everything, and `catch TypedRuleStoreError.invalidFile { return nil }`
+# around a load reads an unreadable policy as no policy.
 EMPTY_CATCH = re.compile(r"\bcatch\b[^{]*\{\s*(?:return\s+nil\s*)?\}")
 
 
@@ -914,7 +917,15 @@ def swallowed_lines(path: Path, lines: list[str]) -> list[int]:
                 continue
             out.append(i + 1)
     text = "\n".join(lines)
-    out += [_line_of(text, m.start()) for m in EMPTY_CATCH.finditer(text)]
+    for m in EMPTY_CATCH.finditer(text):
+        first, last = _line_of(text, m.start()), _line_of(text, m.end())
+        # A catch with `// swallow:` inside it (or on a line of its own above it)
+        # is on record too; the note of the statement before it is not its own.
+        if any("// swallow:" in raw[n - 1] for n in range(first, last + 1)):
+            continue
+        if first > 1 and raw[first - 2].strip().startswith("// swallow:"):
+            continue
+        out.append(first)
     return sorted(out)
 
 
@@ -924,6 +935,49 @@ def check_swallowed_errors(rebaseline: bool) -> list[str]:
         _sites(DECISION_CORE, swallowed_lines), rebaseline,
         "catch the typed error and end in deny or indeterminate, keep the error beside the value, or say "
         f"`// swallow: <why nil is safe>`; {SWIFT_GUIDE}#no-swallowed-errors")
+
+
+# engine-regex: a regex rv writes compiles through `EngineRegex`, whose
+# queries throw the typed compile error or take a stated `whenBroken:`
+# answer. `range(of:options: .regularExpression)` reads a pattern that does
+# not compile as "no match", which is how the interpreter scans' `matches`
+# would have called a suspect program clean; `try? NSRegularExpression(...)`
+# leaves the same reading to each caller. ICUPatternEngine is the one place
+# that builds an NSRegularExpression. Every EngineRegex or CallPattern
+# constant (static or file-level, however its type is spelled) is listed in
+# `EngineRegex.catalog`, which EngineRegexTests compiles.
+RAW_REGEX = re.compile(r"\bNSRegularExpression\s*\(|\.regularExpression\b|\btry\s*\?\s*Regex\s*\(")
+_REGEX_TYPE = r"(?:EngineRegex|CallPattern)"
+STATIC_ENGINE_REGEX = re.compile(
+    # `static let`, or a `let` at the start of a line (a local one is indented).
+    r"(?:\bstatic\s+|^(?:(?:public|package|internal|private|fileprivate|nonisolated)\s+)*)(?:let|var)\s+(\w+)\s*"
+    rf"(?::\s*{_REGEX_TYPE}\s*=\s*(?:{_REGEX_TYPE}\s*)?(?:\.\s*init\s*)?\("
+    rf"|=\s*{_REGEX_TYPE}\s*(?:\.\s*init\s*)?\()", re.M)
+REGEX_HOME = "Sources/RVEngine/ICUPatternEngine.swift"
+CATALOG_FILE = SOURCES / "RVEngine" / "EngineRegex.swift"
+
+
+def check_engine_regex(rebaseline: bool) -> list[str]:
+    errors = []
+    statics: list[tuple[str, str]] = []
+    for module in DECISION_CORE:
+        for p in swift_files(SOURCES / module):
+            lines = code_lines(p)
+            for n, code in enumerate(lines, 1):
+                if RAW_REGEX.search(code) and rel(p) != REGEX_HOME:
+                    errors.append(
+                        f"{rel(p)}:{n}: build the regex with `EngineRegex(pattern)` (RVEngine) and pass "
+                        "`whenBroken:` the answer that keeps the command checked, or catch its typed "
+                        "PatternCompileError; a regex that does not compile must never read as no match")
+            text = "\n".join(lines)
+            statics += [(m.group(1), f"{rel(p)}:{_line_of(text, m.start(1))}") for m in STATIC_ENGINE_REGEX.finditer(text)]
+    catalog = CATALOG_FILE.read_text(encoding="utf-8") if CATALOG_FILE.exists() else ""
+    listed = set(re.findall(r'\(\s*"(\w+)"\s*,', catalog))
+    for name, where in statics:
+        if name not in listed:
+            errors.append(f"{where}: static pattern `{name}` is not in EngineRegex.catalog "
+                          f"({rel(CATALOG_FILE)}); add (\"{name}\", …) so EngineRegexTests compiles it")
+    return errors
 
 
 # verdict-default: a switch whose cases name a verdict (allow, deny, ask,
@@ -1510,6 +1564,7 @@ CHECKS = {
     "one-json-type": check_one_json_type,
     "typed-throws": check_typed_throws,
     "swallowed-errors": check_swallowed_errors,
+    "engine-regex": check_engine_regex,
     "verdict-default": check_verdict_default,
     "modern-idioms": check_modern_idioms,
     "memory-safety": check_memory_safety,
