@@ -636,7 +636,7 @@ if [[ "$down_ready" -eq 1 ]]; then
   # rvd state marker (rvd_state.h), under the opt-in ask: observe steps
   # aside only when rvd never ran here (no marker) or a restart was
   # announced and is still due. An rvd that ran and then stopped or crashed
-  # keeps the ask/deny fallback (STOPPED). Under the default the marker is
+  # takes the RV_HOOK_WHEN_DOWN=ask prompt (STOPPED), like an absent rvd. Under the default the marker is
   # never read: STOPPED, like every down class, runs, noted.
   write_rvd_state() {
     rm -f "$RVD_STATE"
@@ -645,10 +645,10 @@ if [[ "$down_ready" -eq 1 ]]; then
   }
   now="$(date +%s)"
   write_rvd_state $'armed\n'
-  expect_down state-armed claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
-  expect_down state-armed-cursor cursor ask 0 '"permission":"deny"' "$REASON_STOPPED"
+  expect_down state-armed claude ask 0 '"permissionDecision":"ask"' "$REASON_STOPPED"
+  expect_down state-armed-cursor cursor ask 0 '"permission":"ask"' "$REASON_STOPPED"
   expect_down state-armed-codex codex ask 2 '"decision":"block"' "$REASON_STOPPED"
-  expect_down state-armed-opencode opencode ask 1 '"decision":"deny"' "$REASON_STOPPED"
+  expect_down state-armed-opencode opencode ask 0 '"decision":"ask"' "$REASON_STOPPED"
   expect_down state-armed-deny claude deny 0 '"permissionDecision":"deny"'
   expect_down_allow state-armed-default claude "" ''
   if grep -q 'allowed without being checked' "$OUT/down-state-armed.err"; then
@@ -659,20 +659,20 @@ if [[ "$down_ready" -eq 1 ]]; then
   expect_observe state-restarting claude ''
   expect_observe state-restarting-cursor cursor '{"permission":"allow"}'
   write_rvd_state "restarting $((now - 5))"$'\n'
-  expect_down state-expired claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-expired claude ask 0 '"permissionDecision":"ask"' "$REASON_STOPPED"
   write_rvd_state "restarting $((now + 86400))"$'\n'
-  expect_down state-far-future claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-far-future claude ask 0 '"permissionDecision":"ask"' "$REASON_STOPPED"
   write_rvd_state $'allow\n'
-  expect_down state-garbage claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-garbage claude ask 0 '"permissionDecision":"ask"' "$REASON_STOPPED"
   write_rvd_state "restarting $((now + 60))"$'\n' 666
-  expect_down state-world-writable claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-world-writable claude ask 0 '"permissionDecision":"ask"' "$REASON_STOPPED"
   rm -f "$RVD_STATE"
   printf 'restarting %s\n' "$((now + 60))" > "$OBSERVE_CONFIG_DIR/elsewhere"
   ln -s "$OBSERVE_CONFIG_DIR/elsewhere" "$RVD_STATE"
-  expect_down state-symlink claude ask 0 '"permissionDecision":"deny"' "$REASON_STOPPED"
+  expect_down state-symlink claude ask 0 '"permissionDecision":"ask"' "$REASON_STOPPED"
   rm -f "$RVD_STATE" "$OBSERVE_CONFIG_DIR/elsewhere"
   # Outside observe mode the marker changes nothing: enforce keeps the
-  # unreachable ask, not the stopped deny.
+  # unreachable reason, not the stopped one.
   printf '{"guard":{"mode":"enforce"}}' > "$OBSERVE_CONFIG"
   write_rvd_state $'armed\n'
   expect_down state-enforce claude ask 0 '"permissionDecision":"ask"' "$REASON_UNREACHABLE"

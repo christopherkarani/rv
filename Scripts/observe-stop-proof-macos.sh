@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # macOS proof: in observe mode, booting out rvd's launchd job makes the C
-# hook fail closed once the rvd state marker says rvd ran, while an
-# announced restart still steps aside and an expired one fails closed again.
+# hook ask (the native prompt) once the rvd state marker says rvd ran, while an
+# announced restart still steps aside and an expired one asks again.
 #
 # Never touches the installed rv: the hook is compiled against a throwaway
 # Mach service label (dev.rv.proof.observe-stop.<pid>), a fixture
@@ -119,4 +119,4 @@ expect_stopped booted-out-expired
 rm -f "$MARKER"
 expect_step_aside booted-out-never-ran
 
-printf 'observe-stop-proof: bootout fails closed once rvd ran; fresh install and announced restart step aside\n'
+printf 'observe-stop-proof: bootout asks once rvd ran; fresh install and announced restart step aside\n'

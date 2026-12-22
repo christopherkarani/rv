@@ -276,7 +276,9 @@ struct DoctorSpeedCheckTests {
         #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .unreachable, mode: .allow, ownerObserves: true) == false)
         #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
         #expect(HookDaemonFallback.notesMiss(host: .codex, failure: .unreachable, mode: .ask, ownerObserves: false))
-        for failure in HookDaemonFailure.allCases where failure != .unreachable {
+        #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .stopped, mode: .ask, ownerObserves: true) == false)
+        #expect(HookDaemonFallback.notesMiss(host: .codex, failure: .stopped, mode: .ask, ownerObserves: true))
+        for failure in HookDaemonFailure.allCases where failure != .unreachable && failure != .stopped {
             #expect(HookDaemonFallback.notesMiss(host: .claude, failure: failure, mode: .ask, ownerObserves: true))
         }
     }

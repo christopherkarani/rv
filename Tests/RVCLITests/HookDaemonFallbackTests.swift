@@ -172,12 +172,23 @@ struct HookDaemonFallbackTests {
         #expect(pi.exitCode == 0)
         #expect(pi.stdout == "{\"decision\":\"ask\",\"reason\":\"\(Self.inJSON(Self.unreachable))\"}\n")
 
-        // A slow, dropped or stopped rvd may be mid-decision: even in ask
-        // mode it stops, never the requester's prompt.
-        for failure in [HookDaemonFailure.timeout, .connection, .stopped] {
+        // A slow or dropped rvd may be mid-decision: even in ask mode it
+        // stops, never the requester's prompt.
+        for failure in [HookDaemonFailure.timeout, .connection] {
             let stopped = HookDaemonFallback.wire(host: .claude, failure: failure, mode: .ask, owner: .unknown)
             #expect(stopped.stdout.contains(#""permissionDecision":"deny""#), "\(failure)")
         }
+        // A known-stopped rvd is not running, like an absent one: ask
+        // prompts (the default runs it, so ask is never looser).
+        let stoppedMessage = HookDaemonFallback.message(for: .stopped, owner: .unknown)
+        let stoppedClaude = HookDaemonFallback.wire(host: .claude, failure: .stopped, mode: .ask, owner: .unknown)
+        #expect(stoppedClaude.exitCode == 0)
+        #expect(stoppedClaude.stdout.contains(#""permissionDecision":"ask""#))
+        #expect(stoppedClaude.stdout.contains(Self.inJSON(stoppedMessage)))
+        let stoppedCursor = try Self.json(HookDaemonFallback.wire(host: .cursor, failure: .stopped, mode: .ask, owner: .unknown))
+        #expect(stoppedCursor["permission"] as? String == "ask")
+        #expect(HookDaemonFallback.wire(host: .codex, failure: .stopped, mode: .ask, owner: .unknown)
+            == productionHostCodec(.codex).encodeDeny(reason: stoppedMessage, rule: nil))
     }
 
     @Test(arguments: HookHost.allCases)
@@ -199,7 +210,7 @@ struct HookDaemonFallbackTests {
             }
 
             let ask = HookDaemonFallback.wire(host: host, failure: failure, mode: .ask, owner: .unknown)
-            if failure != .unreachable {
+            if failure != .unreachable, failure != .stopped {
                 // Impersonation, malformed replies and a live-but-failed
                 // daemon never soften.
                 #expect(ask == codecDeny)

@@ -65,7 +65,8 @@ extension SecretPathGuard {
         for segment in segments {
             let words = ShellPipeline.tokenize(segment)
             guard let head = words.first, head.wasQuoted == false, logReaders.contains(head.lexeme),
-                  segment.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: "")
+                  droppingPlainInput(
+                      segment.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: ""))
                       .contains(where: { "`()<>".contains($0) }) == false,
                   let range = boundedRange(of: segment, in: blanked),
                   standsOutsideSubstitution(blanked[..<range.lowerBound]) || atTop.begins(segment),
@@ -88,6 +89,49 @@ extension SecretPathGuard {
             blanked.replaceSubrange(range, with: inSegment)
         }
         return blanked
+    }
+
+    /// `segment` with each plain input redirect from a readable log or
+    /// `/dev/null` dropped (`wc -l < ~/.config/rv/judge-log.jsonl`): the
+    /// reader reads that file as it would its operand. A heredoc (`<<`), a
+    /// here-string, a process substitution (`<(…)`), a descriptor copy
+    /// (`<&3`) or a read from anything else stays, and keeps the segment.
+    static func droppingPlainInput(_ segment: String) -> String {
+        guard segment.contains("<") else { return segment }
+        let chars = Array(segment)
+        var out = ""
+        var index = 0
+        while index < chars.count {
+            let char = chars[index]
+            let before = index > 0 ? chars[index - 1] : " "
+            let after = index + 1 < chars.count ? chars[index + 1] : " "
+            guard char == "<", before != "<", before.isNumber == false, "<(&".contains(after) == false else {
+                out.append(char)
+                index += 1
+                continue
+            }
+            var start = index + 1
+            while start < chars.count, chars[start] == " " || chars[start] == "\t" { start += 1 }
+            var end = start
+            while end < chars.count, chars[end].isWhitespace == false, ";|&<>()`".contains(chars[end]) == false {
+                end += 1
+            }
+            let word = String(chars[start..<end])
+            if word == "/dev/null" {
+                out.append(" ")
+                index = end
+                continue
+            }
+            if isReadableRVLog(word) {
+                out.append(" ")
+                out += word
+                index = end
+                continue
+            }
+            out.append(char)
+            index += 1
+        }
+        return out
     }
 
     /// Whether `word` names one of rv's readable logs: a home spelling of

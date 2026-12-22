@@ -568,8 +568,9 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     }
 }
 
-/// `rv term --once` (with `--view <name>` at most): one frame, no keys.
-/// No `--`, no other word, nothing a shell expands.
+/// `rv term --once` (with `--view <name>` and one box run's short id, or
+/// `box`, at most): one frame, no keys. No `--`, no other word, nothing a
+/// shell expands.
 private func printsOneFrame(_ tail: ArraySlice<String>) -> Bool {
     var words = Array(tail)
     guard words.contains("--once"), words.contains(where: isUnmodelledWord) == false else { return false }
@@ -578,7 +579,15 @@ private func printsOneFrame(_ tail: ArraySlice<String>) -> Bool {
         guard view + 1 < words.count, words[view + 1].hasPrefix("-") == false else { return false }
         words.removeSubrange(view...(view + 1))
     }
-    return words.allSatisfy { $0.hasPrefix("--view=") }
+    // The run to open (`rv term cc8a1 --once`): a letters-and-digits id.
+    let runs = words.filter { $0.hasPrefix("-") == false }
+    guard runs.count <= 1, runs.allSatisfy(isTermRunID) else { return false }
+    return words.allSatisfy { $0.hasPrefix("--view=") || runs.contains($0) }
+}
+
+/// A box run's short id as `rv term` takes it (`cc8a1`, `A1B2C3D4`), or `box`.
+private func isTermRunID(_ word: String) -> Bool {
+    (1...64).contains(word.count) && word.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
 }
 
 /// `rv audit forward` that picks where the audit trail and its header
