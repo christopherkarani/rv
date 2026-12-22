@@ -71,22 +71,9 @@ func runTool(
             // The wait is the sequence clock. A 45-second default, or a
             // 0.5-second umount slice, must not expire it while a peer
             // still holds the lock.
-            _ = diskImageNextWaitDeadline(
-                current: end,
-                now: Date(),
-                cancelled: true,
-                cancelDeadline: end
-            )
             if diskImageLockWaitIsExpired(cancelled: true, cancelClockSpent: Date() >= end) {
                 return ToolOutput(status: -1, stdout: "", stderr: "diskimage lock", timedOut: true)
             }
-        } else if let armed = armedSlice.deadline {
-            armedSlice.deadline = diskImageNextWaitDeadline(
-                current: armed,
-                now: Date(),
-                cancelled: false,
-                cancelDeadline: nil
-            )
         }
         if blockingWorkIsCancelled(), notedPriority == false {
             DiskImageToolSerialization.notePriorityWaiter()
@@ -170,7 +157,6 @@ func runTool(
                     protectThisAcquire: protectThis,
                     holderIsUrgent: urgent
                 ),
-                parkIfStuck: false,
                 returnDeadline: budgetEnd,
                 clock: clock
             )
@@ -187,8 +173,7 @@ func runTool(
                 // One cleanup, then the closure returns. A live helper or a
                 // busy detach keeps the publication hold so the next attach
                 // does not start, and umount can take the mutex. "busy" is
-                // not a reason to spin. An empty listing is not proof the
-                // disk is gone, so it does not finish cleanup.
+                // not a reason to spin.
                 var helperAlive = ran.helperStillAlive
                 if helperAlive, clock.deadline != nil {
                     let slice = DiskImageCancelBudget.reapSlice(until: returnDeadline, now: Date())
@@ -203,16 +188,9 @@ func runTool(
                 }
                 let cleanup: PreemptCleanupOutcome
                 if helperAlive {
-                    cleanup = PreemptCleanupOutcome(
-                        succeeded: false,
-                        targetWasAbsent: false,
-                        busy: false,
-                        diskCanStillAppear: true,
-                        waitedForPublication: false
-                    )
+                    cleanup = .mayStillAppear(busy: false)
                 } else {
-                    // One publication wait, not a retry loop. An empty or
-                    // unreported listing still does not prove the disk is gone.
+                    // One publication wait, not a retry loop.
                     let allowance = min(
                         DiskImageCancelBudget.preemptCleanup,
                         max(0, returnDeadline.timeIntervalSinceNow)
@@ -220,60 +198,34 @@ func runTool(
                     if allowance > 0 {
                         usleep(UInt32(allowance * 1_000_000))
                     }
-                    cleanup = applyPreemptCleanup(
-                        plan,
-                        returnDeadline: returnDeadline,
-                        clock: clock,
-                        helperCanStillPublish: false,
-                        waitedForPublication: allowance > 0
-                    )
+                    cleanup = applyPreemptCleanup(plan, returnDeadline: returnDeadline, clock: clock)
                 }
-                let exit = diskImageSerializationExit(
-                    helperStillAlive: helperAlive,
-                    diskCanStillAppear: helperAlive || cleanup.diskCanStillAppear,
-                    detachOutputContainsBusy: cleanup.busy
-                )
-                DiskImageToolSerialization.notePublicationGate(
-                    plan,
-                    helperStillAlive: helperAlive,
-                    diskCanStillAppear: helperAlive || cleanup.diskCanStillAppear,
-                    busy: cleanup.busy,
-                    pid: ran.pid
-                )
-                if helperAlive == false && cleanup.diskCanStillAppear == false && cleanup.busy == false {
-                    if DiskImageCancelBudget.mayRunPublicationRecheck(
-                        priorityWaiterQueued: DiskImageToolSerialization.hasPriorityWaiter(),
-                        cancelClockArmed: clock.deadline != nil
-                    ) {
-                        DiskImageToolSerialization.clearPublicationGateIfDiskIsGone(clock: clock)
-                    }
-                }
-                DiskImageToolSerialization.endHolding()
-                let mayRetry = diskImageMayRetryPreemptedHelper(
-                    cleanup: plan,
-                    cleanupSucceeded: cleanup.succeeded,
-                    helperStillAlive: helperAlive,
-                    targetWasAbsent: cleanup.targetWasAbsent,
-                    diskCanStillAppear: helperAlive || cleanup.diskCanStillAppear || cleanup.busy
-                )
-                if exit.mayStartNextAttach && mayRetry
-                    && (ran.preempted || ran.output.status != 0) && ran.output.timedOut == false {
-                    return .yielded
-                }
-                if exit.mayStartNextAttach == false || cleanup.busy || cleanup.diskCanStillAppear || helperAlive {
+                DiskImageToolSerialization.note(cleanup, of: plan, pid: ran.pid)
+                if case .mayStillAppear(let busy) = cleanup {
+                    DiskImageToolSerialization.endHolding()
                     return .done(
                         ToolOutput(
                             status: -1,
                             stdout: "",
-                            stderr: cleanup.busy ? "diskimage busy" : "preempt cleanup failed",
+                            stderr: busy ? "diskimage busy" : "preempt cleanup failed",
                             timedOut: true,
                             helperStillAlive: helperAlive
                         )
                     )
                 }
+                if DiskImageCancelBudget.mayRunPublicationRecheck(
+                    priorityWaiterQueued: DiskImageToolSerialization.hasPriorityWaiter(),
+                    cancelClockArmed: clock.deadline != nil
+                ) {
+                    DiskImageToolSerialization.clearPublicationGateIfDiskIsGone(clock: clock)
+                }
+                DiskImageToolSerialization.endHolding()
+                if (ran.preempted || ran.output.status != 0) && ran.output.timedOut == false {
+                    return .yielded
+                }
                 if ran.preempted || ran.output.timedOut {
                     var output = ran.output
-                    output.helperStillAlive = helperAlive
+                    output.helperStillAlive = false
                     return .done(output)
                 }
             }
@@ -334,7 +286,6 @@ func runToolBody(
     honorCancellation: Bool,
     deadline: TimeInterval?,
     yieldToPriorityWaiter: Bool,
-    parkIfStuck: Bool = true,
     returnDeadline: Date? = nil,
     clock: DiskImageCancelClock? = nil
 ) -> HelperRun {
@@ -432,9 +383,9 @@ func runToolBody(
     }
     var helperStillAlive = false
     if interrupted {
-        // Bounded reap, then park. `parkIfStuck: false` used to spin until
-        // the process exited, so a D-state umount kept the cancelled caller
-        // past 8 seconds. The return deadline cuts the reap short.
+        // Bounded reap, then park. Waiting for the exit would let a D-state
+        // umount keep the cancelled caller past 8 seconds. The return
+        // deadline cuts the reap short.
         let reapBound = CooperativeLaunchStop.effectiveDeadline(local: clock, fallback: returnDeadline)
         let reapDeadline = reapBound.map {
             Date().addingTimeInterval(DiskImageCancelBudget.reapSlice(until: $0, now: Date()))
@@ -450,7 +401,6 @@ func runToolBody(
         } else {
             process.waitUntilExit()
         }
-        _ = parkIfStuck
     } else {
         process.waitUntilExit()
     }

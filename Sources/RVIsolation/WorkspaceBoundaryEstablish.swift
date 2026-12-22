@@ -190,26 +190,29 @@ private func createMountedDisk(
         as? NSNumber
     let ceiling = CageImagePlan.ceilingBytes(projectBytes: byteCount, freeBytes: free?.uint64Value)
     let first = createMountedDiskBody(ceiling: ceiling, image: image, mountPoint: mountPoint, token: token)
-    guard case .failure(.workspaceInodeBoundaryFailed) = first.result else { return first.result }
-    // A timed-out helper was killed because diskimagesd stopped answering.
-    // Retrying it stacks another full deadline onto the shard. A helper
-    // that exited nonzero is the transient failure the retry is for.
-    if blockingWorkIsCancelled() || diskImageMayRetryCreate(
-        publishedDisk: first.publishedDisk,
-        detachSucceeded: first.detachSucceeded,
-        timedOut: first.timedOut
-    ) == false {
-        return first.result
+    switch first {
+    case .mounted(let disk): return .success(disk)
+    case .failed: return .failure(.workspaceInodeBoundaryFailed)
+    case .createExited: break
     }
+    if blockingWorkIsCancelled() { return .failure(.workspaceInodeBoundaryFailed) }
     usleep(100_000)
-    // Process exit plus a detach that exited 0 is not enough. Unlink only
-    // when that attempt already proved the disk cannot appear.
-    if diskImageMayRemoveImage(detachSucceeded: first.detachSucceeded) {
-        if diskImageUnlinkWithinCopyClock(image) == nil {
-            return .failure(.workspaceInodeBoundaryFailed)
-        }
-    }
-    return createMountedDiskBody(ceiling: ceiling, image: image, mountPoint: mountPoint, token: token).result
+    guard diskImageUnlinkWithinCopyClock(image) != nil,
+        case .mounted(let disk) = createMountedDiskBody(
+            ceiling: ceiling, image: image, mountPoint: mountPoint, token: token
+        )
+    else { return .failure(.workspaceInodeBoundaryFailed) }
+    return .success(disk)
+}
+
+private enum MountAttempt {
+    case mounted(MountedDisk)
+    /// `hdiutil create` exited nonzero in time and its partial image is
+    /// unlinked. No disk was published, so one retry is safe.
+    case createExited
+    /// A helper timed out, or an attach ran and its disk may still appear. A
+    /// retry would stack another full deadline or a second disk.
+    case failed
 }
 
 private func createMountedDiskBody(
@@ -217,7 +220,7 @@ private func createMountedDiskBody(
     image: String,
     mountPoint: String,
     token: String
-) -> MountedDiskAttempt {
+) -> MountAttempt {
     // Productive builds need headroom the project itself does not predict:
     // `.build`, `node_modules`, and `target` routinely exceed the source
     // tree by orders of magnitude. A sparse image makes the ceiling cheap
@@ -225,18 +228,7 @@ private func createMountedDiskBody(
     // real builds, bounded by the free space (7.5). Disk-backed always: a
     // build-sized ram disk would pin gigabytes of RAM per workspace.
     let megabytes = CageImagePlan.megabytes(ceiling)
-    var timedOut = false
-    var publishedDisk = false
-    var detachSucceeded = true
     let clock = DiskImageCancelClock()
-    func finish(_ result: Result<MountedDisk, IsolationApplyError>) -> MountedDiskAttempt {
-        MountedDiskAttempt(
-            result: result,
-            timedOut: timedOut,
-            publishedDisk: publishedDisk,
-            detachSucceeded: detachSucceeded
-        )
-    }
     let created = runTool(
         [
             "/usr/bin/hdiutil", "create", "-size", "\(megabytes)m",
@@ -246,16 +238,11 @@ private func createMountedDiskBody(
         honorCancellation: true,
         clock: clock
     )
-    timedOut = created.timedOut
     guard created.status == 0 else {
         // A timed-out create may still be in diskimagesd. Unlink only
         // when that helper has already exited.
-        if created.timedOut == false {
-            if diskImageUnlinkWithinCopyClock(image) == nil {
-                timedOut = true
-            }
-        }
-        return finish(.failure(.workspaceInodeBoundaryFailed))
+        if created.timedOut || diskImageUnlinkWithinCopyClock(image) == nil { return .failed }
+        return .createExited
     }
     // `-nomount` plus a direct mount_hfs of the HFS slice: attaching
     // with a mountpoint asks DiskArbitration to mount, which wedges when
@@ -266,137 +253,48 @@ private func createMountedDiskBody(
         honorCancellation: true,
         clock: clock
     )
-    timedOut = timedOut || attached.timedOut
-    guard attached.status == 0 else {
-        // A preempted or failed attach can publish a disk before it exits.
-        // The in-lock path already detached when the helper was preempted
-        // or still alive. A later detach that exits 0 must not unlink
-        // while that parked attach can still publish.
-        publishedDisk = true
-        let leaked = PreemptedDiskHelperCleanup.plan(arguments: [
-            "/usr/bin/hdiutil", "attach", "-nomount", "-plist", image,
-        ])
-        // A parked attach can still publish. Do not detach it. A reaped
-        // timeout already detached inside runTool and still may detach here.
-        if attached.helperStillAlive {
-            detachSucceeded = false
-            timedOut = true
-            return finish(.failure(.workspaceInodeBoundaryFailed))
-        }
-        let detachThis = diskImageMustDetachBeforeUnlock(
-            cleanup: leaked,
-            helperStillAlive: attached.helperStillAlive,
-            preempted: false,
-            timedOut: attached.timedOut,
-            status: attached.status
+    // From here a disk may be published. A detach that exits 0 is not proof
+    // it is gone, so every failure below leaves the image file for a later
+    // cleanup and is `.failed`.
+    //
+    // `hdiutil detach` takes the published device, never the image path.
+    // Resolve it from the attach plist when one was printed.
+    func detachPublishedDevice(deadline: TimeInterval) {
+        guard let device = DiskImageCancelBudget.detachTargetWhenPlistMissesDisk(
+            plistStdout: attached.stdout
+        ) else { return }
+        _ = runTool(
+            DiskImageCancelBudget.detachArguments(device: device),
+            honorCancellation: false,
+            deadline: deadline,
+            clock: clock
         )
-        // `hdiutil detach` takes the published device, never the image
-        // path. Resolve it from the attach plist when one was printed.
-        let follow = DiskImageCancelBudget.detachTargetWhenPlistMissesDisk(
-            image: image,
-            plistStdout: attached.stdout,
-            mountPoint: mountPoint
-        ).map { DiskImageCancelBudget.detachArguments(device: $0) }
-        if let follow, detachThis || attached.timedOut == false {
-            let detached = runTool(
-                follow,
-                honorCancellation: false,
-                deadline: DiskImageCancelBudget.preemptCleanup,
-                clock: clock
-            )
-            let detachOutput = detached.stderr + "\n" + detached.stdout
-            // Exit 0 is not proof the disk is gone. This call does not
-            // wait out diskimagesd, so the image stays until a later
-            // cleanup that has.
-            let canAppear = diskImageCanStillAppear(
-                helperStillAlive: detached.helperStillAlive,
-                detachStatus: detached.status,
-                detachTimedOut: detached.timedOut,
-                detachOutput: detachOutput,
-                imageListedAfterDetach: nil,
-                waitedForPublication: false
-            )
-            detachSucceeded = diskImageMayUnlinkPublishedImage(
-                helperStillAlive: detached.helperStillAlive,
-                detachSucceeded: DiskImageCancelBudget.preemptCleanupSucceeded(
-                    status: detached.status,
-                    timedOut: detached.timedOut
-                ),
-                diskCanStillAppear: canAppear
-            )
-            if diskImageMayRemoveImage(detachSucceeded: detachSucceeded) {
-                if diskImageUnlinkWithinCopyClock(image) == nil {
-                    detachSucceeded = false
-                    timedOut = true
-                }
-            } else {
-                timedOut = true
-            }
-        } else {
-            detachSucceeded = false
-            timedOut = true
+    }
+    guard attached.status == 0 else {
+        // A parked attach can still publish. Do not detach it.
+        if attached.helperStillAlive == false {
+            detachPublishedDevice(deadline: DiskImageCancelBudget.preemptCleanup)
         }
-        return finish(.failure(.workspaceInodeBoundaryFailed))
+        return .failed
     }
     guard let disk = diskDevice(inPlist: attached.stdout) else {
-        // No resolvable device: detaching by image path cannot work.
-        // Fail closed and leave the image for a later cleanup.
-        if let target = DiskImageCancelBudget.detachTargetWhenPlistMissesDisk(
-            image: image,
-            plistStdout: attached.stdout,
-            mountPoint: mountPoint
-        ) {
-            _ = runTool(
-                DiskImageCancelBudget.detachArguments(device: target),
-                honorCancellation: false,
-                deadline: DiskImageCancelBudget.detachCap,
-                clock: clock
-            )
-        }
-        publishedDisk = true
-        // Even when a detach ran, exit 0 is not permission to unlink or
-        // retry while diskimagesd can still publish this image.
-        detachSucceeded = false
-        timedOut = true
-        return finish(.failure(.workspaceInodeBoundaryFailed))
+        detachPublishedDevice(deadline: DiskImageCancelBudget.detachCap)
+        return .failed
     }
-    publishedDisk = true
-    guard let slice = hfsSliceDevice(inPlist: attached.stdout) else {
+    guard let slice = hfsSliceDevice(inPlist: attached.stdout), blockingWorkIsCancelled() == false else {
         _ = detachWorkspaceDisk(disk, mountPoint: nil)
-        detachSucceeded = false
-        timedOut = true
-        return finish(.failure(.workspaceInodeBoundaryFailed))
-    }
-    if blockingWorkIsCancelled() {
-        let detached = detachWorkspaceDisk(disk, mountPoint: nil)
-        detachSucceeded = false
-        timedOut = true
-        // Exit 0 is not the disk being gone, and it is not `.cancelled`.
-        if establishCancelReportsCancelled(detachExitedZero: detached) {
-            return finish(.failure(.cancelled))
-        }
-        return finish(.failure(.workspaceInodeBoundaryFailed))
+        return .failed
     }
     let mounted = runTool(
         ["/sbin/mount_hfs", "-o", "nobrowse,nodev,nosuid", slice, mountPoint],
         honorCancellation: true,
         clock: clock
     )
-    timedOut = timedOut || mounted.timedOut
     guard mounted.status == 0 else {
         _ = detachWorkspaceDisk(disk, mountPoint: mountPoint)
-        detachSucceeded = false
-        timedOut = true
-        return finish(.failure(.workspaceInodeBoundaryFailed))
+        return .failed
     }
-    return finish(.success(MountedDisk(disk: disk, imagePath: image)))
-}
-
-private struct MountedDiskAttempt {
-    var result: Result<MountedDisk, IsolationApplyError>
-    var timedOut: Bool
-    var publishedDisk: Bool
-    var detachSucceeded: Bool
+    return .mounted(MountedDisk(disk: disk, imagePath: image))
 }
 
 /// `system-entities` from `hdiutil attach -plist` output as typed values.
