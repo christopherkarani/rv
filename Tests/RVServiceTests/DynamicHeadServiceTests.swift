@@ -69,16 +69,23 @@ struct DynamicHeadServiceTests {
         #expect(zip(stops, plainStops).allSatisfy { $0 || $1 == false }, "\(command): \(stops), \(plainStops)")
     }
 
-    /// A name read as a program that denies stops both lists, also when
-    /// another reading is one rv cannot read.
+    /// A name read as a program that denies stops the full list, also when
+    /// another reading is one rv cannot read. On the host's lean route the
+    /// stop list decides (Chris, 21 and 22 Dec 2026): the name stops at
+    /// least where its plain reading does, and a delete of a home folder
+    /// runs there after a copy, as the plain `rm -r` does.
     @Test(arguments: [
-        "$EDITOR -r ~/Documents/thesis", "$X -r ~/Documents/thesis", "$EDITOR ~/Documents/a.md; $X -rf .",
-        "$SHELL -c 'rm -r ~/Documents/thesis'",
+        ("$EDITOR -r ~/Documents/thesis", "rm -r ~/Documents/thesis"),
+        ("$X -r ~/Documents/thesis", "rm -r ~/Documents/thesis"),
+        ("$EDITOR ~/Documents/a.md; $X -rf .", "rm -rf ."),
+        ("$SHELL -c 'rm -r ~/Documents/thesis'", "bash -c 'rm -r ~/Documents/thesis'"),
     ])
-    func aNameThatMayDeleteStops(command: String) async throws {
-        for decision in try await Self.decisions(command) {
-            #expect(decision != .allow, "\(command)")
-        }
+    func aNameThatMayDeleteStops(command: String, plain: String) async throws {
+        let decisions = try await Self.decisions(command)
+        let plainDecisions = try await Self.decisions(plain)
+        #expect(decisions.last != .allow, "\(command): the full list stops it")
+        #expect(decisions.first != .allow || plainDecisions.first == .allow,
+                "\(command): lean \(String(describing: decisions.first)), plain \(String(describing: plainDecisions.first))")
     }
 
     /// Otherwise a lookup gets the verdict of the name it finds.

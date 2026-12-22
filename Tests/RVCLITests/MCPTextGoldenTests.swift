@@ -92,7 +92,7 @@ struct MCPTextGoldenTests {
 
     @Test func goldenListFailing() throws {
         let expected = Self.text([
-            "rv mcp · mcp.json: 3 gateway, 1 direct, 1 blocked",
+            "◆ rv mcp · mcp.json: 3 gateway, 1 direct, 1 blocked",
             "",
             "  cursor (user, ~/.cursor/mcp.json)",
             "    wax                governed    /home/o/bin/rv mcp serve --server wax",
@@ -122,7 +122,7 @@ struct MCPTextGoldenTests {
 
     @Test func goldenListPassing() throws {
         let expected = Self.text([
-            "rv mcp · mcp.json: 1 gateway, 0 direct, 0 blocked",
+            "◆ rv mcp · mcp.json: 1 gateway, 0 direct, 0 blocked",
             "",
             "  cursor (user, ~/.cursor/mcp.json)",
             "    wax  governed    npx srv",
@@ -135,7 +135,7 @@ struct MCPTextGoldenTests {
 
     @Test func goldenListEmpty() throws {
         let expected = Self.text([
-            "rv mcp · mcp.json: 0 gateway, 0 direct, 0 blocked",
+            "◆ rv mcp · mcp.json: 0 gateway, 0 direct, 0 blocked",
             "",
             "> Nothing here yet. Add one: rv mcp add",
         ], trailing: true)
