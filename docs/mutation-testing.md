@@ -86,7 +86,7 @@ RVCorpusTests), RVPolicy (RVPolicyTests). Adding a module is one entry.
 Each mutant costs one incremental `swift build --build-tests` plus the
 filtered tests, so a full RVEngine run (about 7,500 mutants) does not fit in
 a night. Nightly runs the four fail-closed operators in eight jobs: seven
-shards of RVEngine (about 1,250 mutants, more than the night's budget, so the
+shards of RVEngine (about 1,400 mutants, more than the night's budget, so the
 last ones are `not-run`) and one for RVPacks. The rest run on demand.
 
 ## Reading the report
