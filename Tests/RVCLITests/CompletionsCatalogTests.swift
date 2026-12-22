@@ -8,8 +8,10 @@ import ArgumentParser
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .deletingLastPathComponent()
-    let names = RV.configuration.subcommands.compactMap { $0.configuration.commandName }
+    let known = RV.configuration.subcommands.compactMap { $0.configuration.commandName }
         + CommandAlias.leadingWords
+    let retired = UnknownCommand.retiredCommands
+    let names = known.filter { retired.contains($0) == false }
     let files = [
         root.appendingPathComponent("Resources/Completions/rv.bash"),
         root.appendingPathComponent("Resources/Completions/rv.zsh"),
@@ -20,6 +22,10 @@ import ArgumentParser
         for name in names {
             #expect(text.contains(name), "\(file.lastPathComponent) missing \(name)")
         }
+        // `rv unlock`, `rv allow-once` and `rv wait` only say rv uses no
+        // codes, so no shell offers them. Whole words: "awaiting" is fine.
+        let words = Set(text.split { $0.isLetter == false && $0 != "-" }.map(String.init))
+        #expect(words.isDisjoint(with: retired), "\(file.lastPathComponent) offers a retired command")
     }
 }
 
