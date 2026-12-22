@@ -21,7 +21,27 @@ extension IsolationApplyError: CustomStringConvertible {
         case .seatbeltNotEstablished: "the sandbox was not shown to be in force"
         case .lifetimeBoundaryFailed: "the process group could not be owned"
         case .cancelled: "cancelled"
-        case .workspaceUnresolved(let project): "\(project.debugDescription) still has an unresolved protected workspace"
+        case .workspaceUnresolved(let code): Self.unresolvedText(code)
         }
+    }
+
+    /// `workspaceUnresolved` carries a code from
+    /// `WorkspaceSessionFailure.isolation`: who holds the workspace, or why
+    /// recovery stopped (`WorkspaceRecoveryBlock.Reason`).
+    private static func unresolvedText(_ code: String) -> String {
+        if code == "liveOwner" { return "another rv process holds this project's protected workspace" }
+        if code == "recoveryInProgress" { return "this project's protected workspace is still being recovered" }
+        let why = switch WorkspaceRecoveryBlock.Reason(rawValue: code) {
+        case .publicationConflict: "its last changes clash with the project"
+        case .missingVolume: "its volume is gone"
+        case .ambiguousOwnership: "rv cannot tell which process owned it"
+        case .ambiguousSavedTree: "the saved copy of the project does not match its record"
+        case .unprovenProcess: "a process from its last session cannot be identified"
+        case .unrelatedMount: "another volume is mounted in its place"
+        case .tornLog: "its log ends mid-record"
+        case .corrupt: "its log is corrupt or unreadable"
+        case nil: code.debugDescription
+        }
+        return "this project's protected workspace could not be recovered: \(why)"
     }
 }

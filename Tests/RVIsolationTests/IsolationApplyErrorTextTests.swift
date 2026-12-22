@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import RVIsolation
 
@@ -17,7 +18,7 @@ import Testing
         (.commandExecutableMustBeAbsolute, "commandExecutableMustBeAbsolute"),
         (.commandContainsNUL, "commandContainsNUL"), (.sessionRecordFailed, "sessionRecordFailed"),
         (.seatbeltNotEstablished, "seatbeltNotEstablished"), (.lifetimeBoundaryFailed, "lifetimeBoundaryFailed"),
-        (.cancelled, nil), (.workspaceUnresolved("demo"), "workspaceUnresolved"),
+        (.cancelled, nil), (.workspaceUnresolved("liveOwner"), "workspaceUnresolved"),
     ]
 
     @Test func everyCaseReadsAsTextNotItsName() {
@@ -30,6 +31,33 @@ import Testing
             #expect(text.contains("IsolationApplyError") == false)
         }
         #expect("\(IsolationApplyError.commandExecutableMustBeAbsolute)" == "the command must be an absolute path")
+    }
+
+    /// `workspaceUnresolved` carries a reason code. Each one the supervisor
+    /// passes reads as words about this project, with no code in it.
+    @Test func unresolvedWorkspaceReadsAsItsReason() {
+        let reasons: [WorkspaceRecoveryBlock.Reason] = [
+            .publicationConflict, .missingVolume, .ambiguousOwnership, .ambiguousSavedTree,
+            .unprovenProcess, .unrelatedMount, .tornLog, .corrupt,
+        ]
+        let errors: [WorkspaceSessionError] = [.ownedByLiveProcess(nil), .recoveryInProgress(UUID())]
+            + reasons.map { .unresolvedWorkspace(WorkspaceRecoveryBlock(workspace: nil, reason: $0)) }
+        var texts: Set<String> = []
+        for error in errors {
+            let failure = WorkspaceSessionFailure.isolation(error)
+            guard case .workspaceUnresolved(let code) = failure else {
+                Issue.record("\(error) is not workspaceUnresolved")
+                continue
+            }
+            let text = "\(failure)"
+            #expect(text.contains("this project's protected workspace"), "\(code): \(text)")
+            // `corrupt` is a code and the right word; the rest are camel case.
+            #expect(code == "corrupt" || text.contains(code) == false, "\(code): \(text)")
+            texts.insert(text)
+        }
+        #expect(texts.count == errors.count)
+        #expect("\(IsolationApplyError.workspaceUnresolved("liveOwner"))"
+            == "another rv process holds this project's protected workspace")
     }
 
     /// Payloads are operator text: quoted and escaped, so no newline or ESC
