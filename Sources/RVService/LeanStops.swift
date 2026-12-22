@@ -113,7 +113,7 @@ enum LeanStops {
             // A dynamic command head the reader claims as a write
             // (`flock f -c 'true; $(printf rm) -rf ~'`) is a program rv
             // cannot name, never a write to cut.
-            let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command))
+            guard let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command)) else { return false }
             return actions.isEmpty == false
                 && actions.allSatisfy { action in
                     action.targets.contains(where: { heads.contains($0.apparent) }) == false
@@ -126,7 +126,7 @@ enum LeanStops {
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?, .unresolvedPath?:
             guard let action = result.analysis.filesystemAction else { return false }
-            let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command))
+            guard let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command)) else { return false }
             return action.targets.contains(where: { heads.contains($0.apparent) }) == false
                 && cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
         default:

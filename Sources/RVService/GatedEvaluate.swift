@@ -1315,10 +1315,9 @@ public struct GatedEvaluate: Sendable {
             let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
             return NestedAgentLaunch.tighten(scanned, command: request.command)
         }
-        // The commands it hides (`pu\sh`, what runs inside `$( )`) come
-        // after every pass above has tightened the written text alone, so
-        // a body's deny never displaces a stronger stop on the written
-        // text, and each is judged with the same passes.
+        // The commands it hides (`pu\sh`, `$( )` bodies) come after every pass
+        // above, so a body's deny never displaces a stronger stop on the
+        // written text, and each is judged with the same passes.
         return judgingHiddenCommands(request, door: written)
     }
 
