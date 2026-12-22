@@ -272,7 +272,8 @@ Keyring, KWallet, KeePassXC) through `secret-tool` (package
 the hook guard refuses an agent's own `secret-tool` and Secret Service
 D-Bus calls, since that keyring has no per-app prompt.
 `rv auth` / `check` report status and fingerprints, never values;
-`rv auth <app> logout` removes it.
+`rv auth <app> logout` removes it. Signing in and out are yours to run:
+rv stops an agent that tries, as it does for `rv secrets set`.
 
 ## Vault addresses
 

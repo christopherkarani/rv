@@ -280,7 +280,7 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
     "hook", "sign", "mode", "ceiling", "upload", "download", "keys", "tune",
     "edit", "forget", "connect", "forward",
-    "keep",
+    "keep", "login", "logout", "--varlock",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -458,7 +458,7 @@ private func onlyProposes(_ tail: ArraySlice<String>) -> Bool {
 /// A word whose runtime value is not its text (`$X`, `$'..'`, backticks) or
 /// that expands to other words (`*`, `?`, `[`, `{`). Where it decides the
 /// action it counts as weakening: fail closed.
-private func isUnmodelledWord(_ word: String) -> Bool {
+func isUnmodelledWord(_ word: String) -> Bool {
     word.contains(where: { "$`*?[{".contains($0) })
 }
 
@@ -483,11 +483,14 @@ private func isWeakeningInvocation(_ rawArgv: [String], headMayBeRV: Bool) -> Bo
 /// one or two plain lowercase command words come before the help flag: no
 /// option (whose value the flag could be), no `--`, no positional a
 /// passthrough command could capture (`rv allow-once mint rm x --help`
-/// mints), and nothing a shell expands. Anything else stays judged.
+/// mints), and nothing a shell expands. `rv auth <app> login --help` has one
+/// word more, because the app comes first there, and passes nothing on.
+/// Anything else stays judged.
 private func isHelpPageRequest(_ args: ArraySlice<String>) -> Bool {
     guard let last = args.last, last == "--help" || last == "-h" else { return false }
     let words = args.dropLast()
-    guard (1...2).contains(words.count) else { return false }
+    let most = words.first == CommandVocabulary.Alias.auth.rawValue ? 3 : 2
+    guard (1...most).contains(words.count) else { return false }
     return words.allSatisfy { word in
         word.utf8.first.map { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) } == true
             && word.utf8.allSatisfy { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) || $0 == UInt8(ascii: "-") }
@@ -551,6 +554,8 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     }
     // `rv keep [NAME]` stores a key in rv: owner only, like `secrets set`.
     if verb == "keep" { return true }
+    if verb == "login" { return changesSignIn(args[(verbIndex + 1)...], literalRV: literalRV) }
+    if verb == "init" { return importsKeys(args[(verbIndex + 1)...], literalRV: literalRV) }
     // `rv usage <amount> a day`, `+$10 today`, `off`: the owner's spend
     // line, which an agent must not move. `rv usage` and `rv usage
     // --json` only read.
@@ -671,6 +676,7 @@ private func isWeakeningSub(
         guard verb == "mcp" else { return sub == "approve" }
         switch sub {
         case "approve", "trust": return true
+        case "connect": return forgetsServerSignIn(tail, literalRV: literalRV)
         // `add` imports servers, moves keys and rewrites agent host
         // configs; `remove` and `setup --undo` take them back out from under
         // rv. `--preview` only reads. Only a literal rv head: `$C mcp add`
@@ -690,18 +696,7 @@ private func isWeakeningSub(
         default: return false
         }
     case "secrets":
-        // Every secrets.json or Keychain write: an agent that defines or
-        // imports a secret chooses which real value reaches a cage, or which
-        // host the gateway sends it to (a Varlock `@proxy(domain=...)`).
-        switch sub {
-        // `add` is `set`'s new name; matched here too for `rv secrets --x add`.
-        case "set", CommandVocabulary.Alias.secretsAdd.words[1], "remove", "oauth-reset": return true
-        // `edit` widens or narrows a key's allow rules.
-        case "edit": return true
-        case "import": return flags.contains("--dry-run") == false
-        case "hook": return third.map { $0 == "uninstall" || isUnmodelledWord($0) } == true
-        default: return false
-        }
+        return changesSecrets(sub: sub, third: third, flags: flags)
     case "managed":
         return sub == "sign"
     case "workspace":

@@ -134,6 +134,10 @@ private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     "forward",
     // `rv keep` is a top-level verb: with rv named, the word alone is enough.
     "keep",
+    // `rv login logout`, `rv auth <app> logout`, `rv init --varlock`.
+    // `connect`, above, covers `rv login connect`; `holdsSignIn` covers
+    // `rv auth <app> login`, whose own words are everyday ones.
+    "logout", "--varlock",
 ])
 
 /// True when `text`, read as opaque script, names an rv binary (`rv`,
@@ -142,7 +146,7 @@ func carriesWeakeningRV(_ text: String) -> Bool {
     let views = scriptViews(text)
     let namingRV = views.filter { scriptTokens($0).contains(where: namesRVBinary) }
     if namingRV.contains(where: { scriptTokens($0).contains(where: holdsWeakeningWord) }) { return true }
-    if namingRV.contains(where: { holdsWeakeningAlias(scriptTokens($0)) }) { return true }
+    if namingRV.contains(where: { holdsWeakeningAlias(scriptTokens($0)) || holdsSignIn(scriptTokens($0)) }) { return true }
     // Named characters (`\N{…}`) and Perl case escapes (`\L…`, `\l`) are not
     // decoded: with rv named, they may spell a verb. Fail closed.
     return namingRV.isEmpty == false && undecodedEscapes.contains(where: text.contains)
@@ -262,6 +266,16 @@ private func holdsWeakeningAlias(_ tokens: [String]) -> Bool {
     return scriptWeakeningAliases.contains { alias in
         guard alias.count <= words.count else { return false }
         return (0...(words.count - alias.count)).contains { Array(words[$0..<($0 + alias.count)]) == alias }
+    }
+}
+
+/// `rv auth github login` or `rv auth login github`, read only right after a
+/// token that names rv: `cd ~/src/rv && gh auth login` is gh's.
+private func holdsSignIn(_ tokens: [String]) -> Bool {
+    tokens.indices.contains { index in
+        guard namesRVBinary(tokens[index]) else { return false }
+        let typed = tokens[(index + 1)...].drop { $0.hasPrefix("-") }.prefix(3).map(trimmingDots)
+        return CommandVocabulary.appFirst(typed).starts(with: CommandVocabulary.Alias.authLogin.words)
     }
 }
 

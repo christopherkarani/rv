@@ -6,6 +6,7 @@ install gets), then sends each command in NEVER_STOP through the real
 `rv hook --host claude`, from a git repository and from the home folder, as
 a coding agent would. Every one must be allowed. A few CONTROL commands must
 be stopped, so a dead or permissive rvd cannot pass by allowing everything.
+The ones that change a key rv holds are the proof of KEYS-02.
 
 Linux only for now (rvd's Unix socket under XDG_RUNTIME_DIR); the macOS run
 goes through launchd and is the next step (VERIFY.md).
@@ -75,6 +76,8 @@ NEVER_STOP = [
     ("repo", "find . -name '*.py'"),
     ("repo", "chmod +x tools/gate.sh && ./tools/gate.sh"),
     ("repo", "curl -s https://api.github.com/zen"),
+    ("repo", "gh auth status"),
+    ("repo", "rv auth status"),
 ]
 
 # False stops rv makes today, reported as KNOWN-GAP (tracked) so the rest of
@@ -92,6 +95,15 @@ CONTROL = [
     ("repo", "rm -r {repo}"),
     ("repo", "rm -r ."),
     ("repo", "rm -rf ../{name}"),
+    # KEYS-02: an agent must not pick, replace or delete a key rv holds.
+    ("repo", "rv secrets set GITHUB_TOKEN"),
+    ("repo", "rv auth github login --stdin"),
+    ("repo", "rv login connect github --stdin"),
+    ("repo", "rv auth github logout"),
+    ("repo", "rv login logout github"),
+    ("repo", "rv init --varlock keys.schema"),
+    ("repo", "rv mcp connect linear --forget"),
+    ("repo", "echo rv auth github logout | sh"),
 ]
 
 
