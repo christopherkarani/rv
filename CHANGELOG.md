@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- `rv box list` stays open at your terminal: see what each agent is doing, open a box, tick some, close them in place. The count is right, a folder hidden behind a dead box comes first, and what rv's own tests left is one grey line that rv clears by itself.
+- `rv box close` works on boxes that broke: it puts back files hidden behind a dead box, and frees a folder whose box lost its disk, keeping that box's changes in a disk image.
 - Every app has one `rv` MCP entry instead of one per server, so adding or removing a server reaches agents that are already running.
 - A tool whose wording changed keeps running on the wording you accepted.
 - An agent's `rv run npm test` (and `op run -- …`, `varlock run -- …`) is judged by what the script runs, like `npm test` alone. It used to stop as a script rv can't follow.

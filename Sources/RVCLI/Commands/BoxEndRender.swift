@@ -90,6 +90,8 @@ enum BoxEndRender {
         /// `ttys004`, `stepped away (Ctrl-] d)`, or nil when rv can't tell.
         var place: String?
         var seconds: Double?
+        /// The last thing it did (`npm test`), for a person's own list.
+        var step: String? = nil
     }
 
     /// This agent exited; another still works in the box, so it stays on.

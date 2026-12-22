@@ -141,6 +141,27 @@ struct BoxTrashTests {
         #expect(trash.entries().isEmpty)
     }
 
+    /// `rv box close` on what rv's own tests left.
+    @Test func aWholeFolderMovesOnlyWhenAskedAndNeverThroughALink() throws {
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let trash = BoxTrash(root: scratch.appendingPathComponent("trash"))
+        let folder = scratch.appendingPathComponent("rv-containment-x")
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("repo/ws"), withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: folder.appendingPathComponent("repo/ws/a"))
+        let link = scratch.appendingPathComponent("link").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: folder.path)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(trash.moveFolder(link, now: now) == .failure(.notAFile))
+        #expect(trash.moveFolder(try leftover("file"), now: now) == .failure(.notAFile))
+        let entry = try trash.moveFolder(folder.path, now: now).get()
+        #expect(FileManager.default.fileExists(atPath: folder.path) == false)
+        #expect(trash.origin(of: entry) == folder.path)
+        #expect(try String(contentsOfFile: entry.path + "/rv-containment-x/repo/ws/a", encoding: .utf8) == "kept")
+        #expect(trash.empty(entry, attachedNames: []))
+        #expect(trash.entries().isEmpty)
+    }
+
     @Test func emptyingRemovesOnlyTrashEntries() throws {
         defer { try? FileManager.default.removeItem(at: scratch) }
         let root = scratch.appendingPathComponent("trash")
