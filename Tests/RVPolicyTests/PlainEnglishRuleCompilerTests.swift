@@ -267,15 +267,43 @@ struct PlainEnglishRuleCompilerTests {
         #expect(reason("   ")?.0 == .empty)
         #expect(reason("be careful in prod")?.0 == .uncompilable)
         #expect(reason("be careful in prod")?.1.contains("start with never") == true)
-        #expect(reason("never npm publish")?.0 == .unsupportedPredicate)
-        #expect(reason("never npm publish")?.1.contains("npm") == true)
-        #expect(reason("never terraform destroy")?.0 == .unsupportedPredicate)
+        #expect(reason("ask before npm publish")?.1.contains("can only stop it") == true)
         #expect(reason("never push to release/*")?.1.contains("not a pattern") == true)
         #expect(reason("never force push to main on fridays")?.1.contains("\"fridays\"") == true)
         #expect(reason("never push and reset")?.1.contains("one command per rule") == true)
         #expect(reason("never delete branches")?.0 == .unsupportedPredicate)
         #expect(reason("never push except to feature")?.1.contains("exceptions") == true)
         #expect(reason("never be careful")?.0 == .uncompilable)
+    }
+
+    /// Chris, 22 Dec 2026: a sentence works for any command.
+    @Test(arguments: [
+        ("never run vercel remove", ["vercel", "remove"]),
+        ("never npm publish", ["npm", "publish"]),
+        ("never terraform destroy", ["terraform", "destroy"]),
+        ("don't let agents run stripe products delete", ["stripe", "products", "delete"]),
+        ("never run ./deploy.sh", ["./deploy.sh"]),
+    ])
+    func aCommandSpelledOut_isARule(sentence: String, words: [String]) {
+        guard case .rule(let preview) = compiler.draft(sentence) else {
+            Issue.record("\(sentence): \(compiler.draft(sentence))")
+            return
+        }
+        #expect(preview.rule.predicate == .command(words: words))
+        #expect(preview.rule.verdict == .deny)
+        #expect(preview.rule.id.pack == PlainEnglishRuleCompiler.commandPack)
+    }
+
+    /// More than a command, or one rv runs others through: never a rule
+    /// narrower or wider than what was said.
+    @Test(arguments: [
+        "never run vercel remove on fridays", "never run sudo", "never run bash", "never run rv protect",
+        "never run everything", "allow vercel remove", "never run rm $X && ls",
+    ])
+    func moreThanACommand_isNoCommandRule(sentence: String) {
+        if case .rule(let preview) = compiler.draft(sentence), case .command = preview.rule.predicate {
+            Issue.record("\(sentence) became \(preview.rule.predicate)")
+        }
     }
 
     /// Only "can't tell which command" may go to a model; everything the
@@ -290,7 +318,7 @@ struct PlainEnglishRuleCompilerTests {
         }
         let final = [
             "never force push to main on fridays", "never push except to feature", "never push and reset",
-            "never npm publish", "never push tags",
+            "ask before npm publish", "never push tags",
         ]
         for sentence in final {
             guard case .refused = compiler.draft(sentence) else {

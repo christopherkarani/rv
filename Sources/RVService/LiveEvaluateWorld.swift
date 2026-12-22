@@ -67,7 +67,8 @@ package struct LiveEvaluateWorld: Sendable {
     package func peekVerdict(
         command: ShellCommand,
         cwd: WorkingDirectory?,
-        host: LedgerHost = .tty
+        host: LedgerHost = .tty,
+        adding packs: [PackID] = []
     ) async -> GatedVerdict {
         let now = clock()
         let load = allowlist
@@ -78,7 +79,8 @@ package struct LiveEvaluateWorld: Sendable {
             grants: grants,
             now: now,
             allowlist: { load(cwd, now) },
-            host: host
+            host: host,
+            adding: packs
         )
     }
 

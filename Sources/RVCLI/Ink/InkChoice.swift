@@ -57,15 +57,21 @@ struct InkChoice {
         }
     }
 
-    /// Asks on this terminal. The line stays, showing the answer taken.
-    func ask() -> Int {
+    /// Asks on this terminal. The line stays, showing the answer taken; Esc
+    /// takes the last answer.
+    func ask() -> Int { settle(cancelling: answers.count - 1) ?? max(0, answers.count - 1) }
+
+    /// `ask`, where leaving with Esc is no answer at all.
+    func choose() -> Int? { settle(cancelling: nil) }
+
+    private func settle(cancelling: Int?) -> Int? {
         var original = termios()
-        guard answers.isEmpty == false, tcgetattr(STDIN_FILENO, &original) == 0 else { return max(0, answers.count - 1) }
+        guard answers.isEmpty == false, tcgetattr(STDIN_FILENO, &original) == 0 else { return nil }
         var raw = original
         raw.c_lflag &= ~tcflag_t(ICANON | ECHO | ISIG)
         MCPTerminalPicker.setControl(&raw, VMIN, 1)
         MCPTerminalPicker.setControl(&raw, VTIME, 0)
-        guard tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 else { return answers.count - 1 }
+        guard tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 else { return nil }
         defer { _ = tcsetattr(STDIN_FILENO, TCSANOW, &original) }
         let write: (String) -> Void = { FileHandle.standardOutput.write(Data($0.utf8)) }
         write("\u{1B}[?25l")
@@ -76,7 +82,12 @@ struct InkChoice {
             guard state.answered == false else { break }
             var buffer = [UInt8](repeating: 0, count: 16)
             let count = read(STDIN_FILENO, &buffer, buffer.count)
-            state = apply(count > 0 ? Self.key(Array(buffer.prefix(count))) : .cancel, selected: state.selected)
+            let key = count > 0 ? Self.key(Array(buffer.prefix(count))) : .cancel
+            if key == .cancel, cancelling == nil {
+                write("\n")
+                return nil
+            }
+            state = apply(key, selected: state.selected)
         }
         write("\n")
         return state.selected

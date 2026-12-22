@@ -47,7 +47,7 @@ public struct PackProbe: Sendable {
     }
 
     /// Packs not in `enabled` that would stop `command` on their own, each
-    /// tried alone beside the day-one packs, in pack-id order.
+    /// tried alone beside the day-one packs that are on, in pack-id order.
     ///
     /// Each hit is a deny the pack's own rule gives (critical or high). A
     /// medium or low match lets the command run, so it is not a stop. Packs
@@ -57,20 +57,21 @@ public struct PackProbe: Sendable {
     public func offPacksThatWouldStop(_ command: ShellCommand, enabled: [PackID]) -> [OffPackHit] {
         let view = Normalize.matchingView(of: command).rawValue
         guard view.isEmpty == false else { return [] }
-        let on = Set(enabled).union(dayOnePackIDs)
+        let on = Set(enabled)
+        let start = dayOnePackIDs.filter(on.contains)
         let candidates = documents
             .filter { on.contains($0.id) == false }
             .filter { document in document.keywords.contains { QuickReject.keywordHits($0, in: view) } }
             .sorted { $0.id.rawValue < $1.id.rawValue }
         guard candidates.isEmpty == false else { return [] }
-        let base = documents.filter { dayOnePackIDs.contains($0.id) }
+        let base = documents.filter { start.contains($0.id) }
         let snapshots = (base + candidates).map(\.snapshot)
         guard let compiled = try? CompiledPacks<ICUCompiledPattern>.compile(packs: snapshots, using: engine) else {
             return []
         }
         return candidates.compactMap { candidate in
             let result = evaluateWithSemantics(
-                EvaluationRequest(command: command, enabledPacks: dayOnePackIDs + [candidate.id]),
+                EvaluationRequest(command: command, enabledPacks: start + [candidate.id]),
                 packs: snapshots,
                 engine: engine,
                 compiled: compiled

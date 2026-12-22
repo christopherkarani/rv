@@ -280,7 +280,7 @@ struct PacksBrowser {
     // MARK: Terminal
 
     /// Runs the list on this process's terminal and clears it when done.
-    func run(typed: String = "") -> Outcome {
+    func run(typed: String = "", marked: [PackID] = []) -> Outcome {
         var original = termios()
         guard tcgetattr(STDIN_FILENO, &original) == 0 else { return .left }
         var raw = original
@@ -293,6 +293,7 @@ struct PacksBrowser {
         write("\u{1B}[?25l")
         defer { write("\u{1B}[?25h") }
         var state = State(typed: typed)
+        state.marked = marked
         var drawn = 0
         while true {
             let frame = render(state, columns: terminalColumns(isTerminal: true), rows: terminalRows(isTerminal: true))

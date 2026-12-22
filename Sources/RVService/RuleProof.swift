@@ -24,6 +24,7 @@ public struct RuleProof: Sendable, Equatable {
         // never which pack would also stop it.
         let session = EvaluateSession(snapshots: [], enabledPacks: [])
         func matched(_ command: String) -> Bool {
+            if rule.predicate.isRestrictOnly { return OwnCommandRules.matches(rule.predicate, command: command) }
             let result = session.evaluateWithSemantics(
                 EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: []))
             switch result.analysis.innermost {

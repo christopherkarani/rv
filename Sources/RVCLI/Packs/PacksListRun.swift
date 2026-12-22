@@ -5,6 +5,7 @@ import RVPolicy
 import RVPresentation
 import RVService
 import RVTheme
+import RVTUI
 
 /// `rv packs [words]`: the list at a terminal, plain lines elsewhere, and
 /// what the person picked.
@@ -41,6 +42,20 @@ struct PacksListRun {
         }
         CommandContext.writeStdout(
             PacksText.list(found, in: list, observing: observing, ink: ink).joined(separator: "\n") + "\n")
+    }
+
+    /// "Let me pick" of `rv protect found`: the list with `found` marked.
+    func pick(_ found: [PackTool], in list: PackToolList, screen: ProtectScreen) async throws {
+        guard terminalRows(isTerminal: true) >= PacksBrowser.minimumRows,
+              terminalColumns(isTerminal: true) >= PacksBrowser.minimumColumns
+        else {
+            CommandContext.writeStdout("\n  \(screen.ink.detail("Name the ones you want:"))\n"
+                + ProtectRenderer.next("rv protect " + found.map(\.typed).joined(separator: " "), "", screen.ink) + "\n")
+            return
+        }
+        let browser = PacksBrowser(
+            ink: screen.ink, list: list, observing: ProtectScreen.observing(home: home), rule: PacksText.rule(for:))
+        try await act(browser.run(marked: found.map(\.id)), list: list, screen: screen)
     }
 
     private func act(_ outcome: PacksBrowser.Outcome, list: PackToolList, screen: ProtectScreen) async throws {

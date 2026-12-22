@@ -19,6 +19,9 @@ enum GitLiveProbe {
         return .probed(context(cwd: cwd))
     }
 
+    /// The branch checked out in the repository at or above `cwd`.
+    static func currentBranch(cwd: WorkingDirectory?) -> String? { context(cwd: cwd).currentBranch }
+
     /// Resolves `.git` directory or `gitdir:` file. Shared with `GitRebaseProbe`.
     static func resolvedGitDir(repoRoot: String) -> String? {
         let git = repoRoot == "/" ? "/.git" : repoRoot + "/.git"

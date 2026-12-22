@@ -83,20 +83,44 @@ enum ProtectProof {
     /// Each pack's commands in turn until its own rule stops one.
     static func probe(_ tests: [PackTest], home: HomeDirectory?) -> Outcome {
         var first: String?
+        // A tool's packs overlap (GitHub's secrets and its Actions secrets):
+        // one of them stopping the other's test is the tool at work.
+        let tool = Set(tests.map(\.pack))
         for test in tests {
             var own: String?
+            var shared: String?
             for command in test.commands where own == nil {
                 switch probe(command, home: home) {
                 case .stopped(let rule):
-                    if rule.pack == test.pack { own = command }
+                    if rule.pack == test.pack { own = command } else if shared == nil, tool.contains(rule.pack) { shared = command }
                 case .runs: return .ran(command)
                 case .noAnswer: return .noAnswer
                 }
             }
-            guard let own else { return .hidden(test.commands.first ?? "") }
+            guard let own = own ?? shared else { return .hidden(test.commands.first ?? "") }
             if first == nil { first = own }
         }
         return first.map(Outcome.stopped) ?? .noAnswer
+    }
+
+    /// Whether the rvd that would answer reads `home`. XPC finds the login
+    /// user's rvd whatever `HOME` says, so under another `HOME` its answer
+    /// is about other settings: a tool just turned on here would read as
+    /// "rvd let a test through". A socket is found through `home` itself.
+    static func reachesRvd(of home: HomeDirectory) -> Bool {
+#if canImport(XPC)
+        guard let login = BoxRun.passwdHome() else { return true }
+        func real(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+        return real(login.rawValue) == real(home.rawValue)
+#else
+        return true
+#endif
+    }
+
+    /// Why nothing was proven, after "◐".
+    static func unanswered(_ home: HomeDirectory) -> String {
+        CLIProcess.context != nil || reachesRvd(of: home) ? "rvd isn't answering, so nothing is checked yet"
+            : "rvd reads your own home folder, not this HOME, so nothing is checked here"
     }
 
     private static func poll(_ proven: () -> Bool) -> Bool {
@@ -114,7 +138,7 @@ enum ProtectProof {
         if let context = CLIProcess.context {
             return context.protectProbe?(command) ?? .noAnswer
         }
-        guard let home else { return .noAnswer }
+        guard let home, reachesRvd(of: home) else { return .noAnswer }
         let client = ServiceClient.probing(home: home)
         let answer = Mutex(ProtectProbeAnswer.noAnswer)
         let done = DispatchSemaphore(value: 0)

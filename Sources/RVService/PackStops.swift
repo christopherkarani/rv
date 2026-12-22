@@ -12,6 +12,8 @@ import RVPacks
 /// fails there.
 public enum PackStops {
     public struct Stop: Equatable, Sendable {
+        /// The rule's id (`core.git:reset-hard`).
+        public var id: RuleID
         /// The rule's example, as rvd is asked about it.
         public var command: String
         public var rule: DestructiveRule
@@ -32,7 +34,7 @@ public enum PackStops {
                   runs(RuleID(pack: document.id, pattern: rule.name)) == false,
                   let guidance = guidance[rule.name], let command = guidance.examples.stop.first
             else { return nil }
-            return Stop(command: command, rule: rule, guidance: guidance)
+            return Stop(id: RuleID(pack: document.id, pattern: rule.name), command: command, rule: rule, guidance: guidance)
         }
         return sorted(stops)
     }
@@ -68,6 +70,15 @@ public enum PackStops {
             || LeanStops.movesWithinHomeRules.contains(rule) || LeanStops.benignDiskRules.contains(rule)
             || copiedFirst.contains(rule)
     }
+
+    /// What runs once rv has kept a copy (`LeanStops.copyFirstRules`,
+    /// `AskTier.ask`), as a person says it: `rv protect <tool>` lists these
+    /// apart from the stops, and `rv undo` brings them back. Only commands
+    /// a test shows the host's ruling runs with a copy
+    /// (`PackToolListTests`).
+    public static let undoable: [PackID: [String]] = [
+        .coreGit: ["git branch -D", "git restore FILE", "git checkout -- FILE"],
+    ]
 
     /// Rules whose example deletes one file or a branch rv can keep: the
     /// host runs it once a copy is kept (`AskTier.ask`) and stops it when

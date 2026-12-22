@@ -647,7 +647,11 @@ private func isWeakeningSub(
         // `rv protect <tool> off` loosens; `off` may sit anywhere, and a
         // variable or glob may carry it. Adding protection only tightens.
         // The literal `--propose` form only files a proposal (F2).
-        return (sub == "off" || tail.contains { $0 == "off" || isUnmodelledWord($0) }) && onlyProposes(tail) == false
+        // `rv protect git allow "…"` lets one command run: the owner's too.
+        // A sentence ("never allow …") is a rule, and only ever stops.
+        let sentence = ["never", "don't", "dont", "do", "stop", "block"].contains(sub)
+        return (sub == "off" || tail.contains { $0 == "off" || ($0 == "allow" && sentence == false) || isUnmodelledWord($0) })
+            && onlyProposes(tail) == false
     case "safety":
         return sub != SafetyLevel.strict.rawValue && onlyProposes(tail) == false
     case "allowlist":

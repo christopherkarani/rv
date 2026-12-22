@@ -6,6 +6,7 @@
 # HardPolicyDecision.packProjected maps an indeterminate evaluate result to a
 # quiet review boundary (the evaluate decision itself stays indeterminate).
 Sources/RVCLI/Commands/PolicyDraftPreview.swift 1 | glyph and colour for a draft rule whose verdict is allow; display only
+Sources/RVCLI/Commands/ProtectAllow.swift 2 | asks rv's own engine whether a command stops, to word the page: an outcome the host runs (lean cut) and an engine allow read as "already runs"; writes no verdict
 Sources/RVCLI/Service/HookDaemonFallback.swift 1 | HookWhenDown default is .allow: rvd down or hung (unreachable, timeout, connection, stopped) runs the call with a miss note (SPEC rv-packs-stop-list, Chris option 1, 21 Dec 2026); input/untrusted/protocol still deny, RV_HOOK_WHEN_DOWN=ask/deny opt in stricter, rv doctor proof calls stay deny
 Sources/RVCLI/Service/ServiceClient.swift 2 | `rv observe on` (HookObserveAll): the owner chose observe mode where nothing stops and a down rvd fails open (Chris, 18 Dec); each allow is logged as a miss note, and off by default
 Sources/RVDomain/ActionPolicyEngine.swift 1 | allow outcome built only from a matched owner allow rule; carries its rule id
