@@ -34,6 +34,14 @@ public struct PackID: RawRepresentable, Hashable, Sendable, Equatable, Codable {
         try container.encode(rawValue)
     }
 
+    /// A spelling written in rv's own source, so not optional: only a
+    /// literal fits `StaticString`, never text that came from outside.
+    /// Same as `init(unchecked:)`. A literal whose type nothing else fixes
+    /// is still a `String` and gets the validating init.
+    package init(rawValue literal: StaticString) {
+        self.init(unchecked: "\(literal)")
+    }
+
     public static let coreFilesystem = PackID(unchecked: "core.filesystem")
     public static let coreGit = PackID(unchecked: "core.git")
     public static let coreSecrets = PackID(unchecked: "core.secrets")
