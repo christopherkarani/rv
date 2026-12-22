@@ -6,6 +6,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIPC
 import RVPolicy
 
@@ -23,9 +24,9 @@ extension ServiceClient: ProposalServicing {}
 /// a prompt and never changes anything: the loosen is sent to rvd as a
 /// proposal the owner can approve later with Touch ID.
 enum LoosenRoute {
-    enum Outcome: Sendable, Equatable {
-        /// The owner check passed: apply the change with this authorization.
-        case owner(authorization: String)
+    enum Outcome: ~Copyable, Sendable {
+        /// The owner check passed: apply the change on this approval.
+        case owner(OwnerApproval)
         /// Filed with rvd; its lines are already printed. Change nothing
         /// and print no success mark.
         case proposed(ProposalItem)
@@ -40,7 +41,7 @@ enum LoosenRoute {
         _ change: PolicyLoosen, summary: String, sheet: String? = nil, propose: Bool = false
     ) async throws -> Outcome {
         if propose == false, isOwnerTerminal() {
-            return .owner(authorization: try await OwnerConfirmation.require(summary, sheet: sheet))
+            return .owner(try await OwnerConfirmation.require(summary, sheet: sheet))
         }
         return .proposed(try await Self.propose(change))
     }

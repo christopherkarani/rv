@@ -82,7 +82,7 @@ extension MCPRun {
         // One sheet: the review stays in the terminal; the sheet names the change.
         let approval = await environment.ownerApprovesSigning(
             reason: prompt, sheet: configTrusted ? "trust new tools from your MCP servers" : "trust your MCP servers")
-        guard let method = approval.method else {
+        guard let method = approval.method, let ownerApproval = approval.ownerApproval else {
             let refusal = if case .refused(let why) = approval { why } else { "not confirmed" }
             return .failure(CommandFailure("not trusted: \(refusal)"))
         }
@@ -90,15 +90,17 @@ extension MCPRun {
         if configTrusted == false {
             let sign = { MCPIntegrity.sign(data, configDirectory: environment.configDirectory, signing: environment.approvalSigning) }
             let signed: Bool
-            if let event = sandboxAuditChange(configuration, sha256: digest, method: method) {
+            if let event = sandboxAuditChange(configuration, sha256: digest) {
                 // Audit mode loosens sandbox.hosts: record it before signing, or refuse.
                 do {
-                    signed = try ConfigChangeAudit.commit(event, configDirectory: environment.configDirectory) {
+                    signed = try ConfigChangeAudit.commit(
+                        event, by: .owner(ownerApproval), configDirectory: environment.configDirectory
+                    ) {
                         guard sign() else { throw MCPTrustSigningFailed() }
                         return true
                     }
                 } catch let unrecorded as ConfigChangeUnrecorded {
-                    return .failure(CommandFailure("\(unrecorded)", exitCode: ConfigChangeRefusal.exitCode))
+                    return .failure(CommandFailure("\(unrecorded)", exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason)))
                 } catch {
                     signed = false
                 }
@@ -230,14 +232,14 @@ extension MCPRun {
 
     /// The `config.changed` event for trusting a file that puts servers in
     /// sandbox audit mode, or nil when every `sandbox.hosts` enforces.
-    static func sandboxAuditChange(_ configuration: MCPConfiguration, sha256: String, method: String) -> AuditEvent? {
+    static func sandboxAuditChange(_ configuration: MCPConfiguration, sha256: String) -> AuditEvent? {
         let servers = configuration.servers.filter { $0.sandbox?.enforcement == .audit }.map(\.name)
         guard servers.isEmpty == false else { return nil }
         return ConfigChangeAudit.event(
             .configChanged, subject: "mcp.sandbox.enforcement",
             detail: [
                 "setting": "mcp.sandbox.enforcement", "new": MCPSandboxEnforcement.audit.rawValue,
-                "servers": ConfigChangeAudit.list(servers), "sha256": sha256, "authorized_by": "owner (\(method))",
+                "servers": ConfigChangeAudit.list(servers), "sha256": sha256,
             ],
             direction: .loosening)
     }

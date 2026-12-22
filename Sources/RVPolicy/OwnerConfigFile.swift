@@ -26,7 +26,8 @@ public enum OwnerConfigWriteError: Error, Sendable, Equatable {
 ///    (never "empty", which would replace what the owner keeps there);
 /// 2. applies `mutate` to a copy and renders it;
 /// 3. commits the change event write-ahead (`ConfigChangeAudit.commit`), so
-///    a loosening change the audit log cannot hold is not written;
+///    a loosening change that `authority` does not cover, or that the audit
+///    log cannot hold, is not written;
 /// 4. runs `beforeWrite`, then replaces the file atomically with one that is
 ///    owner-only from creation (`OwnerOnlyFile.replace`), in a directory made
 ///    owner-only (0700) before the lock is taken.
@@ -61,6 +62,7 @@ struct OwnerConfigFile<Document> {
     /// changed (the file is still rewritten). `mutate` may throw; nothing is
     /// written then. A lock failure throws `ExclusiveFileLock.LockError`.
     func update(
+        by authority: borrowing ChangeAuthority,
         audit: (_ before: Document, _ after: Document) -> AuditEvent?,
         beforeWrite: () throws -> Void = {},
         mutate: (inout Document) throws -> Void
@@ -79,7 +81,7 @@ struct OwnerConfigFile<Document> {
                 guard replace(data, url) != .notReplaced else { throw OwnerConfigWriteError.unwritable }
             }
             guard let event = audit(before, after) else { return try apply() }
-            try ConfigChangeAudit.commit(event, configDirectory: configDirectory, apply)
+            try ConfigChangeAudit.commit(event, by: authority, configDirectory: configDirectory, apply)
         }
     }
 

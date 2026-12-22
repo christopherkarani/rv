@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import RVDomain
+import RVHistory
 import RVPolicy
 
 /// A `policy.toml` that exists but does not load is an error state, never
@@ -51,10 +52,10 @@ struct UnloadablePolicyFailsClosedTests {
             id: RuleID(pack: .typedGit, pattern: "t-push"), verdict: .deny,
             predicate: .gitPush(force: .any, branch: nil))
         #expect(throws: TypedRuleStoreError.invalidFile) {
-            try session.saveRule(agent, layer: .machine, confirmed: false, now: Date())
+            try session.saveRule(agent, layer: .machine, now: Date(), by: .unasked(.agentRule))
         }
         // The owner's own save does not read the other layer.
-        guard case .saved = try session.saveRule(agent, layer: .machine, confirmed: true, now: Date()) else {
+        guard case .saved = try session.saveRule(agent, layer: .machine, now: Date(), by: .testOwner) else {
             Issue.record("expected the owner's rule to save")
             return
         }

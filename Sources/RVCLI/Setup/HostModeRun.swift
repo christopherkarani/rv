@@ -163,7 +163,7 @@ enum HostModeRun {
         now: Date = Date(),
         timeZone: TimeZone = .current,
         proposals: any HostModeProposalSink = UnstoredHostModeProposals(),
-        authenticate: () async throws -> Void
+        authenticate: () async throws -> OwnerApproval
     ) async -> SetupOutcome {
         do {
             try SetupRun.requireInstalledCopy(env)
@@ -184,7 +184,7 @@ enum HostModeRun {
             let wiredFrom = stored.mode(for: host, ifUnreadable: .off)
             let config = store.readGuardConfig()
             let openBlock = config?.temporaryBlock(for: host, at: now)
-            var authorization: String?
+            var authority = ChangeAuthority.notAsked
             if mode == .block {
                 // Unreadable reads as enforcing: the save below refuses it.
                 let storedMode = config.map {
@@ -192,8 +192,7 @@ enum HostModeRun {
                 } ?? .block
                 if storedMode != .block, requester.atTerminal {
                     do {
-                        try await authenticate()
-                        authorization = "owner (permanent block)"
+                        authority = .owner(try await authenticate())
                     } catch {
                         throw SetupError.ownerAuthenticationRequired
                     }
@@ -208,9 +207,7 @@ enum HostModeRun {
                             host: host, window: window, restores: storedMode, env: env, json: json,
                             already: true, timeZone: timeZone)
                     case .temporary(let window):
-                        try ConfigChangeAudit.$authorization.withValue(nil) {
-                            try store.saveTemporaryBlock(for: host, window: window)
-                        }
+                        try store.saveTemporaryBlock(for: host, window: window)
                         return temporaryOutcome(
                             host: host, window: window, restores: storedMode, env: env, json: json,
                             already: false, timeZone: timeZone)
@@ -223,8 +220,7 @@ enum HostModeRun {
                 // Only loosening asks the owner; tightening needs no check.
                 // An agent's open block counts: ending it early loosens.
                 do {
-                    try await authenticate()
-                    authorization = "owner (loosening check)"
+                    authority = .owner(try await authenticate())
                 } catch {
                     throw SetupError.ownerAuthenticationRequired
                 }
@@ -247,19 +243,18 @@ enum HostModeRun {
             // The owner's permanent block replaces the agent's record; the
             // owner ending an open one early keeps it, ended now, so the
             // cooldown counts from here. An ended record is left alone.
-            let clearsAgentBlock = authorization != nil && mode == .block && config?.temporaryBlocks[host] != nil
-            let endsAgentBlock = authorization != nil && mode != .block ? openBlock : nil
+            let approved = authority.isOwner
+            let clearsAgentBlock = approved && mode == .block && config?.temporaryBlocks[host] != nil
+            let endsAgentBlock = approved && mode != .block ? openBlock : nil
             do {
-                try ConfigChangeAudit.$authorization.withValue(authorization) {
-                    try store.save(mode, for: host) {
-                        if mode == .off { try applyWiring(from: wiredFrom, to: mode, host: host, env: env) }
-                    }
-                    if clearsAgentBlock {
-                        try store.clearTemporaryBlock(for: host, direction: .tightening)
-                    }
-                    if let endsAgentBlock {
-                        try store.endTemporaryBlock(for: host, window: endsAgentBlock, at: now)
-                    }
+                try store.save(mode, for: host, by: authority) {
+                    if mode == .off { try applyWiring(from: wiredFrom, to: mode, host: host, env: env) }
+                }
+                if clearsAgentBlock {
+                    try store.clearTemporaryBlock(for: host, direction: .tightening, by: authority)
+                }
+                if let endsAgentBlock {
+                    try store.endTemporaryBlock(for: host, window: endsAgentBlock, at: now, by: authority)
                 }
             } catch let error as SetupError {
                 return failure(error, command: .hostMode)
@@ -270,7 +265,7 @@ enum HostModeRun {
             } catch let unrecorded as ConfigChangeUnrecorded {
                 return SetupOutcome(
                     stdout: "", stderr: ConfigChangeRefusal.message(command: "host mode", unrecorded),
-                    exitCode: ConfigChangeRefusal.exitCode)
+                    exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason))
             } catch {
                 return SetupOutcome(
                     stdout: "", stderr: CLIErrorLine.text("could not write config.json; the mode is unchanged"),
@@ -295,7 +290,7 @@ enum HostModeRun {
         } catch let unrecorded as ConfigChangeUnrecorded {
             return SetupOutcome(
                 stdout: "", stderr: ConfigChangeRefusal.message(command: "host mode", unrecorded),
-                exitCode: ConfigChangeRefusal.exitCode)
+                exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason))
         } catch {
             return SetupOutcome(stdout: "", stderr: CLIErrorLine.text("could not change the mode", detail: ["\(error)"]), exitCode: EX_SOFTWARE)
         }

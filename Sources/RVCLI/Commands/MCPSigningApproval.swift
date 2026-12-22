@@ -1,4 +1,5 @@
 import Foundation
+@_spi(OwnerCheck) import RVHistory
 import RVMCP
 
 extension MCPEnvironment {
@@ -45,6 +46,12 @@ enum SigningApproval: Equatable, Sendable {
         case .atSigning: Self.atSigningMethod
         case .refused: nil
         }
+    }
+
+    /// The owner's approval of the change this signs; nil when refused.
+    var ownerApproval: OwnerApproval? {
+        guard let method else { return nil }
+        return OwnerApproval(checked: "owner (\(method))")
     }
 
     /// What to say when signing failed after this approval.

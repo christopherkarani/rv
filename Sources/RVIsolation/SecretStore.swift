@@ -237,7 +237,9 @@ extension SecretsConfiguration {
     /// log cannot hold is not written (`unrecorded`) unless it only removes
     /// definitions. The prior file is read under `secrets.json.lock`, so the
     /// recorded diff is against the file this write replaces.
-    public func write(configDirectory: URL) -> Result<Void, SecretsConfigurationError> {
+    public func write(
+        configDirectory: URL, by authority: borrowing ChangeAuthority
+    ) -> Result<Void, SecretsConfigurationError> {
         let data = encoded()
         if case .failure(let error) = Self.decode(data) { return .failure(error) }
         let url = Self.fileURL(configDirectory: configDirectory)
@@ -245,14 +247,16 @@ extension SecretsConfiguration {
             try FileManager.default.createDirectory(
                 at: configDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             return try ExclusiveFileLock.withLock(at: url.appendingPathExtension("lock")) {
-                writeLocked(data, to: url, configDirectory: configDirectory)
+                writeLocked(data, to: url, configDirectory: configDirectory, by: authority)
             }
         } catch {
             return .failure(.unreadable)
         }
     }
 
-    private func writeLocked(_ data: Data, to url: URL, configDirectory: URL) -> Result<Void, SecretsConfigurationError> {
+    private func writeLocked(
+        _ data: Data, to url: URL, configDirectory: URL, by authority: borrowing ChangeAuthority
+    ) -> Result<Void, SecretsConfigurationError> {
         // A file that exists but does not load leaves the prior unknown.
         let prior: SecretsConfiguration?
         if FileManager.default.fileExists(atPath: url.path) {
@@ -264,12 +268,14 @@ extension SecretsConfiguration {
             return OwnerOnlyFile.write(data, to: url) ? .success(()) : .failure(.unreadable)
         }
         do {
-            try ConfigChangeAudit.commit(audit, configDirectory: configDirectory) {
+            try ConfigChangeAudit.commit(audit, by: authority, configDirectory: configDirectory) {
                 guard OwnerOnlyFile.write(data, to: url) else { throw SecretsConfigurationError.unreadable }
             }
             return .success(())
         } catch let error as SecretsConfigurationError {
             return .failure(error)
+        } catch let refused as ConfigChangeUnrecorded where refused.reason == .ownerNotAsked {
+            return .failure(.ownerNotAsked)
         } catch {
             return .failure(.unrecorded)
         }
@@ -282,7 +288,7 @@ extension SecretsConfiguration {
     static func changeEvent(from priorOrNil: SecretsConfiguration?, to new: SecretsConfiguration) -> AuditEvent? {
         guard let prior = priorOrNil else {
             return ConfigChangeAudit.setting(
-                "secrets", from: "unknown", to: "\(new.secrets.count) definitions", direction: .loosening,
+                ConfigChangeAudit.secrets, from: "unknown", to: "\(new.secrets.count) definitions", direction: .loosening,
                 detail: ["changed": ConfigChangeAudit.list(new.secrets.map(\.name))])
         }
         let before = Dictionary(prior.secrets.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
@@ -296,7 +302,7 @@ extension SecretsConfiguration {
         if removed.isEmpty == false { detail["removed"] = ConfigChangeAudit.list(removed) }
         if changed.isEmpty == false { detail["changed"] = ConfigChangeAudit.list(changed) }
         return ConfigChangeAudit.setting(
-            "secrets", from: "\(prior.secrets.count) definitions", to: "\(new.secrets.count) definitions",
+            ConfigChangeAudit.secrets, from: "\(prior.secrets.count) definitions", to: "\(new.secrets.count) definitions",
             direction: added.isEmpty && changed.isEmpty ? .tightening : .loosening, detail: detail)
     }
 }

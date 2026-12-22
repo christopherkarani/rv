@@ -72,11 +72,14 @@ public enum PacksConfigStore {
     /// UTF-8 throws `OwnerConfigWriteError.unreadable` and nothing is
     /// written (merging into "" would discard its other sections and the
     /// owner's pack choices). Records `config.changed` (`packs`) write-ahead.
-    public static func save(_ config: PacksConfig, home: HomeDirectory) throws {
+    public static func save(
+        _ config: PacksConfig, home: HomeDirectory, by authority: borrowing ChangeAuthority
+    ) throws {
         let file = OwnerConfigFile<String>(
             url: configURL(home: home), empty: "",
             parse: { String(data: $0, encoding: .utf8) }, render: { Data($0.utf8) })
         try file.update(
+            by: authority,
             audit: { before, _ in changeEvent(from: parse(before), to: config) },
             mutate: { text in text = mergePacksSection(existing: text, config: config) })
     }

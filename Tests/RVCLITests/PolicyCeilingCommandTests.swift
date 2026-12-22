@@ -209,7 +209,7 @@ struct PolicyCeilingCommandTests {
                 try await command.run()
                 Issue.record("an unrecordable loosening was stored")
             } catch let exit as ExitCode {
-                #expect(exit.rawValue == ConfigChangeRefusal.exitCode)
+                #expect(exit.rawValue == ConfigChangeRefusal.exitCode(.logUnavailable))
             }
         }
         #expect(output.stderr.hasPrefix(
@@ -249,7 +249,8 @@ struct PolicyCeilingCommandTests {
             try writeCeiling(ceilingText, home: home)
             let session = PolicyWorkspace(home: home, workspace: workspace)
             do {
-                _ = try session.mergeIncoming(try PolicyDocumentTOML.parse(askForce), layer: .repo, save: true, now: Date())
+                _ = try session.mergeIncoming(
+                    try PolicyDocumentTOML.parse(askForce), layer: .repo, now: Date(), by: .testOwner)
                 Issue.record("expected a ceiling refusal")
             } catch let error as PolicyCeilingError {
                 #expect(error.refusal.hasPrefix("git push --force origin main exceeds the policy ceiling"))

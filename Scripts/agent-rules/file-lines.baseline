@@ -3,7 +3,7 @@
 Sources/RVCLI/Commands/BoxCommand.swift 882
 Sources/RVCLI/Commands/BoxPlan.swift 833
 Sources/RVCLI/Commands/EgressCommand.swift 828
-Sources/RVCLI/Commands/SecretsCommand.swift 1368
+Sources/RVCLI/Commands/SecretsCommand.swift 1358
 Sources/RVCLI/Commands/WorkspaceCommand.swift 1077
 Sources/RVCLI/Doctor/DoctorInstallProbes.swift 817
 Sources/RVCLI/Help/HelpCatalog.swift 1301
@@ -32,7 +32,7 @@ Sources/RVMCP/MCPConfiguration.swift 898
 Sources/RVMCP/MCPGatewayRuntime.swift 1359
 Sources/RVMCPCustodianCore/ApprovalKeychain.swift 959
 Sources/RVPolicy/PolicyDiffRisk.swift 941
-Sources/RVPolicy/TypedRuleStore.swift 1504
+Sources/RVPolicy/TypedRuleStore.swift 1457
 Sources/RVService/GatedEvaluate.swift 1302
 Sources/RVService/ServiceRuntime.swift 1211
 Sources/RVService/WorkspaceOperatorCeremony.swift 875

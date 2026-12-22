@@ -6,17 +6,37 @@ rv records changes to the gate itself in the hash-chained `audit.jsonl`:
   reinitialize. It carries the revision, content hash, rule count and the
   prior revision. The repo workspace is shown with the home directory as `~`.
 - `config.changed`: the safety level, `guard.hosts.<host>`, `guard.mode`,
-  packs, the allowlist, `secrets.json` definitions, `rv egress
-  approve|deny`, and the policy ceiling (`policy.ceiling`, from `rv policy
+  packs, the allowlist, `secrets.json` definitions, a new value for a key rv
+  already holds (`secrets.value`, by name), `rv egress approve|deny`, and the
+  policy ceiling (`policy.ceiling`, from `rv policy
   ceiling set`). It carries the prior and new values; for the ceiling these
   are content hashes, plus its rule count and `egress_hosts` bound.
 - `policy.managed`: an accepted organization serial, or a bundle that stops
   verifying, is removed, or changes.
 
 Every event carries `authorized_by` (the owner check that passed, the
-organization signature, or `none`) and `direction`. Events name rule ids,
+organization signature, why nobody was asked, or `none`) and `direction`. Events name rule ids,
 secret names and hosts only. They never include command text, secret values
 or policy bodies.
+
+## Who approved it
+
+Every write takes a `ChangeAuthority`, and `ConfigChangeAudit.commit` weighs
+it against the direction the store worked out under the file's lock. A change
+that is not known to tighten the gate is refused unless one of these holds,
+and then neither the log nor the file is touched:
+
+- The owner said yes. The approval is a value only an owner check can make
+  (it cannot be copied, and preflight's `owner-check-spi` names the files that
+  may make one), so a command that forgets to ask does not compile or is
+  refused at the write. The CLI exits 77 with "the … change needs the owner,
+  who was not asked, so it was not made".
+- The organization's signed policy bundle made it.
+- It is on the short list of loosenings rv makes without asking
+  (`ChangeAuthority.Unasked`): an agent's rule that ends on its own, `rv auto
+  on` taken back because the judge never answered, a box's git access from the
+  GitHub sign-in rv holds, and a key command at your own terminal. Each is good
+  only for its own kind of change, and the log says which: `owner not asked (…)`.
 
 ## Write-ahead and direction
 
@@ -47,6 +67,7 @@ How each change is classified:
 | Packs | the new set enables a superset and disables a subset of the old one |
 | Allowlist | entries are only removed |
 | Secrets | definitions are only removed. An unreadable prior file counts as loosening. |
+| A held key's value | never |
 | Egress review | the decision is `deny` |
 | Policy ceiling | the new ceiling keeps every deny and ask rule of the current one (same predicate, no weaker verdict) and does not widen `egress.hosts`. A first ceiling tightens; an unreadable current one loosens. |
 | Organization serial accepted | never |
@@ -61,15 +82,15 @@ Ordering:
 - `rv host mode <host> off` records the change before it removes the hooks.
 - `rv secrets set` for a new secret and `rv secrets remove` write
   `secrets.json` (and record the change) before they touch the keychain.
-- `rv secrets set` on an existing secret stores the value first and writes
-  the definition (a new expiry or refresh) second. If the store fails, the
-  old value keeps its old expiry. If the definition is then refused, the new
+- `rv secrets set` on an existing secret records the swap, stores the value,
+  and writes the definition (a new expiry or refresh) last. If the swap is
+  refused or the store fails, the old value keeps its old expiry. If the definition is then refused, the new
   value keeps the old expiry, which is never later.
 
 So a change that is refused leaves the hooks and keychain as they were.
 `rv safety`, `rv host mode`, `rv packs`, `rv policy apply`, `rv egress`,
 `rv secrets set|remove|import` and `rv setup --observe` all exit 74 for a
-refused change.
+change the log cannot record.
 
 ## Residuals
 

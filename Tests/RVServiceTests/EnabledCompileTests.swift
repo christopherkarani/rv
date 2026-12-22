@@ -187,7 +187,7 @@ struct EnabledCompileTests {
         }
         #expect(deny.ruleID.rawValue == "database.sqlite:drop-table")
 
-        _ = try PacksFacade.disable(home: home, ids: [sqlite.rawValue])
+        _ = try PacksFacade.disable(home: home, ids: [sqlite.rawValue], by: .testOwner)
         // Warm shrink needs the owner pack-mutation ceremony (not yet
         // built); a fresh runtime compiles the disabled config instead.
         let cold = ServiceRuntime(

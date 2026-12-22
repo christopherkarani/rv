@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVFileStore
+import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
@@ -103,7 +104,7 @@ extension MCPRun {
         if plan.secrets.isEmpty == false {
             var updatedSecrets = secrets
             updatedSecrets.secrets += plan.secrets.map(\.definition)
-            if case .failure(let error) = updatedSecrets.write(configDirectory: environment.configDirectory) {
+            if case .failure(let error) = updatedSecrets.write(configDirectory: environment.configDirectory, by: .unasked(.keyCommand)) {
                 let cleared = rollback()
                 let message = cleared ? error.message : "\(error.message); could not remove secrets this import already stored in \(SecretKeychain.storeName)"
                 return failed(message)
@@ -113,7 +114,9 @@ extension MCPRun {
             let restoredSecrets: Bool
             if plan.secrets.isEmpty {
                 restoredSecrets = true
-            } else if case .success = secrets.write(configDirectory: environment.configDirectory) {
+            } else if case .success = secrets.write(
+                configDirectory: environment.configDirectory, by: .tightening("import taken back"))
+            {
                 restoredSecrets = true
             } else {
                 restoredSecrets = false

@@ -260,6 +260,8 @@ public enum SecretsConfigurationError: Error, Sendable, Equatable, CustomStringC
     case invalid(String)
     /// The audit log could not record the change, so secrets.json was not written.
     case unrecorded
+    /// The change loosens and no owner approved it. Nothing was written.
+    case ownerNotAsked
 
     public var message: String {
         switch self {
@@ -268,6 +270,7 @@ public enum SecretsConfigurationError: Error, Sendable, Equatable, CustomStringC
         case .oversized: "secrets.json is larger than 256 KiB"
         case .invalid(let why): "secrets.json is invalid: \(why)"
         case .unrecorded: "the audit log could not record the change, so secrets.json was not written"
+        case .ownerNotAsked: "the change needs the owner, who was not asked, so secrets.json was not written"
         }
     }
 }

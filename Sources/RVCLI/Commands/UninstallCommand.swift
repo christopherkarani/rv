@@ -84,7 +84,8 @@ struct Uninstall: AsyncParsableCommand {
                     ? "uninstall rv and delete its data and kept keys"
                     : "uninstall rv",
                 action: .uninstall,
-                beforeDaemonAsk: { opener?.begin(Self.waitingWords) })
+                beforeDaemonAsk: { opener?.begin(Self.waitingWords) }
+            ).by
         } catch {
             opener?.abandon()
             let output = setupFailureOutput(.ownerAuthenticationRequired, command: .uninstall)

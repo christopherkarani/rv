@@ -96,8 +96,7 @@ enum PolicyRollbackRun {
     }
 
     /// The whole command after argument parsing. `confirm` is the owner
-    /// check (`OwnerConfirmation.require` in the CLI) and returns the
-    /// authorization the audit event records; tests inject it to
+    /// check (`OwnerConfirmation.require` in the CLI); tests inject it to
     /// model what happens between approval and write. The write is bound
     /// to the previewed head, so a layer that moved after the preview
     /// refuses `headChanged`, and the store re-runs the relax gate under
@@ -108,7 +107,7 @@ enum PolicyRollbackRun {
         revision: Int,
         save: Bool,
         robot: Bool,
-        confirm: (String) async throws -> String,
+        confirm: (String) async throws -> OwnerApproval,
         awaitLoad: (_ hash: String) async throws -> Void = { _ in }
     ) async throws {
         let repo = layer == .repo
@@ -139,14 +138,13 @@ enum PolicyRollbackRun {
             // The owner sees what they approve before the prompt.
             CommandContext.writeStdout(pretty(preview, outcome: .preview, footer: false))
         }
-        let authorization = try await confirm("roll the \(layerName(layer)) policy back to r\(revision)")
+        let approval = try await confirm("roll the \(layerName(layer)) policy back to r\(revision)")
         let restored: PolicyRevision
         do {
-            restored = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.rollback(
-                    layer: layer, to: revision,
-                    expected: PolicyRollbackBinding(target: preview.target, head: preview.head), now: Date())
-            }
+            restored = try session.rollback(
+                layer: layer, to: revision,
+                expected: PolicyRollbackBinding(target: preview.target, head: preview.head), now: Date(),
+                by: .owner(approval))
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: "policy rollback", unrecorded)
         } catch PolicyDiffRiskError.blockedByFindings(let report) {

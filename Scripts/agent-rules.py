@@ -1962,6 +1962,40 @@ def check_error_description(_: bool) -> list[str]:
     return errors
 
 
+# ─── owner-check-spi: only an owner check makes an OwnerApproval ─────────────
+# `OwnerApproval` is the owner's yes to a gate change. Its initializer is
+# behind `@_spi(OwnerCheck)`, so the files that import it are the owner checks.
+
+OWNER_CHECK_FILES = {
+    "Sources/RVCLI/CLIOwnerAuth.swift",
+    "Sources/RVCLI/Commands/MCPSigningApproval.swift",
+    "Sources/RVCLI/DaemonDownOwnerConfirmation.swift",
+    "Sources/RVCLI/OwnerConfirmation.swift",
+    "Sources/RVService/LoosenProposals.swift",
+    "Sources/RVService/ServiceRuntime.swift",
+    "Sources/RVService/UnlockReviewCeremony.swift",
+}
+OWNER_CHECK_IMPORT = re.compile(r"@_spi\(\s*OwnerCheck\s*\)[^\n]*\bimport\b")
+OWNER_CHECK_HELP = """
+  only a file that asks the owner may import `@_spi(OwnerCheck)`:
+    bad:  try store.saveMachine(.normal, by: .owner(OwnerApproval(checked: "owner")))
+    good: let approval = try await OwnerConfirmation.require("turn safety down")
+          try store.saveMachine(.normal, by: .owner(approval))
+  a new owner check goes in OWNER_CHECK_FILES (Scripts/agent-rules.py)."""
+
+
+def check_owner_check_spi(_: bool) -> list[str]:
+    importing = {rel(p) for p in swift_files(SOURCES)
+                 if OWNER_CHECK_IMPORT.search(p.read_text(encoding="utf-8", errors="replace"))}
+    errors = [f"{f}: can make an OwnerApproval, but is not in OWNER_CHECK_FILES"
+              for f in sorted(importing - OWNER_CHECK_FILES)]
+    errors += [f"{f}: in OWNER_CHECK_FILES, but does not import @_spi(OwnerCheck); drop the row"
+               for f in sorted(OWNER_CHECK_FILES - importing)]
+    if errors:
+        errors.append(OWNER_CHECK_HELP)
+    return errors
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -1998,6 +2032,7 @@ CHECKS = {
     "cli-style": check_cli_style,
     "no-rank-int": check_no_rank_int,
     "error-description": check_error_description,
+    "owner-check-spi": check_owner_check_spi,
 }
 
 

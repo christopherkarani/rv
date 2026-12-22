@@ -20,10 +20,10 @@ struct ObserveCommandTests {
         private(set) var summaries: [String] = []
         let allow: Bool
         init(allow: Bool) { self.allow = allow }
-        func check(_ summary: String) async throws -> String {
+        func check(_ summary: String) async throws -> OwnerApproval {
             summaries.append(summary)
             guard allow else { throw AllowOnceAuthError.required }
-            return OwnerConfirmation.testAuthorization
+            return OwnerApproval.test
         }
     }
 

@@ -5,6 +5,7 @@ import RVDomain
 import RVPolicy
 import RVService
 @testable import RVCLI
+import RVHistory
 
 /// G3: a pack change checks every name and `[packs]` before it asks the
 /// owner, and names the fix.
@@ -72,12 +73,12 @@ struct PacksPreflightTests {
         let before = try Data(contentsOf: PacksConfigStore.configURL(home: home))
         try withCLIProcess(home: home) {
             #expect(throws: ExitCode(1)) {
-                try applyPackMutation(ids: ["core.git"], enabling: true)
+                try applyPackMutation(ids: ["core.git"], enabling: true, by: .notAsked)
             }
         }
         #expect(try Data(contentsOf: PacksConfigStore.configURL(home: home)) == before)
         #expect(throws: PacksCommandError.self) {
-            try PacksFacade.disable(home: home, ids: ["core.git"])
+            try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         }
     }
 

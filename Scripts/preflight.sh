@@ -99,6 +99,7 @@ Available checks:
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
   no-rank-int           Verdict/mode order is one Comparable, not Int rank tables
   error-description     An Error with a computed message/reason/text property is CustomStringConvertible
+  owner-check-spi       Only the files that ask the owner can make an OwnerApproval
   one-test-rng          Tests draw randomness from RVTestLaws.SplitMix64, no private copies
   stringly-id           Stored String ids/sessions/digests in RVDomain/RVPolicy/RVEngine only go down
   flag-soup             Functions with 4+ Bool state locals only go down (ratchet)
@@ -783,6 +784,7 @@ ALL_CHECKS=(
   comparable-law
   no-rank-int
   error-description
+  owner-check-spi
   lock-body-length
   one-test-rng
   stringly-id
@@ -846,6 +848,7 @@ run_check() {
     comparable-law) check_agent_rule comparable-law ;;
     no-rank-int) check_agent_rule no-rank-int ;;
     error-description) check_agent_rule error-description ;;
+    owner-check-spi) check_agent_rule owner-check-spi ;;
     one-test-rng) check_agent_rule one-test-rng ;;
     stringly-id) check_agent_rule stringly-id ;;
     flag-soup) check_agent_rule flag-soup ;;

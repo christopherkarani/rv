@@ -207,7 +207,7 @@ struct SecretsFromTests {
         let asked = Mutex<[String]>([])
         let refusing = KeepOwnerCheck { summary in
             asked.withLock { $0.append(summary) }
-            return "rv: owner check refused"
+            return .refused("rv: owner check refused")
         }
         let outcome = await SecretsFromRun.run(
             name: "DB_PASSWORD", reference: "op://Prod/DB/password",
@@ -243,7 +243,7 @@ struct SecretsFromTests {
         }
         let owner = KeepOwnerCheck { _ in
             asked.withLock { $0 += 1 }
-            return nil
+            return .approved(.test)
         }
         let forbidding = ManagedPolicyState.active(ManagedPolicyBundle(
             policy: try ManagedPolicy.decode(Data(#"{"version":1,"secrets":{"allowedSources":["keychain"]}}"#.utf8)).get(),

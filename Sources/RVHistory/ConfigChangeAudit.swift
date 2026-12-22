@@ -1,18 +1,32 @@
 import Foundation
 import RVDomain
 
-/// The audit log could not record a gate change that loosens (or might
-/// loosen) the gate, so the change was not made.
+/// A gate change that loosens (or might loosen) the gate was refused before
+/// it was recorded or made.
 public struct ConfigChangeUnrecorded: Error, Sendable, Equatable, CustomStringConvertible {
-    public var subject: String
+    public enum Reason: Sendable, Equatable {
+        /// The audit log could not take the event.
+        case logUnavailable
+        /// The change's `ChangeAuthority` covers only a tightening one.
+        case ownerNotAsked
+    }
 
-    public init(subject: String) {
+    public var subject: String
+    public var reason: Reason
+
+    public init(subject: String, reason: Reason = .logUnavailable) {
         self.subject = subject
+        self.reason = reason
     }
 
     public var description: String {
-        "the audit log could not record the \(subject) change, so it was not made "
-            + "(check that audit.jsonl in the rv config directory is writable)"
+        switch reason {
+        case .logUnavailable:
+            "the audit log could not record the \(subject) change, so it was not made "
+                + "(check that audit.jsonl in the rv config directory is writable)"
+        case .ownerNotAsked:
+            "the \(subject) change needs the owner, who was not asked, so it was not made"
+        }
     }
 }
 
@@ -42,16 +56,15 @@ public enum ConfigChangeAudit {
         case loosening
     }
 
-    /// How the change being persisted was authorized, e.g. `owner (rvd
-    /// prompt)`. The caller that ran the owner check binds it around the
-    /// store call; unbound reads as `none`.
-    @TaskLocal public static var authorization: String?
-
     /// Longest wait for the audit log's locks before the change counts as
     /// unrecorded. Tests bind a shorter one.
     @TaskLocal public static var lockTimeout: Duration = .seconds(1)
 
+    /// `authorized_by` until `commit` writes the change's `ChangeAuthority`.
     public static let unauthorized = "none"
+    /// The `secrets.json` definitions, and the value of one held key.
+    public static let secrets = "secrets"
+    public static let secretValue = "secrets.value"
     /// Prior value of a setting that had no stored entry.
     public static let unset = "unset"
     /// `reason` of the copy appended when the write threw after its event
@@ -95,14 +108,13 @@ public enum ConfigChangeAudit {
         return event
     }
 
-    /// The event with `authorized_by` filled from the bound authorization
-    /// and, when given, `direction`.
+    /// The event, with `direction` when given. `commit` fills `authorized_by`.
     public static func event(
         _ kind: AuditEventKind, subject: String, detail: [String: String], direction: Direction? = nil,
         time: Date = Date()
     ) -> AuditEvent {
         var detail = detail
-        detail["authorized_by"] = detail["authorized_by"] ?? authorization ?? unauthorized
+        detail["authorized_by"] = detail["authorized_by"] ?? unauthorized
         if let direction { detail["direction"] = direction.rawValue }
         return AuditEvent(
             time: time, kind: kind, decision: .info, subject: subject,
@@ -118,7 +130,11 @@ public enum ConfigChangeAudit {
         return DenialPathRedaction.redact(path, home: HomePath(rawValue: parent.deletingLastPathComponent().path))
     }
 
-    /// Write-ahead: appends `event`, then runs `write`.
+    /// Write-ahead: appends `event`, then runs `write`, on the word of
+    /// `authority`. An event whose `direction` is not `tightening` needs an
+    /// authority that covers it; without one it throws
+    /// `ConfigChangeUnrecorded` (`ownerNotAsked`), and neither the log nor
+    /// the file is touched.
     ///
     /// When the append fails (unwritable log, or its lock is not free within
     /// `lockTimeout`): an event whose `direction` is `tightening` still runs
@@ -127,8 +143,9 @@ public enum ConfigChangeAudit {
     /// When `write` throws, a `failed` copy is appended (best effort) and the
     /// error is rethrown.
     public static func commit<T>(
-        _ event: AuditEvent, configDirectory: URL, _ write: () throws -> T
+        _ event: AuditEvent, by authority: borrowing ChangeAuthority, configDirectory: URL, _ write: () throws -> T
     ) throws -> T {
+        let event = try authorized(event, by: authority)
         guard append(event, configDirectory) else {
             try refuseUnlessTightening(event)
             let result = try withFailedCopy(event, configDirectory, write)
@@ -140,8 +157,9 @@ public enum ConfigChangeAudit {
 
     /// `commit` for an async write.
     public static func commitAwaiting<T>(
-        _ event: AuditEvent, configDirectory: URL, _ write: () async throws -> T
+        _ event: AuditEvent, by authority: borrowing ChangeAuthority, configDirectory: URL, _ write: () async throws -> T
     ) async throws -> T {
+        let event = try authorized(event, by: authority)
         let recorded = append(event, configDirectory)
         if recorded == false { try refuseUnlessTightening(event) }
         let result: T
@@ -153,6 +171,23 @@ public enum ConfigChangeAudit {
         }
         if recorded == false { recordLate(event, configDirectory) }
         return result
+    }
+
+    /// `event` with `authority` as its `authorized_by`; throws when the
+    /// authority does not cover the event's direction.
+    private static func authorized(
+        _ event: AuditEvent, by authority: borrowing ChangeAuthority
+    ) throws(ConfigChangeUnrecorded) -> AuditEvent {
+        guard tightens(event) || authority.covers(event) else {
+            throw ConfigChangeUnrecorded(subject: event.subject, reason: .ownerNotAsked)
+        }
+        var event = event
+        event.detail["authorized_by"] = authority.word
+        return event
+    }
+
+    private static func tightens(_ event: AuditEvent) -> Bool {
+        event.detail["direction"] == Direction.tightening.rawValue
     }
 
     static func failed(_ event: AuditEvent) -> AuditEvent {
@@ -174,7 +209,7 @@ public enum ConfigChangeAudit {
     }
 
     private static func refuseUnlessTightening(_ event: AuditEvent) throws {
-        guard event.detail["direction"] == Direction.tightening.rawValue else {
+        guard tightens(event) else {
             throw ConfigChangeUnrecorded(subject: event.subject)
         }
     }

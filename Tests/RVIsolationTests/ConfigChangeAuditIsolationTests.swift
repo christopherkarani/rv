@@ -29,10 +29,12 @@ struct ConfigChangeAuditIsolationTests {
     @Test func secretsSavesRecordNamesOnly() throws {
         let directory = try tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        try SecretsConfiguration(secrets: [secret("DB", vault: "vault-one")]).write(configDirectory: directory).get()
-        try SecretsConfiguration(secrets: [secret("DB", vault: "vault-one")]).write(configDirectory: directory).get()
+        try SecretsConfiguration(secrets: [secret("DB", vault: "vault-one")])
+            .write(configDirectory: directory, by: .unasked(.keyCommand)).get()
+        try SecretsConfiguration(secrets: [secret("DB", vault: "vault-one")])
+            .write(configDirectory: directory, by: .unasked(.keyCommand)).get()
         try SecretsConfiguration(secrets: [secret("DB", vault: "vault-two"), secret("API", vault: "vault-one")])
-            .write(configDirectory: directory).get()
+            .write(configDirectory: directory, by: .unasked(.keyCommand)).get()
         let events = AuditLedger(configDirectory: directory).events(AuditFilter(kinds: ["config.changed"]))
         #expect(events.count == 2)
         #expect(events.allSatisfy { $0.subject == "secrets" })
@@ -53,7 +55,8 @@ struct ConfigChangeAuditIsolationTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(
             at: AuditLog.fileURL(configDirectory: directory), withIntermediateDirectories: true)
-        let result = SecretsConfiguration(secrets: [secret("DB", vault: "v")]).write(configDirectory: directory)
+        let result = SecretsConfiguration(secrets: [secret("DB", vault: "v")])
+            .write(configDirectory: directory, by: .unasked(.keyCommand))
         guard case .failure(let error) = result else {
             Issue.record("an unrecordable secrets save was written")
             return
@@ -63,19 +66,36 @@ struct ConfigChangeAuditIsolationTests {
             atPath: SecretsConfiguration.fileURL(configDirectory: directory).path) == false)
     }
 
+    @Test func aSecretsSaveNobodyApprovedIsNotWritten() throws {
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let result = SecretsConfiguration(secrets: [secret("DB", vault: "v")])
+            .write(configDirectory: directory, by: .notAsked)
+        guard case .failure(let error) = result else {
+            Issue.record("a secrets save nobody approved was written")
+            return
+        }
+        #expect(error == .ownerNotAsked)
+        #expect(FileManager.default.fileExists(
+            atPath: SecretsConfiguration.fileURL(configDirectory: directory).path) == false)
+        #expect(AuditLedger(configDirectory: directory).events().isEmpty)
+    }
+
     @Test func anUnrecordableSecretsRemovalIsStillWritten() throws {
         let directory = try tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         try SecretsConfiguration(secrets: [secret("DB", vault: "v"), secret("API", vault: "v")])
-            .write(configDirectory: directory).get()
+            .write(configDirectory: directory, by: .unasked(.keyCommand)).get()
         let log = AuditLog.fileURL(configDirectory: directory)
         try FileManager.default.removeItem(at: log)
         try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
-        // Dropping a definition only removes access.
-        try SecretsConfiguration(secrets: [secret("DB", vault: "v")]).write(configDirectory: directory).get()
+        // Dropping a definition only removes access, so nobody needs to be asked either.
+        try SecretsConfiguration(secrets: [secret("DB", vault: "v")])
+            .write(configDirectory: directory, by: .notAsked).get()
         #expect(try SecretsConfiguration.load(configDirectory: directory).get().secrets.map(\.name) == ["DB"])
         // Changing one is not known to tighten.
-        let changed = SecretsConfiguration(secrets: [secret("DB", vault: "other")]).write(configDirectory: directory)
+        let changed = SecretsConfiguration(secrets: [secret("DB", vault: "other")])
+            .write(configDirectory: directory, by: .unasked(.keyCommand))
         guard case .failure(let error) = changed else {
             Issue.record("an unrecordable secrets change was written")
             return

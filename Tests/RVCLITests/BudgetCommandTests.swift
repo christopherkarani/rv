@@ -29,10 +29,10 @@ struct BudgetCommandTests {
         let allow: Bool
         init(allow: Bool) { self.allow = allow }
         var summaries: [String] { asked.withLock { $0 } }
-        func check(_ summary: String) async throws -> String {
+        func check(_ summary: String) async throws -> OwnerApproval {
             asked.withLock { $0.append(summary) }
             guard allow else { throw AllowOnceAuthError.required }
-            return "test"
+            return OwnerApproval.test
         }
     }
 
@@ -204,7 +204,8 @@ struct BudgetCommandTests {
         }
         let events = AuditLedger(configDirectory: scratch.config).events().filter { $0.subject == "budget" }
         #expect(events.map { $0.detail["direction"] } == ["loosening", "loosening", "tightening", "loosening"])
-        #expect(events.map { $0.detail["authorized_by"] } == ["test", "test", "none", "test"])
+        #expect(events.map { $0.detail["authorized_by"] }
+            == [OwnerConfirmation.testAuthorization, OwnerConfirmation.testAuthorization, "none", OwnerConfirmation.testAuthorization])
         #expect(events.map { $0.detail["new"] } == [
             "$5 a day, raised by $10 on 2026-12-20", "$30 a day, raised by $10 on 2026-12-20",
             "$3 a day, raised by $10 on 2026-12-20", "off",

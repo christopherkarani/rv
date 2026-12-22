@@ -65,17 +65,18 @@ public struct AllowlistStore: Sendable {
 
     public func add(
         _ entry: AllowlistEntry,
-        tty: TTYCapability
+        tty: TTYCapability,
+        by authority: borrowing ChangeAuthority
     ) throws {
         guard allowsInteractiveAllowOnce(tty) else { throw AllowOnceError.ttyRequired }
-        try mutate { entries in
+        try mutate(by: authority) { entries in
             entries.append(entry)
         }
     }
 
     /// Dashboard Always-allow. No TTY. The preview confirm is the human.
-    package func pin(_ entry: AllowlistEntry) throws {
-        try mutate { entries in
+    package func pin(_ entry: AllowlistEntry, by authority: borrowing ChangeAuthority) throws {
+        try mutate(by: authority) { entries in
             if entries.contains(where: { $0.selector == entry.selector }) {
                 return
             }
@@ -94,9 +95,11 @@ public struct AllowlistStore: Sendable {
     /// change is written only when `accept` passes the entries it would
     /// leave (so a command the blocklist still stops gets no dead entry).
     /// True when written, or already current, and accepted.
-    package func pinExact(_ entry: AllowlistEntry, accept: ([AllowlistEntry]) -> Bool) throws -> Bool {
+    package func pinExact(
+        _ entry: AllowlistEntry, by authority: borrowing ChangeAuthority, accept: ([AllowlistEntry]) -> Bool
+    ) throws -> Bool {
         var accepted = false
-        try mutate { entries in
+        try mutate(by: authority) { entries in
             var next = entries
             let current = next.contains {
                 $0.selector == entry.selector && $0.expiresAt == nil
@@ -122,7 +125,8 @@ public struct AllowlistStore: Sendable {
     public func remove(
         matching ruleOrCommand: String,
         tty: TTYCapability,
-        exactCommandAliases: [String] = []
+        exactCommandAliases: [String] = [],
+        by authority: borrowing ChangeAuthority
     ) throws -> Int {
         guard allowsInteractiveAllowOnce(tty) else { throw AllowOnceError.ttyRequired }
         let needle = ruleOrCommand.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -132,7 +136,7 @@ public struct AllowlistStore: Sendable {
                 .filter { $0.isEmpty == false }
         )
         var removed = 0
-        try mutate { entries in
+        try mutate(by: authority) { entries in
             let before = entries.count
             entries.removeAll { entry in
                 switch entry.selector {
@@ -153,14 +157,16 @@ public struct AllowlistStore: Sendable {
     /// `.allowlist.lock`: an existing `allowlist.toml` that cannot be read
     /// or parsed throws `OwnerConfigWriteError.unreadable` and nothing is
     /// written. Records `config.changed` (`allowlist`) write-ahead.
-    private func mutate(_ body: (inout [AllowlistEntry]) throws -> Void) throws {
+    private func mutate(
+        by authority: borrowing ChangeAuthority, _ body: (inout [AllowlistEntry]) -> Void
+    ) throws {
         let file = OwnerConfigFile<[AllowlistEntry]>(
             url: fileURL, lockURL: RVPolicyPaths.allowlistLockFile(inConfigDir: baseDirectory), empty: [],
             // swallow: nil makes OwnerConfigFile throw `unreadable` and write nothing
             parse: { data in String(data: data, encoding: .utf8).flatMap { try? AllowlistTOML.parse($0) } },
             render: { Data(AllowlistTOML.render($0).utf8) })
         do {
-            try file.update(audit: Self.changeEvent, mutate: body)
+            try file.update(by: authority, audit: Self.changeEvent, mutate: body)
         } catch ExclusiveFileLock.LockError.lockFailed {
             throw AllowlistStoreError.lockFailed
         }

@@ -329,9 +329,7 @@ struct PolicyCeilingTests {
 
     @Test func replaceCeiling_recordsConfigChangedWithItsDirection() throws {
         try withPolicyDirs { workspace in
-            try ConfigChangeAudit.$authorization.withValue("owner (test)") {
-                try workspace.session.replaceCeiling(try PolicyCeilingTOML.parse(forcePushCeiling), now: Date())
-            }
+            try workspace.session.replaceCeiling(try PolicyCeilingTOML.parse(forcePushCeiling), now: Date())
             try workspace.session.replaceCeiling(PolicyCeiling(), now: Date())
             let events = AuditLedger(configDirectory: workspace.config).events(AuditFilter(kinds: ["config"]))
             #expect(events.map(\.kind) == [.configChanged, .configChanged])
@@ -506,7 +504,9 @@ struct PolicyCeilingTests {
         func loadEffectiveRules() throws -> [TypedRule] { try session.loadEffectiveRules(now: Date()) }
         func loadMachineDocument() throws -> PolicyDocument { try session.loadMachineDocument() }
         func mergeIncoming(_ document: PolicyDocument, layer: PolicyDocumentLayer, save: Bool) throws -> PolicyDocument {
-            try session.mergeIncoming(document, layer: layer, save: save, now: Date())
+            save
+                ? try session.mergeIncoming(document, layer: layer, now: Date())
+                : try session.previewMerge(document, layer: layer, now: Date())
         }
     }
 

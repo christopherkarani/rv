@@ -9,6 +9,7 @@ import RVService
 import RVTheme
 import RVTUI
 @testable import RVCLI
+import RVHistory
 
 /// `rv auto on|off` (18 Dec 2026, mockup
 /// https://claude.ai/artifact/AS6FMaqvkJC2gZtxqsKrGE): the judge's switch
@@ -32,10 +33,10 @@ struct AutoCommandTests {
         let allow: Bool
         init(allow: Bool) { self.allow = allow }
         var summaries: [String] { asked.withLock { $0 } }
-        func check(_ summary: String) async throws -> String {
+        func check(_ summary: String) async throws -> OwnerApproval {
             asked.withLock { $0.append(summary) }
             guard allow else { throw AllowOnceAuthError.required }
-            return OwnerConfirmation.testAuthorization
+            return OwnerApproval.test
         }
     }
 
