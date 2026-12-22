@@ -122,6 +122,8 @@ struct InkSteps {
     private struct OpenStep {
         var started: UInt64
         var spinner: DispatchSourceTimer?
+        /// A grey line stands under the spinner's.
+        var hasUnder = false
     }
 
     init(palette: Palette, animate: Bool, clock: any InkClock = LiveInkClock(), write: @escaping @Sendable (String) -> Void) {
@@ -144,6 +146,17 @@ struct InkSteps {
         steps.columns = terminalColumns(isTerminal: tty)
         steps.screenRows = terminalRows(isTerminal: tty)
         steps.powers = TerminalPowers(environment: environment, isTerminal: tty, quiet: steps.animate == false)
+        return steps
+    }
+
+    /// The same for stderr, where a launch says its lines.
+    static func stderr(palette: Palette, environment: [String: String]) -> InkSteps {
+        let tty = isatty(STDERR_FILENO) == 1
+        var steps = InkSteps(
+            palette: palette, animate: InkMotion.allowed(environment: environment, isTerminal: tty),
+            write: { FileHandle.standardError.write(Data($0.utf8)) })
+        steps.columns = terminalColumns(isTerminal: tty)
+        steps.screenRows = terminalRows(isTerminal: tty)
         return steps
     }
 
@@ -222,6 +235,25 @@ struct InkSteps {
         open = OpenStep(started: started, spinner: animate ? startSpinner(spinning, began: started) : nil)
     }
 
+    /// Starts a wait the person ends: `⠹ Copy the key there, or paste it
+    /// here`, its words read again at every frame, and a grey line under it
+    /// with the ways out. With motion off both lines are printed once.
+    mutating func begin(live: @escaping @Sendable () -> String, under: String) {
+        if open != nil { abandon() }
+        let started = clock.nowNs()
+        let below = margin + "  " + ink.detail(under)
+        guard animate else {
+            for text in ["\(margin)\(ink.hintMark) \(live())", below] { line(text) }
+            open = OpenStep(started: started, spinner: nil)
+            return
+        }
+        emit("\n" + below + "\u{1B}[1A\r")
+        let ink = self.ink
+        open = OpenStep(
+            started: started,
+            spinner: startSpinner("", began: started) { frame in "\(ink.command(frame)) \(live())" }, hasUnder: true)
+    }
+
     /// Ends the open step: the spinner stays until `minimum` has passed,
     /// then `end` (given the work's own seconds) paints the finished line.
     /// Without an open step it just paints the line.
@@ -238,7 +270,7 @@ struct InkSteps {
         if let spinner = current.spinner {
             spinner.cancel()
             queue.sync {}
-            emit("\r\u{1B}[2K")
+            emit(current.hasUnder ? "\r\u{1B}[J" : "\r\u{1B}[2K")
         }
         paint(end(Double(worked) / 1_000_000_000))
     }
@@ -250,7 +282,7 @@ struct InkSteps {
         if let spinner = current.spinner {
             spinner.cancel()
             queue.sync {}
-            emit("\r\u{1B}[2K")
+            emit(current.hasUnder ? "\r\u{1B}[J" : "\r\u{1B}[2K")
         }
     }
 

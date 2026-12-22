@@ -235,6 +235,9 @@ struct SelfProtectionGuardTests {
         "rv keys forget STRIPE_KEY",
         "rv keys --json forget STRIPE_KEY",
         "rv keys $SUB STRIPE_KEY",
+        "rv keys remove stripe",
+        "rv keys rm stripe",
+        "rv keys delete stripe",
         "bash -c 'rv keys forget STRIPE_KEY'",
         // The owner's keys and what agents may do with them (21 Dec 2026).
         "rv keys add stripe",

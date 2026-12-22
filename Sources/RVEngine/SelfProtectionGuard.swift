@@ -278,7 +278,7 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
 /// What only the owner says to `rv keys`: drop or swap a key, gather the
 /// ones lying around this Mac, widen what one may do, or hand a project
 /// the live one. The screens and `rv keys stripe test` stay open.
-private let keysOwnerWords: Set<String> = ["add", "forget", "rotate", "find", "allow", "live"]
+private let keysOwnerWords: Set<String> = ["add", "remove", "forget", "rm", "delete", "rotate", "find", "allow", "live"]
 
 /// Past this many words or characters, the uncertain scan (quadratic in
 /// the worst case) is not attempted: fail closed.
@@ -521,8 +521,9 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
         let reads = rest.contains { tuneReadingFlags.contains($0) }
         return (reads && rest.allSatisfy { tuneReadOnlyWords.contains($0) }) == false
     }
-    // `keys forget NAME` removes a key from rv: owner only, like `secrets
-    // remove`. `forget` may sit after an option; a variable may carry it.
+    // `keys remove NAME` (`forget`, `rm`, `delete`) takes a key out of rv:
+    // owner only, like `secrets remove`. The word may sit after an option;
+    // a variable may carry it.
     // `rv keys`, `rv keys stripe` and `rv keys --json` only read.
     if verb == "keys" {
         return args[(verbIndex + 1)...].contains { keysOwnerWords.contains($0) || isUnmodelledWord($0) }

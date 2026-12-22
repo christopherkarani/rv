@@ -23,6 +23,7 @@ public let selfProtectionWhy = "agents can't change rv's settings"
 public func selfProtectionStopNotice(
     command: ShellCommand?, cause: StopCause? = nil, voice: StopVoice = .plain
 ) -> StopNotice {
+    if let command, keyAskedFor(command) != nil { return keyAskStopNotice(command: command, voice: voice) }
     let pasteable = command.flatMap(plainRVInvocation).flatMap(ownerPasteable)
     let name = voice.owner.spoken
     let subject = command.map(hookDenyCommandPreview)

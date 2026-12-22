@@ -16,6 +16,9 @@ package struct KeyService: Sendable, Equatable {
     package var page: String?
     /// The page for live keys, where test ones have their own.
     package var livePage: String?
+    /// Who makes the key and answers for it, where that is another name:
+    /// `Google` for Gemini.
+    package var maker: String?
     /// Other words a person may type for it.
     package var words: [String] = []
 
@@ -26,7 +29,9 @@ package struct KeyService: Sendable, Equatable {
 
     /// What `rv keys add` takes for it: `stripe`, or the name itself when
     /// rv does not know the service.
-    package var typed: String { KeyBook.find(id) == nil ? usualName : id }
+    package var typed: String { KeyBook.find(id) == nil && id == usualName.lowercased() ? usualName : id }
+
+    package var answersAs: String { maker ?? title }
 
     /// The page to open, for a live key when asked for one.
     package func url(live: Bool = false) -> URL? {
@@ -61,11 +66,13 @@ package enum KeyBook {
             page: "dash.cloudflare.com/profile/api-tokens"),
         KeyService(id: "vercel", title: "Vercel", names: ["VERCEL_TOKEN"], page: "vercel.com/account/settings/tokens"),
         KeyService(
-            id: "supabase", title: "Supabase", names: ["SUPABASE_ACCESS_TOKEN", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_ANON_KEY"],
+            id: "supabase", title: "Supabase", names: [
+                "SUPABASE_ACCESS_TOKEN", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY", "SUPABASE_ANON_KEY", "SUPABASE_PUBLISHABLE_KEY",
+            ],
             page: "supabase.com/dashboard/account/tokens"),
         KeyService(
             id: "gemini", title: "Gemini", names: ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
-            page: "aistudio.google.com/apikey", words: ["google"]),
+            page: "aistudio.google.com/apikey", maker: "Google", words: ["google"]),
         KeyService(
             id: "huggingface", title: "Hugging Face", names: ["HF_TOKEN", "HUGGINGFACE_API_KEY", "HUGGING_FACE_HUB_TOKEN"],
             page: "huggingface.co/settings/tokens", words: ["hf", "hugging-face"]),
@@ -105,13 +112,35 @@ package enum KeyBook {
         KeyService(id: "slack", title: "Slack", names: ["SLACK_BOT_TOKEN", "SLACK_TOKEN"], page: "api.slack.com/apps"),
         KeyService(id: "npm", title: "npm", names: ["NPM_TOKEN", "NODE_AUTH_TOKEN"], page: "www.npmjs.com/settings/~/tokens"),
         KeyService(id: "pypi", title: "PyPI", names: ["TWINE_PASSWORD"], page: "pypi.org/manage/account/token/"),
-        KeyService(id: "aws", title: "AWS", names: ["AWS_SECRET_ACCESS_KEY"], words: ["amazon"]),
+        KeyService(
+            id: "aws", title: "AWS", names: ["AWS_SECRET_ACCESS_KEY"], page: "console.aws.amazon.com/iam/home#/security_credentials", words: ["amazon"]),
     ]
 
-    /// The service a kept name belongs to: the table's, else the name alone.
+    /// The service a kept name belongs to: the table's; `Acme` for
+    /// `ACME_API_KEY`, which rv knows nothing else about; else the name alone.
     package static func service(named name: String) -> KeyService {
         let base = KeyPair.base(name)
-        return services.first { $0.names.contains(base) } ?? KeyService(id: base.lowercased(), title: base, names: [base])
+        if let known = services.first(where: { $0.names.contains(base) }) { return known }
+        if let ending = endings.first(where: { base.hasSuffix($0) && base.count > $0.count }) {
+            let words = base.dropLast(ending.count).split(separator: "_").map { $0.lowercased() }
+            let id = words.joined(separator: "-")
+            // `GITHUB_API_KEY` is a name of its own, not another of GitHub's.
+            if words.isEmpty == false, find(id) == nil {
+                return KeyService(id: id, title: words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " "), names: [base])
+            }
+        }
+        return KeyService(id: base.lowercased(), title: base, names: [base])
+    }
+
+    private static let endings = ["_API_KEY", "_API_TOKEN", "_ACCESS_TOKEN", "_AUTH_TOKEN", "_SECRET_KEY", "_TOKEN"]
+
+    /// `ACME_API_KEY` for `acme`: the name a key of a service rv does not
+    /// know is kept under. Nil when the word can't be made into one.
+    package static func name(for word: String) -> String? {
+        let letters = word.trimmingCharacters(in: .whitespaces).uppercased()
+        let base = String(letters.map { " -.".contains($0) ? "_" : $0 })
+        let name = endings.contains(where: { base.hasSuffix($0) && base.count > $0.count }) ? base : base + "_API_KEY"
+        return base.first?.isLetter == true && SecretsConfiguration.isVariableName(name) ? name : nil
     }
 
     /// What a person typed: a service (`stripe`, `Stripe`, `hf`) or a

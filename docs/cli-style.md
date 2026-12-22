@@ -119,7 +119,7 @@ under an agent, in CI, or with `RV_NO_MOTION=1`.
 
 ## Pickers
 
-`InkPicker` for choosing among things (rv undo, protect, keys forget, box
+`InkPicker` for choosing among things (rv undo, protect, keys remove, box
 list): arrow keys, type to filter, a preview, Enter picks, Esc leaves. Only
 when `InkPicker.available` is true; otherwise print the list and the exact
 command to type, and never wait for input.

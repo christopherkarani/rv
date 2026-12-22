@@ -17,12 +17,14 @@ struct InkChoice {
     let ink: Ink
     var question: String
     var answers: [String]
+    /// What the line opens with: two spaces, or a bar.
+    var lead = "  "
 
     enum Key: Equatable { case left, right, enter, cancel, letter(Character), other }
 
     /// The line with `selected` in bold.
     func line(selected: Int) -> String {
-        var text = "  " + question + "  "
+        var text = lead + question + "  "
         for (index, answer) in answers.enumerated() {
             if index == 1 { text += "  " } else if index > 1 { text += ink.detail(" · ") }
             text += index == selected ? ink.name(answer) : ink.detail(answer)

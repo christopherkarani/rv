@@ -22,7 +22,7 @@ enum HelpSearch {
         Job(words: ["rotate", "swap", "replace", "new", "key"], job: "Swap a key for a new one", command: "rv keys rotate NAME"),
         Job(words: ["env", "dotenv", "find", "import", "files", "key", "keys"], job: "Bring in the keys in your .env files", command: "rv keys find"),
         Job(words: ["project", "run", "app", "env", "keys", "start"], job: "Run your app with the project's keys", command: "rv run -- npm run dev"),
-        Job(words: ["forget", "remove", "delete", "key", "secret"], job: "Forget a key", command: "rv keys forget NAME"),
+        Job(words: ["forget", "remove", "delete", "key", "secret"], job: "Remove a key", command: "rv keys remove stripe"),
         Job(words: ["sign", "login", "log", "in", "auth", "github", "vercel", "account"], job: "Sign in to an app once", command: "rv auth github login"),
         Job(words: ["history", "log", "runs", "stopped", "happened", "blocked"], job: "Every run and what rv stopped", command: "rv log"),
         Job(words: ["week", "recap", "summary"], job: "Your week with rv", command: "rv log week"),

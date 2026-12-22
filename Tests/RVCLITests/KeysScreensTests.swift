@@ -73,10 +73,10 @@ struct KeysScreensTests {
         #expect(text == """
             ◆ rv keys · 4 logins · in Keychain
 
-              ● GitHub        git, gh and the API yesterday
-              ● OpenRouter                        Saturday
-              ● ChatGPT       Codex sign-in       9 Dec
-              ● Z.ai                              not used yet
+              ● GitHub        git, gh and the API   yesterday
+              ● OpenRouter                          Saturday
+              ● ChatGPT       Codex sign-in         9 Dec
+              ○ Z.ai                                not tried yet
 
               Projects
               ▲ shop          4 of 5 ready · Resend missing
@@ -91,8 +91,8 @@ struct KeysScreensTests {
             Self.call("STRIPE_SECRET_KEY", "r", ago: 60, status: 401), Self.call("ACME_KEY", "r", ago: 60, status: 401),
         ])
         #expect(board.needs == [
-            .init(title: "Stripe", note: "", why: "Stripe turned it down", next: "rv keys rotate stripe"),
-            .init(title: "ACME_KEY", note: "", why: "ACME_KEY turned it down", next: "rv keys rotate ACME_KEY"),
+            .init(id: "stripe", title: "Stripe", note: "", why: "Stripe turned it down", next: "rv keys rotate stripe"),
+            .init(id: "acme_key", title: "ACME_KEY", note: "", why: "ACME_KEY turned it down", next: "rv keys rotate ACME_KEY"),
         ])
         #expect(board.services.isEmpty)
     }
@@ -161,6 +161,10 @@ struct KeysScreensTests {
 
               > rv keys add resend   opens resend.com, then copy
             """)
+        let more = ProjectKeysScreen.screen(
+            project, secrets: secrets + [Self.key("ZAI_API_KEY", "api.z.ai")], report: KeysGlance.report([], events: [], now: Self.now),
+            use: KeyUse(), noted: nil, now: Self.now, calendar: Self.calendar)
+        #expect(ProjectKeysScreen.lines(more, ink: Self.plain).joined(separator: "\n").contains("\n  Your other keys\n  ○ Z.ai"))
     }
 
     @Test func aKeyStillInTheEnvFileWorksButIsOpen() throws {
@@ -193,34 +197,80 @@ struct KeysScreensTests {
 
     // MARK: One key
 
-    @Test func oneKeysPageSaysWhatItCanDoAndWhatWasRefused() {
+    static func stripePage(endings: Bool) -> String {
         let secrets = [
-            Self.key("STRIPE_SECRET_KEY", "api.stripe.com", allow: ["read-only"]),
-            Self.key("STRIPE_SECRET_KEY__live", "api.stripe.com", allow: ["read-only"], agents: ["owner"]),
+            key("STRIPE_SECRET_KEY", "api.stripe.com", allow: ["read-only"]),
+            key("STRIPE_SECRET_KEY__live", "api.stripe.com", allow: ["read-only"], agents: ["owner"]),
         ]
-        var events = [Self.staged("STRIPE_SECRET_KEY", "c", "claude"), Self.staged("STRIPE_SECRET_KEY", "x", "codex")]
-        events += (0..<29).map { Self.call("STRIPE_SECRET_KEY", "c", ago: 60 + Double($0)) }
-        events += (0..<7).map { Self.call("STRIPE_SECRET_KEY", "x", ago: 86_400 + Double($0)) }
-        events += (0..<2).map { Self.call("STRIPE_SECRET_KEY", "c", ago: 30 + Double($0), status: nil, refused: "POST /v1/refunds") }
-        let use = KeyUse.read(secrets, events: events, now: Self.now, calendar: Self.calendar)
-        let lines = KeyPage.lines(
-            .init(service: KeyBook.service(named: "STRIPE_SECRET_KEY"), secrets: secrets, use: use, projects: ["shop", "landing"]),
-            ink: Self.plain, now: Self.now, calendar: Self.calendar)
-        #expect(lines.joined(separator: "\n") == """
-            ◆ rv keys · Stripe · working
+        var events = [staged("STRIPE_SECRET_KEY", "c", "claude"), staged("STRIPE_SECRET_KEY", "x", "codex")]
+        events += (0..<29).map { call("STRIPE_SECRET_KEY", "c", ago: 120 + Double($0)) }
+        events += (0..<7).map { call("STRIPE_SECRET_KEY", "x", ago: 86_400 + Double($0)) }
+        events += (0..<2).map { call("STRIPE_SECRET_KEY", "c", ago: 150 + Double($0), status: nil, refused: "POST /v1/refunds") }
+        var facts = KeyFacts()
+        let added = now.addingTimeInterval(-18 * 86_400)
+        facts.items["STRIPE_SECRET_KEY"] = .init(added: added, ending: "p7dc")
+        facts.items["STRIPE_SECRET_KEY__live"] = .init(added: added, ending: "c3D4")
+        return KeyPage.lines(
+            .init(
+                service: KeyBook.service(named: "STRIPE_SECRET_KEY"), secrets: secrets,
+                use: KeyUse.read(secrets, events: events, now: now, calendar: calendar), facts: facts, endings: endings,
+                users: KeyUsers(projects: ["shop", "landing"], servers: ["stripe"])),
+            ink: plain, now: now, calendar: calendar).joined(separator: "\n")
+    }
 
-              Keys      test      agents use this one
-                        live      only you, never an agent
-              Can       read customers, payments and balances
-              Can't     move money or change anything
-              Used      38 calls · claude 31 · codex 7
-              Projects  shop, landing
+    @Test func oneKeysPageSaysWhatItCanDoAndWhatWasRefused() {
+        #expect(Self.stripePage(endings: true) == """
+            ◆ rv keys · Stripe · worked 2m ago
+
+              Test       …p7dc · added 3 Dec · agents use this one
+              Live       …c3D4 · added 3 Dec · only you
+              Can        read customers, payments and balances
+              Can't      move money or change anything
+              Goes to    api.stripe.com and nowhere else
+              Used       38 calls this week · claude 31 · codex 7
+              Needed by  shop, landing · the stripe MCP server
 
               2 refused today  claude tried to make a refund
               > rv keys stripe allow refunds  test key only
 
               > rv keys rotate stripe   swap it, running agents keep going
+              > rv keys remove stripe   take it off this Mac
             """)
+    }
+
+    /// An agent, a pipe or a log never sees any part of a value.
+    @Test func thePrintedPageHasNoEndings() {
+        let text = Self.stripePage(endings: false)
+        #expect(text.contains("p7dc") == false)
+        #expect(text.contains("c3D4") == false)
+        #expect(text.contains("  Test       added 3 Dec · agents use this one"))
+    }
+
+    @Test func onlyAKeyThatWorkedIsGreen() {
+        let secrets = [Self.key("RESEND_API_KEY", "api.resend.com"), Self.key("GROQ_API_KEY", "api.groq.com"), Self.key("ZAI_API_KEY", "api.z.ai")]
+        var facts = KeyFacts()
+        facts.items["RESEND_API_KEY"] = .init(added: Self.now, asked: Self.now.addingTimeInterval(-120), answer: .works)
+        facts.items["GROQ_API_KEY"] = .init(added: Self.now, asked: Self.now, answer: .rejected)
+        facts.items["ZAI_API_KEY"] = .init(added: Self.now, asked: Self.now, answer: .notChecked)
+        let board = KeysBoard.board(
+            secrets, report: KeysGlance.report(secrets, events: [], now: Self.now), use: KeyUse(), facts: facts, now: Self.now,
+            calendar: Self.calendar)
+        #expect(board.services.map(\.when) == ["checked 2m ago", "not tried yet"])
+        #expect(board.services.map(\.tried) == [true, false])
+        #expect(board.needs.map(\.why) == ["Groq turned it down"])
+    }
+
+    @Test func aNameRvDoesNotKnowIsReadableAndFound() {
+        let secrets = [Self.key("BRAVE_SEARCH_API_KEY", "api.search.brave.com"), Self.key("DATABASE_URL", "db.example.com")]
+        #expect(secrets.map { KeyBook.service(named: $0.name).title } == ["Brave Search", "DATABASE_URL"])
+        #expect(KeysWordsRun.kept("brave-search", in: secrets)?.secrets.map(\.name) == ["BRAVE_SEARCH_API_KEY"])
+        #expect(KeysWordsRun.kept("BRAVE_SEARCH_API_KEY", in: secrets)?.secrets.count == 1)
+        #expect(KeyBook.service(named: "BRAVE_SEARCH_API_KEY").typed == "brave-search")
+        #expect(KeyBook.service(named: "DATABASE_URL").typed == "DATABASE_URL")
+        #expect(KeyBook.service(named: "GITHUB_API_KEY").id != "github", "another name is not another of GitHub's")
+        #expect(KeyBook.name(for: "acme") == "ACME_API_KEY")
+        #expect(KeyBook.name(for: "Brave Search") == "BRAVE_SEARCH_API_KEY")
+        #expect(KeyBook.name(for: "9lives") == nil)
     }
 
     @Test(arguments: [
