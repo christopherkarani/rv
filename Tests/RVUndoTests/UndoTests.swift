@@ -586,6 +586,24 @@ struct UndoStoreTests {
         #expect(UndoStore.evictions(mixed, now: now).map(\.id) == ["oldfile"])
     }
 
+    @Test("copies kept before commands rv can't read are counted apart: neither kind pushes out the other")
+    func unreadQuota() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func unread(_ id: String, daysAgo: Double, bytes: UInt64 = 0) -> UndoManifest {
+            var manifest = Self.manifest(id, .files, daysAgo: daysAgo, bytes: bytes, now: now)
+            manifest.unread = true
+            return manifest
+        }
+        let real = Self.manifest("real", .git, daysAgo: 5, bytes: 1_900 << 20, now: now)
+        let flood = (0..<25).map { unread("u\($0)", daysAgo: Double($0 + 1) / 100) }
+        #expect(UndoStore.evictions([real] + flood, now: now).map(\.id) == ["u24", "u23", "u22", "u21", "u20"])
+        let big = [unread("new", daysAgo: 0.1, bytes: 400 << 20), unread("old", daysAgo: 0.2, bytes: 400 << 20)]
+        #expect(UndoStore.evictions([real] + big, now: now).map(\.id) == ["old"])
+        // One just made is never evicted: its command has not run yet.
+        let fresh = [unread("a", daysAgo: 0, bytes: 400 << 20), unread("b", daysAgo: 0, bytes: 400 << 20)]
+        #expect(UndoStore.evictions([real] + fresh, now: now).isEmpty)
+    }
+
     @Test("a prune past its deadline removes nothing")
     func boundedPrune() throws {
         let scratch = try Scratch()
@@ -769,6 +787,51 @@ struct UndoGitTests {
             request(.gitUntracked, cwd: scratch.path("repo")), in: scratch.store, clones: false, maxEntries: 3)
         #expect(refused.kind == .skipped)
         #expect(refused.notes == [UndoSkip.tooManyFiles(count: 3).note])
+    }
+
+    @Test("no untracked files: nothing to lose, and nothing is recorded")
+    func noUntrackedFiles() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeRepo()
+        let kept = UndoKeeper.keep(request(.gitUntracked, cwd: scratch.path("repo")), in: scratch.store)
+        #expect(UndoKeeper.keptWholly(kept))
+        #expect(scratch.store.list().isEmpty)
+    }
+
+    @Test("for a command rv can't read, a copy names the ignored files, submodules and links it leaves out")
+    func unreadReach() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeRepo()
+        try scratch.write("repo/.gitignore", "data/\n*.log\n.env\n.venv/\n")
+        try scratch.git(["add", ".gitignore"])
+        try scratch.git(["commit", "-q", "-m", "ignore"])
+        for (path, text) in [("data/a.db", "a"), ("data/b.csv", "b"), ("x.log", "x"), (".venv/lib.py", "v")] {
+            try scratch.write("repo/" + path, text)
+        }
+        func keep(_ unread: UnreadWrites?, _ target: UndoTarget = .gitUntracked) -> UndoManifest {
+            var asked = request(target, cwd: scratch.path("repo"))
+            asked.unread = unread
+            return UndoKeeper.keep(asked, in: scratch.store, clones: false)
+        }
+        #expect(keep(nil).paths.isEmpty)
+        #expect(keep(.nothing).paths.isEmpty)
+        #expect(keep(.paths(["data/a.db"])).paths == ["data/a.db"])
+        #expect(keep(.paths(["data/*.db"])).paths == ["data"])
+        #expect(keep(.paths(["src/**/*.ts", "data/new.db"])).paths.isEmpty)
+        #expect(keep(.anywhere(named: [])).paths == ["data", "x.log"])
+        #expect(keep(.anywhere(named: [".venv"])).paths == [".venv", "data", "x.log"])
+        try scratch.write("repo/.env", "TOKEN=x")
+        let secret = keep(.anywhere(named: []))
+        #expect(UndoKeeper.keptWholly(secret) == false)
+        #expect(secret.notes == ["Not copied: .env is a secrets file."])
+        #expect(UndoKeeper.keptWholly(keep(.paths(["data/*.db"]))))
+        // A skip-worktree file is on disk but not in the copy.
+        try scratch.git(["update-index", "--skip-worktree", "a.txt"])
+        #expect(UndoKeeper.keptWholly(keep(.anywhere(named: []), .gitWorkingTree)) == false)
+        #expect(UndoKeeper.keptWholly(keep(.paths(["b.txt"]), .gitWorkingTree)))
+        #expect(UndoKeeper.keptWholly(keep(nil, .gitWorkingTree)))
     }
 
     @Test("repository hooks never run while rv keeps a copy")

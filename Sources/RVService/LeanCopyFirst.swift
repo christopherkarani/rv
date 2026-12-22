@@ -12,6 +12,9 @@ import RVUndo
 struct CopyFirst: Sendable, Equatable {
     let cwd: String
     let target: UndoTarget
+    /// For a command rv could not read: what it may change
+    /// (`UndoRequest.unread`).
+    var unread: UnreadWrites? = nil
 }
 
 extension LeanStops {

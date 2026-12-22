@@ -43,7 +43,10 @@ extension GatedEvaluate {
             effects: &screenEffects)
         // An inline program the screen or judge cannot score runs on the
         // same terms (scanned, project copied first), cut or not.
-        let stillUnread = { (read: EvaluationResult) in LeanStops.cantCheck(read, command: request.command.rawValue) }
+        let place = cwd.flatMap { LeanStops.unreadPlace(request.command.rawValue, cwd: $0, home: home) }
+        let stillUnread = { (read: EvaluationResult) in
+            LeanStops.cantCheck(read, command: request.command.rawValue, place: place)
+        }
         guard screened.scriptDenied == false || stillUnread(screened.result) else { return nil }
         let judged = JudgeRuntime.apply(
             to: screened.result, command: request.command,
@@ -55,8 +58,8 @@ extension GatedEvaluate {
         // A cut whose program the judge could not score keeps the project too.
         var kept = copies
         if judged.result.decision != .allow, unread == nil {
-            guard let cwd, let place = LeanStops.unreadPlace(request.command.rawValue, cwd: cwd, home: home) else { return nil }
-            kept += LeanStops.projectCopies(place)
+            guard let place else { return nil }
+            kept += LeanStops.projectCopies(place, for: request.command.rawValue)
         }
         guard judged.result.decision == .allow || stillUnread(judged.result),
               UndoHookPoint.keepFirst(kept, command: request.command, host: host, home: home, isPeek: isPeek)
@@ -75,8 +78,8 @@ extension GatedEvaluate {
         cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, host: LedgerHost
     ) -> Posture? {
         guard case .allow = result.decision, let cwd,
-              LeanStops.cantCheck(judged, command: request.command.rawValue),
-              let place = LeanStops.unreadPlace(request.command.rawValue, cwd: cwd, home: home)
+              let place = LeanStops.unreadPlace(request.command.rawValue, cwd: cwd, home: home),
+              LeanStops.cantCheck(judged, command: request.command.rawValue, place: place)
         else { return nil }
         let door = Door.shell(request, inputs: inputs, isPeek: false)
         var context = ObserveFloor.Context(
@@ -84,7 +87,7 @@ extension GatedEvaluate {
         context.runsUnread = true
         guard case .observed = ObserveFloor.rule(result, door: door.observeFloor, context: context),
               UndoHookPoint.keepFirst(
-                  LeanStops.projectCopies(place), command: request.command, host: host, home: home, isPeek: isPeek)
+                  LeanStops.projectCopies(place, for: request.command.rawValue), command: request.command, host: host, home: home, isPeek: isPeek)
         else { return nil }
         return .observed(result.observedAllow, wouldBe: judged, basis: .judged)
     }
