@@ -158,6 +158,40 @@ struct BoxLandingTests {
         #expect(world.log.latest(in: world.box, now: Date()) == nil)
     }
 
+    @Test("rv undo keeps what it replaces: the landed version, your edits since included, is in the trash")
+    func undoKeepsWhatItReplaces() throws {
+        let world = try World(original: ["a.txt": "one\n", "b.txt": "b\n"], agent: ["a.txt": "two\n", "b.txt": "box\n"])
+        guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        try World.put("two\nand an hour of mine\n", at: world.box + "/a.txt")
+        guard case .undone(_, let trash) = BoxLandingUndo.undo(record, trash: world.trash, log: world.log, now: Date())
+        else {
+            Issue.record("expected the landing undone")
+            return
+        }
+        #expect(world.read("a.txt") == "one\n" && world.read("b.txt") == "b\n")
+        let kept = try #require(trash).path + "/" + BoxTrash.copiesFolder
+        #expect(try String(contentsOfFile: kept + "/a.txt", encoding: .utf8) == "two\nand an hour of mine\n")
+        #expect(try String(contentsOfFile: kept + "/b.txt", encoding: .utf8) == "box\n")
+    }
+
+    @Test("rv undo replaces nothing it could not keep")
+    func undoStopsWhenTheTrashFails() throws {
+        let world = try World(original: ["a.txt": "one\n"], agent: ["a.txt": "two\n"])
+        guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        // A trash that can't be made: its root is a file.
+        let blocked = world.root.appendingPathComponent("blocked")
+        try Data().write(to: blocked)
+        #expect(BoxLandingUndo.undo(record, trash: BoxTrash(root: blocked), log: world.log, now: Date())
+            == .failed(path: "a.txt"))
+        #expect(world.read("a.txt") == "two\n")
+    }
+
     @Test("files that run code on the Mac, and when")
     func runOnMac() {
         #expect(BoxRunOnMac.when(".git/hooks/pre-commit") { nil } == "at every commit")
