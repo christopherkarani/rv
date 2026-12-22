@@ -41,7 +41,14 @@ enum MCPOpen {
                     switch commands[command].kind {
                     case .turn(let off, let app): return .turn(page, off: off, app: app)
                     case .remove: return .remove(page)
-                    case .other: return .go(commands[command].command.split(separator: " ").dropFirst().map(String.init))
+                    case .other:
+                        let words = commands[command].command.split(separator: " ").map(String.init)
+                        // `sudo rv …` is theirs to type.
+                        guard words.first == "rv" else {
+                            note = "Type that one yourself, once you're out of here."
+                            return nil
+                        }
+                        return .go(Array(words.dropFirst()))
                     }
                 case .letter("x"): return .remove(page)
                 case .quit, .letter("q"): return .leave
@@ -198,7 +205,11 @@ enum MCPOpen {
                 open.erase()
                 CommandContext.writeStdout(ink.header("mcp add", width: width) + "\n\n")
                 let field = InkField(ink: ink, question: "Which one?", hint: "a name like linear, or ⏎ if you copied its setup", column: 12)
-                guard let name = field.ask() else { continue }
+                guard let name = field.ask() else {
+                    // The header, the blank line and the question go again.
+                    CommandContext.writeStdout("\u{1B}[3A\r\u{1B}[J")
+                    continue
+                }
                 code = await go(["mcp", "add"] + (name.isEmpty ? [] : [name]))
             }
             // Ctrl-C leaves rv, not just the question it was asking.

@@ -69,7 +69,7 @@ extension MCPRun {
                 line.hasPrefix(CommandVocabulary.Glyph.next.rawValue + " ")
                     ? ink.hintMark + " " + ink.command(String(line.dropFirst(2))) : line
             }
-        } else if report.rows.isEmpty {
+        } else if report.rows.isEmpty, servers.isEmpty {
             lines += ["", ink.hintMark + " Nothing here yet. Add one: " + ink.command("rv mcp add")]
         }
         return lines.joined(separator: "\n") + "\n"

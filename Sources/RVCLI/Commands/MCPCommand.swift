@@ -1787,7 +1787,7 @@ struct MCPList: AsyncParsableCommand {
             let health = MCPHealthFile(configDirectory: environment.configDirectory).load()
             let servers = configuration.servers.map { server in
                 let isOff = configuration.isBlocked(server.name) || switches.everyone.contains(server.name)
-                let state = isOff ? "off" : health[server.name] == .signedOut ? "needs sign-in" : health[server.name] == .down ? "no answer" : "on"
+                let state = isOff ? "off" : report.integrityProblem != nil ? "waits" : health[server.name] == .signedOut ? "needs sign-in" : health[server.name] == .down ? "no answer" : "on"
                 return (name: server.name, state: state, runs: server.remote.map { $0.url.host ?? "" } ?? MCPAdoption.shown(server))
             }
             ctx.writeStdout(

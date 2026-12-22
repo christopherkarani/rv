@@ -64,6 +64,10 @@ enum MCPRemoveServerRun {
         // Signing what is left would also approve an edit nobody looked at.
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
+        if case .unsupportedPlatform = integrity {
+            return .failure(MCPAddServerText.stop(
+                "rv has nowhere to keep your approval here. Nothing changed.", next: "sudo rv mcp custodian install", ink: ink))
+        }
         guard integrity.isTrusted else {
             return .failure(MCPAddServerText.stop(
                 "rv's list was changed outside rv, so look at that first. Nothing changed.", next: "rv mcp fix", ink: ink))
