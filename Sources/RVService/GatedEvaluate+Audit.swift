@@ -415,3 +415,91 @@ extension GatedEvaluate {
         return ledger.append(record, now: row.at, wait: wait)
     }
 }
+
+extension GatedEvaluate {
+    /// One JSONL row in `exemption-drops.jsonl`: repo-layer literals dropped
+    /// for lack of machine blessing at one evaluation. Dropped literals are
+    /// exemption patterns from `policy.toml`, never secret values.
+    ///
+    /// The boundary-check audit is borrowed from OpenShell: a candidate that
+    /// allows beyond the boundary is reported, not applied.
+    /// https://docs.nvidia.com/openshell/latest/how-it-works/policies/prover
+    struct ExemptionDropRecord: Sendable, Equatable, Codable {
+        var dropped: [String]
+        var workspace: String?
+        var recordedAt: TimeInterval
+    }
+
+    static let exemptionDropsFileName = "exemption-drops.jsonl"
+
+    static func exemptionDropsFileURL(home: HomeDirectory) -> URL {
+        RVPolicyPaths.exemptionDropsFile(
+            inConfigDir: RVPolicyPaths.configDirectory(home: home))
+    }
+
+    /// Best-effort post-evaluation audit write: lock, I/O, or encode failures
+    /// drop the row silently. Enforcement is unaffected — the effective set
+    /// stands whether or not the audit row persists. Nil home or an empty
+    /// dropped set writes nothing. Rows prune to `RVHistory.maxRows`, newest
+    /// last. The row describes repo policy state observed at evaluation, not
+    /// the decision, so peek audits the same as apply.
+    ///
+    /// Backed by `FileLockedJSONLStore` (cross-process `LOCK_EX` around
+    /// load-modify-save): rvd, hook processes, and CLI fallback evaluate
+    /// concurrently, and the previous in-process-lock rewrite lost rows to
+    /// last-writer-wins between processes. A row identical in dropped set
+    /// and workspace to the newest row is suppressed, so repeated hook
+    /// checks against one unblessed repo cannot churn the cap and evict
+    /// other workspaces' history.
+    ///
+    /// With a `wait`, a held lock is retried (non-blocking) only until it
+    /// passes, and nothing is tried once it has. Returns false when the row
+    /// was dropped for a lock or I/O failure or a passed wait, true when it
+    /// landed or there was nothing to write.
+    @discardableResult
+    static func auditDroppedRepoLiterals(
+        _ dropped: [String],
+        home: HomeDirectory?,
+        workspace: URL?,
+        now: Date,
+        wait: AuditLog.LockWait? = nil
+    ) -> Bool {
+        guard dropped.isEmpty == false, let home else { return true }
+        if let wait, wait.expired { return false }
+        let store = FileLockedJSONLStore<ExemptionDropRecord>(
+            baseDirectory: RVPolicyPaths.configDirectory(home: home),
+            fileName: exemptionDropsFileName
+        )
+        let write = { (nonBlocking: Bool) throws in
+            try store.withLock(nonBlocking: nonBlocking) {
+                var rows = store.load()
+                if let last = rows.last,
+                    last.dropped == dropped,
+                    last.workspace == workspace?.path
+                {
+                    return
+                }
+                rows.append(
+                    ExemptionDropRecord(
+                        dropped: dropped,
+                        workspace: workspace?.path,
+                        recordedAt: now.timeIntervalSince1970
+                    )
+                )
+                try store.save(Array(rows.suffix(RVHistory.maxRows)))
+            }
+        }
+        guard let wait else { return (try? write(false)) != nil }
+        let landed = wait.retrying { () -> Bool? in
+            do {
+                try write(true)
+                return true
+            } catch FileLockedJSONLStoreError.lockFailed {
+                return nil
+            } catch {
+                return false
+            }
+        }
+        return landed ?? false
+    }
+}

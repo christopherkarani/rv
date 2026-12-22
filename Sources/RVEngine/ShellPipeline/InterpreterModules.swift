@@ -43,20 +43,19 @@ func interpreterImportsAreModelled(_ program: String, kind: WrapperKind) -> Bool
 
 /// Top-level module names of every `import a, b.c as d` and
 /// `from x.y import z`. Nil when an import line does not read as plain
-/// names (a relative `from . import x`, a continuation, a star).
+/// names (a relative `from . import x`, a continuation, a star), or a
+/// pattern here does not compile.
 private func pythonImportedModules(_ program: String) -> [String]? {
     var modules: [String] = []
     let statements = program
         .split(whereSeparator: { $0 == "\n" || $0 == ";" })
         .map { $0.trimmingCharacters(in: .whitespaces) }
     for statement in statements where matches(statement, pattern: #"\bimport\b"#) {
-        if let match = statement.range(of: #"^from\s+([A-Za-z_][\w.]*)\s+import\s+[\w\s,()*]+$"#,
-                                       options: .regularExpression) {
-            let words = statement[match].split(whereSeparator: \.isWhitespace)
+        if EngineRegex.pythonFromImport.isMatched(in: statement, whenBroken: false) {
+            let words = statement.split(whereSeparator: \.isWhitespace)
             guard words.count >= 2 else { return nil }
             modules.append(topLevel(String(words[1])))
-        } else if statement.range(of: #"^import\s+[A-Za-z_][\w.]*(\s+as\s+\w+)?(\s*,\s*[A-Za-z_][\w.]*(\s+as\s+\w+)?)*$"#,
-                                  options: .regularExpression) != nil {
+        } else if EngineRegex.pythonPlainImport.isMatched(in: statement, whenBroken: false) {
             let list = statement.dropFirst("import".count)
             for item in list.split(separator: ",") {
                 guard let name = item.split(whereSeparator: \.isWhitespace).first else { return nil }
@@ -77,13 +76,22 @@ private func topLevel(_ dotted: String) -> String {
 /// `require` or `load` is not a plain literal.
 private func rubyRequiredLibraries(_ program: String) -> [String]? {
     guard matches(program, pattern: #"\b(require_relative|load|autoload)\b"#) == false else { return nil }
-    let plain = #"\brequire\s*\(?\s*(['"])([\w/-]+)\1\s*\)?"#
-    let residue = program.replacingOccurrences(of: plain, with: " ", options: .regularExpression)
+    // A broken pattern keeps the text, so its `require` leaves the program limited.
+    let residue = EngineRegex.rubyPlainRequire.replacingOrKeeping(in: program, with: " ")
     guard matches(residue, pattern: #"\brequire\b"#) == false else { return nil }
-    // swallow: a pattern that does not compile reads as no plain requires, so the program stays limited.
-    guard let regex = try? NSRegularExpression(pattern: plain) else { return nil }
-    let range = NSRange(program.startIndex..., in: program)
-    return regex.matches(in: program, range: range).compactMap { match in
-        Range(match.range(at: 2), in: program).map { topLevel(String(program[$0]).replacingOccurrences(of: "/", with: ".")) }
+    do {
+        return try EngineRegex.rubyPlainRequire.matches(in: program).compactMap { match in
+            Range(match.range(at: 2), in: program).map { topLevel(String(program[$0]).replacingOccurrences(of: "/", with: ".")) }
+        }
+    } catch {
+        // swallow: nil keeps the program limited
+        return nil
     }
+}
+
+extension EngineRegex {
+    static let pythonFromImport = EngineRegex(#"^from\s+([A-Za-z_][\w.]*)\s+import\s+[\w\s,()*]+$"#)
+    static let pythonPlainImport = EngineRegex(
+        #"^import\s+[A-Za-z_][\w.]*(\s+as\s+\w+)?(\s*,\s*[A-Za-z_][\w.]*(\s+as\s+\w+)?)*$"#)
+    static let rubyPlainRequire = EngineRegex(#"\brequire\s*\(?\s*(['"])([\w/-]+)\1\s*\)?"#)
 }

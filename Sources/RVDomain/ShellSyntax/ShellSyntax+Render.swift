@@ -301,3 +301,19 @@ extension ShellSyntax {
         }
     }
 }
+
+extension ShellSyntax {
+    /// Merges adjacent literal parts.
+    static func coalesced(_ parts: [WordPart]) -> [WordPart] {
+        var out: [WordPart] = []
+        out.reserveCapacity(parts.count)
+        for part in parts {
+            if case .literal(let next) = part, case .literal(let previous)? = out.last {
+                out[out.count - 1] = .literal(previous + next)
+            } else {
+                out.append(part)
+            }
+        }
+        return out
+    }
+}

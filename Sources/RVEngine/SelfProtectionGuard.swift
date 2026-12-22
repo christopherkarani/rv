@@ -795,9 +795,3 @@ extension SelfProtectionGuard {
         return line.count > 48 ? String(line.prefix(47)) + "…" : line
     }
 }
-
-extension EngineRegex {
-    /// `$1`, `$@`, `${10}`: a positional parameter.
-    static let positionalParameter = EngineRegex(#"\$(?:[0-9@*]|\{[0-9@*]+\})"#)
-    static let shiftWord = EngineRegex(#"\bshift\b"#)
-}

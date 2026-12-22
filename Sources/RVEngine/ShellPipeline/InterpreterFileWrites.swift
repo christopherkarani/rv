@@ -395,7 +395,8 @@ private func withoutPlainImports(_ code: String) -> String {
     let specifier = #"(['"])(?!"# + nodeUnmodeledModules + #"\1)(?![^'"\n]*\.\.)(?:node:)?[@A-Za-z][\w@./-]*\1"#
     let clause = #"(?:[\w$]+\s*,?\s*)?(?:\{[^{}]*\}|\*\s*as\s+[\w$]+)?"#
     let pattern = #"(?<![\w$.])import\s*"# + clause + #"\s*(?:from\s*)?"# + specifier + #"\s*;?"#
-    return code.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+    // An import left in place reads as unmodeled.
+    return EngineRegex(pattern).replacingOrKeeping(in: code, with: " ")
 }
 
 func nodeFileWrites(_ code: String) -> InterpreterWrites {

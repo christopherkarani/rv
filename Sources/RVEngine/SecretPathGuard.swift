@@ -190,7 +190,7 @@ enum SecretPathGuard {
     /// `text`, or a loop or `if` does with its output read on: `done`, `fi`
     /// or `esac` before a `|` or `>`.
     private static func closesGroup(_ text: Substring) -> Bool {
-        text.range(of: #"(?:^|[\s;&])(?:\}(?=$|[\s;&|>])|(?:done|fi|esac)\s*(?:[0-9]*>|&>|\|(?!\|)))"#, options: .regularExpression) != nil
+        EngineRegex.groupCloseReadOn.isMatched(in: String(text), whenBroken: true)
     }
 
     /// The first place `segment` stands in `text` as a whole segment: with

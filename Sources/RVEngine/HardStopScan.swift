@@ -25,7 +25,12 @@ public enum HardStopScan {
     /// and relative paths count as inside.
     public static func hit(in text: String, project: UnreadProject? = nil) -> String? {
         guard text.utf8.count <= maxScanned else { return "too long to read" }
-        if let reason = hit(in: text, checks: checks) ?? hit(in: spokenAsShell(text), checks: remoteChecks) { return reason }
+        do throws(PatternCompileError) {
+            if let reason = try hit(in: text, checks: checks) { return reason }
+            if let reason = try hit(in: spokenAsShell(text), checks: remoteChecks) { return reason }
+        } catch {
+            return "the scan could not run"
+        }
         let scan = UnreadWriteScan(text, project: project)
         return scan.writesOutside || scan.mayReachOutside ? "changes files outside the project" : nil
     }
@@ -38,39 +43,41 @@ public enum HardStopScan {
 
     /// `text` with a program's argument lists read as the command they run:
     /// `['terraform', 'destroy']` as `terraform destroy`.
-    private static func spokenAsShell(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\\?["']\s*,\s*\\?["']"#, with: " ", options: .regularExpression)
-            .replacingOccurrences(of: #"[\\"'\[\]()]"#, with: " ", options: .regularExpression)
+    private static func spokenAsShell(_ text: String) throws(PatternCompileError) -> String {
+        try EngineRegex.spokenMark.replacing(
+            in: try EngineRegex.spokenListComma.replacing(in: text, with: " "), with: " ")
     }
 
-    private static func hit(in text: String, checks: [Check]) -> String? {
-        let range = NSRange(text.startIndex..., in: text)
+    private static func hit(in text: String, checks: [Check]) throws(PatternCompileError) -> String? {
         for check in checks {
-            guard let pattern = check.pattern else { return "the scan could not run" }
-            if pattern.firstMatch(in: text, range: range) != nil {
-                if let with = check.with {
-                    guard let second = with else { return "the scan could not run" }
-                    if second.firstMatch(in: text, range: range) == nil { continue }
-                }
-                return check.reason
-            }
+            guard try check.pattern.firstMatch(in: text) != nil else { continue }
+            if let second = check.with, try second.firstMatch(in: text) == nil { continue }
+            return check.reason
         }
         return nil
     }
 
+    /// Every pattern the scan reads with, for `EngineRegex.catalog`: a
+    /// check's reason, where it stands, and the pattern.
+    static var catalog: [(name: String, regex: EngineRegex)] {
+        (checks + remoteChecks).enumerated().flatMap { index, check in
+            [("hardStop \(index) \(check.reason)", check.pattern)]
+                + (check.with.map { [("hardStop \(index) \(check.reason), with", $0)] } ?? [])
+        }
+    }
+
     private struct Check {
         let reason: String
-        let pattern: NSRegularExpression?
+        let pattern: EngineRegex
         /// A second pattern the text must also hold, when the first alone
         /// is common in harmless code (`base64` decoding, network calls).
-        let with: NSRegularExpression??
+        let with: EngineRegex?
 
+        /// `^` and `$` match at every line, not only the text's ends.
         init(_ reason: String, _ pattern: String, with second: String? = nil) {
             self.reason = reason
-            // swallow: a constant pattern; a nil pattern makes `hit` report a hit.
-            self.pattern = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
-            // swallow: as above.
-            with = second.map { try? NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
+            self.pattern = EngineRegex("(?m:\(pattern))")
+            with = second.map { EngineRegex("(?m:\($0))") }
         }
     }
 
@@ -236,4 +243,11 @@ public enum HardStopScan {
             "throws away what git keeps",
             #"\bgit\b[^\n;&|]*\s(?:reset\b[^\n;&|]*\s--(?:hard|merge|keep)|stash\s+(?:drop|clear)|reflog\s+(?:expire|delete)|gc\b[^\n;&|]*\s--prune|update-ref\b[^\n;&|]*\s-d|worktree\s+remove\b[^\n;&|]*\s(?:--force|-f)|branch\b[^\n;&|]*\s-D|clean\b[^\n;&|]*\s-[A-Za-z]*f|push\b[^\n;&|]*\s(?:--force[\w-]*|--mirror|--prune|--delete|-f|-d|[+:]\w\S*))(?=[\s,;&|)}]|$)"#),
     ]
+}
+
+extension EngineRegex {
+    /// The `', '` between a program's list items.
+    static let spokenListComma = EngineRegex(#"\\?["']\s*,\s*\\?["']"#)
+    /// A quote, bracket or backslash the shell spelling does not have.
+    static let spokenMark = EngineRegex(#"[\\"'\[\]()]"#)
 }

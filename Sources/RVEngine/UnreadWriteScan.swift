@@ -329,11 +329,14 @@ private struct Reader {
 
     // MARK: Patterns
 
+    /// Nil marks the scan broken, which reads as `anywhere`.
     private mutating func regex(_ pattern: String) -> NSRegularExpression? {
-        // swallow: a nil pattern marks the scan broken, which reads as `anywhere`
-        let made = try? NSRegularExpression(pattern: pattern)
-        if made == nil { isBroken = true }
-        return made
+        do {
+            return try EngineRegex(pattern).regex()
+        } catch {
+            isBroken = true
+            return nil
+        }
     }
 
     private mutating func matches(_ pattern: String, in other: String? = nil) -> Bool {

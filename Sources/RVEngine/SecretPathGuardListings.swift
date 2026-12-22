@@ -171,3 +171,9 @@ extension SecretPathGuard {
     }
 }
 
+extension EngineRegex {
+    /// A `}` that closes a group, or a `done`, `fi` or `esac` whose output
+    /// is read on (`SecretPathGuard`'s pipelines).
+    static let groupCloseReadOn = EngineRegex(
+        #"(?:^|[\s;&])(?:\}(?=$|[\s;&|>])|(?:done|fi|esac)\s*(?:[0-9]*>|&>|\|(?!\|)))"#)
+}
