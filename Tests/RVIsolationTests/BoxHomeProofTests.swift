@@ -180,6 +180,18 @@ struct BoxHomeProofTests {
         #expect(BoxHomeProof.agentStarts(layout: box.layout) == false)
     }
 
+    /// The agent already in the box still has work there, and its last
+    /// export needs its token.
+    @Test(.enabled(if: getuid() != 0, "root writes to any folder")) func aRefusedStartKeepsTheEarlierAgentsRecord() throws {
+        let box = try Box()
+        let running = try #require(BoxHomeProof.session(layout: box.layout))
+        #expect(chmod(box.layout.homecoming, 0o500) == 0)
+        defer { chmod(box.layout.homecoming, 0o700) }
+        #expect(BoxHomeProof.agentStarts(layout: box.layout) == false)
+        #expect(BoxHomeProof.session(layout: box.layout) == running)
+        #expect(BoxHomeProof.isOutstanding(layout: box.layout))
+    }
+
     /// The scenario of the report: a.txt edited and new.txt made in the VM,
     /// no export, a landing, then the next start.
     @Test(.enabled(if: BoxLandedSettleTests.hasGNUTools)) func theNextStartKeepsWorkThatNeverCameHome() throws {

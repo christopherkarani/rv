@@ -40,12 +40,9 @@ package enum BoxHomeProof {
             let half = String(UInt64.random(in: 0...UInt64.max), radix: 16)
             return String(repeating: "0", count: 16 - half.count) + half
         }.joined()
-        if write(token, to: layout.homecomingSession) { return true }
-        // A full disk: the older token goes, so nothing reads as home, and
-        // the agent does not start. With no token a landing would say that
-        // no work was left in the box.
-        unlink(layout.homecomingSession)
-        return false
+        // A failed write keeps the older token. Nothing starts then, so it
+        // still names the newest agent, whose work may yet be in the VM.
+        return write(token, to: layout.homecomingSession)
     }
 
     /// The newest agent start's token; nil when there was none.
