@@ -168,28 +168,32 @@ enum WorkspaceHostRedeemHandler {
         generation: WorkspaceHostGeneration,
         audit: (@Sendable (WorkspaceHostRedemptionAuditEvent) -> Void)? = nil
     ) -> HostRedeemResponseDTO {
-        func refuse(
-            _ code: HostRedeemOutcome, commit: HostRedemptionCommit? = nil, outcome: String
-        ) -> HostRedeemResponseDTO {
+        func record(
+            _ kind: WorkspaceHostRedemptionAuditEvent.Kind, _ outcome: String,
+            commit: HostRedemptionCommit?, runtime: UUID? = nil, instance: UUID? = nil
+        ) {
             // Unvalidated DTO strings never reach audit: a malformed commit
             // (up to the 1MB transport cap) would otherwise plant unbounded
             // text in the log. Validated commits carry bounded values only
             // (64-hex digest, closed kind vocabulary).
-            let digest = commit?.intentDigest.sha256Hex ?? ""
-            let kind = commit?.kind.rawValue ?? "malformed"
             audit?(WorkspaceHostRedemptionAuditEvent(
-                kind: .commitRefused,
-                authorizationID: commit?.authorizationID ?? request.authorizationID,
-                preparedID: commit?.preparedID.rawValue ?? request.preparedID,
+                kind: kind,
+                authorizationID: request.authorizationID,
+                preparedID: request.preparedID,
                 workspace: request.workspaceSessionID,
                 host: request.hostID,
                 generation: request.generation,
-                intentDigestHex: digest,
-                operationKind: kind,
-                runtime: nil,
-                instance: nil,
+                intentDigestHex: commit?.intentDigest.sha256Hex ?? "",
+                operationKind: commit?.kind.rawValue ?? "malformed",
+                runtime: runtime,
+                instance: instance,
                 wall: Date(),
                 outcome: outcome))
+        }
+        func refuse(
+            _ code: HostRedeemOutcome, commit: HostRedemptionCommit? = nil, outcome: String
+        ) -> HostRedeemResponseDTO {
+            record(.commitRefused, outcome, commit: commit)
             return HostRedeemResponseDTO(accepted: false, error: code)
         }
         guard let commit = HostRedemptionCommit(request: request) else {
@@ -208,54 +212,18 @@ enum WorkspaceHostRedeemHandler {
             runningLimit: WorkspaceControlLimits.maxRuntimes
         ) {
         case .launched(let runtime, let instance):
-            audit?(WorkspaceHostRedemptionAuditEvent(
-                kind: .redemptionLaunched,
-                authorizationID: commit.authorizationID,
-                preparedID: commit.preparedID.rawValue,
-                workspace: request.workspaceSessionID,
-                host: request.hostID,
-                generation: request.generation,
-                intentDigestHex: request.intentDigestHex,
-                operationKind: request.kind,
-                runtime: runtime.rawValue,
-                instance: instance.rawValue,
-                wall: Date(),
-                outcome: "launched"))
+            record(.redemptionLaunched, "launched", commit: commit, runtime: runtime.rawValue, instance: instance.rawValue)
             return HostRedeemResponseDTO(
                 accepted: true,
                 runtimeSessionID: runtime.rawValue,
                 agentInstanceID: instance.rawValue)
         case .failed(let accepted, let error):
             if accepted, case .redemptionAlreadyAccepted = error {
-                audit?(WorkspaceHostRedemptionAuditEvent(
-                    kind: .duplicateCommit,
-                    authorizationID: commit.authorizationID,
-                    preparedID: commit.preparedID.rawValue,
-                    workspace: request.workspaceSessionID,
-                    host: request.hostID,
-                    generation: request.generation,
-                    intentDigestHex: request.intentDigestHex,
-                    operationKind: request.kind,
-                    runtime: nil,
-                    instance: nil,
-                    wall: Date(),
-                    outcome: "already accepted"))
+                record(.duplicateCommit, "already accepted", commit: commit)
                 return HostRedeemResponseDTO(accepted: true, error: .alreadyAccepted)
             }
             if accepted {
-                audit?(WorkspaceHostRedemptionAuditEvent(
-                    kind: .redemptionFailed,
-                    authorizationID: commit.authorizationID,
-                    preparedID: commit.preparedID.rawValue,
-                    workspace: request.workspaceSessionID,
-                    host: request.hostID,
-                    generation: request.generation,
-                    intentDigestHex: request.intentDigestHex,
-                    operationKind: request.kind,
-                    runtime: nil,
-                    instance: nil,
-                    wall: Date(),
-                    outcome: "launch failed"))
+                record(.redemptionFailed, "launch failed", commit: commit)
                 return HostRedeemResponseDTO(accepted: true, error: .launchFailed)
             }
             return refuse(.unknown, commit: commit, outcome: "refused pre-accept")

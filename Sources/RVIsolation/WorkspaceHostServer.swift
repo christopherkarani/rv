@@ -913,6 +913,19 @@ final class WorkspaceHostServer: Sendable {
         }
     }
 
+    /// The supervisor's answer to a terminal request: `payload` when it did
+    /// what was asked, its code when it refused.
+    private func reply(
+        to message: WorkspaceControlRequestFrame,
+        _ outcome: Result<Void, WorkspaceControlCode>,
+        _ payload: WorkspaceControlResponsePayload
+    ) -> Reply {
+        switch outcome {
+        case .failure(let code): Reply(message: failure(message, code))
+        case .success: Reply(message: WorkspaceControlResponseFrame(id: message.id, ok: true, payload: payload))
+        }
+    }
+
     private func unsubscribe(
         _ fields: WorkspaceControlRequestPayload.RuntimeRef,
         request message: WorkspaceControlRequestFrame,
@@ -921,18 +934,9 @@ final class WorkspaceHostServer: Sendable {
         guard let runtime = fields.runtime else {
             return Reply(message: failure(message, .invalidRequest))
         }
-        switch supervisor.unsubscribeTerminal(runtime: runtime, client: connection.id) {
-        case .failure(let code):
-            return Reply(message: failure(message, code))
-        case .success:
-            return Reply(
-                message: WorkspaceControlResponseFrame(
-                    id: message.id,
-                    ok: true,
-                    payload: .unsubscribeTerminal(.init(runtime: runtime))
-                )
-            )
-        }
+        return reply(
+            to: message, supervisor.unsubscribeTerminal(runtime: runtime, client: connection.id),
+            .unsubscribeTerminal(.init(runtime: runtime)))
     }
 
     private func input(
@@ -946,18 +950,9 @@ final class WorkspaceHostServer: Sendable {
         else {
             return Reply(message: failure(message, .invalidRequest))
         }
-        switch supervisor.writeTerminal(runtime: runtime, client: connection.id, bytes: data) {
-        case .failure(let code):
-            return Reply(message: failure(message, code))
-        case .success:
-            return Reply(
-                message: WorkspaceControlResponseFrame(
-                    id: message.id,
-                    ok: true,
-                    payload: .terminalInput(.init(runtime: runtime))
-                )
-            )
-        }
+        return reply(
+            to: message, supervisor.writeTerminal(runtime: runtime, client: connection.id, bytes: data),
+            .terminalInput(.init(runtime: runtime)))
     }
 
     private func acquire(
@@ -968,18 +963,9 @@ final class WorkspaceHostServer: Sendable {
         guard let runtime = fields.runtime else {
             return Reply(message: failure(message, .invalidRequest))
         }
-        switch supervisor.acquireTerminalInput(runtime: runtime, client: connection.id) {
-        case .failure(let code):
-            return Reply(message: failure(message, code))
-        case .success:
-            return Reply(
-                message: WorkspaceControlResponseFrame(
-                    id: message.id,
-                    ok: true,
-                    payload: .acquireTerminalInput(.init(runtime: runtime, inputOwner: true))
-                )
-            )
-        }
+        return reply(
+            to: message, supervisor.acquireTerminalInput(runtime: runtime, client: connection.id),
+            .acquireTerminalInput(.init(runtime: runtime, inputOwner: true)))
     }
 
     private func release(
@@ -990,18 +976,9 @@ final class WorkspaceHostServer: Sendable {
         guard let runtime = fields.runtime else {
             return Reply(message: failure(message, .invalidRequest))
         }
-        switch supervisor.releaseTerminalInput(runtime: runtime, client: connection.id) {
-        case .failure(let code):
-            return Reply(message: failure(message, code))
-        case .success:
-            return Reply(
-                message: WorkspaceControlResponseFrame(
-                    id: message.id,
-                    ok: true,
-                    payload: .releaseTerminalInput(.init(runtime: runtime, inputOwner: false))
-                )
-            )
-        }
+        return reply(
+            to: message, supervisor.releaseTerminalInput(runtime: runtime, client: connection.id),
+            .releaseTerminalInput(.init(runtime: runtime, inputOwner: false)))
     }
 
     private func resize(
@@ -1012,18 +989,9 @@ final class WorkspaceHostServer: Sendable {
         guard let runtime = fields.runtime, let rows = fields.rows, let columns = fields.columns else {
             return Reply(message: failure(message, .invalidRequest))
         }
-        switch supervisor.resizeTerminal(runtime: runtime, client: connection.id, rows: rows, columns: columns) {
-        case .failure(let code):
-            return Reply(message: failure(message, code))
-        case .success:
-            return Reply(
-                message: WorkspaceControlResponseFrame(
-                    id: message.id,
-                    ok: true,
-                    payload: .resizeTerminal(.init(runtime: runtime, rows: rows, columns: columns))
-                )
-            )
-        }
+        return reply(
+            to: message, supervisor.resizeTerminal(runtime: runtime, client: connection.id, rows: rows, columns: columns),
+            .resizeTerminal(.init(runtime: runtime, rows: rows, columns: columns)))
     }
 
     /// Internal for direct-handler tests: exercises the
