@@ -310,7 +310,8 @@ enum DoctorRun {
                 ? DoctorRenderer().render(model, palette: palette)
                 : DoctorGlanceRenderer(
                     machine: Self.machine, seconds: palette.colorsEnabled ? seconds : nil,
-                    version: "\(CommandVocabulary.program) \(ProductVersion.semver)"
+                    version: "\(CommandVocabulary.program) \(ProductVersion.semver)",
+                    width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())
                 ).render(model, palette: palette)
             stdout = PrettyWriter.join(lines)
         }

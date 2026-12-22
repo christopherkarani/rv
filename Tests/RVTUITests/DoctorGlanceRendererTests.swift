@@ -149,12 +149,14 @@ struct DoctorGlanceBoxHelperTests {
 
     /// 13 Dec, Chris's Mac: one old helper holds only rv_test, so the
     /// verdict names rv_test, not every box on the Mac.
-    @Test func aHelperHoldsOnlyItsOwnFolder() {
+    @Test func aHelperHoldsOnlyItsOwnFolder() throws {
         let model = Self.model(.checked([Self.helper(33257, place: "rv_test", since: "11 Dec", attached: true)], unreadable: 0))
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.3.2").render(model, palette: colorOffPalette)
         #expect(lines[0] == "◆ rv doctor · rv 0.3.2 · this Mac")
         #expect(lines[2] == "✕ rv_test's box can't open · 1 thing needs you")
-        #expect(lines.contains("  Boxes     rv_test's box can't open · other folders can · 1 helper from an older rv"))
+        // 84 columns: at 80 the row breaks at its last dot (22 Dec).
+        let row = try #require(lines.firstIndex(of: "  Boxes     rv_test's box can't open · other folders can"))
+        #expect(lines[row + 1] == "            1 helper from an older rv")
         let palette = Palette(for: ColorCapability(colorsEnabled: true))
         let colored = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: palette).belowHeader
         #expect(colored.contains { $0.contains(Ink(palette).warn("rv_test's box can't open")) })
