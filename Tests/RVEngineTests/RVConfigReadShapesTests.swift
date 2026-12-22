@@ -61,4 +61,66 @@ struct RVConfigReadShapesTests {
     func othersStop(command: String) {
         #expect(Self.denied(command), "\(command)")
     }
+
+    /// Chris, 22 Dec 2026 13:31Z ("Yes, keep only key files"): box VM
+    /// settings, step logs, disk headers and the runtime session log read.
+    @Test("box folders and the runtime session log read (22 Dec)", arguments: [
+        "cat /Users/u/.config/rv/microvm/projects/0123456789abcdef/vm.json",
+        "jq . /Users/u/.config/rv/microvm/projects/0123456789abcdef/vm.json",
+        "tail -5 /Users/u/.config/rv/microvm/steps/0123456789abcdef/.codex~sessions~2026~12~22~rollout-a.jsonl",
+        "grep -h use /Users/u/.config/rv/microvm/steps/*/*.jsonl | head",
+        "grep -r use /Users/u/.config/rv/microvm/steps",
+        "head -c 4096 /Users/u/.config/rv/microvm/projects/0123456789abcdef/project.ext4 | od -c | head",
+        "xxd -l 64 /Users/u/.config/rv/microvm/projects/0123456789abcdef/build.ext4",
+        "hexdump -C -n 64 /Users/u/.config/rv/microvm/rootfs/abc.ext4",
+        "head -c 1024 /Users/u/.config/rv/microvm/projects/0123456789abcdef/project.ext4 | xxd | head",
+        "cat /Users/u/.config/rv/microvm/projects/0123456789abcdef/boot/plan",
+        "cat /Users/u/.config/rv/microvm/guest/rv-review | head -50",
+        "ls -la /Users/u/.config/rv/microvm/projects/0123456789abcdef",
+        "ls -R /Users/u/.config/rv/microvm",
+        "du -sh /Users/u/.config/rv/microvm/projects/*",
+        "ls -la /Users/u/.config/rv/workspaces/app-0123456789abcdef",
+        "du -sh /Users/u/.config/rv/workspaces/app-0123456789abcdef/cache",
+        "cat /Users/u/.config/rv/workspaces/app-0123456789abcdef/bin/git",
+        "tail -8 /Users/u/.config/rv/runtime-sessions.jsonl",
+        "jq -c . /Users/u/.config/rv/runtime-sessions.jsonl | tail -3",
+        "cd /Users/u/.config/rv; tail -8 runtime-sessions.jsonl",
+        "cd /Users/u/.config/rv/microvm/projects/0123456789abcdef; cat vm.json; ls -la",
+        "cd /Users/u/.config/rv/microvm/steps/0123456789abcdef && wc -l *.jsonl",
+        "python3 -c \"print(open('/Users/u/.config/rv/runtime-sessions.jsonl').read())\"",
+    ])
+    func boxReadsRun(command: String) {
+        #expect(Self.denied(command) == false, "\(command)")
+    }
+
+    /// The same day's keeps: box sign-ins, homes, seats, the workspace
+    /// session log (its `created` lines carry the workspace host's owner
+    /// token), and a recursive read that reaches any of them. Writes there
+    /// are the service's (`RealShapesRound4Tests`).
+    @Test("box sign-ins, homes, seats and writes still stop (22 Dec)", arguments: [
+        "cat /Users/u/.config/rv/microvm/claude-login/.credentials.json",
+        "head -c 4096 /Users/u/.config/rv/microvm/projects/0123456789abcdef/home.ext4",
+        "strings /Users/u/.config/rv/microvm/projects/0123456789abcdef/home.ext4",
+        "cat /Users/u/.config/rv/microvm/projects/0123456789abcdef/home-stage/ab12/copied/.claude.json",
+        "cat /Users/u/.config/rv/microvm/projects/0123456789abcdef/seats.json",
+        "cat /Users/u/.config/rv/microvm/projects/0123456789abcdef/homecoming/seats/b.bundle",
+        "grep -r . /Users/u/.config/rv/microvm/projects/0123456789abcdef/homecoming",
+        "cat /Users/u/.config/rv/microvm/unknown/x.json",
+        "cat /Users/u/.config/rv/workspaces/app-0123456789abcdef/home/.codex/auth.json",
+        "cat /Users/u/.config/rv/workspace-sessions.jsonl",
+        "cat /Users/u/.config/rv/microvm/projects/*/vm.json",
+        "cat /Users/u/.config/rv/microvm/*/x",
+        "grep -r token /Users/u/.config/rv/microvm",
+        "grep -r token /Users/u/.config/rv/microvm/projects",
+        "grep -rI x /Users/u/.config/rv/workspaces/app-0123456789abcdef",
+        "cat /Users/u/.config/rv/microvm/steps/../claude-login/.credentials.json",
+        "find /Users/u/.config/rv/microvm -type f -exec cat {} \\;",
+        "cd /Users/u/.config/rv/microvm; grep -rI x .",
+        "cd /Users/u/.config/rv/microvm/projects/0123456789abcdef; cat home.ext4",
+        "xxd /Users/u/.config/rv/microvm/projects/0123456789abcdef/project.ext4 /tmp/out",
+        "xxd -r /tmp/x /Users/u/.config/rv/microvm/projects/0123456789abcdef/project.ext4",
+    ])
+    func boxKeysStop(command: String) {
+        #expect(Self.denied(command), "\(command)")
+    }
 }

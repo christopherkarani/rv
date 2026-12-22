@@ -309,14 +309,15 @@ extension SecretPathDecider {
     fileprivate func hitIsOnlyVisibleOperand(
         _ ruleID: RuleID, command: ShellCommand, matchingView: MatchingView, memo: inout EvaluationMemo
     ) -> Bool {
-        guard firstHit(in: matchingView, memo: &memo)?.ruleID == ruleID else { return false }
+        let plain = Self.readsRVFolderPlainly(command)
+        guard firstHit(in: matchingView, relaxation: plain, memo: &memo)?.ruleID == ruleID else { return false }
         guard pagerAssignmentHit(in: command, memo: &memo) == nil,
               memo.touchesSecretService(command) == false,
               memo.readsSecretStore(command) == false,
               memo.weakensScan(command) == false
         else { return false }
         let revealed = memo.secretScanView(command)
-        return revealed == matchingView || firstHit(in: revealed, memo: &memo)?.ruleID == ruleID
+        return revealed == matchingView || firstHit(in: revealed, relaxation: plain, memo: &memo)?.ruleID == ruleID
     }
 
     /// A database tool's own query text (`mysql GRANT ALL PRIVILEGES ON

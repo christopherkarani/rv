@@ -48,13 +48,14 @@ enum SecretPathGuard {
         resolution: SecretPathResolution? = nil,
         exempts: SecretPathExemption? = nil,
         topLevel: [String]? = nil,
+        relaxation: RVFolderReadRelaxation = .all,
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         guard !catalog.rules.isEmpty else { return nil }
         let view = matchingView.rawValue
         if let hit = firstHit(
             inView: view, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
-            exempts: exempts, topLevel: topLevel, memo: &memo)
+            exempts: exempts, topLevel: topLevel, relaxation: relaxation, memo: &memo)
         {
             return hit
         }
@@ -67,7 +68,7 @@ enum SecretPathGuard {
         let dequoted = String(view.map { $0 == "'" || $0 == "\"" ? " " : $0 })
         return firstHit(
             inView: dequoted, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
-            exempts: exempts, memo: &memo)
+            exempts: exempts, relaxation: relaxation, memo: &memo)
     }
 
     private static func firstHit(
@@ -77,14 +78,32 @@ enum SecretPathGuard {
         resolution: SecretPathResolution?,
         exempts: SecretPathExemption?,
         topLevel: [String]? = nil,
+        relaxation: RVFolderReadRelaxation = .all,
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         var view = matchingView
         if includeMetadata == false {
-            let atTop = TopLevelSegments(view: matchingView, pieces: topLevel ?? [])
-            view = blankingUnconsumedListings(memo.segments(of: view), in: view, atTop: atTop)
-            view = blankingReadableRVLogs(memo.segments(of: view), in: view, atTop: atTop)
-            view = blankingRVConfigCD(memo.segments(of: view), in: view, atTop: atTop)
+            // Read with each run-time date written as the digits it prints
+            // (`decisions/$(date +%F).jsonl`); only what the readers blank
+            // comes back, the rest stays as typed.
+            // Dates are written out only where every relaxation applies.
+            let allShapes = relaxation == .all
+            let dated = allShapes ? writingRunTimeDates(view) : view
+            let atTop = TopLevelSegments(
+                view: dated, pieces: allShapes ? (topLevel ?? []).map(writingRunTimeDates) : (topLevel ?? []))
+            var read = dated
+            // A command that moves `~` or a reader's name (`for HOME in
+            // …`, `PATH=…`, a function), or holds a carrier (`relaxation`,
+            // `RVFolderReadGate.carrier(in:)`), reads nothing as rv's
+            // folder and blanks no listing. One the gate refuses gets
+            // build 35's relaxations only (`allShapes` false).
+            if relaxation != .none, readersAreTrusted(dated) {
+                read = blankingUnconsumedListings(memo.segments(of: read), in: read, atTop: atTop)
+                read = blankingReadableRVLogs(memo.segments(of: read), in: read, atTop: atTop, allShapes: allShapes)
+                read = blankingRVConfigCD(memo.segments(of: read), in: read, atTop: atTop, allShapes: allShapes)
+                if allShapes { read = blankingRVConfigForLoops(memo.segments(of: read), in: read, atTop: atTop) }
+            }
+            view = dated == view ? read : keepingBlanks(of: read, from: dated, in: view)
         }
         let segments = memo.segments(of: view)
         func scan(_ haystack: String, treatOverflowAsDenial: Bool, memo: inout EvaluationMemo) -> RuleMatch? {
@@ -155,6 +174,7 @@ enum SecretPathGuard {
             let words = stage.split(whereSeparator: { " \t\n)".contains($0) }).map(String.init)
             let head = words.first ?? ""
             return textFilters.contains(head) || filtersLikeText(head, words.dropFirst())
+                || (head == "xxd" && xxdOnlyPrints(Array(words.dropFirst())))
         }
     }
 
@@ -244,7 +264,9 @@ enum SecretPathGuard {
         return ranges
     }
 
-    private static let textFilters: Set<String> = ["head", "tail", "wc", "sort", "uniq", "cut", "column", "tr"]
+    private static let textFilters: Set<String> = [
+        "head", "tail", "wc", "sort", "uniq", "cut", "column", "tr", "od", "hexdump",
+    ]
 
     /// The haystack's candidate operands, each expanded to the spellings it
     /// can open, flattened in scan order. Pure in (haystack, metadata, catalog).

@@ -89,11 +89,16 @@ struct ProgramSecretReadTests {
     /// Only rv's logs count as quiet inside its config folder: the
     /// decisions folder, and `.jsonl`/`.log` files that hold no key.
     @Test func rvLogNames() {
-        for name in ["decisions", "decisions/", "decisions/2026-12-21.jsonl", "decisions/*.jsonl", "audit.jsonl", "rvd.log"] {
+        // `runtime-sessions.jsonl` holds no key (Chris, 22 Dec 2026 13:31Z,
+        // "Yes, keep only key files"); the workspace log keeps its token.
+        for name in [
+            "decisions", "decisions/", "decisions/2026-12-21.jsonl", "decisions/*.jsonl", "audit.jsonl", "rvd.log",
+            "runtime-sessions.jsonl",
+        ] {
             #expect(ProgramSecretRead.isRVLogName(name), "\(name)")
         }
         for name in [
-            "", "config.json", "mcp.json", "seats.json", "workspace-sessions.jsonl", "runtime-sessions.jsonl",
+            "", "config.json", "mcp.json", "seats.json", "workspace-sessions.jsonl",
             "microvm/kernel/vmlinux", "*.jsonl", "decisions/../seats.json", "secrets/x.log", "auth.log",
         ] {
             #expect(ProgramSecretRead.isRVLogName(name) == false, "\(name)")

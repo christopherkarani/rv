@@ -237,7 +237,7 @@ private func nameAppearsOnlyAsUses(_ name: String, in raw: String, assignments: 
         let matches = Array(chars[index..<index + target.count]) == target
         let before: Character? = index > 0 ? chars[index - 1] : nil
         let after: Character? = index + target.count < chars.count ? chars[index + target.count] : nil
-        if matches, after.map(isNameCharacter) != true {
+        if matches, after.map(isNameCharacter) != true, endsAnotherName(chars, before: index) == false {
             let plain = before == "$" && after.map { ":[(".contains($0) } != true
             let braced = before == "{" && index > 1 && chars[index - 2] == "$" && after == "}"
             if plain == false, braced == false { bare += 1 }
@@ -245,6 +245,17 @@ private func nameAppearsOnlyAsUses(_ name: String, in raw: String, assignments: 
         index += 1
     }
     return bare == assignments
+}
+
+/// Whether the text right before `index` is the start of a longer word the
+/// name only ends (`cd` for `d`, `$OUTD` for `D`): that word is not the
+/// name. Letters glued to an option (`printf -vX`, `wait -npX`) still
+/// count, as the option may assign it.
+private func endsAnotherName(_ chars: [Character], before index: Int) -> Bool {
+    var start = index
+    while start > 0, isNameCharacter(chars[start - 1]) { start -= 1 }
+    guard start < index else { return false }
+    return start == 0 || chars[start - 1] != "-"
 }
 
 private func isNameCharacter(_ character: Character) -> Bool {
