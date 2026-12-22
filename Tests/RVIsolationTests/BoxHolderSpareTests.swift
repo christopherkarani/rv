@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// When the run that started a box's holder ends, the holder is not killed
 /// with it: the box's other agents run in its VM (19 Dec 2026, a second Pi

@@ -4,6 +4,7 @@ import RVDomain
 import RVIPC
 import Testing
 @testable import RVIsolation
+import RVIsolationCore
 
 /// `approve` rules: a matching request is filed for a human through the
 /// runtime's admission channel, refused as pending, and forwarded once when

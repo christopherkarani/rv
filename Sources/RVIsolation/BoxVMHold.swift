@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVIsolationCore
 
 /// A project's micro-VM still on: an `rv-microvm hold` process with the
 /// folder from its `--workspace` and the memory from its `--memory-mib`

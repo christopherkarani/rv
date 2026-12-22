@@ -1,4 +1,5 @@
 import Foundation
+import RVIsolationCore
 
 #if canImport(Darwin)
 import Darwin

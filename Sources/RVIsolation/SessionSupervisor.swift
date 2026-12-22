@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import Synchronization
+import RVIsolationCore
 
 /// Seatbelt launch: persist the session, spawn into an RV process group,
 /// read a handshake byte string that only the in-sandbox wrapper can write,

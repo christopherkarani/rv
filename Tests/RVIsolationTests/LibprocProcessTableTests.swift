@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// libproc's reads against real processes.
 @Suite("libproc process table")

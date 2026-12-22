@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import RVIsolationCore
 
 /// Test-only PTY-open failure stage. Request-scoped like
 /// `RuntimeSpawnFault`: a global flag would fail parallel sibling opens

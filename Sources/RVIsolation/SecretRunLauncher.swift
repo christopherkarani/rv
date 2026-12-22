@@ -1,6 +1,7 @@
 #if os(Linux)
 import Foundation
 import Glibc
+import RVIsolationCore
 
 /// How `rv run` starts a command stopped on Linux. glibc's `posix_spawn`
 /// has no `POSIX_SPAWN_START_SUSPENDED`, so the child is a launcher,

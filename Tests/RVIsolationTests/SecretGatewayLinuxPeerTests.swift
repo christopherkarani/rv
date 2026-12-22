@@ -4,6 +4,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// The real `/proc` path end to end: this test process, and bash process
 /// groups it spawns, against loopback connections it makes. Assertions are

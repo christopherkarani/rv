@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail if RVIsolationTests depends on anything but RVIsolation and the two C helpers.
+"""Fail if RVIsolationTests depends on anything but the RVIsolation modules and the two C helpers.
 
 RVEngine stays forbidden. rv-isolation-exec (Linux) and rv-pty-claim (Darwin)
 are C trampolines, the same class as each other, not extra Swift modules.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "Package.swift"
-ALLOWED = {"RVIsolation", "rv-isolation-exec", "rv-pty-claim"}
+ALLOWED = {"RVIsolation", "RVIsolationCore", "rv-isolation-exec", "rv-pty-claim"}
 
 
 def isolation_test_dependency_blocks(text: str) -> list[str]:
@@ -70,7 +70,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    if len(unique) > 3:
+    if len(unique) > len(ALLOWED):
         print(
             "check-swift-test-preflight: RVIsolationTests has "
             f"{len(unique)} modules: {unique}",

@@ -8,27 +8,27 @@ import Glibc
 /// Start time and process-group id captured from the kernel after spawn.
 /// These value types are platform-independent: the journal stage machine
 /// (`WorkspaceSessionLifecycle`) narrows recorded groups on every platform.
-struct ProcessGroupFact: Equatable, Sendable {
-    var pgid: ValidatedPGID
-    var startSeconds: Int64
-    var startMicroseconds: Int64
+package struct ProcessGroupFact: Equatable, Sendable {
+    package var pgid: ValidatedPGID
+    package var startSeconds: Int64
+    package var startMicroseconds: Int64
 }
 
 /// A process-group id that is safe to signal. `kill(-pgid, …)` with
 /// `pgid <= 1` would hit init's group or the caller's own, so only ids
 /// above 1 become values of this type. Construction is the check: code
 /// holding a `ValidatedPGID` needs no further guard before `killpg`.
-struct ValidatedPGID: Sendable, Equatable, Hashable {
-    let rawValue: Int32
+package struct ValidatedPGID: Sendable, Equatable, Hashable {
+    package let rawValue: Int32
 
-    init?(_ rawValue: Int32) {
+    package init?(_ rawValue: Int32) {
         guard rawValue > 1 else { return nil }
         self.rawValue = rawValue
     }
 }
 
 /// Durable process-group identity. A bare PGID is not enough to signal.
-struct RecordedProcessGroup: Equatable, Sendable {
+package struct RecordedProcessGroup: Equatable, Sendable {
     /// Owning runtime session. Provenance carried from the lifecycle log so
     /// recovery can attribute the group; `prove` intentionally does not read
     /// it. The signal decision rests on kernel identity (the pgid plus the
@@ -36,12 +36,19 @@ struct RecordedProcessGroup: Equatable, Sendable {
     /// naming a live group names that group no matter which runtime label
     /// it carries.
     var runtime: UUID
-    var pgid: ValidatedPGID
+    package var pgid: ValidatedPGID
     var startSeconds: Int64
     var startMicroseconds: Int64
+
+    package init(runtime: UUID, pgid: ValidatedPGID, startSeconds: Int64, startMicroseconds: Int64) {
+        self.runtime = runtime
+        self.pgid = pgid
+        self.startSeconds = startSeconds
+        self.startMicroseconds = startMicroseconds
+    }
 }
 
-enum ProcessGroupStop: Error, Equatable, Sendable {
+package enum ProcessGroupStop: Error, Equatable, Sendable {
     /// The kernel did not answer. Do not signal.
     case queryFailed
     /// The recorded identity is not a process group RV may signal.
@@ -51,12 +58,12 @@ enum ProcessGroupStop: Error, Equatable, Sendable {
 /// Proves a recorded process group still belongs to a workspace, then signals it.
 ///
 /// A reused PGID has a different start time. That process is left alone.
-enum ProcessGroupRecovery {
-    static func capture(pid: pid_t) -> ProcessGroupFact? {
+package enum ProcessGroupRecovery {
+    package static func capture(pid: pid_t) -> ProcessGroupFact? {
         capture(pid: pid, in: HostProcessTable.make())
     }
 
-    static func capture(pid: pid_t, in table: some ProcessTable) -> ProcessGroupFact? {
+    package static func capture(pid: pid_t, in table: some ProcessTable) -> ProcessGroupFact? {
         guard let pgid = ValidatedPGID(pid) else { return nil }
         switch table.lookup(pid) {
         case .found(let info):
@@ -72,7 +79,7 @@ enum ProcessGroupRecovery {
     }
 
     /// Signals `-pgid` only while the leader's start time still matches.
-    static func terminate(
+    package static func terminate(
         _ group: RecordedProcessGroup
     ) -> Result<Void, ProcessGroupStop> {
         let table = HostProcessTable.make()
@@ -150,13 +157,13 @@ enum ProcessGroupRecovery {
     }
 
     #if os(macOS)
-    enum Lookup {
+    package enum Lookup {
         case found(proc_bsdinfo)
         case absent
         case unavailable
     }
 
-    static func lookup(_ pid: pid_t) -> Lookup {
+    package static func lookup(_ pid: pid_t) -> Lookup {
         var info = proc_bsdinfo()
         errno = 0
         let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
@@ -176,7 +183,7 @@ enum ProcessGroupRecovery {
 /// exports them from 2.36, and a kernel before 5.3 or a seccomp filter
 /// refuses them with `ENOSYS`/`EPERM`. Elsewhere (macOS) the lookup finds
 /// nothing and every call is `unsupported`.
-enum PidFD {
+package enum PidFD {
     private typealias Open = @convention(c) (pid_t, UInt32) -> Int32
     private typealias Send = @convention(c) (Int32, Int32, UnsafeMutableRawPointer?, UInt32) -> Int32
 

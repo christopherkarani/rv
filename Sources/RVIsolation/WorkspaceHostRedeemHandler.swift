@@ -7,6 +7,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVIPC
+import RVIsolationCore
 
 /// Host-side redemption kind. Mirrors the wire `"launchAgent"` /
 /// `"launchCustom"` strings; the supervisor compares against the retained

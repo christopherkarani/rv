@@ -10,7 +10,7 @@ import Foundation
 /// close-on-exec; an fd already at or above the floor is untouched.
 /// Returns false for an invalid fd or an `fcntl` failure; the original
 /// stays open on failure and the caller maps the outcome to its own error.
-func relocateDescriptor(_ fd: inout Int32, above floor: Int32) -> Bool {
+package func relocateDescriptor(_ fd: inout Int32, above floor: Int32) -> Bool {
     guard fd >= 0 else { return false }
     if fd >= floor { return true }
     let moved = fcntl(fd, F_DUPFD_CLOEXEC, floor)
@@ -38,7 +38,7 @@ func closeRelocatedOriginal(_ fd: Int32) {
 /// and `accept` return 0, 1, or 2 only when that slot is free, so the
 /// number is this socket and not an unrelated stdio stream. `close` is not
 /// retried.
-func closeOwnedSocket(_ fd: Int32) {
+package func closeOwnedSocket(_ fd: Int32) {
     if fd < 0 { return }
     _ = close(fd)
 }
@@ -47,7 +47,7 @@ func closeOwnedSocket(_ fd: Int32) {
 /// `F_DUPFD_CLOEXEC` result. The original, even when it is 0, 1, or 2, is
 /// closed once on success and on dup failure. A failed dup returns `-1`
 /// and does not leave the original open.
-func publishCloexecSocket(raw: Int32, above floor: Int32) -> Int32 {
+package func publishCloexecSocket(raw: Int32, above floor: Int32) -> Int32 {
     guard raw >= 0 else { return -1 }
     let moved = fcntl(raw, F_DUPFD_CLOEXEC, floor)
     let dupError = errno
@@ -62,7 +62,7 @@ func publishCloexecSocket(raw: Int32, above floor: Int32) -> Int32 {
 /// Moves an accepted socket above `floor`. `relocateDescriptor`
 /// closes the owned original on success, including one on 0, 1, or 2.
 /// A failed move leaves it open, so this closes it once instead.
-func relocateOwnedSocket(_ fd: inout Int32, above floor: Int32) -> Bool {
+package func relocateOwnedSocket(_ fd: inout Int32, above floor: Int32) -> Bool {
     let original = fd
     guard original >= 0 else { return false }
     guard relocateDescriptor(&fd, above: floor) else {
@@ -75,10 +75,10 @@ func relocateOwnedSocket(_ fd: inout Int32, above floor: Int32) -> Bool {
 }
 
 /// C string vectors that live until `release()`.
-struct SpawnPointers {
+package struct SpawnPointers {
     private var storage: [UnsafeMutablePointer<CChar>?]
 
-    init(_ values: [String]) {
+    package init(_ values: [String]) {
         storage = values.map { value in
             value.withCString { strdup($0) }
         }
@@ -87,7 +87,7 @@ struct SpawnPointers {
 
     /// Runs `body` with the vector base pointer. Nil only when the vector is
     /// empty, which construction forbids (init always appends the terminator).
-    func withPointers<T>(
+    package func withPointers<T>(
         _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> T
     ) -> T? {
         var values = storage
@@ -99,7 +99,7 @@ struct SpawnPointers {
         }
     }
 
-    func release() {
+    package func release() {
         for pointer in storage {
             free(pointer)
         }
@@ -108,23 +108,23 @@ struct SpawnPointers {
 
 /// Handshake wrapper script shared by both spawn paths. The child writes
 /// `$1` (the nonce) to fd 3, closes it, then execs the payload.
-let spawnHandshakeScript =
+package let spawnHandshakeScript =
     "printf %s \"$1\" >&3 || exit 127; exec 3>&- || exit 127; shift; exec \"$@\""
 
 /// Expected-prefix accumulation shared by the spawn wait loops. Each loop
 /// keeps its own supervision policy; only this gate is shared.
-struct HandshakePrefixMatcher {
+package struct HandshakePrefixMatcher {
     private let expected: Data
     private var accumulated: Data
 
-    init(expected: Data, preface: Data = Data()) {
+    package init(expected: Data, preface: Data = Data()) {
         self.expected = expected
         accumulated = preface
     }
 
     /// Appends `bytes`. Returns true once accumulated bytes start with the
     /// expected prefix AND accumulated count reaches the expected count.
-    mutating func append(_ bytes: Data) -> Bool {
+    package mutating func append(_ bytes: Data) -> Bool {
         accumulated.append(bytes)
         return accumulated.starts(with: expected) && accumulated.count >= expected.count
     }

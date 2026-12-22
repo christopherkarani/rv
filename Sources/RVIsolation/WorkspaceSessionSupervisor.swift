@@ -5,6 +5,7 @@ import Synchronization
 import Foundation
 import RVDomain
 import RVPolicy
+import RVIsolationCore
 
 /// Why a workspace operation stopped.
 ///

@@ -47,16 +47,16 @@ let isolationExecTargets: [Target] = [
         ]
     ),
 ]
-let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-isolation-exec"]
+let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "rv-isolation-exec"]
 // The products these suites run: the cage's helper, the custodian binary.
 let mcpTestHelperDependencies: [Target.Dependency] = ["rv-isolation-exec"]
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "rv-mcp-custodian", "RVTestLaws"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "rv-mcp-custodian", "RVTestLaws"]
 #else
 let isolationExecProducts: [Product] = []
 let isolationExecTargets: [Target] = []
-let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-pty-claim"]
+let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "rv-pty-claim"]
 let mcpTestHelperDependencies: [Target.Dependency] = []
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVTestLaws"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVTestLaws"]
 #endif
 
 #if os(macOS)
@@ -127,10 +127,14 @@ let coreLibraryTargets: [Target] = [
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.
     .target(name: "RVUndo", dependencies: ["RVDomain"]),
+    // The host-process primitives under every isolation module: process
+    // tables, spawn and socket helpers, the approval-ask port. Nothing here
+    // imports another RVIsolation* module.
+    .target(name: "RVIsolationCore", dependencies: ["RVDomain", "RVIPC"]),
     .target(
         name: "RVIsolation",
         // RVHooks: the OpenCode plugin a box of OpenCode gets (`BoxOpenCodeHome`).
-        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks"],
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks", "RVIsolationCore"],
         // SwiftPM rejects mixed-language targets. The C shim is compiled
         // only into Linux `rv-isolation-exec`.
         exclude: [
@@ -186,7 +190,9 @@ let coreLibraryTargets: [Target] = [
     // No terminal I/O here; the full-screen view sits on top of it.
     .target(name: "RVTerm", dependencies: ["RVDomain", "RVHistory"], swiftSettings: memorySafe),
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
-    .target(name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVPolicy"]),
+    .target(
+        name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVIsolationCore", "RVPolicy"]
+    ),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
     // supervisor state machine, worker spawner, XPC listener and client.
     // Model-agnostic: it must never depend on RVLaya / Core ML.
@@ -209,6 +215,7 @@ let coreProducts: [Product] = [
     .library(name: "RVDomain", targets: ["RVDomain"]),
     .library(name: "RVFileStore", targets: ["RVFileStore"]),
     .library(name: "RVUndo", targets: ["RVUndo"]),
+    .library(name: "RVIsolationCore", targets: ["RVIsolationCore"]),
     .library(name: "RVIsolation", targets: ["RVIsolation"]),
     .library(name: "RVEngine", targets: ["RVEngine"]),
     .library(name: "RVPacks", targets: ["RVPacks"]),
@@ -354,7 +361,7 @@ let serviceLibraryAndDaemon: [Target] = [
     ),
     .executableTarget(
         name: "rv-workspace-host",
-        dependencies: ["RVDomain", "RVIsolation", "RVEngine", "RVService"]
+        dependencies: ["RVDomain", "RVIsolation", "RVIsolationCore", "RVEngine", "RVService"]
     ),
     .executableTarget(
         name: "rv-hook-local",
@@ -378,7 +385,7 @@ let cliTargets: [Target] = [
         dependencies: [
             "RVDomain", "RVEngine", "RVPolicy", "RVHooks", "RVIPC",
             "RVPresentation", "RVScan", "RVTheme", "RVTUI", "RVWorkspaceTUI", "RVService", "RVHistory", "RVTerm",
-            "RVAnalytics", "RVIsolation", "RVMCP", "RVFileStore", "RVXPC", "RVUndo", "RVPacks",
+            "RVAnalytics", "RVIsolation", "RVIsolationCore", "RVMCP", "RVFileStore", "RVXPC", "RVUndo", "RVPacks",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ],
         resources: [
@@ -465,7 +472,7 @@ let fuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
         name: "rv-fuzz-secret-rewrite", dependencies: ["RVIsolation"], path: "Fuzz/SecretRewrite",
         exclude: ["rewrite.dict", "seeds"], swiftSettings: fuzzHarness),
     .executableTarget(
-        name: "rv-fuzz-procfs", dependencies: ["RVIsolation"], path: "Fuzz/ProcFS",
+        name: "rv-fuzz-procfs", dependencies: ["RVIsolationCore"], path: "Fuzz/ProcFS",
         exclude: ["procfs.dict", "seeds"], swiftSettings: fuzzHarness),
 ] : []
 

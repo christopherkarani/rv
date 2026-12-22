@@ -7,6 +7,7 @@ import Synchronization
 import Testing
 @testable import RVIsolation
 @testable import RVPolicy
+@testable import RVIsolationCore
 
 private func redeemSupervisor(_ tree: ContainmentTree) throws -> WorkspaceSessionSupervisor {
     try WorkspaceSessionSupervisor.open(

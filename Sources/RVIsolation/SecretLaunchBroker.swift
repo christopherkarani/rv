@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVPolicy
+import RVIsolationCore
 
 /// The environment one launch receives for its profile's secrets, plus the
 /// placeholders to revoke when the runtime ends.

@@ -8,6 +8,7 @@ import RVDomain
 import RVIPC
 import RVPolicy
 import Synchronization
+import RVIsolationCore
 
 /// In-memory admission evidence. The shell records the final outcome before
 /// it returns, so the snapshot always holds the event; a failed file append

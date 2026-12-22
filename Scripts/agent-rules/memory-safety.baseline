@@ -6,7 +6,8 @@ RVFileStore 18
 RVHistory 13
 RVHooks 5
 RVIPC 1
-RVIsolation 262
+RVIsolation 242
+RVIsolationCore 20
 RVJudgePool 8
 RVLaya 5
 RVMCP 50

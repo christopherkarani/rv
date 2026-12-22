@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// Unit tests for the fused spawn primitives: fd relocation, C-string
 /// vectors, the handshake script, and the handshake-prefix matcher.
