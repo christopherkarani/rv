@@ -617,9 +617,11 @@ enum BoxRun {
             let refusal = stale.isEmpty
                 ? BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stalePID)
                 : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count)
+            // A box helper that quit early says why on a line of its own.
+            let helperSaid = BoxStartFailure.helperSaid(error.message)
             try refuse(BoxStartFailure.said(refusal, again: again, agentStarted: finished.value,
                                             agent: launch.agentName.map(BoxStartSteps.agentLabel)),
-                       detail: verbose ? BoxStartFailure.detail(error.message) : nil)
+                       detail: verbose ? BoxStartFailure.detail(error.message) : helperSaid)
         } catch {
             line.stop()
             // Anything else the start throws is still one line and one fix.

@@ -980,8 +980,8 @@ enum WorkspaceCommandRun {
             "the workspace host is still mounting or recovering"
         case .timedOutAndStopped:
             "workspace host did not become ready and was stopped"
-        case .hostExited:
-            "workspace host failed"
+        case .hostExited(_, let said):
+            "workspace host failed" + (said.map { ": " + $0 } ?? "")
         case .control(let failure):
             text(failure)
         case .strandedMount(let image):

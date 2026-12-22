@@ -23,13 +23,20 @@ enum WorkspaceHostSelfEnd {
     static let tick: TimeInterval = 2
     static let leftGrace: TimeInterval = 6
     static let landGrace: TimeInterval = 12
+    /// How long a micro-VM runtime may run before its rv first attaches:
+    /// the box boots and brings the folder in first, which took over six
+    /// seconds on 22 Dec 2026 (``leftGrace`` then hung up Codex before it
+    /// started). Past this its rv is taken to have died while starting.
+    static let unattendedGrace: TimeInterval = 90
 
     /// What the watch saw on one tick.
     struct Look: Equatable, Sendable {
         var everRan: Bool
         var running: Int
-        /// Micro-VM runtimes running with nobody attached.
+        /// Micro-VM runtimes running whose rv attached once and let go.
         var left: [UUID]
+        /// Micro-VM runtimes running that no rv has attached to yet.
+        var unattended: [UUID] = []
         var detachedSeats: Int
         var connections: Int
         var accepting: Bool
@@ -44,6 +51,7 @@ enum WorkspaceHostSelfEnd {
     /// The watch's state between ticks.
     struct Clock: Equatable, Sendable {
         var leftSince: [UUID: Double] = [:]
+        var unattendedSince: [UUID: Double] = [:]
         var hungUp: Set<UUID> = []
         var idleSince: Double?
         var gaveUp = false
@@ -60,6 +68,13 @@ enum WorkspaceHostSelfEnd {
             if now - since >= leftGrace { due.append(runtime) }
         }
         clock.leftSince = still
+        var waiting: [UUID: Double] = [:]
+        for runtime in look.unattended where clock.hungUp.contains(runtime) == false {
+            let since = clock.unattendedSince[runtime] ?? now
+            waiting[runtime] = since
+            if now - since >= unattendedGrace { due.append(runtime) }
+        }
+        clock.unattendedSince = waiting
         if due.isEmpty == false {
             clock.hungUp.formUnion(due)
             return .hangUp(due.sorted { $0.uuidString < $1.uuidString })
@@ -93,7 +108,8 @@ enum WorkspaceHostSelfEnd {
             let look = Look(
                 everRan: facts.isEmpty == false,
                 running: facts.filter(\.running).count,
-                left: facts.filter { $0.running && $0.backend == .microvm && $0.subscribed == false }.map(\.id),
+                left: facts.filter { $0.running && $0.backend == .microvm && $0.left }.map(\.id),
+                unattended: facts.filter { $0.running && $0.backend == .microvm && $0.unattended }.map(\.id),
                 detachedSeats: seats.filter(\.detached).count,
                 connections: server.registry.withLock { $0.connections.count },
                 accepting: supervisor.snapshot.phase.acceptsRuntime)

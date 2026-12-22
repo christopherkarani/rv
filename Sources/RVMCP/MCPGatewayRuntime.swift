@@ -116,6 +116,11 @@ public enum MCPLaunchPlanner {
                 planned.append((MCPGatewayCore.Upstream(definition: definition, secretValues: scrubbed), .remote(launch)))
                 continue
             }
+            // rv's own gateway as a server would start itself without end.
+            if MCPGatewaySelf.starts(definition) {
+                planned.append(refused(definition, .rvGateway))
+                continue
+            }
             // Before anything is resolved: a secret named in `args` would
             // land in the process's arguments, where `ps` shows it.
             if let secret = argumentSecret(definition) {
