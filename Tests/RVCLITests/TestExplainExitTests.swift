@@ -221,7 +221,11 @@ private func robotProbe() -> ThemeProbe {
     #expect(rendered.exitCode == 1)
     #expect(rendered.stdout.contains("Decision: INCOMPLETE"), "\(rendered.stdout)")
     #expect(rendered.stdout.contains("Input        git status"))
-    #expect(rendered.stdout.contains("rv could not finish evaluating this command."), "\(rendered.stdout)")
+    #expect(
+        rendered.stdout.contains(
+            "Reason       rv's core rules did not load, so it could not check this\n"
+                + "│                command. Run rv doctor to see why, or run it in Terminal.\n"),
+        "\(rendered.stdout)")
     let card = try CommandRun.render(
         kind: .test,
         result: EvaluationResult(outcome: .indeterminate(.corePacksUnavailable)),
