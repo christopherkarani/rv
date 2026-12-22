@@ -2,8 +2,8 @@ import RVDomain
 import RVTheme
 
 /// `rv box` colours only its glyphs, as the policy refusals and the
-/// secrets hook do: red `✕`, blue `→`, green `✓`, amber `◐`, and the
-/// heading ink for rv's `◆`. Every word stays in the terminal's own colour.
+/// secrets hook do: red `✕`, a grey `>` before the next step, green `✓`, amber `◐`, and the
+/// bold for rv's `◆`. Every word stays in the terminal's own colour.
 /// A colour-off palette passes the text through unchanged.
 enum BoxInk {
     private typealias Glyph = CommandVocabulary.Glyph
@@ -22,7 +22,7 @@ enum BoxInk {
         let probe = ThemeProbeFactory.make(
             jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false,
             stdinIsTTY: isTerminal, stdoutIsTTY: isTerminal, environment: environment)
-        return Palette(for: ColorCapability(probe: probe, mode: .pretty), background: probe.background)
+        return probe.palette(mode: .pretty)
     }
 
     private static func paintLine(_ line: String, palette: Palette) -> String {
@@ -35,18 +35,19 @@ enum BoxInk {
         guard let first = body.first,
               let glyph = Glyph(rawValue: String(first)),
               body.dropFirst().first.map({ $0 == " " }) ?? true,
-              let ink = ink(glyph, palette: palette), ink.isEmpty == false
+              let painted = paint(glyph, ink: Ink(palette))
         else { return line }
-        return indent + ink + String(first) + palette.reset + body.dropFirst()
+        return indent + painted + body.dropFirst()
     }
 
-    private static func ink(_ glyph: Glyph, palette: Palette) -> String? {
-        switch glyph {
-        case .rv: palette.fact
-        case .stopped: palette.deny
-        case .watched: palette.mark
-        case .done: palette.allow
-        case .next: palette.trace
+    private static func paint(_ glyph: Glyph, ink: Ink) -> String? {
+        let text = glyph.rawValue
+        return switch glyph {
+        case .rv: ink.name(text)
+        case .stopped: ink.bad(text)
+        case .watched: ink.warn(text)
+        case .done: ink.good(text)
+        case .next: ink.detail(text)
         case .ask: nil
         }
     }

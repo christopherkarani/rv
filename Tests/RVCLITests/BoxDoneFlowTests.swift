@@ -179,7 +179,7 @@ struct BoxDoneFlowTests {
               ◐ notes.md you changed it outside the box · yours stays
 
               Bring 3 files home? [Y/n/pick/drop] y
-            ✓ Home. 3 files, nothing left behind [0ms]
+            ✓ Home. 3 files, nothing left behind
 
             """)
         guard case .home(let plan) = outcome else {
@@ -200,7 +200,7 @@ struct BoxDoneFlowTests {
               Keep src/checkout/clock.ts +38 −1? [y/N] y
               Keep README.md removed · −1? [y/N] n
               Keep test/checkout.spec.ts +1 −0? [y/N] n
-            ✓ Home. 1 file, 2 in the trash for 7 days [0ms]
+            ✓ Home. 1 file, 2 in the trash for 7 days
 
             """))
         #expect(outcome != .keptInBox)
@@ -212,7 +212,7 @@ struct BoxDoneFlowTests {
     @Test func dropPutsTheProjectBack() throws {
         let run = try Self.agentWork()
         _ = BoxDoneFlow.run(run.machine(answers: ["d"]))
-        #expect(run.output.hasSuffix("✓ Dropped. 3 files in the trash for 7 days, nothing came home [0ms]\n"))
+        #expect(run.output.hasSuffix("✓ Dropped. 3 files in the trash for 7 days, nothing came home\n"))
         #expect(run.text("src/checkout/clock.ts") == Self.original["src/checkout/clock.ts"])
         #expect(run.text("README.md") == "hello\n")
         #expect(run.closed == 1)
@@ -271,7 +271,7 @@ struct BoxDoneFlowTests {
         #expect(run.output == """
             ◆ rv nothing to bring home · 4m 05s in the box
               ◐ src/app.ts changed in the box and outside it · both kept, the box's is src/app.ts.from-box
-            ✓ Closed. Yours stayed, and 1 file from the box is beside it [0ms]
+            ✓ Closed. Yours stayed, and 1 file from the box is beside it
 
             """)
         #expect(run.text("src/app.ts") == "app edited outside\n")
@@ -293,10 +293,10 @@ struct BoxDoneFlowTests {
               The box is closed, and your project is as it was outside it. The box's work is in a disk image: \(image)
               It sits in the temporary folder, which macOS may clean, so copy out what you need soon.
               Once you have it: hdiutil detach the device attach printed, then rm \(image)
-              → copy out what you need: hdiutil attach -readonly -nobrowse \(image)
+              > copy out what you need: hdiutil attach -readonly -nobrowse \(image)
 
             """))
-        #expect(run.output.contains("→ rv box done") == false)
+        #expect(run.output.contains("> rv box done") == false)
     }
 
     @Test func aRefusedCloseWithoutAnImageSaysWhereToLook() throws {
@@ -306,7 +306,7 @@ struct BoxDoneFlowTests {
         #expect(outcome == .failed)
         #expect(run.output.hasSuffix("""
               ✕ Nothing came home: workspace host is not reachable
-              → see where the box stands: rv workspace status
+              > see where the box stands: rv workspace status
 
             """))
     }
@@ -321,7 +321,7 @@ struct BoxDoneFlowTests {
         #expect(outcome == .keptInBox)
         #expect(run.output.hasSuffix("""
               ✕ notes.md was saved outside the box as a new file, so the box can't come home over it.
-              → keep yours and set the box's work aside in a disk image: rv workspace close
+              > keep yours and set the box's work aside in a disk image: rv workspace close
 
             """))
         #expect(run.output.contains("home? [Y/n/pick/drop]") == false)
@@ -361,7 +361,7 @@ struct BoxDoneFlowTests {
             try? Run.put("edit" + String(repeating: "!", count: asked + 1) + "\n", at: run.saved + "/README.md")
         }))
         #expect(outcome == .keptInBox)
-        #expect(run.output.hasSuffix("  ◐ Files keep changing, so it all stays in the box.\n  → bring it home once they settle: rv box done\n"))
+        #expect(run.output.hasSuffix("  ◐ Files keep changing, so it all stays in the box.\n  > bring it home once they settle: rv box done\n"))
         #expect(run.closed == 0)
     }
 
@@ -372,7 +372,7 @@ struct BoxDoneFlowTests {
         let outcome = BoxDoneFlow.run(run.machine(answers: ["d"], running: [0, 0, 1]))
         #expect(outcome == .keptInBox)
         #expect(run.output.contains("  ◐ An agent started in this box while you chose, so it stays open. Your choice is made in the box.\n"))
-        #expect(run.output.hasSuffix("  → bring it home once it's done: rv box done\n"))
+        #expect(run.output.hasSuffix("  > bring it home once it's done: rv box done\n"))
         #expect(run.closed == 0)
     }
 
@@ -389,7 +389,7 @@ struct BoxDoneFlowTests {
         #expect(outcome == .keptInBox)
         #expect(run.output.hasSuffix("""
               ◐ notes.md changed outside the box while rv brought it home, so it all stays in the box. Your choice is made in the box.
-              → look again: rv box done
+              > look again: rv box done
 
             """))
         #expect(run.closed == 0)

@@ -20,7 +20,7 @@ enum HelpSearch {
         Job(words: ["key", "keys", "secret", "token", "api", "add", "keep", "store"], job: "Keep the key on your clipboard", command: "rv keys add"),
         Job(words: ["keys", "list", "secrets", "which", "rejected"], job: "Every key and who used it last", command: "rv keys"),
         Job(words: ["forget", "remove", "delete", "key", "secret"], job: "Forget a key", command: "rv keys forget NAME"),
-        Job(words: ["sign", "login", "log", "in", "auth", "github", "vercel", "account"], job: "Sign in to an app once", command: "rv auth login github"),
+        Job(words: ["sign", "login", "log", "in", "auth", "github", "vercel", "account"], job: "Sign in to an app once", command: "rv auth github login"),
         Job(words: ["history", "log", "runs", "stopped", "happened", "blocked"], job: "Every run and what rv stopped", command: "rv log"),
         Job(words: ["week", "recap", "summary"], job: "Your week with rv", command: "rv log week"),
         Job(words: ["why", "blocked", "stopped", "stop", "explain"], job: "Why rv would stop a command", command: "rv why \"git push --force\""),
@@ -54,7 +54,8 @@ enum HelpSearch {
         return [best.2] + also.map(\.2)
     }
 
-    /// The page: `✓ rv undo  the job`, any related jobs under `also:`, or
+    /// The page: `> The job: rv undo` (a next step, not a done `✓`), any
+    /// related jobs under `also:`, or
     /// a `✕` and `rv help all`.
     static func text(_ query: String, palette: Palette) -> String {
         let ink = Ink(palette)
@@ -62,7 +63,7 @@ enum HelpSearch {
         guard let answer = found.first else {
             return ink.error("Nothing in rv does that yet.", label: "Every command:", commands: ["rv help all"])
         }
-        var lines = [ink.done + " " + ink.command(answer.command) + "  " + answer.job]
+        var lines = [ink.hint(answer.job + ":", command: answer.command)]
         for job in found.dropFirst() {
             lines.append(ink.detail("  also:") + " " + ink.command(job.command) + "  " + ink.detail(job.job))
         }

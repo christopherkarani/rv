@@ -42,9 +42,9 @@ enum MCPAdoptText {
 
     static func plural(_ count: Int, _ noun: String) -> String { count == 1 ? "1 \(noun)" : "\(count) \(noun)s" }
 
-    /// `[0.4s]`, rv ink's bracketed time.
-    static func seconds(_ interval: TimeInterval) -> String {
-        Ink.timing(interval)
+    /// `[0.4s]`, rv ink's bracketed time, or nil under 100 ms.
+    static func seconds(_ interval: TimeInterval) -> String? {
+        Ink.worthTiming(interval)
     }
 
     // MARK: - The summary
@@ -56,7 +56,7 @@ enum MCPAdoptText {
         joining: [MCPHost] = []
     ) -> [String] {
         let hosts = survey.hosts.isEmpty ? asked : survey.hosts
-        let timing = took.map { "  " + seconds($0) } ?? ""
+        let timing = took.flatMap(seconds).map { "  " + $0 } ?? ""
         let joins: (Int, String, String)? = joining.isEmpty
             ? nil
             : (joining.count, joining.count == 1 ? "app gets rv" : "apps get rv", appList(joining))
@@ -290,7 +290,7 @@ enum MCPAdoptText {
     /// The calm ending with one rv entry per app: every app asked about
     /// now reaches all of rv's servers.
     static func success(apps: Int, servers total: Int, took: TimeInterval?) -> String {
-        let timing = took.map { "  " + seconds($0) } ?? ""
+        let timing = took.flatMap(seconds).map { "  " + $0 } ?? ""
         let reach = total == 1 ? "the 1 MCP server" : "all \(total) MCP servers"
         let who = apps == 1 ? "1 app runs" : "\(apps) apps run"
         return "\(Glyph.done.rawValue) \(who) \(reach) through rv.\(timing)"
@@ -306,7 +306,7 @@ enum MCPAdoptText {
     static func success(_ survey: MCPAdoptionSurvey, manual: Set<String>, took: TimeInterval?) -> String {
         let taken = survey.rows.filter { $0.isAdopted && ($0.host != .codex || manual.contains($0.name) == false) }.count
         let governed = survey.rows.filter { $0.verdict == .governed }.count
-        let timing = took.map { "  " + seconds($0) } ?? ""
+        let timing = took.flatMap(seconds).map { "  " + $0 } ?? ""
         let now = taken + governed
         let headline = governed == 0 && now == survey.found
             ? (survey.hosts.count == 1 ? "\(survey.hosts[0].displayName) is ready." : "\(plural(taken, "server")) go through rv.")

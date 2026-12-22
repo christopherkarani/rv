@@ -61,7 +61,7 @@ struct BoxHomeStagingTests {
         try fixture.put(".claude/commands/ship.md", "ship it\n")
         try fixture.put(".claude.json", """
             {"oauthAccount":{"emailAddress":"ada@example.com"},"userID":"u1","projects":{"/x":{}},
-             "mcpServers":{"linear":{"command":"linear-mcp","env":{"LINEAR_API_KEY":"lin_api_x","LOG":"debug",
+             "mcpServers":{"linear":{"command":"npx","args":["-y","linear-mcp"],"env":{"LINEAR_API_KEY":"lin_api_x","LOG":"debug",
                "GH_TOKEN":"${GH_TOKEN}"}}}}
             """)
         try fixture.put(".claude/projects/-x/session.jsonl", "{\"history\":1}\n")
@@ -113,6 +113,46 @@ struct BoxHomeStagingTests {
         let plan = BoxHomeStaging.plan(
             agent: .claude, source: BoxHomeStaging.liveSource(hostHome: fixture.host), identity: (nil, nil))
         #expect(plan.files.map(\.path) == [".gitconfig"])
+    }
+
+    /// 20 Dec 2026: Chris's 338 skills (175 of them links into
+    /// `~/.agents/skills`, one of 13,902 files) never reached the box: the
+    /// whole folder was over 512 files. Each skill now stands alone.
+    @Test func skillsComeOneAtATimeLinksIncludedAndAHugeOneStaysAlone() throws {
+        let fixture = try BoxHomeFixture()
+        defer { fixture.tearDown() }
+        try fixture.put(".claude/skills/review/SKILL.md", "# Review\n")
+        try fixture.put(".claude/skills/review/.git/HEAD", "ref: main\n")
+        try fixture.put(".claude/skills/review/node_modules/x/index.js", "x\n")
+        try fixture.put(".agents/skills/tdd/SKILL.md", "# TDD\n")
+        try fixture.put(".agents/skills/tdd/refs/one.md", "one\n")
+        try fixture.link(".claude/skills/tdd", to: "\(fixture.host)/.agents/skills/tdd")
+        try fixture.put(".claude/skills/huge/SKILL.md", "# Huge\n")
+        for index in 0...BoxSkillStaging.maximumSkillFiles {
+            try fixture.put(".claude/skills/huge/part\(index).md", "x\n")
+        }
+        // A skill whose SKILL.md lives in the huge one stays with it; a
+        // folder with no SKILL.md is not a skill.
+        try fixture.put(".claude/skills/ship/notes.md", "n\n")
+        try fixture.link(".claude/skills/ship/SKILL.md", to: "\(fixture.host)/.claude/skills/huge/part1.md")
+        try fixture.put(".claude/skills/synced/a/SKILL.md", "# nested\n")
+        // Links that must never pull anything in: rv's never-places, a
+        // folder outside the home, the home itself, a file.
+        try fixture.put(".ssh/config", "Host x\n")
+        try fixture.link(".claude/skills/ssh", to: "\(fixture.host)/.ssh")
+        try fixture.put(".config/rv/secrets.json", "{}\n")
+        try fixture.link(".claude/skills/rvconfig", to: "\(fixture.host)/.config")
+        try fixture.link(".claude/skills/home", to: fixture.host)
+        try fixture.link(".claude/skills/outside", to: fixture.root.path)
+        let plan = BoxHomeStaging.plan(
+            agent: .claude, source: BoxHomeStaging.liveSource(hostHome: fixture.host), identity: (nil, nil))
+        let skills = plan.files.map(\.path).filter { $0.hasPrefix(".claude/skills/") }.sorted()
+        #expect(skills == [
+            ".claude/skills/review/SKILL.md", ".claude/skills/tdd/SKILL.md", ".claude/skills/tdd/refs/one.md",
+        ])
+        #expect(plan.leftOut.contains { $0.path == ".claude/skills/huge" && $0.reason.contains("too large") })
+        #expect(plan.leftOut.contains { $0.path == ".claude/skills/ship" && $0.reason.contains("belongs to") })
+        #expect(BoxSkillStaging.tooLarge(.claude, hostHome: fixture.host) == [.init(name: "huge", users: 1)])
     }
 
     @Test func codexAndAgyGetTheirRouting() throws {
@@ -192,5 +232,30 @@ struct BoxHomeMacOnlyTests {
         #expect(removed == 1)
         let kept = try #require((try JSONSerialization.jsonObject(with: servers) as? [String: Any])?["mcpServers"] as? [String: Any])
         #expect(Set(kept.keys) == ["web"])
+    }
+
+    /// Pi's `wax` at `http://127.0.0.1:3000/mcp` failed in the box with
+    /// "fetch failed": the VM's loopback is not the Mac's.
+    @Test func aServerOnTheMacsLoopbackIsMacOnlyAndARealURLStays() throws {
+        for url in ["http://127.0.0.1:3000/mcp", "http://localhost:8080", "http://[::1]:9/x", "https://127.0.0.2/mcp"] {
+            #expect(MacOnlyCommand.loopbackURL(url), "\(url)")
+        }
+        for url in ["https://mcp.example.com/mcp", "http://10.0.0.5:3000", "file:///tmp/x", "not a url"] {
+            #expect(MacOnlyCommand.loopbackURL(url) == false, "\(url)")
+        }
+        let mcp = """
+            {"mcpServers":{"wax":{"url":"http://127.0.0.1:3000/mcp"},"docs":{"url":"https://mcp.example.com/mcp"}}}
+            """
+        let (servers, removed) = try #require(BoxHomeStaging.apply(.claudeMCP, to: Data(mcp.utf8)))
+        #expect(removed == 1)
+        let kept = try #require((try JSONSerialization.jsonObject(with: servers) as? [String: Any])?["mcpServers"] as? [String: Any])
+        #expect(Set(kept.keys) == ["docs"])
+        let claude = try #require(try JSONSerialization.jsonObject(with: Data(mcp.utf8)) as? [String: Any])
+        #expect(BoxMCPBridge.servers(claude: claude).macOnly == ["wax"])
+
+        let codex = "[mcp_servers.wax]\nurl = \"http://localhost:3000/mcp\"\n\n[mcp_servers.docs]\nurl = \"https://mcp.example.com\"\n"
+        #expect(CodexMCPTables.macOnly(codex) == ["wax"])
+        #expect(BoxOpenCodeHome.isMacOnly(["type": "remote", "url": "http://127.0.0.1:3000/mcp"]))
+        #expect(BoxOpenCodeHome.isMacOnly(["type": "remote", "url": "https://mcp.example.com"]) == false)
     }
 }

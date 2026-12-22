@@ -28,12 +28,20 @@ public struct OwnerProof: Sendable, Equatable, Codable, CustomStringConvertible,
 public struct ConfirmOwnerActionParams: Sendable, Equatable, Codable {
     public static let maxSummaryBytes = 512
 
+    public static let maxSheetCharacters = 80
+
     public var summary: String
+    /// The few words macOS shows after "rv-cli is trying to" (rvd's sheet).
+    /// Written by the CLI for each action, naming its target; the full
+    /// `summary` stays in the terminal and the audit log. Nil: the sheet
+    /// shows `summary`.
+    public var sheet: String?
     public var proof: OwnerProof?
     public var clientSemver: String
 
-    public init(summary: String, proof: OwnerProof?, clientSemver: String) {
+    public init(summary: String, sheet: String? = nil, proof: OwnerProof?, clientSemver: String) {
         self.summary = summary
+        self.sheet = sheet
         self.proof = proof
         self.clientSemver = clientSemver
     }

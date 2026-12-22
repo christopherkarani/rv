@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RVDomain
 import RVIsolation
 
 /// `rv run -- COMMAND`: the command runs uncontained, with placeholders for
@@ -49,7 +50,7 @@ enum RunCommandRun {
     }
 
     static func refusalLine(_ refusal: SecretRunRefusal) -> String {
-        "rv run: \(refusal.message)"
+        "\(CommandVocabulary.Glyph.stopped.rawValue) \(CLIErrorLine.sentence(refusal.message))"
     }
 
     static func writeStderr(_ line: String) {

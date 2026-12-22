@@ -131,6 +131,13 @@ public enum PacksFacade {
         Array(Set(knownSelections(index: library.index)).union(library.customSelections)).sorted()
     }
 
+    /// What a `[packs]` line may name without being a mistake:
+    /// `knownSelections` plus the names rv has retired, which read as
+    /// nothing (`PackIndex.retiredSelections`).
+    static func configSelections(library: PackLibrary) -> [String] {
+        Array(Set(knownSelections(library: library)).union(PackIndex.retiredSelections)).sorted()
+    }
+
     /// The owner's custom packs that `[packs]` turns on but that did not
     /// load, each with its reason. Empty when `[packs]` cannot be read.
     public static func refusedEnabledCustomPacks(home: HomeDirectory) -> [CustomPackProblem] {
@@ -149,7 +156,7 @@ public enum PacksFacade {
     public static func configProblems(home: HomeDirectory) throws -> [PolicyDocumentProblem] {
         guard let text = try PacksConfigStore.loadText(home: home) else { return [] }
         return PacksConfigStore.problems(
-            in: text, known: knownSelections(library: try PackLibraries.current(home: home)))
+            in: text, known: configSelections(library: try PackLibraries.current(home: home)))
     }
 
     /// Everything a pack change checks before it asks the owner anything:
@@ -283,7 +290,7 @@ public enum PacksFacade {
         do {
             config = try PacksConfigStore.load(home: home)
             problems = try PacksConfigStore.loadText(home: home)
-                .map { PacksConfigStore.problems(in: $0, known: knownSelections(library: library)) } ?? []
+                .map { PacksConfigStore.problems(in: $0, known: configSelections(library: library)) } ?? []
         } catch {
             throw PacksCommandError.configUnreadable
         }

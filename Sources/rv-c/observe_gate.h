@@ -23,4 +23,12 @@
 
 int rv_observe_gate_applies(const char *config_path, const char *managed_dir, const char *host);
 
+/*
+ * Whether the owner turned on `rv observe on` (guard.observe = "all"):
+ * the hook then never stops a call, whatever rvd answers or fails to.
+ * Same file checks as above; 1 only when they hold and
+ * rv_guard_config_observes_all(contents) is 1. Read before rvd is asked.
+ */
+int rv_observe_all_gate_applies(const char *config_path, const char *managed_dir);
+
 #endif

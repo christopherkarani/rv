@@ -16,7 +16,7 @@ import Glibc
 /// after a boxed session ends when boxed by default is on.
 enum BoxDoneRun {
     /// The words `rv box done` takes after `done`.
-    static let words: Set = ["--help", "-h"]
+    static let words: Set = ["--help", "-h", "--all"]
 
     /// `rv box done`. `agent` names who worked in the box when rv knows
     /// it; `project` is the box's project when the caller already has it.

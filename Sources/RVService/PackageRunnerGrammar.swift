@@ -178,6 +178,15 @@ enum PackageRunnerGrammar {
         return reading
     }
 
+    private static func readOnlyVerbs(_ runner: Runner) -> Set<String> {
+        switch runner {
+        case .npm: npmReadOnlyVerbs
+        case .yarn: yarnReadOnlyVerbs
+        case .pnpm: pnpmReadOnlyVerbs
+        case .bun: bunReadOnlyVerbs.subtracting(["test", "build"])
+        }
+    }
+
     static let globalInstallVerbs: Set<String> = [
         "install", "i", "add", "update", "up", "upgrade", "uninstall", "remove", "rm", "un", "r",
     ]
@@ -188,6 +197,12 @@ enum PackageRunnerGrammar {
     /// bin run. Anything else under a global flag (a local folder, no
     /// package named, a moved prefix, a script verb) is unresolvable.
     private static func readGlobal(_ runner: Runner, verb: String, _ rest: [String], into reading: inout Reading) {
+        // A read-only verb under the global flag (`npm ls -g --depth 0`)
+        // lists or looks up global packages and runs no script anywhere.
+        if readOnlyVerbs(runner).contains(verb), reading.explicit.isEmpty, reading.implicit.isEmpty,
+           reading.runsBin == false, reading.unresolvable == false, reading.prefixDir == nil {
+            return
+        }
         let specs = rest.prefix { $0 != "--" }.filter { !isFlag($0) }
         let local = specs.contains { spec in
             spec == "." || spec == ".." || ["./", "../", "/", "~", "file:", "link:", "$"].contains { spec.hasPrefix($0) }

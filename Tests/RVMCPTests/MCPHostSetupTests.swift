@@ -750,6 +750,28 @@ struct MCPHostSetupTests {
         #expect(try String(contentsOf: codexFile, encoding: .utf8) == toml)
     }
 
+    /// OpenCode 2 lists servers under `mcp.servers`: they are routed there,
+    /// not left running around the gateway.
+    @Test func rewritesOpenCode2ServersUnderMcpServers() throws {
+        let box = Sandbox()
+        let original = #"{"mcp": {"servers": {"oc": {"type": "local", "command": ["bun", "run", "srv.ts"]}}, "timeout": 5}}"#
+        let file = try box.write(".config/opencode/opencode.json", original)
+        let result = try MCPHostSetup.setup(
+            files: box.files(.opencode), configuration: configuration, servers: nil, rvPath: "/opt/rv",
+            configDirectory: box.config
+        ).get()
+        #expect(result.changed.count == 1)
+        let root = try JSONValue.parse(Data(contentsOf: file), maximumDepth: 64)
+        #expect(root["mcp"]?["servers"]?["oc"]?["command"]
+            == .array(["/opt/rv", "mcp", "serve", "--server", "oc"].map(JSONValue.string)))
+        #expect(root["mcp"]?["oc"] == nil)
+        #expect(root["mcp"]?["timeout"] == .number("5"))
+        let undone = try MCPHostSetup.undo(host: .opencode, servers: nil, configDirectory: box.config).get()
+        #expect(undone.changed.count == 1)
+        #expect(try JSONValue.parse(Data(contentsOf: file), maximumDepth: 64)["mcp"]?["servers"]?["oc"]?["command"]
+            == .array(["bun", "run", "srv.ts"].map(JSONValue.string)))
+    }
+
     @Test func setupEscapesTheConfigPathAndTheRvPath() throws {
         let sentence = "ok: every MCP server is governed by rv, allowed direct, or disabled"
         let raw = "\u{1B}[2J\u{1B}[H" + sentence

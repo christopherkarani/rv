@@ -26,7 +26,7 @@ struct PiFrontDoorTests {
         #expect(HelpDispatch.topic(arguments: ["pi", "--", "--help"]) == nil)
         let page = HelpDispatch.text(.agents, palette: colorOffPalette, all: true)
         #expect(page.contains("rv pi [args...]"))
-        #expect(page.contains("rv auth login pi"))
+        #expect(page.contains("rv auth pi login"))
         #expect(CommandVocabulary.Command(rawValue: "pi") == .pi)
     }
 
@@ -113,6 +113,6 @@ struct PiFrontDoorTests {
     @Test func linesAreInkPlainWhenColourIsOff() {
         let stored = PiLines.stored(["Anthropic", "Groq"], origin: "your environment", seconds: 0.2, palette: colorOffPalette)
         #expect(stored == "✓ Pi keys  Anthropic, Groq · from your environment  [0.2s]\n")
-        #expect(PiLines.noKey(palette: colorOffPalette).hasSuffix("  > rv auth login pi\n"))
+        #expect(PiLines.noKey(palette: colorOffPalette).hasSuffix("  > rv auth pi login\n"))
     }
 }

@@ -10,20 +10,24 @@ final class HostRelay: Sendable {
     private let listeners: [Int32]
     private let paths: [String]
     private let stopped = Atomic<Bool>(false)
+    private let listenerStop = ListenerStop()
     private let budget = BridgeBudget()
+    /// Bytes on these relays count as the box being busy (``BoxActivity``).
+    private let activity: BoxActivity?
     /// The ports whose relay carries connections. A port no live session
     /// relays is shut (``BoxWarmHolder/openRelayPorts``): it may have
     /// changed hands since the run that brought it left.
     private let openPorts: Mutex<Set<Int>>
 
-    private init(listeners: [Int32], paths: [String], ports: [Int]) {
+    private init(listeners: [Int32], paths: [String], ports: [Int], activity: BoxActivity?) {
         self.listeners = listeners
         self.paths = paths
+        self.activity = activity
         self.openPorts = Mutex(Set(ports))
     }
 
     /// Binds every listener before returning. On failure nothing is left bound.
-    static func start(_ plan: RelayPlan) -> Result<HostRelay, RelayError> {
+    static func start(_ plan: RelayPlan, activity: BoxActivity? = nil) -> Result<HostRelay, RelayError> {
         var listeners: [Int32] = []
         var paths: [String] = []
         for entry in plan.entries {
@@ -37,7 +41,7 @@ final class HostRelay: Sendable {
                 paths.append(entry.hostSocket)
             }
         }
-        let relay = HostRelay(listeners: listeners, paths: paths, ports: plan.entries.map(\.port))
+        let relay = HostRelay(listeners: listeners, paths: paths, ports: plan.entries.map(\.port), activity: activity)
         for (fd, entry) in zip(listeners, plan.entries) {
             let port = entry.port
             Thread.detachNewThread { [relay] in relay.acceptLoop(listener: fd, port: port) }
@@ -47,6 +51,7 @@ final class HostRelay: Sendable {
 
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
+        listenerStop.fire()
         paths.forEach { unlink($0) }
     }
 
@@ -55,10 +60,7 @@ final class HostRelay: Sendable {
 
     private func acceptLoop(listener: Int32, port: Int) {
         defer { close(listener) }
-        while stopped.load(ordering: .acquiring) == false {
-            var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&descriptor, 1, 250)
-            if ready <= 0 { continue }
+        while stopped.load(ordering: .acquiring) == false, listenerStop.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
@@ -68,19 +70,19 @@ final class HostRelay: Sendable {
                 close(client)
                 continue
             }
-            Thread.detachNewThread { [budget] in
-                Self.bridge(client: client, port: port)
+            Thread.detachNewThread { [budget, activity] in
+                Self.bridge(client: client, port: port, activity: activity)
                 budget.release()
             }
         }
     }
 
-    private static func bridge(client: Int32, port: Int) {
+    private static func bridge(client: Int32, port: Int, activity: BoxActivity?) {
         guard let upstream = connectLoopback(port: port) else {
             close(client)
             return
         }
-        SocketBridge.bridge(client: client, upstream: upstream)
+        SocketBridge.bridge(client: client, upstream: upstream, activity: activity)
     }
 
     static func bindListener(path: String) -> Result<Int32, RelayError> {
@@ -125,6 +127,7 @@ final class GitHubAPIRelay: Sendable {
     private let path: String
     let gatewayPort: Int
     private let stopped = Atomic<Bool>(false)
+    private let listenerStop = ListenerStop()
     private let budget = BridgeBudget(limit: 32)
     private let open = Atomic<Bool>(true)
 
@@ -150,6 +153,7 @@ final class GitHubAPIRelay: Sendable {
 
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
+        listenerStop.fire()
         unlink(path)
     }
 
@@ -157,9 +161,7 @@ final class GitHubAPIRelay: Sendable {
 
     private func acceptLoop() {
         defer { close(listener) }
-        while stopped.load(ordering: .acquiring) == false {
-            var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            if poll(&descriptor, 1, 250) <= 0 { continue }
+        while stopped.load(ordering: .acquiring) == false, listenerStop.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
@@ -238,16 +240,22 @@ enum RelayError: Error, CustomStringConvertible {
 final class PublishRelay: Sendable {
     private let listeners: [Int32]
     private let stopped = Atomic<Bool>(false)
+    private let listenerStop = ListenerStop()
     private let budget = BridgeBudget()
+    /// A connection from the Mac wakes a resting box (``BoxActivity``).
+    private let activity: BoxActivity?
 
-    private init(listeners: [Int32]) {
+    private init(listeners: [Int32], activity: BoxActivity?) {
         self.listeners = listeners
+        self.activity = activity
     }
 
     /// `ports` pairs each Mac port with its host unix socket. A port the
     /// Mac already uses is skipped and named in `busy`, never fatal: the
     /// box still starts and the agent's server is reachable from inside.
-    static func start(_ ports: [(port: Int, hostSocket: String)]) -> (relay: PublishRelay, busy: [Int]) {
+    static func start(
+        _ ports: [(port: Int, hostSocket: String)], activity: BoxActivity? = nil
+    ) -> (relay: PublishRelay, busy: [Int]) {
         var listeners: [Int32] = []
         var bound: [(Int32, String)] = []
         var busy: [Int] = []
@@ -259,7 +267,7 @@ final class PublishRelay: Sendable {
             listeners.append(fd)
             bound.append((fd, entry.hostSocket))
         }
-        let relay = PublishRelay(listeners: listeners)
+        let relay = PublishRelay(listeners: listeners, activity: activity)
         for (fd, socket) in bound {
             Thread.detachNewThread { [relay] in relay.acceptLoop(listener: fd, hostSocket: socket) }
         }
@@ -267,24 +275,25 @@ final class PublishRelay: Sendable {
     }
 
     func stop() {
-        _ = stopped.exchange(true, ordering: .acquiringAndReleasing)
+        guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
+        listenerStop.fire()
     }
 
     private func acceptLoop(listener: Int32, hostSocket: String) {
         defer { close(listener) }
-        while stopped.load(ordering: .acquiring) == false {
-            var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            if poll(&descriptor, 1, 250) <= 0 { continue }
+        while stopped.load(ordering: .acquiring) == false, listenerStop.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
+            // Wakes a resting box before the bridge reaches into it.
+            activity?.touch()
             guard budget.tryAcquire() else {
                 close(client)
                 continue
             }
-            Thread.detachNewThread { [budget] in
+            Thread.detachNewThread { [budget, activity] in
                 if let upstream = connectUnix(path: hostSocket) {
-                    SocketBridge.bridge(client: client, upstream: upstream)
+                    SocketBridge.bridge(client: client, upstream: upstream, activity: activity)
                 } else {
                     close(client)
                 }

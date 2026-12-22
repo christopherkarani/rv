@@ -50,9 +50,9 @@ struct SecretsErrorEnvelope: Encodable {
 }
 
 enum SecretsJSONError {
-    /// Under `--json` the envelope on stdout; otherwise `rv <command>: message` on stderr, as before.
+    /// Under `--json` the envelope on stdout; otherwise the one look's error on stderr.
     static func fail(
-        _ ctx: CommandContext, command: String, listKey: String, _ detail: SecretsErrorEnvelope.Detail,
+        _ ctx: CommandContext, listKey: String, _ detail: SecretsErrorEnvelope.Detail,
         exitCode: Int32 = 1
     ) throws -> Never {
         if ctx.explicitRobot {
@@ -60,19 +60,19 @@ enum SecretsJSONError {
                 stdout: try RobotJSON.encode(SecretsErrorEnvelope(listKey: listKey, error: detail), options: .pretty),
                 exitCode: exitCode)
         }
-        try ctx.fail("rv \(command): \(detail.message)\n", exitCode: exitCode)
+        try ctx.failError(detail.message, exitCode: exitCode)
     }
 
     /// secrets.json, or the `configUnreadable` error (`--json`) / the usual line.
     static func configuration(
-        _ ctx: CommandContext, command: String, listKey: String, _ environment: SecretsEnvironment,
+        _ ctx: CommandContext, listKey: String, _ environment: SecretsEnvironment,
         exitCode: Int32 = 1
     ) throws -> SecretsConfiguration {
         switch SecretsRun.configuration(environment) {
         case .success(let loaded): return loaded
         case .failure(let failure):
             try fail(
-                ctx, command: command, listKey: listKey, .init(code: .configUnreadable, message: failure.message),
+                ctx, listKey: listKey, .init(code: .configUnreadable, message: failure.message),
                 exitCode: exitCode)
         }
     }
@@ -81,9 +81,9 @@ enum SecretsJSONError {
     /// define: v6's "errors are data" envelope, exit 1 as before. Text
     /// output is the line it always was.
     static func checkPreflight(_ ctx: CommandContext, names: [String], environment: SecretsEnvironment) throws {
-        let configuration = try configuration(ctx, command: "secrets check", listKey: "secrets", environment)
+        let configuration = try configuration(ctx, listKey: "secrets", environment)
         if let undefined = undefined(names, in: configuration) {
-            try fail(ctx, command: "secrets check", listKey: "secrets", undefined)
+            try fail(ctx, listKey: "secrets", undefined)
         }
     }
 
@@ -168,7 +168,7 @@ enum SecretsKindNo {
         let command = "secrets \(verb)"
         let ctx = CommandContext.current(command: command, format: format)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
-        let configuration = try SecretsJSONError.configuration(ctx, command: command, listKey: "secrets", environment)
+        let configuration = try SecretsJSONError.configuration(ctx, listKey: "secrets", environment)
         guard let name else {
             let text = Self.text(nil, secret: nil)
             if ctx.explicitRobot { try ctx.emit(stdout: try RobotJSON.encode(report(nil, secret: nil), options: .pretty), exitCode: 1) }
@@ -176,7 +176,7 @@ enum SecretsKindNo {
         }
         guard let secret = configuration.secret(named: name) else {
             if ctx.explicitRobot, let undefined = SecretsJSONError.undefined([name], in: configuration) {
-                try SecretsJSONError.fail(ctx, command: command, listKey: "secrets", undefined, exitCode: KeyNames.notFoundExitCode)
+                try SecretsJSONError.fail(ctx, listKey: "secrets", undefined, exitCode: KeyNames.notFoundExitCode)
             }
             try ctx.emit(
                 stdout: "",

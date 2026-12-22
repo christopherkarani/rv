@@ -8,6 +8,20 @@ import Darwin
 
 /// The one interactive launch path, apart from the rest of `rv workspace`.
 extension WorkspaceCommandRun {
+    /// Whether a start whose launch failed closes the box it opened (the
+    /// caller asks only then). Stopped or unanswered: always, so it can't
+    /// start later with nobody at it. Refused (a key that could not be
+    /// staged, a profile, a limit): only while no agent runs there, so a
+    /// box another start joined meanwhile stays; a box nobody ever worked
+    /// in has nothing to land, and must not stay up (2026-12-20). An
+    /// unreadable runtime list counts as someone there.
+    static func closesAfterFailedLaunch(
+        timedOut: Bool, interrupted: Bool, othersRunning: () -> Bool
+    ) -> Bool {
+        if interrupted || timedOut { return true }
+        return othersRunning() == false
+    }
+
     enum InteractiveSelection {
         case legacy(executable: String, hook: HookHost?)
         case named(definitionID: String)
@@ -50,13 +64,22 @@ extension WorkspaceCommandRun {
         microVM: MicroVMLaunchOptions? = nil,
         timeoutSeconds: UInt64? = nil,
         resumeHint: inout ClaudeResumeHint?,
+        agentGetsInterrupts: Bool = false,
+        interrupted: () -> Bool = { false },
+        closesOnInterrupt: Bool = false,
+        onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
+        onStartNote: ((String) -> Void)? = nil,
+        readyAtAgentStart: Bool = false,
         onLaunched: () -> Void = {}
     ) throws {
         try runInteractiveSelection(
             project: project,
             selection: .legacy(executable: executable, hook: hook),
             arguments: arguments, rows: rows, columns: columns, resourceProfileID: resourceProfileID,
-            microVM: microVM, timeoutSeconds: timeoutSeconds, resumeHint: &resumeHint, onLaunched: onLaunched
+            microVM: microVM, timeoutSeconds: timeoutSeconds, resumeHint: &resumeHint,
+            agentGetsInterrupts: agentGetsInterrupts, interrupted: interrupted, closesOnInterrupt: closesOnInterrupt,
+            onFirstOutput: onFirstOutput, onStartNote: onStartNote, readyAtAgentStart: readyAtAgentStart,
+            onLaunched: onLaunched
         )
     }
 
@@ -70,6 +93,12 @@ extension WorkspaceCommandRun {
         microVM: MicroVMLaunchOptions? = nil,
         timeoutSeconds: UInt64? = nil,
         resumeHint: inout ClaudeResumeHint?,
+        agentGetsInterrupts: Bool = false,
+        interrupted: () -> Bool = { false },
+        closesOnInterrupt: Bool = false,
+        onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
+        onStartNote: ((String) -> Void)? = nil,
+        readyAtAgentStart: Bool = false,
         onLaunched: () -> Void = {}
     ) throws {
         // Identity launch requires a scoped operator permit, which the
@@ -131,9 +160,34 @@ extension WorkspaceCommandRun {
                 rows: rows,
                 columns: columns,
                 abandonOnInputEnd: isatty(STDIN_FILENO) == 1,
-                resumeHint: &resumeHint
+                // An agent's own Ctrl-C (Claude, Pi and Codex use it) goes
+                // to the agent. Raising SIGINT here instead killed rv and
+                // left the box running with nobody attached.
+                rawMode: agentGetsInterrupts
+                    ? { LocalTerminalRestorer.engage($0, signals: false) }
+                    : { LocalTerminalRestorer.engage($0) },
+                resumeHint: &resumeHint,
+                interrupted: interrupted,
+                closesOnInterrupt: closesOnInterrupt,
+                onFirstOutput: onFirstOutput,
+                onStartNote: onStartNote,
+                readyAtAgentStart: readyAtAgentStart
             )
         } catch {
+            // A launch the person stopped, or one the host never answered,
+            // must not start later with nobody at it (the host can be held
+            // up by a Keychain window); one the host refused left a box
+            // nobody works in. A box this start opened is closed again,
+            // over a fresh connection.
+            if case .launch(let failure)? = (error as Any) as? WorkspaceTerminalSessionFailure,
+                let fresh = closesOnInterrupt ? connected(endpoint) : nil,
+                closesAfterFailedLaunch(
+                    timedOut: failure == .timedOut, interrupted: interrupted(),
+                    othersRunning: { (try? fresh.listRuntimes().get())?.contains(where: \.running) ?? true })
+            {
+                _ = fresh.closeWorkspace()
+            }
+            if interrupted() { throw ExitCode(130) }
             throw ValidationError(text(error, resourceProfileID: resourceProfileID))
         }
         if case .exited(let status, let timedOutAfter) = outcome {

@@ -300,7 +300,9 @@ func pythonFileWrites(_ code: String) -> InterpreterWrites {
         let methods = callArguments(in: code, pattern: .pythonMethods)
     else { return InterpreterWrites(paths: [], opaque: true) }
     for arguments in functions where callOpensForWrite(arguments, unknownIsWrite: true) {
-        recordOpen(resolvingPythonName(arguments, in: code), into: &writes)
+        for resolved in resolvingPythonName(arguments, in: code) {
+            recordOpen(resolved, into: &writes)
+        }
     }
     // `p.open("w")` / `Path(x).open(mode="w")`: the method takes the mode first
     // and the receiver (the path) is not visible, so a write is unresolvable.
@@ -363,7 +365,7 @@ private func nodeFsUseIsUnmodeled(_ code: String) -> Bool {
     let residue = nodeFsResidue(code)
     return matches(residue, pattern: #"(?<![\w$])(?:fs|promises)(?![\w$])"#)
         || matches(residue, pattern: nodeFsModule)
-        || matches(residue, pattern: #"\bimport\b"#)
+        || matches(withoutPlainImports(residue), pattern: #"\bimport\b"#)
         // A writer name used as a value (`const w = writeFileSync`). It only
         // matters once the fs module is in play: `{open: true}` is data.
         || (matches(code, pattern: nodeFsModule + #"|(?<![\w$])(?:fs|promises)(?![\w$])"#)
@@ -371,6 +373,23 @@ private func nodeFsUseIsUnmodeled(_ code: String) -> Bool {
                 maskingLiteralsAndComments(residue, language: .node),
                 pattern: #"(?<![\w$])(?:\#(nodeWriterNames))(?![\w$])(?!\s*\()"#
             ))
+}
+
+/// Node modules whose import hands a program file, process or code
+/// powers the writer scan does not model.
+private let nodeUnmodeledModules =
+    #"(?:node:)?(?:fs|fs/promises|child_process|vm|module|worker_threads|inspector|cluster|repl|v8|wasi|process)"#
+
+/// `code` with each static ES import of a bare package name removed
+/// (`import {z} from "zod"`, `import "node:path"`). An import of `fs`,
+/// `child_process` and the like stays, and so does any specifier that names
+/// code by place or carries it inline (`./x.mjs`, `/tmp/x.mjs`, `file:`,
+/// `data:`, `http:`), so those still read as unmodeled.
+private func withoutPlainImports(_ code: String) -> String {
+    let specifier = #"(['"])(?!"# + nodeUnmodeledModules + #"\1)(?![^'"\n]*\.\.)(?:node:)?[@A-Za-z][\w@./-]*\1"#
+    let clause = #"(?:[\w$]+\s*,?\s*)?(?:\{[^{}]*\}|\*\s*as\s+[\w$]+)?"#
+    let pattern = #"(?<![\w$.])import\s*"# + clause + #"\s*(?:from\s*)?"# + specifier + #"\s*;?"#
+    return code.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
 }
 
 func nodeFileWrites(_ code: String) -> InterpreterWrites {

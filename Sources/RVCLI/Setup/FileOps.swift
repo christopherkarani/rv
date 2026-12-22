@@ -3,6 +3,7 @@ import RVMCP
 
 enum FileOpsError: Error, Equatable, Sendable {
     case symbolicLink
+    case writeFailed
 }
 
 struct FileOps {
@@ -37,9 +38,34 @@ struct FileOps {
         }
         let mode = posixMode(at: path) ?? 0o600
         let backup = try ConfigBackup.preserve(path, before: data, fileManager: fileManager)
-        try data.write(to: URL(fileURLWithPath: path), options: .atomic)
-        try fileManager.setAttributes([.posixPermissions: mode], ofItemAtPath: path)
+        try Self.replace(path, with: data, mode: mode)
         return backup
+    }
+
+    /// Writes `data` beside `path` created with `mode` from the start, then
+    /// renames it over `path`: a 0600 config holding keys is never readable
+    /// by others, not even between the write and a later chmod.
+    static func replace(_ path: String, with data: Data, mode: Int) throws {
+        let directory = (path as NSString).deletingLastPathComponent
+        let name = (path as NSString).lastPathComponent
+        let temporary = (directory as NSString).appendingPathComponent(".\(name).rv-\(UUID().uuidString)")
+        let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(mode))
+        guard descriptor >= 0 else { throw FileOpsError.writeFailed }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: data)
+            // The umask may have narrowed it; keep the file's own mode.
+            guard fchmod(descriptor, mode_t(mode)) == 0 else { throw FileOpsError.writeFailed }
+            try handle.close()
+        } catch {
+            try? handle.close()
+            unlink(temporary)
+            throw error
+        }
+        guard rename(temporary, path) == 0 else {
+            unlink(temporary)
+            throw FileOpsError.writeFailed
+        }
     }
 
     func isSymbolicLink(_ path: String) -> Bool {

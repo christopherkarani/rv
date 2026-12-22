@@ -63,7 +63,34 @@ enum DoctorCheckFix {
             spinner.stop()
             write(ok ? ink.doneLine("Restarted the judge pool", seconds: elapsed(since: started))
                 : "\(ink.stopped) The judge pool didn't restart\n  " + ink.detail("next: ") + ink.command("rv setup"))
+        case .stopVMs(let vms):
+            BoxHelperFix.stopVMs(vms, palette: palette)
+        case .putBackFolders(let folders):
+            // The same HOME the scan that found them used.
+            let home = CLIProcess.environment()["HOME"]
+            for folder in folders {
+                let name = DoctorEnvironment.parked(
+                    [ParkedSavedFolder(path: folder.saved, modified: nil, original: folder.original, originalFree: true)],
+                    home: home, now: Date()).first
+                let was = name?.was ?? folder.original
+                if putBack(folder, home: home) {
+                    write(ink.doneLine("Put \(was) back " + ink.detail("· nothing deleted"), seconds: elapsed(since: started)))
+                } else {
+                    write("\(ink.stopped) \(was) didn't go back: something is there now, or its box is open\n  "
+                        + ink.detail("look inside: ") + ink.command("open \(name?.path ?? folder.saved)"))
+                }
+            }
         }
+    }
+
+    /// Renames one set-aside folder back, rechecked first (macOS only).
+    static func putBack(_ folder: DoctorPutBack, home: String?) -> Bool {
+        #if os(macOS)
+        guard let home else { return false }
+        return WorkspaceHosts.putBack(saved: folder.saved, original: folder.original, home: home)
+        #else
+        return false
+        #endif
     }
 
     /// `rv setup`'s own step: rewrite and load `dev.rv.mcp-custodian`.
@@ -131,7 +158,7 @@ enum DoctorCheckFix {
             _ = try WorkspaceMicroVM.prepare(options, project: FileManager.default.currentDirectoryPath)
             return true
         } catch {
-            write("rv: \(error.message)")
+            write("\(CommandVocabulary.Glyph.stopped.rawValue) \(CLIErrorLine.sentence(error.message))")
             return false
         }
         #else

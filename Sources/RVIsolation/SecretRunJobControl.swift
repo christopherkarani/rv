@@ -24,7 +24,7 @@ struct SecretRunJobControl: Equatable {
 
     /// What rv says, once, when it shares its group.
     static let heldBackNotice =
-        "rv run: not giving the command the terminal: another process shares rv's process group "
+        "rv is not giving the command the terminal: another process shares rv's process group "
         + "(a pipeline), or the group could not be read. Ctrl-C reaches the command only through rv, "
         + "and Ctrl-Z stops rv but not the command"
 

@@ -19,15 +19,18 @@ final class BoxLaneRelay: Sendable {
     private let paths: [String]
     private let targets = Mutex<[Slot: Int]>([:])
     private let stopped = Atomic<Bool>(false)
+    private let listenerStop = ListenerStop()
     private let budget = BridgeBudget()
+    private let activity: BoxActivity?
     /// Shut with the boot relays while no session runs in a VM the holder
     /// keeps warm (``BoxWarmHolder/relaysOpen``). Each slot leads only to
     /// a live session's port: a lane closes with its session.
     private let isOpen = Atomic<Bool>(true)
 
-    private init(listeners: [Int32], paths: [String]) {
+    private init(listeners: [Int32], paths: [String], activity: BoxActivity?) {
         self.listeners = listeners
         self.paths = paths
+        self.activity = activity
     }
 
     /// The host and guest socket of every slot, lane by lane.
@@ -43,7 +46,7 @@ final class BoxLaneRelay: Sendable {
 
     /// Binds every slot's listener before returning. On failure nothing is
     /// left bound.
-    static func start(relayDirectory: String) -> Result<BoxLaneRelay, RelayError> {
+    static func start(relayDirectory: String, activity: BoxActivity? = nil) -> Result<BoxLaneRelay, RelayError> {
         var listeners: [Int32] = []
         var paths: [String] = []
         let all = sockets(relayDirectory: relayDirectory)
@@ -58,7 +61,7 @@ final class BoxLaneRelay: Sendable {
                 paths.append(entry.host)
             }
         }
-        let relay = BoxLaneRelay(listeners: listeners, paths: paths)
+        let relay = BoxLaneRelay(listeners: listeners, paths: paths, activity: activity)
         for (fd, entry) in zip(listeners, all) {
             let slot = entry.slot
             Thread.detachNewThread { [relay] in relay.acceptLoop(listener: fd, slot: slot) }
@@ -91,15 +94,13 @@ final class BoxLaneRelay: Sendable {
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         targets.withLock { $0 = [:] }
+        listenerStop.fire()
         paths.forEach { unlink($0) }
     }
 
     private func acceptLoop(listener: Int32, slot: Slot) {
         defer { Darwin.close(listener) }
-        while stopped.load(ordering: .acquiring) == false {
-            var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&descriptor, 1, 250)
-            if ready <= 0 { continue }
+        while stopped.load(ordering: .acquiring) == false, listenerStop.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
@@ -108,9 +109,9 @@ final class BoxLaneRelay: Sendable {
                 Darwin.close(client)
                 continue
             }
-            Thread.detachNewThread { [budget] in
+            Thread.detachNewThread { [budget, activity] in
                 if let upstream = connectLoopback(port: port) {
-                    SocketBridge.bridge(client: client, upstream: upstream)
+                    SocketBridge.bridge(client: client, upstream: upstream, activity: activity)
                 } else {
                     Darwin.close(client)
                 }

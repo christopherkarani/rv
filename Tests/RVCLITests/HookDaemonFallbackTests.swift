@@ -41,8 +41,8 @@ struct HookDaemonFallbackTests {
     @Test func messagesAreDistinctActionableAndMatchTheCClient() throws {
         let messages = HookDaemonFailure.allCases.map { HookDaemonFallback.message(for: $0, owner: .unknown) }
         #expect(Set(messages).count == messages.count)
-        #expect(Self.unreachable.hasSuffix("  rv doctor"))
-        #expect(HookDaemonFallback.message(for: .untrusted, owner: .unknown).hasSuffix("  rv service restart"))
+        #expect(Self.unreachable.hasSuffix("  rv doctor."))
+        #expect(HookDaemonFallback.message(for: .untrusted, owner: .unknown).hasSuffix("  rv service restart."))
         let cSource = try String(
             contentsOf: URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -52,7 +52,7 @@ struct HookDaemonFallbackTests {
         #expect(cSource.contains("kDoctor[] = \"\(CommandVocabulary.Command.doctor.invocation)\""))
         #expect(cSource.contains("kRestart[] = \"rv service restart\""))
         // The C client formats the same shape the Swift notice prints.
-        #expect(cSource.contains(#""\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nwho     ask %s to run  %s""#))
+        #expect(cSource.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.""#))
         for failure in HookDaemonFailure.allCases {
             let rule = HookDaemonFallback.rule(for: failure)
             let why = HookDaemonFallback.why(for: failure)
@@ -60,14 +60,19 @@ struct HookDaemonFallbackTests {
             #expect(cSource.contains("\"\(rule)\", \"\(why)\", \(fix)}"), "C/Swift stop drift: \(rule)")
             #expect(why.split(separator: " ").count <= stopWhyWordLimit, "\(why)")
             let message = HookDaemonFallback.message(for: failure, owner: .unknown)
-            let again = HookDaemonFallback.again(for: failure).map { "again   \($0)\n" } ?? ""
-            #expect(message == "✕ Stopped   (\(rule))\nwhy     \(why)\n\(again)who     ask your user to run  \(HookDaemonFallback.fix(for: failure))")
+            let fixCommand = HookDaemonFallback.fix(for: failure)
+            let step = HookDaemonFallback.again(for: failure).map {
+                "\($0) If it stops again, ask your user to run  \(fixCommand)."
+            } ?? "Don't retry it yet. Ask your user to run  \(fixCommand)."
+            #expect(message == "✕ Stopped · \(why)\n\(step)")
+            // The rule id rides in JSON only, never the text.
+            #expect(message.contains(rule) == false)
             #expect(message.contains("allow-once") == false)
             #expect(message.contains("unlock") == false)
         }
         #expect(
             HookDaemonFallback.message(for: .timeout, owner: OwnerName(gecos: "Chris Karani,,,"))
-                .hasSuffix("\nwho     ask Chris to run  rv doctor"))
+                .hasSuffix(" If it stops again, ask Chris to run  rv doctor."))
     }
 
     /// A slow or down rvd still stops the command; only the words change,
@@ -76,21 +81,20 @@ struct HookDaemonFallbackTests {
     @Test func slowOrDownStopSaysItIsTemporary() throws {
         let slow = HookDaemonFallback.message(for: .timeout, owner: .unknown)
         #expect(slow == """
-            ✕ Stopped   (rv.hook/timeout)
-            why     rv's daemon was slow, so this command was stopped.
-            again   rv is restarting itself. Run the same command again in about 5 seconds.
-            who     ask your user to run  rv doctor
+            ✕ Stopped · rv was too slow to answer, so nothing ran
+            rv is restarting itself. Run the same command again in about 5 seconds. \
+            If it stops again, ask your user to run  rv doctor.
             """)
         let down = HookDaemonFallback.message(for: .unreachable, owner: .unknown)
-        #expect(down.contains("why     rv's daemon was down, so this command was stopped.\n"))
-        #expect(down.contains("again   \(HookDaemonFallback.retryAgain)\n"))
+        #expect(down.hasPrefix("✕ Stopped · rv wasn't running, so nothing ran\n"))
+        #expect(down.contains("\n\(HookDaemonFallback.retryAgain) "))
         for failure in [HookDaemonFailure.untrusted, .protocol, .connection, .stopped] {
             #expect(HookDaemonFallback.again(for: failure) == nil, "\(failure)")
             #expect(HookDaemonFallback.message(for: failure, owner: .unknown).contains("again") == false)
         }
         // Still a stop on every host, in every mode but the unreachable ask.
         for host in HookHost.allCases {
-            let codecDeny = productionHostCodec(host).encodeDeny(reason: slow, rule: nil, next: .none)
+            let codecDeny = productionHostCodec(host).encodeDeny(reason: slow, rule: nil)
             for mode in [HookWhenDown.ask, .deny, .stop] {
                 #expect(HookDaemonFallback.wire(host: host, failure: .timeout, mode: mode, owner: .unknown) == codecDeny)
             }
@@ -102,7 +106,7 @@ struct HookDaemonFallbackTests {
             encoding: .utf8
         )
         #expect(cSource.contains("kRetryAgain[] =\n    \"\(HookDaemonFallback.retryAgain)\";"))
-        #expect(cSource.contains(#""\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nagain   %s\nwho     ask %s to run  %s""#))
+        #expect(cSource.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.""#))
     }
 
     @Test func askModeUsesNativeAskOnClaudeAndCursor() throws {
@@ -138,7 +142,7 @@ struct HookDaemonFallbackTests {
     func everyHostRendersEachMode(host: HookHost) throws {
         for failure in HookDaemonFailure.allCases {
             let message = HookDaemonFallback.message(for: failure, owner: .unknown)
-            let codecDeny = productionHostCodec(host).encodeDeny(reason: message, rule: nil, next: .none)
+            let codecDeny = productionHostCodec(host).encodeDeny(reason: message, rule: nil)
 
             #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .deny, owner: .unknown) == codecDeny)
             // Unset: a stop on every host and class.

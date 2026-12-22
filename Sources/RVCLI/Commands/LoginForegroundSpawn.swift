@@ -15,6 +15,21 @@ enum LoginForegroundSpawn {
     /// rv ignores Ctrl-C and Ctrl-\ while the child runs, so they reach the
     /// sign-in alone; rv then reports the child's exit.
     static func run(path: String, arguments: [String], environment: [String: String]) -> Int32? {
+        run(path: path, arguments: arguments, environment: environment, output: nil) { pid in
+            switch reap(pid, block: true) {
+            case .exited(let status): status
+            case .running, .lost: nil
+            }
+        }
+    }
+
+    /// `run` with the child's stdout and stderr on `output` (a pipe's write
+    /// end; stdin stays this terminal), and `wait` deciding how to wait for
+    /// `pid`: it returns the exit status, or nil when it could not tell.
+    static func run(
+        path: String, arguments: [String], environment: [String: String], output: Int32?,
+        wait: (pid_t) -> Int32?
+    ) -> Int32? {
         let argv = ([path] + arguments).map { strdup($0) } + [nil]
         let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer {
@@ -29,11 +44,20 @@ enum LoginForegroundSpawn {
         }
         #if canImport(Darwin)
         var attributes: posix_spawnattr_t?
+        var actions: posix_spawn_file_actions_t?
         #else
         var attributes = posix_spawnattr_t()
+        var actions = posix_spawn_file_actions_t()
         #endif
         guard posix_spawnattr_init(&attributes) == 0 else { return nil }
         defer { _ = posix_spawnattr_destroy(&attributes) }
+        guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
+        defer { _ = posix_spawn_file_actions_destroy(&actions) }
+        if let output {
+            guard posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO) == 0,
+                posix_spawn_file_actions_adddup2(&actions, output, STDERR_FILENO) == 0
+            else { return nil }
+        }
         // No POSIX_SPAWN_SETPGROUP: the child stays in the terminal's
         // foreground group. It gets an empty mask and default dispositions
         // for the two signals rv ignores meanwhile.
@@ -48,12 +72,28 @@ enum LoginForegroundSpawn {
             posix_spawnattr_setsigdefault(&attributes, &defaults) == 0
         else { return nil }
         var pid: pid_t = 0
-        guard posix_spawn(&pid, path, nil, &attributes, argv, envp) == 0 else { return nil }
+        guard posix_spawn(&pid, path, &actions, &attributes, argv, envp) == 0 else { return nil }
+        return wait(pid)
+    }
+
+    enum Reaped: Equatable {
+        case running
+        case exited(Int32)
+        /// `waitpid` failed: the child's end is unknown.
+        case lost
+    }
+
+    /// The child's exit status (128 + signal when a signal ended it); with
+    /// `block` false, `.running` while it still runs.
+    static func reap(_ pid: pid_t, block: Bool) -> Reaped {
         var status: Int32 = 0
-        while waitpid(pid, &status, 0) < 0 {
-            guard errno == EINTR else { return nil }
+        while true {
+            let reaped = waitpid(pid, &status, block ? 0 : WNOHANG)
+            if reaped == pid { break }
+            if reaped == 0 { return .running }
+            guard errno == EINTR else { return .lost }
         }
-        if status & 0o177 == 0 { return (status >> 8) & 0xff }
-        return 128 + (status & 0o177)
+        if status & 0o177 == 0 { return .exited((status >> 8) & 0xff) }
+        return .exited(128 + (status & 0o177))
     }
 }

@@ -30,10 +30,12 @@ struct Test: AsyncParsableCommand {
     var commandParts: [String] = []
 
     func run() async throws {
+        // `rv test '<command>' --json`: rv's own flags after a quoted command.
+        let trailing = try TrailingFlags.split(commandParts, verb: "test", extra: "--explain")
         try await CommandInvocation.emit(
-            kind: explain ? .testExplain : .test,
-            commandParts: commandParts,
-            format: format
+            kind: explain || trailing.extra ? .testExplain : .test,
+            commandParts: trailing.command,
+            format: trailing.applied(to: format)
         )
     }
 }

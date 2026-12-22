@@ -107,8 +107,8 @@ func denyPresentation(
     case .indeterminate(let reason):
         return incompletePresentation(reason, command: command, cause: result.cause, voice: voice)
     case .deny(let deny):
-        let card = stopCard(command: command, deny: deny, kind: .deny, unlock: unlockCode, voice: voice, host: host)
-        return cardPresentation(card, deny: deny, next: unlockHookVoiceNext(unlockCode), matched: denyMatch(from: result))
+        let card = stopCard(command: command, deny: deny, voice: voice, host: host)
+        return cardPresentation(card, deny: deny, matched: denyMatch(from: result))
     }
 }
 
@@ -132,10 +132,8 @@ func askDenyPresentation(
     case .indeterminate(let reason):
         return incompletePresentation(reason, command: command, cause: result.cause, voice: voice)
     case .deny(let deny):
-        let card = stopCard(
-            command: command, deny: deny, kind: .ask(recorded: askRecorded), unlock: unlockCode, voice: voice,
-            host: host)
-        return cardPresentation(card, deny: deny, next: unlockHookVoiceNext(unlockCode), matched: denyMatch(from: result))
+        let card = stopCard(command: command, deny: deny, voice: voice, host: host)
+        return cardPresentation(card, deny: deny, matched: denyMatch(from: result))
     }
 }
 
@@ -151,35 +149,33 @@ func fileDenyPresentation(
     case .allow:
         return nil
     case .indeterminate(let reason):
-        let notice = indeterminateStopNotice(reason, command: nil, cause: result.cause, voice: voice)
-        return HookDenyPresentation(reason: noticeText(notice, path: path), nextText: notice.who)
+        var notice = indeterminateStopNotice(reason, command: nil, cause: result.cause, voice: voice)
+        notice.subject = path.map(hookDenyPathPreview)
+        return noticePresentation(notice)
     case .deny(let deny):
-        var card = stopCard(command: nil, deny: deny, kind: .deny, unlock: nil, voice: voice, host: host)
-        card.fact = path.map(hookDenyPathPreview)
-        return cardPresentation(card, deny: deny, next: .none, matched: denyMatch(from: result))
+        var card = stopCard(command: nil, deny: deny, voice: voice, host: host)
+        card.subject = path.map(hookDenyPathPreview)
+        return cardPresentation(card, deny: deny, matched: denyMatch(from: result))
     }
 }
 
 /// A rule's stop in its two voices, and the one text for hosts that show
 /// one (`StopCard.sharedText`).
-func cardPresentation(
-    _ card: StopCard, deny: Deny, next: HookVoiceNext, matched: RuleMatch? = nil
-) -> HookDenyPresentation {
+func cardPresentation(_ card: StopCard, deny: Deny, matched: RuleMatch? = nil) -> HookDenyPresentation {
     HookDenyPresentation(
         reason: card.sharedText,
         rule: deny.ruleID,
-        next: next,
         matched: matched,
-        nextText: card.youLines.joined(separator: "; "),
+        nextText: card.youLine,
         agentText: card.agentText,
         personText: card.personText
     )
 }
 
-private func noticeText(_ notice: StopNotice, path: FileToolPath?) -> String {
-    var notice = notice
-    notice.subject = path.map(hookDenyPathPreview)
-    return notice.text
+/// A stop that is not one rule's deny, in its two voices.
+func noticePresentation(_ notice: StopNotice) -> HookDenyPresentation {
+    HookDenyPresentation(
+        reason: notice.text, nextText: notice.you, agentText: notice.text, personText: notice.personText)
 }
 
 /// An unfinished evaluation: the indeterminate stop, never an allow.
@@ -189,8 +185,7 @@ private func incompletePresentation(
     cause: StopCause? = nil,
     voice: StopVoice
 ) -> HookDenyPresentation {
-    let notice = indeterminateStopNotice(reason, command: command, cause: cause, voice: voice)
-    return HookDenyPresentation(reason: notice.text, nextText: notice.who)
+    noticePresentation(indeterminateStopNotice(reason, command: command, cause: cause, voice: voice))
 }
 
 private func denyMatch(from result: EvaluationResult) -> RuleMatch? {

@@ -370,7 +370,7 @@ EOF
   done
   if [[ "$warm" -ne 1 ]]; then
     if [[ -f "/Library/Application Support/RV/peer-trust.json" ]] \
-      && grep -q '(rv.hook/untrusted)' "$PROOF_ROOT/warm.out" 2>/dev/null; then
+      && grep -q "rv's background service failed its identity check" "$PROOF_ROOT/warm.out" 2>/dev/null; then
       fail "admin trust manifest is installed, so the unpinned proof rvd is correctly rejected; run this proof on a manifest-free machine (as CI does) or with an admin-pinned current daemon"
     fi
     printf 'host-attach-proof: rvd.err\n' >&2
@@ -496,10 +496,10 @@ obj = json.loads(text.splitlines()[-1])
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = str(obj.get("reason") or "")
-# Stop card: harm headline, no command echo, one You line.
+# Plain stop card: harm headline, the command, a safer way, no ask.
 def is_reset_hard_stop(text):
     return (text.startswith("\u2715 Stopped \u00b7 ") and "changes you haven't committed" in text
-            and "\nYou:     " in text and "git reset --hard" not in text)
+            and "\n  git reset --hard" in text and "Safer  git stash" in text and "rv unlock" not in text)
 if not is_reset_hard_stop(reason) or obj.get("rule", "core.git/reset-hard") != "core.git/reset-hard":
     raise SystemExit("reason=%r" % reason)
 PY
@@ -533,10 +533,10 @@ if st != 2:
 obj = json.loads(text.splitlines()[-1])
 if obj.get("decision") != "block":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
-# Stop card: harm headline, no command echo, one You line.
+# Plain stop card: harm headline, the command, a safer way, no ask.
 def is_reset_hard_stop(text):
     return ("\u2715 Stopped \u00b7 " in text and "changes you haven't committed" in text
-            and "\nYou:     " in text and "git reset --hard" not in text)
+            and "\n  git reset --hard" in text and "Safer  git stash" in text and "rv unlock" not in text)
 reason = str(obj.get("reason") or "")
 if not reason.startswith("\u2715 Stopped \u00b7 ") or not is_reset_hard_stop(reason):
     raise SystemExit("reason=%r" % obj.get("reason"))

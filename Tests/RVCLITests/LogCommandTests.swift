@@ -386,13 +386,15 @@ struct LogCommandTests {
         #expect(parsed.runID == "cc8a1" && parsed.all)
     }
 
-    @Test("the read's time is shown grey in brackets when asked for")
+    @Test("the read's time is shown grey in brackets when asked for, and only from 100 ms")
     func timed() throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         let text = try LogRun.output(home: home, query: LogQuery(), json: false, palette: colorOffPalette,
                                      columns: 80, now: Self.now, calendar: Self.utc, timed: true)
-        #expect(text.wholeMatch(of: /> Nothing stopped, nothing would stop in the last 7 days\. \[\d+(ms|\.\ds)\]\n/) != nil)
+        // A quick read shows no time (never `[3ms]`); a slow one shows `[0.4s]`.
+        #expect(text.wholeMatch(of: /> Nothing stopped, nothing would stop in the last 7 days\.( \[\d+(\.\d)?s\])?\n/) != nil)
+        #expect(text.contains("ms]") == false)
     }
 
     static let runGolden = """

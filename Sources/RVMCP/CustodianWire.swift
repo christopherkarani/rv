@@ -12,12 +12,19 @@ public enum MCPMACPurpose: String, Sendable, Codable, CaseIterable {
 
 public enum MCPCustodianRequest: Sendable, Equatable, Codable {
     case status
-    case mac(purpose: MCPMACPurpose, fields: [String], createIfMissing: Bool)
+    /// `freshReason`: end any reusable authentication and read the key
+    /// for this signature with a sheet saying it, in this one request, so
+    /// no other key use can land between the two (or stand in for the
+    /// sheet). Nil reuses the window as before; the bytes are unchanged then.
+    case mac(purpose: MCPMACPurpose, fields: [String], createIfMissing: Bool, freshReason: String? = nil)
     case verify(candidate: String?, purpose: MCPMACPurpose, fields: [String])
     /// Invalidate any reusable authentication in the custodian, so the
     /// next key use in this operation prompts exactly once. Prompt-free
-    /// itself; answers with `.status`.
-    case beginFreshAuth
+    /// itself; answers with `.status`. `reason` finishes the Touch ID
+    /// sheet's sentence for that key use ("RVApprovals is trying to
+    /// <reason>."); nil keeps the custodian's own words. Optional, so the
+    /// bytes of a request without one are what they were.
+    case beginFreshAuth(reason: String? = nil)
 }
 
 public enum MCPCustodianError: String, Sendable, Equatable, Codable {
@@ -88,13 +95,28 @@ public enum MCPCustodianWire {
     public static let maximumFields = 16
     public static let maximumFieldBytes = 64 * 1024
     public static let maximumCandidateBytes = 128
+    /// Fresh signing whose words the custodian would refuse.
+    public static let defaultFreshReason = "sign an rv change"
+    /// The Touch ID sheet's words: one short line.
+    public static let maximumReasonCharacters = 80
 
     public static func isValid(_ request: MCPCustodianRequest) -> Bool {
         switch request {
-        case .status, .beginFreshAuth: true
-        case .mac(_, let fields, _): isValid(fields: fields, candidate: nil)
+        case .status: true
+        case .beginFreshAuth(let reason): reason.map(isValid(reason:)) ?? true
+        case .mac(_, let fields, _, let freshReason):
+            isValid(fields: fields, candidate: nil) && (freshReason.map(isValid(reason:)) ?? true)
         case .verify(let candidate, _, let fields): isValid(fields: fields, candidate: candidate)
         }
+    }
+
+    /// One printable line of at most `maximumReasonCharacters`: no control
+    /// characters, so a caller cannot push its own lines into the sheet.
+    static func isValid(reason: String) -> Bool {
+        let unprintable: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
+        let scalars = reason.unicodeScalars
+        return scalars.isEmpty == false && scalars.count <= maximumReasonCharacters
+            && scalars.allSatisfy { unprintable.contains($0.properties.generalCategory) == false }
     }
 
     static func isValid(fields: [String], candidate: String?) -> Bool {

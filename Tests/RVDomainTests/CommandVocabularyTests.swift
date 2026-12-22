@@ -21,7 +21,7 @@ struct CommandVocabularyTests {
 
     @Test func sixGlyphsWithTheirWords() {
         let pairs = CommandVocabulary.Glyph.allCases.map { "\($0.rawValue) \($0.word)" }
-        #expect(pairs == ["◆ rv", "✕ Stopped", "◐ Watched", "✓ Done", "→ Next", "⏺ Asks"])
+        #expect(pairs == ["◆ rv", "✕ Stopped", "◐ Watched", "✓ Done", "> Next", "⏺ Asks"])
         let events = CommandVocabulary.Glyph.allCases.compactMap { glyph in glyph.eventWord.map { "\(glyph.rawValue) \($0)" } }
         #expect(events == ["✕ stopped", "◐ would stop", "✓ ran", "⏺ asks"])
     }
@@ -104,5 +104,21 @@ struct CommandVocabularyTests {
         #expect(CommandVocabulary.expand(["log", "--all"]) == .unchanged)
         #expect(CommandVocabulary.expand(["explain", "why"]) == .unchanged)
         #expect(CommandVocabulary.expand([]) == .unchanged)
+    }
+
+    /// `rv auth codex login` is the spelling rv shows (Chris, 2026-12-20);
+    /// `rv auth login codex` still runs the same command.
+    @Test func authTakesTheAppFirst() {
+        #expect(CommandVocabulary.expand(["auth", "codex", "login"]) == .expanded(["login", "connect", "codex"]))
+        #expect(CommandVocabulary.expand(["auth", "codex", "login"]) == CommandVocabulary.expand(["auth", "login", "codex"]))
+        #expect(CommandVocabulary.expand(["auth", "claude", "logout"]) == .expanded(["login", "logout", "claude"]))
+        #expect(CommandVocabulary.expand(["auth", "github", "status"]) == .expanded(["login", "check", "github"]))
+        #expect(CommandVocabulary.expand(["auth", "codex", "login", "--device-code"])
+            == .expanded(["login", "connect", "codex", "--device-code"]))
+        // A flag or another verb in the app's place stays where it was typed.
+        #expect(CommandVocabulary.appFirst(["auth", "--json", "login"]) == ["auth", "--json", "login"])
+        #expect(CommandVocabulary.appFirst(["auth", "login", "logout"]) == ["auth", "login", "logout"])
+        #expect(CommandVocabulary.appFirst(["auth", "list", "status"]) == ["auth", "list", "status"])
+        #expect(CommandVocabulary.appFirst(["auth", "codex"]) == ["auth", "codex"])
     }
 }
