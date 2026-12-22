@@ -31,6 +31,7 @@ public enum PackToolNames {
         "redis-cli": "database.redis",
         "docker compose": "containers.compose",
         "docker-compose": "containers.compose",
+        "tf": "infrastructure.terraform",
         "tofu": "infrastructure.terraform",
         "opentofu": "infrastructure.terraform",
         "github": "platform.github",
@@ -40,7 +41,7 @@ public enum PackToolNames {
         "github actions": "cicd.github_actions",
         "gitlab ci": "cicd.gitlab_ci",
         "cloudflare": "dns.cloudflare",
-        "wrangler": "cdn.cloudflare_workers",
+        "wrangler": "dns.cloudflare",
         "1password": "secrets.onepassword",
         "op": "secrets.onepassword",
         "aws secrets": "secrets.aws_secrets",
@@ -54,6 +55,8 @@ public enum PackToolNames {
         "npm": "package_managers",
         "pip": "package_managers",
         "packages": "package_managers",
+        "dns": "dns.generic",
+        "strict-git": "strict_git",
     ]
 
     /// Every name → pack id, aliases first.

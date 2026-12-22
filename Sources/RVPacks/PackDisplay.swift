@@ -4,7 +4,7 @@ import RVDomain
 /// The words `rv protect` shows for a pack (mockup
 /// https://claude.ai/artifact/SWuCunYJVTBKNGmwj42E8V, approved 18 Dec
 /// 2026): a name a person says (`Files`, `AWS`, `GitHub`), the kind it is
-/// listed under in `rv protect --all`, a short grey line of what it stops,
+/// listed under in `rv packs`, a short grey line of what it stops,
 /// and the commands that show the tool is on this Mac. Data only; a pack
 /// missing here falls back to its own display name and description.
 public enum PackDisplay {
@@ -14,6 +14,7 @@ public enum PackDisplay {
         "core.git": "Git",
         "system.disk": "Disks",
         "cloud.aws": "AWS",
+        "remote.ssh": "SSH",
         "cloud.gcp": "Google Cloud",
         "cloud.azure": "Azure",
         "platform.github": "GitHub",
@@ -26,6 +27,7 @@ public enum PackDisplay {
         "storage.gcs": "Cloud Storage",
         "storage.azure_blob": "Azure Blob",
         "containers.compose": "Compose",
+        "kubernetes.kubectl": "Kubernetes",
         "secrets.onepassword": "1Password",
         "secrets.doppler": "Doppler",
         "secrets.vault": "Vault",
@@ -46,7 +48,7 @@ public enum PackDisplay {
         "package_managers": "npm, pip and more",
     ]
 
-    /// `rv protect --all`'s groups, in the order shown. A category not
+    /// `rv packs`'s groups, in the order shown. A category not
     /// listed goes last under its own name.
     public static let kinds: [(name: String, categories: [String])] = [
         ("Your Mac", ["core", "system", "strict_git"]),
@@ -143,7 +145,11 @@ public enum PackDisplay {
         "infrastructure.terraform": "covers OpenTofu (tofu) too",
         "database.redis": "covers Valkey too",
         "database.mysql": "covers MariaDB too",
-        "containers.docker": "covers docker compose's commands through Compose",
+        "containers.docker": "covers docker compose too",
+        "kubernetes.kubectl": "covers kubectl, Helm and Kustomize",
+        "cloud.aws": "covers S3, Route53, CloudFront, load balancers, queues, SES, secrets and API Gateway",
+        "cloud.gcp": "covers Cloud Storage, BigQuery and Apigee too",
+        "dns.cloudflare": "covers DNS and Workers",
     ]
 
     /// The name shown for `id`, else `fallback` (the pack's own name).
@@ -151,7 +157,7 @@ public enum PackDisplay {
         names[id.rawValue] ?? fallback
     }
 
-    /// The kind `category` is listed under in `rv protect --all`.
+    /// The kind `category` is listed under in `rv packs`.
     public static func kind(of category: String) -> String? {
         kinds.first { $0.categories.contains(category) }?.name
     }

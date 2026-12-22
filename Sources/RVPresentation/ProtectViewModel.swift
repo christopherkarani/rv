@@ -11,12 +11,15 @@ public struct ProtectOverview: Equatable, Sendable {
         public var stops: String?
         public var checks: Int
         public var requiredByTeam: Bool
+        /// `1 of 9 packs on`, when only some of the tool's packs are.
+        public var part: String?
 
-        public init(name: String, stops: String?, checks: Int, requiredByTeam: Bool = false) {
+        public init(name: String, stops: String?, checks: Int, requiredByTeam: Bool = false, part: String? = nil) {
             self.name = name
             self.stops = stops
             self.checks = checks
             self.requiredByTeam = requiredByTeam
+            self.part = part
         }
     }
 
@@ -91,38 +94,6 @@ public struct ProtectOverview: Equatable, Sendable {
 
     /// Tools on, counting both groups.
     public var toolCount: Int { fromTheStart.count + added.count }
-}
-
-/// `rv protect --all`: every tool, grouped by kind.
-public struct ProtectCatalog: Equatable, Sendable {
-    public struct Entry: Equatable, Sendable {
-        public var name: String
-        public var on: Bool
-
-        public init(name: String, on: Bool) {
-            self.name = name
-            self.on = on
-        }
-    }
-
-    public struct Kind: Equatable, Sendable {
-        public var name: String
-        public var tools: [Entry]
-
-        public init(name: String, tools: [Entry]) {
-            self.name = name
-            self.tools = tools
-        }
-    }
-
-    public var kinds: [Kind]
-
-    public init(kinds: [Kind]) {
-        self.kinds = kinds
-    }
-
-    public var total: Int { kinds.reduce(0) { $0 + $1.tools.count } }
-    public var on: Int { kinds.reduce(0) { $0 + $1.tools.filter(\.on).count } }
 }
 
 /// What one tool stops: `rv protect redis` when it is already on, and

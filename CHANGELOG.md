@@ -15,11 +15,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Boxes start with your keys and servers. An agent that needs a key says so and carries on; you get one notification, and a key or server you add reaches it without a restart. The Mac cage gets the same keys as the VM.
 - Analytics show where people drop off: an install that fails (and the step it stopped at), the first time rv stops an agent, each box start (Ready or what stopped it, and how long it took), uninstalls, and which rv commands get used, fail or aren't known. Names and counts only: never a command, path or project name. `DO_NOT_TRACK=1` or `RV_ANALYTICS=0` turns analytics off, as `"analytics": {"enabled": false}` in config does.
 - `rv hooks`: every agent on one board, with whether rv's hook is live there. `rv hooks codex` opens one agent, `rv hooks codex watch 30m` lets it run and logs what rv would have stopped, then turns itself back on. `rv hooks fix` puts a lost hook back. An agent can read the board and turn blocking on, never off.
+- `rv packs` is the full list of tools rv knows. Type a name (`k8s`, `tf`), a kind (`database`) or a command you're worried about (`drop table`), see what stops and what still runs, and press Enter to turn it on. Tab marks several. It only ever turns protection on.
 
 ### Changed
 
 - `rv box list` stays open at your terminal: see what each agent is doing, open a box, tick some, close them in place. The count is right, a folder hidden behind a dead box comes first, and what rv's own tests left is one grey line that rv clears by itself.
 - `rv box close` works on boxes that broke: it puts back files hidden behind a dead box, and frees a folder whose box lost its disk, keeping that box's changes in a disk image.
+- One name is all of a tool: `rv protect aws` turns on its nine packs and tests each one, and `rv protect aws off` turns them all off. A pack id, `rv protect cloud.aws`, is still that pack alone.
+- `rv protect` lists only the commands that really stop, and says so when rv is only watching.
 - Every app has one `rv` MCP entry instead of one per server, so adding or removing a server reaches agents that are already running.
 - A tool whose wording changed keeps running on the wording you accepted.
 - An agent's `rv run npm test` (and `op run -- …`, `varlock run -- …`) is judged by what the script runs, like `npm test` alone. It used to stop as a script rv can't follow.
