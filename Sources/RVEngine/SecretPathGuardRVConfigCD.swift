@@ -63,10 +63,11 @@ extension SecretPathGuard {
         for segment in region {
             let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { continue }
-            // `find . \( -name a -o -name b \)`: find's own grouping words.
-            let core = droppingPlainInput(
+            // `find . \( -name a -o -name b \)`: find's own grouping words,
+            // which the matching view may spell bare (`find . ( -name a )`).
+            let core = blankingFindGroups(droppingPlainInput(
                 trimmed.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: "")
-                    .replacingOccurrences(of: "\\(", with: "  ").replacingOccurrences(of: "\\)", with: "  "))
+                    .replacingOccurrences(of: "\\(", with: "  ").replacingOccurrences(of: "\\)", with: "  ")))
             guard core.contains(where: { "`()<>{};&\n".contains($0) }) == false else { return false }
             for stage in core.split(separator: "|", omittingEmptySubsequences: false) {
                 switch stageReads(String(stage), folder: folder) {
@@ -77,6 +78,22 @@ extension SecretPathGuard {
             }
         }
         return true
+    }
+
+    /// `text` with each `(` or `)` that stands as a word of its own blanked,
+    /// when `find` leads it: find's grouping, not a subshell. A paren glued
+    /// to anything (`(cat x`, `$(…)`, `<(…)`) stays and keeps the region.
+    private static func blankingFindGroups(_ text: String) -> String {
+        let words = text.split(separator: " ", omittingEmptySubsequences: true)
+        guard words.first == "find" else { return text }
+        var chars = Array(text)
+        let stageEnd = chars.firstIndex(of: "|") ?? chars.endIndex
+        for index in chars[..<stageEnd].indices where chars[index] == "(" || chars[index] == ")" {
+            let before = index == chars.startIndex || chars[index - 1] == " "
+            let after = index + 1 == chars.endIndex || chars[index + 1] == " "
+            if before, after { chars[index] = " " }
+        }
+        return String(chars)
     }
 
     private enum StageReading { case reads, leaves, other }

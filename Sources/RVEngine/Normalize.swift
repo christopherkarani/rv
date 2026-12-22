@@ -86,8 +86,8 @@ func applyRoleAwareQuotesDetailed(
     // masks like a grep pattern; file operands stay visible for the parser.
     var sedScriptPending = false
     // `rv test|why|explain CMD`: rv only reads CMD, so its words are data
-    // like echo's (`rvReadsCommand`). Only a literal head counts: a dynamic
-    // one (`$B/rv`) may be any program.
+    // like echo's (`rvReadsCommand`). Only a head spelled out counts
+    // (`isRVNamedHead`): a dynamic one (`$B/rv`) may be any program.
     var rvSubcommandPending = false
     var rvReadsCommand = false
     let unquotedDataMaskSafe = tokens.contains { tokenHasShellMeta($0.lexeme) } == false
@@ -123,7 +123,7 @@ func applyRoleAwareQuotesDetailed(
             case nil: commandBase = basename(head)
             }
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = rvHeadsTrusted && isLiteralRVHead(head)
+            rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(head)
             continue
         }
         if tokens[index].wasAnsiC,
@@ -184,13 +184,13 @@ func applyRoleAwareQuotesDetailed(
                 if let command = next {
                     commandBase = command
                     sedScriptPending = (command == "sed")
-                    rvSubcommandPending = rvHeadsTrusted && isLiteralRVHead(decoded)
+                    rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(decoded)
                 }
                 continue
             }
             commandBase = basename(decoded)
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = rvHeadsTrusted && isLiteralRVHead(decoded)
+            rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(decoded)
             continue
         }
 

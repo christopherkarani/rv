@@ -189,9 +189,8 @@ func maskGitConfigAssignment(_ decoded: String) -> String? {
     return prefix + String(repeating: " ", count: max(valueCount, 1))
 }
 
-/// A head that names rv itself in plain text (`rv`, `~/.local/bin/rv`,
-/// `.build/debug/rv`). A dynamic head (`$B/rv`) may expand to any program,
-/// so it never counts.
+/// A head that names rv itself in plain text (`rv`, `~/.local/bin/rv`).
+/// A dynamic head (`$B/rv`) may expand to any program, so it never counts.
 func isLiteralRVHead(_ head: String) -> Bool {
     if head == "rv" || rvInstallHeads.contains(head) { return true }
     return matches(head, pattern: #"^/(Users|home)/[A-Za-z0-9._-]+/\.local/bin/rv$"#)
@@ -201,10 +200,27 @@ func isLiteralRVHead(_ head: String) -> Bool {
 /// (`./rv`, `/tmp/rv`) may be any program.
 private let rvInstallHeads: Set<String> = ["~/.local/bin/rv", "/usr/local/bin/rv", "/opt/homebrew/bin/rv"]
 
+/// A head whose quoted words pack fix 4 reads as data (`rv why '…'`):
+/// rv's own (`isLiteralRVHead`), `rv-cli`, or a path spelled out whose file
+/// name is `rv` or `rv-cli` (a dev build's `.build/debug/rv`, `./rv-cli`).
+/// A dynamic head (`$B/rv`) never counts; one a literal assignment in the
+/// same command names is written out before this reads it
+/// (`resolvingLiteralAssignments`). Such a path may be another program,
+/// whose own file rv never reads either: only its quoted words are data.
+func isRVNamedHead(_ head: String) -> Bool {
+    if isLiteralRVHead(head) || head == "rv-cli" { return true }
+    guard head.contains("/"), head.hasSuffix("/") == false,
+          head.contains(where: { "$`*?[]{}\\'\"=".contains($0) }) == false,
+          head.dropFirst().contains("~") == false
+    else { return false }
+    let name = head.split(separator: "/").last.map(String.init) ?? head
+    return name == "rv" || name == "rv-cli"
+}
+
 /// False when the command can make a bare `rv` mean another program: a
 /// PATH change, an alias, a function, `hash -p`, or a sourced file.
 func rvHeadIsTrusted(_ text: String) -> Bool {
-    matches(text, pattern: #"PATH\s*\+?=|\b(alias|function|enable|source)\b|\bhash\s+-|(^|[\s;&|(])rv\s*\(|(^|[\s;&|(])\.\s"#) == false
+    matches(text, pattern: #"PATH\s*\+?=|\b(alias|function|enable|source)\b|\bhash\s+-|(^|[\s;&|(])rv(-cli)?\s*\(|(^|[\s;&|(])\.\s"#) == false
 }
 
 /// rv subcommands whose operands are a command rv only reads and judges,

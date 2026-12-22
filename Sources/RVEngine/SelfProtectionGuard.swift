@@ -480,6 +480,8 @@ private func isWeakeningInvocation(_ rawArgv: [String], headMayBeRV: Bool) -> Bo
 /// passthrough command could capture (`rv allow-once mint rm x --help`
 /// mints), and nothing a shell expands. Anything else stays judged.
 private func isHelpPageRequest(_ args: ArraySlice<String>) -> Bool {
+    // `--all` after the help flag asks for the full page (`rv keys --help --all`).
+    let args = args.last == "--all" ? args.dropLast() : args
     guard let last = args.last, last == "--help" || last == "-h" else { return false }
     let words = args.dropLast()
     guard (1...2).contains(words.count) else { return false }
@@ -737,9 +739,11 @@ private func isWeakeningSub(
         // only tighten or read, but like pause every form stays the owner's.
         return true
     case "auto":
-        // `rv auto on` only adds the judge's stops; bare `rv auto` reads.
-        // `off`, or any other or unmodelled word, is the owner's.
-        return sub != "on" || tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
+        // `rv auto on` only adds the judge's stops; bare `rv auto` reads,
+        // and so does `rv auto status` (the CLI refuses the word and
+        // changes nothing). `off`, or any other or unmodelled word, is the
+        // owner's.
+        return (sub != "on" && sub != "status") || tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
     case "hooks", CommandVocabulary.Alias.agents.rawValue:
         // `rv hooks` and `rv hooks <agent>` read, `fix` writes rv's own
         // hook back, `<agent> on` tightens. Every other word (watch, off, a

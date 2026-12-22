@@ -81,10 +81,15 @@ enum SecretPathGuard {
     ) -> RuleMatch? {
         var view = matchingView
         if includeMetadata == false {
-            let atTop = TopLevelSegments(view: matchingView, pieces: topLevel ?? [])
-            view = blankingUnconsumedListings(memo.segments(of: view), in: view, atTop: atTop)
-            view = blankingReadableRVLogs(memo.segments(of: view), in: view, atTop: atTop)
-            view = blankingRVConfigCD(memo.segments(of: view), in: view, atTop: atTop)
+            // Read with each run-time date written as the digits it prints
+            // (`decisions/$(date +%F).jsonl`); only what the readers blank
+            // comes back, the rest stays as typed.
+            let dated = writingRunTimeDates(view)
+            let atTop = TopLevelSegments(view: dated, pieces: (topLevel ?? []).map(writingRunTimeDates))
+            var read = blankingUnconsumedListings(memo.segments(of: dated), in: dated, atTop: atTop)
+            read = blankingReadableRVLogs(memo.segments(of: read), in: read, atTop: atTop)
+            read = blankingRVConfigCD(memo.segments(of: read), in: read, atTop: atTop)
+            view = dated == view ? read : keepingBlanks(of: read, from: dated, in: view)
         }
         let segments = memo.segments(of: view)
         func scan(_ haystack: String, treatOverflowAsDenial: Bool, memo: inout EvaluationMemo) -> RuleMatch? {

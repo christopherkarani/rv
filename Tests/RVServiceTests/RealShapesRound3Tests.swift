@@ -134,9 +134,10 @@ struct RealShapesRound3Tests {
             "cd HOME/.local/bin; python3 - <<'EOF'\nopen('rv','w').write('x')\nEOF",
             // Options that make stdin the program after all.
             // A module named by place or carried inline is code rv cannot read.
-            // Only rv's own binary judges words without running them.
-            "./rv test 'rm -rf ~'",
-            "/tmp/rv test 'rm -rf ~'",
+            // A head named rv by its path judges words as rv does (week 28,
+            // flips/matcher-week.md); what runs beside it is still read.
+            "./rv test 'x' && rm -rf ~",
+            "/tmp/rv test \"$(rm -rf ~)\"",
             "PATH=/tmp/rv-r3 rv test 'rm -rf ~'",
             "rv() { sh -c \"$2\"; }; rv test 'rm -rf ~'",
             // A mktemp name is a temporary folder only as mktemp makes it.
