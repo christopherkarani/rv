@@ -268,8 +268,19 @@ private struct Reader {
             { return true }
             let place = #"(?:/(?:Users|home|root|Volumes|mnt|media|srv|Applications|private|var|opt)(?=[/'"])|~/|\$HOME/|\$\{HOME\}/|\.\.(?=[/'"]))"#
             let found = groups(#"(?<![\w./~$}-])("# + place + #"[^\s'"`;|&<>(){},\\]*)"#, skippingHeads: true)
-            return found.contains { UnreadWriteScan.landing($0, project: project) == .outside }
+            return (found + assignedPaths()).contains { UnreadWriteScan.landing($0, project: project) == .outside }
         }
+    }
+
+    /// Paths the shell hands a program in a name (`OUT=/data/x python3 -c …`),
+    /// under any root: before the program's own text a leading `/` is a path,
+    /// not a route or a regex. Not a search list (`PATH=/a:/b`), nor the
+    /// system's folders, which `HardStopScan` checks beside a write.
+    private mutating func assignedPaths() -> [String] {
+        let program = groups(#"^([\s\S]*?)(?:<<|\s-(?:c|e|p|-eval|-print)\b)"#, in: written).first
+        return groups(
+            #"(?:^|[\s;&|(])[A-Za-z_]\w*=["']?(/(?!(?:usr|bin|sbin|lib\w*|etc|dev|proc|sys|nix|System|Library)\b)[^\s"'`;|&<>(){},\\:]++)(?!:)"#,
+            in: program ?? written)
     }
 
     // MARK: Names

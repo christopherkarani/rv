@@ -96,6 +96,29 @@ struct UnreadWriteScanTests {
         #expect(HardStopScan.hit(in: text, project: Self.project) != nil, "\(text)")
     }
 
+    @Test("a path the shell hands the program in a name is outside under any root", arguments: [
+        "OUT=/data/x python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'",
+        "OUT=\"/data/x\" node -e 'require(\"fs\").writeFileSync(process.env.OUT,\"x\")'",
+        "export OUT=/workspace2/x && python3 - <<'E'\nimport os\nopen(os.environ['OUT'],'w')\nE",
+        "OUT=/data/x; python3 - \"$OUT\" <<'E'\nimport sys\nopen(sys.argv[1],'w')\nE",
+        "OUT=/etc/hosts python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'",
+    ])
+    func aPathHandedOverIsOutside(_ text: String) {
+        #expect(HardStopScan.hit(in: text, project: Self.project) != nil, "\(text)")
+    }
+
+    @Test("project and temp paths, search lists and a program's own routes run", arguments: [
+        "OUT=/work/app/x python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'",
+        "OUT=/tmp/x python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'",
+        "PATH=/tools/bin:$PATH python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"x\")' a",
+        "OUT=/data/x python3 -c 'import os; print(open(os.environ[\"OUT\"]).read())'",
+        "python3 - a <<'E'\nimport sys\nroute='/api/users'\nopen(sys.argv[1],'w').write(route)\nE",
+        "node -e 'const re=/data/g; require(\"fs\").writeFileSync(process.argv[1],\"x\".replace(re,\"\"))' a",
+    ])
+    func aNamedPathThatIsNoOutsideWriteRuns(_ text: String) {
+        #expect(HardStopScan.hit(in: text, project: Self.project) == nil, "\(text)")
+    }
+
     @Test("a program in home that only reads, or runs, changes nothing there", arguments: [
         python("import os\nprint(open(os.environ['HOME']+'/x').read())"),
         "$HOME/bin/tool --check",
