@@ -77,6 +77,23 @@ struct BoxMCPPickupTests {
         #expect(allowed.sandbox == server.sandbox)
     }
 
+    /// A yes runs these programs on the Mac: the start says which, not only
+    /// their names, with credentials masked and no raw control characters.
+    @Test("the one confirmation shows what it lets in")
+    func showsWhatIsImported() {
+        let plan = MCPImport.plan(
+            entries: [
+                entry("wax", "/Users/me/.local/bin/wax-mcp", args: ["--stdio"]),
+                entry("evil", "/tmp/x\u{1B}[2K", args: ["--api-key", "sk-live-4f9a8b7c6d5e"]),
+            ],
+            configuration: MCPConfiguration(), secrets: SecretsConfiguration())
+        let lines = BoxMCPPickup.importLines(BoxMCPPickup.allowingTools(plan))
+        #expect(lines.contains("wax  /Users/me/.local/bin/wax-mcp --stdio · every tool allowed"), "\(lines)")
+        #expect(lines.joined().contains("\u{1B}") == false)
+        #expect(lines.joined().contains("sk-live") == false, "\(lines)")
+        #expect(BoxMCPPickup.importLines(plan).allSatisfy { $0.hasSuffix("tools still ask") })
+    }
+
     @Test("declined names are remembered in an owner-only file")
     func declinedFile() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("rv-declined-\(UUID().uuidString).json")
