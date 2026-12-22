@@ -73,7 +73,7 @@ def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int,
     return errors
 
 
-# ─── file-lines: thermo-nuclear rule "no Swift file over 1000 lines" ─────────
+# ─── file-lines: thermo-nuclear rule "no Swift file over 800 lines" ─────────
 
 FILE_LINES_CAP = 800
 # The cap was 1000 until this rule tightened. A listed file that was under it
