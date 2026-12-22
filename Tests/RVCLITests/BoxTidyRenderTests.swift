@@ -60,12 +60,12 @@ struct BoxTidyRenderTests {
     @Test func holdsSayWhyAndWhatNext() {
         #expect(BoxTidyRender.holdText(.boxBusy(project: "/Users/chris/code/app"), home: Self.home) == """
               ◐ Nothing moved: the box for ~/code/app is still starting.
-              → run it again once that box is open: rv box tidy
+              > run it again once that box is open: rv box tidy
 
             """)
         #expect(BoxTidyRender.holdText(.attachedUnknown, home: Self.home) == """
               ✕ Nothing moved: rv could not read which images are in use.
-              → rv doctor
+              > rv doctor
 
             """)
     }
@@ -74,13 +74,13 @@ struct BoxTidyRenderTests {
         #expect(BoxTidyRender.done(BoxTidyOutcome(moved: 3, stayed: 2)) == """
               ✓ Tidied · trash empties in 7 days
               ◐ 2 could not move: still in use or on another disk.
-              → rv workspace leftovers
+              > rv workspace leftovers
 
             """)
     }
 
     @Test func noTerminalNamesTheYesFlag() {
-        #expect(BoxTidyRender.notAsked == "  → nothing changed; to tidy: rv box tidy --yes\n")
+        #expect(BoxTidyRender.notAsked == "  > nothing changed; to tidy: rv box tidy --yes\n")
     }
 
     /// Something a box claimed after the yes is left alone, and said so.
@@ -100,8 +100,8 @@ struct BoxTidyRenderTests {
             Issue.record("tidy --all must be refused")
             return
         }
-        #expect(refusal.text == "✕ rv box tidy has no --all option.\n  → rv box tidy\n")
+        #expect(refusal.text == "✕ rv box tidy has no --all option.\n  > rv box tidy\n")
         #expect(BoxPlan.checkFlags(linux: true, mac: false, profile: nil, target: .tidy(yes: false))?.text
-            == "✕ rv box tidy takes no --linux, --mac or --profile.\n  → rv box tidy\n")
+            == "✕ rv box tidy takes no --linux, --mac or --profile.\n  > rv box tidy\n")
     }
 }

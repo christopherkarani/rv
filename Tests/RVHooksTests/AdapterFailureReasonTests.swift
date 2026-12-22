@@ -129,7 +129,7 @@ private func runFailingAdapter(
         try writeStubRV(at: rvPath, executable: true)
     }
 
-    let source = try HostAdapterResources.load(for: host).rendered(rvPath: rvPath.path)
+    let source = try HostAdapterResources.load(for: host).rendered(rvPath: rvPath.path).guardingTestOwner()
 
     var environment = ProcessInfo.processInfo.environment
     environment["HOME"] = root.path

@@ -23,6 +23,22 @@ struct BoxReplacedFolderTests {
         #expect(resolved == BoxRun.canonical(project))
     }
 
+    /// Chris, 19 Dec: a tab in ~/rv_test followed the real folder when a
+    /// box set it aside, and `rv claude` there refused the saved path.
+    @Test func aSetAsideFolderGivesWayToTheShellsPWD() {
+        let resolve: (String) -> String? = { $0.hasPrefix("/") ? $0 : nil }
+        #expect(BoxRun.workingDirectory(
+            current: "/Users/chris/.rv-saved-9FDBD7E53E59", shellPWD: "/Users/chris/rv_test", resolve: resolve)
+            == "/Users/chris/rv_test")
+        // Standing in the saved folder on purpose: PWD names it too.
+        #expect(BoxRun.workingDirectory(
+            current: "/Users/chris/.rv-saved-9FDBD7E53E59/src", shellPWD: "/Users/chris/.rv-saved-9FDBD7E53E59/src",
+            resolve: resolve) == "/Users/chris/.rv-saved-9FDBD7E53E59/src")
+        #expect(BoxRun.workingDirectory(
+            current: "/Users/chris/.rv-saved-9FDBD7E53E59", shellPWD: nil, resolve: resolve)
+            == "/Users/chris/.rv-saved-9FDBD7E53E59")
+    }
+
     @Test(arguments: [nil, "", "relative/path", "/no/such/folder"])
     func withNoUsablePWDTheFolderIsMissing(pwd: String?) {
         #expect(BoxRun.workingDirectory(current: "", shellPWD: pwd, resolve: BoxRun.canonical) == nil)

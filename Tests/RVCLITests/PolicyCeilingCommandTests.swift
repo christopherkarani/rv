@@ -171,7 +171,7 @@ struct PolicyCeilingCommandTests {
             try ("schema_version = 1\n" + String(repeating: "#", count: PolicyCeiling.maximumBytes))
                 .write(to: file, atomically: true, encoding: .utf8)
             let outcome = try await PolicyCeilingRun.set(home: home, workspace: workspace, file: file)
-            #expect(outcome == .init(lines: ["rv policy ceiling set: invalid ceiling file"], saved: false))
+            #expect(outcome == .init(lines: ["✕ Invalid ceiling file."], saved: false))
             let directory = workspace.appendingPathComponent("dir.toml", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             let fromDirectory = try await PolicyCeilingRun.set(home: home, workspace: workspace, file: directory)
@@ -213,7 +213,7 @@ struct PolicyCeilingCommandTests {
             }
         }
         #expect(output.stderr.hasPrefix(
-            "rv policy ceiling set: the audit log could not record the policy.ceiling change"), "\(output.stderr)")
+            "✕ The audit log could not record the policy.ceiling change"), "\(output.stderr)")
         let store = PolicyCeilingStore(configDirectory: config)
         #expect(try store.load()?.rules.count == 1)
     }

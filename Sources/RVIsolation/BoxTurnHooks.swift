@@ -19,12 +19,12 @@ import Foundation
 ///   a checkpoint when every session starts, so `rv undo` takes agy back
 ///   to where the session began, in one step.
 enum BoxTurnHooks {
-    static func files(_ agent: BoxAgentLogin, over home: BoxHomeStagingPlan) -> [BoxHomeFile] {
+    static func files(_ agent: BoxAgentLogin, over home: BoxHomeStagingPlan, review: Bool = false) -> [BoxHomeFile] {
         switch agent {
         case .claude:
             let path = ".claude/settings.json"
             let settings = home.file(path).flatMap { (try? JSONSerialization.jsonObject(with: $0.contents)) as? [String: Any] } ?? [:]
-            return BoxHomeStaging.json(claude(settings)).map { [BoxHomeFile(path: path, contents: $0)] } ?? []
+            return BoxHomeStaging.json(claude(settings, review: review)).map { [BoxHomeFile(path: path, contents: $0)] } ?? []
         case .codex:
             let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
             return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(codex(text).utf8))]
@@ -35,14 +35,22 @@ enum BoxTurnHooks {
     }
 
     /// `settings` with rv's Stop, SessionStart and UserPromptSubmit hooks,
-    /// each once.
-    static func claude(_ settings: [String: Any]) -> [String: Any] {
+    /// each once, and with `review` rv's review hooks (``BoxCodeReview``). The
+    /// box home's settings are staged fresh from the Mac's every launch, so
+    /// a box started with review off carries none.
+    static func claude(_ settings: [String: Any], review: Bool = false) -> [String: Any] {
         var settings = settings
         var events = settings["hooks"] as? [String: Any] ?? [:]
-        let hooks = [
+        var hooks = [
             ("Stop", BoxTurnVerb.hookCommand, 120), ("SessionStart", BoxTurnVerb.startHookCommand, 120),
             ("UserPromptSubmit", BoxTurnVerb.busyHookCommand, 10),
         ]
+        if review {
+            hooks += [
+                ("Stop", BoxCodeReview.stopHookCommand, BoxCodeReview.stopTimeout),
+                ("SessionStart", BoxCodeReview.startHookCommand, BoxCodeReview.startTimeout),
+            ]
+        }
         for (event, command, timeout) in hooks {
             var groups = events[event] as? [[String: Any]] ?? []
             let present = groups.contains { group in

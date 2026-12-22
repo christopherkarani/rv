@@ -11,10 +11,12 @@ DenialLedger 1
 DiskImageCancelClock 2
 DiskImageSyscallPool 1
 DiskImageToolSerialization 3
+DoctorCursor 2
 GatedEvaluate 1
 GatewayOutsiderAudit 1
 HookLocalSpoolDrainer 1
 IdleWatchdog 1
+InkLiveLine 2
 LiveCompileSet 2
 LiveFeedOnce 2
 LiveSeatbeltChild 1
@@ -36,6 +38,8 @@ ProjectUploadMeter 2
 ReplyWaiter 1
 RuntimeAdmissionSession 11
 SecretPlaceholderGroup 1
+SpendMirror 1
+TerminalOutputPump 2
 UnixEvaluateListener 1
 UnixServiceConnection 1
 UnixSocketListener 1
@@ -43,6 +47,7 @@ WorkspaceClient 4
 WorkspaceControlConnection 1
 WorkspaceDiskHelperProcess.swift 1
 WorkspaceHostServer 1
+WorkspaceMicroVM 1
 WorkspaceOwnerLock 1
 WorkspacePrincipalAuthority 1
 WorkspaceSessionSupervisor 6

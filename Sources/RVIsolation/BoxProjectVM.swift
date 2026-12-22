@@ -1,5 +1,5 @@
-/// One micro-VM per project, kept warm (plan pieces 1.3, 1.6, 1.7, 1.9):
-/// where its disks live, what the guest mounts, when it sleeps, where a
+/// One micro-VM per project while its agents run (plan pieces 1.3, 1.6, 1.7, 1.9):
+/// where its disks live, what the guest mounts, when it stops, where a
 /// second agent works, and which Mac ports the box may reach.
 ///
 /// This file is compiled into two modules. `Packages/rv-microvm` cannot
@@ -191,6 +191,38 @@ package enum BoxGuestPlan {
         return isDirectory()
     }
 
+    // MARK: Other checkouts inside the project
+
+    /// The name git gives a checkout's link to its repository.
+    package static let gitMarkerName = ".git"
+    /// The largest `.git` file read to tell a linked worktree.
+    package static let maximumGitMarkerBytes = 4096
+
+    /// Whether a `.git` file's bytes say its folder is a linked worktree
+    /// (`git worktree add`): `gitdir: <repository>/worktrees/<name>`.
+    /// Agents leave such checkouts inside a project (`.claude/worktrees`,
+    /// `.worktrees`), each a whole other copy of the source. A box copy
+    /// holds the folder but none of its contents, and every Mac-side walk
+    /// (copy, publish, review, size) reads it as empty, so the real
+    /// checkout is never written or removed. Submodules (`.../modules/<name>`)
+    /// and a project that is itself a worktree (the walk's root) keep
+    /// their contents.
+    package static func isLinkedWorktreeMarker(_ bytes: some Collection<UInt8>) -> Bool {
+        guard bytes.count <= maximumGitMarkerBytes else { return false }
+        let text = String(decoding: bytes, as: UTF8.self)
+        guard text.hasPrefix("gitdir:") else { return false }
+        let blank: Set<Character> = [" ", "\t", "\r", "\n", "\r\n"]
+        var path = Substring(text.dropFirst("gitdir:".count))
+        while let first = path.first, blank.contains(first) { path.removeFirst() }
+        while let last = path.last, blank.contains(last) { path.removeLast() }
+        guard path.isEmpty == false, path.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) == false else {
+            return false
+        }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2 else { return false }
+        return parts[parts.count - 2] == "worktrees" && parts[parts.count - 1] != "." && parts[parts.count - 1] != ".."
+    }
+
     /// rv's own refs in the project's `.git` (joining seats' branches
     /// `refs/heads/rv/<seat>`, and `refs/rv/...`) and their logs: the box
     /// keeps them; they never come home with the tree.
@@ -342,10 +374,12 @@ package enum BoxGuestInitOutput {
     }
 }
 
-// MARK: - Warm VM lifecycle (1.6)
+// MARK: - VM lifecycle (1.6)
 
-/// One project's VM over time. A start is a reattach when the VM is warm,
-/// a wake when it sleeps, a boot only when it is cold.
+/// One project's VM over time. A start joins the VM while it runs and
+/// boots it when it is cold. The VM stops when its last agent ends: on
+/// Apple's Virtualization framework a running or paused VM never hands
+/// its memory back to the Mac, so nothing is kept warm (19 Dec 2026).
 package enum BoxVMWarmth: Equatable, Sendable {
     /// Not running. The disks persist.
     case cold
@@ -353,19 +387,12 @@ package enum BoxVMWarmth: Equatable, Sendable {
     case booting(attached: Int)
     /// Running with agents attached.
     case warm(attached: Int)
-    /// Running, nobody attached since `since` (seconds).
-    case idle(since: Double)
-    /// Paused since `since` to save memory and CPU; resumes far faster
-    /// than a boot.
-    case sleeping(since: Double)
 }
 
 /// What the runner does next.
 package enum BoxVMAction: Equatable, Sendable {
     case boot
     case reattach
-    case wake
-    case sleep
     case stop
     case nothing
 }
@@ -375,21 +402,14 @@ package enum BoxVMEvent: Equatable, Sendable {
     case attach
     /// An agent session ended.
     case detach
-    /// The VM finished booting or resuming.
+    /// The VM finished booting.
     case ready
-    /// The clock moved (seconds since any fixed origin).
-    case tick(now: Double)
     /// The VM died or was stopped from outside.
     case lost
 }
 
-/// The pure transition function of the warm VM.
+/// The pure transition function of the project's VM.
 package enum BoxVMLifecycle {
-    /// Idle VMs sleep after ten minutes (plan piece 1.6).
-    package static let idleSleepSeconds: Double = 600
-    /// A sleeping VM is stopped after a day; its disks stay.
-    package static let sleepStopSeconds: Double = 86_400
-
     package static func next(
         _ state: BoxVMWarmth, _ event: BoxVMEvent, now: Double
     ) -> (state: BoxVMWarmth, action: BoxVMAction) {
@@ -399,21 +419,13 @@ package enum BoxVMLifecycle {
         case (.booting(let n), .attach):
             return (.booting(attached: n + 1), .nothing)
         case (.booting(let n), .ready):
-            return n > 0 ? (.warm(attached: n), .nothing) : (.idle(since: now), .nothing)
+            return n > 0 ? (.warm(attached: n), .nothing) : (.cold, .stop)
         case (.booting(let n), .detach):
             return (.booting(attached: max(0, n - 1)), .nothing)
         case (.warm(let n), .attach):
             return (.warm(attached: n + 1), .reattach)
         case (.warm(let n), .detach):
-            return n > 1 ? (.warm(attached: n - 1), .nothing) : (.idle(since: now), .nothing)
-        case (.idle, .attach):
-            return (.warm(attached: 1), .reattach)
-        case (.idle(let since), .tick(let at)):
-            return at - since >= idleSleepSeconds ? (.sleeping(since: at), .sleep) : (state, .nothing)
-        case (.sleeping(let since), .tick(let at)):
-            return at - since >= sleepStopSeconds ? (.cold, .stop) : (state, .nothing)
-        case (.sleeping, .attach):
-            return (.booting(attached: 1), .wake)
+            return n > 1 ? (.warm(attached: n - 1), .nothing) : (.cold, .stop)
         case (_, .lost):
             return (.cold, .nothing)
         default:

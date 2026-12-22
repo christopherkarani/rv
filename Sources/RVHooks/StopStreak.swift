@@ -6,14 +6,14 @@ import RVDomain
 // again (`git restore .`, then `git checkout -- .`, then `git checkout .`).
 // From the third stop under one rule in one session (each within 10
 // minutes of the last), the stop says
-// so, calmly, on its own line before `who`:
+// so, calmly, on its own line before the agent's sentence:
 //
-//     ✕ Stopped   git checkout . (core.git/checkout-discard)
-//     why     discards uncommitted changes
-//     again   3 tries stopped by this rule. Rephrasing won't get through.
-//     who     ask Chris to run  rv unlock a7c835
+//     ✕ Stopped · discards uncommitted changes
+//       git checkout .
+//     Again: 3 tries stopped by this rule. Rephrasing won't get through.
+//     Don't retry it or reword it. Tell Chris what you needed. ...
 //
-// The note is not a second instruction: `who` stays the one step, and the
+// The note is not a second instruction: the sentence stays the one step, and the
 // note never names a command. It changes no verdict. Only rvd counts (in
 // memory, `HookEvaluateWorld.countStop`); a stop with no session id, or a
 // world with no counter, reads as a first stop. Only stops a person can

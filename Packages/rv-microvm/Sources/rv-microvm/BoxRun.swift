@@ -21,7 +21,14 @@ struct BoxRunClient {
     let box: BoxRunRequest
     let hostEnvironment: [String: String]
 
-    private static let connectAttempts = 50
+    /// How long a start keeps trying to reach its project's holder. The
+    /// host waits 45 s for the handshake; a Mac busy with a build can take
+    /// many seconds to boot a holder or finish stopping the last one.
+    private static let connectSeconds: Double = 30
+    /// While connects fail, the holder is started again this often: a
+    /// holder that answered `busy` may be one that is stopping, and only a
+    /// new one will listen once it is gone.
+    private static let restartSeconds: Double = 2
 
     func run() async -> Int32 {
         signal(SIGPIPE, SIG_IGN)
@@ -34,10 +41,15 @@ struct BoxRunClient {
             report(line)
             return MicroVMExit.couldNotEstablish
         }
+        // This start's own reason, if it fails before the agent runs, is
+        // the only one rv shows (``BoxStartFailureNote``).
+        let noteDirectory = BoxProjectVMLayout(stateRoot: options.layout.root.path, project: box.id).directory
+        BoxStartFailureNote.remove(directory: noteDirectory)
         let fd: Int32
         switch connectOrStartHolder() {
         case .failure(let error):
             report(error.description)
+            BoxStartFailureNote.write([error.description], directory: noteDirectory)
             return MicroVMExit.couldNotEstablish
         case .success(let value):
             fd = value
@@ -50,6 +62,7 @@ struct BoxRunClient {
         let session = BoxClientSession(fd: fd, terminal: terminal, handshake: options.handshake)
         guard session.send(.request(Array(body))) else {
             report("the box holder closed the connection")
+            BoxStartFailureNote.write(["the box holder closed the connection"], directory: noteDirectory)
             close(fd)
             return MicroVMExit.couldNotEstablish
         }
@@ -63,6 +76,9 @@ struct BoxRunClient {
         defer { forwarder.cancel() }
         let status = await session.run()
         session.restoreTerminal()
+        if let words = session.failureWords() {
+            BoxStartFailureNote.write(words, directory: noteDirectory)
+        }
         return status
     }
 
@@ -100,8 +116,14 @@ struct BoxRunClient {
             return .failure(SetupError("\(BoxHolderPaths.directory(uid: uid)) is not a private directory of this user"))
         }
         if let fd = connectUnix(path: socketPath) { return .success(fd) }
-        if case .failure(let error) = startHolder() { return .failure(error) }
-        for _ in 0..<Self.connectAttempts {
+        let deadline = Date().addingTimeInterval(Self.connectSeconds)
+        var nextStart = Date.distantPast
+        while Date() < deadline {
+            if Date() >= nextStart {
+                // A real refusal (`error: …`) ends the start at once.
+                if case .failure(let error) = startHolder() { return .failure(error) }
+                nextStart = Date().addingTimeInterval(Self.restartSeconds)
+            }
             if let fd = connectUnix(path: socketPath) { return .success(fd) }
             usleep(100_000)
         }
@@ -160,7 +182,7 @@ struct BoxRunClient {
             "--cpus", String(options.cpus),
             "--memory-mib", String(options.memoryMiB),
             "--ready-fd", "3",
-        ]
+        ] + options.addons.flatMap { ["--addon", $0.argument] }
         var environment = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
         if let home = hostEnvironment["HOME"], home.hasPrefix("/"), !home.contains("\0") {
             environment.append("HOME=\(home)")
@@ -218,6 +240,12 @@ final class BoxClientSession: Sendable {
         var started = false
         var relaying = false
         var savedTerminal: termios?
+        /// The agent's terminal modes, so stepping away turns them off.
+        var modes = BoxTerminalModes()
+        /// What the holder and this run said before the agent started:
+        /// the reason a start that never got going gives rv.
+        var said: [String] = []
+        var gaveUp = false
     }
 
     private let state = Mutex(State())
@@ -272,6 +300,27 @@ final class BoxClientSession: Sendable {
         return status
     }
 
+    /// The lines that explain a start that ended before the agent ran;
+    /// nil once the agent started.
+    func failureWords() -> [String]? {
+        state.withLock { $0.started || $0.gaveUp == false ? nil : Array($0.said.suffix(3)) }
+    }
+
+    /// Reports `line` and keeps it while the agent has not started.
+    private func say(_ line: String) {
+        report(line)
+        state.withLock { state in
+            guard state.started == false else { return }
+            state.said.append(line)
+            if state.said.count > 8 { state.said.removeFirst() }
+        }
+    }
+
+    private func giveUp() {
+        state.withLock { if $0.started == false { $0.gaveUp = true } }
+        finished.signal(MicroVMExit.couldNotEstablish)
+    }
+
     func restoreTerminal() {
         guard var saved = state.withLock({ $0.savedTerminal }) else { return }
         _ = tcsetattr(STDIN_FILENO, TCSANOW, &saved)
@@ -297,18 +346,19 @@ final class BoxClientSession: Sendable {
                     if BoxSeatLines.isStartLine(text) {
                         try? FileHandle.standardError.write(contentsOf: Data("\(text)\n".utf8))
                     } else {
-                        report(text)
+                        say(text)
                     }
                 case .refused(let line):
-                    report(BoxGuestInitOutput.printable(String(decoding: line, as: UTF8.self), keepingNewlines: true))
-                    finished.signal(MicroVMExit.couldNotEstablish)
+                    say(BoxGuestInitOutput.printable(String(decoding: line, as: UTF8.self), keepingNewlines: true))
+                    giveUp()
                     return
                 case .started:
                     guard writeHandshake() else {
-                        finished.signal(MicroVMExit.couldNotEstablish)
+                        giveUp()
                         return
                     }
                     beginRelaying()
+                    if terminal { report(BoxSeatLines.agentStarting) }
                     send(.proceed)
                 case .reattached:
                     guard writeHandshake() else {
@@ -318,6 +368,7 @@ final class BoxClientSession: Sendable {
                     beginRelaying()
                     if terminal { sendSize() }
                 case .stdout(let bytes):
+                    if terminal { state.withLock { $0.modes.feed(bytes) } }
                     _ = writeAll(STDOUT_FILENO, bytes)
                 case .stderr(let bytes):
                     _ = writeAll(STDERR_FILENO, bytes)
@@ -325,10 +376,18 @@ final class BoxClientSession: Sendable {
                     finished.signal(status)
                     return
                 case .detached:
+                    // Off the agent's alternate screen and mouse modes, so
+                    // the shell is not left under the agent's last frame.
+                    let leaving = state.withLock { $0.modes.leaving }
+                    if leaving.isEmpty == false { _ = writeAll(STDOUT_FILENO, leaving) }
                     restoreTerminal()
-                    report("detached; the agent keeps running in its box. Run the same command in this project to come back.")
-                    finished.signal(0)
-                    return
+                    // Parked: this run stays up, so its rv runtime (proxy,
+                    // gateway) keeps serving the agent, and ends with the
+                    // agent's exit. rv gives the shell back on the marker;
+                    // the hang-up its leaving brings is not the agent's end.
+                    signal(SIGHUP, SIG_IGN)
+                    _ = writeAll(STDOUT_FILENO, BoxSteppedAway.marker)
+                    continue
                 default:
                     break reading
                 }
@@ -336,8 +395,12 @@ final class BoxClientSession: Sendable {
         }
         // The holder went away: nothing ran, or the guest died with the VM.
         let started = state.withLock { $0.started }
-        if !started { report("the box holder closed the connection before the guest command started") }
-        finished.signal(started ? 128 + SIGKILL : MicroVMExit.couldNotEstablish)
+        if !started {
+            say("the box holder closed the connection before the guest command started")
+            giveUp()
+            return
+        }
+        finished.signal(128 + SIGKILL)
     }
 
     /// Tells the supervisor the guest command is about to run.
@@ -349,7 +412,7 @@ final class BoxClientSession: Sendable {
         guard first, let handshake else { return true }
         let ok = writeAll(handshake.descriptor, Array(handshake.nonce.utf8))
         close(handshake.descriptor)
-        if !ok { report("cannot write handshake: \(String(cString: strerror(errno)))") }
+        if !ok { say("cannot write handshake: \(String(cString: strerror(errno)))") }
         return ok
     }
 

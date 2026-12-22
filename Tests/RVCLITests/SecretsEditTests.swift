@@ -40,7 +40,7 @@ struct SecretsEditTests {
             terminal: KeysTerminal(isInteractive: { tty }, readAnswer: { answer }),
             style: .questionThenPassword, environment: environment,
             confirmOwner: { summary in
-                guard approves else { throw OwnerConfirmation.Refused("rv: \(summary) was not approved") }
+                guard approves else { throw OwnerConfirmation.Refused("\(summary) was not approved") }
                 return OwnerConfirmation.testAuthorization
             })
     }
@@ -74,7 +74,7 @@ struct SecretsEditTests {
               + POST /graphql  reads and writes look the same here
               Save? ⏎   password · ✓
             ✓ Saved. New runs use it; agents already running keep the old rules until they restart.
-            → rv run --secret GITHUB_TOKEN -- <command>
+            > Use it: rv run --secret GITHUB_TOKEN -- <command>
 
             """)
         #expect(capture.stderr.isEmpty)
@@ -193,8 +193,10 @@ struct SecretsEditTests {
             name: "GITHUB_TOKEN", allow: ["POST /graphql"], configuration: configuration, definition: nil, agents: [],
             description: nil)
         #expect(text == """
-            rv secrets set: GITHUB_TOKEN is already defined. Change its rules with:
-            → rv secrets edit GITHUB_TOKEN --allow "POST /graphql"
+            ✕ GITHUB_TOKEN is already defined.
+
+              Change its rules with:
+                rv secrets edit GITHUB_TOKEN --allow "POST /graphql"
 
             """)
         // A new key, or no --allow, goes on as before.
@@ -216,6 +218,6 @@ struct SecretsEditTests {
         #expect(KeyNames.suggestion(for: "STRIEP_KEY", among: names) == "STRIPE_KEY")
         #expect(KeyNames.suggestion(for: "stripe_key", among: names) == "STRIPE_KEY")
         #expect(KeyNames.suggestion(for: "NOPE", among: names) == nil)
-        #expect(KeyNames.unknown("NOPE", among: names, list: "rv keys") == "✕ No key called NOPE.\n→ rv keys\n")
+        #expect(KeyNames.unknown("NOPE", among: names, list: "rv keys") == "✕ No key called NOPE.\n> rv keys\n")
     }
 }

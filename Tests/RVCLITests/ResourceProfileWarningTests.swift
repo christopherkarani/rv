@@ -15,7 +15,7 @@ import ArgumentParser
 
 @Test func workspaceRunMissingProfileWarningNamesRemedy() {
     let warning = WorkspaceCommandRun.missingProfileWarning
-    #expect(warning.contains("rv workspace run"))
+    #expect(warning.hasPrefix("No --resource-profile selected"))
     #expect(warning.contains("--resource-profile <id>"))
     #expect(warning.contains("runtime-resources.json"))
     #expect(warning.contains("credentials are unstaged"))

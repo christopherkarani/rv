@@ -4,8 +4,8 @@ import RVDomain
 /// The stable VM name for a project (plan piece 1.6: one VM per project).
 /// Derived from the canonical project path, so every agent started in the
 /// same project finds the same VM and the same disks.
-enum BoxProjectIdentity {
-    static func id(forCanonicalProject path: String) -> BoxProjectID? {
+package enum BoxProjectIdentity {
+    package static func id(forCanonicalProject path: String) -> BoxProjectID? {
         let digest = RVDigest.sha256Hex(Array("rv.box.project.v1\u{0}\(path)".utf8))
         // 32 hex digits (128 bits) keep state paths short; sha256Hex output
         // always satisfies BoxProjectID's form, so this is never nil.

@@ -1,0 +1,131 @@
+import Foundation
+import RVDomain
+import RVEngine
+import RVUndo
+
+extension LeanStops {
+    /// Commands rv cannot read through: a nesting it cannot follow
+    /// (`unwrap-limited`: helper functions, `$(…)` heads, scripts written
+    /// and run on one line), a head it cannot name (`unresolvedInvocation`:
+    /// a sourced helper, `$CMD`), an inline program no judge scored
+    /// (`inlineProgramNeedsJudge`: `python3 - <<'EOF'`, `node -e`). On the
+    /// lean list these run once rv has kept a copy of the project's unsaved
+    /// work, and are logged as would-stops, unless a text scan of the whole
+    /// command finds something undo cannot take back (`HardStopScan`:
+    /// deletes, dotfiles and keys, rv's own files, secrets leaving, a
+    /// download run as code, hidden code). Chris, 19 Dec 2026: rv works
+    /// like the plain scanners here; when it cannot read a command, it scans the text and
+    /// runs it unless the scan hits.
+    ///
+    /// Every other deny, rv's own protection, secrets and whatever the
+    /// observe floor holds still stop. A scan that cannot run, or text past
+    /// its size cap, is a hit.
+    ///
+    /// An inline program runs on the same terms as any other text rv cannot
+    /// read: the scan alone decides, with no proof that it is tame (Chris,
+    /// 21 Dec 2026: "every unread program after a copy").
+    static func cantCheck(_ result: EvaluationResult, command: String) -> Bool {
+        // Wrappers stacked past the unwrap depth (`env env … ls`) hide the
+        // command they wrap on purpose; no agent writes them by accident.
+        guard result.analysis.wrappers.count < UnwrapBudget.default.maxDepth else { return false }
+        switch result.decision {
+        case .allow:
+            return false
+        case .indeterminate(let reason):
+            guard cantCheckReasons.contains(reason) else { return false }
+        case .deny(let deny):
+            guard cantCheckRules.contains(deny.ruleID) else { return false }
+        }
+        return HardStopScan.hit(in: command) == nil
+    }
+
+    /// The folder an unread run's copy is kept in: where the command starts,
+    /// or the one literal `cd` it opens with. Nil, and the command stops,
+    /// when it moves anywhere else (`cd`, `pushd`, `git -C`, `GIT_DIR`), or
+    /// that folder is in no git repository: the copy would miss what it
+    /// changes, or keep nothing.
+    static func unreadPlace(_ command: String, cwd: WorkingDirectory, home: HomePath?) -> WorkingDirectory? {
+        var place = cwd.rawValue
+        var rest = Substring(command)
+        if let opening = leadingCD(command) {
+            guard let resolved = resolveFolder(opening.folder, cwd: cwd.rawValue, home: home?.rawValue) else { return nil }
+            place = resolved
+            rest = command[opening.end...]
+        }
+        let moves = #"\b(?:cd|pushd|popd|chdir)\b|(?:^|\s)-C\s|--git-dir|--work-tree|GIT_DIR|GIT_WORK_TREE|CDPATH"#
+        guard rest.range(of: moves, options: .regularExpression) == nil,
+              let folder = WorkingDirectory(validating: place),
+              UndoRepository.isOutsideEveryRepository(folder.rawValue) == false
+        else { return nil }
+        return folder
+    }
+
+    /// `cd FOLDER` as the command's first step (`cd x;`, `cd x &&`, `cd x
+    /// || exit 1;`, a newline), with where the rest begins.
+    private static func leadingCD(_ command: String) -> (folder: String, end: String.Index)? {
+        let pattern = #"^\s*cd\s+([^\s;&|()<>`$*?\[\]{}]+)\s*(?:\|\|\s*exit(?:\s+\d+)?\s*)?(?:;|&&|\n)"#
+        guard let match = command.range(of: pattern, options: .regularExpression) else { return nil }
+        let text = command[match]
+        guard let folder = text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).dropFirst().first
+        else { return nil }
+        return (String(folder).trimmingCharacters(in: CharacterSet(charactersIn: ";&|")), match.upperBound)
+    }
+
+    private static func resolveFolder(_ folder: String, cwd: String, home: String?) -> String? {
+        if folder.contains("'") || folder.contains("\"") || folder.contains("\\") { return nil }
+        let path: String
+        if folder == "~" || folder.hasPrefix("~/") {
+            guard let home else { return nil }
+            path = home + folder.dropFirst()
+        } else if folder.hasPrefix("~") {
+            return nil
+        } else if folder.hasPrefix("/") {
+            path = folder
+        } else {
+            path = cwd + "/" + folder
+        }
+        return URL(fileURLWithPath: path).standardizedFileURL.path
+    }
+
+    static let cantCheckReasons: Set<IndeterminateReason> = [.unresolvedInvocation, .inlineProgramNeedsJudge]
+
+    static let cantCheckRules: Set<RuleID> = [BuiltinRule.unwrapLimited.ruleID]
+
+    /// The copies a command rv cannot read through needs before it runs:
+    /// the unsaved tracked and untracked work of the repository it starts
+    /// in. Nil when `result` is no such stop, or when a part of the command
+    /// rv can read stops on its own (anything but an allow, another part
+    /// rv cannot read, or a plain lean cut).
+    static func cantCheckCopies(
+        _ result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?,
+        segmentVerdict: ((ShellCommand) -> EvaluationResult)?
+    ) -> [CopyFirst]? {
+        guard cantCheck(result, command: command.rawValue), let cwd, let segmentVerdict,
+              let place = unreadPlace(command.rawValue, cwd: cwd, home: home)
+        else { return nil }
+        let masked = ShellCommand(rawValue: segmentsView(command.rawValue))
+        guard let segments = ObserveFloor.catastropheSegments(masked, inTime: { true }) else { return nil }
+        for segment in segments where segment != command.rawValue {
+            // A part rv could not scan at all is no proof of anything.
+            if segment == unscannableSegment || segment == "$rv_unscannable" { return nil }
+            // Arithmetic rv cannot work out is text it cannot read: it runs
+            // on the scan's terms like the rest (Chris, 21 Dec 2026).
+            if segment == unknownArithmeticSegment || segment == "$rv_arithmetic" { continue }
+            let read = segmentVerdict(ShellCommand(rawValue: segment))
+            if case .allow = read.decision { continue }
+            if cantCheck(read, command: segment) || isCut(read, command: segment, cwd: cwd, home: home) { continue }
+            return nil
+        }
+        return projectCopies(place)
+    }
+
+    /// The unsaved tracked and untracked work of the repository `cwd` is in.
+    static func projectCopies(_ cwd: WorkingDirectory) -> [CopyFirst] {
+        [CopyFirst(cwd: cwd.rawValue, target: .gitWorkingTree), CopyFirst(cwd: cwd.rawValue, target: .gitUntracked)]
+    }
+
+    /// `raw` split for its shell parts (`shellPartsView`).
+    static func segmentsView(_ raw: String) -> String {
+        shellPartsView(raw)
+    }
+}

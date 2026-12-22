@@ -135,13 +135,12 @@ struct CommandContext: Sendable {
     /// output, but an explicit human request (`--plain` -> `.pretty`)
     /// still wins. `CLIAppearance.resolve` delegates here.
     static func resolveAppearance(probe: ThemeProbe, requested: RequestedMode) -> CLIAppearance {
-        if probe.ci, requested != .pretty { return .robot }
         let mode = OutputMode(probe: probe, requested: requested)
         switch mode {
         case .robot:
             return .robot
         case .pretty:
-            return .pretty(Palette(for: ColorCapability(probe: probe, mode: mode), background: probe.background))
+            return .pretty(probe.palette(mode: mode))
         }
     }
 
@@ -164,8 +163,11 @@ struct CommandContext: Sendable {
     /// outcome instead of writing it; every other command throws it via
     /// `requireHome`/`failHomeMissing`.
     static func homeMissingText(command: String) -> String {
-        "rv \(command): HOME is not set\n"
+        CLIErrorLine.text(homeMissingWhat)
     }
+
+    /// What `homeMissingText` says, for every command alike.
+    static let homeMissingWhat = "HOME is not set, so rv cannot find its folder"
 
     static func failHomeMissing(command: String) throws -> Never {
         writeStderr(homeMissingText(command: command))

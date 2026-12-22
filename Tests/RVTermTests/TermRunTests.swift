@@ -111,13 +111,17 @@ struct TermRunTests {
         #expect(state.runs.first?.duration(now: Self.now) == 719)
     }
 
-    @Test func anUntaggedDenialGoesToTheOneOpenBoxOnly() {
+    /// rv's proxy denial log has no box id. It is never guessed onto a
+    /// box, even the only one open (20 Dec: a stray guess blamed a run):
+    /// it counts and shows in Stream under "a box".
+    @Test func anUntaggedDenialGoesToNoBox() {
         var one = TermState(now: Self.now, calendar: Self.calendar)
         let denial = Self.event(-10, .egressDenied, "paste.rs:443", decision: .denied, runtime: nil, workspace: nil,
                                 source: "egress-denials.jsonl")
         one.absorb(audit: [Self.started(), denial], now: Self.now, calendar: Self.calendar)
-        #expect(one.runs.first?.lines.map(\.verdict) == [.stopped])
-        #expect(one.runs.first?.stops == 1)
+        #expect(one.runs.first?.lines.isEmpty == true)
+        #expect(one.today.stopped == 1)
+        #expect(one.streamRows.contains { $0.agent == "a box" && $0.event == .stopped })
 
         var two = TermState(now: Self.now, calendar: Self.calendar)
         two.absorb(audit: [Self.started(), Self.started(runtime: "BBBB0000-0000-4000-8000-000000000003",
@@ -140,15 +144,12 @@ struct TermRunTests {
         #expect(state.rows.isEmpty)
     }
 
-    @Test func theStatusFollowsTheGuestAndTheAsks() {
+    @Test func theStatusFollowsTheGuest() {
         var state = Self.busyRun()
         state.runLedger.setTurns(runtime: Self.runtime, turns: nil, current: TermTurnNow(state: .idle))
         #expect(state.runs.first?.status == .idle)
         state.runLedger.setTurns(runtime: Self.runtime, turns: nil, current: nil)
         #expect(state.runs.first?.status == .running)
-        state.asks = [TermAsk(agent: "claude", summary: "asks for: registry.yarnpkg.com", since: Self.now, kind: "Egress",
-                              detail: "in /Users/chris/code/app")]
-        #expect(state.runs.first?.status == .needsYou)
     }
 
     // MARK: - Screens
@@ -156,29 +157,30 @@ struct TermRunTests {
     @Test func glanceShowsTheRunningBoxAndEnterOpensIt() {
         var state = Self.busyRun()
         let lines = Self.text(state)
-        #expect(lines.contains { $0.contains("claude is working in ~/code/app.") })
-        #expect(lines.contains { $0.contains("claude  ~/code/app      turn 4 · working") && $0.contains("12m 04s │") })
-        #expect(lines.contains { $0.contains("now  gh GET /repos/a/b/pulls/731 · 07:58") && $0.contains("4 files so far") })
-        #expect(lines.contains { $0.contains("⏎ open │") })
+        #expect(lines.contains { $0.contains("claude is working in app.  Nothing needs you.") })
+        #expect(lines.contains { $0.hasPrefix("   1  ● claude   app            turn 4") && $0.trimmingCharacters(in: .whitespaces).hasSuffix("12m 04s") })
+        #expect(lines.contains { $0.contains("✓ GitHub GET /repos/a/b/pulls/731") })
         #expect(lines[23].contains("⏎ open run"))
         let opened = state.press(.enter, width: 80)
         #expect(opened)
         #expect(state.openRun == "cc8a1")
         let page = Self.text(state)
-        #expect(page[0].hasPrefix(" ◆ rv / this Mac / run cc8a1"))
-        #expect(page.contains { $0.contains("⠋ claude is working in ~/code/app") && $0.hasSuffix("turn 4 · 12m 04s") })
-        #expect(page.contains { $0.contains("micro-VM · started 07:47 · 10 files so far · 1 site · 1 key · 0 stopped") })
+        // Runs are numbered like rv log; the short id stays out of sight.
+        #expect(page[0].contains("Glance    Stream    ›  run 1"))
+        #expect(!page.contains { $0.contains("cc8a1") })
+        #expect(page.contains { $0.hasPrefix("   run 1  ⠋ claude is working in ~/code/app") && $0.hasSuffix("turn 4 · 12m 04s") })
+        #expect(page.contains { $0 == "   nothing stopped  ·  10 files so far  ·  1 key used" })
         #expect(page.contains { $0.contains("▸ ✓ turn 2  1 file · Package.swift") && $0.hasSuffix("[50s]") })
         #expect(page.contains { $0.contains("turn 4  working · 4 files so far") })
-        #expect(page.contains { $0.contains("key   OPENAI_API_KEY → api.openai.com") && $0.hasSuffix("200 · ×2") })
+        #expect(page.contains { $0.contains("Left the box") && $0.hasSuffix("● live") })
+        #expect(page.contains { $0.contains("✓ used OPENAI_API_KEY → api.openai.com") && $0.hasSuffix("×2") })
+        #expect(page.contains { $0.contains("Lands in ~/code/app") && $0.contains("when it ends") })
+        #expect(!page.contains { $0.contains("Wall") || $0.contains("way back") || $0.contains("rv box done") })
         let wide = Self.text(state, width: 130, height: 30)
-        #expect(wide.contains { $0.contains("▸ ✓ turn 1  3 files · clock.ts, clock.spec.ts, a  [1m 14s] │ Wall") == false
-            && $0.contains("▸ ✓ turn 1  3 files · clock.ts, clock.spec.ts, a") && $0.contains("[1m 14s] │") })
-        #expect(wide.contains { $0.contains("Turns  3 done") && $0.contains("│ Wall  what crossed the box wall") && $0.hasSuffix("● live") })
-        #expect(wide.contains { $0.hasPrefix("   1 ") })  // the timeline's turn numbers
-        #expect(wide.contains { $0.contains("micro-VM · run cc8a1 · started 07:47") })
-        #expect(page.contains { $0.contains("gh    GET /repos/a/b/pulls/731") })
-        #expect(page[23].contains("u undo turn") && page[23].contains("esc back"))
+        #expect(wide.contains { $0.contains("▸ ✓ turn 1  3 files · clock.ts, clock.spec.ts, a") && $0.contains("[1m 14s] │") })
+        #expect(wide.contains { $0.contains("Turns  3 done") && $0.contains("│ Left the box") && $0.hasSuffix("● live") })
+        #expect(wide.contains { $0.contains("in a micro-VM · turn 4 · 12m 04s") })
+        #expect(page[23].contains("u rewind last turn") && page[23].contains("esc back"))
         #expect(page.allSatisfy { $0.count <= 80 })
         let closed = state.press(.navigation(.escape), width: 80)
         #expect(closed)
@@ -191,7 +193,7 @@ struct TermRunTests {
         state.canAnswer = true
         state.press(.undo, width: 80)
         #expect(state.confirmingUndo == "cc8a1")
-        #expect(Self.text(state)[23].contains("Undo the newest turn?"))
+        #expect(Self.text(state)[23].contains("Rewind the last turn?"))
         state.press(.navigation(.escape), width: 80)
         #expect(state.confirmingUndo == nil)
         #expect(state.takeUndo() == nil)
@@ -217,11 +219,13 @@ struct TermRunTests {
         ], now: Self.now, calendar: Self.calendar)
         state.open(run: "cc8a1")
         let page = Self.text(state)
-        #expect(page.contains { $0.contains("✓ claude finished in ~/code/app") && $0.hasSuffix("3 turns · 11m 59s") })
-        #expect(page.contains { $0.contains("10 files changed") && $0.hasSuffix("1 stopped") })
-        #expect(page.contains { $0.contains("✕") && $0.contains("paste.rs upload stopped") && $0.hasSuffix("18 KB") })
-        #expect(page.contains { $0.contains("Home      rv box done  in ~/code/app") })
-        #expect(page[23].contains("esc back") && !page[23].contains("undo"))
+        #expect(page.contains { $0 == "   run 1  ✓ claude finished in ~/code/app" })
+        #expect(page.contains { $0 == "   ✕ 1 stopped  ·  10 files changed  ·  1 key used" })
+        #expect(page.contains { $0.contains("✕ tried to upload to paste.rs") && $0.hasSuffix("stopped · 18 KB") })
+        #expect(page.contains { $0.contains("10 files changed") && $0.contains("for ~/code/app") })
+        #expect(page[23].contains("e reopen in its box") && page[23].contains("esc back") && !page[23].contains("rewind"))
+        let wide = Self.text(state, width: 132, height: 30)
+        #expect(wide.contains { $0.contains("✓ claude finished in ~/code/app") && $0.hasSuffix("in a micro-VM · 07:47 – 07:59 · 11m 59s") })
     }
 
     @Test func aNarrowWindowIsTheSidePane() {
@@ -238,8 +242,10 @@ struct TermRunTests {
         state.absorb(decisions: [TermScreenTests.decision(-60, "swift build")], now: Self.now, calendar: Self.calendar)
         state.navigation.open(.stream)
         let lines = Self.text(state)
-        #expect(lines.contains { $0.contains("claude   box  ") && $0.contains("OPENAI_API_KEY") })
-        #expect(lines.contains { $0.contains("claude        swift build") })
+        // A box line carries its run's number; a command on this Mac doesn't.
+        #expect(lines.contains { $0.contains("✓  claude · 1") && $0.contains("OPENAI_API_KEY") })
+        #expect(lines.contains { $0.contains("✓  claude        swift build") })
+        #expect(lines[2].hasPrefix("   Today   1 command  ·  ✕ 0 stopped"))
         state.press(.boxOnly, width: 80)
         #expect(!state.streamRows.contains { $0.run == nil })
         #expect(state.streamRows.count == 3)

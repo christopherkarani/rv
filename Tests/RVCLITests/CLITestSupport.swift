@@ -155,10 +155,11 @@ func withCLIProcess<T>(
     stdinText: String? = nil,
     ownerAuthOutcome: UIAuthenticationOutcome? = nil,
     englishCompiler: (any EnglishCompiler)? = nil,
+    protectProbe: (@Sendable (String) -> ProtectProbeAnswer)? = nil,
     output: CLIOutputCapture? = nil,
     _ body: () async throws -> T
 ) async throws -> T {
-    let context = CLIProcess.Context(
+    var context = CLIProcess.Context(
         home: home,
         environment: environment,
         stdinIsTTY: stdinIsTTY,
@@ -170,6 +171,7 @@ func withCLIProcess<T>(
         englishCompiler: englishCompiler,
         output: output?.sink
     )
+    context.protectProbe = protectProbe
     return try await CLIProcess.$context.withValue(context, operation: body)
 }
 

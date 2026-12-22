@@ -136,6 +136,12 @@ struct WiringFileDoorTests {
         let user = NSUserName()
         let real = try #require(FileManager.default.homeDirectory(forUser: user)).path
         let home = try #require(HomeDirectory(validating: real))
+        // `~user` needs a real account, so this reads the account's own
+        // config: where `rv observe on` is set there (the self-hosted Mac
+        // runner), every stop runs as a would-stop by the owner's choice.
+        if ObserveAllSwitch.isOn(home: home) {
+            try Test.cancel("rv observe on is set for this account; the door lets every write run")
+        }
         #expect(Self.isWiringDeny(Self.decide(.write, "~\(user)/.claude/settings.json", home: home)))
     }
 

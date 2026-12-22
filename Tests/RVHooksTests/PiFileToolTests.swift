@@ -80,15 +80,17 @@ func piUnrelatedToolsStayForeign(tool: String) {
     #expect(PiToolName(wireValue: "bash").looseMatch == .shell)
 }
 
-// MARK: - prompt: where an ask-tier stop goes
+// MARK: - prompt: no host gets a native ask
 
-@Test func piPrompt_uiIsNativeAndAbsentIsNone() throws {
+/// rv's Pi package may still send `prompt: "ui"`, but the free product
+/// never asks: every spelling decodes to no prompt (way back, or stop).
+@Test func piPrompt_isAlwaysNone() throws {
     let withUI = piCall("bash", #"{"command":"git branch -D old"}"#, extra: #","prompt":"ui""#)
     guard case .request(let asked) = codec.decode(withUI) else {
         Issue.record("expected request")
         return
     }
-    #expect(asked.prompt == .native)
+    #expect(asked.prompt == AgentPrompt.none)
 
     guard case .request(let quiet) = codec.decode(piCall("bash", #"{"command":"git branch -D old"}"#)) else {
         Issue.record("expected request")
@@ -104,7 +106,7 @@ func piUnrelatedToolsStayForeign(tool: String) {
         return
     }
     #expect(other.prompt == AgentPrompt.none)
-    #expect(AgentPrompt.of(host: .pi, permissionMode: AgentPrompt.piPromptUI) == .native)
+    #expect(AgentPrompt.of(host: .pi, permissionMode: AgentPrompt.piPromptUI) == AgentPrompt.none)
 }
 
 @Test func piEncodeNativeAsk_isDecisionAskExitZero() {

@@ -60,7 +60,7 @@ struct TuneScreen: Equatable {
         """
 
     static func labelsUnreadable(_ file: URL, home: HomePath?) -> String {
-        "rv tune: rv will not read \(shown(file, home: home)): it must be a regular file only you can read and write.\n"
+        "\(Glyph.stopped.rawValue) rv will not read \(shown(file, home: home)): it must be a regular file only you can read and write.\n"
     }
 
     /// `risk 0.74`; `risk    —` when no judge-log row has the score.

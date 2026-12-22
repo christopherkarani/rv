@@ -159,36 +159,24 @@ struct BoxProjectVMTests {
         #expect(state == .warm(attached: 2))
     }
 
-    @Test func idleSleepsAfterTenMinutesAndWakesOnAttach() {
-        var state = BoxVMWarmth.warm(attached: 1)
+    /// Nothing is kept warm: a running or paused VM never hands its memory
+    /// back to the Mac, so the VM stops as its last agent ends.
+    @Test func theLastAgentEndingStopsTheVM() {
+        var state = BoxVMWarmth.warm(attached: 2)
         var action: BoxVMAction
-        (state, _) = BoxVMLifecycle.next(state, .detach, now: 100)
-        #expect(state == .idle(since: 100))
-        (state, action) = BoxVMLifecycle.next(state, .tick(now: 699), now: 699)
-        #expect(action == .nothing)
-        (state, action) = BoxVMLifecycle.next(state, .tick(now: 700), now: 700)
-        #expect(action == .sleep)
-        #expect(state == .sleeping(since: 700))
+        (state, action) = BoxVMLifecycle.next(state, .detach, now: 100)
+        #expect(state == .warm(attached: 1) && action == .nothing)
+        (state, action) = BoxVMLifecycle.next(state, .detach, now: 101)
+        #expect(state == .cold && action == .stop)
         (state, action) = BoxVMLifecycle.next(state, .attach, now: 800)
-        #expect(action == .wake)
-        (state, _) = BoxVMLifecycle.next(state, .ready, now: 801)
-        #expect(state == .warm(attached: 1))
+        #expect(state == .booting(attached: 1) && action == .boot)
     }
 
-    @Test func idleReattachIsInstantAndSleepingStopsAfterADay() {
-        let (warm, action) = BoxVMLifecycle.next(.idle(since: 0), .attach, now: 30)
-        #expect(action == .reattach)
-        #expect(warm == .warm(attached: 1))
-        let (cold, stop) = BoxVMLifecycle.next(.sleeping(since: 0), .tick(now: 86_400), now: 86_400)
-        #expect(stop == .stop)
-        #expect(cold == .cold)
-    }
-
-    @Test func aLostVMIsColdAndDetachOnlyIdlesWhenTheLastAgentLeaves() {
+    @Test func aLostVMIsColdAndABootNobodyWaitsForStops() {
         #expect(BoxVMLifecycle.next(.warm(attached: 3), .lost, now: 0).state == .cold)
-        #expect(BoxVMLifecycle.next(.warm(attached: 2), .detach, now: 9).state == .warm(attached: 1))
         #expect(BoxVMLifecycle.next(.booting(attached: 1), .detach, now: 1).state == .booting(attached: 0))
-        #expect(BoxVMLifecycle.next(.booting(attached: 0), .ready, now: 2).state == .idle(since: 2))
+        let (state, action) = BoxVMLifecycle.next(.booting(attached: 0), .ready, now: 2)
+        #expect(state == .cold && action == .stop)
     }
 
     @Test func secondAgentGetsItsOwnWorktree() {

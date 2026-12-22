@@ -32,6 +32,8 @@ public enum CommandVocabulary {
         case status
         case wait
         case undo
+        /// `rv review on`: Opus 5.5 reviews a box's finished code.
+        case review
         case explain
         case check
         case prompt
@@ -51,6 +53,7 @@ public enum CommandVocabulary {
         case setup
         case initialize = "init"
         case uninstall
+        case upgrade
         case doctor
         case allowOnce = "allow-once"
         case allowlist
@@ -64,6 +67,12 @@ public enum CommandVocabulary {
         case host
         /// `rv pause 10m` (H4).
         case pause
+        /// `rv observe on|off`: every command runs; would-stops are logged.
+        case observe
+        /// `rv auto on|off`: the on-device judge (Laya) also stops risky commands.
+        case auto
+        /// `rv usage`: today's spend across agents, and a daily line.
+        case usage
         case audit
         /// `rv connect`: link this machine to an rv Console with a code (N1).
         case connect
@@ -117,8 +126,9 @@ public enum CommandVocabulary {
         case watched = "◐"
         /// It ran; success, healthy.
         case done = "✓"
-        /// The one command to type next.
-        case next = "→"
+        /// The one command to type next: a grey `>` (the one look,
+        /// 2026-12-20). rv for Mac draws its own arrow.
+        case next = ">"
         /// Waiting for a human to approve it.
         case ask = "⏺"
 
@@ -169,9 +179,9 @@ public enum CommandVocabulary {
         /// `rv log week` is `rv week` too.
         case logWeekWord = "log week"
         /// Chris (2026-12-11): app and agent sign-ins read as `rv auth`,
-        /// like gh. `rv auth login <app>` is `rv login connect <app>`.
+        /// like gh. `rv auth <app> login` is `rv login connect <app>`.
         case authLogin = "auth login"
-        /// `rv auth logout <app>` is `rv login logout <app>`.
+        /// `rv auth <app> logout` is `rv login logout <app>`.
         case authLogout = "auth logout"
         /// `rv auth status [<app>...]` is `rv login check`.
         case authStatus = "auth status"
@@ -249,7 +259,8 @@ public enum CommandVocabulary {
     /// the spelling it runs. The rest of the arguments keep their order;
     /// the first positional fills `hostSlot`, and a help flag stands in for
     /// a missing one, so `rv guard --help` shows `rv host mode`'s page.
-    public static func expand(_ arguments: [String]) -> Expansion {
+    public static func expand(_ typed: [String]) -> Expansion {
+        let arguments = appFirst(typed)
         guard let alias = Alias.leading(arguments) else { return .unchanged }
         let rest = Array(arguments.dropFirst(alias.words.count))
         guard let slot = alias.runs.firstIndex(of: Alias.hostSlot) else {
@@ -264,6 +275,18 @@ public enum CommandVocabulary {
         var filled = rest
         filled.insert(contentsOf: suffix, at: host + 1)
         return .expanded(prefix + filled)
+    }
+
+    /// `rv auth codex login` read as `rv auth login codex`: the app first,
+    /// then the verb, is the spelling rv shows (Chris, 2026-12-20); the
+    /// verb-first order stays a quiet alias. Only a plain app word before
+    /// `login`, `logout` or `status` moves; anything else is left as typed.
+    public static func appFirst(_ arguments: [String]) -> [String] {
+        let verbs: Set<String> = ["login", "logout", "status"]
+        guard arguments.count >= 3, arguments[0] == "auth", verbs.contains(arguments[2]),
+            arguments[1].hasPrefix("-") == false, verbs.contains(arguments[1]) == false, arguments[1] != "list"
+        else { return arguments }
+        return [arguments[0], arguments[2], arguments[1]] + arguments.dropFirst(3)
     }
 
     /// The index of the first word that is not a flag; after `--`, the word

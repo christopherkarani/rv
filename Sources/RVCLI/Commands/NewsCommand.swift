@@ -221,6 +221,15 @@ enum ReleaseNotes {
     }
 
     static let byVersion: [String: [ReleaseNote]] = [
+        "0.3.3": [
+            ReleaseNote("rv claude, codex, pi, opencode: each agent works in its own box with your sign-ins"),
+            ReleaseNote("What rv can't read runs after a copy; rv undo puts it back"),
+            ReleaseNote("One plain stop card: no asks, no unlock codes"),
+            ReleaseNote("rv observe on: nothing stops, every would-stop is logged"),
+            ReleaseNote("rv usage shows what box agents spent, with an optional daily line"),
+            ReleaseNote("rv term and rv log tell each run's story"),
+            ReleaseNote("rv upgrade --undo goes back to the version you had"),
+        ],
         "0.3.2": [
             ReleaseNote("rv claude, codex, agy, pi, opencode: your agent gets its own computer"),
             ReleaseNote("rv undo rewinds what the agent did in its last turn"),

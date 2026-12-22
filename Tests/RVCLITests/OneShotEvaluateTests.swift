@@ -237,19 +237,15 @@ struct OneShotEvaluateClientTests {
     }
 
     @Test func hookEvaluateDaemonDeny_codexDenyForwardsStderr() async throws {
-        // Step 8B.1: the code-carrying codex deny arrives only through
-        // the daemon (nil transport is the static deny bytes). The CLI
-        // forwards the daemon's stdout/stderr/exit verbatim.
-        let code = try #require(AllowOnceUnlockCode(validating: "abc123"))
+        // The codex deny arrives through the daemon; the CLI forwards the
+        // daemon's stdout/stderr/exit verbatim.
         let why = try hookFixture("codex", "deny-git-reset-hard.err")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let daemon = CodexHostCodec().encodeDeny(
             reason: hostDenyLine(
                 command: ShellCommand(rawValue: "git reset --hard"),
-                deny: Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: why),
-                kind: .ask(recorded: true), unlock: .code(code)),
-            rule: nil,
-            next: .minted(code)
+                deny: Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: why)),
+            rule: nil
         )
         let transport = ScriptedTransport(
             ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
@@ -270,7 +266,7 @@ struct OneShotEvaluateClientTests {
         #expect(outcome.stdout.contains("\"decision\":\"block\""))
         #expect(outcome.stdout == daemon.stdout)
         #expect(outcome.stderr == daemon.stderr)
-        #expect(allowOnceUnlockCode(in: outcome.stderr) == code)
+        #expect(outcome.stderr.contains("✕ Stopped · "))
         #expect(why.isEmpty == false)
     }
 

@@ -1,0 +1,36 @@
+# rv's Swift add-on: a Swift toolchain the box attaches read-only at
+# /opt/rv/swift when an agent starts in a folder with a Package.swift.
+# Not part of the agent image, so people who never open a Swift folder
+# never download it (~0.5 GB compressed, ~1.7 GB unpacked).
+#
+# Every version comes from agent-image.json ("addons") through build.sh.
+# The image is FROM scratch: its root holds only usr/ (the toolchain, laid
+# out like swift.org's tarball, which runs from any folder). The system
+# libraries it needs are in the agent image (see its Containerfile).
+ARG SOURCE
+FROM ${SOURCE} AS toolchain
+
+ARG ADDON_VERSION
+
+# The official image installs the toolchain into /usr beside Debian's own
+# files. Everything dpkg does not own is the toolchain, less the links
+# update-alternatives made (cc, awk, ...), which point back into Debian.
+# Left out: what a build never runs (debugger, language server, docs,
+# formatter, embedded and static stdlibs, wasm), about 2 GB.
+RUN set -eu; \
+    cat /var/lib/dpkg/info/*.list | sort -u > /tmp/owned; \
+    find /usr \( -type f -o -type l \) | sort > /tmp/all; \
+    comm -23 /tmp/all /tmp/owned \
+      | grep -v -E '/usr/lib/swift/embedded|sourcekit|lldb|/usr/bin/docc|/usr/share/docc|clangd|swift-format|wasmkit|/usr/lib/swift_static|/usr/share/doc|/usr/lib/swift/wasi' \
+      | while IFS= read -r f; do \
+          case "$(readlink "$f" 2>/dev/null)" in /etc/alternatives/*) ;; *) printf '%s\n' "$f" ;; esac; \
+        done > /tmp/keep; \
+    mkdir -p /addon; \
+    tar -cf - -T /tmp/keep | tar -xf - -C /addon; \
+    test -x /addon/usr/bin/swift; \
+    mkdir -p /addon/etc; \
+    printf 'addon=swift\nversion=%s\narch=%s\n' "$ADDON_VERSION" "$(dpkg --print-architecture)" > /addon/etc/rv-addon; \
+    cat /addon/etc/rv-addon
+
+FROM scratch
+COPY --from=toolchain /addon/ /

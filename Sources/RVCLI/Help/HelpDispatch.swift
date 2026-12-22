@@ -22,6 +22,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case status
     case wait
     case undo
+    case review
     case explain
     case check
     case prompt
@@ -35,6 +36,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case setup
     case initialize
     case uninstall
+    case upgrade
     case doctor
     case allowOnce
     case packs
@@ -49,6 +51,9 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case log
     case host
     case pause
+    case observe
+    case auto
+    case usage
     case audit
     case connect
     case keep
@@ -109,6 +114,18 @@ public enum HelpDispatch {
     }
 
     static let allFlag = "--all"
+
+    /// The refusal for `rv help WORD` when WORD is no command (`rv help
+    /// nosuch`), worded as `rv nosuch` is. Nil for a real page, `all`,
+    /// `help`, a flag, or a question in quotes (`rv help "undo a delete"`).
+    public static func unknownTopic(arguments: [String], environment: [String: String], stderrIsTTY: Bool) -> String? {
+        guard arguments.count >= 2, arguments[0] == CommandVocabulary.Command.help.rawValue else { return nil }
+        let word = arguments[1]
+        guard word != allWord, word != CommandVocabulary.Command.help.rawValue, word.hasPrefix("-") == false,
+              word.contains(where: \.isWhitespace) == false
+        else { return nil }
+        return UnknownCommand.message(arguments: [word], environment: environment, stderrIsTTY: stderrIsTTY)
+    }
 
     /// Renders help for the live TTY/color probe. Returns `true` when handled.
     public static func tryEmit(
@@ -209,6 +226,7 @@ extension HelpTopic {
         case .status: [StatusSummary.self]
         case .wait: [Wait.self]
         case .undo: [Undo.self]
+        case .review: [ReviewCommand.self]
         case .explain: [Explain.self]
         case .check: [CheckCommand.self]
         case .prompt: [PromptCommand.self]
@@ -222,6 +240,7 @@ extension HelpTopic {
         case .setup: [Setup.self]
         case .initialize: [Init.self]
         case .uninstall: [Uninstall.self]
+        case .upgrade: [Upgrade.self]
         case .doctor: [Doctor.self]
         case .allowOnce: [AllowOnceCommand.self]
         case .packs: [Packs.self]
@@ -236,6 +255,9 @@ extension HelpTopic {
         case .log: [Log.self]
         case .host: [HostCommand.self]
         case .pause: [PauseCommand.self]
+        case .observe: [ObserveCommand.self]
+        case .auto: [AutoCommand.self]
+        case .usage: [BudgetCommand.self]
         case .audit: [Audit.self]
         case .connect: [Connect.self]
         case .keep: [Keep.self]

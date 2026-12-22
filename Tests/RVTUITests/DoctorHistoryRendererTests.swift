@@ -86,6 +86,16 @@ struct DoctorHistoryRendererTests {
         #expect(Self.renderer.since(DoctorHistoryStories.since(stories, lastSeen: Self.t0003), palette: colorOffPalette).isEmpty)
     }
 
+    /// The verdict counts what needs the person now; the week line doesn't
+    /// repeat a different count of it.
+    @Test func theGlanceWeekLineLeavesWaitingToTheVerdict() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.week = DoctorWeekSummary(broke: 12, healedByRV: 1, fixedByYou: 0, waiting: 11)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  This week 12 things broke, rv fixed 1 itself"))
+        #expect(lines.contains { $0.contains("wait on you") } == false)
+    }
+
     @Test func theGlanceHasTheWeekLineAndItsHint() {
         var model = DoctorGlanceRendererTests.healthy
         model.week = DoctorWeekSummary(broke: 3, healedByRV: 3, fixedByYou: 0, waiting: 0)

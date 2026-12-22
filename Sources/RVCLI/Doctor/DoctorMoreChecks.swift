@@ -47,7 +47,7 @@ struct DoctorMoreFacts: Equatable {
     struct ExpiredLogin: Equatable {
         /// `Codex's sign-in`, `Your Gemini key`.
         var name: String
-        /// `rv auth login <provider>`.
+        /// `rv auth <provider> login`.
         var provider: String
     }
 
@@ -315,7 +315,7 @@ enum DoctorMoreChecks {
             id: "login-expired-\(login.provider)", row: .boxes, severity: .warn, what: "\(login.name) expired",
             body: ["Boxed agents can't use it until you sign in again."],
             detail: "\(login.name): rejected or past its expiry", rowNote: "a login expired",
-            fix: "\(CommandVocabulary.program) auth login \(login.provider)", fixIsCommand: true, tier: .you)
+            fix: "\(CommandVocabulary.program) auth \(login.provider) login", fixIsCommand: true, tier: .you)
     }
 }
 

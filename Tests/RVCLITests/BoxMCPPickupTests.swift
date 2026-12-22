@@ -33,6 +33,22 @@ struct BoxMCPPickupTests {
         #expect(picked == ["notes", "wax"])
     }
 
+    /// rv's inventory does not read Pi's mcp.json, so Pi was never offered
+    /// its own Mac-only servers (Chris's wax at a localhost URL).
+    @Test("Pi's own mcp.json is read for Pi's pickup, and only for Pi's")
+    func piServers() throws {
+        let home = URL(fileURLWithPath: "/Users/me", isDirectory: true)
+        let pi = #"{"mcpServers": {"wax": {"url": "http://127.0.0.1:3000/mcp"}, "web": {"url": "https://mcp.example.com"}, "fetch": {"command": "npx", "args": ["-y", "fetch-mcp"]}}}"#
+        let entries = BoxMCPPickup.piEntries(home: home) { url in
+            url.path.hasSuffix("/.pi/agent/mcp.json") ? .data(Data(pi.utf8)) : .missing
+        }
+        #expect(Set(entries.map(\.name)) == ["wax", "web", "fetch"])
+        let source = try #require(BoxMCPPickup.Source.of(.pi))
+        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: source) == ["wax"])
+        // The Claude source does not take Pi's file as Claude's.
+        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: []).isEmpty)
+    }
+
     @Test("an mcp.json edited outside rv is never signed over")
     func untrusted() {
         #expect(BoxMCPPickup.step(candidates: [], integrity: .untrusted("x")) == .nothing)

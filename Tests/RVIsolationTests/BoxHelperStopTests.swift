@@ -87,6 +87,32 @@ struct BoxHelperStopTests {
         #expect(kernel.signals.isEmpty)
     }
 
+    /// The person said yes to closing that box: its agent no longer holds
+    /// the helper back. Still the same, still stale, or nothing.
+    @Test func closingStopsAHelperWithAnAgentInIt() {
+        var attached = Self.stale
+        attached.attached = true
+        let kernel = Kernel([30590: .found(attached)]) { _, signal in signal == SIGTERM ? .gone : nil }
+        let report = kernel.stopper.stop([attached], closing: true)
+        #expect(report.stopped == [30590])
+        #expect(kernel.signals == [SIGTERM])
+    }
+
+    @Test func closingStillNeverSignalsAReusedPidOrATrustedHelper() {
+        var attached = Self.stale
+        attached.attached = true
+        var reused = attached
+        reused.startSeconds = 999
+        var trusted = attached
+        trusted.replacedSinceLaunch = false
+        trusted.signatureInvalid = false
+        for now in [reused, trusted] {
+            let kernel = Kernel([30590: .found(now)]) { _, _ in nil }
+            #expect(kernel.stopper.stop([attached], closing: true).skipped == [30590])
+            #expect(kernel.signals.isEmpty)
+        }
+    }
+
     @Test func aPidThatCannotBeReadIsNeverSignalled() {
         let kernel = Kernel([30590: .unknown]) { _, _ in nil }
         #expect(kernel.stopper.stop([Self.stale]).skipped == [30590])

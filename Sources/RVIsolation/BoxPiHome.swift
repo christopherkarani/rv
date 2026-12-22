@@ -131,8 +131,15 @@ package enum BoxPiHome {
     }
 
     /// The user's `settings.json` with rv's quiet start and `pi update`.
+    /// The Mac's `lastChangelogVersion` goes: it names the Mac's Pi, and
+    /// against the image's newer one Pi printed every changelog entry
+    /// since, on every start (this file is laid over every launch). With
+    /// none, Pi takes the start as a fresh install and prints nothing.
+    /// The Radius intro counts as seen: the box's keys come from rv.
     static func settings(_ user: [String: Any]) -> [String: Any] {
         var object = user
+        object["lastChangelogVersion"] = nil
+        object["radiusIntroShown"] = true
         object["quietStartup"] = "header"
         object["selfUpdateCommand"] = selfUpdateCommand
         return object
