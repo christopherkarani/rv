@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// sudo short options whose value is the next word (`-u root`, `-p prompt`,
 /// BSD `-a type`). A superset of what any one sudo build accepts:
@@ -150,7 +151,7 @@ func stripCommandWrapper(_ text: String) -> String? {
 }
 
 func stripLeadingBackslash(_ text: String) -> String? {
-    let trimmed = text.trimmingCharacters(in: .whitespaces)
+    let trimmed = text.trimmed(.whitespaces)
     guard trimmed.hasPrefix("\\") else { return nil }
     let rest = String(trimmed.dropFirst())
     let (word, _) = firstWord(rest)

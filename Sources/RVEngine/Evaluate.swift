@@ -146,7 +146,7 @@ private func scanPacks<E: PatternEngine>(
     memo: inout EvaluationMemo
 ) -> PackScan {
     let raw = request.command.rawValue
-    if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    if raw.trimmed(.whitespacesAndNewlines).isEmpty {
         return .settled(EvaluationResult(outcome: .plain, matchingView: MatchingView("")))
     }
     if raw.utf8.count > commandByteCap {

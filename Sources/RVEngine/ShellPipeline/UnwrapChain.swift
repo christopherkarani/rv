@@ -35,7 +35,7 @@ extension ShellPipeline {
         var peeledLayers: [WrapperKind] = []
         var changed = false
         for segment in segments {
-            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = segment.trimmed(.whitespacesAndNewlines)
             if trimmed.isEmpty || trimmed == text { continue }
             let outcome = unwrap(
                 trimmed,
@@ -79,7 +79,7 @@ extension ShellPipeline {
 func chainSegmentView(of command: ShellCommand) -> String {
     let view = Normalize.matchingView(of: command.rawValue).rawValue
     let segments = splitSegments(view)
-    guard segments.count > 1 || segments.first != view.trimmingCharacters(in: .whitespacesAndNewlines),
+    guard segments.count > 1 || segments.first != view.trimmed(.whitespacesAndNewlines),
         case .complete(let unwrapped) = unwrapCommand(command),
         unwrapped.layers.isEmpty == false,
         unwrapped.command.rawValue != command.rawValue
@@ -120,12 +120,12 @@ func chainHeredocTail(_ text: String) -> (head: String, tail: String)? {
     guard let heredoc = locateHeredoc(text), heredoc.delimiterQuoted,
           let range = heredoc.bodyRange
     else { return nil }
-    let after = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+    let after = text[range.upperBound...].trimmed(.whitespacesAndNewlines)
     guard after.isEmpty == false, after.contains(where: \.isWhitespace) == false else { return nil }
     let header = String(heredoc.header.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
     let segments = splitSegments(header)
     guard segments.count > 1,
-          let last = segments.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+          let last = segments.last?.trimmed(.whitespacesAndNewlines),
           last.contains("<<"), header.hasSuffix(last),
           segments.dropLast().allSatisfy({ mayHoldHeredoc($0) == false })
     else { return nil }
@@ -155,7 +155,7 @@ func chainHeredocSplit(_ text: String) -> (head: String, tail: String, rest: Str
     let segments = splitSegments(header)
     // The operator is read off the last segment alone: an earlier one
     // holds no `<<` outside single quotes (`sed 's|[1<<20]|…|'`).
-    guard let last = segments.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+    guard let last = segments.last?.trimmed(.whitespacesAndNewlines),
           last.contains("<<"), header.hasSuffix(last),
           segments.dropLast().allSatisfy({ mayHoldHeredoc($0) == false }),
           let operatorRange = HeredocAside.lastOperator(in: last),
@@ -164,10 +164,10 @@ func chainHeredocSplit(_ text: String) -> (head: String, tail: String, rest: Str
           terminatorEnd < text.endIndex
     else { return nil }
     let rest = String(text[terminatorEnd...])
-    guard rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return nil }
+    guard rest.trimmed(.whitespacesAndNewlines).isEmpty == false else { return nil }
     let cut = header.count - last.count
     let head = String(text.prefix(cut))
-    if head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+    if head.trimmed(.whitespacesAndNewlines).isEmpty == false {
         let headEnd = head.reversed().drop(while: { $0 == " " || $0 == "\t" })
         guard let separator = headEnd.first, separator == ";" || separator == "\n"
                 || (separator == "&" && headEnd.dropFirst().first == "&")
@@ -176,7 +176,7 @@ func chainHeredocSplit(_ text: String) -> (head: String, tail: String, rest: Str
     }
     let tailEnd = text.index(before: terminatorEnd)
     let start = text.index(text.startIndex, offsetBy: cut)
-    return (head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : head,
+    return (head.trimmed(.whitespacesAndNewlines).isEmpty ? "" : head,
             String(text[start..<tailEnd]), rest)
 }
 
@@ -232,7 +232,7 @@ public func interpreterHeredocChain(_ text: String) -> (head: String, program: S
         split = chained
     } else if let heredoc = locateHeredoc(text), heredoc.delimiterQuoted, let range = heredoc.bodyRange,
               splitSegments(heredoc.header).count == 1 {
-        let after = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let after = text[range.upperBound...].trimmed(.whitespacesAndNewlines)
         guard after.isEmpty == false, after.contains(where: \.isWhitespace) == false else { return nil }
         split = ("", text, "")
     } else {

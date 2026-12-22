@@ -121,14 +121,6 @@ enum BufferReadResult {
     BUF_READ_LIMIT = 1
 };
 
-static void buf_free(struct ByteBuf *b) {
-    free(b->p);
-    b->p = NULL;
-    b->len = 0;
-    b->cap = 0;
-    b->has_nul = 0;
-}
-
 static int buf_grow_to(struct ByteBuf *b, size_t add, size_t max_cap) {
     size_t need;
     size_t ncap;
@@ -234,6 +226,154 @@ static int write_all(int fd, const void *p, size_t n) {
     return 0;
 }
 
+/* `--adapter <python> <adapter>` (AdapterCommand.renderThroughRv): the host
+ * runs rv first and its Python adapter only when there is something to say.
+ * An allow (exit 0, no output) for input rv's strict JSON reader accepts
+ * ends here, without starting Python. Every other answer goes to the
+ * adapter with the host's own input (hand_over), so each stop, ask, odd
+ * reply and refused input reads exactly as when Python asked rv itself.
+ * Off (NULL) for a plain `rv hook`. */
+static const char *rv_adapter_python = NULL;
+static const char *rv_adapter_path = NULL;
+
+/* What rv would have printed, held for the adapter (rv_adapter_python). */
+static struct ByteBuf rv_held_out;
+/* The host's input as read so far, for the adapter to read again. */
+static const struct ByteBuf *rv_held_in = NULL;
+#define RV_HELD_OUT_MAX (8 * 1048576)
+/* Longer than every rvd budget above and the local door (14 s), and the
+ * same 15 s the Python adapter gives rv: SIGALRM ends rv, and the hook
+ * command's `||` half reports the timeout as a stop. */
+#define RV_ADAPTER_LIMIT_S 15
+#define RV_ANSWER_FD 3
+
+static int hook_write_out(const void *p, size_t n) {
+    if (rv_adapter_python == NULL) {
+        return write_all(STDOUT_FILENO, p, n);
+    }
+    if (n == 0) {
+        return 0;
+    }
+    if (buf_grow_to(&rv_held_out, n, RV_HELD_OUT_MAX) != 0) {
+        return -1;
+    }
+    memcpy(rv_held_out.p + rv_held_out.len, p, n);
+    rv_held_out.len += n;
+    return 0;
+}
+
+/* The adapter says what broke itself; Python never showed rv's stderr. */
+static void hook_write_err(const void *p, size_t n) {
+    if (rv_adapter_python == NULL) {
+        (void)write_all(STDERR_FILENO, p, n);
+    }
+}
+
+/* A pipe whose ends are both above RV_ANSWER_FD, so neither is lost when
+ * the read ends move to 0 and 3. */
+static int pipe_above(int fds[2]) {
+    int low[2];
+    if (pipe(low) != 0) {
+        return -1;
+    }
+    fds[0] = fcntl(low[0], F_DUPFD, RV_ANSWER_FD + 1);
+    fds[1] = fcntl(low[1], F_DUPFD, RV_ANSWER_FD + 1);
+    close(low[0]);
+    close(low[1]);
+    return fds[0] < 0 || fds[1] < 0 ? -1 : 0;
+}
+
+/* Becomes the Python adapter. `code` >= 0 passes rv's answer: its output on
+ * fd 3 and its exit code. -1 passes none, and the adapter asks rv itself.
+ * `rest` >= 0 is a host input not read to its end: the writer copies it on.
+ * A child writes the pipes (the input can be larger than a pipe holds): it
+ * only writes, copies and exits, so nothing that dislikes fork runs in it.
+ * Any failure exits non-zero, and the hook command's `||` half stops the
+ * call. */
+static void hand_over(int code, int rest) {
+    int in[2];
+    int out[2];
+    char number[16];
+    char *plain[] = {(char *)rv_adapter_python, "-I", "-S", (char *)rv_adapter_path, NULL, NULL, NULL};
+    pid_t writer;
+
+    (void)alarm(0);
+    if (pipe_above(in) != 0 || pipe_above(out) != 0) {
+        _exit(1);
+    }
+    writer = fork();
+    if (writer < 0) {
+        _exit(1);
+    }
+    if (writer == 0) {
+        int source = rest >= 0 ? fcntl(rest, F_DUPFD, RV_ANSWER_FD + 1) : -1;
+        /* Never hold the host's pipes open: it waits for their end. */
+        close(STDIN_FILENO);
+        close(STDOUT_FILENO);
+        close(STDERR_FILENO);
+        close(in[0]);
+        close(out[0]);
+        /* The adapter reads its input to the end before the answer. */
+        if (rv_held_in == NULL || write_all(in[1], rv_held_in->p, rv_held_in->len) == 0) {
+            char chunk[4096];
+            while (source >= 0) {
+                ssize_t n = read(source, chunk, sizeof chunk);
+                if (n < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (n <= 0 || write_all(in[1], chunk, (size_t)n) != 0) {
+                    break;
+                }
+            }
+        }
+        close(in[1]);
+        (void)write_all(out[1], rv_held_out.p, rv_held_out.len);
+        _exit(0);
+    }
+    if (dup2(in[0], STDIN_FILENO) < 0 || dup2(out[0], RV_ANSWER_FD) < 0) {
+        _exit(1);
+    }
+    close(in[0]);
+    close(in[1]);
+    close(out[0]);
+    close(out[1]);
+    if (code >= 0) {
+        (void)snprintf(number, sizeof number, "%d", code);
+        plain[4] = "--answered";
+        plain[5] = number;
+    } else {
+        close(RV_ANSWER_FD);
+    }
+    /* A disposition of ignored survives exec; Python sets its own. */
+    signal(SIGPIPE, SIG_DFL);
+    execv(rv_adapter_python, plain);
+    _exit(1);
+}
+
+/* Ends the hook. With an adapter, only a plain allow ends here. */
+static void hook_exit(int code) {
+    if (rv_adapter_python == NULL) {
+        _exit(code);
+    }
+    if (code == 0 && rv_held_out.len == 0 && rv_held_in != NULL && !rv_held_in->has_nul
+        && rv_json_strict_object((const char *)rv_held_in->p, rv_held_in->len))
+    {
+        _exit(0);
+    }
+    hand_over(code & 0xff, -1);
+}
+
+static int bytes_contain(const struct ByteBuf *b, const char *needle) {
+    size_t n = strlen(needle);
+    size_t i;
+    for (i = 0; i + n <= b->len; i++) {
+        if (b->p[i] == (unsigned char)needle[0] && memcmp(b->p + i, needle, n) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int is_help_flag(const char *s) {
     return strcmp(s, "-h") == 0 || strcmp(s, "--help") == 0;
 }
@@ -277,9 +417,20 @@ static int parse_hook_argv(int argc, char **argv, const char **host_out) {
             host = a + 7;
             continue;
         }
+        if (strcmp(a, "--adapter") == 0) {
+            if (i + 2 >= argc || argv[i + 1][0] != '/' || argv[i + 2][0] != '/') {
+                return 1;
+            }
+            rv_adapter_python = argv[i + 1];
+            rv_adapter_path = argv[i + 2];
+            i += 2;
+            continue;
+        }
         return 1;
     }
-    if (!is_valid_host(host)) {
+    /* Only Claude reads an empty exit 0 as allow and has an adapter that
+     * takes rv's answer (`--answered`). */
+    if (!is_valid_host(host) || (rv_adapter_python != NULL && strcmp(host, "claude") != 0)) {
         return 1;
     }
     *host_out = host;
@@ -462,12 +613,12 @@ static void note_hook_miss(const char *host, enum RvHookFailure failure) {
 static void observe_all_run(const char *host, int rvd_answered, const char *rule) {
     struct RvHookFallback fallback;
     if (rv_hook_observe_all_render(host, rvd_answered, &fallback) != 0) {
-        _exit(0);
+        hook_exit(0);
     }
-    (void)write_all(STDOUT_FILENO, fallback.out, strlen(fallback.out));
-    (void)write_all(STDERR_FILENO, fallback.err, strlen(fallback.err));
+    (void)hook_write_out(fallback.out, strlen(fallback.out));
+    hook_write_err(fallback.err, strlen(fallback.err));
     note_hook_miss_rule(host, rule);
-    _exit(0);
+    hook_exit(0);
 }
 
 /* No CLI replay. Renders the classified fallback (hook_fallback.h): input,
@@ -507,17 +658,17 @@ static void fail_hook(const char *host, enum RvHookFailure failure) {
     owner_first_name(owner, sizeof owner);
     if (rv_hook_fallback_render_for(host, failure, mode, owner[0] != '\0' ? owner : NULL, &fallback) != 0) {
         /* Unreachable for valid hosts; exit 2 blocks on Claude and Codex. */
-        _exit(2);
+        hook_exit(2);
     }
-    (void)write_all(STDOUT_FILENO, fallback.out, strlen(fallback.out));
-    (void)write_all(STDERR_FILENO, fallback.err, strlen(fallback.err));
+    (void)hook_write_out(fallback.out, strlen(fallback.out));
+    hook_write_err(fallback.err, strlen(fallback.err));
     /* The stop is written before the note's file I/O (security review S5):
      * a hung filesystem under rv's config dir can delay the exit, never
      * the stop the host already has. */
     if (rv_hook_fallback_notes_miss(host, failure, mode)) {
         note_hook_miss(host, failure);
     }
-    _exit(fallback.exit_code);
+    hook_exit(fallback.exit_code);
 }
 
 static long long monotonic_ms(void) {
@@ -1292,27 +1443,25 @@ static int accept_reply(
 }
 
 /* Writes an accepted reply's host wire and exits with its code. */
-static void deliver_reply(const char *host, struct RvHookReply *reply, struct ByteBuf *stdin_buf) {
+static void deliver_reply(const char *host, struct RvHookReply *reply) {
     int32_t code;
     /* `rv observe on`: rvd decides as it would guarding and lets a stop
      * run itself; an rvd that still stops (an older build, its own
      * deadline, a full queue) is overruled here, with a note. */
     if (rv_observe_all && rv_hook_reply_stops(reply->stdout_bytes, reply->stdout_len, reply->exit_code)) {
         rv_hook_reply_free(reply);
-        buf_free(stdin_buf);
         observe_all_run(host, 1, "rv.observe/ran");
     }
-    if (write_all(STDOUT_FILENO, reply->stdout_bytes, reply->stdout_len) != 0) {
+    if (hook_write_out(reply->stdout_bytes, reply->stdout_len) != 0) {
         rv_hook_reply_free(reply);
-        buf_free(stdin_buf);
+        rv_held_out.len = 0;
         /* A verdict the host could not receive must never degrade to
          * allow-mode silence: the always-deny class keeps the deny exit. */
         fail_hook(host, RV_HOOK_FAIL_INPUT);
     }
     code = reply->exit_code;
     rv_hook_reply_free(reply);
-    buf_free(stdin_buf);
-    exit((int)code);
+    hook_exit((int)code);
 }
 
 /* 1 when rvd's failure class is one the hook-local door may answer for:
@@ -1368,7 +1517,7 @@ static void try_local_door(const char *host, const char *request_id, struct Byte
         return;
     }
     free(json);
-    deliver_reply(host, &reply, stdin_buf);
+    deliver_reply(host, &reply);
 }
 
 int main(int argc, char **argv) {
@@ -1389,6 +1538,9 @@ int main(int argc, char **argv) {
     if (parse_hook_argv(argc, argv, &host) != 0) {
         exec_same_argv(argv);
     }
+    if (rv_adapter_python != NULL) {
+        (void)alarm(RV_ADAPTER_LIMIT_S);
+    }
     rv_observe_all = owner_observes_all();
 
     /* Action bytes go only to a verified daemon: Darwin verifies every
@@ -1401,8 +1553,15 @@ int main(int argc, char **argv) {
 
     memset(&stdin_buf, 0, sizeof stdin_buf);
     int stdin_read = buf_read_fd_limited(&stdin_buf, STDIN_FILENO, RV_STDIN_XPC_MAX);
+    rv_held_in = &stdin_buf;
+    if (rv_adapter_python != NULL && stdin_read != BUF_READ_ERROR
+        && (stdin_read == BUF_READ_LIMIT || bytes_contain(&stdin_buf, "\"SessionStart\"")))
+    {
+        /* The session hello has its own 2 s limit in the adapter, and an
+         * input over rv's limit is still the adapter's to read whole. */
+        hand_over(-1, stdin_read == BUF_READ_LIMIT ? STDIN_FILENO : -1);
+    }
     if (stdin_read == BUF_READ_ERROR) {
-        buf_free(&stdin_buf);
         fail_hook(host, RV_HOOK_FAIL_INPUT);
     }
 
@@ -1447,5 +1606,5 @@ int main(int argc, char **argv) {
         fail_hook(host, RV_HOOK_FAIL_PROTOCOL);
     }
     free(reply_json);
-    deliver_reply(host, &reply, &stdin_buf);
+    deliver_reply(host, &reply);
 }

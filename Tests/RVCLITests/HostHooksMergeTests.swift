@@ -5,6 +5,11 @@ import Testing
 
 // MARK: - Byte-exact fresh merges (engine serialization proof)
 
+/// As JSON holds it.
+private let claudeFreshCommand = claudeHookCommandText(
+    rv: "/usr/local/bin/rv", adapter: "/tmp/home/.claude/hooks/rv-guard.py"
+).replacingOccurrences(of: "\"", with: "\\\"")
+
 private let claudeFreshBytes = """
 {
   "hooks": {
@@ -12,7 +17,7 @@ private let claudeFreshBytes = """
       {
         "hooks": [
           {
-            "command": "RV_BINARY=/usr/local/bin/rv \(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.claude/hooks/rv-guard.py",
+            "command": "\(claudeFreshCommand)",
             "timeout": 90,
             "type": "command"
           }
@@ -22,7 +27,7 @@ private let claudeFreshBytes = """
       {
         "hooks": [
           {
-            "command": "RV_BINARY=/usr/local/bin/rv \(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.claude/hooks/rv-guard.py",
+            "command": "\(claudeFreshCommand)",
             "timeout": 90,
             "type": "command"
           }
@@ -32,7 +37,7 @@ private let claudeFreshBytes = """
       {
         "hooks": [
           {
-            "command": "RV_BINARY=/usr/local/bin/rv \(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.claude/hooks/rv-guard.py",
+            "command": "\(claudeFreshCommand)",
             "timeout": 90,
             "type": "command"
           }
@@ -42,7 +47,7 @@ private let claudeFreshBytes = """
       {
         "hooks": [
           {
-            "command": "RV_BINARY=/usr/local/bin/rv \(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.claude/hooks/rv-guard.py",
+            "command": "\(claudeFreshCommand)",
             "timeout": 90,
             "type": "command"
           }
@@ -52,7 +57,7 @@ private let claudeFreshBytes = """
       {
         "hooks": [
           {
-            "command": "RV_BINARY=/usr/local/bin/rv \(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.claude/hooks/rv-guard.py",
+            "command": "\(claudeFreshCommand)",
             "timeout": 90,
             "type": "command"
           }
@@ -62,7 +67,7 @@ private let claudeFreshBytes = """
       {
         "hooks": [
           {
-            "command": "RV_BINARY=/usr/local/bin/rv \(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.claude/hooks/rv-guard.py",
+            "command": "\(claudeFreshCommand)",
             "timeout": 90,
             "type": "command"
           }
@@ -72,7 +77,7 @@ private let claudeFreshBytes = """
       {
         "hooks": [
           {
-            "command": "RV_BINARY=/usr/local/bin/rv \(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.claude/hooks/rv-guard.py",
+            "command": "\(claudeFreshCommand)",
             "timeout": 90,
             "type": "command"
           }
@@ -82,7 +87,7 @@ private let claudeFreshBytes = """
       {
         "hooks": [
           {
-            "command": "RV_BINARY=/usr/local/bin/rv \(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.claude/hooks/rv-guard.py",
+            "command": "\(claudeFreshCommand)",
             "timeout": 90,
             "type": "command"
           }
@@ -94,7 +99,7 @@ private let claudeFreshBytes = """
       {
         "hooks": [
           {
-            "command": "RV_BINARY=/usr/local/bin/rv \(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.claude/hooks/rv-guard.py",
+            "command": "\(claudeFreshCommand)",
             "timeout": 90,
             "type": "command"
           }

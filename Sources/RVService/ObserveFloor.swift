@@ -296,8 +296,7 @@ enum ObserveFloor {
                 && word.contains(where: { "<>".contains($0) })
             // A redirect glued to a plain target (`2>/dev/null`, `>out.log`)
             // is the shell's too, never a quoted word.
-            let gluedRedirect = word.range(
-                of: #"^[0-9]*(>>|>|<|&>>|&>)[^\s'";|&()<>`\\$]+$"#, options: .regularExpression) != nil
+            let gluedRedirect = word.hasMatch(ofPattern: #"^[0-9]*(>>|>|<|&>>|&>)[^\s'";|&()<>`\\$]+$"#)
             guard operatorLike == false, gluedRedirect == false, word.isEmpty || word.contains(where: { " \t\n'\";|&()<>`\\".contains($0) }) else {
                 return word
             }

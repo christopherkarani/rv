@@ -124,7 +124,7 @@ private func lastListElement(_ segment: String) -> String? {
             continue
         }
     }
-    let tail = String(chars[start...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    let tail = String(chars[start...]).trimmed(.whitespacesAndNewlines)
     return tail.isEmpty ? nil : tail
 }
 

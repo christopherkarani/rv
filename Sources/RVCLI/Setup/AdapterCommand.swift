@@ -1,3 +1,5 @@
+import RVDomain
+
 /// `<interpreter> -I -S <adapter>`: how every Python hook command starts
 /// its adapter. The interpreter is the absolute path setup probed, so the
 /// host's PATH cannot swap it. `-I` ignores `PYTHON*` variables and keeps
@@ -47,6 +49,51 @@ enum AdapterCommand {
         return throughEnv ? "\(envLauncher) \(command)" : command
     }
 
+    /// The command that asks rv first and starts Python only when rv has
+    /// something to say (Claude; `rv_adapter_python` in Sources/rv-c/rv.c):
+    ///
+    ///     <rv> hook --host claude --adapter <py> <adapter> || <py> -I -S <adapter> "$?"
+    ///
+    /// A plain allow ends in rv. For anything else rv becomes the adapter.
+    /// The second half runs when rv ended without either: missing, crashed
+    /// or hung. The host reads such an exit as "run the tool", so it must
+    /// never be the command's own; the adapter turns it into a stop.
+    ///
+    /// `env` would read an rv path holding `=` as an assignment, so such a
+    /// path keeps the plain command.
+    static func renderThroughRv(
+        rvPath: String, host: HookHost, interpreter: String, adapterPath: String,
+        throughEnv: Bool = launchesThroughEnv
+    ) -> String {
+        let plain = render(interpreter: interpreter, adapterPath: adapterPath, throughEnv: throughEnv)
+        guard rvPath.contains("=") == false else { return plain }
+        let ask = "\(ShellWord.quote(rvPath)) hook --host \(host.rawValue) --adapter "
+            + "\(ShellWord.quote(interpreter)) \(ShellWord.quote(adapterPath))"
+        return (throughEnv ? "\(envLauncher) " : "") + ask + " || " + plain + " \"$?\""
+    }
+
+    /// The parts of a `renderThroughRv` command, only when it is exactly
+    /// what this rv would write from them.
+    private static func parseThroughRv(_ text: Substring) -> Parsed? {
+        let launcher = envLauncher + " "
+        let throughEnv = text.hasPrefix(launcher)
+        guard let rv = ShellWord.leadingWord(throughEnv ? text.dropFirst(launcher.count) : text) else { return nil }
+        for host in HookHost.allCases {
+            let ask = " hook --host \(host.rawValue) --adapter "
+            guard rv.rest.hasPrefix(ask),
+                  let interpreter = ShellWord.leadingWord(rv.rest.dropFirst(ask.count)),
+                  interpreter.rest.hasPrefix(" "),
+                  let adapter = ShellWord.leadingWord(interpreter.rest.dropFirst()),
+                  renderThroughRv(
+                      rvPath: rv.word, host: host, interpreter: interpreter.word, adapterPath: adapter.word,
+                      throughEnv: throughEnv) == text
+            else { continue }
+            return Parsed(
+                interpreter: interpreter.word, adapterPath: adapter.word, isolated: true, throughEnv: throughEnv)
+        }
+        return nil
+    }
+
     /// The form rv wrote before the interpreter was baked.
     static func renderLegacy(adapterPath: String) -> String {
         "\(legacyInterpreter) \(ShellWord.quote(adapterPath))"
@@ -56,6 +103,7 @@ enum AdapterCommand {
     /// optionally after `/usr/bin/env `, or the earlier `python3 <adapter>`;
     /// nil for anything else. Callers check the words are absolute.
     static func parse(_ text: Substring) -> Parsed? {
+        if let parsed = parseThroughRv(text) { return parsed }
         let launcher = envLauncher + " "
         if text.hasPrefix(launcher) {
             guard var parsed = parseIsolated(text.dropFirst(launcher.count)),

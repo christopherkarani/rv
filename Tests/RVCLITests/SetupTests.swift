@@ -69,6 +69,13 @@ func env(
 /// `/usr/bin/env ` on macOS (`AdapterCommand`), nothing elsewhere.
 let adapterLauncher = AdapterCommand.launchesThroughEnv ? AdapterCommand.envLauncher + " " : ""
 
+/// Claude's hook command, spelled out: rv first, Python only when rv has
+/// something to say or did not run.
+func claudeHookCommandText(rv: String, interpreter: String = "/usr/bin/python3", adapter: String) -> String {
+    "RV_BINARY=\(rv) \(adapterLauncher)\(rv) hook --host claude --adapter \(interpreter) \(adapter)"
+        + " || \(adapterLauncher)\(interpreter) -I -S \(adapter) \"$?\""
+}
+
 func makeExecutable(_ url: URL, contents: String = "#!/bin/sh\n") throws {
     try writeExecutableScript(at: url, source: contents)
 }
@@ -1695,7 +1702,7 @@ private func expectedClaudeHookCommand(
     rvPath: String = "/tmp/rv-bin/rv",
     layout: OwnedPaths
 ) -> String {
-    "RV_BINARY=\(rvPath) \(adapterLauncher)/usr/bin/python3 -I -S \(claudeAdapterPath(layout))"
+    claudeHookCommandText(rv: rvPath, adapter: claudeAdapterPath(layout))
 }
 
 @Test func setup_claudeOnly_mergesFingerprintAndPreservesForeignEntry() throws {
@@ -1767,7 +1774,7 @@ private func expectedClaudeHookCommand(
             (try claudePreToolUseEntries(try claudeSettingsObject(at: layout.claudeSettings))
                 .last?["hooks"] as? [[String: Any]])?.first?["command"] as? String
         )
-        #expect(command == "RV_BINARY=/tmp/rv-bin/rv \(adapterLauncher)/usr/bin/python3 -I -S \(adapter)")
+        #expect(command == claudeHookCommandText(rv: "/tmp/rv-bin/rv", adapter: adapter))
         let timeout = try #require(
             (try claudePreToolUseEntries(try claudeSettingsObject(at: layout.claudeSettings))
                 .last?["hooks"] as? [[String: Any]])?.first?["timeout"] as? Int
@@ -1812,7 +1819,7 @@ private func expectedClaudeHookCommand(
                 .last?["hooks"] as? [[String: Any]])?.first?["command"] as? String
         )
         #expect(command == expectedClaudeHookCommand(layout: layout))
-        #expect(command.contains("hook --host claude") == false)
+        #expect(command.contains("/old/rv") == false)
         let timeout = try #require(
             (try claudePreToolUseEntries(try claudeSettingsObject(at: layout.claudeSettings))
                 .last?["hooks"] as? [[String: Any]])?.first?["timeout"] as? Int

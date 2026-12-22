@@ -38,7 +38,7 @@ public func resolvingLineNumberArithmetic(_ command: ShellCommand) -> ShellComma
     let raw = command.rawValue
     guard raw.contains("$(("), raw.contains("grep"), raw.contains("cut"), let assignment = lineNumberAssignment
     else { return command }
-    if bannedSetters.contains(where: { raw.range(of: $0, options: .regularExpression) != nil }) { return command }
+    if bannedSetters.contains(where: { raw.hasMatch(ofPattern: $0) }) { return command }
     let ns = raw as NSString
     var names: [String: Int] = [:]
     for match in assignment.matches(in: raw, range: NSRange(location: 0, length: ns.length)) {
@@ -79,7 +79,7 @@ private func setsOnce(_ name: String, in raw: String) -> Bool {
     let patterns = [
         "(?<![A-Za-z0-9_])" + name + #"(\+=|\[)"#, #"\bfor[ \t]+"# + name + "(?![A-Za-z0-9_])",
     ]
-    let others = patterns.contains { raw.range(of: $0, options: .regularExpression) != nil }
+    let others = patterns.contains { raw.hasMatch(ofPattern: $0) }
     // `NAME=`, `NAME+=`, `NAME++` in arithmetic: only the assignment itself.
     let arithmeticSets = raw.matches(of: "(?<![A-Za-z0-9_$])" + name + #"[ \t]*(\+\+|--|[-+*/%]?=(?!=))"#)
     return others == false && arithmeticSets == 1
@@ -91,7 +91,7 @@ private func setsOnce(_ name: String, in raw: String) -> Bool {
 /// its block.
 private func numbering(_ word: String, names: [String: Int], at offset: Int, in raw: String) -> String? {
     // swallow: a pattern that fails to compile leaves the word as written
-    guard let arithmetic = try? NSRegularExpression(pattern: #"\$\(\(([^()]*)\)\)"#) else { return nil }
+    guard let arithmetic = CachedRegex.regex(#"\$\(\(([^()]*)\)\)"#) else { return nil }
     let ns = word as NSString
     var out = word
     var changed = false
@@ -156,7 +156,7 @@ private func staysInBlock(_ raw: String, from start: Int, to end: Int) -> Bool {
 private extension String {
     func matches(of pattern: String) -> Int {
         // swallow: a pattern that fails to compile counts as many sets (fail closed)
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return Int.max }
+        guard let regex = CachedRegex.regex(pattern) else { return Int.max }
         return regex.numberOfMatches(in: self, range: NSRange(location: 0, length: (self as NSString).length))
     }
 }

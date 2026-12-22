@@ -494,6 +494,9 @@ _FILE_TOOLS = (
 
 
 def _guard(raw):
+    if len(sys.argv) == 2 and sys.argv[1] not in _NOT_STARTED:
+        # rv took the input and died with it, so there is nothing to read.
+        return _handed_answer(sys.argv)
     envelope = _parse(raw)
     if envelope is None:
         return _observe_bad_request("claude", raw)
@@ -682,7 +685,40 @@ def _parse(raw):
     return None
 
 
+# How this run started (Sources/RVCLI/Setup/AdapterCommand.swift). The hook
+# command runs rv itself first; rv lets a plain allow through without Python
+# and otherwise becomes this script:
+#   --answered CODE   rv already answered; its output is on fd 3.
+#   CODE              rv ended without handing over (the command's `||`
+#                     half): it crashed, hung, or would not start.
+# No argument: this script asks rv itself, as before.
+_RV_ANSWER_FD = 3
+_RV_ANSWER_MAX = 8 * 1024 * 1024
+# The shell's codes for "found but not runnable" and "not found", and rv-cli's
+# for an option it does not know (an older rv): the input is still unread, so
+# asking rv in the usual way says exactly what is wrong.
+_NOT_STARTED = ("64", "126", "127")
+_ALARM_EXIT = 128 + 14
+
+
+def _handed_answer(argv):
+    if len(argv) == 3 and argv[1] == "--answered":
+        with os.fdopen(_RV_ANSWER_FD, "rb") as answer:
+            data = answer.read(_RV_ANSWER_MAX + 1)
+        if len(data) > _RV_ANSWER_MAX:
+            raise ValueError("rv's answer is too long")
+        return _map_rv_hook_result(data.decode("utf-8"), int(argv[2]))
+    if len(argv) == 2 and argv[1] not in _NOT_STARTED:
+        if argv[1] == str(_ALARM_EXIT):
+            return {"action": "block", "reason": _timeout_reason(), "miss": "rv.hook/timeout"}
+        return {"action": "block", "reason": _bad_output_reason(argv[1])}
+    return None
+
+
 def _spawn_rv_hook(host, stdin):
+    handed = _handed_answer(sys.argv)
+    if handed is not None:
+        return handed
     try:
         completed = subprocess.run(
             [RV_BINARY, "hook", "--host", host],

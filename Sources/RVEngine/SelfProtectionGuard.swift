@@ -217,10 +217,9 @@ private func positionalShellScriptReachesRV(_ argv: [String], depth: Int) -> Boo
           argv[2].contains(xargsStdinWord) == false,
           argv[3...].contains(where: { $0.contains(xargsStdinWord) })
     else { return nil }
-    let script = argv[2].replacingOccurrences(
-        of: #"\$(?:[0-9@*]|\{[0-9@*]+\})"#, with: xargsStdinWord, options: .regularExpression)
+    let script = argv[2].replacingMatches(ofPattern: #"\$(?:[0-9@*]|\{[0-9@*]+\})"#, with: xargsStdinWord)
     // Anything else naming parameters (`$#`, `${@:1}`, `shift`) is not modelled.
-    if script.contains("${") || script.range(of: #"\bshift\b"#, options: .regularExpression) != nil { return true }
+    if script.contains("${") || script.hasMatch(ofPattern: #"\bshift\b"#) { return true }
     return scriptTakesStdin([script]) || splitStringTakesStdin([script])
         || launchedCommandHeads(script).contains { fed in
             fed.truncated || fed.head.contains(xargsStdinWord) || launchWeakens(fed, xargsDepth: depth + 1)
@@ -766,7 +765,7 @@ private enum HostModeWord {
 /// guard does the same. Digit-only words of any length stay flagged as
 /// before: loosening them buys nothing.
 private func isUnlockCode(_ word: String) -> Bool {
-    let normalized = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let normalized = word.trimmed(.whitespacesAndNewlines).lowercased()
     if AllowOnceUnlockCode.isValid(normalized) { return true }
     return word.isEmpty == false && word.allSatisfy(\.isNumber)
 }

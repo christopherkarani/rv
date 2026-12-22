@@ -38,6 +38,46 @@ import RVPolicy
         #expect(SettingsMergePolicy.bakedInterpreter(in: command) == interpreter)
     }
 
+    @Test func claudeAsksRvFirstQuotesEveryPathAndParsesBack() {
+        let command = ClaudeSettingsMerge.hookCommand(rvPath: rv, interpreter: interpreter, adapterPath: adapter)
+        #expect(command == claudeHookCommandText(
+            rv: "'\(rv)'", interpreter: "'\(interpreter)'", adapter: "'\(adapter)'"))
+        #expect(ClaudeSettingsMerge.bakedRvPath(in: command) == rv)
+        #expect(SettingsMergePolicy.adapterPath(in: command) == adapter)
+        #expect(SettingsMergePolicy.bakedInterpreter(in: command) == interpreter)
+        #expect(SettingsMergePolicy.matchesCurrentHook(claudeHook(command), descriptor: ClaudeSettingsMerge.mergeDescriptor))
+    }
+
+    /// `env` would read such a path as an assignment and never start rv.
+    @Test func claudeKeepsThePlainCommandForAnRvPathWithAnEqualsSign() {
+        let command = ClaudeSettingsMerge.hookCommand(rvPath: "/a=b/rv", interpreter: interpreter, adapterPath: adapter)
+        #expect(command.contains("--adapter") == false)
+        #expect(SettingsMergePolicy.matchesCurrentHook(claudeHook(command), descriptor: ClaudeSettingsMerge.mergeDescriptor))
+    }
+
+    /// Every rv before this one started Python on each command.
+    @Test func claudesPlainPythonCommandIsOursAndOutdated() {
+        let plain = SettingsMergePolicy.hookCommand(rvPath: rv, interpreter: interpreter, adapterPath: adapter)
+        let descriptor = ClaudeSettingsMerge.mergeDescriptor
+        #expect(SettingsMergePolicy.matchesCurrentCommand(claudeHook(plain), descriptor: descriptor))
+        #expect(SettingsMergePolicy.matchesCurrentHook(claudeHook(plain), descriptor: descriptor) == false)
+    }
+
+    /// The second half is what stops a command when rv is missing or
+    /// crashed, so a command without all of it is not rv's.
+    @Test(arguments: [
+        "/r hook --host claude --adapter /py /c/rv-guard.py",
+        "/r hook --host claude --adapter /py /c/rv-guard.py || true",
+        "/r hook --host claude --adapter /py /c/rv-guard.py || /py -I -S /c/rv-guard.py",
+        "/r hook --host claude --adapter /py /c/rv-guard.py || /py -I -S /other/rv-guard.py \"$?\"",
+        "/r hook --host claude --adapter /py /c/rv-guard.py || /py -I -S /c/rv-guard.py \"$?\"; true",
+        "/r hook --host claude --adapter /py /c/rv-guard.py; /py -I -S /c/rv-guard.py \"$?\"",
+    ])
+    func anEditedAskIsNotOurs(_ edited: String) {
+        #expect(AdapterCommand.parse(Substring(edited)) == nil)
+        #expect(AdapterCommand.parse("/r hook --host claude --adapter /py /c/rv-guard.py || /py -I -S /c/rv-guard.py \"$?\"") != nil)
+    }
+
     @Test func codexAndCursorBakeTheInterpreterAndQuoteTheAdapter() {
         #expect(CodexHooksMerge.hookCommand(interpreter: "/usr/bin/python3", adapterPath: "/h x/.codex/hooks/rv-guard.py")
             == "\(adapterLauncher)/usr/bin/python3 -I -S '/h x/.codex/hooks/rv-guard.py'")
@@ -93,7 +133,9 @@ import RVPolicy
         #expect(outcome.exitCode == 0, "\(outcome.stderr)")
         let settings = try String(contentsOfFile: layout.claudeSettings, encoding: .utf8)
         #expect(settings.contains(
-            "RV_BINARY='\(rvPath)' \(adapterLauncher)/usr/bin/python3 -I -S '\(root.path)/.claude/hooks/rv-guard.py'"))
+            "RV_BINARY='\(rvPath)' \(adapterLauncher)'\(rvPath)' hook --host claude --adapter /usr/bin/python3 '"))
+        #expect(settings.contains(
+            " || \(adapterLauncher)/usr/bin/python3 -I -S '\(root.path)/.claude/hooks/rv-guard.py' "))
     }
 
     private func claudeHook(_ command: String) -> JSONValue {

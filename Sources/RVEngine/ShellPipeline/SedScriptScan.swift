@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// What a sed script does beyond filtering: files it writes (`w`/`W`
 /// commands, `s///w` flag) and whether it executes a command (GNU `e`
@@ -22,8 +23,7 @@ func sedScriptEffects(_ script: String) -> SedScriptEffects {
     // in it is read as arithmetic again (`L='a[$(cmd)]'` runs `cmd`): the
     // script stays unparseable (the command sets it to a number first:
     // `resolvingArithmeticLiterals`).
-    let numbered = script.replacingOccurrences(
-        of: #"\$\(\([0-9+\-*/% ]*\)\)"#, with: "1", options: .regularExpression)
+    let numbered = script.replacingMatches(ofPattern: #"\$\(\([0-9+\-*/% ]*\)\)"#, with: "1")
     var scanner = SedScanner(chars: Array(numbered))
     scanner.run()
     return scanner.effects
@@ -223,7 +223,7 @@ private struct SedScanner {
     }
 
     private mutating func addWriteTarget(_ raw: String) {
-        let target = raw.trimmingCharacters(in: .whitespaces)
+        let target = raw.trimmed(.whitespaces)
         guard target.isEmpty == false, target != "/dev/stdout", target != "/dev/stderr" else { return }
         effects.writeTargets.append(target)
     }
