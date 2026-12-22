@@ -167,11 +167,21 @@ struct BoxListView {
 
     /// What opening a row shows under it.
     func details(_ row: BoxRow) -> [String] {
-        facts(row).map { label, value in
-            let room = width - 6 - 9
-            return "      " + ink.detail(Self.pad(label, 9)) + (label == "Folders" || label.isEmpty
-                ? Self.middle(value, room) : Self.cut(value, room))
+        let room = width - 6 - 9
+        return facts(row).flatMap { label, value in
+            Self.wrap(value, room).enumerated().map { index, line in
+                "      " + ink.detail(Self.pad(index == 0 ? label : "", 9)) + line
+            }
         }
+    }
+
+    /// A test's folder by the start of its id, which is what tells two
+    /// apart; only the test's own name where the whole path has no room.
+    private func testFolder(_ path: String) -> String {
+        let short = path.replacing(#/([0-9A-F]{4})[0-9A-F]{4}(-[0-9A-F]{4}){3}-[0-9A-F]{12}/#) { $0.output.1 + "…" }
+        guard isNarrow else { return DisplayedText.field(short) }
+        let name = short.split(separator: "/").first { $0.hasPrefix("rv-containment-") }
+        return DisplayedText.field(name.map(String.init) ?? short)
     }
 
     private func facts(_ row: BoxRow) -> [(String, String)] {
@@ -182,7 +192,7 @@ struct BoxListView {
                         ("Close", "takes the disk away and shows them again")]
             }
             let folders = row.leftoverFolders
-            var facts = folders.prefix(4).enumerated().map { ($0 == 0 ? "Folders" : "", DisplayedText.field($1)) }
+            var facts = folders.prefix(4).enumerated().map { ($0 == 0 ? "Folders" : "", testFolder($1)) }
             if folders.count > 4 { facts.append(("", "and \(folders.count - 4) more")) }
             let all = folders.count == 1 ? "it" : folders.count == 2 ? "both" : "all \(folders.count)"
             facts.append(("Close", "clears \(all). They sit in the trash for 7 days"))
@@ -240,7 +250,13 @@ struct BoxListView {
             commands.append(("rv claude", "starts a box in this folder"))
         }
         let width = min(40, commands.map(\.0.count).max() ?? 0)
-        return commands.map { "  \(ink.hintMark) " + ink.command(Self.pad($0.0, width)) + "   " + ink.detail($0.1) }
+        // A command is never cut. Where one has no room beside its words,
+        // the words go under all of them.
+        let fits = commands.allSatisfy { 4 + max(width, $0.0.count) + 3 + $0.1.count <= columns }
+        return commands.flatMap { command, words in
+            fits ? ["  \(ink.hintMark) " + ink.command(Self.pad(command, width)) + "   " + ink.detail(words)]
+                : ["  \(ink.hintMark) " + ink.command(command), "    " + ink.detail(words)]
+        }
     }
 
     /// The whole list, for a person, not open for keys.
@@ -329,6 +345,20 @@ struct BoxListView {
     /// `text` in `width`, its end cut to `…`.
     static func cut(_ text: String, _ width: Int) -> String {
         text.count <= width ? text : String(text.prefix(max(0, width - 1))) + "…"
+    }
+
+    /// `text` over lines of `width`, broken between words; a word with no
+    /// room of its own, a long path, has its middle cut.
+    static func wrap(_ text: String, _ width: Int) -> [String] {
+        var lines: [String] = []
+        for word in text.split(separator: " ").map({ middle(String($0), width) }) {
+            if let last = lines.last, last.count + 1 + word.count <= width {
+                lines[lines.count - 1] = last + " " + word
+            } else {
+                lines.append(word)
+            }
+        }
+        return lines
     }
 
     /// A path in `width`, its middle cut: the last folders say the most.
