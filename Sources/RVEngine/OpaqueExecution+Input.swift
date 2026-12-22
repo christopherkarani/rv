@@ -29,11 +29,11 @@ extension OpaqueExecution {
     /// A pipe beside a redirect, a second input redirect, a numbered or
     /// named one (`3<…`, `{fd}<…`), a duplicate or redirect of fd 0 (`<&3`,
     /// `0>&3`), `<>` and a descriptor path (`< /dev/stdin`) are unreadable.
-    static func stdin(_ segment: [CommandToken], heredoc: ShellLexer.Heredoc?, piped: Bool, feed: () -> Feed) -> Feed {
+    static func stdin(_ segment: [ShellPipeline.Token], heredoc: ShellLexer.Heredoc?, piped: Bool, feed: () -> Feed) -> Feed {
         let inputs = segment.indices.filter { touchesInput(segment, at: $0) }
         guard let only = inputs.first else { return feed() }
         guard inputs.count == 1, piped == false else { return .unreadable }
-        let word = segment[only].decoded
+        let word = segment[only].lexeme
         let fd = redirectFD(word)
         guard fd.allSatisfy({ $0 == "0" }) else { return .unreadable }
         guard let target = segment.dropFirst(only + 1).first, ShellLexer.isRedirectOperator(target) == false else {
@@ -42,13 +42,13 @@ extension OpaqueExecution {
         switch redirectOperator(word) {
         case "<<<":
             guard target.wasAnsiC == false, isDynamic(target) == false else { return .unreadable }
-            return Feed(literal: true, text: target.decoded + "\n")
+            return Feed(literal: true, text: target.lexeme + "\n")
         case "<<", "<<-":
             guard let heredoc else { return .unreadable }
             return Feed(literal: heredoc.literal, text: heredoc.literal ? heredoc.body + "\n" : "")
         case "<":
-            guard isDynamic(target) == false, isProcessSubstitution(target.decoded) == false,
-                  readsStdin(target.decoded) == false
+            guard isDynamic(target) == false, isProcessSubstitution(target.lexeme) == false,
+                  readsStdin(target.lexeme) == false
             else { return .unreadable }
             // A literal file: a script rv does not read.
             return .empty
@@ -58,7 +58,7 @@ extension OpaqueExecution {
     }
 
     /// Whether the command redirects any input: see `touchesInput`.
-    static func redirectsInput(_ segment: [CommandToken]) -> Bool {
+    static func redirectsInput(_ segment: [ShellPipeline.Token]) -> Bool {
         segment.indices.contains { touchesInput(segment, at: $0) }
     }
 
@@ -66,14 +66,14 @@ extension OpaqueExecution {
     /// operator (`<`, `<<`, `<<<`, `<&`, `<>`, numbered or not), any
     /// named one (`{fd}>…`), any of fd 0 by number (`0>&3`) and a
     /// duplicate of fd 0 (`2>&0`).
-    private static func touchesInput(_ segment: [CommandToken], at index: Int) -> Bool {
+    private static func touchesInput(_ segment: [ShellPipeline.Token], at index: Int) -> Bool {
         let token = segment[index]
         guard ShellLexer.isRedirectOperator(token) else { return false }
-        let fd = redirectFD(token.decoded)
-        let op = redirectOperator(token.decoded)
+        let fd = redirectFD(token.lexeme)
+        let op = redirectOperator(token.lexeme)
         if op.hasPrefix("<") || fd.first == "{" { return true }
         if fd.isEmpty == false, fd.allSatisfy({ $0 == "0" }) { return true }
-        if op == ">&", let target = segment.dropFirst(index + 1).first?.decoded {
+        if op == ">&", let target = segment.dropFirst(index + 1).first?.lexeme {
             return target.isEmpty == false && target.allSatisfy { $0 == "0" }
         }
         return false
@@ -125,35 +125,35 @@ extension OpaqueExecution {
     /// What a literal producer emits: `echo` with no backslash, `printf`
     /// with no `%` and no escape but `\n`, `cat` of literal paths (its text
     /// is unread, so ""), `cat` of a literal heredoc or here-string.
-    static func literalOutput(_ tokens: [CommandToken], heredoc: ShellLexer.Heredoc?, piped: Bool) -> String? {
+    static func literalOutput(_ tokens: [ShellPipeline.Token], heredoc: ShellLexer.Heredoc?, piped: Bool) -> String? {
         guard let head = tokens.first else { return nil }
         let arguments = droppingRedirects(Array(tokens.dropFirst()))
-        switch commandName(head.decoded) {
+        switch commandName(head.lexeme) {
         case "echo":
-            guard arguments.allSatisfy({ $0.decoded.contains("\\") == false }) else { return nil }
-            let flags = arguments.prefix(while: { echoFlags.contains($0.decoded) })
-            let words = arguments.dropFirst(flags.count).map(\.decoded).joined(separator: " ")
-            return flags.contains(where: { $0.decoded.contains("n") }) ? words : words + "\n"
+            guard arguments.allSatisfy({ $0.lexeme.contains("\\") == false }) else { return nil }
+            let flags = arguments.prefix(while: { echoFlags.contains($0.lexeme) })
+            let words = arguments.dropFirst(flags.count).map(\.lexeme).joined(separator: " ")
+            return flags.contains(where: { $0.lexeme.contains("n") }) ? words : words + "\n"
         case "printf":
             // No conversion: the format is printed once, extra words unused.
-            let words = arguments.first?.decoded == "--" ? Array(arguments.dropFirst()) : arguments
-            guard let format = words.first?.decoded, format.hasPrefix("-") == false, printfIsPlain(format) else {
+            let words = arguments.first?.lexeme == "--" ? Array(arguments.dropFirst()) : arguments
+            guard let format = words.first?.lexeme, format.hasPrefix("-") == false, printfIsPlain(format) else {
                 return nil
             }
             return format.replacingOccurrences(of: "\\n", with: "\n")
         case "cat":
-            let files = arguments.filter { $0.decoded.hasPrefix("-") == false || $0.decoded == "-" }
+            let files = arguments.filter { $0.lexeme.hasPrefix("-") == false || $0.lexeme == "-" }
             if files.isEmpty {
                 let input = stdin(tokens, heredoc: heredoc, piped: piped, feed: { .unreadable })
                 return input.literal ? input.text : nil
             }
-            return files.contains(where: { readsStdin($0.decoded) }) ? nil : ""
+            return files.contains(where: { readsStdin($0.lexeme) }) ? nil : ""
         case let name where silentCommands.contains(name):
             // Writes nothing but, in an error or a `cd` path, its own
             // words: those stand in for its output.
             if arguments.isEmpty, silentOnlyWithArguments.contains(name) { return nil }
-            if name == "cd", arguments.contains(where: { $0.decoded == "-" }) { return nil }
-            return arguments.isEmpty ? "" : arguments.map(\.decoded).joined(separator: " ") + "\n"
+            if name == "cd", arguments.contains(where: { $0.lexeme == "-" }) { return nil }
+            return arguments.isEmpty ? "" : arguments.map(\.lexeme).joined(separator: " ") + "\n"
         default:
             return nil
         }

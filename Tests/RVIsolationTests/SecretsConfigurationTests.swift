@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import Testing
 @testable import RVIsolation
+import RVPolicy
 
 @Suite("SecretsConfiguration")
 struct SecretsConfigurationTests {

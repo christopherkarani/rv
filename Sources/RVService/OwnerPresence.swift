@@ -8,6 +8,8 @@ import RVDomain
 import RVHistory
 import RVIPC
 import RVPolicy
+import RVIsolation
+import Synchronization
 
 /// Checks the owner's login password. Only rvd calls this, so a CLI cannot
 /// claim success: it can only hand over a password.
@@ -162,30 +164,33 @@ package struct UnixChkpwdChecker: OwnerPasswordChecking {
 }
 
 /// One `unix_chkpwd` launch, so cancelling the check can kill it.
-private final class HelperRun: @unchecked Sendable {
-    private let lock = NSLock()
-    private var process: Process?
-    private var cancelled = false
+private final class HelperRun: Sendable {
+    private struct State {
+        var process: Process?
+        var cancelled = false
+    }
 
-    var isCancelled: Bool { lock.withLock { cancelled } }
+    private let state = Mutex(State())
+
+    var isCancelled: Bool { state.withLock { $0.cancelled } }
 
     /// Kills the helper at once if the check was cancelled before it started.
     func attach(_ process: Process) {
-        let cancelled = lock.withLock { () -> Bool in
-            self.process = process
-            return self.cancelled
+        let cancelled = state.withLock { state -> Bool in
+            state.process = process
+            return state.cancelled
         }
         if cancelled { Self.stop(process) }
     }
 
     func detach() {
-        lock.withLock { process = nil }
+        state.withLock { $0.process = nil }
     }
 
     func cancel() {
-        let process = lock.withLock { () -> Process? in
-            cancelled = true
-            return self.process
+        let process = state.withLock { state -> Process? in
+            state.cancelled = true
+            return state.process
         }
         if let process { Self.stop(process) }
     }

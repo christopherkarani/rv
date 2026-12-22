@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVPolicy
+import RVPresentation
 
 /// The owner steps every key change takes (`rv secrets edit`, `rv keys
 /// forget`, its undo): the same gate as `rv setup keys` (a terminal the

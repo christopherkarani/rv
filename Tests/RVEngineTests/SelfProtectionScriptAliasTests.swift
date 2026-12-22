@@ -1,6 +1,7 @@
 import Testing
 import RVDomain
 @testable import RVEngine
+import Foundation
 
 /// New names (`rv keys add`, `rv unlock`, `rv watch <host>`, `rv secrets
 /// add`) run a weakening command under a spelling that carries no word of

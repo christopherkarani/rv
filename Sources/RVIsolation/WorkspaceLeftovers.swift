@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import RVDomain
 
 /// A protected workspace that never closed and has no live host: a host or
 /// machine died mid-session. Its volume may still be mounted and its saved
@@ -298,9 +299,10 @@ extension WorkspaceHosts {
         let output = Pipe()
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        let collected = DataBox()
+        let collected = Locked(Data())
         output.fileHandleForReading.readabilityHandler = { handle in
-            collected.append(handle.availableData)
+            let chunk = handle.availableData
+            collected.withLock { $0.append(chunk) }
         }
         do {
             try process.run()
@@ -317,26 +319,10 @@ extension WorkspaceHosts {
             return nil
         }
         output.fileHandleForReading.readabilityHandler = nil
-        collected.append(output.fileHandleForReading.readDataToEndOfFile())
+        let rest = output.fileHandleForReading.readDataToEndOfFile()
+        collected.withLock { $0.append(rest) }
         guard process.terminationStatus == 0 else { return nil }
         return collected.value
-    }
-}
-
-private final class DataBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-
-    func append(_ chunk: Data) {
-        lock.lock()
-        data.append(chunk)
-        lock.unlock()
-    }
-
-    var value: Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return data
     }
 }
 

@@ -6,12 +6,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-13
+
+The first published release since 0.3.0: it also carries everything listed under 0.3.1.
+
 ### Added
 
 - A copy before an outside overwrite. When an agent's `cp`, `mv`, `install`, `tee`, `>` or the like, which the lean stop list (or watch mode) lets run, replaces an existing file outside the project, rv keeps the old file first, with the same limits as in-project deletes (256 MB, 20,000 entries, 1 GB free, within the hook's 1.5 s, 50 copies / 2 GB, owner-only `~/.config/rv/undo`). It never follows a link, never copies a secrets file, a file with other hard links or anything in rv's own folder, and a new file needs no copy. Over a limit it keeps a one-line note and the command still runs; protected paths still stop. `rv undo` shows it anywhere (`✓ Newest copy: cp report.pdf ~/Downloads/report.pdf  codex · 1m ago`), asks `Put the old ~/Downloads/report.pdf back?  [y/N]`, and puts it back without overwriting: the agent's version is renamed beside it (`✓ Put back report.pdf  the new one is report.pdf.from-agent [0.1s]`). A copy record that points at a secrets file, rv's own folder, a `.git` folder or a relative path is refused. The copy never lets a stop run: the ask tier's way back does not count it.
 
 ### Changed
 
+- rv reads command words with the shell's own quote rules, so spellings that hid a stopped command no longer get past it: a backslash or a backslash-newline inside a word (`r\m -rf ~`, `rm -r\
+ f ~`), brace forms (`{rm,-rf,~}`), ANSI-C quotes (`$'\x72m' -rf ~`) and `eval` of a plain quoted string are checked as the command they spell. The spelled-out form can only add a stop, never lift one. Words are also unquoted the way bash does it, so an escaped `c\d /tmp` is followed like `cd /tmp`. `rv unlock` and always-allow keys are unchanged, so existing grants keep working.
+- More everyday commands run in guard (second round): new files and folders outside the repo (installing a tool, a new LaunchAgent plist then `launchctl load`), output redirected into a log under your home folder (the file it replaces is copied first), long file lists (up to 1,024 paths are each checked for secrets), quoted Python/Node heredocs read as programs, `nohup`/`timeout` chains and `{ …; } > file` groups. Still stopped: shell startup files, `~/.local/bin`, `~/.ssh`, rv's own files, rv's LaunchAgents, a written script that is then run, shell arithmetic over a value rv can't see, and anything piped into a shell.
 - Far fewer false stops in guard. On a replay of 1,179 real agent commands, stops fell from 172 to 87:
   - rv reads the command as the shell does. A separator glued to a word (`cd x;grep "a|b"`) starts a new command, and regex text, `--jq` filters and test filters inside quotes are data, not commands or secret paths. `2>&1`, `2>/dev/null` and `| tail` around a git command are no longer git words, so `git branch -d x 2>&1` and `git push -u origin x 2>&1 | tail -3` read as what they are.
   - A variable assigned a plain value earlier in the same command is read as that value (`OUT=/tmp/run && swift test > $OUT/t.log`, `W=/opt/tool; $W --help`). Values from a substitution, a loop or anything ambiguous are read as before.
@@ -39,6 +46,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A load test runs rvd with 8 agents making a call a second for 25 s while every core is busy, and checks that no call is missed and 99% are answered within 300 ms. It runs in CI's non-blocking timing step.
 
 ## [0.3.1] - 2026-12-12
+
+Tagged but never published (its release build failed on slow-runner tests); these changes ship in 0.3.2.
 
 ### Changed
 
@@ -645,7 +654,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/christopherkarani/rv/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/christopherkarani/rv/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2

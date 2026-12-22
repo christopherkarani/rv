@@ -3,6 +3,6 @@ import RVDomain
 
 struct ProductVersionTests {
     @Test func ProductVersion_semver() {
-        #expect(ProductVersion.semver == "0.3.1")
+        #expect(ProductVersion.semver == "0.3.2")
     }
 }

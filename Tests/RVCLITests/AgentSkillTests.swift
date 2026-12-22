@@ -4,6 +4,7 @@ import RVDomain
 import RVEngine
 import RVPresentation
 @testable import RVCLI
+import ArgumentParser
 
 /// `rv setup` installs one rv-owned SKILL.md per host with a user skill
 /// directory. These tests drive the installer against a throwaway HOME.
@@ -169,7 +170,7 @@ struct AgentSkillInstallerTests {
     @Test("an unreadable skill file is kept, not treated as absent")
     func unreadableIsKept() throws {
         #if os(Linux)
-        guard getuid() != 0 else { return } // root reads mode 000 files
+        if getuid() == 0 { try Test.cancel("root reads mode 000 files") }
         #endif
         try withSkillHome { path, files in
             try files.write("---\nname: rv\n---\nmine\n", to: path)

@@ -4,6 +4,7 @@ import RVDomain
 import RVPolicy
 import Testing
 @testable import RVCLI
+import RVIPC
 
 /// L5: boxed by default is opt-in (Q6), and turning it on or off is the
 /// owner's alone: a terminal, then the owner check.

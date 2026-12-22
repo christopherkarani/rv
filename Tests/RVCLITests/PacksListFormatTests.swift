@@ -4,6 +4,7 @@ import RVPresentation
 import RVService
 import Testing
 @testable import RVCLI
+import ArgumentParser
 
 @Test func packsListPretty_usesPacksRendererLayout() {
     let model = packsViewModel(

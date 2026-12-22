@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Presentation state for one workspace shell.
 ///

@@ -491,16 +491,13 @@ enum BlockingHTTP {
         let delegate = NoRedirects()
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let done = DispatchSemaphore(value: 0)
-        let box = ResultBox()
+        // The status and body, or nil when the exchange failed.
+        let answer = OneShot<(Int, Data)?>()
         session.dataTask(with: request) { data, response, _ in
-            if let http = response as? HTTPURLResponse {
-                box.set((http.statusCode, data ?? Data()))
-            }
-            done.signal()
+            answer.fill((response as? HTTPURLResponse).map { ($0.statusCode, data ?? Data()) })
         }.resume()
-        guard done.wait(timeout: .now() + timeout) == .success else { return nil }
-        return box.value
+        guard let reply = answer.wait(until: .now() + timeout) else { return nil }
+        return reply
     }
 
     private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -512,13 +509,6 @@ enum BlockingHTTP {
         ) {
             completionHandler(nil)
         }
-    }
-
-    private final class ResultBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: (Int, Data)?
-        func set(_ value: (Int, Data)) { lock.lock(); stored = value; lock.unlock() }
-        var value: (Int, Data)? { lock.lock(); defer { lock.unlock() }; return stored }
     }
 }
 
@@ -615,16 +605,17 @@ package enum BoundedProcess {
         return Outcome(status: process.terminationStatus, stdout: stdout.bytes, stderr: stderr.bytes)
     }
 
-    private final class Collector: @unchecked Sendable {
-        private let lock = NSLock()
+    /// Output bytes kept up to `limit`; the rest is read and dropped.
+    private struct Collector: Sendable {
         private let limit: Int
-        private var data: [UInt8] = []
+        private let data = Locked<[UInt8]>([])
         init(limit: Int) { self.limit = limit }
         func append(_ chunk: Data) {
-            lock.lock()
-            if data.count < limit { data.append(contentsOf: chunk.prefix(limit - data.count)) }
-            lock.unlock()
+            let limit = limit
+            data.withLock { data in
+                if data.count < limit { data.append(contentsOf: chunk.prefix(limit - data.count)) }
+            }
         }
-        var bytes: [UInt8] { lock.lock(); defer { lock.unlock() }; return data }
+        var bytes: [UInt8] { data.value }
     }
 }

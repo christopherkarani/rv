@@ -1,5 +1,6 @@
 import Testing
 @testable import RVEngine
+import Foundation
 
 @Test func icu_compilesAndMatchesResetHard() throws {
     let engine = ICUPatternEngine()
