@@ -113,9 +113,12 @@ func workspacePublishDecision(
 /// close/detach. Today that holds: launch reads under the supervisor state
 /// lock that close also takes, and `heldDescriptors`/`savedFileData` have
 /// no production callers outside that discipline.
-private struct BoundaryMutable: Sendable {
-    var volumeFD: Int32
-    var savedFD: Int32
+private struct BoundaryMutable: ~Copyable, Sendable {
+    /// The volume's root. Nil once it is given up for the detach, which an
+    /// open descriptor on the volume would hold back.
+    var volume: OwnedDescriptor?
+    /// The hidden original's root. Nil once that tree is back in place.
+    var saved: OwnedDescriptor?
     /// The snapshot keyed by the volume's spelling for the current publish.
     /// A case-only rename on the volume moves a captured name, and its
     /// subtree, to the new spelling. Equal to the snapshot until a publish
@@ -173,8 +176,8 @@ final class WorkspaceInodeBoundary: Sendable {
         mountSource: String,
         imageDevice: UInt64?,
         imageInode: UInt64?,
-        volumeFD: Int32,
-        savedFD: Int32,
+        volume: consuming OwnedDescriptor,
+        saved: consuming OwnedDescriptor,
         snapshot: [String: WorkspaceInodeStamp]
     ) {
         self.workspacePath = workspacePath
@@ -188,20 +191,12 @@ final class WorkspaceInodeBoundary: Sendable {
         self.mountSource = mountSource
         self.imageDevice = imageDevice
         self.imageInode = imageInode
-        self.mutable = Mutex(BoundaryMutable(volumeFD: volumeFD, savedFD: savedFD, publishStamps: snapshot))
+        self.mutable = Mutex(BoundaryMutable(volume: volume, saved: saved, publishStamps: snapshot))
         self.snapshot = snapshot
     }
 
-    deinit {
-        let fds = mutable.withLock { ($0.volumeFD, $0.savedFD) }
-        if fds.0 >= 0 { close(fds.0) }
-        if fds.1 >= 0 { close(fds.1) }
-    }
-
     func remainsEstablished() -> Bool {
-        let fd = mutable.withLock { $0.volumeFD }
-        guard fd >= 0 else { return false }
-        guard let status = fstatWithinCopyClock(fd) else { return false }
+        guard let fd = mutable.withLock({ $0.volume?.raw }), let status = fstatWithinCopyClock(fd) else { return false }
         return device(of: status) == volumeDevice
     }
 
@@ -212,7 +207,7 @@ final class WorkspaceInodeBoundary: Sendable {
     /// Directory descriptors RV holds for the mount and the hidden original.
     /// Callers compare these identities with a child's open files.
     func heldDescriptors() -> [Int32] {
-        mutable.withLock { [$0.volumeFD, $0.savedFD] }.filter { $0 >= 0 }
+        mutable.withLock { [$0.volume?.raw, $0.saved?.raw] }.compactMap(\.self)
     }
 
     /// Move the mount and saved directory descriptors above the granted
@@ -220,8 +215,7 @@ final class WorkspaceInodeBoundary: Sendable {
     /// them into a runtime.
     func relocateHeldDescriptors(atLeast floor: Int32) -> Bool {
         mutable.withLock { state in
-            relocateDescriptor(&state.volumeFD, above: floor)
-                && relocateDescriptor(&state.savedFD, above: floor)
+            state.volume?.relocate(above: floor) == true && state.saved?.relocate(above: floor) == true
         }
     }
 
@@ -229,12 +223,11 @@ final class WorkspaceInodeBoundary: Sendable {
     /// not there. This does not read the mounted volume.
     func savedFileData(_ relative: String) -> Data? {
         guard mutable.withLock({ $0.released }) == false,
-            let fd = openSaved(relative, directory: false), fd >= 0
+            let file = openSaved(relative, directory: false)
         else {
             return nil
         }
-        defer { close(fd) }
-        return diskImageReadFDToEndWithinCopyClock(fd)
+        return diskImageReadFDToEndWithinCopyClock(file.raw)
     }
 
     /// Remove host-staged agent credential links and the cage dir from the
@@ -410,13 +403,8 @@ final class WorkspaceInodeBoundary: Sendable {
     func detachOwnedMount() -> Result<Void, IsolationApplyError> {
         if mutable.withLock({ $0.released || $0.didDetach }) { return .success(()) }
         guard mountedIdentityMatches() else { return .failure(.workspaceInodeBoundaryFailed) }
-        let volume = mutable.withLock { state -> Int32 in
-            defer { state.volumeFD = -1 }
-            return state.volumeFD
-        }
-        if volume >= 0 {
-            close(volume)
-        }
+        // Closed outside the lock: a close on a dead volume can wait.
+        _ = mutable.withLock { $0.volume.take() }
         let detached = detachVolume()
         switch observedDevice(workspacePath, afterDetach: true) {
         case .device(let device) where device == volumeDevice:
@@ -474,11 +462,11 @@ final class WorkspaceInodeBoundary: Sendable {
                 return .failure(.workspaceInodeBoundaryFailed)
             }
         }
-        let fds = mutable.withLock { ($0.volumeFD, $0.savedFD) }
-        guard fds.1 >= 0 else {
+        let (volume, saved) = mutable.withLock { ($0.volume?.raw, $0.saved?.raw) }
+        guard let volume, saved != nil else {
             return .failure(.workspaceInodeBoundaryFailed)
         }
-        guard let walked = collectPublishTree(root: fds.0, checkDevice: volumeDevice) else {
+        guard let walked = collectPublishTree(root: volume, checkDevice: volumeDevice) else {
             return .failure(.workspaceInodeBoundaryFailed)
         }
         // Every entry is validated before anything is written, so one
@@ -508,13 +496,8 @@ final class WorkspaceInodeBoundary: Sendable {
             return .failure(.workspaceInodeBoundaryFailed)
         }
         if mutable.withLock({ $0.released }) { return .success(()) }
-        let volume = mutable.withLock { state -> Int32 in
-            defer { state.volumeFD = -1 }
-            return state.volumeFD
-        }
-        if volume >= 0 {
-            close(volume)
-        }
+        // Closed outside the lock: a close on a dead volume can wait.
+        _ = mutable.withLock { $0.volume.take() }
         let detached = detachVolume()
         switch observedDevice(workspacePath, afterDetach: true) {
         case .device(let device) where device == volumeDevice:
@@ -546,14 +529,10 @@ final class WorkspaceInodeBoundary: Sendable {
         guard renamePath(savedPath, workspacePath) else {
             return .failure(.workspaceInodeBoundaryFailed)
         }
-        let saved = mutable.withLock { state -> Int32 in
-            defer { state.savedFD = -1 }
-            return state.savedFD
+        _ = mutable.withLock { state in
+            state.released = true
+            return state.saved.take()
         }
-        if saved >= 0 {
-            close(saved)
-        }
-        mutable.withLock { $0.released = true }
         _ = inodeCheckedDelete(quarantinePath)
         // The device check above is the mount, not the detach. A force
         // umount can succeed while `hdiutil detach` fails or is skipped.
@@ -762,12 +741,9 @@ final class WorkspaceInodeBoundary: Sendable {
     /// Nil is a clock stop. An unanswered query counts as folding: that
     /// only adds refusals, never a write.
     private func savedTreeIsCaseInsensitive() -> Bool? {
-        let fd = mutable.withLock { $0.savedFD }
-        guard fd >= 0 else { return true }
+        guard let fd = mutable.withLock({ $0.saved?.raw }) else { return true }
         let sensitive = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
-            let answer = fpathconf(copy, _PC_CASE_SENSITIVE)
-            close(copy)
-            return answer == 1
+            fpathconf(copy, _PC_CASE_SENSITIVE) == 1
         }
         guard let sensitive else { return nil }
         return sensitive == false
@@ -776,15 +752,14 @@ final class WorkspaceInodeBoundary: Sendable {
     /// Whether every saved name under a removed directory is itself a
     /// removed snapshot name. Nil when the subtree could not be read.
     private func removedSubtreeIsOwned(_ relative: String, removed: Set<String>) -> Bool? {
-        guard let fd = openSaved(relative, directory: true) else { return nil }
-        defer { close(fd) }
-        guard let entries = collectTree(root: fd, checkDevice: savedDevice) else { return nil }
+        guard let folder = openSaved(relative, directory: true),
+            let entries = collectTree(root: folder.raw, checkDevice: savedDevice)
+        else { return nil }
         return entries.keys.allSatisfy { removed.contains(relative + "/" + $0) }
     }
 
     private func readSavedLink(_ relative: String) -> String? {
         guard let parent = savedParent(relative) else { return nil }
-        defer { close(parent.fd) }
         return readlinkWithinCopyClock(parent.fd, parent.name)
     }
 
@@ -894,7 +869,6 @@ final class WorkspaceInodeBoundary: Sendable {
             return renameSavedCase(from: origin, to: relative)
         case .makeDirectory(let relative):
             guard let parent = savedParent(relative) else { return (false, []) }
-            defer { close(parent.fd) }
             // Owner-writable until the final mode step, so children land.
             guard savedMutation(mkdiratWithinCopyClock(parent.fd, parent.name, 0o700)) else {
                 return (false, [])
@@ -910,7 +884,6 @@ final class WorkspaceInodeBoundary: Sendable {
             return installStagedFile(relative)
         case .createSymlink(let relative, let target):
             guard let parent = savedParent(relative) else { return (false, []) }
-            defer { close(parent.fd) }
             guard savedMutation(symlinkWithinCopyClock(parent.fd, parent.name, target)) else {
                 return (false, [])
             }
@@ -918,18 +891,16 @@ final class WorkspaceInodeBoundary: Sendable {
         case .retire(let relative):
             return retireSaved(relative, index: index, journal: &journal)
         case .setDirectoryMode(let relative, let mode):
-            guard let fd = openSaved(relative, directory: true) else { return (false, []) }
-            defer { close(fd) }
-            guard let status = fstatWithinCopyClock(fd), let live = stamp(of: status) else {
-                return (false, [])
-            }
+            guard let folder = openSaved(relative, directory: true),
+                let status = fstatWithinCopyClock(folder.raw), let live = stamp(of: status)
+            else { return (false, []) }
             if let captured = publishStamps[relative], acceptableSavedInode(captured, status) == false {
                 return (false, [])
             }
             let old = modeBits(status.st_mode)
             if old == mode { return (true, []) }
             return (
-                savedMutation(fchmodWithinCopyClock(fd, mode)),
+                savedMutation(fchmodWithinCopyClock(folder.raw, mode)),
                 [.restoreMode(relative, mode: old, stamp: live)]
             )
         }
@@ -944,7 +915,6 @@ final class WorkspaceInodeBoundary: Sendable {
         guard let captured = publishStamps[relative], let parent = savedParent(relative) else {
             return (false, [])
         }
-        defer { close(parent.fd) }
         let old = (origin as NSString).lastPathComponent
         let new = parent.name
         guard let before = fstatatWithinCopyClock(parent.fd, old), acceptableSavedInode(captured, before),
@@ -961,7 +931,6 @@ final class WorkspaceInodeBoundary: Sendable {
     /// directory. A stale stage from an interrupted pass is replaced.
     private func stageNewFile(_ relative: String, mode: mode_t) -> StepResult {
         guard let parent = savedParent(relative) else { return (false, []) }
-        defer { close(parent.fd) }
         let stage = workspacePublishStageName(for: parent.name)
         switch fstatatObservingCopyClock(parent.fd, stage) {
         case .stopped:
@@ -975,25 +944,26 @@ final class WorkspaceInodeBoundary: Sendable {
         }
         // Owner-only until bytes and xattrs land; `fsetxattr` checks the
         // inode mode. The fchmod after the copy sets the published mode.
-        let opened = openatOutcomeWithinCopyClock(
+        let dest: OwnedDescriptor
+        switch openatOutcomeWithinCopyClock(
             parent.fd,
             stage,
             O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_WRONLY,
             0o600
-        )
-        // A parked O_CREAT can still create the stage after the saved
-        // tree is renamed onto the workspace. Fence it.
-        if opened.stopped {
-            mutable.withLock { $0.blockWorkspaceRename = true }
+        ) {
+        case .opened(let file):
+            dest = file
+        case .failed:
+            return (false, [])
+        case .stopped(let stop):
+            // A parked O_CREAT can still create the stage after the saved
+            // tree is renamed onto the workspace. Fence it.
+            if stop == .mayStillOpen { mutable.withLock { $0.blockWorkspaceRename = true } }
             return (false, [])
         }
-        guard opened.fd >= 0 else { return (false, []) }
-        let dest = opened.fd
-        defer { close(dest) }
         let undo: [PublishUndo] = [.discardStage(relative)]
         guard let source = openVolume(relative, directory: false) else { return (false, undo) }
-        defer { close(source) }
-        let copied = copyFileDataOutcomeObservingCancelClock(from: source, to: dest)
+        let copied = copyFileDataOutcomeObservingCancelClock(from: source.raw, to: dest.raw)
         guard copied == .finished else {
             // A parked write still holds a duplicate of `dest`.
             if copied == .stopped {
@@ -1001,14 +971,13 @@ final class WorkspaceInodeBoundary: Sendable {
             }
             return (false, undo)
         }
-        return (savedMutation(fchmodWithinCopyClock(dest, mode)), undo)
+        return (savedMutation(fchmodWithinCopyClock(dest.raw, mode)), undo)
     }
 
     /// Rename a finished stage onto its name. `RENAME_EXCL` never replaces
     /// an inode that appeared at that name.
     private func installStagedFile(_ relative: String) -> StepResult {
         guard let parent = savedParent(relative) else { return (false, []) }
-        defer { close(parent.fd) }
         let stage = workspacePublishStageName(for: parent.name)
         guard let staged = fstatatWithinCopyClock(parent.fd, stage), let stamp = stamp(of: staged) else {
             return (false, [])
@@ -1034,7 +1003,6 @@ final class WorkspaceInodeBoundary: Sendable {
             journal.rollbackReady = true
         }
         guard let parent = savedParent(relative) else { return (false, []) }
-        defer { close(parent.fd) }
         guard let status = fstatatWithinCopyClock(parent.fd, parent.name),
             acceptableSavedInode(captured, status)
         else { return (false, []) }
@@ -1055,7 +1023,6 @@ final class WorkspaceInodeBoundary: Sendable {
     private func replaceSavedSymlink(_ relative: String, target: String) -> StepResult {
         guard let captured = publishStamps[relative] ?? savedStamp(relative) else { return (false, []) }
         guard let parent = savedParent(relative) else { return (false, []) }
-        defer { close(parent.fd) }
         guard let status = fstatatWithinCopyClock(parent.fd, parent.name),
             acceptableSavedInode(captured, status),
             let old = readlinkWithinCopyClock(parent.fd, parent.name)
@@ -1071,13 +1038,11 @@ final class WorkspaceInodeBoundary: Sendable {
         // A resumed create has no snapshot stamp. Its authority is the
         // live saved stamp, re-verified against the opened inode below.
         guard let captured = publishStamps[relative] ?? savedStamp(relative) else { return (false, []) }
-        guard let source = openVolume(relative, directory: false), source >= 0 else { return (false, []) }
-        defer { close(source) }
-        guard let dest = openSaved(relative, directory: false, writable: true), dest >= 0 else {
-            return updateReadOnlySaved(relative, from: source, captured: captured, mode: mode)
+        guard let source = openVolume(relative, directory: false) else { return (false, []) }
+        guard let dest = openSaved(relative, directory: false, writable: true) else {
+            return updateReadOnlySaved(relative, from: source.raw, captured: captured, mode: mode)
         }
-        defer { close(dest) }
-        guard let status = fstatWithinCopyClock(dest), acceptableSavedInode(captured, status),
+        guard let status = fstatWithinCopyClock(dest.raw), acceptableSavedInode(captured, status),
             let live = stamp(of: status)
         else {
             return (false, [])
@@ -1086,18 +1051,18 @@ final class WorkspaceInodeBoundary: Sendable {
         // Untouched content is not rewritten: no staged copy, no backup in
         // the temp directory, and the saved mtime survives. The inode was
         // verified above on this same descriptor.
-        guard let same = savedContentsEqual(source, dest) else { return (false, []) }
+        guard let same = savedContentsEqual(source.raw, dest.raw) else { return (false, []) }
         if same {
             if oldMode == mode { return (true, []) }
             return (
-                savedMutation(fchmodWithinCopyClock(dest, mode)),
+                savedMutation(fchmodWithinCopyClock(dest.raw, mode)),
                 [.restoreMode(relative, mode: oldMode, stamp: live)]
             )
         }
-        guard lseek(source, 0, SEEK_SET) == 0 else { return (false, []) }
+        guard lseek(source.raw, 0, SEEK_SET) == 0 else { return (false, []) }
         let outcome = replaceOriginalOnlyAfterStagedCopy(
-            source: source,
-            original: dest,
+            source: source.raw,
+            original: dest.raw,
             originalPath: (savedPath as NSString).appendingPathComponent(relative),
             retainBackup: true,
             mayContinue: publishCopyMayContinue,
@@ -1108,7 +1073,7 @@ final class WorkspaceInodeBoundary: Sendable {
         }
         guard outcome.committed, let backup = outcome.retainedBackup else { return (false, []) }
         let undo: [PublishUndo] = [.restoreFile(relative, backup: backup, mode: oldMode, stamp: live)]
-        return (savedMutation(fchmodWithinCopyClock(dest, mode)), undo)
+        return (savedMutation(fchmodWithinCopyClock(dest.raw, mode)), undo)
     }
 
     /// Copy back onto a saved file that refuses `O_RDWR`, such as the mode-444
@@ -1124,43 +1089,35 @@ final class WorkspaceInodeBoundary: Sendable {
         mode: mode_t
     ) -> StepResult {
         guard let parent = savedParent(relative) else { return (false, []) }
-        defer { close(parent.fd) }
-        let readOnly = openatWithinCopyClock(
-            parent.fd,
-            parent.name,
-            O_RDONLY | O_NOFOLLOW | O_CLOEXEC
-        )
-        guard readOnly >= 0 else { return (false, []) }
-        defer { close(readOnly) }
-        guard let status = fstatWithinCopyClock(readOnly), acceptableSavedInode(captured, status),
+        guard let readOnly = openatWithinCopyClock(parent.fd, parent.name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        else { return (false, []) }
+        guard let status = fstatWithinCopyClock(readOnly.raw), acceptableSavedInode(captured, status),
             let live = stamp(of: status)
         else {
             return (false, [])
         }
         let oldMode = modeBits(status.st_mode)
         let restoreMode: [PublishUndo] = [.restoreMode(relative, mode: oldMode, stamp: live)]
-        guard let same = savedContentsEqual(source, readOnly) else { return (false, []) }
+        guard let same = savedContentsEqual(source, readOnly.raw) else { return (false, []) }
         if same {
             if oldMode == mode { return (true, []) }
-            return (savedMutation(fchmodWithinCopyClock(readOnly, mode)), restoreMode)
+            return (savedMutation(fchmodWithinCopyClock(readOnly.raw, mode)), restoreMode)
         }
-        guard savedMutation(fchmodWithinCopyClock(readOnly, oldMode | 0o200)) else {
+        guard savedMutation(fchmodWithinCopyClock(readOnly.raw, oldMode | 0o200)) else {
             return (false, restoreMode)
         }
-        let dest = openatWithinCopyClock(
+        guard let dest = openatWithinCopyClock(
             parent.fd,
             parent.name,
             O_RDWR | O_NOFOLLOW | O_CLOEXEC
-        )
-        guard dest >= 0 else { return (false, restoreMode) }
-        defer { close(dest) }
-        guard let fresh = fstatWithinCopyClock(dest), acceptableSavedInode(captured, fresh) else {
+        ) else { return (false, restoreMode) }
+        guard let fresh = fstatWithinCopyClock(dest.raw), acceptableSavedInode(captured, fresh) else {
             return (false, restoreMode)
         }
         guard lseek(source, 0, SEEK_SET) == 0 else { return (false, restoreMode) }
         let outcome = replaceOriginalOnlyAfterStagedCopy(
             source: source,
-            original: dest,
+            original: dest.raw,
             originalPath: (savedPath as NSString).appendingPathComponent(relative),
             retainBackup: true,
             mayContinue: publishCopyMayContinue,
@@ -1171,12 +1128,11 @@ final class WorkspaceInodeBoundary: Sendable {
         }
         guard outcome.committed, let backup = outcome.retainedBackup else { return (false, restoreMode) }
         let undo: [PublishUndo] = [.restoreFile(relative, backup: backup, mode: oldMode, stamp: live)]
-        return (savedMutation(fchmodWithinCopyClock(dest, mode)), undo)
+        return (savedMutation(fchmodWithinCopyClock(dest.raw, mode)), undo)
     }
 
     private func undoStep(_ undo: PublishUndo) -> Bool {
         guard let parent = savedParent(undo.relative) else { return false }
-        defer { close(parent.fd) }
         switch undo {
         case .restoreCase(_, let original, let stamp):
             guard let status = fstatatWithinCopyClock(parent.fd, parent.name), sameInode(stamp, status) else {
@@ -1203,11 +1159,10 @@ final class WorkspaceInodeBoundary: Sendable {
         case .restoreFile(_, let backup, let mode, let stamp):
             return restoreSavedFile(parent: parent, backup: backup, mode: mode, stamp: stamp)
         case .restoreMode(_, let mode, let stamp):
-            let fd = openatWithinCopyClock(parent.fd, parent.name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-            guard fd >= 0 else { return false }
-            defer { close(fd) }
-            guard let status = fstatWithinCopyClock(fd), sameInode(stamp, status) else { return false }
-            return savedMutation(fchmodWithinCopyClock(fd, mode))
+            guard let item = openatWithinCopyClock(parent.fd, parent.name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC),
+                let status = fstatWithinCopyClock(item.raw), sameInode(stamp, status)
+            else { return false }
+            return savedMutation(fchmodWithinCopyClock(item.raw, mode))
         case .restoreSymlink(_, let target):
             if let status = fstatatWithinCopyClock(parent.fd, parent.name) {
                 guard kind(of: status.st_mode) == .symlink,
@@ -1240,28 +1195,22 @@ final class WorkspaceInodeBoundary: Sendable {
     /// Write retained pre-commit bytes back onto the same inode, then its
     /// mode. Extended attributes the publish changed are not restored.
     private func restoreSavedFile(
-        parent: (fd: Int32, name: String),
+        parent: borrowing OpenedParent,
         backup: String,
         mode: mode_t,
         stamp: WorkspaceInodeStamp
     ) -> Bool {
-        let readOnly = openatWithinCopyClock(parent.fd, parent.name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard readOnly >= 0 else { return false }
-        defer { close(readOnly) }
-        guard let status = fstatWithinCopyClock(readOnly), sameInode(stamp, status),
-            savedMutation(fchmodWithinCopyClock(readOnly, mode | 0o600))
+        guard let readOnly = openatWithinCopyClock(parent.fd, parent.name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC),
+            let status = fstatWithinCopyClock(readOnly.raw), sameInode(stamp, status),
+            savedMutation(fchmodWithinCopyClock(readOnly.raw, mode | 0o600))
         else { return false }
-        let dest = openatWithinCopyClock(parent.fd, parent.name, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
-        guard dest >= 0 else { return false }
-        defer { close(dest) }
-        guard let fresh = fstatWithinCopyClock(dest), sameInode(stamp, fresh) else { return false }
-        guard let opened = diskImageOpenPathWithinCopyClock(backup, O_RDONLY | O_NOFOLLOW | O_CLOEXEC),
-            opened >= 0
+        guard let dest = openatWithinCopyClock(parent.fd, parent.name, O_RDWR | O_NOFOLLOW | O_CLOEXEC),
+            let fresh = fstatWithinCopyClock(dest.raw), sameInode(stamp, fresh),
+            let opened = diskImageOpenPathWithinCopyClock(backup, O_RDONLY | O_NOFOLLOW | O_CLOEXEC).descriptor()
         else { return false }
-        defer { close(opened) }
         let outcome = replaceOriginalOnlyAfterStagedCopy(
-            source: opened,
-            original: dest,
+            source: opened.raw,
+            original: dest.raw,
             mayContinue: publishCopyMayContinue,
             copyXattr: { _, _ in true }
         )
@@ -1269,7 +1218,7 @@ final class WorkspaceInodeBoundary: Sendable {
             mutable.withLock { $0.blockWorkspaceRename = true }
         }
         guard outcome.committed else { return false }
-        return savedMutation(fchmodWithinCopyClock(dest, mode))
+        return savedMutation(fchmodWithinCopyClock(dest.raw, mode))
     }
 
     /// Byte-compare two descriptors from their starts. Nil when either side
@@ -1317,85 +1266,72 @@ final class WorkspaceInodeBoundary: Sendable {
 
     private func savedStamp(_ relative: String) -> WorkspaceInodeStamp? {
         guard let parent = savedParent(relative) else { return nil }
-        defer { close(parent.fd) }
         guard let status = fstatatWithinCopyClock(parent.fd, parent.name) else { return nil }
         return stamp(of: status)
     }
 
+    /// The directory a name lives in, opened for one step.
+    private struct OpenedParent: ~Copyable {
+        let directory: OwnedDescriptor
+        let name: String
+
+        /// On loan like `OwnedDescriptor.raw`.
+        var fd: Int32 { directory.raw }
+    }
+
     /// Walk from the held saved directory. Refuse a symlink or an inode that
-    /// is not the captured directory. `~Copyable` is unnecessary: this fd is
-    /// closed by the caller, and the held root fd stays open.
-    private func savedParent(_ relative: String) -> (fd: Int32, name: String)? {
+    /// is not the captured directory.
+    private func savedParent(_ relative: String) -> OpenedParent? {
+        let stamps = publishStamps
+        return openParent(
+            of: relative, below: mutable.withLock { OwnedDescriptor(duplicating: $0.saved?.raw ?? -1) }
+        ) { walked, directory in
+            guard let status = fstatWithinCopyClock(directory) else { return false }
+            guard let captured = stamps[walked] else { return true }
+            return acceptableSavedInode(captured, status)
+        }
+    }
+
+    private func volumeParent(_ relative: String) -> OpenedParent? {
+        openParent(of: relative, below: mutable.withLock { OwnedDescriptor(duplicating: $0.volume?.raw ?? -1) }) { _, _ in true }
+    }
+
+    private func openParent(
+        of relative: String,
+        below root: consuming OwnedDescriptor?,
+        accepting mayEnter: (_ path: String, _ directory: Int32) -> Bool
+    ) -> OpenedParent? {
         let parts = relative.split(separator: "/").map(String.init)
-        guard let name = parts.last else { return nil }
-        let held = mutable.withLock { (fd: dup($0.savedFD), stamps: $0.publishStamps) }
-        var current = held.fd
-        let stamps = held.stamps
-        guard current >= 0 else { return nil }
+        guard let name = parts.last, var current = root else { return nil }
         var walked = ""
         for part in parts.dropLast() {
             walked = walked.isEmpty ? part : walked + "/" + part
-            let next = openatWithinCopyClock(
-                current,
+            guard let next = openatWithinCopyClock(
+                current.raw,
                 part,
                 O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-            )
-            close(current)
-            guard next >= 0 else { return nil }
-            guard let status = fstatWithinCopyClock(next) else {
-                close(next)
-                return nil
-            }
-            if let captured = stamps[walked] {
-                guard acceptableSavedInode(captured, status) else {
-                    close(next)
-                    return nil
-                }
-            }
+            ), mayEnter(walked, next.raw) else { return nil }
             current = next
         }
-        return (current, name)
+        return OpenedParent(directory: current, name: name)
     }
 
-    private func openSaved(_ relative: String, directory: Bool, writable: Bool = false) -> Int32? {
+    private func openSaved(_ relative: String, directory: Bool, writable: Bool = false) -> OwnedDescriptor? {
         guard let parent = savedParent(relative) else { return nil }
-        defer { close(parent.fd) }
         let flags = O_NOFOLLOW | O_CLOEXEC | (directory
             ? O_RDONLY | O_DIRECTORY
             : (writable ? O_RDWR : O_RDONLY))
-        let fd = openatWithinCopyClock(parent.fd, parent.name, flags)
-        return fd >= 0 ? fd : nil
+        return openatWithinCopyClock(parent.fd, parent.name, flags)
     }
 
-    private func openVolume(_ relative: String, directory: Bool) -> Int32? {
+    private func openVolume(_ relative: String, directory: Bool) -> OwnedDescriptor? {
         guard let parent = volumeParent(relative) else { return nil }
-        defer { close(parent.fd) }
         let flags = O_NOFOLLOW | O_CLOEXEC | (directory ? (O_RDONLY | O_DIRECTORY) : O_RDONLY)
-        let fd = openatWithinCopyClock(parent.fd, parent.name, flags)
-        return fd >= 0 ? fd : nil
-    }
-
-    private func volumeParent(_ relative: String) -> (fd: Int32, name: String)? {
-        let parts = relative.split(separator: "/").map(String.init)
-        guard let name = parts.last else { return nil }
-        var current = mutable.withLock { dup($0.volumeFD) }
-        guard current >= 0 else { return nil }
-        for part in parts.dropLast() {
-            let next = openatWithinCopyClock(
-                current,
-                part,
-                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-            )
-            close(current)
-            guard next >= 0 else { return nil }
-            current = next
-        }
-        return (current, name)
+        return openatWithinCopyClock(parent.fd, parent.name, flags)
     }
 
     private func readVolumeLink(_ relative: String) -> String? {
         guard let parent = volumeParent(relative) else { return nil }
-        defer { close(parent.fd) }
         return readlinkWithinCopyClock(parent.fd, parent.name)
     }
 
@@ -1414,38 +1350,18 @@ final class WorkspaceInodeBoundary: Sendable {
         ) == .ownedMount else {
             return .failure(.workspaceInodeBoundaryFailed)
         }
-        guard let savedOpened = diskImageOpenPathWithinCopyClock(
+        guard let saved = diskImageOpenPathWithinCopyClock(
             identity.savedPath,
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        ) else {
-            return .failure(.workspaceInodeBoundaryFailed)
-        }
-        guard savedOpened >= 0 else { return .failure(.workspaceInodeBoundaryFailed) }
-        let savedFD = savedOpened
-        // `nil` is the copy clock. The worker may still be inside `open` of
-        // the mount, so this does not close a descriptor it never received
-        // and does not remove the path.
-        guard let volumeOpened = diskImageOpenPathWithinCopyClock(
+        ).descriptor(), let volume = diskImageOpenPathWithinCopyClock(
             project,
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        ) else {
-            if savedFD >= 0 { close(savedFD) }
-            return .failure(.workspaceInodeBoundaryFailed)
-        }
-        guard savedFD >= 0, volumeOpened >= 0 else {
-            if savedFD >= 0 { close(savedFD) }
-            if volumeOpened >= 0 { close(volumeOpened) }
-            return .failure(.workspaceInodeBoundaryFailed)
-        }
-        let volumeFD = volumeOpened
-        guard let savedStatus = fstatWithinCopyClock(savedFD),
-            let volumeStatus = fstatWithinCopyClock(volumeFD),
+        ).descriptor(), let savedStatus = fstatWithinCopyClock(saved.raw),
+            let volumeStatus = fstatWithinCopyClock(volume.raw),
             device(of: savedStatus) == identity.savedDevice,
             UInt64(savedStatus.st_ino) == identity.savedInode,
             device(of: volumeStatus) == identity.volumeDevice
         else {
-            close(savedFD)
-            close(volumeFD)
             return .failure(.workspaceInodeBoundaryFailed)
         }
         return .success(
@@ -1461,8 +1377,8 @@ final class WorkspaceInodeBoundary: Sendable {
                 mountSource: identity.mountSource,
                 imageDevice: identity.imageDevice,
                 imageInode: identity.imageInode,
-                volumeFD: volumeFD,
-                savedFD: savedFD,
+                volume: volume,
+                saved: saved,
                 snapshot: snapshot
             )
         )

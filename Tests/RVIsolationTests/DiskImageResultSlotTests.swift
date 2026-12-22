@@ -104,10 +104,7 @@ struct DiskImageResultSlotTests {
             performDuplicating: {
                 diskImageWaitForStat(duplicating: -1, allowance: 1, liveDeadline: { nil }, pool: pool, $0)
             }
-        ) { copy -> Int in
-            close(copy)
-            return 0
-        }
+        ) { _ -> Int in 0 }
         #expect(value == -1)
     }
 
@@ -120,10 +117,7 @@ struct DiskImageResultSlotTests {
             performDuplicating: {
                 diskImageWaitForStat(duplicating: -1, allowance: 1, liveDeadline: { nil }, pool: pool, $0)
             }
-        ) { copy -> Int? in
-            close(copy)
-            return 1
-        }
+        ) { _ -> Int? in 1 }
         #expect(value != nil)
         #expect(value == .some(nil))
     }
@@ -140,9 +134,7 @@ struct DiskImageResultSlotTests {
             }
         ) { copy -> Int in
             var status = stat()
-            let ok = fstat(copy, &status) == 0
-            close(copy)
-            return ok ? Int(status.st_size) : -2
+            return fstat(copy, &status) == 0 ? Int(status.st_size) : -2
         }
         #expect(size == 0)
     }

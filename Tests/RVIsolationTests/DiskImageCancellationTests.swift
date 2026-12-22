@@ -1234,7 +1234,6 @@ struct DiskImageCancellationTests {
             gate.wait()
             var status = stat()
             if fstat(copy, &status) == 0 { box.inode = UInt64(status.st_ino) }
-            close(copy)
             done.signal()
             return true
         }
@@ -1430,14 +1429,69 @@ struct DiskImageCancellationTests {
         #expect(granted < 1)
 
         let started = Date()
-        let opened = diskImageOpenPathWithinCopyClock(fifo.path, O_RDONLY)
+        let stopped = if case .stopped(.mayStillOpen) = diskImageOpenPathWithinCopyClock(fifo.path, O_RDONLY) {
+            true
+        } else {
+            false
+        }
         let elapsed = Date().timeIntervalSince(started)
-        #expect(opened == nil)
+        #expect(stopped)
         #expect(elapsed > granted / 2)
         #expect(elapsed < DiskImageCancelBudget.returnBound)
-        let writer = fifo.path.withCString { open($0, O_WRONLY | O_NONBLOCK | O_CLOEXEC) }
-        if writer >= 0 { close(writer) }
-        if let opened, opened >= 0 { close(opened) }
+
+        // A writer lets the worker's `open` finish. Nobody waits for that
+        // descriptor any more, so it is closed: the FIFO has no reader left,
+        // and the next writer is refused.
+        var refused = false
+        for _ in 0..<400 where refused == false {
+            let writer = open(fifo.path, O_WRONLY | O_NONBLOCK | O_CLOEXEC)
+            if writer >= 0 {
+                close(writer)
+                usleep(5_000)
+            } else {
+                refused = errno == ENXIO
+            }
+        }
+        #expect(refused)
+    }
+
+    /// A finished failure carries its `errno`, and a clock that was already due
+    /// started nothing. Only a stop during the call can still make the file.
+    @Test func anOpenThatDidNotHappenSaysWhy() throws {
+        func outcome(_ opened: consuming ClockedOpen) -> String {
+            switch consume opened {
+            case .opened: "opened"
+            case .failed(let code): "failed \(code)"
+            case .stopped(.notStarted): "not started"
+            case .stopped(.mayStillOpen): "may still open"
+            }
+        }
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-clocked-open-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        try #require(folder >= 0)
+        defer { close(folder) }
+        let missing = root.appendingPathComponent("missing").path
+        let create = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
+
+        let opened = outcome(openatOutcomeWithinCopyClock(folder, "made", create, 0o600))
+        let again = outcome(openatOutcomeWithinCopyClock(folder, "made", create, 0o600))
+        let absent = outcome(diskImageOpenPathWithinCopyClock(missing, O_RDONLY | O_CLOEXEC))
+        let noFolder = outcome(openatOutcomeWithinCopyClock(-1, "made", O_RDONLY | O_CLOEXEC))
+        #expect(opened == "opened")
+        #expect(again == "failed \(EEXIST)")
+        #expect(absent == "failed \(ENOENT)")
+        #expect(noFolder == "failed \(EIO)")
+
+        let flag = CooperativeLaunchStop.Flag()
+        flag.noteCancel(now: Date().addingTimeInterval(-DiskImageCancelBudget.cancelledSequenceBudget))
+        CooperativeLaunchStop.install(flag)
+        defer { CooperativeLaunchStop.uninstall() }
+        let due = outcome(diskImageOpenPathWithinCopyClock(missing, create, 0o600))
+        #expect(due == "not started")
+        #expect(access(missing, F_OK) != 0)
     }
 
     /// `removeOwnedFile` uses this. `a35644a2` `lstat`s and `unlink`s on the

@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVFileStore
+import RVIsolationCore
 
 /// Runs a `BoxHomePlan` on the box before it closes. Every copy into the
 /// trash runs first; the first step that fails stops the rest, so a
@@ -133,17 +134,16 @@ public enum BoxHomecomingApply {
     }
 
     private static func copyFile(_ name: String, from source: Int32, as target: String, into folder: Int32, mode: mode_t) -> Bool {
-        let input = openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard input >= 0 else { return false }
-        defer { close(input) }
+        guard let input = OwnedDescriptor(openat(source, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) else { return false }
         var info = stat()
-        guard fstat(input, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
-        let output = openat(folder, target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard output >= 0 else { return false }
-        var copied = if case .copied = copyAll(from: input, to: output) { true } else { false }
+        guard fstat(input.raw, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+        guard let output = OwnedDescriptor(
+            openat(folder, target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600))
+        else { return false }
+        var copied = if case .copied = copyAll(from: input.raw, to: output.raw) { true } else { false }
         // The create mode is masked by the umask; set the one asked for.
-        if fchmod(output, mode) != 0 { copied = false }
-        if close(output) != 0 { copied = false }
+        if fchmod(output.raw, mode) != 0 { copied = false }
+        if output.close() == false { copied = false }
         if copied == false { unlinkat(folder, target, 0) }
         return copied
     }
@@ -225,40 +225,30 @@ enum BoxFolder {
         _ body: (Int32) -> Bool
     ) -> Bool {
         guard root.contains("\0") == false, let parts = BoxPath.parts(relative) else { return false }
-        var folder = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard folder >= 0 else { return false }
+        guard var folder = OwnedDescriptor(open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) else { return false }
         var path = ""
         for part in parts {
             path = path.isEmpty ? part : path + "/" + part
-            var next = openat(folder, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            if next < 0, errno == ENOENT {
-                switch making {
-                case .existing:
-                    close(folder)
-                    return missingIsFine
-                case .like, .private:
-                    next = make(part, in: folder)
-                    if next >= 0, case .like = making { made?.paths.insert(path) }
-                }
+            if let next = OwnedDescriptor(openat(folder.raw, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) {
+                folder = next
+                continue
             }
-            close(folder)
-            guard next >= 0 else { return false }
+            guard errno == ENOENT else { return false }
+            if case .existing = making { return missingIsFine }
+            guard let next = make(part, in: folder.raw) else { return false }
+            if case .like = making { made?.paths.insert(path) }
             folder = next
         }
-        defer { close(folder) }
-        return body(folder)
+        return body(folder.raw)
     }
 
-    /// `mkdirat` owner-only, then the folder opened; -1 on failure.
-    private static func make(_ name: String, in parent: Int32) -> Int32 {
-        guard mkdirat(parent, name, 0o700) == 0 else { return -1 }
-        let made = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard made >= 0 else { return -1 }
-        // mkdirat's mode is masked by the umask; owner-only is the point.
-        guard fchmod(made, 0o700) == 0 else {
-            close(made)
-            return -1
-        }
+    /// `mkdirat` owner-only, then the folder opened.
+    private static func make(_ name: String, in parent: Int32) -> OwnedDescriptor? {
+        guard mkdirat(parent, name, 0o700) == 0,
+            let made = OwnedDescriptor(openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)),
+            // mkdirat's mode is masked by the umask; owner-only is the point.
+            fchmod(made.raw, 0o700) == 0
+        else { return nil }
         return made
     }
 }
