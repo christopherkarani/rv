@@ -1056,7 +1056,9 @@ public struct GatedEvaluate: Sendable {
         guard case .allow = result.decision else {
             return ScriptScreen(result: result, allowSafeLane: true, scriptDenied: false)
         }
-        switch scriptVerdict(for: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects) {
+        let readings = result.readings(of: request.command)
+        switch scriptVerdict(
+            readings, for: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects) {
         case .deny(let hit):
             return ScriptScreen(
                 result: Self.projectScriptHit(hit, over: result), allowSafeLane: true, scriptDenied: true
@@ -1101,6 +1103,7 @@ public struct GatedEvaluate: Sendable {
     /// a body in another package directory reads that directory's store.
     /// Each body's effects append in body evaluation order.
     private func scriptVerdict(
+        _ commands: [ShellCommand],
         for request: EvaluationRequest,
         cwd: WorkingDirectory?,
         home: HomeDirectory?,
@@ -1108,7 +1111,7 @@ public struct GatedEvaluate: Sendable {
         now: Date,
         effects: inout [GatedEffect]
     ) -> PackageScriptGate.Verdict {
-        PackageScriptGate.evaluate(command: request.command, cwd: cwd, home: home) { body, packageCwd in
+        PackageScriptGate.evaluate(commands, cwd: cwd, home: home) { body, packageCwd in
             if HookCutoff.passed { return HookCutoff.result }
             let bodyRequest = EvaluationRequest(
                 command: body,

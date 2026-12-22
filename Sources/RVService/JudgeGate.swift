@@ -578,7 +578,7 @@ public enum JudgeRuntime {
     /// package-script graph is floored earlier, by the door, judge or not.)
     static func packsOnlyFloor(_ result: EvaluationResult, command: ShellCommand) -> EvaluationResult {
         guard case .allow = result.decision else { return result }
-        guard InlineProgramGuard.requiresJudge(command) else { return result }
+        guard result.readings(of: command).contains(where: InlineProgramGuard.requiresJudge) else { return result }
         return EvaluationResult(
             outcome: .indeterminate(.inlineProgramNeedsJudge),
             matchingView: result.matchingView,
