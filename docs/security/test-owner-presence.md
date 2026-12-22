@@ -2,9 +2,9 @@
 
 Automated tests and cloud agents have no person to type the owner's login
 password. Without one, nothing that needs the owner can be tested end to
-end on Linux: `rv allow-once`, `rv allow-once mint`, and the owner actions
-(`rv packs`, `rv safety`, `rv allowlist`, policy changes and the rest of
-what `OwnerConfirmation` gates). A container's root account usually has no
+end on Linux: the owner actions (`rv packs disable`, `rv safety`,
+`rv allowlist add`, policy changes and the rest of what
+`OwnerConfirmation` gates). A container's root account usually has no
 password at all, so even a person could not approve there.
 
 The test owner presence is a build of rv in which rvd checks the owner
@@ -29,8 +29,8 @@ Nothing else changes. rvd still decides: the CLI only hands over a
 password, as before. The caller must still be an authenticated peer, one
 check runs at a time, five wrong passwords in ten minutes lock checks for
 ten minutes, and every approval is written to the audit chain before it
-counts. `rv allow-once` still needs a terminal (a pseudo-terminal does), a
-code rvd issued, and the code's own description from rvd.
+counts. An owner action still needs a terminal (a pseudo-terminal does);
+without one it is only filed as a proposal.
 
 Only the leaf check is replaced: `OwnerPresence.liveChecker` picks
 `TestOwnerPasswordChecker` (constant-time compare, the same refusals as
@@ -97,19 +97,18 @@ Scripts/test-owner-presence-e2e.sh .build/test-owner-presence/debug
 As any user, root included, with no systemd and no session bus, in a
 throwaway `HOME` and `XDG_RUNTIME_DIR`, it runs the real rvd and rv:
 
-- the hook denies `git reset --hard` with a code;
-- redeem is refused with no password, with no terminal, and with a wrong
-  password; it grants with the right one; the grant allows the command
-  once;
-- `rv packs disable` is refused with no password and with a wrong one,
-  and done with the right one;
+- the hook denies `git reset --hard`, and the stop offers no unlock code;
+- `rv unlock` and `rv allow-once` say rv uses no codes, and the command
+  stays denied;
+- `rv packs disable` is only a proposal without a terminal, is refused with
+  a wrong password, and is done with the right one;
 - five wrong passwords lock owner checks, the right one included;
 - `rv audit verify` passes and the log has the `owner.action` events;
 - the same build's rvd with no password set refuses the password the CLI
   sends (it went to `unix_chkpwd`);
 - a normal rvd given the variable, with the test build's rv sending the
   password, approves nothing: the refusal is rvd's login-password check,
-  not the CLI's "needs a terminal", so the normal rvd was really asked.
+  not one the CLI makes itself, so the normal rvd was really asked.
 
 ## Why this keeps the trust model
 
