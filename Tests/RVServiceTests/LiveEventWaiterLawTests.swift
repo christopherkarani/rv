@@ -82,10 +82,12 @@ struct LiveEventWaiterLawTests {
             for (id, waiter) in run.waiters.waiters {
                 if case .armed = waiter.phase { run.firedEarly.insert(id) }
             }
-            return handBack(&run, run.waiters.fireAll())
+            if let broken = handBack(&run, run.waiters.fireAll()) { return broken }
+            return run.parked.isEmpty ? nil : "publish left \(run.parked.sorted()) parked"
         case .wake(let id):
             if case .armed? = run.waiters.waiters[id]?.phase { run.firedEarly.insert(id) }
-            return handBack(&run, run.waiters.wake(id).map { [$0] } ?? [])
+            if let broken = handBack(&run, run.waiters.wake(id).map { [$0] } ?? []) { return broken }
+            return run.parked.contains(id) ? "wake left \(id) parked" : nil
         case .drop(let id):
             // The bus drops only after its own wait returned.
             guard run.parked.contains(id) == false else { return nil }
