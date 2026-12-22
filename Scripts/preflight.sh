@@ -69,6 +69,7 @@ Available checks:
   file-lines            No Sources Swift file over 1000 lines (ratchet: Scripts/agent-rules/)
   unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
   core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
+  no-run-output         No committed .log, or .txt/.json/.jsonl under docs/ (run output goes on the PR)
   core-purity           No Date()/FileManager/ProcessInfo in RVDomain/RVPacks (ratchet)
   hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
@@ -705,6 +706,7 @@ ALL_CHECKS=(
   file-lines
   unsafe-concurrency
   core-imports
+  no-run-output
   core-purity
   hook-wire
   corpus-landmines-full
@@ -754,6 +756,7 @@ run_check() {
     file-lines) check_agent_rule file-lines ;;
     unsafe-concurrency) check_agent_rule unsafe-concurrency ;;
     core-imports) check_agent_rule core-imports ;;
+    no-run-output) check_agent_rule no-run-output ;;
     core-purity) check_agent_rule core-purity ;;
     hook-wire) check_agent_rule hook-wire ;;
     corpus-landmines-full) check_agent_rule corpus-landmines-full ;;

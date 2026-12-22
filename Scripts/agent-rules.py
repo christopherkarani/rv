@@ -197,6 +197,24 @@ def check_core_imports(_: bool) -> list[str]:
     return errors
 
 
+# ─── no-run-output: test, gate and proof output stays out of the repo ───────
+
+RUN_OUTPUT_IN_DOCS = re.compile(r"\.(txt|json|jsonl|log)$")
+
+
+def check_no_run_output(_: bool) -> list[str]:
+    import subprocess
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True)
+    if tracked.returncode != 0:
+        # Fail closed: no file list must not read as "nothing committed".
+        return [f"git ls-files failed: {tracked.stderr.strip()}"]
+    errors = []
+    for path in tracked.stdout.splitlines():
+        if path.endswith(".log") or (path.startswith("docs/") and RUN_OUTPUT_IN_DOCS.search(path)):
+            errors.append(f"{path}: run output is committed — attach it to the PR or CI run instead (docs/security/PHASE-LOGS.md)")
+    return errors
+
+
 # ─── core-purity: no clock, file system or environment in Domain/Packs ──────
 
 IMPURE = re.compile(r"\bDate\(\)|\bDate\.now\b|\bDate\(timeIntervalSinceNow|\bFileManager\b|\bProcessInfo\b|\bgetenv\(")
@@ -1174,6 +1192,7 @@ CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
     "core-imports": check_core_imports,
+    "no-run-output": check_no_run_output,
     "core-purity": check_core_purity,
     "hook-wire": check_hook_wire,
     "corpus-landmines-full": check_corpus_landmines,
