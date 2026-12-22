@@ -1124,7 +1124,12 @@ def check_comparable_law(_: bool) -> list[str]:
 
 # ─── clock-injected: the decision core reads time only from its caller ──────
 
-WALL_CLOCK = re.compile(r"\bDate\(\)|\bDate\.now\b|\bDate\.init\b|\bDate\(timeIntervalSinceNow")
+WALL_CLOCK = re.compile(
+    r"\bDate\(\)|\bDate\.now\b|\bDate\.init\b|\bDate\(timeIntervalSinceNow"
+    # The same reads with the type left out: `.now` with nothing before it
+    # (`= .now`, `{ .now }`, `at: .now`), and `.init()` where a Date is wanted.
+    r"|(?<![\w)\]}?!.])\.now\b"
+    r"|\bDate\b[?!)]*\s*(?:=\s*\{?|\{)\s*(?:return\s+)?\.init\(\s*(?:\)|timeIntervalSinceNow\b)")
 # A line may keep a wall-clock seam only with this marker and a reason.
 CLOCK_SEAM = "// wall-clock seam:"
 CLOCK_MODULES = ("RVDomain", "RVPolicy")
