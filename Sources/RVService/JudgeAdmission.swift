@@ -1,4 +1,5 @@
 import Dispatch
+import RVDomain
 import Synchronization
 
 /// Bounds the queue in front of the judge model, which answers one request
@@ -155,15 +156,19 @@ final class JudgeAdmission: Sendable {
             defer { release(token) }
             return .answered(body())
         }
-        let delivery = Delivery<T>()
+        // One prediction's result, handed from the inference thread to a
+        // caller that may already have stopped waiting. The first fill wins:
+        // the caller fills nil when it gives up, so a later result is late.
+        let delivery = OneShot<T?>()
         Self.inference.async { [self] in
             let value = body()
             let ran = ContinuousClock.now - began
             release(token)
-            if delivery.deliver(value) == false { onLate(value, ran) }
+            if delivery.fill(.some(value)) == false { onLate(value, ran) }
         }
-        _ = delivery.wait(until: deadline - Self.replyMargin)
-        if let value = delivery.abandon() { return .answered(value) }
+        _ = delivery.wait(until: Self.dispatchTime(until: deadline - Self.replyMargin))
+        delivery.fill(nil)
+        if let answered = delivery.value, let value = answered { return .answered(value) }
         state.withLock { state in
             if state.holder?.token == token { state.holder?.abandoned = true }
         }
@@ -206,46 +211,5 @@ final class JudgeAdmission: Sendable {
         let remaining = deadline - ContinuousClock.now
         guard remaining > .zero else { return .now() }
         return .now() + dispatchInterval(remaining)
-    }
-}
-
-/// One prediction's result, handed from the inference thread to a caller
-/// that may already have stopped waiting.
-private final class Delivery<T: Sendable>: Sendable {
-    private enum State {
-        case pending
-        case delivered(T)
-        case abandoned
-    }
-
-    private let state = Mutex(State.pending)
-    private let ready = DispatchSemaphore(value: 0)
-
-    /// False when the caller already gave up: the result is late.
-    func deliver(_ value: T) -> Bool {
-        let taken = state.withLock { state in
-            guard case .pending = state else { return false }
-            state = .delivered(value)
-            return true
-        }
-        if taken { ready.signal() }
-        return taken
-    }
-
-    /// Waits for the result until `cutoff`; true when it arrived.
-    func wait(until cutoff: ContinuousClock.Instant) -> Bool {
-        let remaining = cutoff - ContinuousClock.now
-        let timeout: DispatchTime = remaining > .zero ? .now() + dispatchInterval(remaining) : .now()
-        return ready.wait(timeout: timeout) == .success
-    }
-
-    /// The result if it arrived; otherwise marks the caller gone and
-    /// returns nil, so a later `deliver` reports late.
-    func abandon() -> T? {
-        state.withLock { state in
-            if case .delivered(let value) = state { return value }
-            state = .abandoned
-            return nil
-        }
     }
 }

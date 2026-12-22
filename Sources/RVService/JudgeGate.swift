@@ -782,7 +782,7 @@ public enum JudgeRuntime {
     /// only the wait for the model slot after the load.
     public static let daemonLoadWait: Duration = .seconds(5)
 
-    private static let loadWaitBox = UnfairLock<Duration?>(nil)
+    private static let loadWaitBox = Locked<Duration?>(nil)
 
     /// Current wait for an in-progress load; nil waits for completion (the
     /// short-lived CLI in-process path, which has no hook deadline to meet).
