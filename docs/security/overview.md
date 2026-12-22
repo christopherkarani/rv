@@ -1041,7 +1041,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C77 | Sources/RVIsolation/SecretGatewayProtocol.swift:190-195 |
 | C78 | Sources/RVIsolation/SecretGatewayProtocol.swift:3-4; Sources/RVIsolation/SecretGatewayProtocol.swift:20-23; Sources/RVIsolation/SecretLaunchBroker.swift:221 |
 | C79 | Sources/RVIsolation/SecretGateway.swift:344-346 |
-| C80 | Sources/RVIsolationCore/ProcFSProcessTable.swift:348-360; Sources/RVIsolation/SecretGatewayPeer.swift:301-305; Sources/RVIsolation/SecretRunProcess.swift:16-27 |
+| C80 | Sources/RVIsolation/ProcFSProcessTable.swift:348-360; Sources/RVIsolation/SecretGatewayPeer.swift:301-305; Sources/RVIsolation/SecretRunProcess.swift:16-27 |
 | C81 | Sources/RVIsolation/SecretLaunchBroker.swift:221-230 |
 | C82 | Sources/RVIsolation/SecretLaunchBroker.swift:213-216; Sources/RVIsolation/SecretStore.swift:45 |
 | C83 | Sources/RVIsolation/SecretRelease.swift:187-198 |
