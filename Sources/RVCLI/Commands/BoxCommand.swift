@@ -626,6 +626,13 @@ enum BoxRun {
                                                 agent: launch.agentName.map(BoxStartSteps.agentLabel)),
                            detail: stopped.detail + (verbose ? BoxStartFailure.detail(error.message) : ""))
             }
+            // A box already running agents that this start couldn't join.
+            if opensNewBox == false, BoxStartFailure.couldNotJoin(error.message), let home,
+               let busy = Self.busyBox(home: home, project: launch.project) {
+                try refuse(BoxStartFailure.said(busy, again: again, agentStarted: finished.value,
+                                                agent: launch.agentName.map(BoxStartSteps.agentLabel)),
+                           detail: verbose ? BoxStartFailure.detail(error.message) : "")
+            }
             let refusal = stale.isEmpty
                 ? BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stalePID)
                 : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count)
@@ -853,6 +860,22 @@ enum BoxRun {
         guard path.hasPrefix("/"), path.contains("\0") == false, let resolved = realpath(path, nil) else { return nil }
         defer { free(resolved) }
         return String(cString: resolved)
+    }
+
+    /// The agents already in `project`'s box (not stepped away) that this
+    /// start couldn't join: a seat no live `rv` claims is one whose window
+    /// is gone (``BoxStartFailure/busyBox``).
+    static func busyBox(home: String, project: String) -> BoxRefusal? {
+        guard let validated = HomeDirectory(validating: home) else { return nil }
+        let configDirectory = RVPolicyPaths.configDirectory(home: validated)
+        let seats = BoxSharedBox.roster(configDirectory: configDirectory, project: project)?.seats ?? []
+        let live = BoxRunNotes(configDirectory: configDirectory).live(in: project).filter { $0.pid != getpid() }
+        var claimed = live.map(\.agent)
+        var windowless: [String] = []
+        for seat in seats where seat.detached == false {
+            if let index = claimed.firstIndex(of: seat.agent) { claimed.remove(at: index) } else { windowless.append(seat.agent) }
+        }
+        return BoxStartFailure.busyBox(windowless: windowless, elsewhere: live.map { ($0.agent, $0.tty) })
     }
 
     static func refuse(_ refusal: BoxRefusal, detail: String? = nil) throws -> Never {

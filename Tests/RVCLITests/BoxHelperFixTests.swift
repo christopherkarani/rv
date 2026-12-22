@@ -100,4 +100,13 @@ struct BoxHelperFixTests {
         #expect(Doctor.question(DoctorRepairPlan(service: .restart, stopHelpers: [helper]), palette: colorOffPalette)
             == "\n  Fix 2 now? rv runs rv service restart, and stop 1 old box helper [Y/n] ")
     }
+
+    /// 22 Dec: a seat no live rv claims is an agent whose window is gone;
+    /// each live run claims one seat of its agent.
+    @Test func aSeatNoLiveRunClaimsHasNoWindow() {
+        #expect(BoxHelperFix.agentsWithoutWindow(seats: ["claude"], live: []) == ["claude"])
+        #expect(BoxHelperFix.agentsWithoutWindow(seats: ["claude"], live: ["claude"]).isEmpty)
+        #expect(BoxHelperFix.agentsWithoutWindow(seats: ["claude", "claude", "codex"], live: ["claude"]) == ["claude", "codex"])
+        #expect(BoxHelperFix.agentsWithoutWindow(seats: [], live: ["claude"]).isEmpty)
+    }
 }

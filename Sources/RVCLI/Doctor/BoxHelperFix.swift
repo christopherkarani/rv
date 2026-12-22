@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVPolicy
 import RVPresentation
 import RVTheme
 #if os(macOS) || os(Linux)
@@ -29,6 +30,39 @@ enum BoxHelperFix {
         #else
         []
         #endif
+    }
+
+    /// Boxes in `projects` (each once) still running an agent whose window
+    /// is gone: a seat in the box's roster that no live rv claims
+    /// (`BoxCommand.busyBox`'s check). A seat stepped away from on
+    /// purpose (`detached`) is not one.
+    static func windowless(home: HomeDirectory, projects: [String]) -> [DoctorWindowlessBox] {
+        let configDirectory = RVPolicyPaths.configDirectory(home: home)
+        let notes = BoxRunNotes(configDirectory: configDirectory).live()
+        var seen: Set<String> = []
+        return projects.compactMap { project in
+            guard seen.insert(project).inserted,
+                  let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: project)
+            else { return nil }
+            let agents = agentsWithoutWindow(
+                seats: roster.seats.filter { $0.detached == false }.map(\.agent),
+                live: notes.filter { $0.project == project }.map(\.agent))
+            guard agents.isEmpty == false else { return nil }
+            let place = place(project, home: home.rawValue)
+            let inHome = place != DisplayedText.field(project) && place != "~"
+            return DoctorWindowlessBox(
+                place: place, path: inHome ? "~/" + place : DisplayedText.field(project), agents: agents)
+        }
+    }
+
+    /// Each seated agent that no live run claims, one claim per seat.
+    static func agentsWithoutWindow(seats: [String], live: [String]) -> [String] {
+        var claimed = live
+        var windowless: [String] = []
+        for agent in seats {
+            if let index = claimed.firstIndex(of: agent) { claimed.remove(at: index) } else { windowless.append(agent) }
+        }
+        return windowless
     }
 
     static func vmsOn(

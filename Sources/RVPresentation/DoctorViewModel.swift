@@ -371,6 +371,8 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var checks: [DoctorMoreCheck] = []
     /// `agent image 2026.12.1` when this rv's agent image is prepared:
     /// the Boxes row then reads `ready · agent image …` (doctor mockup).
+    /// Boxes still running an agent whose window is gone.
+    public var windowless: [DoctorWindowlessBox] = []
     public var agentImageReady: String? = nil
     /// The last 7 days of doctor history in one line; nil when nothing broke.
     public var week: DoctorWeekSummary? = nil
@@ -434,6 +436,24 @@ public struct DoctorViewModel: Equatable, Sendable {
             && lostHooks.isEmpty
             && (speed?.isHealthy ?? true)
             && checks.allSatisfy { $0.severity != .fail }
+    }
+}
+
+/// 22 Dec, Pantaa_Website: a box still running an agent whose window is
+/// gone (a seat in its roster that no live rv claims, not one stepped
+/// away on purpose). A new start there can't get in until it ends.
+public struct DoctorWindowlessBox: Equatable, Sendable {
+    /// Its folder, home-relative (`CodingProjects/Pantaa_Website`).
+    public var place: String
+    /// The folder as a command takes it (`~/CodingProjects/Pantaa_Website`).
+    public var path: String
+    /// The agents with no window (`claude`).
+    public var agents: [String]
+
+    public init(place: String, path: String, agents: [String]) {
+        self.place = place
+        self.path = path
+        self.agents = agents
     }
 }
 

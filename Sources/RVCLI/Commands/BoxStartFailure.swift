@@ -207,8 +207,11 @@ enum BoxStartFailure {
     /// detail line; nil for any other message.
     static func helperSaid(_ message: String) -> String? {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix = "workspace host failed: "
-        guard trimmed.hasPrefix(prefix) else { return nil }
+        // A helper that refused this start (22 Dec 2026: Pantaa_Website
+        // showed only "did not understand this start") says what it could
+        // not do, too.
+        guard let prefix = ["workspace host failed: ", "invalid workspace request: "]
+            .first(where: { trimmed.hasPrefix($0) }) else { return nil }
         let said = String(trimmed.dropFirst(prefix.count))
         guard said.isEmpty == false else { return nil }
         return "  box helper said: \(DisplayedText.field(said))\n"
@@ -226,6 +229,35 @@ enum BoxStartFailure {
     /// holder never answered: on a Mac busy with other work the box can
     /// miss its moment, so the fix is to start again, not `rv doctor`.
     /// It does not claim the Mac was busy: on 21 Dec that guess was wrong.
+    /// A start into a box that already runs agents never checked in
+    /// (22 Dec 2026, Pantaa_Website: a Claude whose window was gone kept
+    /// both of the box's CPUs busy for an hour, and every new start for
+    /// the folder gave up after 45 s as "did not understand this start").
+    static func couldNotJoin(_ message: String) -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return neverCheckedIn(trimmed)
+            || (trimmed.hasPrefix("invalid workspace request") && trimmed.hasSuffix("IsolationApplyError.cancelled)"))
+    }
+
+    /// Why a start couldn't join its folder's box: the agents already in
+    /// it, those whose window is gone first. Nil when there are none.
+    static func busyBox(windowless: [String], elsewhere: [(agent: String, tty: String?)]) -> BoxRefusal? {
+        func named(_ agents: [String]) -> String {
+            let unique = agents.reduce(into: [String]()) { if $0.contains($1) == false { $0.append($1) } }
+            return unique.map(DisplayedText.field).joined(separator: " and ")
+        }
+        if windowless.isEmpty == false {
+            return BoxRefusal(
+                why: "This folder's box still runs \(named(windowless)) from a window that's gone, so this start couldn't get in.",
+                fix: "end it, its work lands: rv box done")
+        }
+        guard let first = elsewhere.first else { return nil }
+        let place = first.tty.map { " in \(DisplayedText.field($0))" } ?? ""
+        return BoxRefusal(
+            why: "This folder's box is busy with \(named(elsewhere.map(\.agent)))\(place), so this start couldn't get in.",
+            fix: "start it again in a moment, or end that one: rv box done")
+    }
+
     static let notReadyInTime = BoxRefusal(
         why: "The box didn't get going in time.",
         fix: "start it again: rv box")

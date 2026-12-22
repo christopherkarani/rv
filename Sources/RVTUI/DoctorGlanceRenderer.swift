@@ -457,9 +457,41 @@ public struct DoctorGlanceRenderer: Sendable {
             out.append(Finding(fail: problem.severity == .fail, what: problem.summary, detail: nil, fix: problem.fix))
         }
         out += boxHelperFindings(model.boxHelpers)
+        out += windowlessFindings(model.windowless)
         out += speedFindings(model.speed)
         out += checkFindings(model.checks)
         return out + leftoverFindings(model)
+    }
+
+    /// 22 Dec, Pantaa_Website: a box still runs an agent whose window is
+    /// gone, so `rv claude` there gave up after 45 s. One finding a box;
+    /// rv box done in that folder ends it and its work lands.
+    static func windowlessFindings(_ boxes: [DoctorWindowlessBox]) -> [Finding] {
+        boxes.map { box in
+            var agents: [String] = []
+            for agent in box.agents where agents.contains(agent) == false { agents.append(agent) }
+            let names = BoxHelperWords.list(agents.map(DisplayedText.field))
+            let start = agents.count == 1 ? "a new \(CommandVocabulary.program) \(DisplayedText.field(agents[0]))" : "a new start"
+            return Finding(
+                fail: false, what: "\(box.place)'s box still runs \(names) with no window", detail: nil, fix: nil,
+                body: BoxHelperWords.wrap(
+                    "Its window is gone, so \(start) there can't get in. End it from that folder; its work lands:",
+                    width: bodyWidth),
+                commands: [FixLine(command: "cd \(shellPath(box.path)) && \(CommandVocabulary.program) box done", note: nil)])
+        }
+    }
+
+    /// `~/CodingProjects/Pantaa_Website` as is; a path with a space or a
+    /// quote is single-quoted after its `~/`, so the command pastes whole.
+    static func shellPath(_ path: String) -> String {
+        let plain = path.unicodeScalars.allSatisfy { scalar in
+            scalar.properties.isAlphabetic || ("0"..."9").contains(scalar) || "._-/~+@,:".unicodeScalars.contains(scalar)
+        }
+        guard plain == false else { return path }
+        func quoted(_ text: Substring) -> String {
+            "'" + text.map { $0 == "'" ? "'\\''" : String($0) }.joined() + "'"
+        }
+        return path.hasPrefix("~/") ? "~/" + quoted(path.dropFirst(2)) : quoted(Substring(path))
     }
 
     /// Each box run that never finished, by its folder, with what to do.
