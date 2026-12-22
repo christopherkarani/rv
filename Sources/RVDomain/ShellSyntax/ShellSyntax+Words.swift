@@ -257,6 +257,17 @@ extension ShellSyntax.Parser {
             index = after + 1
             return scanBracedParameter(quoted: quoted, open: open)
         }
+        guard Self.isNameStart(byte) || Self.isDigit(byte) || Self.isSpecialParameter(byte) else {
+            index += 1
+            return .literal("$")
+        }
+        // `$x` renders as `${x}`, so it costs the level that one does: at
+        // the depth limit both end in a `.limit` site.
+        guard enter() else {
+            leave()
+            return .parameter(ShellSyntax.Parameter(name: "", quoted: quoted))
+        }
+        defer { leave() }
         if Self.isNameStart(byte) {
             var nameEnd = after + 1
             while nameEnd < end, Self.isNameByte(bytes[nameEnd]) {
@@ -265,12 +276,8 @@ extension ShellSyntax.Parser {
             index = nameEnd
             return .parameter(ShellSyntax.Parameter(name: text(after, nameEnd), quoted: quoted))
         }
-        if Self.isDigit(byte) || Self.isSpecialParameter(byte) {
-            index = after + 1
-            return .parameter(ShellSyntax.Parameter(name: text(after, after + 1), quoted: quoted))
-        }
-        index += 1
-        return .literal("$")
+        index = after + 1
+        return .parameter(ShellSyntax.Parameter(name: text(after, after + 1), quoted: quoted))
     }
 
     mutating func scanANSIC(open: Int, quote: Int) -> ShellSyntax.WordPart {
@@ -329,11 +336,14 @@ extension ShellSyntax.Parser {
         }
         defer { leave() }
         let nameStart = index
+        var prefixed = false
         if let first = peek(index), first == Self.hash || first == Self.bang,
            let next = peek(index + 1), next != Self.closeBrace
         {
             index += 1
+            prefixed = true
         }
+        let afterPrefix = index
         if let first = peek(index) {
             if Self.isNameStart(first) {
                 while index < end, Self.isNameByte(bytes[index]) {
@@ -364,6 +374,11 @@ extension ShellSyntax.Parser {
             }
             subscriptExpansions = expansions(from: open + 1, to: max(open + 1, index - 1))
         }
+        // `${#`…`}`, `${!$(…)}`: a length or indirection mark with no name
+        // after it is a bad substitution too, and its render would join
+        // the mark to what follows (`${#` + `$(` is `${#$`). Before an
+        // operator the mark is the name: `${!:-}` is `$!` with a default.
+        if prefixed, index == afterPrefix, markIsParameter(at: nameStart) == false { recordSyntax(at: open) }
         let name = text(nameStart, index)
         // `${}`, `${:-x}`, `${`…`}`: bash rejects a braced parameter with no
         // name ("bad substitution"). Reading on keeps the scan total, but the
@@ -390,6 +405,16 @@ extension ShellSyntax.Parser {
         }
         return .parameter(ShellSyntax.Parameter(
             name: name, op: op, operand: ShellSyntax.coalesced(operand), quoted: quoted, expansions: subscriptExpansions))
+    }
+
+    /// The `#` or `!` at `mark` is `$#` or `$!` itself: an operator bash
+    /// takes there follows. (`${#^}` and `${#,}` are bad substitutions.)
+    func markIsParameter(at mark: Int) -> Bool {
+        switch peek(mark + 1) {
+        case Self.colon, Self.percent, Self.slash, Self.plus, Self.equals: true
+        case Self.caret, Self.comma: peek(mark) == Self.bang
+        default: false
+        }
     }
 
     /// `` `…` ``: the body with its `\$`, `` \` ``, `\\` (and inside double
@@ -550,6 +575,10 @@ extension ShellSyntax.Parser {
         } else {
             return nil
         }
+        // Renders as `{1,2,3}`, so it costs the level that one does.
+        let entered = enter()
+        leave()
+        guard entered else { return nil }
         index = close + 1
         return .brace(values.map { [.literal($0)] })
     }
@@ -859,6 +888,11 @@ extension ShellSyntax.Parser {
                 index = next
                 bodyEnd = index
             }
+            // Bash reads an open heredoc to the end of the text (with a
+            // warning). A command after its operator on the same line runs,
+            // but a rendering puts the bodies first and the open body
+            // swallows it: no faithful rendering, so a syntax site.
+            if terminated == false { recordSyntax(at: max(bodyStart - 1, 0)) }
             let parts: [ShellSyntax.WordPart]
             if heredoc.quoted {
                 parts = body.isEmpty ? [] : [.literal(String(decoding: body, as: UTF8.self))]

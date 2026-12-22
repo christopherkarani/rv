@@ -115,11 +115,17 @@ struct ShellSyntaxTests {
         (">/dev/null }; echo ok", "> /dev/null }; echo ok"),
         ("function x= { echo hi; }", "function x=() { echo hi; }"),
         ("function while { rm -r x; }", "function while() { rm -r x; }"),
+        // `while$()` would read as `while` + `$( )`.
+        ("function while$ { rm -r x; }", "function while$ () { rm -r x; }"),
+        ("function a@ { x; }", "a@ () { x; }"),
         ("\u{FFFD}() ( (x); x )", "function \u{FFFD}() ( ( x ); x )"),
         ("(cat <<A) && echo x\nbody", "( cat << A ) && echo x\nbody"),
         ("cmd & }", "cmd & }"),
         ("{ cmd & }", "{ cmd & }"),
         ("echo $`ls`", "echo \\$$( ls )"),
+        ("<e {<(x)", "< e {<( x )"),
+        ("<e !<(x) a", "< e !<( x ) a"),
+        ("<e {,b}<(x)", "{,b}<( x ) < e"),
     ])
     func renderKeepsShapesThatReadDifferentlyWhenMoved(text: String, expected: String) {
         let rendered = ShellSyntax.render(ShellSyntax.parse(text).script)
@@ -314,6 +320,15 @@ struct ShellSyntaxReadingTests {
         ("echo ${:-x}", [.syntax]),
         ("echo ${`i`}", [.syntax]),
         ("echo ${#} ${!} ${@} ${10}", []),
+        // `$!` and `$#` with an operator, as bash reads them.
+        ("kill \"${!:-}\"; echo ${!+s} ${!%x} ${!/a/b} ${!^}", []),
+        ("echo ${#:-x} ${#%0} ${#/0/z} ${#+s} ${#:0:1}", []),
+        ("echo ${#^}", [.syntax]),
+        ("echo ${#`i`}", [.syntax]),
+        // An open heredoc has no faithful rendering.
+        ("cat <<EOF\nno end", [.syntax]),
+        ("cat <<EOF; echo hi", [.syntax]),
+        ("cat <<EOF\nbody\nEOF", []),
         // Option layouts that still end in a dynamic `-c` payload.
         ("bash -eo pipefail -c \"$X\"", [.dynamicShellPayload]),
         ("bash -c -- \"$X\"", [.dynamicShellPayload]),
@@ -361,6 +376,19 @@ struct ShellSyntaxBudgetTests {
         #expect(result.unresolved.contains { $0.site == .limit })
         let shallow = "echo " + String(repeating: "$(echo ", count: 10) + "ls" + String(repeating: ")", count: 10)
         #expect(ShellSyntax.parse(shallow).coverage == .complete)
+    }
+
+    /// The renderer writes `$x` as `${x}` and `{1..3}` as `{1,2,3}`, so the
+    /// parse of each must cost the level its rendering costs.
+    @Test(arguments: [("$x", "${x}"), ("$1", "${1}"), ("{1..3}", "{1,2,3}")])
+    func aWordCostsTheLevelOfItsRendering(text: String, rendered: String) {
+        for depth in 1...4 {
+            let budget = ShellSyntax.ParseBudget(maxDepth: depth)
+            let first = ShellSyntax.parse("$(echo \(text))", budget: budget)
+            let again = ShellSyntax.parse("$(echo \(rendered))", budget: budget)
+            #expect(first.unresolved.map(\.site) == again.unresolved.map(\.site), "depth \(depth)")
+        }
+        #expect(ShellSyntax.parse("$(echo \(text))", budget: .init(maxDepth: 2)).unresolved.contains { $0.site == .limit })
     }
 
     @Test func aNodeCapStopsWithALimitSite() {
