@@ -359,9 +359,11 @@ int rv_hook_fallback_notes_miss(const char *host, enum RvHookFailure failure, en
         return 0;
     }
     /* Same branches as rv_hook_fallback_render_for. */
-    if (failure == RV_HOOK_FAIL_UNREACHABLE
-        && (mode == RV_WHEN_DOWN_OBSERVE
-            || (mode == RV_WHEN_DOWN_ASK && (strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0)))) {
+    if (failure == RV_HOOK_FAIL_UNREACHABLE && mode == RV_WHEN_DOWN_OBSERVE) {
+        return 0;
+    }
+    if ((failure == RV_HOOK_FAIL_UNREACHABLE || failure == RV_HOOK_FAIL_STOPPED)
+        && mode == RV_WHEN_DOWN_ASK && (strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0)) {
         return 0;
     }
     return 1;
@@ -422,10 +424,13 @@ int rv_hook_fallback_render_for(
         return render_observe(host, out);
     }
     /* The agent's own prompt only when the owner asked for it and rvd is
-     * positively absent. A slow, dropped or stopped rvd may be holding a
-     * decision: falling back to a prompt the requester answers would
-     * launder it, so those stop. */
-    if (mode == RV_WHEN_DOWN_ASK && failure == RV_HOOK_FAIL_UNREACHABLE) {
+     * not running: positively absent (UNREACHABLE) or known stopped
+     * (STOPPED), the two the default lets run, so `ask` is never looser
+     * than the default. A slow or dropped rvd may be holding a decision:
+     * falling back to a prompt the requester answers would launder it, so
+     * those stop. */
+    if (mode == RV_WHEN_DOWN_ASK
+        && (failure == RV_HOOK_FAIL_UNREACHABLE || failure == RV_HOOK_FAIL_STOPPED)) {
         int asked = render_ask(host, msg, out);
         if (asked != 0) {
             return asked > 0 ? 0 : -1;

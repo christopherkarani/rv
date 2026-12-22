@@ -341,9 +341,12 @@ func applyRoleAwareQuotesDetailed(
             continue
         }
 
+        // `rv why "x"; ls`: a quoted word with its separator glued on masks
+        // as the spaced form (`rv why "x" ; ls`) does, keeping the `;`.
+        let gluedSeparator = token.wasQuoted && endsWithGluedSeparator(token)
         if token.wasQuoted,
            revealed == false,
-           token.isRedirectStructural == false,
+           token.isRedirectStructural == false || gluedSeparator,
            shouldMaskQuotedData(
                command: commandBase,
                gitSubcommand: gitSubcommand,
@@ -356,11 +359,13 @@ func applyRoleAwareQuotesDetailed(
             // never do): they survive as `""` placeholders so the parser
             // still sees the script position. Spaces would collapse and
             // shift `sed -i "script" file` into `sed -i file` (no files).
-            masked.append(decoded)
+            let kept = gluedSeparator ? ";" : ""
+            let data = gluedSeparator ? String(decoded.dropLast()) : decoded
+            masked.append(data)
             if commandBase == "sed" {
-                tokens[index].lexeme = "\"\""
+                tokens[index].lexeme = "\"\"" + kept
             } else {
-                tokens[index].lexeme = String(repeating: " ", count: max(decoded.count, 1))
+                tokens[index].lexeme = String(repeating: " ", count: max(data.count, 1)) + kept
             }
             pendingDataFlag = false
             gitGrepPatternPending = false

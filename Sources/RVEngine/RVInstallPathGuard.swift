@@ -69,11 +69,17 @@ public enum RVInstallPathGuard {
             // is no such name, when that is every place the word appears.
             let linkSources = destructive.compactMap { linkDestination($0.guardArgv)?.sources }.flatMap { $0 }
                 .filter { readSources.contains($0) }
+            // A word that runs as a program (`~/.local/bin/rv box list; mv a
+            // b`), or that a reader reads (`ls -l ~/.local/bin/rvd; rm -rf
+            // /tmp/x`), is rv being run or read, not a name handed to the
+            // destructive one.
             let anchored = anchoredWords(raw)
+            let ran = launched.filter { $0.speculative == false }.map(\.head) + readOperands(launched)
             if destructive.isEmpty == false,
                anchored.contains(where: { word in
                    model.isProtected(word: word, bases: nil)
-                       && anchored.count(where: { $0 == word }) > linkSources.count(where: { $0 == word })
+                       && anchored.count(where: { $0 == word })
+                       > linkSources.count(where: { $0 == word }) + ran.count(where: { $0 == word })
                }) {
                 return true
             }
@@ -176,6 +182,30 @@ private let findActions: Set<String> = [
     "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
 ]
 
+/// Programs that only read or list their operands and write none.
+private let operandReaders: Set<String> = [
+    "ls", "stat", "cat", "head", "tail", "wc", "du", "file", "cmp", "diff", "shasum", "sha256sum", "md5", "md5sum",
+    "codesign", "otool", "strings", "readlink", "realpath", "test", "[",
+]
+
+/// The operands, as written, of the commands in `launched` that a reader
+/// runs by its plain name (`operandReaders`): `codesign` only with
+/// `--verify`/`-v`/`-d`, which read.
+private func readOperands(_ launched: [LaunchedCommand]) -> [String] {
+    launched.flatMap { command -> [String] in
+        guard command.headIsDynamic == false, command.speculative == false,
+              operandReaders.contains(commandName(command.head))
+        else { return [] }
+        let args = command.argv.dropFirst().filter { command.redirects.contains($0) == false }
+        if commandName(command.head) == "codesign",
+           args.contains(where: { ["--verify", "-v", "-d", "--display", "-dv", "-dvv"].contains($0) }) == false
+        {
+            return []
+        }
+        return args
+    }
+}
+
 /// Whether `command` mutates a path operand. A dynamic head may be `rm`
 /// (fail closed). `find`, `tar`, `curl`/`wget`, `plutil`, `sed`, `defaults`
 /// mutate only in certain forms.
@@ -185,7 +215,9 @@ private func isDestructive(_ command: LaunchedCommand) -> Bool {
     func hasDynamic() -> Bool { args.contains { $0.contains(where: { $0 == "$" || $0 == "`" }) } }
     switch program {
     case "find":
-        return args.contains { findActions.contains(foldedWord($0)) } || hasDynamic()
+        // `-exec ls -l {} +` only lists what it found (`findOnlyLists`).
+        let acts = args.contains { findActions.contains(foldedWord($0)) }
+        return (acts && SecretPathGuard.findOnlyLists(Array(args)) == false) || hasDynamic()
     case "tar":
         // Extraction (`-x`) overwrites; create/list do not.
         return args.contains { arg in
@@ -602,12 +634,25 @@ private func foldedComponents(_ path: String) -> [String] {
 private func splitComponents(_ path: String) -> [Comp] {
     collapsingSubstitutionsForPaths(path).split(separator: "/").map { part in
         let text = String(part).folding(options: .caseInsensitive, locale: nil)
-        if text.contains("$") || text.contains("**") { return .any }
+        if holdsExpansion(text) || text.contains("**") { return .any }
         // A brace left after expansion (`{}` from xargs/find) is any one name.
         if text.contains("{") || text.contains("}") { return .glob("*") }
         if text.contains(where: { "*?[".contains($0) }) { return .glob(text) }
         return .name(text)
     }
+}
+
+/// Whether `text` holds a `$` the shell expands: one before a name, a
+/// brace, a parenthesis, a digit or a special parameter. A `$` at the end
+/// of a word or before `/` stays a `$` (`sed -n '/^$/p'`).
+private func holdsExpansion(_ text: String) -> Bool {
+    let chars = Array(text)
+    for (index, char) in chars.enumerated() where char == "$" {
+        guard index + 1 < chars.count else { continue }
+        let next = chars[index + 1]
+        if next.isLetter || next.isNumber || "_{([@*#?!$-'\"".contains(next) { return true }
+    }
+    return false
 }
 
 private func collapsed(_ comps: [Comp], relative: Bool = false) -> [Comp] {

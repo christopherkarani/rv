@@ -84,6 +84,7 @@ enum SecretPathGuard {
             let atTop = TopLevelSegments(view: matchingView, pieces: topLevel ?? [])
             view = blankingUnconsumedListings(memo.segments(of: view), in: view, atTop: atTop)
             view = blankingReadableRVLogs(memo.segments(of: view), in: view, atTop: atTop)
+            view = blankingRVConfigCD(memo.segments(of: view), in: view, atTop: atTop)
         }
         let segments = memo.segments(of: view)
         func scan(_ haystack: String, treatOverflowAsDenial: Bool, memo: inout EvaluationMemo) -> RuleMatch? {
@@ -149,9 +150,26 @@ enum SecretPathGuard {
         let pipeline = trimmed.prefix(while: { ";&\n".contains($0) == false })
         if pipeline.contains("||") { return false }
         return pipeline.split(separator: "|").allSatisfy { stage in
-            let head = stage.split(whereSeparator: { " \t)".contains($0) }).first.map(String.init) ?? ""
-            return textFilters.contains(head)
+            let words = stage.split(whereSeparator: { " \t)".contains($0) }).map(String.init)
+            let head = words.first ?? ""
+            return textFilters.contains(head) || filtersLikeText(head, words.dropFirst())
         }
+    }
+
+    /// A `grep` stage that only filters its input (`| grep -iE 'a|b'`): at
+    /// most one word that is no option (its pattern, often masked), and no
+    /// option that reads a file or folder (`-f`, `-r`, `-R`, `-d`,
+    /// `--file`, `--recursive`, `--include`, `--directories`).
+    private static func filtersLikeText(_ head: String, _ rest: ArraySlice<String>) -> Bool {
+        guard ["grep", "egrep", "fgrep"].contains(head) else { return false }
+        let options = rest.filter { $0.hasPrefix("-") && $0 != "-" }
+        guard options.allSatisfy({ option in
+            option.hasPrefix("--")
+                ? ["--file", "--recursive", "--dereference", "--include", "--exclude", "--directories", "--devices"]
+                    .allSatisfy({ option.hasPrefix($0) == false })
+                : option.dropFirst().allSatisfy { "rRdfDAB".contains($0) == false || $0.isNumber }
+        }) else { return false }
+        return rest.count - options.count <= 1
     }
 
     /// The first place `segment` stands in `text` as a whole segment: with

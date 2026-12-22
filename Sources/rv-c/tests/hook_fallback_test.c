@@ -420,7 +420,9 @@ static void test_matrix(void) {
             if (strstr(r.out, msg) == NULL) {
                 fail(name, "ask missing message");
             }
-            if (ask_host && kDown[f] == RV_HOOK_FAIL_UNREACHABLE) {
+            /* rvd not running (unreachable, stopped) prompts on an ask
+             * host: `ask` is never looser than the default, which runs it. */
+            if (ask_host && (kDown[f] == RV_HOOK_FAIL_UNREACHABLE || kDown[f] == RV_HOOK_FAIL_STOPPED)) {
                 if (r.exit_code != 0 || strstr(r.out, "\"ask\"") == NULL
                     || strstr(r.out, "\"deny\"") != NULL
                     || strstr(r.out, "Wait for the human") != NULL) {
@@ -479,14 +481,15 @@ static void test_observe(void) {
             fail(name, "connection failure under observe must render like ask");
         }
         /* The rvd state marker said rvd was stopped or crashed: observe
-         * mode must not step aside, whatever mode reaches the renderer. */
+         * mode must not step aside, whatever mode reaches the renderer. It
+         * stops with the deny shape (ask prompts there instead). */
         snprintf(name, sizeof name, "%s_observe_stopped", host);
         render(name, host, RV_HOOK_FAIL_STOPPED, RV_WHEN_DOWN_OBSERVE, &r);
-        render(name, host, RV_HOOK_FAIL_STOPPED, RV_WHEN_DOWN_ASK, &ask);
+        render(name, host, RV_HOOK_FAIL_STOPPED, RV_WHEN_DOWN_DENY, &ask);
         if (strcmp(r.out, ask.out) != 0 || strcmp(r.err, ask.err) != 0 || r.exit_code != ask.exit_code
             || r.out[0] == '\0'
             || strstr(r.out, rv_hook_failure_message(RV_HOOK_FAIL_STOPPED)) == NULL) {
-            fail(name, "stopped under observe must render like ask");
+            fail(name, "stopped under observe must render like deny");
         }
         /* Observe never softens impersonation, a malformed reply or bad input. */
         for (f = 0; f < HARD_COUNT; f++) {
@@ -535,10 +538,14 @@ static void test_notes_miss(void) {
         if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_UNREACHABLE, RV_WHEN_DOWN_ASK) == ask_host) {
             fail("notes_miss_ask", host);
         }
+        if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_STOPPED, RV_WHEN_DOWN_ASK) == ask_host) {
+            fail("notes_miss_ask_stopped", host);
+        }
         for (m = 0; m < MODE_COUNT; m++) {
             if (!rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_TIMEOUT, kModes[m])
                 || !rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_UNTRUSTED, kModes[m])
-                || !rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_STOPPED, kModes[m])) {
+                || (kModes[m] != RV_WHEN_DOWN_ASK
+                    && !rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_STOPPED, kModes[m]))) {
                 fail("notes_miss_stop", host);
             }
         }

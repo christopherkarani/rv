@@ -21,8 +21,9 @@ import RVXPC
 /// `.connection`) stops. That is the loosest rendering, so no
 /// value an agent writes into project-scoped host config loosens anything.
 /// The owner may opt into stricter: exactly `ask` is `.ask` (the agent's
-/// own prompt, for a daemon positively absent only; a slow, dropped or
-/// stopped rvd may be mid-decision, so those stop), exactly `deny` is
+/// own prompt, for a daemon positively absent or known stopped, the two
+/// the default runs; a slow or dropped rvd may be mid-decision, so those
+/// stop), exactly `deny` is
 /// `.deny` (observe never steps aside). Input, identity and protocol
 /// failures always deny.
 public enum HookWhenDown: String, Sendable, Equatable {
@@ -54,8 +55,8 @@ public enum HookWhenDown: String, Sendable, Equatable {
 /// `.stopped` is never classified from a transport error: it is
 /// `.unreachable` under owner observe mode and `RV_HOOK_WHEN_DOWN=ask` when
 /// the rvd state marker says rvd ran and was stopped or crashed without
-/// announcing a restart (`RVDStateMarker`). It renders per the mode, never
-/// the observe step-aside.
+/// announcing a restart (`RVDStateMarker`). It renders per the mode (the
+/// host's native ask under `ask`), never the observe step-aside.
 enum HookDaemonFailure: Sendable, Equatable, CaseIterable {
     case unreachable, timeout, untrusted, `protocol`, connection, stopped
 }
@@ -163,7 +164,9 @@ enum HookDaemonFallback {
         if mode == .allow, failure == .unreachable || failure == .stopped {
             return allow(host: host, notice: downAllowMessage)
         }
-        guard mode == .ask, failure == .unreachable else {
+        // `ask` prompts for an rvd that is not running (absent or known
+        // stopped): the two the default lets run, so `ask` is never looser.
+        guard mode == .ask, failure == .unreachable || failure == .stopped else {
             return deny(host: host, message: message)
         }
         return ask(host: host, message: message) ?? deny(host: host, message: message)
@@ -175,8 +178,8 @@ enum HookDaemonFallback {
     /// The default down allow is always noted. Twin of
     /// `rv_hook_fallback_notes_miss`.
     static func notesMiss(host: HookHost, failure: HookDaemonFailure, mode: HookWhenDown, ownerObserves: Bool) -> Bool {
-        guard failure == .unreachable else { return true }
-        if ownerObserves { return false }
+        guard failure == .unreachable || failure == .stopped else { return true }
+        if ownerObserves, failure == .unreachable { return false }
         return mode != .ask || (host != .claude && host != .cursor)
     }
 
