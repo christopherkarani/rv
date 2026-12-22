@@ -171,6 +171,15 @@ struct BoxHomeProofTests {
         #expect(BoxHomeProof.agentStarts(layout: box.layout) == false)
     }
 
+    /// No token to record it with, and none from an earlier start either.
+    @Test(.enabled(if: getuid() != 0, "root writes to any folder")) func aFirstStartThatCantBeRecordedIsRefused() throws {
+        let box = try Box()
+        try FileManager.default.removeItem(atPath: box.layout.homecomingSession)
+        #expect(chmod(box.layout.homecoming, 0o500) == 0)
+        defer { chmod(box.layout.homecoming, 0o700) }
+        #expect(BoxHomeProof.agentStarts(layout: box.layout) == false)
+    }
+
     /// The scenario of the report: a.txt edited and new.txt made in the VM,
     /// no export, a landing, then the next start.
     @Test(.enabled(if: BoxLandedSettleTests.hasGNUTools)) func theNextStartKeepsWorkThatNeverCameHome() throws {
