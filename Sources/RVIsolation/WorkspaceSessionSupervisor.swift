@@ -866,28 +866,12 @@ final class WorkspaceSessionSupervisor: Sendable {
         else {
             return .failure(.unknownPreparedLaunch)
         }
-        var request = prepared.launchRequest
-        if let spawnFault {
-            request = request.withSpawnFault(spawnFault)
-        }
-        let outcome = establishRuntime(
-            request: request,
-            expectedWorkspacePath: prepared.resolvedWorkspacePath,
-            preparedEnvironment: prepared.launchRequest.microVMProfile == nil
-                ? prepared.environment.entries : nil,
-            host: prepared.hook,
-            stagingAgent: prepared.stagingAgent,
-            sessionStore: sessionStore,
-            admission: admission,
-            runningLimit: runningLimit,
-            // Defense in depth: the credential-free gates above forbid
-            // keychain entries, and this reader stages nothing even if a
-            // gate ever regresses.
-            keychainReader: .denied,
-            agentDefinition: prepared.selection.resolved.definition,
-            preparedID: prepared.binding.preparedLaunchID,
-            executableVerification: Self.executableVerification(for: prepared),
-            now: now
+        let outcome = establishRetained(
+            prepared,
+            provenance: .prepared(Self.retained(prepared), at: now),
+            spawnFault: spawnFault,
+            context: LaunchContext(
+                sessionStore: sessionStore, admission: admission, tracking: .listed(limit: runningLimit))
         )
         preparedLaunches.remove(prepared.binding.preparedLaunchID)
         return outcome
@@ -1016,31 +1000,15 @@ final class WorkspaceSessionSupervisor: Sendable {
                 result: .failed)
             return .failed(accepted: true, error: .apply(.lifetimeBoundaryFailed))
         }
-        var request = prepared.launchRequest
-        if let spawnFault {
-            request = request.withSpawnFault(spawnFault)
-        }
-        let dispatched = establishRuntime(
-            request: request,
-            expectedWorkspacePath: prepared.resolvedWorkspacePath,
-            preparedEnvironment: prepared.launchRequest.microVMProfile == nil
-                ? prepared.environment.entries : nil,
-            host: prepared.hook,
-            stagingAgent: prepared.stagingAgent,
-            sessionStore: sessionStore,
-            admission: admission,
-            runningLimit: runningLimit,
-            // Defense in depth: the credential-free gates forbid keychain
-            // entries, and this reader stages nothing even if a gate ever
-            // regresses.
-            keychainReader: .denied,
-            agentDefinition: prepared.selection.resolved.definition,
-            acceptedID: prepared.binding.preparedLaunchID,
-            cwdVerification: CwdCommitVerification(
-                policyWorkspacePath: policyWorkspace.rawValue,
-                expected: prepared.cwdIdentity),
-            executableVerification: Self.executableVerification(for: prepared),
-            now: now
+        let dispatched = establishRetained(
+            prepared,
+            provenance: .accepted(
+                Self.retained(prepared),
+                cwd: CwdCommitVerification(
+                    policyWorkspacePath: policyWorkspace.rawValue, expected: prepared.cwdIdentity)),
+            spawnFault: spawnFault,
+            context: LaunchContext(
+                sessionStore: sessionStore, admission: admission, tracking: .listed(limit: runningLimit))
         )
         switch dispatched {
         case .failure(let error):
@@ -1063,6 +1031,42 @@ final class WorkspaceSessionSupervisor: Sendable {
                 result: .launched(runtime: running.id, instance: instance.id))
             return .launched(runtime: running.id, instance: instance.id)
         }
+    }
+
+    /// What the spawn commit takes from the record. Measures the executable,
+    /// so it runs outside the state lock.
+    private static func retained(_ prepared: PreparedWorkspaceLaunch) -> RetainedLaunch {
+        RetainedLaunch(
+            id: prepared.binding.preparedLaunchID,
+            environment: prepared.environment.entries,
+            executable: executableVerification(for: prepared)
+        )
+    }
+
+    /// Establishes a retained record. Request, host, staging tag and
+    /// definition all come from the record; the caller only says how the
+    /// record was released.
+    private func establishRetained(
+        _ prepared: PreparedWorkspaceLaunch,
+        provenance: LaunchSpec.Provenance,
+        spawnFault: RuntimeSpawnFault?,
+        context: LaunchContext
+    ) -> Result<RunningRuntime, WorkspaceSessionError> {
+        let request = prepared.launchRequest
+        let spec: LaunchSpec
+        do throws(IsolationApplyError) {
+            spec = try LaunchSpec(
+                request: spawnFault.map(request.withSpawnFault) ?? request,
+                provenance: provenance,
+                limits: processLimits,
+                stagingAgent: prepared.stagingAgent,
+                routedBy: prepared.hook,
+                agentDefinition: prepared.selection.resolved.definition
+            )
+        } catch {
+            return .failure(.apply(error))
+        }
+        return establishRuntime(spec, expecting: prepared.resolvedWorkspacePath, context: context)
     }
 
     /// Exact commit↔prepared correspondence. No shortcuts: full binding
@@ -1264,34 +1268,9 @@ final class WorkspaceSessionSupervisor: Sendable {
         plan: ContainedPlan,
         io: IsolatedIO = .discard,
         resourceProfile: RuntimeResourceProfile? = nil,
-        admission: RuntimeAdmissionConfiguration = .failClosed,
-        spawnFault: RuntimeSpawnFault? = nil,
-        agentDefinition: AgentDefinition? = nil
-    ) -> Result<RunningRuntime, WorkspaceSessionError> {
-        launch(
-            host: host,
-            stagingAgent: stagingAgent,
-            command: command,
-            plan: plan,
-            io: io,
-            resourceProfile: resourceProfile,
-            admission: admission,
-            sessionStore: .production,
-            spawnFault: spawnFault,
-            agentDefinition: agentDefinition
-        )
-    }
-
-    func launch(
-        host: HookHost?,
-        stagingAgent: DefinitionStagingTag? = nil,
-        command: IsolatedCommand,
-        plan: ContainedPlan,
-        io: IsolatedIO,
-        resourceProfile: RuntimeResourceProfile? = nil,
         microVM: MicroVMLaunchOptions? = nil,
-        admission: RuntimeAdmissionConfiguration,
-        sessionStore: RuntimeSessionStore,
+        admission: RuntimeAdmissionConfiguration = .failClosed,
+        sessionStore: RuntimeSessionStore = .production,
         runningLimit: Int? = nil,
         keychainReader: KeychainReader = .live,
         spawnFault: RuntimeSpawnFault? = nil,
@@ -1299,7 +1278,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         runtimeIdentity: AgentDefinition? = nil,
         timeoutSeconds: UInt64? = nil
     ) -> Result<RunningRuntime, WorkspaceSessionError> {
-        let request: IsolatedLaunchRequest
         let prepared: Result<IsolatedLaunchRequest, IsolationApplyError>
         if let microVM {
             // An identity launch reaches a VM only through prepare, permit,
@@ -1318,83 +1296,45 @@ final class WorkspaceSessionSupervisor: Sendable {
                 legacyAgentIntegration: agentDefinition == nil
             )
         }
-        switch prepared {
-        case .failure(let error):
+        let spec: LaunchSpec
+        do throws(IsolationApplyError) {
+            let request = try prepared.get().withIO(io)
+            spec = try LaunchSpec(
+                request: spawnFault.map(request.withSpawnFault) ?? request,
+                provenance: .direct(keychainReader),
+                limits: processLimits,
+                timeoutSeconds: timeoutSeconds,
+                stagingAgent: stagingAgent,
+                routedBy: host,
+                // `runtimeIdentity` names the principal only: preparation
+                // above still saw no definition, so the cage profile and VM
+                // refusal are unchanged.
+                agentDefinition: agentDefinition ?? runtimeIdentity
+            )
+        } catch {
             return .failure(.apply(error))
-        case .success(let prepared):
-            if let spawnFault {
-                request = prepared.withIO(io).withSpawnFault(spawnFault)
-            } else {
-                request = prepared.withIO(io)
-            }
         }
         return establishRuntime(
-            request: request,
-            expectedWorkspacePath: protected.rawValue,
-            preparedEnvironment: nil,
-            host: host,
-            stagingAgent: stagingAgent,
-            sessionStore: sessionStore,
-            admission: admission,
-            runningLimit: runningLimit,
-            keychainReader: keychainReader,
-            // `runtimeIdentity` names the principal only: preparation above
-            // still saw no definition, so the cage profile and VM refusal
-            // are unchanged.
-            agentDefinition: agentDefinition ?? runtimeIdentity,
-            timeoutSeconds: timeoutSeconds
+            spec,
+            expecting: protected.rawValue,
+            context: LaunchContext(
+                sessionStore: sessionStore, admission: admission, tracking: .listed(limit: runningLimit))
         )
     }
 
-    /// Establishes one runtime from a fully resolved request. Shared by the
-    /// legacy direct-launch path (which resolves its request inline above),
-    /// prepared dispatch (which consumes retained state), and redemption
-    /// dispatch (which consumes accepted state). The workspace check pins
-    /// the request to the expected resolved path; a retained environment
-    /// bypasses spawn-time resolution entirely, while nil preserves legacy
-    /// live resolution. A prepared ID re-validates store usability at spawn
-    /// commit (nil skips the check for legacy); an accepted ID plus cwd
-    /// verification re-validates the redemption acceptance and live cwd
-    /// identity at spawn commit instead.
+    /// Establishes one runtime from a decided launch. Shared by the direct
+    /// path, prepared dispatch and redemption; `spec.provenance` says which,
+    /// and so what the spawn commit checks again. The workspace check pins
+    /// the launch to the expected resolved path.
     private func establishRuntime(
-        request: IsolatedLaunchRequest,
-        expectedWorkspacePath: String,
-        preparedEnvironment: [String]?,
-        host: HookHost?,
-        stagingAgent: DefinitionStagingTag?,
-        sessionStore: RuntimeSessionStore,
-        admission: RuntimeAdmissionConfiguration,
-        runningLimit: Int?,
-        keychainReader: KeychainReader,
-        agentDefinition: AgentDefinition?,
-        preparedID: PreparedLaunchID? = nil,
-        acceptedID: PreparedLaunchID? = nil,
-        cwdVerification: CwdCommitVerification? = nil,
-        executableVerification: ExecutableCommitVerification? = nil,
-        now: Date = Date(),
-        timeoutSeconds: UInt64? = nil
+        _ spec: LaunchSpec,
+        expecting workspacePath: String,
+        context: LaunchContext
     ) -> Result<RunningRuntime, WorkspaceSessionError> {
-        guard request.containedWorkspacePath == expectedWorkspacePath else {
+        guard spec.workspacePath == workspacePath else {
             return .failure(.apply(.workspacePathUnresolvable))
         }
-        let spawned: Result<WorkspaceChild, WorkspaceSessionError> = spawn(
-            request,
-            host: host,
-            stagingAgent: stagingAgent,
-            sessionStore: sessionStore,
-            admission: admission,
-            register: true,
-            runningLimit: runningLimit,
-            keychainReader: keychainReader,
-            agentDefinition: agentDefinition,
-            preparedEnvironment: preparedEnvironment,
-            preparedID: preparedID,
-            acceptedID: acceptedID,
-            cwdVerification: cwdVerification,
-            executableVerification: executableVerification,
-            now: now,
-            timeoutSeconds: timeoutSeconds
-        )
+        let spawned = spawn(spec, context: context)
         switch spawned {
         case .failure(let error):
             return .failure(error)
@@ -1422,8 +1362,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 // grants nothing: a runtime that already ended before it
                 // could be activated (a quick `rv box -- echo`) still ran.
                 // Its asks then have no principal and fail closed.
-                let identityOnly = agentDefinition?.id.rawValue == AgentDefinitionStore.reservedBoxRuntimeID
-                guard agentDefinition == nil || activateRunningInstance(for: child) || identityOnly else {
+                let identityOnly = spec.agentDefinition?.id.rawValue == AgentDefinitionStore.reservedBoxRuntimeID
+                guard spec.agentDefinition == nil || activateRunningInstance(for: child) || identityOnly else {
                     // The runtime established but identity did not. Authority
                     // dies first, then the process is reaped; the launch
                     // reports failure either way.
@@ -1444,13 +1384,16 @@ final class WorkspaceSessionSupervisor: Sendable {
         sessionStore: RuntimeSessionStore,
         admission: RuntimeAdmissionConfiguration
     ) -> MountedSeatbeltOutcome {
-        switch spawn(
-            request,
-            host: host,
-            sessionStore: sessionStore,
-            admission: admission,
-            register: false
-        ) {
+        let spec: LaunchSpec
+        do throws(IsolationApplyError) {
+            spec = try LaunchSpec(
+                request: request, provenance: .direct(.live), limits: processLimits, routedBy: host)
+        } catch {
+            return MountedSeatbeltOutcome(result: .failure(error), publish: false)
+        }
+        let context = LaunchContext(
+            sessionStore: sessionStore, admission: admission, tracking: .callerWatched)
+        switch spawn(spec, context: context) {
         case .failure(let error):
             return MountedSeatbeltOutcome(
                 result: .failure(WorkspaceSessionFailure.isolation(error)),
@@ -1630,30 +1573,12 @@ final class WorkspaceSessionSupervisor: Sendable {
     }
 
     private func spawn(
-        _ request: IsolatedLaunchRequest,
-        host: HookHost?,
-        stagingAgent: DefinitionStagingTag? = nil,
-        sessionStore: RuntimeSessionStore,
-        admission: RuntimeAdmissionConfiguration,
-        register: Bool,
-        runningLimit: Int? = nil,
-        keychainReader: KeychainReader = .live,
-        agentDefinition: AgentDefinition? = nil,
-        preparedEnvironment: [String]? = nil,
-        preparedID: PreparedLaunchID? = nil,
-        acceptedID: PreparedLaunchID? = nil,
-        cwdVerification: CwdCommitVerification? = nil,
-        executableVerification: ExecutableCommitVerification? = nil,
-        now: Date = Date(),
-        timeoutSeconds: UInt64? = nil
+        _ spec: LaunchSpec,
+        context: LaunchContext
     ) -> Result<WorkspaceChild, WorkspaceSessionError> {
-        let profile = request.seatbeltProfile
-        let backend: RuntimeIsolationBackend = request.microVMProfile == nil ? .seatbelt : .microvm
-        guard profile != nil || request.microVMProfile != nil,
-            let workspace = request.containedWorkspacePath
-        else {
-            return .failure(.apply(.containedGuaranteesUnsupported))
-        }
+        let request = spec.request
+        let workspace = spec.workspacePath
+        let keychainReader = spec.keychainReader
         // Keychain reads run before the state lock: SecItemCopyMatching can
         // present an unbounded host prompt, and holding the supervisor
         // lock across it would stall cancel/close/launch. Values are
@@ -1661,7 +1586,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         // Step 8 (F2): only the definition-derived staging tag selects
         // credentials. `host` is routing/metadata and never falls back
         // into selection — a nil tag stages unfiltered entries only.
-        let agentName = stagingAgent?.rawValue
+        let agentName = spec.stagingAgent?.rawValue
         var keychain: [(name: String, value: String)]
         if let resources = request.resources {
             // Organization policy governs these like secrets.json definitions:
@@ -1693,7 +1618,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         // Secret providers (Keychain, 1Password, Vault, AWS) can prompt or
         // block, so the lease is also taken before the state lock.
-        let secretNames = request.resources?.profile.secrets ?? [], warm = BoxWarmPorts.recorded(request.microVMProfile, request.command)
+        let secretNames = request.resources?.profile.secrets ?? [], warm = BoxWarmPorts.recorded(spec.microVMProfile, request.command)
         var lease = SecretLease.empty
         if secretNames.isEmpty == false {
             guard keychainReader.allowsSecrets, let secretBroker else {
@@ -1726,16 +1651,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         // must not run under the supervisor lock. On every failure below the
         // proxy is stopped (fail closed, no leak); on success it attaches to
         // the child and dies with it (CON-2-4).
-        // A micro-VM is sized by its own options: the policy deadline is a
-        // Seatbelt cap, and an explicit one is refused at spawn there.
-        let limits: CageProcessLimits
-        if request.microVMProfile == nil {
-            limits = processLimits.withRequestedTimeout(timeoutSeconds)
-        } else {
-            var vm = CageProcessLimits.standard
-            vm.timeoutSeconds = timeoutSeconds
-            limits = vm
-        }
         let sessionID = RuntimeSessionID()
         let runtimeEgress = makeRuntimeEgress(session: sessionID, preferring: warm?.egress)
         if let hook = egressConstructionHookBox.withLock({ $0 }) {
@@ -1746,51 +1661,53 @@ final class WorkspaceSessionSupervisor: Sendable {
             guard state.close.acceptsRuntime else {
                 return .failure(.notAcceptingRuntime(state.close.lifecycle))
             }
-            if let preparedID {
+            switch spec.provenance {
+            case .direct:
+                break
+            case .prepared(let retained, at: let now):
                 // Re-validated at spawn commit, inside the same critical
                 // section as the close check: an invalidation or expiry
                 // that lands after dispatch's entry check still fails
                 // here. Explicit removal serializes fully against this
                 // section; TTL wall-clock expiry during it (~ms) can only
                 // delay the inevitable by that section.
-                guard preparedLaunches.isUsable(preparedID, now: now) else {
+                guard preparedLaunches.isUsable(retained.id, now: now) else {
                     return .failure(.unknownPreparedLaunch)
                 }
-            }
-            if let acceptedID {
+            case .accepted(let retained, cwd: _):
                 // Redemption re-validation at spawn commit, inside the same
                 // critical section as the close check and `posix_spawn`: the
                 // acceptance must still hold (markers clear only when their
                 // outcome is recorded, so this fails only if the ID was
                 // never accepted). A close that wins this race fails the
                 // launch instead.
-                guard preparedLaunches.isAccepted(acceptedID) else {
+                guard preparedLaunches.isAccepted(retained.id) else {
                     return .failure(.unknownPreparedLaunch)
                 }
             }
-            if let runningLimit {
+            if case .listed(limit: let limit?) = context.tracking {
                 let running = state.children.values.filter { $0.watchFinished == false }.count
-                if running >= runningLimit {
+                if running >= limit {
                     return .failure(.runtimeLimit)
                 }
             }
             let session = RuntimeSession(
                 id: sessionID,
                 workspaceSessionID: id,
-                host: host,
+                host: spec.routedBy,
                 workspace: original,
-                backend: backend,
+                backend: spec.backend,
                 startedAt: Date(),
                 child: nil
             )
-            switch sessionStore.append(session) {
+            switch context.sessionStore.append(session) {
             case .failure(let error):
                 return .failure(.apply(error))
             case .success:
                 slot.logged = session
             }
             secretBroker?.bind(lease, runtime: session.id.rawValue.uuidString)
-            if let cwdVerification {
+            if let cwdVerification = spec.cwdVerification {
                 // Final cwd re-verification, placed after the session-log
                 // append so the append cannot serve as a swap trigger, and
                 // immediately before the spawn call. The spawn body
@@ -1802,7 +1719,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                     return .failure(.unknownPreparedLaunch)
                 }
             }
-            if let executableVerification {
+            if let executableVerification = spec.retained?.executable {
                 // M4: final executable re-measurement, adjacent to the
                 // spawn call inside the same critical section: a custom
                 // binary swapped after preparation still refuses here.
@@ -1815,28 +1732,14 @@ final class WorkspaceSessionSupervisor: Sendable {
                     return .failure(.unknownPreparedLaunch)
                 }
             }
+            let bindings = LaunchBindings(
+                egressPort: runtimeEgress.port,
+                egressCredential: runtimeEgress.credential,
+                gatewayPort: lease.placeholders.isEmpty ? nil : secretBroker?.gatewayPort,
+                keychain: keychain
+            )
             switch spawnSeatbeltProcess(
-                request,
-                workspace: workspace,
-                profile: profile,
-                boundary: boundary,
-                started: session,
-                admission: admission,
-                egressProxyPort: runtimeEgress.port,
-                // T3c+T4 wiring: the owning runtime's credential rides its
-                // own proxy URL userinfo (PAT-2-5). Without it the
-                // credentialed proxy 407s every request; a nil port still
-                // omits proxy variables entirely (fail closed).
-                egressProxyCredential: runtimeEgress.credential,
-                // A micro-VM guest reaches gateway placeholders only through
-                // a relayed port; without placeholders nothing is relayed.
-                secretGatewayPort: lease.placeholders.isEmpty ? nil : secretBroker?.gatewayPort,
-                host: host,
-                stagingAgent: stagingAgent,
-                keychain: keychain,
-                preparedEnvironment: preparedEnvironment,
-                cwdVerification: cwdVerification,
-                limits: limits
+                spec, bindings: bindings, boundary: boundary, started: session, admission: context.admission
             ) {
             case .failure(let error):
                 return .failure(.apply(error))
@@ -1846,7 +1749,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                     egressProxy: runtimeEgress.proxy,
                     egressCredential: runtimeEgress.credential
                 )
-                if register {
+                if case .listed = context.tracking {
                     state.children[live.session.id] = child
                 }
                 slot.child = child
@@ -1868,7 +1771,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             guard let child = slot.child else {
                 return .failure(.apply(.processSpawnFailed))
             }
-            if let definition = agentDefinition {
+            if let definition = spec.agentDefinition {
                 // Announce before the resume below: the child image is still
                 // stopped, so no request can arrive on an unbound channel.
                 guard announceAgentInstance(definition, child: child) else {

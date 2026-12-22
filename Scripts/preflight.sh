@@ -102,6 +102,7 @@ Available checks:
   one-test-rng          Tests draw randomness from RVTestLaws.SplitMix64, no private copies
   stringly-id           Stored String ids/sessions/digests in RVDomain/RVPolicy/RVEngine only go down
   flag-soup             Functions with 4+ Bool state locals only go down (ratchet)
+  long-signatures       RVIsolation functions with 10+ parameters only go down (ratchet)
 EOF
 }
 
@@ -787,6 +788,7 @@ ALL_CHECKS=(
   one-test-rng
   stringly-id
   flag-soup
+  long-signatures
 )
 
 run_check() {
@@ -849,6 +851,7 @@ run_check() {
     one-test-rng) check_agent_rule one-test-rng ;;
     stringly-id) check_agent_rule stringly-id ;;
     flag-soup) check_agent_rule flag-soup ;;
+    long-signatures) check_agent_rule long-signatures ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }
