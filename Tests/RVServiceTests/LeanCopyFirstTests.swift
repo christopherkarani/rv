@@ -9,7 +9,7 @@ import Testing
 /// Lean cuts that lose no work: a checkout of named files once rv has kept
 /// a copy, a push with its output plumbed, temp cleanup after a `cd`, and a
 /// move inside the home folder.
-@Suite("Lean stop list: copy first", .timeLimit(.minutes(4)))
+@Suite("Lean stop list: copy first", .copyBudget(.seconds(30)), .timeLimit(.minutes(4)))
 struct LeanCopyFirstTests {
     typealias Place = LeanStopsTests.Place
 

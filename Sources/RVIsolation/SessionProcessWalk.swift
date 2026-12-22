@@ -95,13 +95,17 @@ final class SessionWatchWaiter {
     }
 
     /// Sleeps until an event or `limit` seconds (``cap`` at most), but
-    /// never returns sooner than ``floor`` after the last pass.
-    func wait(upTo limit: Double = SessionWatchWaiter.cap) {
+    /// never returns sooner than ``floor`` after the last pass. True when an
+    /// event ended the sleep, false when the time ran out.
+    @discardableResult
+    func wait(upTo limit: Double = SessionWatchWaiter.cap) -> Bool {
         let bound = max(0, min(limit, Self.cap))
+        var woken = false
         if queue >= 0 {
             var events = Array(repeating: kevent(), count: 16)
             var timeout = timespec(tv_sec: Int(bound), tv_nsec: Int((bound - Double(Int(bound))) * 1e9))
             let count = kevent(queue, nil, 0, &events, Int32(events.count), &timeout)
+            woken = count > 0
             if count > 0, events.prefix(Int(count)).contains(where: { $0.filter == Int16(EVFILT_PROC) }) {
                 processEvent = true
             }
@@ -116,6 +120,7 @@ final class SessionWatchWaiter {
             usleep(UInt32(max(0, rest.components.attoseconds / 1_000_000_000_000)))
         }
         lastPass = ContinuousClock.now
+        return woken
     }
 
     /// Whether this pass walks the process tree: after a fork, exec or
