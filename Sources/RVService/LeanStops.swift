@@ -534,7 +534,8 @@ enum LeanStops {
     /// in the parent repository, so deleting it is still cleanup.
     private static func holdsGitDirectory(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path + "/.git", isDirectory: &isDirectory) && isDirectory.boolValue
+        // unsafe: `&` passes pointers to locals (`isDirectory`) that outlive the call.
+        return unsafe FileManager.default.fileExists(atPath: path + "/.git", isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     private static let temporaryRoots = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"]

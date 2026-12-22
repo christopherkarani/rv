@@ -5,7 +5,9 @@ import RVIPC
 import RVIsolation
 import Synchronization
 import RVXPC
-@preconcurrency import XPC
+// unsafe: libxpc predates Sendable annotations; xpc objects are reference-counted and safe to
+// use from any thread, which is all the preconcurrency import assumes.
+@unsafe @preconcurrency import XPC
 
 struct HostBridgeRegistration: Codable, Sendable {
     let workspace: UUID
@@ -37,14 +39,17 @@ enum HostBridgeWire {
 
     static func body(_ message: xpc_object_t, key: String) -> Data? {
         var size = 0
-        guard let pointer = xpc_dictionary_get_data(message, key, &size),
+        // unsafe: `&size` points at a local; xpc_dictionary_get_data's pointer stays valid while the message
+        // lives and is copied into Data at once, with the size xpc reported.
+        guard let pointer = unsafe xpc_dictionary_get_data(message, key, &size),
               size <= 1_048_576 else { return nil }
-        return Data(bytes: pointer, count: size)
+        return unsafe Data(bytes: pointer, count: size)
     }
 
     static func set(_ data: Data, key: String, on message: xpc_object_t) {
-        data.withUnsafeBytes { bytes in
-            xpc_dictionary_set_data(message, key, bytes.baseAddress, bytes.count)
+        // unsafe: the bytes are used only inside their closure, with their own count; xpc copies them.
+        unsafe data.withUnsafeBytes { bytes in
+            unsafe xpc_dictionary_set_data(message, key, bytes.baseAddress, bytes.count)
         }
     }
 }
@@ -60,7 +65,10 @@ enum XPCWorkspaceHostBridge {
     /// Returns true when this message belongs to the bridge protocol, including
     /// malformed or unauthorized messages (which must not fall through).
     static func handles(_ message: xpc_object_t) -> Bool {
-        xpc_dictionary_get_value(message, HostBridgeWire.registrationKey) != nil ||
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        unsafe xpc_dictionary_get_value(message, HostBridgeWire.registrationKey) != nil ||
             xpc_dictionary_get_value(message, HostBridgeWire.evaluationKey) != nil
     }
 
@@ -82,8 +90,11 @@ enum XPCWorkspaceHostBridge {
         }
         let registration = HostBridgeWire.body(event, key: HostBridgeWire.registrationKey)
         let evaluation = HostBridgeWire.body(event, key: HostBridgeWire.evaluationKey)
-        let hasRegistration = xpc_dictionary_get_value(event, HostBridgeWire.registrationKey) != nil
-        let hasEvaluation = xpc_dictionary_get_value(event, HostBridgeWire.evaluationKey) != nil
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        let hasRegistration = unsafe xpc_dictionary_get_value(event, HostBridgeWire.registrationKey) != nil
+        let hasEvaluation = unsafe xpc_dictionary_get_value(event, HostBridgeWire.evaluationKey) != nil
         if let registration, !hasEvaluation,
            let value = try? JSONDecoder().decode(HostBridgeRegistration.self, from: registration) {
             let heldConnection = XPCHeld(remote)
@@ -106,7 +117,7 @@ enum XPCWorkspaceHostBridge {
                             peer: peer, liveness: liveness)
                     })
                 if liveness.isLive {
-                    xpc_dictionary_set_bool(reply, HostBridgeWire.registrationOKKey, true)
+                    unsafe xpc_dictionary_set_bool(reply, HostBridgeWire.registrationOKKey, true)
                 } else {
                     await registry.disconnect(connectionID: peer.connectionID)
                 }
@@ -126,7 +137,10 @@ enum XPCWorkspaceHostBridge {
         }
         if !liveness.isLive {
             result = IPCResponse(id: result.id, result: .error(.authorizationDenied))
-            xpc_dictionary_set_bool(reply, HostBridgeWire.registrationOKKey, false)
+            // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns
+            // an opaque type tag only compared for identity; xpc objects are retained by Swift for as long as
+            // they are used.
+            unsafe xpc_dictionary_set_bool(reply, HostBridgeWire.registrationOKKey, false)
         }
         XPCIPCWire.set((try? IPCJSON.encode(result)) ?? Data(), on: reply)
         xpc_connection_send_message(remote, reply)
@@ -143,7 +157,10 @@ enum XPCWorkspaceHostBridge {
     /// peer gate, and malformed requests and silence via the once-resume
     /// deadline — never as death.
     static func validityResult(from reply: xpc_object_t) throws -> AgentPrincipalValidity? {
-        guard xpc_dictionary_get_value(reply, HostBridgeWire.validityKey) != nil else {
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        guard unsafe xpc_dictionary_get_value(reply, HostBridgeWire.validityKey) != nil else {
             return nil
         }
         guard let data = HostBridgeWire.body(reply, key: HostBridgeWire.validityKey) else {

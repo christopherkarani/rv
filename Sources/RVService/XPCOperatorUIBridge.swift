@@ -5,7 +5,9 @@ import RVIPC
 import RVIsolation
 import Synchronization
 import RVXPC
-@preconcurrency import XPC
+// unsafe: libxpc predates Sendable annotations; xpc objects are reference-counted and safe to
+// use from any thread, which is all the preconcurrency import assumes.
+@unsafe @preconcurrency import XPC
 
 /// rvd side of the operator-UI channel. Mirrors `XPCWorkspaceHostBridge`:
 /// discovery Hello stays nonsensitive; every authority-bearing receive
@@ -14,7 +16,10 @@ import RVXPC
 /// ceremony (fail-closed); mutating failures answer opaque denial.
 enum XPCOperatorUIBridge {
     static func handles(_ message: xpc_object_t) -> Bool {
-        xpc_get_type(message) == XPC_TYPE_DICTIONARY
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        unsafe xpc_get_type(message) == XPC_TYPE_DICTIONARY
             && (xpc_dictionary_get_value(message, UIBridgeWire.requestKey) != nil
                 || xpc_dictionary_get_value(message, UIBridgeWire.actionRequestKey) != nil
                 || xpc_dictionary_get_value(message, UIBridgeWire.hookRequestKey) != nil
@@ -73,7 +78,10 @@ enum XPCOperatorUIBridge {
         }
         // Action review rides its own key and its own ceremony. The launch
         // path below is untouched.
-        if xpc_dictionary_get_value(message, UIBridgeWire.actionRequestKey) != nil {
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        if unsafe xpc_dictionary_get_value(message, UIBridgeWire.actionRequestKey) != nil {
             return await actionReply(
                 message: message,
                 response: response,
@@ -85,7 +93,7 @@ enum XPCOperatorUIBridge {
         }
         // Hook review rides its own key and its own ceremony. The launch
         // and action paths are untouched.
-        if xpc_dictionary_get_value(message, UIBridgeWire.hookRequestKey) != nil {
+        if unsafe xpc_dictionary_get_value(message, UIBridgeWire.hookRequestKey) != nil {
             return await hookReply(
                 message: message,
                 response: response,
@@ -97,7 +105,7 @@ enum XPCOperatorUIBridge {
         }
         // Unlock review (K2) rides its own key; the gate and dispatch are
         // platform-neutral (`UnlockReviewBridge`).
-        if xpc_dictionary_get_value(message, UIBridgeWire.unlockRequestKey) != nil {
+        if unsafe xpc_dictionary_get_value(message, UIBridgeWire.unlockRequestKey) != nil {
             guard let unlockCeremonies,
                 let data = body(message, key: UIBridgeWire.unlockRequestKey),
                 let request = try? IPCJSON.decode(UIUnlockBridgeRequest.self, from: data)
@@ -108,7 +116,10 @@ enum XPCOperatorUIBridge {
         }
         // Proposal review (F2 seam of K2): its own key and vocabulary, the
         // same gate (`ProposalReviewBridge`).
-        if xpc_dictionary_get_value(message, UIBridgeWire.proposalRequestKey) != nil {
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        if unsafe xpc_dictionary_get_value(message, UIBridgeWire.proposalRequestKey) != nil {
             guard let proposalCeremonies,
                 let data = body(message, key: UIBridgeWire.proposalRequestKey),
                 let request = try? IPCJSON.decode(UIProposalBridgeRequest.self, from: data)
@@ -211,11 +222,13 @@ enum XPCOperatorUIBridge {
 
     private static func body(_ message: xpc_object_t, key: String) -> Data? {
         var size = 0
-        guard let bytes = xpc_dictionary_get_data(message, key, &size),
+        // unsafe: `&size` points at a local; xpc_dictionary_get_data's pointer stays valid while the message
+        // lives and is copied into Data at once, with the size xpc reported.
+        guard let bytes = unsafe xpc_dictionary_get_data(message, key, &size),
             size <= UIBridgeWire.maxBodyBytes else {
             return nil
         }
-        return Data(bytes: bytes, count: size)
+        return unsafe Data(bytes: bytes, count: size)
     }
 
     /// Action-review reply path. Same gating shape as launch (handshake,

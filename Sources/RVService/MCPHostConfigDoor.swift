@@ -34,7 +34,9 @@ enum MCPHostConfigDoor {
         let path = RVPolicyPaths.configDirectory(home: home)
             .appendingPathComponent(MCPHostConfigPaths.gatewayConfigFileName, isDirectory: false).path
         var info = stat()
-        if lstat(path, &info) == 0 { return true }
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call.
+        if unsafe lstat(path, &info) == 0 { return true }
         return errno != ENOENT && errno != ENOTDIR
     }
 

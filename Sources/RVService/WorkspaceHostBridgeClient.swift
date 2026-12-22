@@ -5,7 +5,9 @@ import RVIPC
 import RVIsolation
 import Synchronization
 import RVXPC
-@preconcurrency import XPC
+// unsafe: libxpc predates Sendable annotations; xpc objects are reference-counted and safe to
+// use from any thread, which is all the preconcurrency import assumes.
+@unsafe @preconcurrency import XPC
 
 /// A workspace host's persistent, bidirectional, authenticated service channel.
 /// No caller-supplied principal is accepted: references come from its live registry.
@@ -38,7 +40,10 @@ public final class WorkspaceHostBridgeClient: Sendable {
     public func connect(_ authority: WorkspacePrincipalAuthority) async throws {
         // This client never reconnects into an old incarnation automatically.
         invalidate()
-        let discovery = XPCHeld(xpc_connection_create_mach_service(serviceName, nil, 0))
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        let discovery = unsafe XPCHeld(xpc_connection_create_mach_service(serviceName, nil, 0))
         xpc_connection_set_event_handler(discovery.object) { _ in }
         xpc_connection_resume(discovery.object)
         defer { xpc_connection_cancel(discovery.object) }
@@ -47,26 +52,29 @@ public final class WorkspaceHostBridgeClient: Sendable {
         let reply = try await exchange(XPCHeld(hello), on: discovery)
         guard let body = XPCIPCWire.body(from: reply.object),
               try IPCJSON.decode(HelloAck.self, from: body).status == .ok,
-              let endpoint = xpc_dictionary_get_value(reply.object, XPCIPCWire.actionEndpointKey),
-              xpc_get_type(endpoint) == XPC_TYPE_ENDPOINT else {
+              let endpoint = unsafe xpc_dictionary_get_value(reply.object, XPCIPCWire.actionEndpointKey),
+              unsafe xpc_get_type(endpoint) == XPC_TYPE_ENDPOINT else {
             throw XPCEvaluateClientError.authenticationFailed
         }
         let actions = XPCHeld(xpc_connection_create_from_endpoint(endpoint))
         state.withLock { $0 = State(authority: authority, connection: actions) }
         xpc_connection_set_event_handler(actions.object) { [weak self] event in
-            if xpc_get_type(event) == XPC_TYPE_ERROR {
+            if unsafe xpc_get_type(event) == XPC_TYPE_ERROR {
                 self?.invalidate()
                 return
             }
-            guard xpc_get_type(event) == XPC_TYPE_DICTIONARY,
+            guard unsafe xpc_get_type(event) == XPC_TYPE_DICTIONARY,
                   let response = xpc_dictionary_create_reply(event) else { return }
-            if xpc_dictionary_get_value(event, HostBridgeWire.prepareKey) != nil {
+            if unsafe xpc_dictionary_get_value(event, HostBridgeWire.prepareKey) != nil {
                 Self.answerPrepare(
                     event, response: response, connection: actions.object,
                     handler: self.flatMap { $0.prepareHandler.withLock { $0 } })
                 return
             }
-            if xpc_dictionary_get_value(event, HostBridgeWire.redeemKey) != nil {
+            // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns
+            // an opaque type tag only compared for identity; xpc objects are retained by Swift for as long as
+            // they are used.
+            if unsafe xpc_dictionary_get_value(event, HostBridgeWire.redeemKey) != nil {
                 Self.answerRedeem(
                     event, response: response, connection: actions.object,
                     handler: self.flatMap { $0.redeemHandler.withLock { $0 } })
@@ -96,7 +104,10 @@ public final class WorkspaceHostBridgeClient: Sendable {
             let message = xpc_dictionary_create_empty()
             Self.set(try IPCJSON.encode(registration), key: "rv.host-registration", on: message)
             let registered = try await exchange(XPCHeld(message), on: actions)
-            guard xpc_dictionary_get_bool(registered.object, "rv.host-registered") else {
+            // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns
+            // an opaque type tag only compared for identity; xpc objects are retained by Swift for as long as
+            // they are used.
+            guard unsafe xpc_dictionary_get_bool(registered.object, "rv.host-registered") else {
                 throw XPCEvaluateClientError.authenticationFailed
             }
         } catch {
@@ -359,8 +370,10 @@ public final class WorkspaceHostBridgeClient: Sendable {
 
     private static func data(_ message: xpc_object_t, key: String) -> Data? {
         var size = 0
-        guard let bytes = xpc_dictionary_get_data(message, key, &size), size <= 65_536 else { return nil }
-        return Data(bytes: bytes, count: size)
+        // unsafe: `&size` points at a local; xpc_dictionary_get_data's pointer stays valid while the message
+        // lives and is copied into Data at once, with the size xpc reported.
+        guard let bytes = unsafe xpc_dictionary_get_data(message, key, &size), size <= 65_536 else { return nil }
+        return unsafe Data(bytes: bytes, count: size)
     }
 
     /// Answers one prepare reverse-RPC. Silence on authentication failure (no
@@ -373,9 +386,11 @@ public final class WorkspaceHostBridgeClient: Sendable {
         guard isService(event) else { return }
         var size = 0
         let refusal = HostPrepareResponseDTO(description: nil, error: .invalidRequest)
-        guard let bytes = xpc_dictionary_get_data(event, HostBridgeWire.prepareKey, &size),
+        // unsafe: `&size` points at a local; xpc_dictionary_get_data's pointer stays valid while the message
+        // lives and is copied into Data at once, with the size xpc reported.
+        guard let bytes = unsafe xpc_dictionary_get_data(event, HostBridgeWire.prepareKey, &size),
               size <= HostBridgeWire.maxPrepareBytes,
-              let request = try? JSONDecoder().decode(
+              let request = unsafe try? JSONDecoder().decode(
                   HostPrepareRequestDTO.self, from: Data(bytes: bytes, count: size)),
               let handler else {
             if let encoded = try? JSONEncoder().encode(refusal) {
@@ -406,9 +421,11 @@ public final class WorkspaceHostBridgeClient: Sendable {
         guard isService(event) else { return }
         var size = 0
         let refusal = HostRedeemResponseDTO(accepted: false, error: .unknown)
-        guard let bytes = xpc_dictionary_get_data(event, HostBridgeWire.redeemKey, &size),
+        // unsafe: `&size` points at a local; xpc_dictionary_get_data's pointer stays valid while the message
+        // lives and is copied into Data at once, with the size xpc reported.
+        guard let bytes = unsafe xpc_dictionary_get_data(event, HostBridgeWire.redeemKey, &size),
               size <= HostBridgeWire.maxRedeemBytes,
-              let request = try? JSONDecoder().decode(
+              let request = unsafe try? JSONDecoder().decode(
                   HostRedeemCommitDTO.self, from: Data(bytes: bytes, count: size)),
               let handler else {
             if let encoded = try? JSONEncoder().encode(refusal) {
@@ -432,8 +449,9 @@ public final class WorkspaceHostBridgeClient: Sendable {
     }
 
     private static func set(_ data: Data, key: String, on message: xpc_object_t) {
-        data.withUnsafeBytes { bytes in
-            if let base = bytes.baseAddress { xpc_dictionary_set_data(message, key, base, bytes.count) }
+        // unsafe: the bytes are used only inside their closure, with their own count; xpc copies them.
+        unsafe data.withUnsafeBytes { bytes in
+            if let base = bytes.baseAddress { unsafe xpc_dictionary_set_data(message, key, base, bytes.count) }
         }
     }
 }

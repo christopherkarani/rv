@@ -36,7 +36,9 @@ package enum CustomPackDirectory {
     package static func scan(home: HomeDirectory, builtIn index: PackIndex) -> CustomPackScan {
         let folder = url(home: home)
         var info = stat()
-        guard lstat(folder.path, &info) == 0 else {
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call.
+        guard unsafe lstat(folder.path, &info) == 0 else {
             return remembering(errno == ENOENT ? .empty : .folderRefused("rv cannot read \(folder.path)"), folder: folder.path, read: [])
         }
         guard (info.st_mode & S_IFMT) == S_IFDIR else {
@@ -125,7 +127,9 @@ package enum CustomPackDirectory {
         func refused(_ why: String, keywords: [String] = []) -> Result<PackDocument, CustomPackProblem> {
             .failure(CustomPackProblem(fileName: name, packID: CustomPack.packID(stem: stem), why: why, keywords: keywords))
         }
-        guard lstat(path, &info) == 0 else {
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call.
+        guard unsafe lstat(path, &info) == 0 else {
             return (CustomPackScan.Stamp(name: name), refused("rv cannot read it"))
         }
         let stamp = CustomPackScan.Stamp(name: name, info)
@@ -176,17 +180,20 @@ package enum CustomPackDirectory {
     /// A regular file of at most `CustomPackLimits.maxFileBytes`, or nil.
     /// `O_NONBLOCK`, so a FIFO fails at once instead of hanging a door.
     package static func readBounded(_ path: String, followLinks: Bool) -> Data? {
-        let fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | (followLinks ? 0 : O_NOFOLLOW))
+        // unsafe: open gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call; buffer pointers are used only inside their closure, with the
+        // buffer's own count.
+        let fd = unsafe open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | (followLinks ? 0 : O_NOFOLLOW))
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+        guard unsafe fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
               Int(info.st_size) <= CustomPackLimits.maxFileBytes
         else { return nil }
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
-            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            let count = buffer.withUnsafeMutableBytes { unsafe read(fd, $0.baseAddress, $0.count) }
             if count < 0, errno == EINTR { continue }
             guard count >= 0 else { return nil }
             if count == 0 { return data }

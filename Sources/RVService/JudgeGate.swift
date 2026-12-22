@@ -822,7 +822,7 @@ public enum JudgeRuntime {
     ) -> EvaluationResult {
         let isBlock = action == .block
         let reason = verdict.map {
-            "Laya judge: \($0.choice.rawValue) (risk \(String(format: "%.2f", $0.risk)))"
+            "Laya judge: \($0.choice.rawValue) (risk \($0.risk.formatted(c: "%.2f")))"
         } ?? unavailable
         let deny = Deny(
             ruleID: (isBlock ? JudgeRule.block : JudgeRule.review).ruleID,

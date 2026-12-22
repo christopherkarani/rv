@@ -23,7 +23,8 @@ enum GitLiveProbe {
     static func resolvedGitDir(repoRoot: String) -> String? {
         let git = repoRoot == "/" ? "/.git" : repoRoot + "/.git"
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: git, isDirectory: &isDirectory) else {
+        // unsafe: `&` passes pointers to locals (`isDirectory`) that outlive the call.
+        guard unsafe FileManager.default.fileExists(atPath: git, isDirectory: &isDirectory) else {
             return nil
         }
         if isDirectory.boolValue {

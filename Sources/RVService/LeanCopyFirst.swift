@@ -362,7 +362,9 @@ enum TempCleanup {
             if missing { continue }
             let path = "/" + parts.joined(separator: "/")
             var info = stat()
-            if lstat(path, &info) != 0 {
+            // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+            // locals (`info`) that outlive the call.
+            if unsafe lstat(path, &info) != 0 {
                 guard errno == ENOENT else { return false }
                 missing = true
                 continue

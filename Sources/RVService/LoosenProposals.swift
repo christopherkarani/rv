@@ -333,7 +333,8 @@ package struct LoosenProposalService: Sendable {
         guard let evidence = context.peer?.evidence else { return nil }
         if let token = evidence.auditToken, token.count == 32 {
             // audit_token_t: auid, euid, egid, ruid, rgid, pid, asid, pidversion.
-            let asid = token.withUnsafeBytes { $0.load(fromByteOffset: 24, as: UInt32.self) }
+            // Little-endian, as the kernel writes it on every platform rv runs on.
+            let asid = token.dropFirst(24).prefix(4).enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) }
             return "asid:\(asid)"
         }
         #if os(Linux)
