@@ -188,8 +188,7 @@ extension ShellSyntax {
                 pieces.append(text)
             }
             if pieces.isEmpty, simple.redirects.isEmpty == false, let head = simple.words.first,
-               head.parts.count == 1, case .literal(let text) = head.parts[0],
-               Parser.reservedWords.contains(text)
+               startsWithReservedWord(head)
             {
                 // `>f }` runs a command named `}`; written first, it would
                 // be read as the reserved word.
@@ -199,6 +198,15 @@ extension ShellSyntax {
             pieces.append(words(simple.words))
             let joined = pieces.filter { $0.isEmpty == false }.joined(separator: " ")
             return joined + redirects(simple.redirects)
+        }
+
+        /// The word would be read as a reserved word in command position:
+        /// it is one, or it is one glued to a `<(…)`, whose `<` ends it.
+        func startsWithReservedWord(_ word: Word) -> Bool {
+            guard case .literal(let text)? = word.parts.first, Parser.reservedWords.contains(text) else { return false }
+            guard word.parts.count > 1 else { return true }
+            if case .processSubstitution = word.parts[1] { return true }
+            return false
         }
 
         mutating func redirects(_ redirects: [Redirect]) -> String {

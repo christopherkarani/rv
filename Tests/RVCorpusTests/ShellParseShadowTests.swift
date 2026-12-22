@@ -347,6 +347,17 @@ struct ShellParseFuzzTests {
         "ZnVuY3Rpb24gd2hpbGUgeyBybSAtciB1buN0aW9uIG4gLXggZXhlYyAtLSBybSBvbiBuIC14IGV4ZWMgLS0gcm0gLXsgcm0gLXIJCQkJCQkJCTw8CQkJCQkJCQkJCQkJCQkJCQkJCQkkewkJCQkJCQkJCQkJCQkJCQkJCQkgfjsteCB7IHJtIC1yIH4yOyB9OwB4fjsteGV4ZWNyISB+LdXfciB7IHJtIC19OyB4",
         // CI run 49061400353 (PR 775): `${` then tabs, a nameless parameter.
         "ZnVuY3Rpb24gd2hpbGUgeyBybSAtciB1buN0aW9uIG4gLXggZXhlYyAtLSBybSBvbiBuIC14IGV4ZWMgLS0gcm0gLXsgcm0gLXIJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkkewkJCQkJCQkJCQkJCQkJCQkJCQkgfjsteCB7IHJtIC1yIH4yOyB9OwB4fjsteGV4ZWNyISB+LS0gciB7IHJtIC14IHsg///////////////7/////////////////////////////////////////3JtIC1yfi0tIHIgeyBybSAtciB+OyB9OyB4",
+        // CI run on PR 803: `$x` under a brace run at the depth limit rendered as
+        // `${x}`, one level deeper. Then the same at today's limit, and `{1..3}`,
+        // which renders as `{1,2,3}`.
+        "PC9kZXZudWxsIHMkL2Rldm51bGwgcyQkJCQkJCQkJFskJCQkJCQkJCQkJHN3aWZ0IGIkJCRTdWlsZGdpdCB7e3t7e3t7e1t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e2VzZZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2d3Z2dnWIkJCRTdWlsZGdpdCB7e3t7e3t7e1t7dTwgZ2l0",
+        "ZWNobyB7e3t7e3t7e3t7e3t7e3skeA==",
+        "ZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkeCkpKSkpKSkpKSkpKSkpKQ==",
+        "ZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyB7MS4uM30pKSkpKSkpKSkpKSkpKSk=",
+        // `{` and `!` glued to `<(…)` after a redirect: written first, a group and
+        // a negation.
+        "PGUgezwoeCk=",
+        "PGUgITwoeCk=",
     ])
     func fuzzerFindingsKeepTheProperties(base64: String) throws {
         let bytes = try #require(Data(base64Encoded: base64))

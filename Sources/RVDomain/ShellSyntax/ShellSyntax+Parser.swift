@@ -85,6 +85,7 @@ extension ShellSyntax.Parser {
     static let slash = UInt8(ascii: "/")
     static let bang = UInt8(ascii: "!")
     static let caret = UInt8(ascii: "^")
+    static let percent = UInt8(ascii: "%")
     static let plus = UInt8(ascii: "+")
     static let minus = UInt8(ascii: "-")
     static let dot = UInt8(ascii: ".")
