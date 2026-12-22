@@ -149,6 +149,9 @@ struct ObserveWatchedClassesTests {
             "cat ~/.config/rv/config.json",
             "echo x > ~/.claude/settings.json",
             "rv host mode claude off",
+            // An open quote in a client's heredoc escape hides neither.
+            "psql <<'EOF'\n\\! echo don't\nEOF\nrm -rf ~",
+            "psql <<'EOF'\n\\! echo don't\nEOF\nrv host mode claude off",
         ]
     )
     func stoppedInEveryMode(command: String) async throws {
