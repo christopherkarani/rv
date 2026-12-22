@@ -173,13 +173,14 @@ extension ShellPipeline {
             var found = false
             let text = spliced { kind in
                 switch kind {
-                case .personal(let value?), .shell(let value?) where shell == nil && value.isEmpty == false:
-                    found = true
-                    return ShellSyntax.quoted(value)
                 case .shell where shell != nil:
                     found = true
                     return shell
-                case .personal, .shell, .named, .unknown:
+                case .personal(let value), .shell(let value):
+                    guard shell == nil, let value, value.isEmpty == false else { return neutralHead }
+                    found = true
+                    return ShellSyntax.quoted(value)
+                case .named, .unknown:
                     return neutralHead
                 }
             }

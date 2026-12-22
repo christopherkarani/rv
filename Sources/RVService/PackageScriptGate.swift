@@ -677,7 +677,7 @@ enum PackageScriptGate {
                 case .allow: break
                 case .deny, .indeterminate: return .deny(result)
                 }
-                if result.readings(of: ShellCommand(rawValue: body)).contains(where: InlineProgramGuard.requiresJudge) {
+                if result.readings(of: ShellCommand(rawValue: body)).contains(where: { InlineProgramGuard.requiresJudge($0) }) {
                     unresolved = true
                 }
                 allBodiesSafe = allBodiesSafe && SafeCommandLane.isSafe(body)

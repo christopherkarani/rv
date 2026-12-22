@@ -39,13 +39,15 @@ struct DynamicHeadServiceTests {
         #expect(try await Self.decisions(command) == [.allow, .allow], "\(command)")
     }
 
-    /// Each with the plain line the shell may run: both lists stop it as
-    /// they stop that one (the lean list runs what rv cannot read after a
-    /// copy, once its scan finds nothing).
+    /// Each with the plain line the shell may run: a list that stops that
+    /// one stops it too (the lean list runs what rv cannot read after a
+    /// copy, once its scan finds nothing). An unknown git alias behind a
+    /// name keeps the unnamed-head stop, which lean never lifts.
     @Test(arguments: [
         ("$(command -v cd) ~ && $(command -v nosuch) rm Documents/thesis.docx", "cd ~ && rm Documents/thesis.docx"),
         ("$(which nosuch) cd ~ && $(which rm) Documents/thesis.docx", "cd ~ && rm Documents/thesis.docx"),
         ("$SHELL -lc 'git pf'", "bash -lc 'git pf'"),
+        ("$(which git) pf", "git pf"),
         ("$(which perl) -e 'truncate \"/Users/me/notes.db\", 0'", "perl -e 'truncate \"/Users/me/notes.db\", 0'"),
         (
             "echo \"$( $(which perl) -e 'truncate \"/Users/me/notes.db\", 0' )\"",
@@ -62,8 +64,9 @@ struct DynamicHeadServiceTests {
     ])
     func aStopBehindANameStays(command: String, plain: String) async throws {
         let stops = try await Self.decisions(command).map { $0 != .allow }
-        #expect(stops == (try await Self.decisions(plain).map { $0 != .allow }), "\(command)")
-        #expect(stops.last == true, "\(command)")
+        let plainStops = try await Self.decisions(plain).map { $0 != .allow }
+        #expect(plainStops.last == true, "\(plain)")
+        #expect(zip(stops, plainStops).allSatisfy { $0 || $1 == false }, "\(command): \(stops), \(plainStops)")
     }
 
     /// A name read as a program that denies stops both lists, also when
@@ -78,11 +81,11 @@ struct DynamicHeadServiceTests {
         }
     }
 
-    /// The lookup reads as the name it finds, whatever the plain line gets.
+    /// Otherwise a lookup gets the verdict of the name it finds.
     @Test(arguments: [
         ("perl", "-e 'truncate \"/Users/me/notes.db\", 0'"), ("python3", "< x.py"), ("python3", "x.py"),
         ("bash", "x.sh"), ("bash", "< x.sh"), ("npm", "test"), ("npm", "run wipe"), ("node", "--run test"),
-        ("git", "pf"), ("git", "status"),
+        ("git", "status"),
     ])
     func aLookupGetsThePlainVerdict(program: String, arguments: String) async throws {
         let plain = try await Self.decisions(program + " " + arguments)
