@@ -198,6 +198,8 @@ extension SetupRun {
 
         var configArtifacts: [URL] = []
         if entersConfig {
+            // Before the analytics id goes with the rest of rv's files.
+            env.installAnalytics.captureUninstall()
             configArtifacts =
                 AnalyticsPaths(configDirectory: configDir).uninstallArtifacts
                 + RVPolicyPaths.uninstallArtifacts(inConfigDir: configDir)
