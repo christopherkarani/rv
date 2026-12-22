@@ -20,6 +20,9 @@ extension ShellSyntax {
         var ambiguous = false
         /// Open `(`/`$(`/`<(`: a `)` in command position closes the innermost.
         var parenDepth = 0
+        /// Inside `$(…)`, `<(…)` or `>(…)`: bash ends a heredoc there at
+        /// `EOF)` too.
+        var inSubstitution = false
         /// Open `{` groups: a `}` in command position closes the innermost.
         var braceGroups = 0
         /// Open `case` items: `;;`, `;&`, `;;&` end an item body.

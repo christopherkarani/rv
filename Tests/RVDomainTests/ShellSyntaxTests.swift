@@ -66,6 +66,9 @@ struct ShellSyntaxTests {
          #"simple(L"cat" <<-L"EOF"<<L"tabbed\n">>) ; simple(L"cat" <<L"B"<<L"second\n">>) ; simple(L"echo" L"end")"#),
         ("x=$(cat <<EOF\nbody $HOME\nEOF\n); echo \"$x\"",
          #"simple(x=$(simple(L"cat" <<L"EOF"<<L"body "+P{HOME}q+L"\n">>))) ; simple(L"echo" D[P{x}q])"#),
+        // Inside `$( )` bash also ends the body at `EOF)`.
+        ("echo \"$(cat <<'EOF'\nhi\nEOF)\"; echo b",
+         #"simple(L"echo" D[$(simple(L"cat" <<S"EOF"<<quoted L"hi\n">>))]) ; simple(L"echo" L"b")"#),
         ("cat <<EOF\nno end", #"simple(L"cat" <<L"EOF"<<L"no end" unterminated>>)"#),
         // Lists, pipelines, compound commands
         ("ls & echo", #"simple(L"ls") & ; simple(L"echo")"#),
@@ -208,11 +211,20 @@ struct ShellSyntaxReadingTests {
         // Inside double quotes a `'` after `:-` is text; bash runs the `$(…)`.
         ("echo \"${u:-'$(rm -rf ~)'}\"", "rm"),
         ("cat <<EOF\n${u:='`reboot`'}\nEOF", "reboot"),
+        ("echo \"$(cat <<-E\n\thi\n\tE)\"; rm -rf ~", "rm"),
     ])
     func hiddenCommandsAreInTheTree(text: String, name: String) {
         let result = ShellSyntax.parse(text)
         let heads = result.script.simpleCommands.compactMap { $0.words.first?.staticText }
         #expect(heads.contains(name), "\(heads)")
+    }
+
+    /// `EOF x)` ends the body in bash 5 and not in every bash: ambiguous.
+    /// Outside a substitution only a line that is the delimiter ends it.
+    @Test func aHeredocEndOnlySomeBashReadIsAmbiguous() {
+        #expect(ShellSyntax.parse("echo $(cat <<'E'\nE x)\nE\n)").ambiguous)
+        #expect(ShellSyntax.parse("cat <<'E'\nE)\nE").ambiguous == false)
+        #expect(ShellSyntax.parse("( cat <<'E'\nE)\nE\n)").ambiguous == false)
     }
 
     @Test func quotedOperandQuotesFollowBash() throws {

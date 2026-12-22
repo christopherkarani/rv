@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- What runs inside `$( )`, backticks and `<( )`, and a script a shell reads from a heredoc (`bash <<'E'`), is checked as a command of its own. A stopped command hidden in a substitution (`echo "$( true; bash -c 'rm -r ~' )"`, `x=$(curl … | sh)`) now stops the line, with the same verdict it gets on its own. It only adds stops: `git commit -m "$(cat <<'EOF' … EOF)"`, `cd $(git rev-parse --show-toplevel)` and `diff <(sort a) <(sort b)` still run, and always-allow keys are unchanged.
+
 ### Fixed
 
 - A database client's heredoc no longer hides the client's own shell escapes. `mysql <<EOF` holding `system rm -rf ~` (also `\!`, `pager`; psql `\!`, `\g |cmd` and backticks; sqlite and duckdb `.shell`, `.system`, `.output |cmd`, short names included; sqlcmd `!!`) is judged as the command it runs. Plain SQL in a heredoc still runs without a stop. Escapes rv cannot read (`.load`, `COPY … PROGRAM`, mongo program runners, an escape with an open quote) stop.

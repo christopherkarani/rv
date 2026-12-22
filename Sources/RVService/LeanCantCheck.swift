@@ -110,8 +110,8 @@ extension LeanStops {
     /// The copies a command rv cannot read through needs before it runs:
     /// the unsaved tracked and untracked work of the repository it starts
     /// in. Nil when `result` is no such stop, or when a part of the command
-    /// rv can read stops on its own (anything but an allow, another part
-    /// rv cannot read, or a plain lean cut).
+    /// rv can read, a hidden one included, stops on its own (anything but an
+    /// allow, another part rv cannot read, or a plain lean cut).
     static func cantCheckCopies(
         _ result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?,
         segmentVerdict: ((ShellCommand) -> EvaluationResult)?
@@ -119,20 +119,31 @@ extension LeanStops {
         guard let cwd, let segmentVerdict, let place = unreadPlace(command.rawValue, cwd: cwd, home: home),
               cantCheck(result, command: command.rawValue, place: place)
         else { return nil }
-        let masked = ShellCommand(rawValue: segmentsView(command.rawValue))
-        guard let segments = ObserveFloor.catastropheSegments(masked, inTime: { true }) else { return nil }
-        for segment in segments where segment != command.rawValue {
+        guard var parts = segments(of: command), let hidden = hiddenCommands(of: command) else { return nil }
+        // A command `$( )` or a heredoc hides is a part too: the verdict
+        // names one of them, and another may stop on its own. One the parse
+        // could not find is text rv cannot read: the scan decides.
+        for hidden in hidden.commands {
+            guard let inner = segments(of: hidden) else { return nil }
+            parts += [hidden.rawValue] + inner
+        }
+        for part in parts where part != command.rawValue {
             // A part rv could not scan at all is no proof of anything.
-            if segment == unscannableSegment || segment == "$rv_unscannable" { return nil }
+            if part == unscannableSegment || part == "$rv_unscannable" { return nil }
             // Arithmetic rv cannot work out is text it cannot read: it runs
             // on the scan's terms like the rest (Chris, 21 Dec 2026).
-            if segment == unknownArithmeticSegment || segment == "$rv_arithmetic" { continue }
-            let read = segmentVerdict(ShellCommand(rawValue: segment))
+            if part == unknownArithmeticSegment || part == "$rv_arithmetic" { continue }
+            let read = segmentVerdict(ShellCommand(rawValue: part))
             if case .allow = read.decision { continue }
-            if cantCheck(read, command: segment, place: place) || isCut(read, command: segment, cwd: cwd, home: home) { continue }
+            if cantCheck(read, command: part, place: place) || isCut(read, command: part, cwd: cwd, home: home) { continue }
             return nil
         }
         return projectCopies(place, for: command.rawValue)
+    }
+
+    private static func segments(of command: ShellCommand) -> [String]? {
+        ObserveFloor.catastropheSegments(
+            ShellCommand(rawValue: segmentsView(command.rawValue)), inTime: { true })
     }
 
     /// The unsaved tracked and untracked work of the repository `cwd` is
