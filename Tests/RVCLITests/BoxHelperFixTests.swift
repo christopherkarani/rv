@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVPolicy
 import RVPresentation
 import RVTheme
 import Testing
@@ -99,6 +100,39 @@ struct BoxHelperFixTests {
             == "\n  Fix it? Stop 2 old box helpers [Y/n] ")
         #expect(Doctor.question(DoctorRepairPlan(service: .restart, stopHelpers: [helper]), palette: colorOffPalette)
             == "\n  Fix 2 now? rv runs rv service restart, and stop 1 old box helper [Y/n] ")
+    }
+
+    /// 22 Dec end to end: a live box's roster with a claude seat and no
+    /// live rv run note reads as a box whose window is gone; a seat
+    /// stepped away from on purpose, or claimed by a live run, does not.
+    @Test func doctorFindsTheWindowlessSeatInARealRoster() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("rv-windowless-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let project = home.appendingPathComponent("CodingProjects/Pantaa_Website").path
+        try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
+        let homeDirectory = testHomeDirectory(home.path)
+        let config = RVPolicyPaths.configDirectory(home: homeDirectory)
+        let id = try #require(BoxProjectIdentity.id(forCanonicalProject: project))
+        let layout = BoxProjectVMLayout(stateRoot: config.appendingPathComponent("microvm").path, project: id)
+        try FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: layout.seatRoster).deletingLastPathComponent(), withIntermediateDirectories: true)
+        func write(_ seats: [BoxSeatRoster.Seat]) throws {
+            // The holder is this test process: alive, as a real holder is.
+            let roster = BoxSeatRoster(holderPID: getpid(), seats: seats)
+            try JSONEncoder().encode(roster).write(to: URL(fileURLWithPath: layout.seatRoster))
+        }
+        try write([BoxSeatRoster.Seat(agent: "claude", ordinal: 0, branch: nil, detached: false)])
+        let found = BoxHelperFix.windowless(home: homeDirectory, projects: [project, project])
+        #expect(found.map(\.agents) == [["claude"]])
+        #expect(found.first?.path == "~/CodingProjects/Pantaa_Website")
+
+        try write([BoxSeatRoster.Seat(agent: "claude", ordinal: 0, branch: nil, detached: true)])
+        #expect(BoxHelperFix.windowless(home: homeDirectory, projects: [project]).isEmpty)
+
+        try write([BoxSeatRoster.Seat(agent: "claude", ordinal: 0, branch: nil, detached: false)])
+        BoxRunNotes(configDirectory: config).write(
+            BoxRunNote(project: project, agent: "claude", pid: getpid(), tty: "ttys004", startedAt: Date()))
+        #expect(BoxHelperFix.windowless(home: homeDirectory, projects: [project]).isEmpty)
     }
 
     /// 22 Dec: a seat no live rv claims is an agent whose window is gone;
