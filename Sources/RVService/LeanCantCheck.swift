@@ -20,7 +20,8 @@ extension LeanStops {
     ///
     /// Every other deny, rv's own protection, secrets and whatever the
     /// observe floor holds still stop. A scan that cannot run, or text past
-    /// its size cap, is a hit.
+    /// its size cap, is a hit. A line that does not write a program's name
+    /// out is scanned under each name too (`EvaluationResult.headReadings`).
     ///
     /// An inline program runs on the same terms as any other text rv cannot
     /// read: the scan alone decides, with no proof that it is tame (Chris,
@@ -40,7 +41,9 @@ extension LeanStops {
         case .deny(let deny):
             guard cantCheckRules.contains(deny.ruleID) else { return false }
         }
-        return HardStopScan.hit(in: command, project: project(place)) == nil
+        let project = project(place)
+        return HardStopScan.hit(in: command, project: project) == nil
+            && result.headReadings.allSatisfy { HardStopScan.hit(in: $0.rawValue, project: project) == nil }
     }
 
     /// The repository `place` is in, as the scan reads paths against it.

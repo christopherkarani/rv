@@ -50,6 +50,18 @@ enum PackageScriptGate {
         /// safe lane closed.
         case needsJudge
         case unresolved
+
+        /// The verdict on a command that may run as either reading: the
+        /// one that stops harder.
+        func combined(with other: Verdict) -> Verdict {
+            switch (self, other) {
+            case (.deny, _): self
+            case (_, .deny): other
+            case (.unresolved, _), (_, .unresolved): .unresolved
+            case (.needsJudge, _), (_, .needsJudge): .needsJudge
+            case (.clear(let first), .clear(let second)): .clear(allBodiesSafe: first && second)
+            }
+        }
     }
 
     /// Heads that may run package scripts or package bins.
@@ -60,6 +72,19 @@ enum PackageScriptGate {
     static let maxDepth = 3
     /// Script bodies evaluated per top-level invocation; past it, unresolved.
     static let maxBodyEvaluations = 64
+
+    /// `evaluate` over each reading of one command (`$(which npm) test` runs
+    /// `npm test`: `EvaluationResult.headReadings`); the hardest stop stands.
+    static func evaluate(
+        _ readings: [ShellCommand],
+        cwd: WorkingDirectory?,
+        home: HomePath?,
+        evalBody: (ShellCommand, WorkingDirectory?) -> EvaluationResult
+    ) -> Verdict {
+        readings.reduce(.clear(allBodiesSafe: true)) { verdict, command in
+            verdict.combined(with: evaluate(command: command, cwd: cwd, home: home, evalBody: evalBody))
+        }
+    }
 
     /// Evaluate every runner invocation in the command. `evalBody` runs the
     /// product evaluation (semantics + probes) for one script body in
@@ -652,7 +677,7 @@ enum PackageScriptGate {
                 case .allow: break
                 case .deny, .indeterminate: return .deny(result)
                 }
-                if InlineProgramGuard.requiresJudge(ShellCommand(rawValue: body)) {
+                if result.readings(of: ShellCommand(rawValue: body)).contains(where: { InlineProgramGuard.requiresJudge($0) }) {
                     unresolved = true
                 }
                 allBodiesSafe = allBodiesSafe && SafeCommandLane.isSafe(body)

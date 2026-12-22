@@ -552,12 +552,15 @@ public enum JudgeRuntime {
     /// package-script graph is floored earlier, by the door, judge or not.)
     static func packsOnlyFloor(_ result: EvaluationResult, command: ShellCommand) -> EvaluationResult {
         guard case .allow = result.decision else { return result }
-        guard InlineProgramGuard.requiresJudge(command) else { return result }
-        return EvaluationResult(
+        guard result.readings(of: command).contains(where: { InlineProgramGuard.requiresJudge($0) }) else { return result }
+        var floored = EvaluationResult(
             outcome: .indeterminate(.inlineProgramNeedsJudge),
             matchingView: result.matchingView,
             analysis: result.analysis
         )
+        // The lean list's scan reads them (`LeanStops.cantCheck`).
+        floored.headReadings = result.headReadings
+        return floored
     }
 
     /// `unavailable` is the packs-only floor, an allow without a judge. It
