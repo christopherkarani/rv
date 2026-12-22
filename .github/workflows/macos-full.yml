@@ -482,7 +482,13 @@ jobs:
       - name: Build Darwin test products
         run: Scripts/swift-6.4 build --build-tests
 
+      # Swift Testing starts every test of a product at once. On a hosted
+      # Mac's three cores each `await` then queues behind some 1,700 tests,
+      # so tests with a deadline waited two minutes for a thread and failed.
+      # Eight at a time takes as long in total and keeps the queue short.
       - name: Darwin Swift (XPC / CLI)
+        env:
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "8"
         run: |
           set -o pipefail
           # Timing-sensitive tests run in the non-blocking step below.
