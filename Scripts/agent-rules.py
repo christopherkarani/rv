@@ -1277,6 +1277,8 @@ def check_cli_style(rebaseline: bool) -> list[str]:
     errs = ratchet("cli-style", "the one look: rv: prefixes, → marks, raw escapes, palette slots (docs/cli-style.md)",
                    counts, 0, rebaseline, admit_new=False)
     return [e + " — see docs/cli-style.md#" + e.split(" ", 1)[0] for e in errs]
+
+
 # ─── no-rank-int: verdict and mode order lives in one Comparable ─────────────
 #
 # allow < ask < deny was once written as five Int rank tables. A new table can
