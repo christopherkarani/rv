@@ -455,6 +455,9 @@ enum BoxRun {
         // `wait` is the session's hold: the agent's first screen waits
         // behind Ready while its output is still read.
         func frontDoorReady(wait: (Double) -> Void) {
+            // `box_start`: the agent drew, the start worked (a plain
+            // `rv box` start has not begun one, so says nothing).
+            BoxStartAnalytics.ready(wall: launch.wall, seconds: launchedSeconds ?? elapsed())
             guard case .frontDoor(let firstStart, var summary) = presentation else { return }
             summary?.sharing = BoxStartLine.sharing(others: alreadyIn, branch: joinedBranch.value)
             summary?.addons = attachedAddons.map(BoxAddons.readyWord)

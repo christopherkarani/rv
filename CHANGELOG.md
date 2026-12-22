@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv mcp fix` finds servers an app can't start and repairs them. rv watches for them and tells you once.
 - Project keys. `.env.schema` lists the keys a project needs; `rv run npm run dev` gives your app their real values and an agent's run placeholders. `rv keys find` finds keys lying around this Mac.
 - Boxes start with your keys and servers. An agent that needs a key says so and carries on; you get one notification, and a key or server you add reaches it without a restart. The Mac cage gets the same keys as the VM.
+- Analytics show where people drop off: an install that fails (and the step it stopped at), the first time rv stops an agent, each box start (Ready or what stopped it, and how long it took), uninstalls, and which rv commands get used, fail or aren't known. Names and counts only: never a command, path or project name. `DO_NOT_TRACK=1` or `RV_ANALYTICS=0` turns analytics off, as `"analytics": {"enabled": false}` in config does.
 - `rv hooks`: every agent on one board, with whether rv's hook is live there. `rv hooks codex` opens one agent, `rv hooks codex watch 30m` lets it run and logs what rv would have stopped, then turns itself back on. `rv hooks fix` puts a lost hook back. An agent can read the board and turn blocking on, never off.
 
 ### Changed
@@ -26,6 +27,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- `rv mcp connect` signs in to servers whose sign-in page is on another host, such as RevenueCat. When a sign-in can't work, it says why and what to do next.
 - `rv setup` keeps an agent you set to watch.
 - `rv status` no longer takes many seconds after a busy week, or while another app's virtual machine has thousands of files open.
 

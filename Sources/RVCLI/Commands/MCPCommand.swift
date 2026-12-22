@@ -1150,7 +1150,11 @@ enum MCPRun {
             launch = found
         }
         return flow.connect(server: name, launch: launch, clientID: clientID, scope: scope)
-            .mapError { CommandFailure("\(name): \($0.message)") }
+            .mapError { error in
+                var failure = CommandFailure("\(name): \(error.message)")
+                failure.signIn = MCPSignInText.stop(name, error)
+                return failure
+            }
     }
 
     /// Stores a sign-in, under the lock a running serve refreshes with.
@@ -2120,7 +2124,9 @@ struct MCPConnect: AsyncParsableCommand {
             server: server, clientID: clientID, scope: scope, forget: forget, resolver: .live(home: home.rawValue), flow: flow,
             environment: environment)
         {
-        case .failure(let failure): try ctx.failError("\(failure.message)")
+        case .failure(let failure):
+            guard let stop = failure.signIn else { try ctx.failError(failure.message) }
+            try ctx.failError(stop.what, label: stop.label, commands: stop.commands, detail: stop.detail)
         case .success(let text): ctx.writeStdout(text)
         }
     }

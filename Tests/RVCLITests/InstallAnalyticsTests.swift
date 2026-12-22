@@ -11,8 +11,16 @@ final class RecordingInstallAnalytics: InstallAnalyticsCapturing, Sendable {
 
     var captures: [[String: String]] { box.withLock { $0 } }
 
+    private let uninstalls = Mutex(0)
+
+    var uninstallCount: Int { uninstalls.withLock { $0 } }
+
     func captureInstall(hosts: [String: String]) {
         box.withLock { $0.append(hosts) }
+    }
+
+    func captureUninstall() {
+        uninstalls.withLock { $0 += 1 }
     }
 }
 

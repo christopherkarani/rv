@@ -209,6 +209,9 @@ struct RealShapesRound3Tests {
             "cd SCRATCH; cp b c; cd ~; ls | xargs rm -rf",
             "cd SCRATCH; cp b c; cd HOME/work; git ls-files .. | xargs sh -c 'rm -rf ~'",
             "node --input-type=module -e 'import {execSync} from \"child_process\"; execSync(\"rm -rf ~\")'",
+            // A program in rv's config folder may name only its logs (Chris,
+            // 22 Dec 2026, "Run them"); `sqlite3.connect` makes a file there.
+            "cat x | python3 -c 'import sqlite3; sqlite3.connect(\"HOME/.config/rv/x.db\")'",
         ]
     )
     func stillStops(command: String) async throws {
@@ -236,7 +239,6 @@ struct RealShapesRound3Tests {
             "cd HOME/.local/bin && python3 - <<'EOF'\nimport urllib.request as r\nr.urlopen('https://example.com/x')\nEOF",
             "python3 - <<'EOF'\nfrom urllib.request import urlretrieve\nurlretrieve('https://example.com/x','HOME/.zshrc')\nEOF",
             "cd /tmp; python3 - <<'EOF'\nimport zipfile\nzipfile.ZipFile('a.zip').extractall('HOME')\nEOF",
-            "cat x | python3 -c 'import sqlite3; sqlite3.connect(\"HOME/.config/rv/x.db\")'",
             "cat x | python3 -c 'from urllib.request import urlretrieve as u; u(\"https://example.com/x\",\"HOME/.zshrc\")'",
             "cat x | python3 -i -c 'print(1)'",
             "cat x | python3 -c 'import json, code; code.interact()'",

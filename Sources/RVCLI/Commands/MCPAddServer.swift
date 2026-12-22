@@ -143,8 +143,9 @@ enum MCPAddServerRun {
             case .success(let issued):
                 tokens = (server.name, issued)
                 steps.finish { .done("Signed in, in your browser", detail: Ink.worthTiming($0)) }
-            case .failure:
+            case .failure(let failure):
                 steps.finish { _ in .stopped("\(known.title) didn't sign you in. Nothing changed.") }
+                for line in failure.signIn?.detail ?? [] { steps.line("    " + ink.detail(CLIErrorLine.sentence(line))) }
                 return .failure(CommandFailure("  \(ink.hint("Try again:", command: "rv mcp add \(known.name)"))"))
             }
         }
