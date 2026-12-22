@@ -17,12 +17,14 @@ struct MCPActivity: Equatable, Sendable {
         /// The apps that used it this week, most first.
         var agentsThisWeek: [String] = []
         var last: Last?
+        /// The newest call it has not answered yet.
+        var running: Last?
 
         var today: Int { days.last ?? 0 }
         var week: Int { days.reduce(0, +) }
 
         static func == (lhs: Server, rhs: Server) -> Bool {
-            lhs.days == rhs.days && lhs.last == rhs.last && lhs.agentsThisWeek == rhs.agentsThisWeek
+            lhs.days == rhs.days && lhs.last == rhs.last && lhs.running == rhs.running && lhs.agentsThisWeek == rhs.agentsThisWeek
                 && lhs.agentsToday.elementsEqual(rhs.agentsToday, by: ==)
                 && lhs.toolsToday.elementsEqual(rhs.toolsToday, by: ==)
         }
@@ -35,6 +37,10 @@ struct MCPActivity: Equatable, Sendable {
     }
 
     var servers: [String: Server] = [:]
+
+    /// A gateway that was killed never logs the answer, so a call older
+    /// than this is not shown as running.
+    static let longestCall: TimeInterval = 600
 
     subscript(_ server: String) -> Server { servers[server] ?? Server() }
 
@@ -64,11 +70,32 @@ struct MCPActivity: Equatable, Sendable {
         func most(_ counts: [(String, Int)]) -> [(name: String, calls: Int)] {
             counts.filter { $0.1 > 0 }.sorted { ($1.1, $0.0) < ($0.1, $1.0) }.map { (name: $0.0, calls: $0.1) }
         }
+        for (name, last) in open(events, now: now) { servers[name]?.running = last }
         for name in servers.keys {
             servers[name]?.agentsToday = most((agents[name] ?? [:]).map { ($0.key, $0.value.today) })
             servers[name]?.agentsThisWeek = most((agents[name] ?? [:]).map { ($0.key, $0.value.week) }).map(\.name)
             servers[name]?.toolsToday = most((tools[name] ?? [:]).map { ($0.key, $0.value) })
         }
         return MCPActivity(servers: servers)
+    }
+
+    /// The newest unanswered call of each server. A call logs a `forward`
+    /// record as it goes out and one more record when it ends.
+    private static func open(_ events: [AuditEvent], now: Date) -> [String: Last] {
+        var waiting: [[String]: [Last]] = [:]
+        for event in events where event.kind == .mcpCall && now.timeIntervalSince(event.time) < longestCall {
+            let tool = event.detail["tool"] ?? ""
+            let call = [event.detail["server"] ?? "", tool, event.agent ?? ""]
+            if event.detail["stage"] == "forward" {
+                waiting[call, default: []].append(Last(time: event.time, tool: tool, agent: event.agent))
+            } else if event.decision == .allowed, waiting[call]?.isEmpty == false {
+                waiting[call]?.removeFirst()
+            }
+        }
+        var newest: [String: Last] = [:]
+        for (call, calls) in waiting {
+            for last in calls where newest[call[0]].map({ $0.time < last.time }) ?? true { newest[call[0]] = last }
+        }
+        return newest
     }
 }

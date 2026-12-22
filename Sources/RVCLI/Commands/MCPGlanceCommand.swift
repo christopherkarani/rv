@@ -39,17 +39,29 @@ enum MCPGlanceRun {
     /// terminal; returns false, having printed nothing, everywhere else.
     static func runIfBare(
         project: String?, format: FormatFlags, arguments: [String] = Array(CommandLine.arguments.dropFirst())
-    ) throws -> Bool {
+    ) async throws -> Bool {
         let ctx = CommandContext.current(command: "mcp", format: format)
         guard showsGlance(tty: ctx.tty, explicitRobot: ctx.explicitRobot), namesList(arguments) == false else {
             return false
         }
-        let environment = MCPEnvironment.live(home: try ctx.requireHome())
-        switch gather(environment, project: MCPRun.projectURL(project), rvExecutable: MCPExecutable.currentPath()) {
+        let home = try ctx.requireHome()
+        let environment = MCPEnvironment.live(home: home)
+        let folder = MCPRun.projectURL(project), executable = MCPExecutable.currentPath()
+        switch gather(environment, project: folder, rvExecutable: executable) {
         case .failure(let failure):
             try ctx.failError("\(failure.message)")
         case .success(let input):
             let screen = ProtectScreen(ctx: ctx)
+            let gate = KeysGate.decide(
+                interactive: KeysTerminal.current().isInteractive(),
+                agents: AgentHostMarkers.callingHosts(in: CLIProcess.environment()), ci: ctx.tty.ci)
+            // At the person's own terminal the list stays open; else it prints.
+            if gate == .open, screen.animate, InkPicker.available(environment: CLIProcess.environment()) {
+                let code = await MCPOpen.run(
+                    input, home: home, environment: environment, project: folder, rvExecutable: executable, screen: screen)
+                if code != 0 { throw ExitCode(code) }
+                return true
+            }
             var steps = screen.steps()
             for line in MCPGlance.lines(
                 MCPGlance.glance(input, home: environment.home), ink: screen.ink, width: screen.width)
@@ -83,14 +95,16 @@ enum MCPGlanceRun {
         var waiting: [String: Int] = [:]
         // A look, never the locked read: a glance writes nothing.
         for request in environment.approvals.peekPending() { waiting[request.server, default: 0] += 1 }
+        let health = MCPHealthFile(configDirectory: directory).load()
         return .success(MCPGlance.Input(
             rows: report.rows,
             servers: configuration.servers,
             blocked: Set(configuration.servers.map(\.name).filter(configuration.isBlocked)),
             refusals: refusals,
-            health: MCPHealthFile(configDirectory: directory).load(),
+            health: health,
             activity: activity(directory, now: now),
             switches: MCPSwitches.load(configDirectory: directory) ?? MCPSwitches(),
+            signedIn: Set(health.filter { $0.value == .signedOut }.keys.filter(environment.oauthTokens.holds)),
             changedTools: MCPAcceptedTools(configDirectory: directory).contents().newer.mapValues(\.count),
             waiting: waiting,
             // Host files rv could not read; mcp.json's own problems already

@@ -2,9 +2,11 @@ import Foundation
 import RVMCP
 import RVTheme
 
-/// `rv mcp playwright`: one server, what it can touch and who used it
-/// today; `rv mcp playwright changes`: what its tools say now against the
-/// wording your agents read (the approved page, 21 Dec 2026).
+/// `rv mcp linear`: one server, what it can touch, who has it, whether you
+/// are signed in and what you can do next, as the approved page draws it
+/// (https://claude.ai/artifact/V57GknEoLG5ZzuuUoxV7MM, 22 Dec 2026);
+/// `rv mcp linear changes`: what its tools say now against the wording your
+/// agents read.
 enum MCPServerPage {
     struct Input: Sendable {
         var server: MCPServerDefinition
@@ -15,66 +17,101 @@ enum MCPServerPage {
         var offFor: [String] = []
         /// Tool names it listed, from the wording rv keeps.
         var tools: [String] = []
+        /// Apps that have it, and folders with a box open now.
+        var apps: [MCPHost] = []
+        var boxes: [String] = []
+        /// Nil when it is not a server you sign in to.
+        var signedIn: Bool?
+        /// The keys it is given, as people name them.
+        var keys: [String] = []
+        var home = URL(fileURLWithPath: "/", isDirectory: true)
+
+        /// Agents have it now.
+        var works = true
     }
 
-    /// Tools the page draws a bar for.
-    static let toolRows = 4
     private static let label = 12
 
-    static func lines(_ input: Input, ink: Ink, width: Int, calendar: Calendar = .current) -> [String] {
+    static func lines(_ input: Input, ink: Ink, width: Int, now: Date = Date(), calendar: Calendar = .current) -> [String] {
+        body(input, ink: ink, width: width, now: now, calendar: calendar)
+            + MCPGlance.hints(commands(input).map { ($0.command, $0.about) }, ink).map { "  " + $0 }
+    }
+
+    /// Everything over the commands.
+    static func body(_ input: Input, ink: Ink, width: Int, now: Date = Date(), calendar: Calendar = .current) -> [String] {
         let name = MCPGlance.shownName(input.server.name)
-        let state = input.offForEveryone ? "off" : input.need != nil ? "needs you" : "on"
+        let needs = input.offForEveryone == false && input.need != nil
         var lines = [
             ink.header(
-                "mcp · \(name)", state: input.offForEveryone ? .off : input.need != nil ? .watching : .on, right: state, width: width),
+                "mcp · \(name)", state: input.offForEveryone ? .off : needs ? .watching : .on,
+                right: input.offForEveryone ? "off" : needs ? "needs you" : "on", width: width),
             "",
         ]
-        func row(_ word: String, _ text: String) {
-            lines.append("  " + ink.detail(word) + String(repeating: " ", count: label - 2 - word.count) + text)
-        }
         let blank = String(repeating: " ", count: label)
+        func row(_ word: String, _ text: String) {
+            lines.append("  " + MCPGlance.pad(ink.detail(word), label - 2) + text)
+        }
         for (index, line) in Ink.wrapped(does(input), width: width - label, maxLines: 2).enumerated() {
             if index == 0 { row("Does", line) } else { lines.append(blank + line) }
         }
         let reach = MCPReach.of(input.server)
         row("Reaches", reach.isWide ? ink.warn(MCPDisplayedText.field(reach.sentence)) : MCPDisplayedText.field(reach.sentence))
-        let activity = input.activity
-        if activity.today > 0 {
-            let agents = activity.agentsToday.prefix(3).map { "\(MCPDisplayedText.field($0.name)) \($0.calls)" }
-            row("Today", calls(activity.today) + ink.detail(agents.map { " · " + $0 }.joined()))
-            let shown = activity.toolsToday.prefix(toolRows)
-            let most = shown.first?.calls ?? 1
-            let column = max(20, (shown.map(\.name.count).max() ?? 0) + 2)
-            for tool in shown {
-                let cells = max(1, Int((Double(tool.calls) / Double(most) * 12).rounded()))
-                let bar = ink.colorsEnabled ? ink.detail(String(repeating: "▇", count: cells)) + " " : ""
-                lines.append(blank + MCPGlance.pad(MCPDisplayedText.field(tool.name), column) + bar + String(tool.calls))
-            }
+        if let signedIn = input.signedIn { row("Sign-in", signedIn ? "in \(SecretsPlace.yours)" : ink.warn("not yet")) }
+        if input.keys.isEmpty == false { row(input.keys.count == 1 ? "Key" : "Keys", input.keys.joined(separator: ", ") + ", in rv keys") }
+        let boxes = MCPServerFacts.boxes(input.boxes, home: input.home)
+        if input.offForEveryone || input.works == false || (input.apps.isEmpty && boxes == nil) {
+            row("Has it", "nobody")
         } else {
-            row("Today", activity.week > 0 ? "nothing yet" + ink.detail(" · \(calls(activity.week)) this week") : "nothing yet")
+            let places = [MCPServerFacts.names(input.apps), boxes].compactMap { $0 }
+            row("Has it", places[0])
+            if places.count > 1 { lines.append(blank + places[1]) }
+            if input.offFor.isEmpty == false { lines.append(blank + ink.detail("off for " + MCPAdoptText.spelledList(input.offFor))) }
         }
-        if let last = activity.last {
-            let clock = calendar.dateComponents([.hour, .minute], from: last.time)
-            let time = String(format: "%02d:%02d", clock.hour ?? 0, clock.minute ?? 0)
-            let day = activity.today > 0 ? time : KeysGlance.day(last.time, now: Date(), calendar: calendar)
-            row("Last", "\(day) \(MCPDisplayedText.field(last.tool))" + ink.detail(last.agent.map { " · " + MCPDisplayedText.field($0) } ?? ""))
-        }
-        if input.offForEveryone == false, input.offFor.isEmpty == false { row("Off", "for " + MCPAdoptText.spelledList(input.offFor)) }
+        row("Today", today(input.activity, ink: ink, now: now, calendar: calendar))
         lines.append("")
-        if let need = input.need {
-            lines.append(ink.bar(.warn, ink.warn(need.why)))
-            if let next = need.next { lines.append(ink.bar(.warn, "\(ink.hintMark) \(ink.command(next))")) }
-            lines.append("")
-        }
-        if input.offForEveryone {
-            lines.append("  " + MCPGlance.hint("rv mcp \(name) on", "for everyone", ink))
-        } else if let app = input.offFor.first {
-            lines.append("  " + MCPGlance.hint("rv mcp \(name) on \(app)", "or off, for everyone", ink))
-        } else {
-            let app = activity.agentsThisWeek.last.flatMap { MCPAppWord.all.contains($0) ? $0 : nil } ?? "codex"
-            lines.append("  " + MCPGlance.hint("rv mcp \(name) off \(app)", "or off, for everyone", ink))
+        if needs, let need = input.need {
+            lines += ["  \(ink.warn(MCPFixText.triangle)) \(need.why)", ""]
         }
         return lines
+    }
+
+    /// `41 calls · claude 33, codex 8`, `nothing yet · last used Saturday`.
+    private static func today(_ activity: MCPActivity.Server, ink: Ink, now: Date, calendar: Calendar) -> String {
+        guard activity.today > 0 else {
+            guard let last = activity.last else { return "nothing yet" }
+            return "nothing yet" + ink.detail(" · last used \(KeysGlance.day(last.time, now: now, calendar: calendar))")
+        }
+        let agents = activity.agentsToday.prefix(3).map { "\(MCPDisplayedText.field($0.name)) \($0.calls)" }
+        return calls(activity.today) + (agents.isEmpty ? "" : ink.detail(" · " + agents.joined(separator: ", ")))
+    }
+
+    struct Command: Equatable, Sendable {
+        enum Kind: Equatable, Sendable { case turn(off: Bool, app: String?), remove, other }
+
+        var kind: Kind
+        var command: String
+        var about: String
+    }
+
+    /// What the person can do with it, the likeliest first.
+    static func commands(_ input: Input) -> [Command] {
+        let name = MCPGlance.shownName(input.server.name)
+        var commands: [Command] = []
+        if input.offForEveryone {
+            commands.append(Command(kind: .turn(off: false, app: nil), command: "rv mcp \(name) on", about: "for everyone"))
+        } else {
+            if let need = input.need, let next = need.next { commands.append(Command(kind: .other, command: next, about: need.about)) }
+            if input.works {
+                if let app = input.offFor.first {
+                    commands.append(Command(
+                        kind: .turn(off: false, app: app), command: "rv mcp \(name) on \(app)", about: "give it back to \(app)"))
+                }
+                let app = input.activity.agentsThisWeek.last.flatMap { MCPAppWord.all.contains($0) ? $0 : nil } ?? "codex"
+                commands.append(Command(
+                    kind: .turn(off: true, app: nil), command: "rv mcp \(name) off", about: "or off \(app), for one agent"))
+            }
+        }
+        return commands + [Command(kind: .remove, command: "rv mcp remove \(name)", about: "gone from every agent")]
     }
 
     static func calls(_ count: Int) -> String { count == 1 ? "1 call" : "\(count) calls" }

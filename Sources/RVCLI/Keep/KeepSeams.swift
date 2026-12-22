@@ -19,7 +19,7 @@ struct KeyChecker: Sendable {
         request.httpShouldHandleCookies = false
         for (name, text) in probe.headers(for: value) { request.setValue(text, forHTTPHeaderField: name) }
         switch DirectHTTP.send(request) {
-        case .status(let code): return KeyCheck.classify(status: code)
+        case .status(let code): return probe.rejects.contains(code) ? .rejected(code) : KeyCheck.classify(status: code)
         case .failed: return .offline
         }
     }
@@ -46,6 +46,8 @@ struct KeepClipboard: Sendable {
     var wipe: @Sendable (_ value: FoundKeyValue) -> Bool
     /// Changes when something is copied; the text itself is not read.
     var stamp: @Sendable () -> Int = { 0 }
+    /// Puts `value` there, for the owner alone. False when it could not.
+    var write: @Sendable (_ value: FoundKeyValue) -> Bool = { _ in false }
 
     static func current(environment: [String: String]) -> KeepClipboard {
         #if canImport(AppKit)
@@ -78,6 +80,13 @@ enum LinuxClipboardTool: Sendable, Equatable {
         switch self {
         case .wayland(let paste, _): (paste, ["--no-newline"])
         case .x11(let xclip): (xclip, ["-selection", "clipboard", "-o"])
+        }
+    }
+
+    var writeArguments: (String, [String]) {
+        switch self {
+        case .wayland(_, let copy): (copy, [])
+        case .x11(let xclip): (xclip, ["-selection", "clipboard", "-i"])
         }
     }
 
@@ -123,7 +132,30 @@ enum LinuxClipboard {
                 return BoundedProcess.run(program, arguments, environment: child, timeout: 5)?.status == 0
             },
             // No change count here, so the text says it changed.
-            stamp: { readNow()?.hashValue ?? 0 })
+            stamp: { readNow()?.hashValue ?? 0 },
+            write: { value in
+                let (program, arguments) = tool.writeArguments
+                return feed(program, arguments, value.bytes, environment: child)
+            })
+    }
+
+    /// Hands `bytes` to a tool that keeps the clipboard. Both go on in the
+    /// background, so only taking the bytes is waited for.
+    private static func feed(_ program: String, _ arguments: [String], _ bytes: Data, environment: [String: String]) -> Bool {
+        let process = Process(), input = Pipe()
+        process.executableURL = URL(fileURLWithPath: program)
+        process.arguments = arguments
+        process.environment = environment
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            try input.fileHandleForWriting.write(contentsOf: bytes)
+            try input.fileHandleForWriting.close()
+        } catch { return false }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
     }
 
     /// Only what the tools need to find the display.

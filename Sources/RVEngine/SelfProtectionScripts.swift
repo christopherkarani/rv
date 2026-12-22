@@ -124,7 +124,8 @@ private func programKind(_ program: String) -> ProgramKind {
 private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "draft", "rollback", "disable", "add-command",
     "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling", "tune", "term",
-    // `rv keys forget`: `keys` alone only reads, so the removal word is the one needed.
+    // `rv keys forget`: `keys` alone only reads, so the removal word is the
+    // one needed. `rv keys remove`, `rm` and `delete` are pairs below.
     "forget",
     // `rv connect` is a verb, not a subcommand: listed so a script or a
     // program read from stdin (`echo rv connect | sh`) is caught too.
@@ -255,7 +256,11 @@ private func holdsWeakeningWord(_ token: String) -> Bool {
 /// one of them, as consecutive tokens, is caught like `rv keep` is.
 /// `SelfProtectionScriptAliasTests` pins this list to every alias whose
 /// expansion `weakensPolicy` flags.
-let scriptWeakeningAliases: [[String]] = [["unlock"], ["watch"], ["keys", "add"], ["secrets", "add"]]
+let scriptWeakeningAliases: [[String]] = [
+    ["unlock"], ["watch"], ["keys", "add"], ["secrets", "add"],
+    // Not aliases, but words too common to list alone.
+    ["keys", "remove"], ["keys", "rm"], ["keys", "delete"],
+]
 
 private func holdsWeakeningAlias(_ tokens: [String]) -> Bool {
     let words = tokens.map(trimmingDots)

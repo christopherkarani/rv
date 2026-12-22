@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVPolicy
+import RVTheme
 import RVPresentation
 
 /// The owner steps every key change takes (`rv secrets edit`, `rv keys
@@ -53,6 +54,34 @@ struct KeyOwnerSteps {
         if let approved = style.approvedLine { CommandContext.writeStdout(approved) }
         return .approved(authorization: authorization)
     }
+
+    /// The owner check as a step of its own: `⠋ Waiting for Touch ID…`,
+    /// then `✓ Touch ID`. Linux types the password on this terminal, so
+    /// nothing spins over the prompt. `summary` ends the sheet's sentence:
+    /// `remove your Stripe key`. Nil when the owner did not approve.
+    static func touch(
+        _ summary: String, steps: inout InkSteps, confirm: @Sendable (String) async throws -> String
+    ) async -> String? {
+        if style.asksFirst == false { steps.begin("Waiting for \(OwnerAuthWording.short)") }
+        do {
+            let how = try await confirm(UserPresence.ownerSummary(summary))
+            steps.finish { _ in .done(OwnerAuthWording.short) }
+            return how
+        } catch {
+            steps.finish { _ in .stopped(why(error)) }
+            if let command = repair(error) { steps.line("    " + steps.ink.hint("Find out why:", command: command)) }
+            return nil
+        }
+    }
+
+    /// Said no, or never got to be asked: a person can only fix the second.
+    static func why(_ error: any Error) -> String {
+        repair(error) == nil ? "Not approved. Nothing changed." : "rv's service couldn't ask you. Nothing changed."
+    }
+
+    static func repair(_ error: any Error) -> String? { (error as? OwnerConfirmation.Refused)?.commands.first }
+
+    private static let style = KeysPromptStyle.platform
 }
 
 enum KeyOwnerGate {

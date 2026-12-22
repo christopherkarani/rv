@@ -34,6 +34,8 @@ enum KeysWordsRun {
             let mine = secrets.filter { KeyBook.service(named: $0.name).id == service.id }
             if mine.isEmpty == false { return (service, mine) }
         }
+        let own = secrets.filter { KeyBook.service(named: $0.name).id == word.lowercased() }
+        if let first = own.first { return (KeyBook.service(named: first.name), own) }
         let named = secrets.filter { KeyPair.base($0.name).lowercased() == KeyPair.base(word).lowercased() }
         guard let first = named.first else { return nil }
         return (KeyBook.service(named: first.name), named)
@@ -44,6 +46,7 @@ enum KeysWordsRun {
         var report: KeysGlance.Report
         var use: KeyUse
         var projects: KeyProjects
+        var facts = KeyFacts()
     }
 
     /// Everything the screens read: secrets.json, a month of logged calls
@@ -56,46 +59,70 @@ enum KeysWordsRun {
                 secrets: configuration.secrets,
                 report: KeysGlance.report(configuration.secrets, events: events, now: now),
                 use: KeyUse.read(configuration.secrets, events: events, now: now),
-                projects: KeyProjects.load(secrets.configDirectory) ?? KeyProjects())
+                projects: KeyProjects.load(secrets.configDirectory) ?? KeyProjects(),
+                facts: KeyFacts.load(secrets.configDirectory))
         }
     }
 
-    /// Bare `rv keys`: the project's list inside one, every login elsewhere.
+    /// Bare `rv keys`: the project's list inside one, then the others;
+    /// every login elsewhere.
     static func screen(
         _ state: State, directory: URL, home: URL, ink: Ink, width: Int, now: Date
     ) -> [String] {
         let kept = Set(state.secrets.map(\.name))
         switch ProjectKeys.find(from: directory, home: home) {
         case .found(let project) where project.keys.isEmpty == false:
-            return ProjectKeysScreen.lines(
-                ProjectKeysScreen.screen(
-                    project, secrets: state.secrets, report: state.report, use: state.use,
-                    noted: state.projects.projects[project.root.path], inFiles: ProjectKeysScreen.inFiles(project), now: now),
-                ink: ink, width: width)
+            return ProjectKeysScreen.lines(projectScreen(project, state, now), ink: ink, width: width)
         case .unreadable(let file, let why):
-            return KeysBoard.lines(board(state, kept, now), ink: ink, width: width) + [
-                "", ink.bar(.warn, "\(ink.warn(KeysBoard.triangle)) \(KeysBoard.field(file.lastPathComponent)) here can't be read  \(ink.detail(KeysBoard.field(why)))"),
-            ]
+            return KeysBoard.lines(board(state, kept, now), ink: ink, width: width) + ["", unreadable(file, why, ink)]
         case .found, .none:
             return KeysBoard.lines(board(state, kept, now), ink: ink, width: width)
         }
     }
 
-    private static func board(_ state: State, _ kept: Set<String>, _ now: Date) -> KeysBoard.Board {
-        KeysBoard.board(
-            state.secrets, report: state.report, use: state.use, projects: state.projects.boards(kept: kept), now: now)
+    /// The same list for the screen that stays open.
+    static func list(
+        _ state: State, directory: URL, home: URL, ink: Ink, width: Int, now: Date
+    ) -> (header: String, lines: [KeysBoard.Line]) {
+        let board = board(state, Set(state.secrets.map(\.name)), now)
+        var last: [KeysBoard.Line] = []
+        switch ProjectKeys.find(from: directory, home: home) {
+        case .found(let project) where project.keys.isEmpty == false:
+            let screen = projectScreen(project, state, now)
+            return (ProjectKeysScreen.header(screen, ink: ink, width: width), ProjectKeysScreen.rows(screen, ink: ink, width: width))
+        case .unreadable(let file, let why): last = [.init(text: unreadable(file, why, ink)), .init(text: "")]
+        case .found, .none: break
+        }
+        return (KeysBoard.header(board, ink: ink, width: width), KeysBoard.rows(board, ink: ink) + last)
     }
 
-    static func page(
-        _ service: KeyService, _ mine: [SecretDefinition], _ state: State, ink: Ink, width: Int, now: Date
-    ) -> [String] {
-        let names = Set(mine.map { KeyPair.base($0.name) })
+    private static func projectScreen(_ project: ProjectKeys, _ state: State, _ now: Date) -> ProjectKeysScreen.Screen {
+        ProjectKeysScreen.screen(
+            project, secrets: state.secrets, report: state.report, use: state.use, noted: state.projects.projects[project.root.path],
+            inFiles: ProjectKeysScreen.inFiles(project), facts: state.facts, now: now)
+    }
+
+    private static func unreadable(_ file: URL, _ why: String, _ ink: Ink) -> String {
+        ink.bar(.warn, "\(ink.warn(KeysBoard.triangle)) \(KeysBoard.field(file.lastPathComponent)) here can't be read  \(ink.detail(KeysBoard.field(why)))")
+    }
+
+    private static func board(_ state: State, _ kept: Set<String>, _ now: Date) -> KeysBoard.Board {
+        KeysBoard.board(
+            state.secrets, report: state.report, use: state.use, facts: state.facts,
+            projects: state.projects.boards(kept: kept), now: now)
+    }
+
+    /// `endings`: the person is at their own terminal, so the last four
+    /// characters may show. An agent or a pipe never gets them.
+    static func input(
+        _ service: KeyService, _ mine: [SecretDefinition], _ state: State, around: KeyUsers.Around, endings: Bool, now: Date
+    ) -> KeyPage.Input {
         let needs = state.report.keys.filter { row in mine.contains { $0.name == row.name } }
             .compactMap { KeysBoard.need($0, service: service, note: "", use: state.use[$0.name]) }
-        return KeyPage.lines(
-            KeyPage.Input(
-                service: service, secrets: mine, use: state.use, needs: needs, projects: state.projects.using(names)),
-            ink: ink, width: width, now: now)
+        return KeyPage.Input(
+            service: service, secrets: mine, use: state.use, facts: state.facts, endings: endings, needs: needs,
+            users: KeyUsers.read(
+                mine, service: service, all: state.secrets, use: state.use, projects: state.projects, around: around, now: now))
     }
 
     // MARK: The command
@@ -118,20 +145,32 @@ enum KeysWordsRun {
         if case .found(let project) = ProjectKeys.find(from: directory, home: homeURL) {
             KeyProjects.see(project.root, environment.configDirectory, now: now)
         }
-        guard let word = words.first else {
-            let gate = KeysGate.decide(
-                interactive: KeysTerminal.current().isInteractive(),
-                agents: AgentHostMarkers.callingHosts(in: CLIProcess.environment()), ci: ctx.tty.ci)
+        let gate = KeysGate.decide(
+            interactive: KeysTerminal.current().isInteractive(),
+            agents: AgentHostMarkers.callingHosts(in: CLIProcess.environment()), ci: ctx.tty.ci)
+        // At the person's own terminal the screen stays open; else it prints.
+        let stays = gate == .open && screen.animate && InkPicker.available(environment: CLIProcess.environment())
+        guard var word = words.first else {
             if gate == .open {
                 // Written or not, the screen below is the answer.
                 _ = EnvSchema.offer(
                     from: directory, home: homeURL, configDirectory: environment.configDirectory, ink: screen.ink,
                     say: { steps.row($0) }, ask: { $0.ask() })
             }
+            if stays {
+                let code = await KeysOpen.run(opening: nil, home: home, secrets: environment, directory: directory, screen: screen)
+                if code != 0 { throw ExitCode(code) }
+                return
+            }
             for line in Self.screen(state, directory: directory, home: homeURL, ink: screen.ink, width: screen.width, now: now) {
                 steps.row(line)
             }
             return
+        }
+        if kept(word, in: state.secrets) == nil, KeyBook.find(word) == nil,
+            let meant = KeyTypo.settle(word, kept: state.secrets, gate: gate, ink: screen.ink, ask: { $0.ask() })
+        {
+            word = meant
         }
         guard let (service, mine) = kept(word, in: state.secrets) else {
             if let service = KeyBook.find(word) {
@@ -139,8 +178,7 @@ enum KeysWordsRun {
                     "rv keeps no \(service.title) key yet", commands: ["rv keys add \(service.id)"]),
                     exitCode: KeyNames.notFoundExitCode)
             }
-            try ctx.fail(
-                KeyNames.unknown(word, among: state.secrets.map(\.name), list: "rv keys"), exitCode: KeyNames.notFoundExitCode)
+            try ctx.fail(KeyTypo.unknown(word, kept: state.secrets, ink: screen.ink), exitCode: KeyNames.notFoundExitCode)
         }
         guard let ask = ask(Array(words.dropFirst())) else {
             let typed = KeysBoard.typed(service)
@@ -153,7 +191,14 @@ enum KeysWordsRun {
                 let rows = state.report.keys.filter { row in mine.contains { $0.name == row.name } }
                 return ctx.writeStdout(try RobotJSON.encode(rows, options: .pretty))
             }
-            for line in page(service, mine, state, ink: screen.ink, width: screen.width, now: now) { steps.row(line) }
+            if stays {
+                let code = await KeysOpen.run(opening: service.id, home: home, secrets: environment, directory: directory, screen: screen)
+                if code != 0 { throw ExitCode(code) }
+                return
+            }
+            let around = KeyUsers.Around.live(home: home, configDirectory: environment.configDirectory)
+            let page = input(service, mine, state, around: around, endings: gate == .open, now: now)
+            for line in KeyPage.lines(page, ink: screen.ink, width: screen.width, now: now) { steps.row(line) }
         case .permit(let typed):
             let code = await permit(typed, service: service, mine: mine, environment: environment, ctx: ctx, ink: screen.ink)
             if code != 0 { throw ExitCode(code) }

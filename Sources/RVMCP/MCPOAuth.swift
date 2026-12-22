@@ -107,7 +107,11 @@ public struct MCPOAuthError: Error, Sendable, Equatable {
         /// It signs in only apps it already knows.
         case needsClientID
         case notNeeded
-        /// No answer, a refusal or no sign-in in time: another try can work.
+        /// Nothing answers at its address, or nothing is there.
+        case unreachable
+        /// Nobody finished signing in on the page in time.
+        case notFinished
+        /// A refusal or a broken answer: another try can work.
         case tryAgain
     }
 
@@ -338,9 +342,9 @@ public enum MCPOAuth {
 
     public static func refresh(_ tokens: MCPOAuthTokens, http: MCPHTTPClient, now: Date) -> Result<MCPOAuthTokens, MCPOAuthError> {
         guard MCPRemoteServer.endpointProblem(tokens.tokenEndpoint) == nil else {
-            return .failure(MCPOAuthError("the stored token endpoint is not one rv will POST credentials to; run `rv mcp connect` again"))
+            return .failure(MCPOAuthError("the stored token endpoint is not one rv will POST credentials to; run `rv mcp fix`"))
         }
-        guard let refreshToken = tokens.refreshToken else { return .failure(MCPOAuthError("no refresh token; run `rv mcp connect` again")) }
+        guard let refreshToken = tokens.refreshToken else { return .failure(MCPOAuthError("no refresh token; run `rv mcp fix`")) }
         var pairs = [("grant_type", "refresh_token"), ("refresh_token", refreshToken), ("resource", tokens.resource)]
         if let scope = tokens.scope { pairs.append(("scope", scope)) }
         let request = tokenRequest(tokens.tokenEndpoint, pairs, clientID: tokens.clientID, clientSecret: tokens.clientSecret)
@@ -421,7 +425,7 @@ public struct MCPOAuthFlow: Sendable {
         else { return .failure(MCPOAuthError("could not build the authorization URL")) }
         present(url)
         guard let callback = listener.wait(timeout: timeout, state: state) else {
-            return .failure(MCPOAuthError("no sign-in arrived within \(Int(timeout)) seconds"))
+            return .failure(MCPOAuthError("no sign-in arrived within \(Int(timeout)) seconds", cause: .notFinished))
         }
         // RFC 9207: an answer another authorization server gave is not used.
         if let issuer = callback["iss"], issuer != metadata.issuer {
@@ -465,11 +469,11 @@ public struct MCPOAuthFlow: Sendable {
         var request = MCPHTTPExchange.request(
             url: launch.url, method: "POST", headers: headers, sessionID: nil, protocolVersion: nil, body: Data(body.compactText.utf8))
         request.timeoutInterval = MCPOAuth.timeout
-        guard let response = http(request) else { return .failure(MCPOAuthError("\(launch.url.absoluteString) did not answer")) }
+        guard let response = http(request) else { return .failure(MCPOAuthError("\(launch.url.absoluteString) did not answer", cause: .unreachable)) }
         guard response.status == 401 else {
             return .failure(MCPOAuthError(
                 "\(launch.server) answered HTTP \(response.status) without asking for authorization; it does not need `rv mcp connect`",
-                cause: response.status < 300 ? .notNeeded : .tryAgain))
+                cause: response.status < 300 ? .notNeeded : response.status == 404 || response.status >= 500 ? .unreachable : .tryAgain))
         }
         let header = response.headers["www-authenticate"] ?? ""
         let metadata = MCPOAuth.challengeParameter("resource_metadata", in: header).flatMap(URL.init(string:))
@@ -751,6 +755,9 @@ public struct MCPOAuthTokenStore: Sendable {
     public static let directoryName = "mcp-oauth"
 
     public var load: @Sendable (String) -> MCPOAuthTokens?
+    /// Whether anything is stored, told without reading it: a look at a
+    /// screen never opens the Keychain's own sheet.
+    public var holds: @Sendable (String) -> Bool
     public var save: @Sendable (String, MCPOAuthTokens) -> Bool
     /// True when nothing is stored afterwards.
     public var remove: @Sendable (String) -> Bool
@@ -762,10 +769,11 @@ public struct MCPOAuthTokenStore: Sendable {
 
     public init(
         load: @escaping @Sendable (String) -> MCPOAuthTokens?, save: @escaping @Sendable (String, MCPOAuthTokens) -> Bool,
-        remove: @escaping @Sendable (String) -> Bool,
+        remove: @escaping @Sendable (String) -> Bool, holds: (@Sendable (String) -> Bool)? = nil,
         withExclusiveLock: @escaping @Sendable (String, @Sendable () -> Void) -> Bool = { _, body in body(); return true }
     ) {
         self.load = load
+        self.holds = holds ?? { load($0) != nil }
         self.save = save
         self.remove = remove
         self.withExclusiveLock = withExclusiveLock
@@ -806,6 +814,9 @@ public struct MCPOAuthTokenStore: Sendable {
             },
             save: { server, tokens in writer.store(keychainService, server, tokens.encoded()) },
             remove: { server in writer.delete(keychainService, server) },
+            holds: { server in
+                SecretResolver.live(environment: [:], home: "").version(.keychain(service: keychainService, account: server)) != nil
+            },
             withExclusiveLock: interprocessLock(configDirectory: configDirectory))
         #else
         return file(configDirectory: configDirectory)

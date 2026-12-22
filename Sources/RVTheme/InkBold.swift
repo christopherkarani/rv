@@ -147,6 +147,14 @@ extension Ink {
         colorsEnabled ? paint("▌", tone) + " " + text : "  " + text
     }
 
+    /// The row a person is on: a faint ground across `width`, kept under
+    /// the row's own colours. Colour off: `❯` in the margin.
+    public func picked(_ text: String, width: Int) -> String {
+        guard colorsEnabled, palette.picked.isEmpty == false else { return text.hasPrefix(" ") ? "❯" + text.dropFirst() : text }
+        let gap = String(repeating: " ", count: max(0, width - Ink.visibleWidth(text)))
+        return palette.picked + text.replacing(palette.reset, with: palette.reset + palette.picked) + gap + palette.reset
+    }
+
     /// Plain text in lines of at most `width` characters, broken at spaces
     /// where it can be, `maxLines` at most; the last one ends in `…` when
     /// text is left over. A long command on a bar stays on the bar.

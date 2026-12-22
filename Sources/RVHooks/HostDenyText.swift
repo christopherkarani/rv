@@ -50,6 +50,9 @@ public struct StopVoice: Sendable {
     /// itself (`curl -fsSL URL -o install.sh` for a download piped into a
     /// shell): false once the hook door found rv would stop it here.
     public var offersDerivedSafer = true
+    /// The service the person was just asked for, when the stopped command
+    /// was an agent's `rv keys add`.
+    public var ownerAskedFor: String?
 
     public init(
         owner: OwnerName, advice: @escaping @Sendable (RuleID) -> StopAdvice? = { _ in nil }, streak: Int = 0

@@ -44,6 +44,12 @@ public struct MCPHealthFile: Sendable {
         change { $0.merge(seen) { $1 } }
     }
 
+    /// The person removed `server`.
+    @discardableResult
+    public func forget(_ server: String) -> Bool {
+        change { $0[server] = nil }
+    }
+
     /// Exactly `names` are missing now. Returns the ones that were not
     /// known to be, so each is told once; empty when it can't be written,
     /// or the same news would come every minute.

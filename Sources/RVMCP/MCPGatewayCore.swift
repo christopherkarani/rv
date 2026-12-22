@@ -428,6 +428,9 @@ public struct MCPGatewayCore {
     /// Whether the person turned a server off, for everyone or for this
     /// app (`MCPSwitches`). Asked on every listing and call.
     public var isOff: @Sendable (_ server: String, _ client: String?) -> Bool = { _, _ in false }
+    /// Removed by the person, and finishing the calls it already has: no
+    /// listing names it and no new call reaches it.
+    var leaving: Set<String> = []
     var clientElicits = false
     /// Remote servers that refused the credentials rv sent.
     var signedOut: Set<String> = []
@@ -881,7 +884,7 @@ public struct MCPGatewayCore {
     }
 
     mutating func fanOutList(client: JSONValue, search: Search?) -> [MCPGatewayOutput] {
-        let ready = order.filter { phases[$0] == .ready && isOff($0, clientName) == false }
+        let ready = order.filter { phases[$0] == .ready && leaving.contains($0) == false && isOff($0, clientName) == false }
         guard ready.isEmpty == false else {
             let empty = JSONValue.array([])
             return [.toClient(search.map { Self.searchResult(id: client, tools: [], search: $0) }
@@ -926,6 +929,13 @@ public struct MCPGatewayCore {
         guard let (server, tool) = route(exposed), let upstream = upstreams[server] else {
             let shown = MCPDisplayedText.field(exposed)
             return [.toClient(Self.error(id: client, code: -32602, message: "Unknown tool: \(shown)"))]
+        }
+        if leaving.contains(server) {
+            let shown = MCPDisplayedText.field(server)
+            return [
+                Self.refused(.switchedOff, server: server, tool: tool, keys: [], outcome: .notRun),
+                .toClient(Self.toolError(id: client, "your user removed \(shown). Do not retry.")),
+            ]
         }
         if isOff(server, clientName) {
             let shown = MCPDisplayedText.field(server)

@@ -456,6 +456,29 @@ package enum BoxKeyNotice {
         ask(first, agent: agent, project: project, why: nil, configDirectory: configDirectory, notify: notify)
     }
 
+    /// How many different keys agents may ask for in one project in a day
+    /// before rv stops sending notifications about more.
+    static let askedADay = 5
+
+    /// An agent ran `rv keys add <word>`, which only the person can. Noted
+    /// and told once a day, like a key a command went without. The
+    /// service's title, or nil when nobody could be told.
+    package static func asked(
+        _ word: String, agent: String, directory: URL, home: URL, configDirectory: URL, now: Date = Date(),
+        notify: (String) -> Void = SpendNotice.post
+    ) -> String? {
+        guard let name = KeyBook.find(word)?.usualName ?? KeyBook.name(for: word) else { return nil }
+        let root = switch ProjectKeys.find(from: directory, home: home) {
+        case .found(let project): project.root
+        case .none, .unreadable: ProjectKeys.unlistedRoot(from: directory, home: home) ?? directory
+        }
+        let today = (KeyProjects.load(configDirectory)?.projects[root.path]?.asks ?? [])
+            .count { now.timeIntervalSince($0.time) < 86_400 && $0.name != name }
+        guard today < askedADay else { return nil }
+        missing([name], agent: agent, project: root.path, configDirectory: configDirectory, now: now, notify: notify)
+        return plain(KeyBook.service(named: name).title, limit: 40)
+    }
+
     /// `claude in shop needs your Stripe key: to run the webhook test. Add it: rv keys add stripe`
     static func text(key: String, agent: String, project: String, why: String?) -> String {
         let service = KeyBook.service(named: key)

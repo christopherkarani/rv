@@ -16,6 +16,10 @@ struct SelfProtectionMCPAdoptSpellingTests {
 
     @Test(arguments: [
         "rv mcp add",
+        "rv mcp remove linear",
+        "rv mcp forget linear",
+        "rv mcp rm linear",
+        "rv mcp delete linear",
         "RV mcp add cursor",
         "env rv mcp remove",
         "env FOO=1 rv mcp remove",

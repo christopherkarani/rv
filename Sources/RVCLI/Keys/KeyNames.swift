@@ -1,4 +1,6 @@
 import RVDomain
+import RVIsolation
+import RVTheme
 
 /// A key name the person typed that rv does not keep: caught before
 /// anything is changed, with the closest name rv does keep. "No key called
@@ -53,5 +55,35 @@ enum KeyNames {
             }
         }
         return table[a.count][b.count]
+    }
+}
+
+/// A word after `rv keys` that names no key rv keeps: `cloudflre`.
+enum KeyTypo {
+    /// What the person most likely meant, as a word `rv keys` takes: a
+    /// service or a name rv keeps, else a service rv knows.
+    static func meant(_ word: String, kept secrets: [SecretDefinition]) -> KeyService? {
+        func closest(_ services: [KeyService]) -> KeyService? {
+            var owner: [String: KeyService] = [:]
+            for service in services { for name in [service.id, service.title] + service.names { owner[name.uppercased()] = service } }
+            return KeyNames.suggestion(for: word, among: owner.keys.sorted()).flatMap { owner[$0] }
+        }
+        return closest(KeysRemoveRun.services(secrets)) ?? closest(KeyBook.services)
+    }
+
+    /// Asks `Did you mean Cloudflare?` at the person's own terminal. The
+    /// word to use when they said yes.
+    static func settle(
+        _ word: String, kept secrets: [SecretDefinition], gate: KeysGate, ink: Ink, ask: (InkChoice) -> Int
+    ) -> String? {
+        guard gate == .open, let meant = meant(word, kept: secrets) else { return nil }
+        let choice = InkChoice(ink: ink, question: "Did you mean \(KeysBoard.field(meant.title))?", answers: ["Yes", "no"])
+        return ask(choice) == 0 ? meant.typed : nil
+    }
+
+    static func unknown(_ word: String, kept secrets: [SecretDefinition], ink: Ink) -> String {
+        let why = "rv keeps no key called \(KeysBoard.field(word))"
+        guard let meant = meant(word, kept: secrets) else { return ink.error(why, commands: ["rv keys"]) }
+        return ink.error("\(why). Did you mean \(KeysBoard.field(meant.title))?", commands: ["rv keys \(KeysBoard.typed(meant))", "rv keys"])
     }
 }

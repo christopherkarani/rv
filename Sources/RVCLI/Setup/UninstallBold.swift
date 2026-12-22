@@ -190,7 +190,7 @@ struct UninstallScreen: UninstallPhases {
         steps.detail(why)
         steps.line()
         steps.line(steps.margin + ink.name("rv is still on \(SetupScreenWords.machine). Nothing was removed."))
-        steps.line(ink.hint("Give them back one app at a time:", command: "rv mcp remove"))
+        steps.line(ink.hint("Give them back one app at a time:", command: "rv mcp remove cursor"))
     }
 
     // MARK: UninstallPhases
