@@ -35,7 +35,8 @@ public func rvFuzzSecretRewrite(_ data: UnsafePointer<UInt8>, _ size: Int) -> CI
 
 private let token = "0123456789abcdef0123456789abcdef"
 
-/// SplitMix64 seeded by FNV-1a of the input; identical in the twin.
+/// SplitMix64 seeded by FNV-1a of the input; the twin uses
+/// `RVTestLaws.SplitMix64(fnv1aOf:)`, which must stay identical.
 private struct Mix {
     var state: UInt64
 

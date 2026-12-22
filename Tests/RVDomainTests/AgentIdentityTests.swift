@@ -38,7 +38,7 @@ private func makeDefinition(
     authorityCeiling: AgentAuthority = AgentAuthority(scopes: ["fs.read", "shell"])
 ) -> AgentDefinition {
     AgentDefinition(
-        id: AgentDefinitionID(rawValue: id),
+        id: AgentDefinitionID(unchecked: id),
         displayName: displayName,
         blurb: blurb,
         executableRequirement: executableRequirement,
@@ -57,7 +57,7 @@ private func makeInstance(
     AgentInstance(
         id: AgentInstanceID(),
         owner: OwnerPrincipal(uid: 501),
-        definitionID: AgentDefinitionID(rawValue: "claude"),
+        definitionID: AgentDefinitionID(unchecked: "claude"),
         definitionRevision: AgentDefinitionRevision.resolve(makeDefinition()),
         workspaceSessionID: WorkspaceSessionID(),
         runtimeSessionID: RuntimeSessionID(),
@@ -479,7 +479,7 @@ private func makeBindingInstance(
     AgentInstance(
         id: AgentInstanceID(),
         owner: OwnerPrincipal(uid: 501),
-        definitionID: AgentDefinitionID(rawValue: "claude"),
+        definitionID: AgentDefinitionID(unchecked: "claude"),
         definitionRevision: AgentDefinitionRevision.resolve(makeDefinition()),
         workspaceSessionID: workspace,
         runtimeSessionID: runtime,

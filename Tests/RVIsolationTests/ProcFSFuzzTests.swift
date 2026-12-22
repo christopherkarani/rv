@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
@@ -12,36 +13,13 @@ import Testing
 /// so a libFuzzer crash file replays here through `violations(_:)`.
 @Suite("ProcFS fuzz")
 struct ProcFSFuzzTests {
-    /// SplitMix64 seeded by FNV-1a of the input, so every choice a case
-    /// makes beyond its bytes is a function of them.
-    struct Mix {
-        var state: UInt64
-
-        init(_ bytes: [UInt8]) {
-            var hash: UInt64 = 0xCBF2_9CE4_8422_2325
-            for byte in bytes {
-                hash ^= UInt64(byte)
-                hash &*= 0x0000_0100_0000_01B3
-            }
-            state = hash
-        }
-
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-    }
-
     /// One input: `[selector][payload]`. The selector (mod 6) picks the
     /// reader: `stat`, `status`, a socket table, `mountinfo`, an io_uring
     /// `fdinfo`, or one `fd` link. Empty means no property was broken.
     static func violations(_ bytes: [UInt8]) -> [String] {
         guard let selector = bytes.first else { return [] }
         let payload = Array(bytes.dropFirst())
-        var mix = Mix(bytes)
+        var mix = SplitMix64(fnv1aOf: bytes)
         switch selector % 6 {
         case 0: return stat(payload, &mix)
         case 1: return status(payload)
@@ -70,7 +48,7 @@ struct ProcFSFuzzTests {
 
     /// `comm` is the process's to choose. Whatever it is, the fields after
     /// it are the kernel's; and a `stat` cut short anywhere is refused.
-    static func stat(_ payload: [UInt8], _ mix: inout Mix) -> [String] {
+    static func stat(_ payload: [UInt8], _ mix: inout SplitMix64) -> [String] {
         var broken: [String] = []
         if let parsed = ProcFSParse.stat(payload), ProcFSParse.start(ticks: parsed.startTicks, hz: 100) == nil {
             broken.append("a parsed stat has no start time")
@@ -110,7 +88,7 @@ struct ProcFSFuzzTests {
     /// address words; a match is a held row of the connection; row order
     /// does not matter; and one more row can only make a match "cannot
     /// tell", never a different socket.
-    static func sockets(_ payload: [UInt8], _ mix: inout Mix) -> [String] {
+    static func sockets(_ payload: [UInt8], _ mix: inout SplitMix64) -> [String] {
         var broken: [String] = []
         let little = ProcFSParse.sockets(payload, littleEndian: true)
         let big = ProcFSParse.sockets(payload, littleEndian: false)
@@ -253,7 +231,7 @@ struct ProcFSFuzzTests {
     @Test(.timeLimit(.minutes(2)))
     func mutatedInputsKeepEveryProperty() {
         let budget = FuzzBudget.resolve(defaultSeed: 0x9B0C_F500_0001, defaultIterations: 8_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var failures: [String] = []
         for _ in 0..<budget.iterations {
             let bytes = FuzzMutator.mutate(

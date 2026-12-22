@@ -225,7 +225,7 @@ public enum PolicyGate {
             Deny(ruleID: deny.ruleID, reason: deny.reason + " " + denylistRecoveryText),
             matched: matched
         )
-        return held
+        return VerdictFloor.hold(result, held)
     }
 
     private static func allowDecision(

@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 
 @testable import RVDomain
@@ -121,7 +122,7 @@ struct GraphQLOperationReaderTests {
     }
 
     @Test func survivesMutatedQueries() {
-        var generator = SplitMix(seed: 42)
+        var generator = SplitMix64(seed: 42)
         let seed = Array("mutation M($i: X!) { a: mergePullRequest(input: $i) @skip(if: false) { b ...F } } fragment F on Y { c }".utf8)
         let alphabet = Array("{}()[]:.@$\"#\n ,!=|abcmutation".utf8)
         for _ in 0..<3000 {

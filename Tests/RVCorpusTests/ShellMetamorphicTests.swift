@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 import RVDomain
 import RVEngine
@@ -46,7 +47,7 @@ struct ShellMetamorphicTests {
         #expect(seeds.count >= 150, "expected at least 150 denied seed rows, got \(seeds.count)")
         #expect(seeds.filter { $0.words != nil }.count >= 60, "too few seeds get word-level rewrites")
         let budget = FuzzBudget.resolve(defaultSeed: 0x5EED_0A01, defaultIterations: 1)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var findings = MetamorphicFindings()
         for seed in seeds {
             let candidates = seed.candidates()
@@ -70,7 +71,7 @@ struct ShellMetamorphicTests {
         let harness = try StressHarness.dayOne()
         let seeds = try Self.seeds(harness)
         let budget = FuzzBudget.resolve(defaultSeed: 0x5EED_0A02, defaultIterations: 2_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var findings = MetamorphicFindings()
         for _ in 0..<budget.iterations {
             let seed = seeds.randomElement(using: &random)!

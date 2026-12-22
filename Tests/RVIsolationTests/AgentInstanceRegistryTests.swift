@@ -14,7 +14,7 @@ private func makeRegistryDefinition(
     authorityCeiling: AgentAuthority = AgentAuthority(scopes: ["fs.read", "shell"])
 ) -> AgentDefinition {
     AgentDefinition(
-        id: AgentDefinitionID(rawValue: id),
+        id: AgentDefinitionID(unchecked: id),
         displayName: "Test",
         blurb: "",
         executableRequirement: ExecutableRequirement(allowsUnsigned: true),

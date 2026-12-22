@@ -433,7 +433,7 @@ import RVDomain
                     home: home,
                     now: now,
                     rootPath: root.path,
-                    packIDs: [PackID(rawValue: "no.such.pack")]
+                    packIDs: [PackID(unchecked: "no.such.pack")]
                 )
             )
         }

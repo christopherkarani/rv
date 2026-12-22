@@ -166,7 +166,7 @@ import RVDomain
 
 @Test func classify_rejectsEnabledPacksThatCannotWarmCore() {
     #expect(throws: ScanClassifyError.packsUnavailable) {
-        try ScanClassify(enabledPacks: [PackID(rawValue: "no.such.pack")])
+        try ScanClassify(enabledPacks: [PackID(unchecked: "no.such.pack")])
     }
 }
 

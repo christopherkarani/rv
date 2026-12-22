@@ -52,7 +52,7 @@ enum ProtectView {
             rows.first { $0.id.rawValue == entry.pack }.map { PackDisplay.name($0.id, fallback: $0.name) }
         }
         let next = found.first.flatMap { entry -> String? in
-            let id = PackID(rawValue: entry.pack)
+            guard let id = PackID(rawValue: entry.pack) else { return nil }
             // The name people say (`terraform`) over the shortest (`tofu`).
             let said = PackDisplay.name(id, fallback: rows.first { $0.id == id }?.name ?? "").lowercased()
             if let tools, case .found(let target) = tools.resolve(said), target.packID == id { return said }

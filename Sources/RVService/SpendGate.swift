@@ -81,7 +81,9 @@ package final class SpendGate: Sendable {
         guard let stop else { return result }
         switch result.outcome {
         case .quickRejected, .plain, .safeOnly, .hit:
-            return EvaluationResult(outcome: .deny(stop, matched: nil), matchingView: result.matchingView, analysis: result.analysis)
+            return VerdictFloor.hold(
+                result,
+                EvaluationResult(outcome: .deny(stop, matched: nil), matchingView: result.matchingView, analysis: result.analysis))
         case .deny, .indeterminate:
             return result
         }

@@ -1,3 +1,4 @@
+import RVTestLaws
 import Testing
 @testable import RVEngine
 import Foundation
@@ -57,6 +58,14 @@ let tokenizers = [
     Tokenizer(name: "grantKeyTokens") { ShellPipeline.grantKeyTokens($0) },
     Tokenizer(name: "tokenize") { ShellPipeline.tokenize($0) },
 ]
+
+private func parityHolds(_ input: String) -> Bool {
+    let legacy = legacyTokenizeCommand(input)
+    let tokens = ShellPipeline.grantKeyTokens(input)
+    return tokens.map(\.lexeme) == legacy.map(\.decoded)
+        && tokens.map(\.wasQuoted) == legacy.map(\.wasQuoted)
+        && tokens.map(\.wasAnsiC) == legacy.map(\.wasAnsiC)
+}
 
 private func expectParity(
     _ input: String,
@@ -203,27 +212,6 @@ private let parityCorpus: [String] = [
 
 // MARK: - Property tests (seeded, deterministic)
 
-private struct XorShift64: Sendable {
-    var state: UInt64
-
-    mutating func next() -> UInt64 {
-        var x = state
-        x ^= x << 13
-        x ^= x >> 7
-        x ^= x << 17
-        state = x == 0 ? 0x9E37_79B9_7F4A_7C15 : x
-        return state
-    }
-
-    mutating func nextInt(upperBound: Int) -> Int {
-        Int(next() % UInt64(upperBound))
-    }
-
-    mutating func nextElement<T>(_ array: [T]) -> T {
-        array[nextInt(upperBound: array.count)]
-    }
-}
-
 @Suite struct ShellPipelineTokenPropertyTests {
     /// Round-trip: re-emitting lexemes (quoting words with whitespace,
     /// newlines as newlines) and retokenizing yields identical tokens.
@@ -232,7 +220,7 @@ private struct XorShift64: Sendable {
     /// parse-based `tokenize` rightly reads these texts differently.
     @Test(arguments: [tokenizers[0]])
     func tokenize_roundTrip(tokenize: Tokenizer) {
-        var rng = XorShift64(state: 0x29F1_8C88_543A_9B11)
+        var rng = SplitMix64(seed: 0x29F1_8C88_543A_9B11)
         for _ in 0..<500 {
             let lexemes = randomLexemes(rng: &rng)
             let emitted = emit(lexemes: lexemes, rng: &rng, trailingSeparator: true)
@@ -253,18 +241,20 @@ private struct XorShift64: Sendable {
 
     /// Differential fuzz: randomized adversarial inputs give the grant-key
     /// tokens of the legacy byte loop on lexeme and both provenance flags.
+    /// A failure is shrunk to the fewest pieces that still disagree.
     @Test func grantKeyTokens_differentialParity() {
-        var rng = XorShift64(state: 0xC0FF_EE11_1979_0109)
         let alphabet = Array("aZ0-_/. ").map(String.init)
             + ["\"", "'", "$", "(", ")", "`", "\t", "\n", "\r", ";", "|", "&", "<", ">",
                "$(", "$'", "''", "\"\"", "é", "世"]
-        for _ in 0..<2000 {
-            let count = rng.nextInt(upperBound: 41)
-            var input = ""
-            for _ in 0..<count {
-                input += rng.nextElement(alphabet)
-            }
-            expectParity(input)
+        let inputs = Gen.element(of: alphabet).array(count: 0...40)
+        let found = Property.counterexample(
+            inputs, seed: 0xC0FF_EE11_1979_0109, iterations: 2000, shrink: Shrink.array
+        ) { pieces in
+            parityHolds(pieces.joined())
+        }
+        if let found {
+            Issue.record("grant-key tokens differ from the legacy byte loop: \(found)")
+            expectParity(found.value.joined())
         }
     }
 }
@@ -272,16 +262,16 @@ private struct XorShift64: Sendable {
 /// Random lexemes over a metachar-safe alphabet: no quote characters, so
 /// double-quoting words with whitespace re-emits them losslessly. May
 /// include interior spaces and empty words to exercise quoting on re-emit.
-private func randomLexemes(rng: inout XorShift64) -> [String] {
+private func randomLexemes(rng: inout SplitMix64) -> [String] {
     let pieces = ["a", "Z", "0", "-", "_", ".", "/", "=", ":", ",", "+", "@", "%",
                   "$", "(", ")", "`", ";", "|", "&", "<", ">", "{", "}", "é", "世"]
-    let count = rng.nextInt(upperBound: 7)
+    let count = rng.below(7)
     return (0..<count).map { _ in
-        if rng.nextInt(upperBound: 20) == 0 { return "" }
+        if rng.below(20) == 0 { return "" }
         var word = ""
-        for _ in 0..<rng.nextInt(upperBound: 8) {
-            word += rng.nextElement(pieces)
-            if rng.nextInt(upperBound: 12) == 0 { word += " " }
+        for _ in 0..<rng.below(8) {
+            word += pieces[rng.below(pieces.count)]
+            if rng.below(12) == 0 { word += " " }
         }
         return word.trimmingCharacters(in: [" "])
     }
@@ -292,7 +282,7 @@ private func randomLexemes(rng: inout XorShift64) -> [String] {
 /// collapse, matching the tokenizer), plus the literal lexemes.
 private func emit(
     lexemes: [String],
-    rng: inout XorShift64,
+    rng: inout SplitMix64,
     trailingSeparator: Bool,
     newlineSeparators: Bool = true
 ) -> (text: String, expected: [String]) {
@@ -305,7 +295,7 @@ private func emit(
     var expected: [String] = []
     for (index, lexeme) in lexemes.enumerated() {
         if index > 0 {
-            let separator = rng.nextElement(separators)
+            let separator = separators[rng.below(separators.count)]
             out += separator
             if separatorHasNewline(separator) {
                 expected.append("\n")
@@ -314,8 +304,8 @@ private func emit(
         out += quoteIfNeeded(lexeme)
         expected.append(lexeme)
     }
-    if trailingSeparator, rng.nextInt(upperBound: 4) == 0 {
-        let separator = rng.nextElement(separators)
+    if trailingSeparator, rng.below(4) == 0 {
+        let separator = separators[rng.below(separators.count)]
         out += separator
         if separatorHasNewline(separator) {
             expected.append("\n")

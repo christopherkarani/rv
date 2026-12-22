@@ -256,7 +256,7 @@ struct LinuxResidualCoverageTests {
         }
 
         let unknown = await runtime.dispatch(
-            IPCRequest(method: .setPackEnabled(SetPackEnabledParams(id: PackID(rawValue: "core.unknown"), enabled: false)))
+            IPCRequest(method: .setPackEnabled(SetPackEnabledParams(id: PackID(unchecked: "core.unknown"), enabled: false)))
         )
         // Owner-mutation dispatch stays denied: the gate rejects before
         // the unknown pack is even looked up.

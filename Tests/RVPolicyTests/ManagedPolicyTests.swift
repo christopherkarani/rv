@@ -40,7 +40,7 @@ struct ManagedPolicyTests {
     @Test func gateRequiresPacksAndStrictSafety() throws {
         let policy = try ManagedPolicy.decode(Data(
             #"{"version":1,"gate":{"requirePacks":["cloud.aws","database.sqlite"],"safety":"strict"}}"#.utf8)).get()
-        #expect(policy.gate.requirePacks == [PackID(rawValue: "cloud.aws"), PackID(rawValue: "database.sqlite")])
+        #expect(policy.gate.requirePacks == [PackID(unchecked: "cloud.aws"), PackID(unchecked: "database.sqlite")])
         #expect(policy.gate.requireStrictSafety)
         let empty = try ManagedPolicy.decode(Data(#"{"version":1}"#.utf8)).get()
         #expect(empty.gate.requirePacks.isEmpty)

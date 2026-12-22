@@ -163,7 +163,7 @@ private func operatorSelection(_ tree: ContainmentTree, executable: String) thro
     ])
     let definitions = try AgentDefinitionStore.decode(document, resourcePolicy: policy).get()
     return try AgentLaunchSelection.resolveNamed(
-        id: AgentDefinitionID(rawValue: "identity-fixture"), definitions: definitions,
+        id: AgentDefinitionID(unchecked: "identity-fixture"), definitions: definitions,
         project: tree.workspaceURL.path
     ).get()
 }

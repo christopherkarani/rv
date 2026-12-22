@@ -41,12 +41,12 @@ struct FakeFoundationModelsReviewer: ActionReviewer {
 
 enum ShadowReviewFixtures {
     static let fallbackDeny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "core.git"), pattern: "force-push"),
+        ruleID: RuleID(pack: PackID(unchecked: "core.git"), pattern: "force-push"),
         reason: "Force-push to a shared branch needs a human or a qualified review."
     )
 
     static let hardDeny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "core.git"), pattern: "reset-hard"),
+        ruleID: RuleID(pack: PackID(unchecked: "core.git"), pattern: "reset-hard"),
         reason: "git reset --hard destroys uncommitted changes."
     )
 

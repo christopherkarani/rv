@@ -15,7 +15,8 @@ public func rvFuzzProcFS(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {
 /// Identical in ProcFSFuzzTests.
 enum ProcFSProperties {
     /// SplitMix64 seeded by FNV-1a of the input, so every choice a case
-    /// makes beyond its bytes is a function of them.
+    /// makes beyond its bytes is a function of them. The twin uses
+    /// `RVTestLaws.SplitMix64(fnv1aOf:)`, which must stay identical.
     struct Mix {
         var state: UInt64
 

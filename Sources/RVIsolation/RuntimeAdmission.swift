@@ -1022,7 +1022,7 @@ final class RuntimeAdmissionSession: Sendable {
         authorization: RuntimeAdmissionAuthorization,
         result: RuntimeAdmissionResult
     ) -> RuntimeAdmissionEvent {
-        let http = httpAudit(of: park.pending.action)
+        let http = RuntimeHTTPEvidence(of: park.pending.action)
         return RuntimeAdmissionEvent(
             session: binding?.session.id.rawValue.uuidString,
             requestID: park.requestID.rawValue.uuidString,
@@ -1030,10 +1030,7 @@ final class RuntimeAdmissionSession: Sendable {
             authorization: authorization,
             executionAttempted: false,
             result: result,
-            httpMethod: http?.method,
-            httpDestination: http?.destination,
-            httpAddress: http?.address,
-            httpQueryPresent: http?.queryPresent,
+            http: http,
             workspace: binding?.session.workspaceSessionID.rawValue.uuidString)
     }
 
@@ -1049,24 +1046,6 @@ final class RuntimeAdmissionSession: Sendable {
             agent?.instance.id.rawValue.uuidString
             ?? binding?.agentInstanceID?.rawValue.uuidString
         event.agentDefinition = agent?.instance.definitionID.rawValue
-    }
-
-    private struct ParkedHTTPAudit {
-        var method: String
-        var destination: String
-        var address: String?
-        var queryPresent: Bool
-    }
-
-    /// HTTP audit fields for one park outcome. Mirrors the gate's private
-    /// `httpAudit`: method, query-stripped resource, address, query flag.
-    private func httpAudit(of action: ProposedAction) -> ParkedHTTPAudit? {
-        guard case .http(let http) = action else { return nil }
-        return ParkedHTTPAudit(
-            method: http.method.rawValue,
-            destination: http.destination.auditedResource,
-            address: http.destination.address?.presentation,
-            queryPresent: http.destination.query != nil)
     }
 
     /// Queues one finished answer for the watch thread to write. Dropped
@@ -1269,10 +1248,7 @@ final class RuntimeAdmissionSession: Sendable {
                 authorization: outcome.0,
                 executionAttempted: false,
                 result: outcome.1,
-                httpMethod: base.httpMethod,
-                httpDestination: base.httpDestination,
-                httpAddress: base.httpAddress,
-                httpQueryPresent: base.httpQueryPresent,
+                http: base.http,
                 workspace: base.workspace,
                 agentInstance: base.agentInstance,
                 agentDefinition: base.agentDefinition
@@ -1392,7 +1368,7 @@ private func admissionResponse(
     case .http(.success(let receipt)):
         event.executionAttempted = true
         event.result = .http(receipt.status)
-        event.httpStatus = receipt.status
+        event.http?.status = receipt.status
         response = .http(receipt)
     case .http(.failure(.notOpened(let reason))):
         event.executionAttempted = false
@@ -1407,7 +1383,7 @@ private func admissionResponse(
         event.executionAttempted = true
         event.result = .httpFailed(RuntimeAdmissionHTTPFailureKind(failure))
         if case .redirect(let status, _) = failure {
-            event.httpStatus = status
+            event.http?.status = status
         }
         response = .httpFailed(failure)
     }

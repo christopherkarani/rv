@@ -398,7 +398,7 @@ struct AgentDefinitionStoreTests {
             resourcePolicy: Self.resources()
         ).get()
         let named = try #require(
-            set.definition(id: AgentDefinitionID(rawValue: "claude"))
+            set.definition(id: AgentDefinitionID(unchecked: "claude"))
         )
         #expect(snapshot.definition.id != named.id)
         #expect(named.credentialBindings.isEmpty == false)

@@ -38,7 +38,7 @@ struct BoxRuntimeIdentityTests {
         }
         #expect(instance(BoxRuntimeIdentity.definition(host: .claude)).cameThroughPermit == false)
         let named = AgentDefinition(
-            id: AgentDefinitionID(rawValue: "claude"), displayName: "Claude", blurb: "",
+            id: AgentDefinitionID(unchecked: "claude"), displayName: "Claude", blurb: "",
             executableRequirement: ExecutableRequirement(allowsUnsigned: true), hookHost: .claude, agentTag: "claude",
             resourceProfile: RuntimeResourceProfile(id: "p", projects: []), credentialBindings: [],
             requiredAssurance: .launchObserved, authorityCeiling: .none)

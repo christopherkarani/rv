@@ -21,7 +21,7 @@ private struct AcceptingEngine: PatternEngine {
 
 @Test func enableCompileGate_rejectsUncompilableCritical() {
     let pack = PackSnapshot(
-        id: PackID(rawValue: "database.sqlite"),
+        id: PackID(unchecked: "database.sqlite"),
         name: "SQLite",
         description: "test",
         keywords: ["drop"],
@@ -45,7 +45,7 @@ private struct AcceptingEngine: PatternEngine {
 
 @Test func enableCompileGate_allowsMediumMissAndCompilableCritical() {
     let pack = PackSnapshot(
-        id: PackID(rawValue: "database.sqlite"),
+        id: PackID(unchecked: "database.sqlite"),
         name: "SQLite",
         description: "test",
         keywords: ["drop"],

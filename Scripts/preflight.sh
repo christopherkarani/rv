@@ -83,6 +83,8 @@ Available checks:
   test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
   disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
   lock-body-length      withLock closures stay short; logic lives in the guarded value (ratchet)
+  rule-name-sniff       No substring tests on rule/pack names outside RuleEffect.swift (ratchet)
+  floor-shape           EvaluationResult -> EvaluationResult functions return VerdictFloor.hold (ratchet)
   silent-skips          No bare return or printed skip marker on an environment check in Tests
   concurrency-style     NSLock/NSCondition, queue.sync and @unchecked *Box classes only go down
   unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
@@ -97,6 +99,9 @@ Available checks:
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
   no-rank-int           Verdict/mode order is one Comparable, not Int rank tables
   error-description     An Error with a computed message/reason/text property is CustomStringConvertible
+  one-test-rng          Tests draw randomness from RVTestLaws.SplitMix64, no private copies
+  stringly-id           Stored String ids/sessions/digests in RVDomain/RVPolicy/RVEngine only go down
+  flag-soup             Functions with 4+ Bool state locals only go down (ratchet)
 EOF
 }
 
@@ -761,6 +766,8 @@ ALL_CHECKS=(
   allow-sites
   unsafe-total
   test-force-unwrap
+  rule-name-sniff
+  floor-shape
   disabled-tests
   silent-skips
   concurrency-style
@@ -777,6 +784,9 @@ ALL_CHECKS=(
   no-rank-int
   error-description
   lock-body-length
+  one-test-rng
+  stringly-id
+  flag-soup
 )
 
 run_check() {
@@ -818,6 +828,8 @@ run_check() {
     allow-sites) check_agent_rule allow-sites ;;
     unsafe-total) check_agent_rule unsafe-total ;;
     test-force-unwrap) check_agent_rule test-force-unwrap ;;
+    rule-name-sniff) check_agent_rule rule-name-sniff ;;
+    floor-shape) check_agent_rule floor-shape ;;
     disabled-tests) check_agent_rule disabled-tests ;;
     silent-skips) check_agent_rule silent-skips ;;
     concurrency-style) check_agent_rule concurrency-style ;;
@@ -834,6 +846,9 @@ run_check() {
     comparable-law) check_agent_rule comparable-law ;;
     no-rank-int) check_agent_rule no-rank-int ;;
     error-description) check_agent_rule error-description ;;
+    one-test-rng) check_agent_rule one-test-rng ;;
+    stringly-id) check_agent_rule stringly-id ;;
+    flag-soup) check_agent_rule flag-soup ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

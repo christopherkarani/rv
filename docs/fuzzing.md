@@ -70,6 +70,12 @@ RV_FUZZ_SEED=42 RV_FUZZ_ITERATIONS=200000 swift test --filter 'Fuzz'
 
 A failure message names the seed and the input as `base64:…`.
 
+The mutator, budget and generator are shared: `FuzzMutator`, `FuzzBudget`
+and `SplitMix64` in `Tests/RVTestLaws` (preflight `one-test-rng` refuses a
+private generator in a test). Property tests that are not byte fuzzing use
+`Gen`, `Shrink` and `Property.counterexample` from the same target, which
+shrink a failure to a smallest input before reporting it.
+
 ## libFuzzer
 
 The C hook harness is plain clang (needs compiler-rt; on Ubuntu

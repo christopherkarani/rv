@@ -47,7 +47,7 @@ import RVPacks
         #expect(throws: PacksCommandError.unknownID(.id(PackID(rawValue: "windows.filesystem")))) {
             _ = try PacksFacade.enable(home: home, ids: ["windows.filesystem"])
         }
-        #expect(throws: PacksCommandError.unknownID(.id(PackID(rawValue: "paranoid")))) {
+        #expect(throws: PacksCommandError.unknownID(.id(PackID(unchecked: "paranoid")))) {
             _ = try PacksFacade.enable(home: home, ids: ["paranoid"])
         }
         let after = try PacksConfigStore.load(home: home)
@@ -170,7 +170,7 @@ import RVPacks
         )
         let ids = try PacksFacade.effectiveIDs(home: home)
         #expect(Set(dayOnePackIDs).isSubset(of: Set(ids)))
-        #expect(ids.contains(PackID(rawValue: "database.sqlite")))
+        #expect(ids.contains(PackID(unchecked: "database.sqlite")))
     }
 
     @Test func tokenRoundTrip_persistsOperatorStringsVerbatim() throws {
@@ -183,7 +183,7 @@ import RVPacks
             .category("database"),
             .id(PackID(rawValue: "strict_git")),
         ])
-        _ = try PacksFacade.disable(home: home, selections: [.id(PackID(rawValue: "core.git"))])
+        _ = try PacksFacade.disable(home: home, selections: [.id(PackID(unchecked: "core.git"))])
 
         let text = try String(contentsOf: url, encoding: .utf8)
         let config = PacksConfigStore.parse(text)

@@ -18,9 +18,9 @@ import Testing
 }
 
 @Test func packID_rawValueInit_isNonFailable() {
-    let pack = PackID(rawValue: "core.git")
+    let pack = PackID(unchecked: "core.git")
     #expect(pack.rawValue == "core.git")
-    let invalid = PackID(rawValue: "Core.Git")
+    let invalid = PackID(unchecked: "Core.Git")
     #expect(invalid.rawValue == "Core.Git")
 }
 
@@ -31,14 +31,14 @@ import Testing
 }
 
 @Test func packID_codableIsJSONString() throws {
-    let pack = PackID(rawValue: "core.git")
+    let pack = PackID(unchecked: "core.git")
     let data = try JSONEncoder().encode(pack)
     #expect(String(data: data, encoding: .utf8) == "\"core.git\"")
     #expect(try JSONDecoder().decode(PackID.self, from: data) == pack)
 }
 
 @Test func ruleID_isPackColonPattern() {
-    let rule = RuleID(pack: PackID(rawValue: "core.git"), pattern: "reset-hard")
+    let rule = RuleID(pack: PackID(unchecked: "core.git"), pattern: "reset-hard")
     #expect(rule.rawValue == "core.git:reset-hard")
     #expect(rule.slashDisplay == "core.git/reset-hard")
     #expect(RuleID(rawValue: "core.git:reset-hard")?.pattern == "reset-hard")

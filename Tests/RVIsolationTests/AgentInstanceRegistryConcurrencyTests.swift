@@ -7,7 +7,7 @@ import Testing
 
 private func stressDefinition() -> AgentDefinition {
     AgentDefinition(
-        id: AgentDefinitionID(rawValue: "claude"),
+        id: AgentDefinitionID(unchecked: "claude"),
         displayName: "Test",
         blurb: "",
         executableRequirement: ExecutableRequirement(allowsUnsigned: true),

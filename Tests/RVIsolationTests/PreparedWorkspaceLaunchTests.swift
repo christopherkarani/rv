@@ -38,7 +38,7 @@ private func preparedDefinition(
     keychain: [RuntimeResourceProfile.KeychainEntry] = []
 ) -> AgentDefinition {
     AgentDefinition(
-        id: AgentDefinitionID(rawValue: id),
+        id: AgentDefinitionID(unchecked: id),
         displayName: "Prepared agent",
         blurb: "",
         executableRequirement: requirement,

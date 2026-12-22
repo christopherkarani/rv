@@ -62,42 +62,122 @@ public struct PolicyLoadStatus: Sendable, Equatable, Codable {
         }
     }
 
-    public var state: State
-    public var failure: Failure?
-    /// Why the failing step's file was refused; nil when loaded.
-    public var problem: Problem?
-    /// Nil without a machine config directory (no HOME), or when loading failed.
-    public var machine: Layer?
-    /// Nil without a workspace, or when loading failed.
-    public var repo: Layer?
-    /// Rules in `ceiling.toml`; nil when there is none or loading failed.
-    public var ceilingRuleCount: Int?
-    /// Merged typed rules evaluation enforces; nil when loading failed.
-    public var effectiveRuleCount: Int?
+    /// What the load did. A loaded status carries its layers; a failed one
+    /// carries the step that threw and why. "Loaded, with a failure" and
+    /// "failed, with layers" do not exist.
+    public enum Outcome: Sendable, Equatable {
+        case loaded(Loaded)
+        /// The step that threw, and why its file was refused when rv
+        /// could say (a fixed set, never file content).
+        case failed(Failure, Problem?)
+    }
+
+    /// The documents a successful load reads.
+    public struct Loaded: Sendable, Equatable {
+        /// Nil without a machine config directory (no HOME).
+        public var machine: Layer?
+        /// Nil without a workspace.
+        public var repo: Layer?
+        /// Rules in `ceiling.toml`; nil when there is none.
+        public var ceilingRuleCount: Int?
+        /// Merged typed rules evaluation enforces.
+        public var effectiveRuleCount: Int?
+
+        public init(machine: Layer? = nil, repo: Layer? = nil, ceilingRuleCount: Int? = nil, effectiveRuleCount: Int? = nil) {
+            self.machine = machine
+            self.repo = repo
+            self.ceilingRuleCount = ceilingRuleCount
+            self.effectiveRuleCount = effectiveRuleCount
+        }
+    }
+
+    public var outcome: Outcome
     /// The machine config directory this load read.
     public var configDirectory: String?
     /// The workspace whose `.rv/policy.toml` this load read.
     public var workspace: String?
 
-    public init(
-        state: State,
-        failure: Failure? = nil,
-        problem: Problem? = nil,
-        machine: Layer? = nil,
-        repo: Layer? = nil,
-        ceilingRuleCount: Int? = nil,
-        effectiveRuleCount: Int? = nil,
-        configDirectory: String? = nil,
-        workspace: String? = nil
-    ) {
-        self.state = state
-        self.failure = failure
-        self.problem = problem
-        self.machine = machine
-        self.repo = repo
-        self.ceilingRuleCount = ceilingRuleCount
-        self.effectiveRuleCount = effectiveRuleCount
+    public init(_ outcome: Outcome, configDirectory: String? = nil, workspace: String? = nil) {
+        self.outcome = outcome
         self.configDirectory = configDirectory
         self.workspace = workspace
+    }
+
+    public static func loaded(_ loaded: Loaded, configDirectory: String? = nil, workspace: String? = nil) -> Self {
+        Self(.loaded(loaded), configDirectory: configDirectory, workspace: workspace)
+    }
+
+    public static func failed(
+        _ failure: Failure, problem: Problem? = nil, configDirectory: String? = nil, workspace: String? = nil
+    ) -> Self {
+        Self(.failed(failure, problem), configDirectory: configDirectory, workspace: workspace)
+    }
+
+    // Read-only projections, for readers and the flat wire shape.
+
+    public var state: State {
+        if case .loaded = outcome { return .loaded }
+        return .failed
+    }
+
+    public var failure: Failure? {
+        if case .failed(let failure, _) = outcome { return failure }
+        return nil
+    }
+
+    /// Why the failing step's file was refused; nil when loaded.
+    public var problem: Problem? {
+        if case .failed(_, let problem) = outcome { return problem }
+        return nil
+    }
+
+    private var loadedLayers: Loaded? {
+        if case .loaded(let loaded) = outcome { return loaded }
+        return nil
+    }
+
+    public var machine: Layer? { loadedLayers?.machine }
+    public var repo: Layer? { loadedLayers?.repo }
+    public var ceilingRuleCount: Int? { loadedLayers?.ceilingRuleCount }
+    public var effectiveRuleCount: Int? { loadedLayers?.effectiveRuleCount }
+
+    // The wire stays the flat object it always was (`rv.ipc.v1`, SDK
+    // vectors). A failed status with no failure step is refused, not
+    // guessed; layer fields on a failed status are ignored.
+    enum CodingKeys: String, CodingKey {
+        case state, failure, problem, machine, repo, ceilingRuleCount, effectiveRuleCount, configDirectory, workspace
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        configDirectory = try container.decodeIfPresent(String.self, forKey: .configDirectory)
+        workspace = try container.decodeIfPresent(String.self, forKey: .workspace)
+        switch try container.decode(State.self, forKey: .state) {
+        case .loaded:
+            outcome = .loaded(Loaded(
+                machine: try container.decodeIfPresent(Layer.self, forKey: .machine),
+                repo: try container.decodeIfPresent(Layer.self, forKey: .repo),
+                ceilingRuleCount: try container.decodeIfPresent(Int.self, forKey: .ceilingRuleCount),
+                effectiveRuleCount: try container.decodeIfPresent(Int.self, forKey: .effectiveRuleCount)))
+        case .failed:
+            guard let failure = try container.decodeIfPresent(Failure.self, forKey: .failure) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .failure, in: container, debugDescription: "a failed policy load names the step that failed")
+            }
+            outcome = .failed(failure, try container.decodeIfPresent(Problem.self, forKey: .problem))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(state, forKey: .state)
+        try container.encodeIfPresent(failure, forKey: .failure)
+        try container.encodeIfPresent(problem, forKey: .problem)
+        try container.encodeIfPresent(machine, forKey: .machine)
+        try container.encodeIfPresent(repo, forKey: .repo)
+        try container.encodeIfPresent(ceilingRuleCount, forKey: .ceilingRuleCount)
+        try container.encodeIfPresent(effectiveRuleCount, forKey: .effectiveRuleCount)
+        try container.encodeIfPresent(configDirectory, forKey: .configDirectory)
+        try container.encodeIfPresent(workspace, forKey: .workspace)
     }
 }

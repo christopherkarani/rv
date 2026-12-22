@@ -28,7 +28,7 @@ func writeGuardConfig(_ home: HomeDirectory, _ json: String) throws {
 struct ProtectCommandTests {
     /// rvd stands in: it stops a command only with `pack` on.
     static func rvdStops(_ pack: String) -> @Sendable (String) -> ProtectProbeAnswer {
-        { _ in .stopped(rule: RuleID(pack: PackID(rawValue: pack), pattern: "test")) }
+        { _ in .stopped(rule: RuleID(pack: PackID(unchecked: pack), pattern: "test")) }
     }
 
     /// The screen's words with every `[0.4s]` timing dropped.
@@ -176,7 +176,7 @@ struct ProtectCommandTests {
         }
         #expect(capture.stderr.contains("needs owner authentication"))
         #expect(try Data(contentsOf: PacksConfigStore.configURL(home: home)) == before)
-        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")))
+        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(unchecked: "database.redis")))
     }
 
     @Test func protect_off_withTheOwner_turnsItOff() async throws {
@@ -394,7 +394,7 @@ struct ProtectCommandTests {
             let capture = CLIOutputCapture()
             try await withCLIProcess(home: home, output: capture) { try await Protect.parse(words).run() }
             #expect(capture.stderr.isEmpty, "\(words)")
-            #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: id)), "\(words)")
+            #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(unchecked: id)), "\(words)")
         }
         // Off still needs the owner, and reads the joined name.
         let request = try ProtectRequest(words: ["docker", "off", "compose"])

@@ -560,7 +560,7 @@ public enum JudgeRuntime {
         )
         // The lean list's scan reads them (`LeanStops.cantCheck`).
         floored.headReadings = result.headReadings
-        return floored
+        return VerdictFloor.hold(result, floored)
     }
 
     /// `unavailable` is the packs-only floor, an allow without a judge. It
@@ -828,12 +828,12 @@ public enum JudgeRuntime {
             ruleID: (isBlock ? JudgeRule.block : JudgeRule.review).ruleID,
             reason: reason
         )
-        return EvaluationResult(
+        return VerdictFloor.hold(result, EvaluationResult(
             outcome: .deny(deny, matched: nil),
             matchingView: result.matchingView,
             analysis: result.analysis,
             boundReview: isBlock ? .deny(deny) : nil
-        )
+        ))
     }
 
     /// Which result a judge-log row describes: the enforced verdict, or the

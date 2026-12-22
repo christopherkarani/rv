@@ -12,7 +12,7 @@ import RVPolicy
 @Suite("Owner-scoped packs")
 struct OwnerScopedPacksTests {
     private let dropTable = ShellCommand(rawValue: "DROP TABLE users")
-    private let sqlite = PackID(rawValue: "database.sqlite")
+    private let sqlite = PackID(unchecked: "database.sqlite")
 
     private func runtimeWithSQLiteEnabled() throws -> (ServiceRuntime, URL) {
         let homeURL = try isolatedHomeDirectory()

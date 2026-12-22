@@ -12,7 +12,7 @@ import RVPolicy
 /// uncovered rebuild, and post-`setPackEnabled` visibility live behind
 /// that one interface.
 struct LiveCompileSetTests {
-    private let sqlite = PackID(rawValue: "database.sqlite")
+    private let sqlite = PackID(unchecked: "database.sqlite")
 
     @Test func uncoveredWantedRebuildsBeforeDoorIsUsed() async throws {
         let home = try compileSetHome()
@@ -84,7 +84,7 @@ struct LiveCompileSetTests {
             home: home,
             uptimeNanoseconds: { uptime.now }
         )
-        let missing = PackID(rawValue: "nope.missing")
+        let missing = PackID(unchecked: "nope.missing")
 
         // First uncovered ask attempts a rebuild (catalog reload).
         _ = set.readyDoor(wanted: WalkedPackIDs(ids: [missing]))

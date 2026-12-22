@@ -816,7 +816,7 @@ private extension PendingApprovalLedgerTests {
             continuation: continuation,
             timeoutPolicy: timeoutPolicy,
             ttl: ttl,
-            payloadDigest: payloadDigest.map(ContentPayloadDigest.init(rawValue:))
+            payloadDigest: payloadDigest.map(ContentPayloadDigest.init(unchecked:))
         )
     }
 

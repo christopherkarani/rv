@@ -31,6 +31,21 @@ public func applyGitSemantics(
     enabledPacks: [PackID] = dayOnePackIDs,
     policy: EffectiveActionPolicy = .empty
 ) -> EvaluationResult {
+    VerdictFloor.hold(
+        pack,
+        proposedGitSemantics(
+            pack: pack, analysis: analysis, command: command, context: context,
+            enabledPacks: enabledPacks, policy: policy))
+}
+
+private func proposedGitSemantics(
+    pack: EvaluationResult,
+    analysis: SemanticAnalysis,
+    command: ShellCommand,
+    context: GitAnalysisWorld,
+    enabledPacks: [PackID],
+    policy: EffectiveActionPolicy
+) -> EvaluationResult {
     if let floored = pack.packFloor(attaching: analysis) {
         return floored
     }
