@@ -70,6 +70,7 @@ Available checks:
   unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
   core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
   core-purity           No Date()/FileManager/ProcessInfo in RVDomain/RVPacks (ratchet)
+  clock-injected        No Date()/Date.now in RVDomain or RVPolicy, default arguments included
   hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
   agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
@@ -78,7 +79,6 @@ Available checks:
   unsafe-total          Count of @unchecked Sendable/nonisolated(unsafe)/@preconcurrency only goes down
   test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
   disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
-  clock-injected        No Date()/Date.now in RVDomain or RVPolicy, default arguments included
   silent-skips          No bare return or printed skip marker on an environment check in Tests
   concurrency-style     NSLock/NSCondition, queue.sync and @unchecked *Box classes only go down
   unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
@@ -707,6 +707,7 @@ ALL_CHECKS=(
   unsafe-concurrency
   core-imports
   core-purity
+  clock-injected
   hook-wire
   corpus-landmines-full
   agent-text-refs
@@ -726,7 +727,6 @@ ALL_CHECKS=(
   modern-idioms
   memory-safety
   comparable-law
-  clock-injected
 )
 
 run_check() {
@@ -757,6 +757,7 @@ run_check() {
     unsafe-concurrency) check_agent_rule unsafe-concurrency ;;
     core-imports) check_agent_rule core-imports ;;
     core-purity) check_agent_rule core-purity ;;
+    clock-injected) check_agent_rule clock-injected ;;
     hook-wire) check_agent_rule hook-wire ;;
     corpus-landmines-full) check_agent_rule corpus-landmines-full ;;
     agent-text-refs) check_agent_rule agent-text-refs ;;
@@ -770,7 +771,6 @@ run_check() {
     unsafe-kept) check_agent_rule unsafe-kept ;;
     untyped-json) check_agent_rule untyped-json ;;
     one-json-type) check_agent_rule one-json-type ;;
-    clock-injected) check_agent_rule clock-injected ;;
     typed-throws) check_agent_rule typed-throws ;;
     swallowed-errors) check_agent_rule swallowed-errors ;;
     verdict-default) check_agent_rule verdict-default ;;
