@@ -48,15 +48,13 @@ private func pythonImportedModules(_ program: String) -> [String]? {
     var modules: [String] = []
     let statements = program
         .split(whereSeparator: { $0 == "\n" || $0 == ";" })
-        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .map { $0.trimmed(.whitespaces) }
     for statement in statements where matches(statement, pattern: #"\bimport\b"#) {
-        if let match = statement.range(of: #"^from\s+([A-Za-z_][\w.]*)\s+import\s+[\w\s,()*]+$"#,
-                                       options: .regularExpression) {
+        if let match = statement.firstRange(ofPattern: #"^from\s+([A-Za-z_][\w.]*)\s+import\s+[\w\s,()*]+$"#) {
             let words = statement[match].split(whereSeparator: \.isWhitespace)
             guard words.count >= 2 else { return nil }
             modules.append(topLevel(String(words[1])))
-        } else if statement.range(of: #"^import\s+[A-Za-z_][\w.]*(\s+as\s+\w+)?(\s*,\s*[A-Za-z_][\w.]*(\s+as\s+\w+)?)*$"#,
-                                  options: .regularExpression) != nil {
+        } else if statement.contains(pattern: #"^import\s+[A-Za-z_][\w.]*(\s+as\s+\w+)?(\s*,\s*[A-Za-z_][\w.]*(\s+as\s+\w+)?)*$"#) {
             let list = statement.dropFirst("import".count)
             for item in list.split(separator: ",") {
                 guard let name = item.split(whereSeparator: \.isWhitespace).first else { return nil }
@@ -78,10 +76,10 @@ private func topLevel(_ dotted: String) -> String {
 private func rubyRequiredLibraries(_ program: String) -> [String]? {
     guard matches(program, pattern: #"\b(require_relative|load|autoload)\b"#) == false else { return nil }
     let plain = #"\brequire\s*\(?\s*(['"])([\w/-]+)\1\s*\)?"#
-    let residue = program.replacingOccurrences(of: plain, with: " ", options: .regularExpression)
+    let residue = program.replacing(pattern: plain, with: " ")
     guard matches(residue, pattern: #"\brequire\b"#) == false else { return nil }
     // swallow: a pattern that does not compile reads as no plain requires, so the program stays limited.
-    guard let regex = try? NSRegularExpression(pattern: plain) else { return nil }
+    guard let regex = CachedRegex.regex(plain) else { return nil }
     let range = NSRange(program.startIndex..., in: program)
     return regex.matches(in: program, range: range).compactMap { match in
         Range(match.range(at: 2), in: program).map { topLevel(String(program[$0]).replacingOccurrences(of: "/", with: ".")) }

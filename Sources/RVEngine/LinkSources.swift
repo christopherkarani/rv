@@ -16,7 +16,7 @@ import RVDomain
 /// or read (`linkReadOnlyHeads`), and never names a link's file name or a
 /// source's. Empty when any of that fails: every source reads as before.
 package func readOnlyLinkSources(_ raw: String) -> Set<String> {
-    let segments = splitSegments(raw).map { $0.trimmingCharacters(in: .whitespaces) }
+    let segments = splitSegments(raw).map { $0.trimmed(.whitespaces) }
     var links: [(sources: [String], destination: String)] = []
     var rest = ""
     for segment in segments {

@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Marker predicates for inline interpreter programs whose exact inner
 /// command rv cannot extract. A hit means the program can spawn processes or
@@ -30,7 +31,7 @@ func containsAnyWord(_ code: String, _ words: [String]) -> Bool {
 }
 
 func matches(_ code: String, pattern: String) -> Bool {
-    code.range(of: pattern, options: .regularExpression) != nil
+    code.contains(pattern: pattern)
 }
 
 // MARK: python
@@ -82,16 +83,14 @@ func pythonCodeCanSpawn(_ code: String) -> Bool {
     // Any remaining bare mention escapes the checks above: `x = os`, and
     // `from os import ...` (whose names are then called without the module).
     let bare = program
-        .replacingOccurrences(
-            of: "\\b(\(pythonGuardedModules))\\s*\\.\\s*\\w+", with: " ", options: .regularExpression
-        )
-        .replacingOccurrences(of: #"\bimport\s+[\w.]+(\s*,\s*[\w.]+)*"#, with: " ", options: .regularExpression)
+        .replacing(pattern: "\\b(\(pythonGuardedModules))\\s*\\.\\s*\\w+", with: " ")
+        .replacing(pattern: #"\bimport\s+[\w.]+(\s*,\s*[\w.]+)*"#, with: " ")
     return containsAnyWord(bare, pythonGuardedModules.split(separator: "|").map(String.init))
 }
 
 private func pythonModuleAttributeIsDangerous(_ code: String) -> Bool {
     let pattern = "\\b(\(pythonGuardedModules))\\s*\\.\\s*(\\w+)"
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return true }
+    guard let regex = CachedRegex.regex(pattern) else { return true }
     let whole = NSRange(code.startIndex..., in: code)
     for match in regex.matches(in: code, range: whole) {
         guard let moduleRange = Range(match.range(at: 1), in: code),
@@ -164,7 +163,7 @@ func rubyCodeCanSpawn(_ code: String) -> Bool {
 /// open file" does not count; the literal check reads the original text.
 private func rubyOpenIsUnsafe(_ code: String) -> Bool {
     let masked = maskingLiteralsAndComments(code, language: .ruby)
-    guard let regex = try? NSRegularExpression(pattern: #"(?<![.\w])open\b(?>\s*(?:\(\s*)?)"#) else { return true }
+    guard let regex = CachedRegex.regex(#"(?<![.\w])open\b(?>\s*(?:\(\s*)?)"#) else { return true }
     let units = Array(code.utf16)
     for match in regex.matches(in: masked, range: NSRange(masked.startIndex..., in: masked)) {
         let end = match.range.location + match.range.length

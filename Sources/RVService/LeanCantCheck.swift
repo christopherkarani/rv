@@ -19,7 +19,7 @@ extension LeanStops {
             rest = command[opening.end...]
         }
         let moves = #"\b(?:cd|pushd|popd|chdir)\b|(?:^|\s)-C\s|--git-dir|--work-tree|GIT_DIR|GIT_WORK_TREE|CDPATH"#
-        guard rest.range(of: moves, options: .regularExpression) == nil,
+        guard String(rest).contains(pattern: moves) == false,
               let folder = WorkingDirectory(validating: place),
               UndoRepository.isOutsideEveryRepository(folder.rawValue) == false
         else { return nil }
@@ -30,7 +30,7 @@ extension LeanStops {
     /// || exit 1;`, a newline), with where the rest begins.
     private static func leadingCD(_ command: String) -> (folder: String, end: String.Index)? {
         let pattern = #"^\s*cd\s+([^\s;&|()<>`$*?\[\]{}]+)\s*(?:\|\|\s*exit(?:\s+\d+)?\s*)?(?:;|&&|\n)"#
-        guard let match = command.range(of: pattern, options: .regularExpression) else { return nil }
+        guard let match = command.firstRange(ofPattern: pattern) else { return nil }
         let text = command[match]
         guard let folder = text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).dropFirst().first
         else { return nil }

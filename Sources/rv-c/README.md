@@ -77,6 +77,18 @@ input, rv output they cannot read and adapter errors block. They need no
 down path of their own: an rvd that is not running is allowed inside rv
 (above), so rv answers them allow.
 
+Claude's hook command asks rv before it starts Python:
+
+    rv hook --host claude --adapter <python> <adapter> || <python> -I -S <adapter> "$?"
+
+A plain allow (exit 0, nothing to print, input that is one strict JSON
+object) ends in rv: Claude reads silence as "run the tool", and starting
+Python cost more than the check. For everything else rv becomes the adapter:
+the host's input on stdin, `--answered <exit code>`, and rv's output on fd 3.
+The session hello and input over 1 MB go to the adapter unanswered. The part
+after `||` runs only when rv ended with neither (missing, crashed, past its
+15 s alarm); the adapter then stops the call and says why.
+
 The Swift hook path (`RVCLI/Service/HookDaemonFallback.swift`, used for
 hosts not piped here) mirrors the classes, messages and modes.
 

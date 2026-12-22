@@ -164,6 +164,7 @@ final class BoxMachine: Sendable {
         note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
+        let began = ContinuousClock.now
         sweepStaleBoxContainers(layout)
         let relayDirectory = try makeRelayDirectory()
         teardown.add { try? FileManager.default.removeItem(atPath: relayDirectory) }
@@ -338,8 +339,18 @@ final class BoxMachine: Sendable {
         // After a landing the Mac is the truth: the box's tree is first
         // recorded as what the Mac gave (BoxLandedSettle).
         let settles = BoxLandedSettle.claim(layout: options.boxLayout)
+        // The box's own answer for two sites (python and three openssl runs)
+        // needs nothing rv-box-init sets up, so it comes up beside it.
+        let guestReady = ContinuousClock.now
+        async let sites = answerSites(container: container)
         for line in try await runGuestInit(container: container, plan: plan, settles: settles) { note(line) }
-        if await answerSites(container: container) == false {
+        let initDone = ContinuousClock.now
+        let sitesAnswer = await sites
+        // One line per boot in the holder's log: where a start's time went.
+        FileHandle.standardError.write(Data(BoxBootTimes(
+            machine: guestReady - began, folder: initDone - guestReady, sites: ContinuousClock.now - initDone
+        ).line.utf8))
+        if sitesAnswer == false {
             note("this box can't answer for \(BoxLocalCertificate.sites.joined(separator: " and ")); their own libraries fail here")
         }
         if settles { BoxLandedSettle.finish(layout: options.boxLayout) }

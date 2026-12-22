@@ -79,7 +79,7 @@ func numericShellNames(_ text: String) -> Set<String> {
 
 /// `NAME=$(( … ))` as a whole piece: the name and the arithmetic body.
 private func arithmeticStep(_ piece: String) -> (name: String, body: String)? {
-    let trimmed = piece.trimmingCharacters(in: .whitespaces)
+    let trimmed = piece.trimmed(.whitespaces)
     guard let match = firstMatch(#"^([A-Za-z_][A-Za-z0-9_]*)=\$\(\((.*)\)\)$"#, in: trimmed),
           let name = Range(match.range(at: 1), in: trimmed), let body = Range(match.range(at: 2), in: trimmed)
     else { return nil }
@@ -100,9 +100,9 @@ public func resolvingArithmeticLiterals(_ command: ShellCommand) -> ShellCommand
     var values: [String: String] = [:]
     for name in numbers {
         let escaped = NSRegularExpression.escapedPattern(for: name)
-        guard raw.range(of: #"\bfor\s+"# + escaped + #"\b"#, options: .regularExpression) == nil,
+        guard raw.contains(pattern: #"\bfor\s+"# + escaped + #"\b"#) == false,
               // swallow: no regex leaves this name unresolved, as for any unproven name
-              let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_$])"# + escaped + #"=([0-9]+)(?![0-9])"#)
+              let regex = CachedRegex.regex(#"(?<![A-Za-z0-9_$])"# + escaped + #"=([0-9]+)(?![0-9])"#)
         else { continue }
         let found = regex.matches(in: raw, range: NSRange(raw.startIndex..., in: raw))
         guard found.count == 1, raw.components(separatedBy: name + "=").count == 2,
@@ -115,9 +115,8 @@ public func resolvingArithmeticLiterals(_ command: ShellCommand) -> ShellCommand
     for span in arithmeticBodies(chars).reversed() {
         var body = String(chars[span])
         for (name, value) in values {
-            body = body.replacingOccurrences(
-                of: #"\$?(?<![A-Za-z0-9_])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![A-Za-z0-9_])"#,
-                with: value, options: .regularExpression)
+            body = body.replacing(pattern: #"\$?(?<![A-Za-z0-9_])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![A-Za-z0-9_])"#,
+                with: value)
         }
         chars.replaceSubrange(span, with: Array(body))
     }
@@ -147,12 +146,11 @@ func arithmeticIsStatic(_ body: String, numbers: Set<String>) -> Bool {
     }
     chars = kept
     var text = String(chars).replacingOccurrences(of: "$((", with: " ((")
-    text = text.replacingOccurrences(
-        of: #"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"#, with: " $1 ", options: .regularExpression)
-    text = text.replacingOccurrences(of: #"\$([A-Za-z_][A-Za-z0-9_]*)"#, with: " $1 ", options: .regularExpression)
+    text = text.replacing(pattern: #"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"#, with: " $1 ")
+    text = text.replacing(pattern: #"\$([A-Za-z_][A-Za-z0-9_]*)"#, with: " $1 ")
     guard text.contains(where: { "$`'\"[]#\\{}".contains($0) }) == false else { return false }
     // swallow: no regex means not proven static, which keeps the command checked
-    guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*"#) else {
+    guard let regex = CachedRegex.regex(#"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*"#) else {
         return false
     }
     let range = NSRange(text.startIndex..., in: text)
@@ -206,7 +204,7 @@ private func numberAssignments(_ piece: String, loopsOK: Bool) -> [(String, Int,
     let whole = #"^(?:export\s+)?(?:"# + name + #"=(?:[0-9]+|\$\(date \+%s\))(?:\s+|$))+$"#
     guard firstMatch(whole, in: piece) != nil,
           // swallow: no regex proves no assignment, so no name is treated as a number
-          let regex = try? NSRegularExpression(pattern: "(" + name + #")=([0-9]+|\$\(date \+%s\))"#)
+          let regex = CachedRegex.regex("(" + name + #")=([0-9]+|\$\(date \+%s\))"#)
     else { return [] }
     var found: [(String, Int, Bool)] = []
     for match in regex.matches(in: piece, range: NSRange(piece.startIndex..., in: piece)) {
@@ -220,7 +218,7 @@ private func numberAssignments(_ piece: String, loopsOK: Bool) -> [(String, Int,
 
 private func firstMatch(_ pattern: String, in text: String) -> NSTextCheckingResult? {
     // swallow: no regex is no match, which proves nothing
-    (try? NSRegularExpression(pattern: pattern))?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+    CachedRegex.regex(pattern)?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
 }
 
 /// Offsets where `name` stands as a name of its own.
@@ -243,7 +241,7 @@ private func nameMentions(_ name: String, in chars: [Character]) -> [Int] {
 /// +1 for a piece that opens a loop, `if` or `case`, or a group; -1 for
 /// one that closes it.
 private func loopDepthChange(_ piece: String) -> Int {
-    let trimmed = piece.trimmingCharacters(in: .whitespaces)
+    let trimmed = piece.trimmed(.whitespaces)
     let head = String(trimmed.prefix(while: { $0.isWhitespace == false }))
     if ["for", "while", "until", "if", "case", "select", "{", "("].contains(head) || trimmed.hasPrefix("(") {
         return 1
@@ -255,5 +253,5 @@ private func loopDepthChange(_ piece: String) -> Int {
 /// A word that can set a name rv cannot see.
 private func hidesAssignment(_ text: String) -> Bool {
     let pattern = #"(?<![A-Za-z0-9_.\-])(?:eval|source|read|readarray|mapfile|declare|typeset|local|readonly|let|getopts|unset|printf\s+-v)(?![A-Za-z0-9_\-])|(?:^|[;&|(\n])\s*\.\s"#
-    return text.range(of: pattern, options: .regularExpression) != nil
+    return text.contains(pattern: pattern)
 }

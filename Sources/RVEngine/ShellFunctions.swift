@@ -89,7 +89,7 @@ private func closingBrace(_ text: NSString, from start: Int) -> (Int, Int)? {
 private func plainBody(_ body: String, name: String) -> Bool {
     let banned = ["{", "}", "<<", "`", "$(", "${", "$@", "$*", "$#", "$0"]
     if banned.contains(where: body.contains) { return false }
-    if body.range(of: #"\$[0-9][0-9]"#, options: .regularExpression) != nil { return false }
+    if body.contains(pattern: #"\$[0-9][0-9]"#) { return false }
     let words = Set(body.split(whereSeparator: { ($0.isLetter || $0.isNumber || $0 == "_") == false }).map(String.init))
     // Quoted text never calls a function (`$(`, backquotes and `eval` are
     // refused above), so NAME may stand in a quoted argument (`s(){ sed
@@ -100,7 +100,7 @@ private func plainBody(_ body: String, name: String) -> Bool {
     if ["shift", "local", "return", "exit", "eval", "source", "set", "unset", "trap", "alias"].contains(where: words.contains) {
         return false
     }
-    if body.range(of: #"(^|[;\n&|(]\s*)\.\s"#, options: .regularExpression) != nil { return false }
+    if body.contains(pattern: #"(^|[;\n&|(]\s*)\.\s"#) { return false }
     return quotesClose(body)
 }
 
@@ -129,7 +129,7 @@ private let plainArgument = try? NSRegularExpression(
 private func inliningCalls(of name: String, body: String, in text: String, definedAt definition: Int) -> String? {
     let ns = text as NSString
     // swallow: a pattern that fails to compile writes out no call
-    guard let finder = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_$-])"# + name + #"(?![A-Za-z0-9_])"#)
+    guard let finder = CachedRegex.regex(#"(?<![A-Za-z0-9_$-])"# + name + #"(?![A-Za-z0-9_])"#)
     else { return nil }
     // A function runs only in this shell: a child (`bash -c`, `xargs`)
     // cannot call it, but these builtins can reach it from text.

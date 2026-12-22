@@ -4,7 +4,8 @@
 /// names only them. Each request goes on to rv's gateway, which puts the
 /// real key in, so the agent still never holds one.
 ///
-/// One root process per VM, started after `rv-box-init`: it makes the
+/// One root process per VM, started beside `rv-box-init` (neither reads
+/// what the other writes) and up before the agent: it makes the
 /// certificate (its signing key is deleted at once), adds it to the box's
 /// own trust list, points the names at itself and serves. The root disk is
 /// a fresh clone each boot, so all of it is gone when the VM stops. What
