@@ -207,9 +207,7 @@ public enum PolicyDocumentTOML {
                     continue
                 }
                 guard endsSooner(rule, than: current) == false else { continue }
-                let stricter = PolicyDiffRisk.restrictionRank(rule.verdict)
-                    - PolicyDiffRisk.restrictionRank(current.verdict)
-                if stricter > 0 || (stricter == 0 && lastsLonger(rule, than: current)) {
+                if rule.verdict > current.verdict || (rule.verdict == current.verdict && lastsLonger(rule, than: current)) {
                     merged[index] = rule
                 }
             } else {

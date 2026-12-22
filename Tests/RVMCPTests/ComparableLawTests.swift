@@ -7,3 +7,13 @@ import Testing
     #expect(samples.count == 7)
     #expect(strictTotalOrderViolations(samples) == [])
 }
+
+@Test func mcpToolDecisionFollowsTheVerdictOrder() {
+    #expect(strictTotalOrderViolations(MCPToolDecision.allCases) == [])
+    #expect(MCPToolDecision.allCases.sorted() == [.allow, .ask, .deny])
+    for a in MCPToolDecision.allCases {
+        for b in MCPToolDecision.allCases {
+            #expect((a < b) == (a.verdict < b.verdict))
+        }
+    }
+}

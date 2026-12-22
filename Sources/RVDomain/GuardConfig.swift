@@ -55,10 +55,18 @@ public enum HostMode: String, Sendable, Equatable, CaseIterable {
 
     /// True when moving from `current` to `self` sheds oversight.
     public func isLooser(than current: HostMode) -> Bool {
-        rank < current.rank
+        self < current
+    }
+}
+
+/// Oversight order: off < observe < block.
+extension HostMode: Comparable {
+    public static func < (lhs: HostMode, rhs: HostMode) -> Bool {
+        lhs.oversight < rhs.oversight
     }
 
-    private var rank: Int {
+    /// The only rank table; private so callers compare modes instead.
+    private var oversight: Int {
         switch self {
         case .off: 0
         case .observe: 1

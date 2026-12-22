@@ -91,6 +91,7 @@ Available checks:
   modern-idioms         filter{}.count and #expect(throws: any Error) only go down (docs/swift.md)
   memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
+  no-rank-int           Verdict/mode order is one Comparable, not Int rank tables
 EOF
 }
 
@@ -729,6 +730,7 @@ ALL_CHECKS=(
   modern-idioms
   memory-safety
   comparable-law
+  no-rank-int
 )
 
 run_check() {
@@ -780,6 +782,7 @@ run_check() {
     modern-idioms) check_agent_rule modern-idioms ;;
     memory-safety) check_agent_rule memory-safety ;;
     comparable-law) check_agent_rule comparable-law ;;
+    no-rank-int) check_agent_rule no-rank-int ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

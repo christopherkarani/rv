@@ -6,7 +6,7 @@ import RVPolicy
 @Suite struct PolicyComparableLawTests {
     @Test func managedDecision() {
         #expect(strictTotalOrderViolations(ManagedPolicy.Decision.allCases) == [])
-        #expect(ManagedPolicy.Decision.allCases.max() == .deny)
+        #expect(ManagedPolicy.Decision.allCases.sorted() == [.allow, .ask, .deny])
     }
 
     /// Two findings that differ only in severity used to tie: `<` compared

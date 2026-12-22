@@ -26,15 +26,17 @@ public struct ManagedPolicy: Sendable, Equatable {
         case ask
         case deny
 
-        var strictness: Int {
+        /// The same three words as a typed rule verdict, so the order is
+        /// `TypedRuleVerdict`'s: allow < ask < deny.
+        var verdict: TypedRuleVerdict {
             switch self {
-            case .allow: 0
-            case .ask: 1
-            case .deny: 2
+            case .allow: .allow
+            case .ask: .ask
+            case .deny: .deny
             }
         }
 
-        public static func < (lhs: Decision, rhs: Decision) -> Bool { lhs.strictness < rhs.strictness }
+        public static func < (lhs: Decision, rhs: Decision) -> Bool { lhs.verdict < rhs.verdict }
     }
 
     public struct MCP: Sendable, Equatable {

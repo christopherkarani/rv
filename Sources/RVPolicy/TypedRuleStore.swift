@@ -960,7 +960,7 @@ public struct TypedRuleStore: Sendable {
                 origin: origin
             )
             if let index = merged.firstIndex(where: { $0.predicate == stamped.predicate }) {
-                if PolicyDiffRisk.restrictionRank(stamped.verdict) > PolicyDiffRisk.restrictionRank(merged[index].verdict) {
+                if stamped.verdict > merged[index].verdict {
                     merged[index] = stamped
                 }
             } else {
