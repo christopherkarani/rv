@@ -34,17 +34,18 @@ public struct ICUPatternEngine: PatternEngine, Sendable {
 
     /// ICU backtracking can go super-linear on adversarial input (a 6 KB
     /// `rm --recursive …` run took seconds). `.reportProgress` calls back
-    /// periodically during a long match, so the search stops when `budget`
-    /// says so and reports `.exhausted` instead of running unbounded.
+    /// per start position and per 10,000 engine steps, so the search counts
+    /// its work and stops when `budget` says so, reporting `.exhausted`
+    /// instead of running unbounded.
     public func search(
         _ compiled: ICUCompiledPattern,
         in text: String,
         budget: inout PatternBudget
     ) -> PatternSearch {
         guard budget.isSpent == false else { return .exhausted }
-        let search = budget.beginSearch()
-        defer { budget.finish(search) }
         let full = NSRange(text.startIndex..., in: text)
+        var search = budget.beginSearch(textUnits: full.length)
+        defer { budget.finish(search) }
         var found: NSRange?
         var exhausted = false
         // unsafe: Foundation hands the block a stop flag as a raw pointer; it
@@ -53,7 +54,7 @@ public struct ICUPatternEngine: PatternEngine, Sendable {
             if let result {
                 found = result.range
                 unsafe stop.pointee = true
-            } else if search.shouldStop {
+            } else if search.progress() {
                 exhausted = true
                 unsafe stop.pointee = true
             }

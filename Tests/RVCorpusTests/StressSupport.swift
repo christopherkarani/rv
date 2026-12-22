@@ -31,12 +31,15 @@ struct StressHarness: Sendable {
         )
     }
 
-    func door(_ command: String, enabled: [PackID] = dayOnePackIDs) -> EvaluationResult {
+    func door(
+        _ command: String, enabled: [PackID] = dayOnePackIDs, budget: PatternBudget = PatternBudget()
+    ) -> EvaluationResult {
         evaluateWithSemantics(
             EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: enabled),
             packs: packs,
             engine: engine,
-            compiled: compiled
+            compiled: compiled,
+            patternBudget: budget
         )
     }
 }
