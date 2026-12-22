@@ -14,10 +14,11 @@ the first run's exit status stands. Only the named tests are re-run, so a
 deterministic failure fails twice and stays red.
 
 Never a second chance when a failed test is in a decision module
-(NO_RETRY_MODULES: RVEngine, RVPacks, RVPolicy, the corpus): an allow or
-deny that changes from run to run is a bug in rv's verdict, not runner
-noise, so the first red stands. A timing-bound test in those modules goes
-on Scripts/ci-timing-tests.txt like any other.
+(NO_RETRY_MODULES): an allow or deny that changes from run to run is a bug
+in rv's verdict, not runner noise, so the first red stands. A timing-bound
+test in those modules goes on Scripts/ci-timing-tests.txt like any other;
+RETRY_SUITES names the few suites there that check no verdict and keep the
+second chance.
 """
 import os
 import re
@@ -44,12 +45,21 @@ def failed_tests(xunit_dir: Path) -> list[tuple[str, str]] | None:
 
 
 # Test modules whose failures are verdicts: retrying one could pass an
-# allow/deny that only holds some of the time.
-NO_RETRY_MODULES = ("RVEngineTests", "RVPacksTests", "RVPolicyTests", "RVCorpusTests")
+# allow/deny that only holds some of the time. RVServiceTests is rvd's own
+# door (lean, observe, secrets), RVDomainTests the verdict types and the shell
+# parser, RVHooksTests what each host is told.
+NO_RETRY_MODULES = ("RVEngineTests", "RVPacksTests", "RVPolicyTests", "RVCorpusTests",
+                    "RVServiceTests", "RVDomainTests", "RVHooksTests")
+# Suites in those modules that decide nothing. Listed here, not the verdict
+# suites there, so a new suite gets no retry until someone says why it may.
+RETRY_SUITES = {
+    "RVServiceTests.RVDHealthTests",  # rvd's stall and uptime log, timed against the wall clock
+}
 
 
 def decision_tests(failed: list[tuple[str, str]]) -> list[str]:
-    return [f"{c}/{n}" for c, n in failed if c.split(".", 1)[0] in NO_RETRY_MODULES]
+    return [f"{c}/{n}" for c, n in failed
+            if c.split(".", 1)[0] in NO_RETRY_MODULES and ".".join(c.split(".")[:2]) not in RETRY_SUITES]
 
 
 def filter_for(classname: str, name: str) -> str:
