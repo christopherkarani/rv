@@ -292,8 +292,21 @@ public enum CommandVocabulary {
     /// then the verb, is the spelling rv shows (Chris, 2026-12-20); the
     /// verb-first order stays a quiet alias. Only a plain app word before
     /// `login`, `logout` or `status` moves; anything else is left as typed.
+    ///
+    /// `rv codex auth login` and `rv codex login` (the agent's own words)
+    /// are the same sign-in: rv would otherwise start a box and pass `auth login` to
+    /// the agent inside it. Only the box agents rv signs in, and only
+    /// with nothing between the agent and `auth`.
     public static func appFirst(_ arguments: [String]) -> [String] {
         let verbs: Set<String> = ["login", "logout", "status"]
+        let agents: Set<String> = [Command.claude.rawValue, Command.codex.rawValue, Command.agy.rawValue]
+        if arguments.count >= 3, agents.contains(arguments[0]), arguments[1] == "auth", verbs.contains(arguments[2]) {
+            return ["auth", arguments[2], arguments[0]] + arguments.dropFirst(3)
+        }
+        // `rv codex login`: the agent's own sign-in verb, which rv holds.
+        if arguments.count >= 2, agents.contains(arguments[0]), ["login", "logout"].contains(arguments[1]) {
+            return ["auth", arguments[1], arguments[0]] + arguments.dropFirst(2)
+        }
         guard arguments.count >= 3, arguments[0] == "auth", verbs.contains(arguments[2]),
             arguments[1].hasPrefix("-") == false, verbs.contains(arguments[1]) == false, arguments[1] != "list"
         else { return arguments }
