@@ -31,6 +31,7 @@ public struct EvaluationMemo: Sendable {
     var scanWeakened: [String: Bool] = [:]
     var policyWeakened: [String: Bool] = [:]
     var secretService: [String: Bool] = [:]
+    var secretStoreRead: [String: Bool] = [:]
     var pagerValues: [String: [String]] = [:]
     var packScans: [PackScanKey: PackScan] = [:]
     var secretSpellings: [SpellingKey: SecretSpellingScan] = [:]
@@ -96,6 +97,10 @@ public struct EvaluationMemo: Sendable {
 
     mutating func touchesSecretService(_ command: ShellCommand) -> Bool {
         remember(\.secretService, command.rawValue) { SecretServiceGuard.touchesSecretService(command) }
+    }
+
+    mutating func readsSecretStore(_ command: ShellCommand) -> Bool {
+        remember(\.secretStoreRead, command.rawValue) { SecretStoreReadGuard.readsStore(command) }
     }
 
     mutating func analysis(

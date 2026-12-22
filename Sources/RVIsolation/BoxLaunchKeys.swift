@@ -20,8 +20,9 @@ struct BoxLaunchKeys: Sendable {
 extension SecretLaunchBroker {
     /// `held` and `set`: what the launch has already.
     ///
-    /// An agent in a box starts with its user's keys (``BoxProjectKeys``);
-    /// a key the project keeps in its own files stays the project's.
+    /// An agent in a box starts with its user's keys (``BoxProjectKeys``),
+    /// in the VM and in the Mac cage alike; a key the project keeps in its
+    /// own files stays the project's.
     ///
     /// Plan 5.3: the cage and the box VM run on the `masked` box copy, so
     /// its masked keys are swapped back at the gateway (never over a
@@ -32,16 +33,19 @@ extension SecretLaunchBroker {
         masked: BoxCopySecretMask.Manifest, port preferred: Int?
     ) -> BoxLaunchKeys {
         var keys = BoxLaunchKeys(lease: .empty)
-        if let agent = boxSeatAgent(profile: request.microVMProfile, command: request.command),
+        if let agent = boxSeatAgent(profile: request.microVMProfile, command: request.command) ?? cagedAgent(request),
             let home = HomeDirectory.processValidatedHome(), let port = startedGatewayPort(preferring: preferred)
         {
             let (lease, choice) = leaseProjectKeys(
                 project: project, home: home, agent: agent, taken: Set(set.map(\.name)).union(masked.variables), gatewayPort: preferred)
             keys.lease = lease
             keys.port = port
-            keys.desk = BoxKeyDesk(BoxKeyDesk.Setup(
-                project: project, agent: agent, configDirectory: keyDirectory, choice: choice, port: port,
-                lease: held.merging(lease), masked: masked))
+            // The cage's desk needs the private home a profile brings.
+            if request.microVMProfile != nil || request.resources != nil {
+                keys.desk = BoxKeyDesk(BoxKeyDesk.Setup(
+                    project: project, agent: agent, configDirectory: keyDirectory, choice: choice, port: port,
+                    lease: held.merging(lease), masked: masked))
+            }
         }
         keys.lease = keys.lease.merging(
             leaseMasked(masked, taken: Set(set.map(\.name)).union(keys.lease.environment.map(\.name))))

@@ -123,6 +123,14 @@ public struct SecretPathDecider: Sendable {
                 matchingView: result.matchingView
             )
         }
+        // The Mac's Keychain, 1Password and Varlock, asked for the value.
+        if catalog.rules.isEmpty == false, memo.readsSecretStore(command) {
+            let matched = SecretStoreReadGuard.match(searchText: result.matchingView.rawValue)
+            return EvaluationResult(
+                outcome: .deny(Deny(ruleID: matched.ruleID, reason: matched.reason), matched: matched),
+                matchingView: result.matchingView
+            )
+        }
         // The commit check's off switch and allow paths are the owner's.
         if catalog.rules.isEmpty == false, memo.weakensScan(command) {
             let matched = SecretsScanGuard.match(searchText: result.matchingView.rawValue)

@@ -316,7 +316,7 @@ enum BoxAgentFrontDoor {
                 FileHandle.standardError.write(Data(text.utf8))
             }
             let keysSeconds = BoxRun.seconds(since: wiringBegan)
-            let own = choice.wall == .linux
+            let own = choice.wall != .mac
                 ? agent.map { projectKeys(agent: $0, project: project, held: wired.held, home: home) } : nil
             func facts(servers: [String]) -> BoxStartSummary {
                 var summary = startSummary(

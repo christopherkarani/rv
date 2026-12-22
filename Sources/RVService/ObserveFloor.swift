@@ -315,7 +315,7 @@ enum ObserveFloor {
     /// stopped in every mode: watching it would hand the agent the value
     /// it exists to keep away.
     static let ruleIDs: Set<RuleID> = Set(SecretPathCatalog.dayOne.rules.map { SecretPathMatch($0).ruleID })
-        .union([RVWiringPaths.ruleID, SecretServiceGuard.ruleID, SecretsScanGuard.ruleID])
+        .union([RVWiringPaths.ruleID, SecretServiceGuard.ruleID, SecretStoreReadGuard.ruleID, SecretsScanGuard.ruleID])
 
     /// rv's config dir alone: any word naming it holds, read or not.
     private static let rvConfigCatalog = SecretPathCatalog(
@@ -441,6 +441,7 @@ enum ObserveFloor {
         mutating func touched(by text: String, matchingView: String? = nil) -> Bool {
             let shell = ShellCommand(rawValue: text)
             if SelfProtectionGuard.weakensPolicy(shell) || SecretServiceGuard.touchesSecretService(shell)
+                || SecretStoreReadGuard.readsStore(shell)
                 || SecretsScanHookProbe.weakensScan(shell, cwd: cwd, home: home)
             {
                 return true

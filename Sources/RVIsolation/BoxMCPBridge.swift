@@ -63,6 +63,22 @@ package enum BoxMCPBridge {
                 desks.withLock { $0[keys.id] = keys }
             }
         }
+        return endpoint(project: project, hostHome: hostHome, servers: servers, desk: desk, preferredPort: preferredPort)
+    }
+
+    /// The bridge with rv's own `keys` server alone: the Mac cage starts
+    /// the user's servers itself. Nil when the user has a server by that
+    /// name, which stays theirs.
+    static func ensure(desk keys: BoxKeyDesk, project: String, hostHome: String, agent: BoxAgentLogin) -> Endpoint? {
+        guard configured(agent: agent, hostHome: hostHome).all.contains(BoxKeyDesk.serverName) == false else { return nil }
+        desks.withLock { $0[keys.id] = keys }
+        return endpoint(
+            project: project, hostHome: hostHome, servers: [BoxKeyDesk.serverName], desk: keys.id, preferredPort: nil)
+    }
+
+    private static func endpoint(
+        project: String, hostHome: String, servers: [String], desk: String?, preferredPort: Int?
+    ) -> Endpoint? {
         guard servers.isEmpty == false, let rv = rvCommand() else { return nil }
         return listeners.withLock { listeners in
             if var known = listeners[project] {

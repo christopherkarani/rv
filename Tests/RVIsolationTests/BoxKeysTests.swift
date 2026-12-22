@@ -338,4 +338,78 @@ struct BoxKeysTests {
         #expect(result["hosts"] == .string("127.0.0.1 localhost\n127.0.0.1 api.stripe.com api.twilio.com\n"))
     }
     #endif
+
+    // MARK: The Mac cage
+
+    @Test func theCageKnowsItsAgentAndNothingElse() throws {
+        func agent(_ executable: String, _ arguments: [String] = []) throws -> BoxAgentLogin? {
+            let command = try #require(IsolatedCommand(executable: executable, arguments: arguments))
+            let workspace = "/Users/me/shop"
+            let folder = try #require(WorkingDirectory(validating: workspace))
+            return cagedAgent(try #require(IsolatedLaunchRequest(
+                plan: compileContainedPlan(workspace: folder).isolationPlan(), command: command,
+                launch: .seatbelt(SeatbeltProfile(source: "x", workspacePath: workspace)))))
+        }
+        #expect(try agent("/opt/homebrew/bin/claude") == .claude)
+        #expect(try agent("/usr/bin/env", ["codex"]) == .codex)
+        #expect(try agent("/bin/sh", ["-c", "claude"]) == nil)
+    }
+
+    @Test func aLateKeyReachesTheCagesShells() throws {
+        let box = try Box(Self.json(Self.openAI), schema: "STRIPE_SECRET_KEY=\n")
+        let desk = try box.desk().desk
+        defer { desk.close() }
+        let cage = box.fixture.directory.appendingPathComponent("cage").path
+        try FileManager.default.createDirectory(atPath: cage, withIntermediateDirectories: true)
+        let entries = BoxAgentLaunchStaging.stageCage(
+            agent: .claude, lease: [], boxHome: cage, workspace: box.project.path, keys: desk, hostHome: box.home)
+        let arrivals = "\(cage)/.rv-keys/keys.sh"
+        #expect(entries == ["BASH_ENV=\(arrivals)"])
+        #expect(try String(contentsOfFile: "\(cage)/.zshenv", encoding: .utf8) == "[ -r '\(arrivals)' ] && . '\(arrivals)'\n")
+        // The cage answers for no site: that file is the VM's.
+        #expect(FileManager.default.fileExists(atPath: "\(cage)/.rv-keys/\(BoxLocalCertificate.fileName)") == false)
+
+        _ = desk.need("STRIPE_SECRET_KEY", why: "x")
+        try box.keep(Self.json(Self.openAI, Self.stripe))
+        desk.look()
+        let text = try String(contentsOfFile: arrivals, encoding: .utf8)
+        #expect(text.contains("export STRIPE_SECRET_KEY='"))
+        #expect(text.contains("real-value") == false)
+    }
+
+    @Test func anAgentCannotPointALateKeyElsewhere() throws {
+        let box = try Box(Self.json(Self.openAI), schema: "STRIPE_SECRET_KEY=\n")
+        let (desk, folder) = try box.desk()
+        defer { desk.close() }
+        let elsewhere = box.fixture.directory.appendingPathComponent("elsewhere").path
+        try FileManager.default.createDirectory(atPath: elsewhere, withIntermediateDirectories: true)
+        // The agent moves the folder away and leaves a link in its place.
+        try FileManager.default.moveItem(atPath: folder, toPath: folder + ".moved")
+        try FileManager.default.createSymbolicLink(atPath: folder, withDestinationPath: elsewhere)
+        _ = desk.need("STRIPE_SECRET_KEY", why: "x")
+        try box.keep(Self.json(Self.openAI, Self.stripe))
+        desk.look()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: "\(folder).moved/keys.sh"))
+    }
+
+    @Test func claudeInTheCageHasTheKeysServerBesideItsOwn() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cage-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data(#"{"mcpServers":{"docs":{"type":"http","url":"https://docs.example.com/mcp"}}}"#.utf8)
+            .write(to: home.appendingPathComponent(".claude.json"))
+        let endpoint = BoxMCPBridge.Endpoint(port: 4242, token: "t", servers: ["keys"], desk: "d1")
+        func servers(_ wall: String) throws -> Set<String> {
+            let plan = try #require(BoxAgentLaunchStaging.launchPlan(
+                agent: .claude, lease: [], workspace: "/w", projectPathInBox: "/w", hostHome: home.path, now: Date(),
+                mcpBridge: endpoint, wall: wall))
+            let file = try #require(plan.home.file(".claude.json"))
+            let state = try #require(try JSONSerialization.jsonObject(with: file.contents) as? [String: Any])
+            return Set((state["mcpServers"] as? [String: Any] ?? [:]).keys)
+        }
+        #expect(try servers("cage") == ["docs", "keys"])
+        // The VM's Claude reads them from the file its command names.
+        #expect(try servers("linux") == ["docs"])
+    }
 }

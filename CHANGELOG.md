@@ -12,12 +12,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Copy it, then add it. `rv keys add` and `rv mcp add` read what you copied: a key, setup text from a README, or another app's install command.
 - `rv mcp fix` finds servers an app can't start and repairs them. rv watches for them and tells you once.
 - Project keys. `.env.schema` lists the keys a project needs; `rv run npm run dev` gives your app their real values and an agent's run placeholders. `rv keys find` finds keys lying around this Mac.
-- Boxes start with your keys and servers. An agent that needs a key says so and carries on; you get one notification, and a key or server you add reaches it without a restart.
+- Boxes start with your keys and servers. An agent that needs a key says so and carries on; you get one notification, and a key or server you add reaches it without a restart. The Mac cage gets the same keys as the VM.
+
+### Security
+
+- An agent can't read a key straight from your Keychain, 1Password or Varlock. `security find-generic-password -w`, `op read`, `op item get --reveal` and `varlock printenv` stop (`core.secrets:secret-store-read`); `op run`, `varlock run` and lookups that show no value still run.
 
 ### Changed
 
 - Every app has one `rv` MCP entry instead of one per server, so adding or removing a server reaches agents that are already running.
 - A tool whose wording changed keeps running on the wording you accepted.
+- An agent's `rv run npm test` (and `op run -- …`, `varlock run -- …`) is judged by what the script runs, like `npm test` alone. It used to stop as a script rv can't follow.
 
 ## [0.3.3] - 2026-12-21
 

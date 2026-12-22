@@ -54,6 +54,39 @@ package final class BoxKeyDesk: Sendable {
     /// In the launch's stage folder: the variables that arrived.
     static let arrivalsFile = "keys.sh"
 
+    /// The stage folder, held open from before the agent runs. In the Mac
+    /// cage the agent may write beside it, so its path could be made to
+    /// lead elsewhere by the time a key arrives; the open folder can't.
+    private final class Folder: Sendable {
+        let fd: Int32
+        /// Whether the box answers for sites itself (the VM alone).
+        let answersSites: Bool
+
+        init?(_ path: String, answersSites: Bool) {
+            fd = openNew(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0)
+            self.answersSites = answersSites
+            guard fd >= 0 else { return nil }
+        }
+
+        deinit { if fd >= 0 { _ = closeFile(fd) } }
+
+        /// Whole or not at all, and readable by the box's user, whose number
+        /// is not the Mac user's. The folder is rv's own.
+        func write(_ text: String, to name: String) {
+            let new = name + ".new"
+            _ = unlinkat(fd, new, 0)
+            let file = openat(fd, new, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o644))
+            guard file >= 0 else { return }
+            let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+            guard (try? handle.write(contentsOf: Data(text.utf8))) != nil, fchmod(file, 0o644) == 0,
+                renameat(fd, new, fd, name) == 0
+            else {
+                _ = unlinkat(fd, new, 0)
+                return
+            }
+        }
+    }
+
     /// What makes every shell the agent starts read ``arrivalsFile``, which
     /// need not be there.
     static func shellEnvironment(token: String) -> (name: String, value: String) {
@@ -84,7 +117,7 @@ package final class BoxKeyDesk: Sendable {
         var clients: Set<Int32> = []
         var stamp: String
         /// This launch's stage folder on the Mac, which the box sees live.
-        var folder: String?
+        var folder: Folder?
         /// Gives this run one more key.
         var lease: (@Sendable (String) -> SecretLease?)?
         var isOpen = true
@@ -111,12 +144,13 @@ package final class BoxKeyDesk: Sendable {
     var agent: String { setup.agent.rawValue }
 
     /// The launch's stage folder is there: what the box reads in it live.
-    func staged(in folder: String) {
+    func staged(in path: String, answersSites: Bool = true) {
+        let folder = Folder(path, answersSites: answersSites)
         let sites = state.withLock { state in
             state.folder = folder
             return state.sites
         }
-        Self.write(sites: sites, port: setup.port, to: folder)
+        if let folder { Self.write(sites: sites, port: setup.port, to: folder) }
     }
 
     /// The run is about to start: `lease` gives it one more key, spent only
@@ -180,7 +214,7 @@ package final class BoxKeyDesk: Sendable {
         }
         if let folder {
             Self.write(sites: sites, port: setup.port, to: folder)
-            Self.write(Self.shell(arrived), to: "\(folder)/\(Self.arrivalsFile)")
+            folder.write(Self.shell(arrived), to: Self.arrivalsFile)
         }
         return lines
     }
@@ -235,6 +269,7 @@ package final class BoxKeyDesk: Sendable {
         state.withLock { state in
             state.isOpen = false
             state.lease = nil
+            state.folder = nil
         }
         BoxMCPBridge.forget(self)
     }
@@ -250,25 +285,11 @@ package final class BoxKeyDesk: Sendable {
         var keys: [Site]
     }
 
-    private static func write(sites: [Site], port: Int, to folder: String) {
+    private static func write(sites: [Site], port: Int, to folder: Folder) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(Sites(port: port, keys: sites)) else { return }
-        write(String(decoding: data, as: UTF8.self), to: "\(folder)/\(BoxLocalCertificate.fileName)")
-    }
-
-    /// Whole or not at all, and readable by the box's user, whose number is
-    /// not the Mac user's. The folder is rv's own.
-    private static func write(_ text: String, to path: String) {
-        let new = path + ".new"
-        unlink(new)
-        let fd = openNew(new, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
-        guard fd >= 0 else { return }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        guard (try? handle.write(contentsOf: Data(text.utf8))) != nil, fchmod(fd, 0o644) == 0, rename(new, path) == 0 else {
-            unlink(new)
-            return
-        }
+        guard folder.answersSites, let data = try? encoder.encode(Sites(port: port, keys: sites)) else { return }
+        folder.write(String(decoding: data, as: UTF8.self), to: BoxLocalCertificate.fileName)
     }
 
     /// One shell word, whatever is in it.
@@ -453,5 +474,6 @@ package enum BoxKeyNotice {
     }
 }
 
-/// `open(2)`: ``BoxKeyDesk`` has an `open` of its own.
+/// `open(2)` and `close(2)`: ``BoxKeyDesk`` has an `open` and `close` of its own.
 private func openNew(_ path: String, _ flags: Int32, _ mode: mode_t) -> Int32 { open(path, flags, mode) }
+private func closeFile(_ fd: Int32) -> Int32 { close(fd) }

@@ -18,6 +18,10 @@ struct HostStopListTests {
             "python3 - <<'EOF'\nprint(1)\nEOF",
             "node -e 'console.log(1)'",
             "rv box list",
+            // Uses a key without showing it.
+            "op run -- npm test",
+            "varlock run -- npm test",
+            "security find-identity -v -p codesigning",
             "B=~/.local/bin; $B/rv --version",
             "B=~/.local/bin; $B/rv doctor",
             "cd /tmp/x && rm calls.json *.out",
@@ -73,6 +77,10 @@ struct HostStopListTests {
             "git clean -fd",
             "git push --force",
             "cat .env",
+            // A key read straight from its store (Chris, 22 Dec 2026).
+            "security find-generic-password -s x -w",
+            "export K=$(op read op://Private/Stripe/key)",
+            "varlock printenv STRIPE_SECRET_KEY",
             "cat ~/.ssh/id_rsa",
             "rv uninstall",
             "rv packs disable core.git",

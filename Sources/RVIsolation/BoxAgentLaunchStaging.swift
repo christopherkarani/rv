@@ -63,9 +63,18 @@ public enum BoxAgentLaunchStaging {
         agent: BoxAgentLogin, lease: [(name: String, value: String)], boxHome: String, workspace: String,
         projectPathInBox: String?, hostHome: String? = nil, now: Date = Date()
     ) -> BoxAgentLaunchPlan? {
+        stage(
+            agent: agent, lease: lease, boxHome: boxHome, workspace: workspace, projectPathInBox: projectPathInBox,
+            hostHome: hostHome, now: now, mcpBridge: nil)
+    }
+
+    static func stage(
+        agent: BoxAgentLogin, lease: [(name: String, value: String)], boxHome: String, workspace: String,
+        projectPathInBox: String?, hostHome: String?, now: Date, mcpBridge: BoxMCPBridge.Endpoint?
+    ) -> BoxAgentLaunchPlan? {
         guard let plan = launchPlan(
             agent: agent, lease: lease, workspace: workspace, projectPathInBox: projectPathInBox, hostHome: hostHome,
-            now: now)
+            now: now, mcpBridge: mcpBridge)
         else { return nil }
         BoxHomeStaging.write(plan.home, toHome: boxHome)
         return plan

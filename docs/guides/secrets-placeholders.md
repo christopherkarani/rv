@@ -284,6 +284,12 @@ the project's own `.env` files stays the project's.
   [Known limits](known-limits.md#the-secrets-gateway) for the ones that
   still fail.
 
+On a Mac that can't run the VM, the agent runs in a cage and gets the same
+keys, `need_key` and late keys. Two things differ there: its MCP servers are
+the ones in its own config, and a library that ignores the address rv sets
+gets no answer from rv, so Stripe's and Twilio's own libraries fail with a
+placeholder (`curl` and code that reads `STRIPE_BASE_URL` work).
+
 ## App logins, once
 
 `rv auth vercel login` imports the Vercel or
@@ -314,6 +320,9 @@ Protected:
   only toward its one upstream, only for requests the `allow` rules
   permit, and only while that program runs.
 - Echoes of the value in answers are scrubbed.
+- An agent's own command that prints a key from its store stops:
+  `security find-generic-password -w`, `op read`, `varlock printenv` and
+  the like. `op run`, `varlock run` and lookups that show no value run.
 
 Not protected:
 

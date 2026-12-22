@@ -702,7 +702,7 @@ func spawnSeatbeltProcessBody(
             egressProxyPort: egressProxyPort,
             egressProxyCredential: egressProxyCredential,
             stagingAgent: stagingAgent,
-            keychain: keychain,
+            keychain: keychain, boxKeys: boxKeys,
             preparedEnvironment: preparedEnvironment,
             limits: limits
         )
@@ -890,7 +890,7 @@ private func seatbeltSpawnSetup(
     egressProxyPort: Int?,
     egressProxyCredential: EgressProxyCredential?,
     stagingAgent: DefinitionStagingTag?,
-    keychain: [(name: String, value: String)],
+    keychain: [(name: String, value: String)], boxKeys: BoxKeyDesk?,
     preparedEnvironment: [String]?,
     limits: CageProcessLimits
 ) -> Result<SeatbeltSpawnSetup, IsolationApplyError> {
@@ -926,6 +926,7 @@ private func seatbeltSpawnSetup(
     // credentials. `host` is routing/metadata and never falls back into
     // selection — a nil tag stages unfiltered entries only.
     let agentName = stagingAgent?.rawValue
+    var shellStartup: [String] = []
     if let resources = request.resources {
         switch resources.stage(forAgent: agentName) {
         case .success:
@@ -938,9 +939,8 @@ private func seatbeltSpawnSetup(
         if let agent = BoxAgentLaunchStaging.agent(
             executable: request.command.executable, arguments: request.command.arguments)
         {
-            BoxAgentLaunchStaging.stage(
-                agent: agent, lease: keychain, boxHome: resources.privateHome, workspace: workspace,
-                projectPathInBox: workspace)
+            shellStartup = BoxAgentLaunchStaging.stageCage(
+                agent: agent, lease: keychain, boxHome: resources.privateHome, workspace: workspace, keys: boxKeys)
         }
     } else if case .pseudoTerminal = request.io {
         // Profile-less PTY shells point TMPDIR at the workspace-local cage
@@ -991,7 +991,7 @@ private func seatbeltSpawnSetup(
             keychain: keychain,
             productive: productive,
             credentialDelivery: request.credentialDelivery
-        )
+        ) + shellStartup
     }
     return .success(SeatbeltSpawnSetup(
         path: spawnPath,

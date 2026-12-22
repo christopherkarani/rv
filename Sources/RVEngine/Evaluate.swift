@@ -315,7 +315,7 @@ private let rvConfigSecretRule = RuleID(pack: .coreSecrets, pattern: "home-rv-co
 extension SecretPathDecider {
     /// Whether `ruleID` is the matching view's own first hit and nothing
     /// the matching view hides adds another: no pager assignment, no
-    /// secret-service or scan-switch hit, and the secret-scan view (which
+    /// secret-service, secret-store or scan-switch hit, and the secret-scan view (which
     /// unmasks quoted `grep`/`jq` operands) finds the same first hit.
     fileprivate func hitIsOnlyVisibleOperand(
         _ ruleID: RuleID, command: ShellCommand, matchingView: MatchingView, memo: inout EvaluationMemo
@@ -323,6 +323,7 @@ extension SecretPathDecider {
         guard firstHit(in: matchingView, memo: &memo)?.ruleID == ruleID else { return false }
         guard pagerAssignmentHit(in: command, memo: &memo) == nil,
               memo.touchesSecretService(command) == false,
+              memo.readsSecretStore(command) == false,
               memo.weakensScan(command) == false
         else { return false }
         let revealed = memo.secretScanView(command)
