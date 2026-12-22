@@ -258,3 +258,27 @@ extension MCPRun.Row {
     /// only governed entry that names no server.
     var servesAll: Bool { status == MCPEntryStatus.governed.rawValue && governedServer == nil }
 }
+
+extension MCPGlance {
+    /// The servers one app reaches through rv, and the entries it runs
+    /// around it. rv's one entry stands for every server rv keeps, less
+    /// the ones switched off for `app`.
+    static func reached(
+        _ rows: [MCPRun.Row], configuration: MCPConfiguration, switches: MCPSwitches, app: String?
+    ) -> (throughRV: [String], direct: [String]) {
+        var through: Set<String> = [], direct: Set<String> = []
+        for row in rows {
+            if row.servesAll {
+                through.formUnion(configuration.servers.map(\.name))
+                continue
+            }
+            switch MCPEntryStatus(rawValue: row.status) {
+            case .governed, .off, .dangling: through.insert(row.governedServer ?? row.name)
+            case .direct, .bypass, .unreviewed: direct.insert(row.name)
+            case .disabled, .blocked, nil: break
+            }
+        }
+        through = through.filter { configuration.isBlocked($0) == false && switches.isOff($0, for: app) == false }
+        return (through.sorted(), direct.sorted())
+    }
+}

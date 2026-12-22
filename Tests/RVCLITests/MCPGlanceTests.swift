@@ -342,4 +342,27 @@ struct MCPGlanceTests {
             .contains("  ▲ wax  1 call waits for you\n    > rv mcp pending\n"))
         #expect(Self.snapshot(fixture.home) == before)
     }
+
+    // MARK: One app's servers, for `rv hooks <agent>`
+
+    @Test func oneEntryReachesEveryServerThatIsOnForTheApp() {
+        var one = Self.row("rv", .governed)
+        one.governedServer = nil
+        var configuration = MCPConfiguration(servers: ["wax", "stripe", "github", "figma"].map { Self.server($0) })
+        configuration.blocked = ["figma"]
+        let switches = MCPSwitches(everyone: ["stripe"], apps: ["codex": ["github"]])
+        let rows = [one, Self.row("linear", .unreviewed), Self.row("old", .disabled)]
+        let cursor = MCPGlance.reached(rows, configuration: configuration, switches: switches, app: "cursor")
+        #expect(cursor.throughRV == ["github", "wax"])
+        #expect(cursor.direct == ["linear"])
+        #expect(MCPGlance.reached(rows, configuration: configuration, switches: switches, app: "codex").throughRV == ["wax"])
+    }
+
+    @Test func anOlderEntryPerServerCountsThatServerOnly() {
+        let configuration = MCPConfiguration(servers: ["wax", "github"].map { Self.server($0) })
+        let reached = MCPGlance.reached(
+            [Self.row("wax", .governed), Self.row("figma", .direct)], configuration: configuration, switches: MCPSwitches(), app: "claude")
+        #expect(reached.throughRV == ["wax"])
+        #expect(reached.direct == ["figma"])
+    }
 }

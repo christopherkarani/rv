@@ -62,10 +62,11 @@ measurements; they were not run for these guides.
   The VM answers for those two sites itself; the cage shares your Mac's
   network and can't.
 - **rv stops the command that reads a key store, not every way to read
-  one.** `security`, `op` and `varlock` asked for a value stop. Python or
-  Node code that opens `.env` or calls the Keychain, and a script file that
-  runs one of these tools, run; code rv can't read is logged. In a box
-  there is no real key to find.
+  one.** `security`, `op` and `varlock` asked for a value stop, and so does
+  a one-line or piped program (`python3 -c`, `node -e`, a heredoc) that
+  names a file rv knows holds keys, `.env` included. A script file that
+  reads one, a program that builds the path from pieces, and `printenv`
+  run. In a box there is no real key to find.
 - **Database passwords have no placeholder.** An agent's `rv run` and a box
   go without a key like `DATABASE_URL`, and rv says so.
 - **`secrets.json` is not signed.** The `mcp.json` signature does not

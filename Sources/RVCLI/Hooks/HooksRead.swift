@@ -89,8 +89,12 @@ enum HooksRead {
                     environment, project: nil, configuration: bound.configuration,
                     rvExecutable: MCPExecutable.currentPath()
                 ).rows.filter { $0.host == mcpHost.rawValue }
-                extras.mcpThroughRV = unique(rows.filter(MCPGlance.isRouted).map { $0.governedServer ?? $0.name })
-                extras.mcpDirect = unique(rows.filter { MCPGlance.isRouted($0) == false }.map(\.name))
+                let reached = MCPGlance.reached(
+                    rows, configuration: bound.configuration,
+                    switches: MCPSwitches.load(configDirectory: configDirectory) ?? MCPSwitches(),
+                    app: MCPClientName.word(mcpHost.rawValue))
+                extras.mcpThroughRV = reached.throughRV
+                extras.mcpDirect = reached.direct
             }
         }
         if let secrets = try? SecretsConfiguration.load(configDirectory: configDirectory).get() {
@@ -103,8 +107,6 @@ enum HooksRead {
             .map { HooksPage.Change(at: $0.time, to: $0.detail["new"] ?? "", owner: $0.detail["authorized_by"].map { $0 != "none" } ?? false) }
         return extras
     }
-
-    private static func unique(_ names: [String]) -> [String] { Set(names).sorted() }
 
     private static func mcpHost(_ host: HookHost) -> MCPHost? {
         switch host {
