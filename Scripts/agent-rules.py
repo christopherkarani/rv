@@ -183,17 +183,108 @@ CORE_IMPORTS = {
     "RVEngine": {"Foundation", "Darwin", "Glibc", "RVDomain"},
     "RVHooks": {"Foundation", "RVDomain"},
 }
-IMPORT = re.compile(r"^\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?([A-Za-z_][A-Za-z0-9_]*)")
+# An import starts a statement: at a line's start, after `;`, or after the end
+# of a block comment that began on an earlier line.
+IMPORT = re.compile(r"(?:^|;|\*/)\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?`?([A-Za-z_][A-Za-z0-9_]*)", re.M)
+_NOT_CODE = re.compile(r'"(?:\\.|[^"\\\n])*"|//.*|/\*.*?\*/')
+
+
+def imports(path: Path) -> list[tuple[int, str]]:
+    """(line, module) for every import in the file, several on a line included."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    # Strings and one-line comments go first, so nothing in them reads as `;` or `*/`.
+    text = _NOT_CODE.sub(lambda m: '""' if m[0].startswith('"') else " ", text)
+    return [(text.count("\n", 0, m.start(1)) + 1, m[1]) for m in IMPORT.finditer(text)]
 
 
 def check_core_imports(_: bool) -> list[str]:
     errors = []
     for module, allowed in CORE_IMPORTS.items():
         for p in swift_files(SOURCES / module):
-            for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                m = IMPORT.match(line)
-                if m and m.group(1) not in allowed:
-                    errors.append(f"{rel(p)}:{n}: {module} may import only {sorted(allowed)}, not {m.group(1)}")
+            for n, name in imports(p):
+                if name not in allowed:
+                    errors.append(f"{rel(p)}:{n}: {module} may import only {sorted(allowed)}, not {name}")
+    return errors
+
+
+# ─── module-layers: every module imports only modules below it ─────────────
+#
+# One layer number per directory under Sources/. A first-party `import X` in
+# module M needs MODULE_LAYERS[X] < MODULE_LAYERS[M]: modules on the same layer
+# may not import each other, and nothing imports upward. A new Sources/
+# directory must be added here before it builds clean under preflight.
+# Package.swift dependencies must follow the same order; SwiftPM checks the
+# import is declared, this checks the direction.
+#
+# To add a module: give it the lowest layer above everything it imports.
+# Moving a module down a layer is fine when its imports allow it; moving one
+# up to admit a new import is an architecture change, so say why in the PR.
+
+MODULE_LAYERS = {
+    # 0 — leaves: no first-party imports.
+    "RVDomain": 0, "RVFileStore": 0, "RVTheme": 0, "CRVPAM": 0,
+    # 1 — pure logic and wire formats over RVDomain.
+    "RVEngine": 1, "RVPacks": 1, "RVHooks": 1, "RVIPC": 1, "RVLaya": 1,
+    "RVHistory": 1, "RVUndo": 1, "RVAnalytics": 1, "RVPresentation": 1,
+    # 2 — policy, scanning and presentation built on layer 1.
+    "RVPolicy": 2, "RVScan": 2, "RVGlance": 2, "RVTUI": 2, "RVTerm": 2,
+    "RVIsolationCore": 2,
+    # 3 — isolation and the menu-bar views.
+    "RVIsolation": 3, "RVGlanceUI": 3,
+    # 4 — adapters over isolation.
+    "RVMCP": 4, "RVXPC": 4, "RVJudgePool": 4, "RVWorkspaceTUI": 4,
+    # 5 — the daemon service and the apps' UI cores.
+    "RVService": 5, "RVMCPCustodianCore": 5, "RVOperatorUI": 5,
+    # 6 — the CLI.
+    "RVCLI": 6,
+    # 9 — executables: may import any library; nothing imports them.
+    "rv": 9, "rvd": 9, "rv-c": 9, "rv-guest-relay": 9, "rv-hook-local": 9,
+    "rv-isolation-exec": 9, "rv-judge": 9, "rv-mcp-custodian": 9,
+    "rv-mcp-custodian-linux": 9, "rv-mcp-probe": 9, "rv-mcp-signal-probe": 9,
+    "rv-menu": 9, "rv-operator-ui": 9, "rv-pty-claim": 9, "rv-run-probe": 9,
+    "rv-terminal-probe": 9, "rv-workspace-host": 9,
+}
+
+# Layers agreed for modules an open PR adds (RVIsolationCore: #792). They may be
+# missing from Sources/, so that PR and this check can merge in either order.
+# Drop the name here once its directory is on main.
+COMING_MODULES = {"RVIsolationCore"}
+
+# Third-party and UI frameworks that only some modules may import, so a core
+# module can't grow a UI, argument-parsing or terminal dependency by accident.
+EXTERNAL_HOMES = {
+    "ArgumentParser": {"RVCLI", "rv"},
+    "SwiftUI": {"RVGlanceUI", "RVOperatorUI", "rv-menu", "rv-operator-ui"},
+    "AppKit": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-operator-ui"},
+    # The umbrella that re-exports AppKit.
+    "Cocoa": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-operator-ui"},
+    "SwiftTUICLI": {"RVWorkspaceTUI"},
+    "SwiftTerm": {"RVWorkspaceTUI"},
+}
+
+
+def check_module_layers(_: bool) -> list[str]:
+    errors = []
+    modules = sorted(d.name for d in SOURCES.iterdir() if d.is_dir())
+    # Swift spells a module with `-` in its target name as `_`.
+    by_import = {m.replace("-", "_"): m for m in MODULE_LAYERS}
+    for module in modules:
+        if module not in MODULE_LAYERS:
+            errors.append(f"Sources/{module}: not in MODULE_LAYERS — add it to Scripts/agent-rules.py with the lowest layer above everything it imports")
+            continue
+        layer = MODULE_LAYERS[module]
+        for p in swift_files(SOURCES / module):
+            for n, name in imports(p):
+                if name in by_import:
+                    target = by_import[name]
+                    if target == module:
+                        continue
+                    if MODULE_LAYERS[target] >= layer:
+                        errors.append(f"{rel(p)}:{n}: {module} (layer {layer}) imports {target} (layer {MODULE_LAYERS[target]}) — import only lower layers; move the shared type down (usually to RVDomain)")
+                elif name in EXTERNAL_HOMES and module not in EXTERNAL_HOMES[name]:
+                    errors.append(f"{rel(p)}:{n}: {module} imports {name}, which only {sorted(EXTERNAL_HOMES[name])} may import")
+    for stale in sorted(set(MODULE_LAYERS) - set(modules) - COMING_MODULES):
+        errors.append(f"MODULE_LAYERS lists {stale}, which is not a directory under Sources/ — remove it")
     return errors
 
 
@@ -1191,6 +1282,7 @@ def check_cli_style(rebaseline: bool) -> list[str]:
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
+    "module-layers": check_module_layers,
     "core-imports": check_core_imports,
     "no-run-output": check_no_run_output,
     "core-purity": check_core_purity,

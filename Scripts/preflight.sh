@@ -68,6 +68,7 @@ Available checks:
   isolation-test-modules RVIsolationTests may depend on RVIsolation, rv-isolation-exec, and rv-pty-claim only
   file-lines            No Sources Swift file over 1000 lines (ratchet: Scripts/agent-rules/)
   unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
+  module-layers         Every Sources module imports only modules on a lower layer (Scripts/agent-rules.py MODULE_LAYERS)
   core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
   no-run-output         No committed .log, or .txt/.json/.jsonl under docs/ (run output goes on the PR)
   core-purity           No Date()/FileManager/ProcessInfo in RVDomain/RVPacks (ratchet)
@@ -705,6 +706,7 @@ ALL_CHECKS=(
   isolation-test-modules
   file-lines
   unsafe-concurrency
+  module-layers
   core-imports
   no-run-output
   core-purity
@@ -755,6 +757,7 @@ run_check() {
     isolation-test-modules) check_isolation_test_modules ;;
     file-lines) check_agent_rule file-lines ;;
     unsafe-concurrency) check_agent_rule unsafe-concurrency ;;
+    module-layers) check_agent_rule module-layers ;;
     core-imports) check_agent_rule core-imports ;;
     no-run-output) check_agent_rule no-run-output ;;
     core-purity) check_agent_rule core-purity ;;
