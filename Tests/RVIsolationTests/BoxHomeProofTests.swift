@@ -1,0 +1,172 @@
+import Foundation
+import Testing
+
+@testable import RVIsolation
+
+/// Work that never left a box's VM is never recorded as landed, whatever
+/// broke on the way, and the box's next start keeps it. Real archives, the
+/// real landing, and the guest's own `rv-box-init` for the next start.
+@Suite("A box's work counts as home only when all of it came")
+struct BoxHomeProofTests {
+    typealias World = BoxLandingTests.World
+    typealias Trees = BoxReviewFixesTests
+
+    /// A box whose VM an agent works in: `guest` is the VM's tree.
+    struct Box {
+        let world: World
+        let layout: BoxProjectVMLayout
+        let session: String
+        var guest: URL { world.root.appendingPathComponent("guest") }
+
+        init() throws {
+            world = try World(original: ["a.txt": "one\n"], agent: [:])
+            layout = try #require(BoxVMHomecoming.layout(configDirectory: world.config, workspace: world.box))
+            try FileManager.default.createDirectory(atPath: layout.homecoming, withIntermediateDirectories: true)
+            BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: world.box)
+            #expect(BoxHomeProof.agentStarts(layout: layout))
+            session = try #require(BoxHomeProof.session(layout: layout))
+            // Another size: a stamp is size, mode and whole seconds.
+            try Trees.put(guest, "a.txt", "from the VM\n")
+            try Trees.put(guest, "new.txt", "new\n")
+        }
+
+        /// The holder's export, as it ends: the archive in place.
+        func export() throws {
+            try? FileManager.default.removeItem(atPath: layout.homecomingArchive)
+            try FileManager.default.moveItem(
+                at: try Trees.guestTar(guest), to: URL(fileURLWithPath: layout.homecomingArchive))
+        }
+
+        func bringHome() -> String? { BoxVMHomecoming.bringHome(layout: layout, boxRoot: world.box) }
+
+        /// Lands, and expects the box's next boot to keep what is only in it.
+        func landsWithWorkLeft(files: Int = 0, _ comment: Comment, at place: SourceLocation = #_sourceLocation) {
+            guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+                Issue.record("expected a landing", sourceLocation: place)
+                return
+            }
+            #expect(record.files == files, comment, sourceLocation: place)
+            #expect(record.leftInBox == true, comment, sourceLocation: place)
+            #expect(world.log.records() == [record], sourceLocation: place)
+            #expect(BoxLandedSettle.claim(layout: layout) == false, comment, sourceLocation: place)
+        }
+    }
+
+    @Test func workThatCameHomeWholeIsLanded() throws {
+        let box = try Box()
+        try box.export()
+        BoxHomeProof.exported(layout: box.layout, session: box.session)
+        #expect(box.bringHome()?.contains("rv review") == true)
+        guard case .landed(let record, _) = BoxLanding.run(box.world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(record.files == 2 && record.leftInBox == nil)
+        #expect(BoxLandedSettle.claim(layout: box.layout))
+    }
+
+    @Test func aMissingExportIsNotHome() throws {
+        let box = try Box()
+        #expect(box.bringHome() == nil)
+        box.landsWithWorkLeft("the VM crashed, or its holder was stopped, before the export")
+    }
+
+    @Test func anExportCutOffIsNotHome() throws {
+        let box = try Box()
+        try box.export()
+        // Cut short, though the holder took it for whole.
+        BoxHomeProof.exported(layout: box.layout, session: box.session)
+        let archive = URL(fileURLWithPath: box.layout.homecomingArchive)
+        try Data(contentsOf: archive).prefix(700).write(to: archive)
+        #expect(box.bringHome()?.contains("could not") == true)
+        box.landsWithWorkLeft("the archive ends early")
+    }
+
+    @Test func anExportThatDidNotAllGoInIsNotHome() throws {
+        let box = try Box()
+        try Trees.put(box.guest, "folder/b.txt", "b\n")
+        // The folder can't be made in the box volume: nothing is written past it.
+        try FileManager.default.createSymbolicLink(atPath: box.world.box + "/folder", withDestinationPath: "/nowhere")
+        try FileManager.default.removeItem(at: box.guest.appendingPathComponent("folder"))
+        let archive = try Trees.archive(box.world.root, [.file("a.txt", "two\n"), .file("folder/b.txt", "b\n")])
+        try FileManager.default.moveItem(at: archive, to: URL(fileURLWithPath: box.layout.homecomingArchive))
+        BoxHomeProof.exported(layout: box.layout, session: box.session)
+        #expect(box.bringHome()?.contains("could not bring all") == true)
+        #expect(BoxHomeProof.home(layout: box.layout) == nil)
+        #expect(BoxHomeProof.isOutstanding(layout: box.layout))
+    }
+
+    @Test func aHomecomingStoppedPartWayIsNotHome() throws {
+        let box = try Box()
+        try box.export()
+        BoxHomeProof.exported(layout: box.layout, session: box.session)
+        // rv's host died after it claimed the archive.
+        #expect(BoxHomeProof.claimExported(layout: box.layout) == box.session)
+        try FileManager.default.removeItem(atPath: box.layout.homecomingArchive)
+        box.landsWithWorkLeft("claimed, never applied")
+    }
+
+    /// Another agent was still in the box: its later edits are not in this
+    /// archive, so the holder says nothing about what it covers.
+    @Test func anExportWithAnotherAgentInTheBoxIsNotHome() throws {
+        let box = try Box()
+        try box.export()
+        #expect(box.bringHome() != nil)
+        box.landsWithWorkLeft(files: 2, "what came home lands; the rest is not claimed")
+    }
+
+    @Test func anAgentThatStartedSinceIsNotCovered() throws {
+        let box = try Box()
+        try box.export()
+        BoxHomeProof.exported(layout: box.layout, session: box.session)
+        #expect(BoxHomeProof.agentStarts(layout: box.layout))
+        #expect(BoxHomeProof.session(layout: box.layout) != box.session)
+        #expect(box.bringHome() != nil)
+        box.landsWithWorkLeft(files: 2, "the second agent's work never came")
+    }
+
+    /// The box landed whole and stopped; a later agent worked in it before
+    /// any boot took the mark.
+    @Test func aLandedMarkIsVoidOnceAnotherAgentStarts() throws {
+        let box = try Box()
+        try box.export()
+        BoxHomeProof.exported(layout: box.layout, session: box.session)
+        #expect(box.bringHome() != nil)
+        #expect(BoxVMHomecoming.markLanded(configDirectory: box.world.config, project: box.world.box))
+        #expect(BoxHomeProof.agentStarts(layout: box.layout))
+        #expect(BoxLandedSettle.claim(layout: box.layout) == false)
+        #expect(FileManager.default.fileExists(atPath: box.layout.homecomingLandedClaimed) == false)
+    }
+
+    /// A box rv never ran an agent in has nothing outstanding to speak of.
+    @Test func aBoxNoAgentRanInSaysNothing() throws {
+        let world = try World(original: ["a.txt": "one\n"], agent: ["a.txt": "two\n"])
+        guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(record.files == 1 && record.leftInBox == nil)
+    }
+
+    @Test func anAgentStartThatCantBeRecordedIsRefused() throws {
+        let box = try Box()
+        try FileManager.default.removeItem(atPath: box.layout.homecoming)
+        FileManager.default.createFile(atPath: box.layout.homecoming, contents: nil)
+        #expect(BoxHomeProof.agentStarts(layout: box.layout) == false)
+    }
+
+    /// The scenario of the report: a.txt edited and new.txt made in the VM,
+    /// no export, a landing, then the next start.
+    @Test(.enabled(if: BoxLandedSettleTests.hasGNUTools)) func theNextStartKeepsWorkThatNeverCameHome() throws {
+        let proof = try Box()
+        proof.landsWithWorkLeft("no export")
+        let guest = try BoxLandedSettleTests.Box(files: ["a.txt": "one\n"])
+        defer { try? FileManager.default.removeItem(at: guest.root) }
+        try guest.write(guest.tree, "a.txt", "two\n")
+        try guest.write(guest.tree, "new.txt", "new\n")
+        if BoxLandedSettle.claim(layout: proof.layout) { #expect(guest.settle() == 0) }
+        #expect(guest.refresh() == 0)
+        #expect(guest.read(guest.tree, "a.txt") == "two\n")
+        #expect(guest.read(guest.tree, "new.txt") == "new\n")
+    }
+}

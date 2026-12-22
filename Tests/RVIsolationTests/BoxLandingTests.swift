@@ -192,6 +192,40 @@ struct BoxLandingTests {
         #expect(world.read("a.txt") == "two\n")
     }
 
+    @Test("a box whose work never left its VM lands without the mark that would drop it at the next start")
+    func aFailedExportLeavesNoLandedMark() throws {
+        let world = try World(original: ["a.txt": "one\n"], agent: [:])
+        let layout = try #require(BoxVMHomecoming.layout(configDirectory: world.config, workspace: world.box))
+        try FileManager.default.createDirectory(atPath: layout.homecoming, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: layout.homecomingArchive, contents: Data(repeating: 7, count: 700))
+        #expect(BoxVMHomecoming.bringHome(layout: layout, boxRoot: world.box)?.contains("could not") == true)
+        guard case .landed = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(FileManager.default.fileExists(atPath: layout.homecomingLanded) == false)
+    }
+
+    @Test("a landing takes an archive nobody brought home yet, and holds what it must")
+    func landsAnArchiveStillWaiting() throws {
+        let world = try World(original: ["a.txt": "one\n"], agent: [:])
+        let layout = try #require(BoxVMHomecoming.layout(configDirectory: world.config, workspace: world.box))
+        try FileManager.default.createDirectory(atPath: layout.homecoming, withIntermediateDirectories: true)
+        BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: world.box)
+        let guest = world.root.appendingPathComponent("guest")
+        try BoxReviewFixesTests.put(guest, "a.txt", "from the VM\n")
+        try BoxReviewFixesTests.put(guest, ".envrc", "export X=1\n")
+        try FileManager.default.moveItem(
+            at: try BoxReviewFixesTests.guestTar(guest), to: URL(fileURLWithPath: layout.homecomingArchive))
+        guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(record.files == 1 && record.undo != nil)
+        #expect(record.held == [".envrc"])
+        #expect(world.read("a.txt") == "from the VM\n" && world.read(".envrc") == nil)
+    }
+
     @Test("landings written while others are marked are all kept")
     func logWritersDoNotOverwriteEachOther() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-landing-log-\(UUID().uuidString)")

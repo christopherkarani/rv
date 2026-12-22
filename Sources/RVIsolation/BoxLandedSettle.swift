@@ -15,8 +15,9 @@ import Glibc
 /// looked unchanged to the next refresh: the box kept its old edit, and
 /// the next landing brought the reverted line back.
 ///
-/// The fix: a landing leaves ``BoxProjectVMLayout/homecomingLanded``, and
-/// the next boot of that box first records the box's whole tree as what
+/// The fix: a landing leaves ``BoxProjectVMLayout/homecomingLanded`` when
+/// everything the box held came home (``BoxHomeProof``), and the next boot
+/// of that box first records the box's whole tree as what
 /// the Mac gave (``script``), before `rv-box-init` refreshes. A name the
 /// Mac holds differently since then is the Mac's change and comes in; a
 /// name the box deleted that the Mac still has comes back. It runs from
@@ -25,10 +26,18 @@ package enum BoxLandedSettle {
     /// At a boot: whether this boot settles first. A mark is claimed
     /// (renamed) so a landing meanwhile leaves a new one for the next
     /// boot; a claim a failed boot left stays until a boot succeeds
-    /// (``finish(layout:)``).
+    /// (``finish(layout:)``). A mark holds only while no agent started since
+    /// the work it speaks for: a later agent's edits may be in the VM alone,
+    /// and a settle would call them the Mac's.
     package static func claim(layout: BoxProjectVMLayout) -> Bool {
-        if rename(layout.homecomingLanded, layout.homecomingLandedClaimed) == 0 { return true }
-        return access(layout.homecomingLandedClaimed, F_OK) == 0
+        _ = rename(layout.homecomingLanded, layout.homecomingLandedClaimed)
+        guard let landed = BoxHomeProof.read(layout.homecomingLandedClaimed),
+            landed == BoxHomeProof.session(layout: layout)
+        else {
+            unlink(layout.homecomingLandedClaimed)
+            return false
+        }
+        return true
     }
 
     /// After a boot that settled: the claim is spent.

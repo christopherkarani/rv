@@ -112,6 +112,14 @@ public enum BoxLanding {
         let running = machine.stillRunning()
         if running > 0 { return .stillRunning(running) }
         guard machine.source.rootsMatch(boxRoot: machine.boxRoot) else { return .notTheBox }
+        // An agent counts as gone before the host has its work in the box
+        // volume: the scan waits for that, and takes an archive nobody came
+        // for (an agent that ended after its run stepped away, a host that
+        // died). Work that came in behind the scan would land with no
+        // question about what runs on the Mac, and no way back.
+        guard BoxVMHomecoming.finish(
+            configDirectory: machine.log.directory, project: machine.source.project, boxRoot: machine.boxRoot)
+        else { return .busy }
         let review: BoxReview
         switch scan(machine) {
         case .stop(let outcome): return outcome
@@ -163,15 +171,19 @@ public enum BoxLanding {
         machine.step(.closing)
         if let refused = machine.close() { return .closeRefused(refused, trash: trash) }
         // The Mac now holds what the box ends with: its next boot starts
-        // from the Mac's side for every name (BoxLandedSettle).
+        // from the Mac's side for every name (BoxLandedSettle). Not when an
+        // agent's work never left the VM: its next start must keep that.
         BoxVMHomecoming.markLanded(configDirectory: machine.log.directory, project: machine.source.project)
-        let record = BoxLandingRecord(
+        let leftInBox = BoxVMHomecoming.isOutstanding(
+            configDirectory: machine.log.directory, project: machine.source.project)
+        var record = BoxLandingRecord(
             project: machine.source.project, agent: machine.agent, startedAt: review.startedAt,
             landedAt: machine.now(), files: landing.files, linesAdded: landing.lines.added,
             linesRemoved: landing.lines.removed, by: machine.by, undo: undo?.path,
             held: held.sorted(), heldIn: held.isEmpty ? nil : trash?.path,
             yours: split.review.yours.filter { $0.kind == .bothKept }.map(\.relative).sorted(),
             seen: machine.by == .you)
+        if leftInBox { record.leftInBox = true }
         machine.log.append(record)
         return .landed(record, review: split.review)
     }
@@ -324,6 +336,10 @@ public struct BoxLandingRecord: Codable, Equatable, Sendable {
     /// Set when rv could not end the box on its own: why. The box is still
     /// open and nothing landed.
     public var stuck: String? = nil
+    /// True when the last agents' edits did not all leave the VM (a failed
+    /// or missing export): `files` counts what came home, the rest is still
+    /// in the box and its next start keeps it.
+    public var leftInBox: Bool? = nil
 
     public init(
         project: String, agent: String?, startedAt: Date, landedAt: Date, files: Int, linesAdded: Int,

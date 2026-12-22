@@ -197,6 +197,11 @@ actor BoxHolder {
                     try? await process.delete()
                     throw SetupError("the run went away before the guest command started")
                 }
+                // From here the VM may hold work the Mac does not.
+                guard BoxHomeProof.agentStarts(layout: options.boxLayout) else {
+                    try? await process.delete()
+                    throw SetupError("rv can't write in \(options.boxLayout.homecoming), so this agent's work might not come home; it did not start")
+                }
                 do {
                     try await process.start()
                 } catch {
@@ -252,6 +257,11 @@ actor BoxHolder {
         }
         guard case .warm(_) = core.warmth, let machine else {
             connection.refuse("no agent runs in this box now")
+            return
+        }
+        // It changes the tree: an export already under way may miss it.
+        if reads == false, BoxHomeProof.agentStarts(layout: options.boxLayout) == false {
+            connection.refuse("rv can't write in \(options.boxLayout.homecoming); nothing changed")
             return
         }
         turnsRunning += 1
@@ -470,6 +480,8 @@ actor BoxHolder {
             booting = task
             do {
                 let booted = try await task.value
+                // Everybody left while it booted: ``stopMachine()`` has it.
+                guard slot.booted(boot) else { throw SetupError("the run went away while its box started") }
                 booting = nil
                 machine = booted
                 // The boot copied or refreshed the guest tree from the box
@@ -568,12 +580,27 @@ actor BoxHolder {
                 await steps.pull(machine, final: true)
                 turnsRunning -= 1
             }
-            if let worktree = seats[id]?.worktree {
-                if await machine.exportSeat(worktree: worktree.directory, seat: worktree.name, to: options.boxLayout) == false {
-                    sessions[id]?.note("\(worktree.branch) could not be left for rv to bring home; it stays in the box")
+            let layout = options.boxLayout
+            // The last agent's export holds all that any of them did
+            // (``BoxHomeProof``). What it covers is read before it begins:
+            // an agent that starts meanwhile is not in it.
+            let last = sessions.count == 1
+            let covers = last ? BoxHomeProof.session(layout: layout) : nil
+            let worktree = seats[id]?.worktree
+            if let worktree,
+                await machine.exportSeat(worktree: worktree.directory, seat: worktree.name, to: layout) == false
+            {
+                sessions[id]?.note("\(worktree.branch) could not be left for rv to bring home; it stays in the box")
+            }
+            // The last one out leaves the tree too, even from a worktree: it
+            // could reach the tree, and an earlier agent's export may have
+            // failed.
+            if worktree == nil || last {
+                if await machine.exportProject(to: layout) == false {
+                    sessions[id]?.note("the box's edits could not be left for rv to bring home; they stay in the box")
+                } else if let covers {
+                    BoxHomeProof.exported(layout: layout, session: covers)
                 }
-            } else if await machine.exportProject(to: options.boxLayout) == false {
-                sessions[id]?.note("the box's edits could not be left for rv to bring home; they stay in the box")
             }
         }
         sessions[id]?.finish(status: status)

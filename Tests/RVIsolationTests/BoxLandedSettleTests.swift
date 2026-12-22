@@ -152,7 +152,10 @@ import Testing
         let layout = BoxProjectVMLayout(stateRoot: root.path, project: try #require(BoxProjectID(String(repeating: "ab", count: 16))))
         #expect(BoxLandedSettle.claim(layout: layout) == false)
         try FileManager.default.createDirectory(atPath: layout.homecoming, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: layout.homecomingLanded, contents: nil)
+        // An agent ran and its work came home whole (``BoxHomeProof``).
+        #expect(BoxHomeProof.agentStarts(layout: layout))
+        let session = try #require(BoxHomeProof.session(layout: layout))
+        #expect(BoxHomeProof.write(session, to: layout.homecomingLanded))
         #expect(BoxLandedSettle.claim(layout: layout))
         // A failed boot: the next one settles too.
         #expect(BoxLandedSettle.claim(layout: layout))
