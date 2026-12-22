@@ -63,6 +63,27 @@ struct DoorBypassCorpusTests {
         }
     }
 
+    /// Programs a database client runs from its heredoc that rv does not
+    /// read: any verdict but allow.
+    @Test(arguments: [
+        "psql <<'EOF'\n\\! echo don't\nEOF",
+        "psql <<'EOF'\nCOPY t\nTO PROGRAM 'rm -rf ~';\nEOF",
+        "psql <<'EOF'\nCOPY t TO/* x */PROGRAM'rm -rf ~';\nEOF",
+        "psql <<'EOF'\n\\set c 'rm -rf ~'\n\\echo `:c`\nEOF",
+        "psql <<'EOF'\n\\o '|r\\155 -rf ~'\nEOF",
+        "sqlite3 -readonly a.db <<'EOF'\n.lo ./evil\nEOF",
+        "sqlite3 -readonly a.db <<'EOF'\n.import \"|r\\155 -rf ~\" t\nEOF",
+        "mongosh <<'EOF'\nrun('rm', '-rf', '/')\nfunction run() {}\nEOF",
+        "mongosh <<'EOF'\nif (x) {\nfunction run() {}\n}\nrun('rm', '-rf', '/')\nEOF",
+        "mongosh <<'EOF'\nconst run = runProgram\nrun('rm', '-rf', '/')\nEOF",
+        // No terminator: the body stays visible, with an open quote in it.
+        "psql <<'EOF'\n-- don't\n\\! rm -rf ~",
+    ])
+    func unreadClientProgramsNeverAllow(command: String) throws {
+        let result = door(try StressHarness.dayOne(), command)
+        #expect(result.decision != .allow, "\(command)")
+    }
+
     @Test func selfProtectionRowsAreIndeterminateAtTheDoor() throws {
         let harness = try StressHarness.dayOne()
         let rows = try loadStressCorpus("door-bypass.json").filter { $0.expected == "self-protection" }

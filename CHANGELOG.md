@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
-- A database client's heredoc no longer hides the client's own shell escapes. `mysql <<EOF` holding `system rm -rf ~` (also `\!`, `pager`; psql `\!` and `\g |cmd`; sqlite and duckdb `.shell`, `.system`, `.output |cmd`; sqlcmd `!!`) is judged as the command it runs. Plain SQL in a heredoc still runs without a stop. Escapes rv cannot read (`.load`, `COPY … PROGRAM`, mongo program runners) stop.
+- A database client's heredoc no longer hides the client's own shell escapes. `mysql <<EOF` holding `system rm -rf ~` (also `\!`, `pager`; psql `\!`, `\g |cmd` and backticks; sqlite and duckdb `.shell`, `.system`, `.output |cmd`, short names included; sqlcmd `!!`) is judged as the command it runs. Plain SQL in a heredoc still runs without a stop. Escapes rv cannot read (`.load`, `COPY … PROGRAM`, mongo program runners, an escape with an open quote) stop.
 
 ## [0.3.2] - 2026-12-13
 
