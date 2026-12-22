@@ -145,7 +145,7 @@ actor BoxHolder {
             if !ending.isEmpty {
                 connection.note("the detached agent here ran behind rv services that ended with its run; it stopped, and this one starts on a fresh box")
             }
-            let session = BoxSession(id: id, terminal: request.terminal, activity: activity)
+            let session = BoxSession(id: id, terminal: request.terminal, command: request.command, activity: activity)
             sessions[id] = session
             owners[ObjectIdentifier(connection)] = id
             if action == .boot { bootsFor = id }
@@ -786,7 +786,8 @@ actor BoxHolder {
         logMemory(usage, upSeconds: now - bootedAt)
         readings = BoxRest.kept(readings + [BoxRest.CPUReading(at: now, usedMicros: usage.cpuMicros)], now: now)
         let look = BoxRest.Look(
-            agents: sessions.count, awake: !restUnavailable, lastActivity: activity.last, readings: readings)
+            agents: sessions.count, unattended: sessions.values.count { $0.waitsForPerson == false },
+            awake: !restUnavailable, lastActivity: activity.last, readings: readings)
         guard BoxRest.shouldRest(look, now: now) else {
             scheduleReading()
             return
@@ -850,6 +851,7 @@ final class BoxSession: Sendable {
     let id: Int
     let terminal: Bool
     let input: AsyncStream<Data>
+    private let command: [String]
     /// The agent's output counts as the box being busy (``BoxRest``).
     private let activity: BoxActivity?
     private let inputContinuation: AsyncStream<Data>.Continuation
@@ -865,13 +867,16 @@ final class BoxSession: Sendable {
         var modesAtDetach: BoxTerminalModes?
         /// Runs that stepped away from this session and stay up for it.
         var parked: [BoxConnection] = []
+        /// Its terminal sent something.
+        var typed = false
     }
 
     private let state = Mutex(State())
 
-    init(id: Int, terminal: Bool, activity: BoxActivity? = nil) {
+    init(id: Int, terminal: Bool, command: [String], activity: BoxActivity? = nil) {
         self.id = id
         self.terminal = terminal
+        self.command = command
         self.activity = activity
         let (stream, continuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .unbounded)
         input = stream
@@ -879,6 +884,11 @@ final class BoxSession: Sendable {
     }
 
     var process: LinuxProcess? { state.withLock { $0.process } }
+
+    /// Quiet, it waits on the person at its terminal (``BoxRest``).
+    var waitsForPerson: Bool {
+        BoxRest.waitsForPerson(terminal: terminal, typed: state.withLock { $0.typed }, command: command)
+    }
 
     /// Guest output: to the attached run, else into the backlog. Sent
     /// under the lock, so a reattach's backlog always precedes new output.
@@ -922,7 +932,10 @@ final class BoxSession: Sendable {
         state.withLock { $0.connection }?.note(line)
     }
 
-    func yieldInput(_ data: Data) { inputContinuation.yield(data) }
+    func yieldInput(_ data: Data) {
+        state.withLock { $0.typed = true }
+        inputContinuation.yield(data)
+    }
 
     func finishInput() { inputContinuation.finish() }
 
