@@ -440,7 +440,7 @@ extension HostAdapterInstallation {
     }
 
     private static func siblingRvCli(nextTo rvPath: String) -> String {
-        (rvPath as NSString).deletingLastPathComponent + "/rv-cli"
+        PathText.deletingLastComponent(rvPath) + "/rv-cli"
     }
 
     private static func isDetected(

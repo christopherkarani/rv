@@ -292,7 +292,7 @@ extension SetupRun {
         }
         guard (info.st_mode & S_IFMT) == S_IFDIR else { return "it is not a directory" }
         guard info.st_uid == getuid() else { return "it is owned by another user" }
-        let parent = (path as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(path)
         let expected: String?
         // Paths compare as bytes: Swift's `==` and `hasPrefix` treat NFC and
         // NFD spellings of a name as equal, and on Linux they are two paths.
@@ -342,7 +342,7 @@ extension SetupRun {
         guard files.isDirectory(layout.configDirectory),
               let entries = try? files.fileManager.contentsOfDirectory(atPath: layout.configDirectory)
         else { return [] }
-        let models = (layout.modelsDirectory as NSString).lastPathComponent
+        let models = PathText.lastComponent(layout.modelsDirectory)
         return entries.filter { $0 != models }.sorted()
     }
 }

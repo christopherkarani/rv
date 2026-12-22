@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// The rvd state marker, `~/.config/rv/rvd-state` under the passwd home.
 /// Swift twin of `Sources/rv-c/rvd_state.c` (the reader) plus every writer.
@@ -158,7 +159,7 @@ public enum RVDStateMarker {
     /// also replaces a planted symlink or foreign file instead of writing
     /// through it). Creates `~/.config/rv` (0700) if needed.
     private static func write(_ text: String, to path: String) -> Bool {
-        let directory = (path as NSString).deletingLastPathComponent
+        let directory = PathText.deletingLastComponent(path)
         if mkdir(directory, 0o700) != 0, errno != EEXIST {
             guard (try? FileManager.default.createDirectory(
                 atPath: directory, withIntermediateDirectories: true,

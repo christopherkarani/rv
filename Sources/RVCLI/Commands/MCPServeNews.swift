@@ -162,7 +162,7 @@ struct MCPServeNews: Sendable {
     /// Whether a server that is down is tried again now. One that runs
     /// through Docker waits for Docker and then starts at once.
     private func due(_ server: MCPServerDefinition, now: Date) -> Bool {
-        if server.remote == nil, (server.command as NSString).lastPathComponent == "docker" {
+        if server.remote == nil, PathText.lastComponent(server.command) == "docker" {
             guard dockerIsUp() else { return false }
         }
         return state.withLock { state in

@@ -22,7 +22,7 @@ enum LoginFirstRun {
         codexAccount: CodexChatGPTLogin.Account? = nil, codexSignInRefused: Bool = false
     ) -> BoxAgentLogin? {
         guard atTerminal else { return nil }
-        let name = agentName ?? (executable as NSString).lastPathComponent
+        let name = agentName ?? PathText.lastComponent(executable)
         guard let agent = BoxAgentLogin(agentName: name), agent.recipe.holdsLogin else { return nil }
         let codexSignIn = agent == .codex && codexSignInRefused == false
             && configuration.secret(named: CodexChatGPTLogin.secretName) != nil
@@ -38,7 +38,7 @@ enum LoginFirstRun {
     static func run(
         agentName: String?, executable: String, profileID: String?, home: HomeDirectory, say: (String) -> Void
     ) -> Bool {
-        if BoxAgentLogin(agentName: agentName ?? (executable as NSString).lastPathComponent) == .pi {
+        if BoxAgentLogin(agentName: agentName ?? PathText.lastComponent(executable)) == .pi {
             // Many keys, one question at most (`LoginPiSignIn`).
             return LoginPiSignIn.run(home: home, forced: false, say: say)
         }

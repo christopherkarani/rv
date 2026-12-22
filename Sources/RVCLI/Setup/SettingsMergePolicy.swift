@@ -65,7 +65,7 @@ enum SettingsMergePolicy {
 
     /// Exclusive adapter location next to the host config file.
     static func adapterPath(configPath: String, descriptor: SettingsMergeDescriptor) -> String {
-        (configPath as NSString).deletingLastPathComponent + "/hooks/" + descriptor.fingerprint
+        PathText.deletingLastComponent(configPath) + "/hooks/" + descriptor.fingerprint
     }
 
     static func isFingerprinted(command: String, descriptor: SettingsMergeDescriptor) -> Bool {

@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RVTheme
 import RVUndo
+import enum RVDomain.PathText
 
 /// `rv undo` for a copy of files outside the project, in the words and
 /// motion of the launch mockup ("rv undo, outside the project"):
@@ -66,7 +67,7 @@ enum UndoOutsideFlow {
     /// `Put back report.pdf`, or `Put back 3 files`.
     static func putBackWords(_ files: [UndoPutBack]) -> String {
         guard files.count == 1, let file = files.first else { return "Put back \(files.count) files" }
-        return "Put back \(UndoText.plain((file.path as NSString).lastPathComponent))"
+        return "Put back \(UndoText.plain(PathText.lastComponent(file.path)))"
     }
 
     /// `the new one is report.pdf.from-agent`, or nil when nothing was in

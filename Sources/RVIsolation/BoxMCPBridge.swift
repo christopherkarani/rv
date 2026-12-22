@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import Synchronization
+import enum RVDomain.PathText
 
 /// Mac-only MCP servers for an agent in the Linux box (decided 2026-12-09:
 /// through rv's MCP gateway). A server whose program lives on the Mac
@@ -190,7 +191,7 @@ package enum BoxMCPBridge {
         guard let config = configPath,
             BoxAgentLaunchStaging.agent(executable: command.executable, arguments: command.arguments) == .claude
         else { return command }
-        let start = (command.executable as NSString).lastPathComponent == "env" ? 1 : 0
+        let start = PathText.lastComponent(command.executable) == "env" ? 1 : 0
         guard command.arguments.count >= start else { return command }
         let rest = command.arguments[start...]
         // The option takes several values, so in front of a prompt it would
@@ -400,7 +401,7 @@ package enum BoxMCPBridge {
     private static func rvCommand() -> String? {
         guard let program = Bundle.main.executableURL?.resolvingSymlinksInPath().path, program.hasPrefix("/")
         else { return nil }
-        let directory = (program as NSString).deletingLastPathComponent
+        let directory = PathText.deletingLastComponent(program)
         return ["rv-cli", "rv"].map { "\(directory)/\($0)" }.first { access($0, X_OK) == 0 }
     }
 

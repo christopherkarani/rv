@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 
 /// Server setup text a person copied from a README, a site or another
 /// app: read as data, never run. `rv mcp add` takes any of
@@ -116,7 +117,7 @@ public enum MCPCopied {
         if words[0] == "$" || words[0] == "%" { words.removeFirst() }
         guard let first = words.first else { return .failure(.noServer) }
         if words.count == 1, let entry = address(first, name: nil) { return .success(entry) }
-        let program = (first as NSString).lastPathComponent
+        let program = PathText.lastComponent(first)
         if ["claude", "codex", "gemini"].contains(program), words.count > 3, words[1] == "mcp" {
             switch words[2] {
             case "add-json": return addJSON(Array(words.dropFirst(3)))

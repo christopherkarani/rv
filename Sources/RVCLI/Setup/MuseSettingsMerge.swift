@@ -29,7 +29,7 @@ enum MuseSettingsMerge {
 
     /// Sibling settings path for a hooks-file destination.
     static func settingsPath(hooksPath: String) -> String {
-        (hooksPath as NSString).deletingLastPathComponent + "/" + settingsFileName
+        PathText.deletingLastComponent(hooksPath) + "/" + settingsFileName
     }
 
     /// Classifies `data` (`nil` = missing file) against `hooksPath`.

@@ -206,7 +206,7 @@ enum MicroVMControlLayout {
     /// without `mcpServers`); empty otherwise (`.git/config`, `config.toml`
     /// and `.envrc` accept that).
     static func placeholderContents(_ name: String) -> [UInt8] {
-        let file = (name as NSString).lastPathComponent
+        let file = PathText.lastComponent(name)
         if file == ".mcp.json" || file == "mcp.json" { return Array("{\"mcpServers\":{}}\n".utf8) }
         return name.hasSuffix(".json") || name.hasSuffix(".jsonc") ? Array("{}\n".utf8) : []
     }
@@ -214,7 +214,7 @@ enum MicroVMControlLayout {
     /// The `{}` an older build wrote for MCP config, which Claude Code
     /// rejects. Only that exact text: anything else is the user's file.
     static func isStalePlaceholder(_ name: String, _ contents: [UInt8]) -> Bool {
-        let file = (name as NSString).lastPathComponent
+        let file = PathText.lastComponent(name)
         return (file == ".mcp.json" || file == "mcp.json") && contents == Array("{}\n".utf8)
     }
 }

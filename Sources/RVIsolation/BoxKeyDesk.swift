@@ -463,7 +463,7 @@ package enum BoxKeyNotice {
         return "\(agent) in \(folder(project)) needs your \(service.title) key\(reason). Add it: rv keys add \(service.typed)"
     }
 
-    static func folder(_ project: String) -> String { plain((project as NSString).lastPathComponent, limit: 40) }
+    static func folder(_ project: String) -> String { plain(PathText.lastComponent(project), limit: 40) }
 
     /// An agent's words, as one short plain line.
     static func plain(_ text: String, limit: Int) -> String {

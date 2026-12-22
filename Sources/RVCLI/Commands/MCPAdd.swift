@@ -291,7 +291,7 @@ enum MCPAdoptRun {
                 : MCPAdoptText.success(apps: reach.apps, servers: reach.servers, took: took()))
             var undoLine = "  undo  \(undo)"
             if let backup = result.backups.first {
-                let folder = MCPRun.abbreviate((backup as NSString).deletingLastPathComponent, home: environment.home)
+                let folder = MCPRun.abbreviate(PathText.deletingLastComponent(backup), home: environment.home)
                 undoLine += " · backups in " + MCPDisplayedText.field(folder)
             }
             lines.append(undoLine)

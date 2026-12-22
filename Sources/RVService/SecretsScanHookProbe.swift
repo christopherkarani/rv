@@ -41,7 +41,7 @@ enum SecretsScanHookProbe {
         var hops = 0
         while resolveExistingDirectory(lexical) == nil {
             guard lexical != "/", hops < 64 else { return nil }
-            lexical = (lexical as NSString).deletingLastPathComponent
+            lexical = PathText.deletingLastComponent(lexical)
             hops += 1
         }
         guard let start = resolveExistingDirectory(lexical) else { return nil }
@@ -49,7 +49,7 @@ enum SecretsScanHookProbe {
         let gitdir: String
         if isGitDirectory(start) {
             gitdir = start
-            root = (start as NSString).lastPathComponent == ".git" ? (start as NSString).deletingLastPathComponent : start
+            root = PathText.lastComponent(start) == ".git" ? PathText.deletingLastComponent(start) : start
         } else {
             guard let found = FilesystemLiveProbe.discoverRepositoryRoot(from: start)?.rawValue,
                   let resolved = GitLiveProbe.resolvedGitDir(repoRoot: found)
@@ -81,11 +81,11 @@ enum SecretsScanHookProbe {
             if hook.hasPrefix(canonicalBase + "/") {
                 return lexicalBase + hook.dropFirst(canonicalBase.count)
             }
-            guard (canonicalBase as NSString).lastPathComponent == (lexicalBase as NSString).lastPathComponent else {
+            guard PathText.lastComponent(canonicalBase) == PathText.lastComponent(lexicalBase) else {
                 break
             }
-            canonicalBase = (canonicalBase as NSString).deletingLastPathComponent
-            lexicalBase = (lexicalBase as NSString).deletingLastPathComponent
+            canonicalBase = PathText.deletingLastComponent(canonicalBase)
+            lexicalBase = PathText.deletingLastComponent(lexicalBase)
         }
         return hook
     }

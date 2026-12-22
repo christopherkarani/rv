@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 
 /// RV-managed developer home for one workspace.
 ///
@@ -54,7 +55,7 @@ extension WorkspaceDeveloperHome {
     /// Stable identity for a resolved workspace path: a readable slug from
     /// the basename plus an FNV-1a hash of the full path for uniqueness.
     public static func identity(forWorkspacePath workspacePath: String) -> String {
-        let basename = (workspacePath as NSString).lastPathComponent
+        let basename = PathText.lastComponent(workspacePath)
         let kept = basename.unicodeScalars.filter { scalar in
             switch scalar.value {
             case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2D, 0x2E, 0x5F:

@@ -109,7 +109,7 @@ public struct TermRow: Equatable, Sendable {
     /// The folder's last name ("rv" for "~/src/rv").
     public var project: String? {
         guard let cwd, !cwd.isEmpty else { return nil }
-        let name = (cwd as NSString).lastPathComponent
+        let name = PathText.lastComponent(cwd)
         return name.isEmpty ? cwd : name
     }
 }

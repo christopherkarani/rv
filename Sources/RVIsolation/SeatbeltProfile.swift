@@ -818,7 +818,7 @@ func stageAgentHomes(
         guard manager.isReadableFile(atPath: source) else { continue }
         let destination = "\(cageHome)/\(link.relative)"
         if manager.fileExists(atPath: destination) { continue }
-        let parent = (destination as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(destination)
         try? manager.createDirectory(atPath: parent, withIntermediateDirectories: true)
         try? manager.createSymbolicLink(atPath: destination, withDestinationPath: source)
     }
@@ -844,7 +844,7 @@ public enum AgentBin {
     }
 
     public static func directory(executablePath: String) -> String {
-        (executablePath as NSString).deletingLastPathComponent
+        PathText.deletingLastComponent(executablePath)
             .appending("/" + directoryName)
     }
 
@@ -905,7 +905,7 @@ public enum AgentBin {
                 )
             case "codex":
                 // codex.js requires its package tree relatively.
-                let package = ((target as NSString).deletingLastPathComponent as NSString)
+                let package = (PathText.deletingLastComponent(target) as NSString)
                     .deletingLastPathComponent
                 resolution.trees.append(package)
                 let auth = "\(home)/.codex/auth.json"
@@ -920,7 +920,7 @@ public enum AgentBin {
                 // The launcher reads version metadata and the versioned
                 // binary next to itself. Enumerate (bounded) instead of
                 // parsing so renames stay admitted.
-                let install = (target as NSString).deletingLastPathComponent
+                let install = PathText.deletingLastComponent(target)
                 let entries = probe.listDirectory(install) ?? []
                 for entry in entries.prefix(32) {
                     guard entry.hasPrefix("muse-bin-") || entry == ".muse-version"
@@ -1102,8 +1102,8 @@ func posixRealpath(_ path: String) -> String? {
 /// the same path.
 func canonicalResourcePath(_ path: String) -> String {
     if let resolved = posixRealpath(path) { return resolved }
-    let parent = (path as NSString).deletingLastPathComponent
-    let name = (path as NSString).lastPathComponent
+    let parent = PathText.deletingLastComponent(path)
+    let name = PathText.lastComponent(path)
     if let resolvedParent = posixRealpath(parent) {
         return "\(resolvedParent)/\(name)"
     }

@@ -120,7 +120,7 @@ enum BoxAgentFrontDoor {
             let binary = BoxAgentImage.current.agents.first(where: { BoxAgentLogin(agentName: $0.command) == agent })
         else { return unchanged }
         // `/usr/bin/env claude …` becomes `/usr/local/bin/claude …`.
-        let rest = (executable as NSString).lastPathComponent == "env" ? Array(arguments.dropFirst()) : arguments
+        let rest = PathText.lastComponent(executable) == "env" ? Array(arguments.dropFirst()) : arguments
         return VMLaunch(options: options, executable: binary.guestPath, arguments: rest)
     }
 

@@ -400,11 +400,11 @@ enum HostStopList {
     /// or nil when that changes nothing or cannot be read.
     private static func followed(_ path: String) -> String? {
         let normalized = LexicalPath.normalized(path)
-        var parent = (normalized as NSString).deletingLastPathComponent
-        var rest = [(normalized as NSString).lastPathComponent]
+        var parent = PathText.deletingLastComponent(normalized)
+        var rest = [PathText.lastComponent(normalized)]
         while parent != "/", FileManager.default.fileExists(atPath: parent) == false {
-            rest.insert((parent as NSString).lastPathComponent, at: 0)
-            parent = (parent as NSString).deletingLastPathComponent
+            rest.insert(PathText.lastComponent(parent), at: 0)
+            parent = PathText.deletingLastComponent(parent)
         }
         guard let real = UndoKeeper.realPath(parent) else { return nil }
         let reached = LexicalPath.normalized(real + "/" + rest.joined(separator: "/"))

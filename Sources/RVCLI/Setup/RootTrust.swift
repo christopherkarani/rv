@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// Whether root can use a path without using what another account chose.
 /// `rv mcp custodian install` asks this of every file root runs or copies
@@ -68,7 +69,7 @@ enum RootTrust {
             }
             if next == ".." {
                 pending.removeFirst()
-                current = (current as NSString).deletingLastPathComponent
+                current = PathText.deletingLastComponent(current)
                 if current == "/" { current = "" }
                 continue
             }
@@ -166,7 +167,7 @@ struct LoadedCode: Equatable {
     }
 
     private static func directories(_ file: ELFDynamic, at path: String) -> [String]? {
-        let origin = (path as NSString).deletingLastPathComponent
+        let origin = PathText.deletingLastComponent(path)
         var directories: [String] = []
         for entry in file.searchPath {
             var expanded = entry

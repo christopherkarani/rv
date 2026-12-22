@@ -72,7 +72,7 @@ struct RuntimeResourceManifest: Sendable, Equatable {
                 guard let agent, filter.contains(agent) else { continue }
             }
             let destination = "\(privateHome)/\(credential.destination)"
-            let parent = (destination as NSString).deletingLastPathComponent
+            let parent = PathText.deletingLastComponent(destination)
             guard makeDirectory(parent), copyCredential(credential.source, to: destination) else {
                 return .failure(.credential(destination: credential.destination))
             }
@@ -245,7 +245,7 @@ enum ResourceStagingError: Error, Sendable, Equatable {
         case .credential(let destination):
             "credential '\(destination)'"
         case .writeTree(let path):
-            "workspace directory '\((path as NSString).lastPathComponent)'"
+            "workspace directory '\(PathText.lastComponent(path))'"
         case .keychain(let env):
             "keychain '\(env)'"
         case .cleanup:

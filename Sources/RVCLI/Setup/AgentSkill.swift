@@ -165,6 +165,6 @@ enum AgentSkill {
     /// rv's own `rv/` folder. `skills/` and the host root may be the
     /// user's (or a dotfiles link), so they stay even when empty.
     static func emptyDirectories(after path: String) -> [String] {
-        [(path as NSString).deletingLastPathComponent]
+        [PathText.deletingLastComponent(path)]
     }
 }

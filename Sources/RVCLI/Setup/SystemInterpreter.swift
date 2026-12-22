@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 
 /// What an interpreter really runs, as its own `sys` reports it with
 /// symlinks resolved. macOS's `/usr/bin/python3` is an xcrun launcher:
@@ -168,7 +169,7 @@ extension AdapterRuntime {
         for (index, name) in names.enumerated() {
             if name == "." { continue }
             if name == ".." {
-                current = (current as NSString).deletingLastPathComponent
+                current = PathText.deletingLastComponent(current)
                 continue
             }
             let entry = (current as NSString).appendingPathComponent(name)

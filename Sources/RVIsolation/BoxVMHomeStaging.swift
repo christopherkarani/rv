@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// The micro-VM half of box home staging (plan piece 3.5 in the VM): the
 /// same `BoxAgentLaunchPlan` the cage writes into its private home, staged
@@ -90,7 +91,7 @@ extension BoxHomeStaging {
     /// is followed or written through. False when anything failed; a
     /// folder this call made is then removed again.
     static func writeStage(_ plan: BoxHomeStagingPlan, stageRoot: String, folder: String) -> Bool {
-        let parent = (stageRoot as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(stageRoot)
         guard (try? FileManager.default.createDirectory(
             atPath: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
             isRealDirectory(parent),

@@ -80,7 +80,7 @@ public struct AttachedWorkspaceImage: Sendable, Equatable {
     }
 
     static func isWorkspaceImage(_ path: String) -> Bool {
-        let name = (path as NSString).lastPathComponent
+        let name = PathText.lastComponent(path)
         return name.hasPrefix("rv-inode-") && name.hasSuffix(".sparseimage")
     }
 }
@@ -198,7 +198,7 @@ extension WorkspaceHosts {
         let stranded = images.filter { owned($0, inspect: inspect, openImages: openImages) == false }
             .sorted { ($0.mountPoint ?? $0.imagePath) < ($1.mountPoint ?? $1.imagePath) }
         let retained = stranded.filter { retains($0, inspect: inspect, openImages: openImages) }
-        let attachedNames = Set(images.map { ($0.imagePath as NSString).lastPathComponent })
+        let attachedNames = Set(images.map { PathText.lastComponent($0.imagePath) })
         func detachedImages(_ names: [String], in folder: String) -> [String] {
             names.filter { AttachedWorkspaceImage.isWorkspaceImage($0) && attachedNames.contains($0) == false }
                 .map { (folder as NSString).appendingPathComponent($0) }

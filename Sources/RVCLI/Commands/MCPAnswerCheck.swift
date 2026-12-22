@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVMCP
 import Synchronization
+import enum RVDomain.PathText
 
 /// Whether a server answers, asked the way an app asks it: `rv mcp serve
 /// --server NAME` as a child, `initialize`, then its tools. Nothing a
@@ -133,7 +134,7 @@ struct MCPAnswerCheck: Sendable {
         }
         if tools != nil, failed == nil, refusal == nil { return .answers(tools: 0) }
         let all = said.joined(separator: "\n").lowercased()
-        if (server.command as NSString).lastPathComponent == "docker" { return .needsDocker }
+        if PathText.lastComponent(server.command) == "docker" { return .needsDocker }
         if server.remote != nil, ["401", "unauthorized", "invalid_token", "sign in", "oauth"].contains(where: all.contains) {
             return .needsSignIn
         }

@@ -226,7 +226,7 @@ enum HostArtifacts {
     }
 
     private static func row(for host: HookHost, destination: String) -> Row {
-        let directory = (destination as NSString).deletingLastPathComponent
+        let directory = PathText.deletingLastComponent(destination)
         switch host {
         case .grok:
             return Row(
@@ -244,7 +244,7 @@ enum HostArtifacts {
                     .packageManifest(path: directory + "/" + PiPackage.manifestFileName),
                     .piHostContext(path: directory + "/" + PiPackage.contextFileName),
                     .retireLegacyPiGuard(
-                        path: (directory as NSString).deletingLastPathComponent + "/rv-guard.ts"
+                        path: PathText.deletingLastComponent(directory) + "/rv-guard.ts"
                     ),
                 ],
                 forcePrelude: .backupAndClearOwnedPath,
@@ -293,7 +293,7 @@ enum HostArtifacts {
                 companions: [
                     .codexHooksJSON(
                         adapterPath: directory + "/rv-guard.py",
-                        hooksPath: (directory as NSString).deletingLastPathComponent + "/hooks.json"
+                        hooksPath: PathText.deletingLastComponent(directory) + "/hooks.json"
                     ),
                 ],
                 forcePrelude: .backupAndClearOwnedPath,
@@ -305,7 +305,7 @@ enum HostArtifacts {
                 companions: [
                     .cursorHooksJSON(
                         adapterPath: directory + "/rv-guard.py",
-                        hooksPath: (directory as NSString).deletingLastPathComponent + "/hooks.json"
+                        hooksPath: PathText.deletingLastComponent(directory) + "/hooks.json"
                     ),
                 ],
                 forcePrelude: .backupAndClearOwnedPath,

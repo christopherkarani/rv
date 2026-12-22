@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import enum RVDomain.PathText
 
 /// One planned mutation of the saved tree. Steps run in this order:
 /// case-only renames of captured names (shallowest first), new
@@ -240,7 +241,7 @@ enum WorkspacePublishPlanner {
     private static func caseVariantNames(_ present: [String]) -> Set<String> {
         var groups: [String: [String]] = [:]
         for relative in present {
-            let folded = parentRelative(relative) + "/" + (relative as NSString).lastPathComponent.lowercased()
+            let folded = parentRelative(relative) + "/" + PathText.lastComponent(relative).lowercased()
             groups[folded, default: []].append(relative)
         }
         return Set(groups.values.filter { $0.count > 1 }.joined())
@@ -275,8 +276,8 @@ enum WorkspacePublishPlanner {
                 let origin = owners[WorkspaceInodeKey(saved)]
             else { continue }
             guard parentRelative(origin) == parentRelative(relative),
-                (origin as NSString).lastPathComponent.lowercased()
-                    == (relative as NSString).lastPathComponent.lowercased(),
+                PathText.lastComponent(origin).lowercased()
+                    == PathText.lastComponent(relative).lowercased(),
                 let captured = stamps[origin],
                 workspaceInodeAcceptableForPublish(captured: captured, live: saved)
             else {
@@ -295,7 +296,7 @@ enum WorkspacePublishPlanner {
     }
 
     private static func parentRelative(_ relative: String) -> String {
-        (relative as NSString).deletingLastPathComponent
+        PathText.deletingLastComponent(relative)
     }
 
     /// Whether a new file's staging name is free: no snapshot name and no
@@ -306,7 +307,7 @@ enum WorkspacePublishPlanner {
         stamps: [String: WorkspaceInodeStamp]
     ) -> Bool {
         let parent = parentRelative(relative)
-        let stage = workspacePublishStageName(for: (relative as NSString).lastPathComponent)
+        let stage = workspacePublishStageName(for: PathText.lastComponent(relative))
         let staged = parent.isEmpty ? stage : parent + "/" + stage
         return stamps[staged] == nil && volumeEntries[staged] == nil
     }

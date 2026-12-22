@@ -483,7 +483,7 @@ enum BoxRun {
             steps.done("Box", BoxStartLine.boxDetail(wall: launch.wall, cpus: microVM?.cpus, memoryMiB: boxMemoryMiB),
                        seconds: Self.seconds(since: boxStarted), short: boxWord, wait: wait)
             if let began = copyBegan.value {
-                steps.done("Folder", DisplayedText.field((launch.project as NSString).lastPathComponent),
+                steps.done("Folder", DisplayedText.field(PathText.lastComponent(launch.project)),
                            seconds: Self.seconds(since: began), wait: wait)
             }
             let keys = summary.logins + summary.projectKeys + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
@@ -507,9 +507,9 @@ enum BoxRun {
         // Who works in which box, for the lines that name the agents still there.
         let runNotes = passwdHome().map { BoxRunNotes(configDirectory: RVPolicyPaths.configDirectory(home: $0)) }
         runNotes?.write(BoxRunNote(
-            project: launch.project, agent: launch.agentName ?? (launch.executable as NSString).lastPathComponent,
+            project: launch.project, agent: launch.agentName ?? PathText.lastComponent(launch.executable),
             pid: getpid(),
-            tty: ttyname(STDIN_FILENO).map { (String(cString: $0) as NSString).lastPathComponent }, startedAt: launchedAt))
+            tty: ttyname(STDIN_FILENO).map { PathText.lastComponent(String(cString: $0)) }, startedAt: launchedAt))
         defer { runNotes?.remove(pid: getpid()) }
         do {
             // The ✓ lines wait for the host's launch, so a refused launch
@@ -547,7 +547,7 @@ enum BoxRun {
                     case .spinner:
                         steps.expand()
                         copyBegan.set(ContinuousClock.now)
-                        let name = DisplayedText.field((launch.project as NSString).lastPathComponent)
+                        let name = DisplayedText.field(PathText.lastComponent(launch.project))
                         steps.begin("Folder", InkLiveRow("copying \(name) into its box", right: "only the first time"))
                     case .line(let text):
                         line.say(BoxInk.paint(

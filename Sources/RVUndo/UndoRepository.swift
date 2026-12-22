@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// Which repositories rvd may run git in. A repository is the agent's to
 /// shape, so its `.git` can be set up to send git elsewhere: a `gitdir:`
@@ -35,7 +36,7 @@ public enum UndoRepository {
                 return info.st_mode & S_IFMT == S_IFDIR ? path : nil
             }
             if path == "/" { return nil }
-            path = (path as NSString).deletingLastPathComponent
+            path = PathText.deletingLastComponent(path)
         }
     }
 
@@ -50,7 +51,7 @@ public enum UndoRepository {
             if lstat(path == "/" ? "/.git" : path + "/.git", &info) == 0 { return false }
             guard errno == ENOENT else { return false }
             if path == "/" { return true }
-            path = (path as NSString).deletingLastPathComponent
+            path = PathText.deletingLastComponent(path)
         }
     }
 

@@ -218,7 +218,7 @@ enum BoxStartLine {
         var parts = [wallWord(wall)]
         if let sharing = summary.sharing { parts.append(DisplayedText.field(sharing)) }
         if folder, let shown = summary.folder ?? summary.place {
-            parts.append(DisplayedText.field((shown as NSString).lastPathComponent))
+            parts.append(DisplayedText.field(PathText.lastComponent(shown)))
         }
         parts += summary.addons
         if keys > 0 { parts.append(keys == 1 ? "1 key" : "\(keys) keys") }

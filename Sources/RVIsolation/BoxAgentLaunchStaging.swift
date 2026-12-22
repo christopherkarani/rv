@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// The I/O around `BoxAgentLaunchPlan` for a launch: which agent it runs,
 /// what the host says about the project and the user, and writing the box
@@ -15,9 +16,9 @@ public enum BoxAgentLaunchStaging {
     /// argument of `/usr/bin/env <name>` (how a VM box names a guest
     /// program). Nil for anything else.
     public static func agent(executable: String, arguments: [String]) -> BoxAgentLogin? {
-        let name = (executable as NSString).lastPathComponent
+        let name = PathText.lastComponent(executable)
         if name == "env", let first = arguments.first, first.hasPrefix("-") == false {
-            return BoxAgentLogin(agentName: (first as NSString).lastPathComponent)
+            return BoxAgentLogin(agentName: PathText.lastComponent(first))
         }
         return BoxAgentLogin(agentName: name)
     }

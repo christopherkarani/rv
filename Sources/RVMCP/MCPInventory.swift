@@ -102,8 +102,8 @@ public struct MCPHostEntry: Sendable, Equatable {
     public func launches(_ rvExecutable: String) -> Bool {
         guard case .stdio(let command, _) = transport else { return false }
         if MCPFileIdentity.sameFile(command, rvExecutable) { return true }
-        guard (rvExecutable as NSString).lastPathComponent == "rv-cli" else { return false }
-        let shim = (rvExecutable as NSString).deletingLastPathComponent + "/rv"
+        guard PathText.lastComponent(rvExecutable) == "rv-cli" else { return false }
+        let shim = PathText.deletingLastComponent(rvExecutable) + "/rv"
         return MCPFileIdentity.sameFile(command, shim)
     }
 

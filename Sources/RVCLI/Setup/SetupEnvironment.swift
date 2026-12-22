@@ -153,6 +153,6 @@ struct SetupEnvironment {
     /// must run that exact binary: `$HOME/.local/bin/rvd`, never the `rvd`
     /// beside whichever `rv-cli` happens to run setup (e.g. `.build/`).
     static func resolveRvd(home: String) -> String {
-        (resolveRv(home: home) as NSString).deletingLastPathComponent + "/rvd"
+        PathText.deletingLastComponent(resolveRv(home: home)) + "/rvd"
     }
 }

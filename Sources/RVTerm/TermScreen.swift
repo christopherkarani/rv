@@ -271,8 +271,8 @@ public enum TermScreen {
         let mark: TermSpan = row.trouble ? TermSpan("✕", .stop)
             : boxMark(row) ?? (row.copied ? TermSpan("↶", .back, bold: true) : glyph(row.event, ranMark: "✓"))
         let who = row.agent + (row.run.map { numbers[$0].map { " · \($0)" } ?? "" } ?? "")
-        let place = row.run == nil ? row.cwd.map { (TermRunScreen.home($0) as NSString).lastPathComponent } ?? ""
-            : row.cwd.map { (TermRunScreen.home($0) as NSString).lastPathComponent } ?? "box"
+        let place = row.run == nil ? row.cwd.map { PathText.lastComponent(TermRunScreen.home($0)) } ?? ""
+            : row.cwd.map { PathText.lastComponent(TermRunScreen.home($0)) } ?? "box"
         let why: (String, TermInk)? = if row.trouble {
             ("failed, not stopped", .mute)
         } else if row.failed {

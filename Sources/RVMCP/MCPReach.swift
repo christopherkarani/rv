@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 
 /// What a server can touch beyond answering questions, in words a person
 /// reads: which sites it calls, and whether it drives the browser or the
@@ -28,7 +29,7 @@ public enum MCPReach: Sendable, Equatable {
         func names(_ parts: [String]) -> Bool { words.contains { word in parts.contains(where: word.contains) } }
         if names(screens) { return .screen }
         if names(browsers) { return .browser }
-        if (server.command as NSString).lastPathComponent == "docker" { return .docker }
+        if PathText.lastComponent(server.command) == "docker" { return .docker }
         guard let sandbox = server.sandbox else { return .open }
         return .sealed(sandbox.hosts)
     }
