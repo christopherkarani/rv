@@ -141,7 +141,7 @@ extension LeanStops {
             if cantCheck(read, command: part, place: place) || isCut(read, command: part, cwd: cwd, home: home) { continue }
             return nil
         }
-        return projectCopies(place, for: command.rawValue)
+        return projectCopies(place, for: command.rawValue, readings: result.headReadings)
     }
 
     private static func segments(of command: ShellCommand) -> [String]? {
@@ -150,9 +150,15 @@ extension LeanStops {
     }
 
     /// The unsaved tracked and untracked work of the repository `cwd` is
-    /// in, with the ignored files `command` may change (`UnreadWrites`).
-    static func projectCopies(_ cwd: WorkingDirectory, for command: String) -> [CopyFirst] {
-        let writes = HardStopScan.writes(in: command, project: project(cwd))
+    /// in, with the ignored files `command` may change (`UnreadWrites`),
+    /// read under each name it may give its program (`readings`) too.
+    static func projectCopies(
+        _ cwd: WorkingDirectory, for command: String, readings: [ShellCommand]
+    ) -> [CopyFirst] {
+        let project = project(cwd)
+        let writes = readings.reduce(HardStopScan.writes(in: command, project: project)) {
+            $0.joined(with: HardStopScan.writes(in: $1.rawValue, project: project))
+        }
         return [UndoTarget.gitWorkingTree, .gitUntracked].map {
             CopyFirst(cwd: cwd.rawValue, target: $0, unread: writes)
         }

@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Files that would run code on the Mac later, so a box's version of one
 /// never lands without a yes (decision D1, 8 Dec 2026; built 19 Dec): git
@@ -85,7 +86,15 @@ public enum BoxRunOnMac {
             return name == "pre-commit" || name == "commit-msg" || name == "pre-push"
                 ? "at every \(name == "pre-push" ? "push" : "commit")" : "when git runs it"
         }
-        guard name == "config" || name == "config.worktree", inModule || inside.count == 1 else { return nil }
+        let inWorktree = first == "worktrees"
+        if name == "commondir", inModule || inside.count == (inWorktree ? 3 : 1) {
+            // Where git reads the config and the hooks from instead. A
+            // worktree's own names the `.git` it is in, and nothing else.
+            let own = inWorktree && content()?.trimmingCharacters(in: .whitespacesAndNewlines) == "../.."
+            return own ? nil : "when git runs"
+        }
+        guard name == "config" || name == "config.worktree", inModule || inWorktree || inside.count == 1
+        else { return nil }
         guard let text = content() else { return "when git runs" }
         return BoxGitConfig.addsRisk(text, before: before()) ? "when git runs" : nil
     }
@@ -132,16 +141,32 @@ public enum BoxRunOnMac {
     /// The files and folders in `project` that the Mac's own `.git/config`
     /// has git run or read (`core.hooksPath = .githooks`, a filter's
     /// script): the box's version of one runs with no change to the config.
-    static func runs(gitConfig: String, project: String) -> [String] {
-        BoxGitConfig.runs(gitConfig).compactMap { path, inGit -> String? in
+    /// `read` gives the text of a file in the project, so that what an
+    /// included config file sets counts too.
+    static func runs(
+        gitConfig: String, project: String, home: String?, read: (String) -> String? = { _ in nil }
+    ) -> [String] {
+        runs(gitConfig: gitConfig, in: [".git"], project: project, home: home, depth: 0, read: read)
+    }
+
+    /// The same for a config file in `folder`, which its own includes start from.
+    private static func runs(
+        gitConfig: String, in folder: [String], project: String, home: String?, depth: Int, read: (String) -> String?
+    ) -> [String] {
+        BoxGitConfig.runs(gitConfig).flatMap { path, isInclude -> [String] in
             var path = path
+            if path.hasPrefix("~/"), let home { path = home + path.dropFirst() }
             if path.hasPrefix(project + "/") {
                 path.removeFirst(project.count + 1)
             } else if path.hasPrefix("/") || path.hasPrefix("~") {
-                return nil
+                return []
             }
-            let names = inProject(path, from: inGit ? [".git"] : [])
-            return names.flatMap { $0.isEmpty ? nil : $0.joined(separator: "/") }
+            guard let names = inProject(path, from: isInclude ? folder : []), names.isEmpty == false else { return [] }
+            let relative = names.joined(separator: "/")
+            // Git follows ten includes deep.
+            guard isInclude, depth < 10, let text = read(relative) else { return [relative] }
+            return [relative] + runs(
+                gitConfig: text, in: names.dropLast(), project: project, home: home, depth: depth + 1, read: read)
         }
     }
 
@@ -152,7 +177,9 @@ public enum BoxRunOnMac {
         func text(_ root: String, _ relative: String) -> String? {
             BoxFileRead.contents(root + "/" + relative, limit: 1 << 20).map { String(decoding: $0, as: UTF8.self) }
         }
-        let runs = text(savedRoot, ".git/config").map { Self.runs(gitConfig: $0, project: boxRoot) } ?? []
+        let runs = text(savedRoot, ".git/config").map {
+            Self.runs(gitConfig: $0, project: boxRoot, home: UserRecord(uid: getuid())?.home, read: { text(savedRoot, $0) })
+        } ?? []
         var items: [BoxReviewItem] = []
         var holds: [Hold] = []
         for item in review.items {

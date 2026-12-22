@@ -61,7 +61,7 @@ struct BoxEndRenderTests {
     }
 
     @Test("work that stayed in the box is named, even when nothing else came home")
-    func whatStaysInTheBox() {
+    func whatStaysInTheBox() throws {
         var record = Self.record(files: 0, minutes: 6)
         record.leftInBox = true
         record.checkouts = [".worktrees/fix"]
@@ -73,6 +73,9 @@ struct BoxEndRenderTests {
               ◐ .worktrees/fix/ a git worktree · its commits come home, its uncommitted files stay in the box
 
             """)
+        let away = BoxEndRender.bareBlock(
+            running: [], away: [record], home: nil, timeZone: try #require(TimeZone(identifier: "UTC")), ink: Self.ink)
+        #expect(away.contains("    ◐ some of the agent's edits are still in the box · its next start keeps them"))
         record.files = 2
         let landed = BoxEndRender.receipt(.init(
             agent: "claude", record: record, place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)

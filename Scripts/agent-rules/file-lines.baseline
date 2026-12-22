@@ -22,7 +22,7 @@ Sources/RVIsolation/SeatbeltProfile.swift 1387
 Sources/RVIsolation/SecretGateway.swift 1307
 Sources/RVIsolation/SecretsConfiguration.swift 816
 Sources/RVIsolation/SessionSupervisor.swift 2018
-Sources/RVIsolation/WorkspaceControlProtocol.swift 1097
+Sources/RVIsolation/WorkspaceControlProtocol.swift 1069
 Sources/RVIsolation/WorkspaceHostClient.swift 1604
 Sources/RVIsolation/WorkspaceHostServer.swift 1266
 Sources/RVIsolation/WorkspaceInodeBoundary.swift 1599

@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv undo` keeps the landed files it replaces, and box work that did not reach your Mac is never recorded as landed: the receipt says when some edits, or the uncommitted files of a git worktree the agent made, are still in the box.
 - A box rests only when nothing in it is working, rv never boots a second VM on a box that is still booting, and `rv box close --all` leaves a box another window is starting.
 - Raising the daily `rv usage` line asks you again even when an earlier raise is still in force, and an agent can't close a box, turn `rv review` off or run an upgrade.
+- A box can't land a file that sends git on your Mac to other hooks: `.git/commondir`, a worktree's own config, and hook scripts your config names with `~` or through an included file are held for your yes, as `.git/hooks` already was.
 - The skill rv gives your agents no longer teaches unlock codes: a stopped command is yours to run.
 
 ## [0.3.3] - 2026-12-21

@@ -58,6 +58,13 @@ struct UnreadWriteScanTests {
         python("import os\nos.system('make')"),
         python("import sqlite3\nsqlite3.connect(name).execute('x')"),
         python("import mmap"),
+        python("import urllib.request\nurllib.request.urlretrieve(u,'data/dev.db')"),
+        python("import io\nio.FileIO('a','w').write(b)"),
+        python("import xml.etree.ElementTree as E\nt=E.parse('a.xml')\nt.write('b.xml')"),
+        // A second value the text gives the name another way.
+        python("p='a.txt'\np: str = q\nopen(p,'w')"),
+        python("p='a.txt'\ndef f(\n    p\n):\n    open(p,'w')"),
+        "node -e \"const fs=require('fs');let p='a';const s=({p})=>fs.writeFileSync(p,'x')\"",
         "node -e \"require('child_process').execSync('make')\"",
         "node -e \"import {writeFileSync as w} from 'fs'; w('a','b')\"",
         "node -e \"require('rimraf').sync(process.argv[1])\"",
@@ -73,6 +80,35 @@ struct UnreadWriteScanTests {
             Issue.record("\(text): \(HardStopScan.writes(in: text, project: Self.project))")
             return
         }
+    }
+
+    @Test("home is outside the project in every spelling", arguments: [
+        "source ./h.sh; go \"$HOME/Documents\"",
+        "source ./h.sh; go ${HOME}/Documents",
+        "source ./h.sh; go /opt/tool/etc",
+        python("import mytool, os\nmytool.save(os.environ['HOME']+'/x')"),
+        python("import mytool, os\nmytool.save(os.getenv('HOME')+'/x')"),
+        python("import mytool\nfrom pathlib import Path\nmytool.save(Path.home()/'x')"),
+        "node -e \"require('tool').save(process.env.HOME+'/x')\"",
+        "node -e \"require('tool').save(require('os').homedir()+'/x')\"",
+    ])
+    func homeIsOutside(_ text: String) {
+        #expect(HardStopScan.hit(in: text, project: Self.project) != nil, "\(text)")
+    }
+
+    @Test("a program in home that only reads, or runs, changes nothing there", arguments: [
+        python("import os\nprint(open(os.environ['HOME']+'/x').read())"),
+        "$HOME/bin/tool --check",
+    ])
+    func readingHomeRuns(_ text: String) {
+        #expect(HardStopScan.hit(in: text, project: Self.project) == nil, "\(text)")
+    }
+
+    @Test func twoReadingsOfOneProgramCountTogether() {
+        #expect(UnreadWrites.nothing.joined(with: .paths(["a"])) == .paths(["a"]))
+        #expect(UnreadWrites.paths(["b"]).joined(with: .paths(["a", "b"])) == .paths(["a", "b"]))
+        #expect(UnreadWrites.paths(["b"]).joined(with: .anywhere(named: ["x"])) == .anywhere(named: ["x"]))
+        #expect(UnreadWrites.anywhere(named: []).joined(with: .nothing) == .anywhere(named: []))
     }
 
     @Test func aRebuiltFolderCountsOnlyWhenNamed() {

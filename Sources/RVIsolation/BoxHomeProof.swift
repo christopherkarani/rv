@@ -54,6 +54,12 @@ package enum BoxHomeProof {
         _ = write(session, to: layout.homecomingWhole)
     }
 
+    /// Whether the newest agent start's work has left the VM: its archive
+    /// waits, or came home.
+    package static func isExported(layout: BoxProjectVMLayout, session: String) -> Bool {
+        read(layout.homecomingWhole) == session || read(layout.homecomingHome) == session
+    }
+
     // MARK: rv
 
     /// What the waiting archive covers; nil when it may miss an agent's

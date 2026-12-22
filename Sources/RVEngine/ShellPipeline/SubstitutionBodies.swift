@@ -30,13 +30,38 @@ extension ShellPipeline {
 
     /// The bodies the parse found, and whether they are all of them.
     static func readableBodies(of command: String) -> (bodies: [String], areAll: Bool) {
+        guard mayHoldBody(Array(command.utf8)) else { return ([], true) }
+        let command = closingEmptyHeredocs(command)
         let utf8 = Array(command.utf8)
-        guard mayHoldBody(utf8) else { return ([], true) }
         let parse = ShellSyntax.parse(command)
         var walk = BodyWalk(utf8: utf8, moves: parse.script.simpleCommands.contains(where: BodyWalk.moves))
         _ = walk.walk(parse.script, from: [])
         let isWhole = parse.ambiguous == false && parse.unresolved.contains(where: { $0.site == .limit }) == false
-        return (walk.bodies, isWhole)
+        return (walk.bodies + clientEscapes(of: command), isWhole)
+    }
+
+    /// The shell commands a database client runs from the heredoc of
+    /// `command` (`\! curl … | sh`). Their words are segments of the masked
+    /// text already; as commands they are read whole, pipes included. One
+    /// rv cannot read stops there (`heredocClientEscapeLines`).
+    private static func clientEscapes(of command: String) -> [String] {
+        guard let heredoc = locateHeredoc(command),
+              let escapes = heredocClientEscapeLines(
+                  header: heredoc.header, body: heredoc.body, delimiterQuoted: heredoc.delimiterQuoted)
+        else { return [] }
+        return escapes.filter { $0 != unscannableSegment }
+    }
+
+    /// `command` with the delimiter line of every heredoc whose text ends
+    /// right at its operator's line (`cat > x <<'EOF'`, a segment read
+    /// without its body). Bash reads both spellings as an empty body, but
+    /// an open heredoc marks the parse ambiguous though nothing is missing.
+    private static func closingEmptyHeredocs(_ command: String) -> String {
+        guard command.contains("<<") else { return command }
+        let open = ShellSyntax.parse(command).script.simpleCommands.flatMap(\.redirects)
+            .compactMap(\.heredoc).filter { $0.terminated == false }
+        guard open.isEmpty == false, open.allSatisfy(\.body.isEmpty) else { return command }
+        return ([command] + open.map(\.delimiter)).joined(separator: "\n") + "\n"
     }
 
     /// Whether the text could hold a substitution or a heredoc: a backtick,

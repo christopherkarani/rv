@@ -25,6 +25,8 @@ not an error to work around.
   it instead. There is no code to redeem and nothing to wait for: if the
   human wants the stopped command, they run it themselves. "Don't retry it
   yet. Ask … to run `rv doctor`" means rv itself needs a fix first.
+- **Needs approval.** An MCP tool call or a request with a key can be held for
+  the human's yes. The message says so and how they give it.
 - **Egress refusal.** A network request gets HTTP 403 (or 407) with a JSON body
   whose `schema` is `rv.egress.denied.v1`. Read these fields:
   - `reason`: `denied-policy` (the policy does not allow this host),
@@ -43,8 +45,9 @@ not an error to work around.
    command itself, or `next_step` copied verbatim). Ask for no more than
    this one step needs.
 3. Continue with other work that does not need the blocked action, or wait.
-4. Never run the stopped command later. An egress request is the exception:
-   once the human says they approved it, retry that exact request once.
+4. Never run the stopped command later. A request held for approval (egress,
+   MCP, a key) is the exception: once the human says they approved it, retry
+   that exact request once.
 
 ## Using keys
 

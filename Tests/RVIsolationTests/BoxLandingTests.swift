@@ -270,9 +270,31 @@ struct BoxLandingTests {
         ".git/modules/lib/hooks/post-checkout", ".git/modules/a/b/hooks/pre-commit", "vendor/x/.git/hooks/post-merge",
         "packages/app/.claude/settings.json", ".claude/hooks/check.sh", "sub/.mcp.json", ".cursor/hooks.json",
         "lefthook-local.yml", "lefthook.toml", ".lefthook/pre-commit/check.sh",
+        ".git/commondir", "sub/.git/commondir", ".git/modules/lib/commondir", ".git/worktrees/w/commondir",
     ])
     func runOnMacElsewhere(_ path: String) {
         #expect(BoxRunOnMac.when(path) { nil } != nil)
+    }
+
+    @Test("a worktree's own folder: its link back lands, its config is read like any other")
+    func worktreeFolders() {
+        #expect(BoxRunOnMac.when(".git/worktrees/w/commondir") { "../..\n" } == nil)
+        #expect(BoxRunOnMac.when(".git/worktrees/w/commondir") { "../../../tools/data\n" } != nil)
+        #expect(BoxRunOnMac.when(".git/commondir") { "../..\n" } != nil)
+        #expect(BoxRunOnMac.when(".git/worktrees/w/config.worktree") { "[core]\n\thooksPath = ../x\n" } != nil)
+        #expect(BoxRunOnMac.when(".git/worktrees/w/HEAD") { "ref: refs/heads/x\n" } == nil)
+        #expect(BoxRunOnMac.when(".git/refs/heads/commondir") { "0123\n" } == nil)
+    }
+
+    @Test("hook paths under ~ and in included config files count")
+    func hookPathsAnywhereInTheConfig() {
+        #expect(BoxRunOnMac.runs(
+            gitConfig: "[core]\n\thooksPath = ~/app/.githooks\n", project: "/Users/me/app", home: "/Users/me")
+            == [".githooks"])
+        let files = ["conf/git.cfg": "[core]\n\thooksPath = scripts/hooks\n[include]\n\tpath = git.cfg\n"]
+        let runs = BoxRunOnMac.runs(
+            gitConfig: "[include]\n\tpath = ../conf/git.cfg\n", project: "/Users/me/app", home: nil, read: { files[$0] })
+        #expect(Set(runs) == ["conf/git.cfg", "scripts/hooks"])
     }
 
     @Test("a git config is held unless every new setting is a plain one", arguments: [

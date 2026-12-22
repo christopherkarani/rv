@@ -130,7 +130,7 @@ extension ShellPipeline {
         var first: Range<Int>?
         if case .simple(let simple)? = parse.script.topLevelCommands.first { first = simple.head?.span.utf8 }
         var named: [(Range<Int>, String)] = []
-        var liftable = definesFunction(utf8) == false
+        var liftable = definesFunction(utf8) == false && rebindsNames(utf8) == false
         var splits = false
         for simple in simples {
             if let head = simple.head, sites.contains(head.span.utf8) == false,
@@ -284,7 +284,7 @@ extension ShellPipeline {
     }
 
     /// Whether `name` appears in `utf8` as a whole identifier.
-    private static func mentions(_ name: String, in utf8: [UInt8]) -> Bool {
+    private static func mentions(_ name: String, in utf8: [UInt8], notBeside: Set<UInt8> = []) -> Bool {
         let needle = Array(name.utf8)
         guard utf8.count >= needle.count else { return false }
         func isIdentifier(_ byte: UInt8) -> Bool {
@@ -293,7 +293,7 @@ extension ShellPipeline {
         for start in 0...(utf8.count - needle.count) where Array(utf8[start..<start + needle.count]) == needle {
             let before = start == 0 ? nil : utf8[start - 1]
             let after = start + needle.count < utf8.count ? utf8[start + needle.count] : nil
-            if before.map(isIdentifier) != true && after.map(isIdentifier) != true { return true }
+            if [before, after].allSatisfy({ $0.map { isIdentifier($0) || notBeside.contains($0) } != true }) { return true }
         }
         return false
     }
@@ -308,6 +308,15 @@ extension ShellPipeline {
             if next < utf8.count, utf8[next] == UInt8(ascii: ")") { return true }
         }
         return false
+    }
+
+    /// Whether the line may make a name (`which` too) run something else:
+    /// an alias, a zsh function or alias table, `autoload`, `enable -f`,
+    /// `hash -p`. A file so called (`src/functions/a.ts`) is no such word.
+    private static func rebindsNames(_ utf8: [UInt8]) -> Bool {
+        let inPath = Set(".-/".utf8)
+        return ["alias", "aliases", "galiases", "saliases", "BASH_ALIASES", "BASH_CMDS", "functions", "commands",
+                "autoload", "enable", "hash"].contains { mentions($0, in: utf8, notBeside: inPath) }
     }
 
     /// Every expansion in `word` sits inside double quotes, so bash does

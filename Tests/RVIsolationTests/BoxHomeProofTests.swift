@@ -65,6 +65,22 @@ struct BoxHomeProofTests {
         #expect(BoxLandedSettle.claim(layout: box.layout))
     }
 
+    /// The last run out exports again only when nothing newer left the VM.
+    @Test func anExportCountsForTheStartItCovers() throws {
+        let box = try Box()
+        #expect(BoxHomeProof.agentStarts(layout: box.layout))
+        let session = try #require(BoxHomeProof.session(layout: box.layout))
+        #expect(BoxHomeProof.isExported(layout: box.layout, session: session) == false)
+        BoxHomeProof.exported(layout: box.layout, session: session)
+        #expect(BoxHomeProof.isExported(layout: box.layout, session: session))
+        _ = BoxHomeProof.claimExported(layout: box.layout)
+        BoxHomeProof.cameHome(layout: box.layout, session: session)
+        #expect(BoxHomeProof.isExported(layout: box.layout, session: session))
+        #expect(BoxHomeProof.agentStarts(layout: box.layout))
+        let next = try #require(BoxHomeProof.session(layout: box.layout))
+        #expect(BoxHomeProof.isExported(layout: box.layout, session: next) == false)
+    }
+
     @Test func aMissingExportIsNotHome() throws {
         let box = try Box()
         #expect(box.bringHome() == nil)

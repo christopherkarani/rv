@@ -267,6 +267,7 @@ enum BoxEndRender {
                 if record.held.isEmpty == false { facts.append("\(record.held.count) held in rv's trash") }
                 lines.append("    " + ink.detail(facts.joined(separator: " · "))
                     + (record.files > 0 ? ink.detail(" · ") + ink.command("rv undo") + ink.detail(" takes it back") : ""))
+                lines += stayingLines(record, ink: ink).map { "  " + $0 }
             }
         }
         return lines

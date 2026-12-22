@@ -119,8 +119,23 @@ struct LeanUnreadCopyTests {
     }
 }
 
+extension LeanUnreadCopyTests {
+    /// `$(which ruby) …` names no program in its text; under the name it
+    /// may give, it writes.
+    @Test func aReadingOfTheNameCountsForTheCopy() throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let written = "if true; then $(which ruby) -e 'x' data/dev.db; fi"
+        let read = ShellCommand(rawValue: "if true; then ruby -e 'x' data/dev.db; fi")
+        guard case .anywhere? = LeanStops.projectCopies(place.cwd, for: written, readings: [read]).first?.unread else {
+            Issue.record("the reading's writes must count")
+            return
+        }
+    }
+}
+
 enum HardStopScanProbe {
     static func writes(_ command: String, _ place: LeanStopsTests.Place) -> UnreadWrites? {
-        LeanStops.projectCopies(place.cwd, for: command).first?.unread
+        LeanStops.projectCopies(place.cwd, for: command, readings: []).first?.unread
     }
 }

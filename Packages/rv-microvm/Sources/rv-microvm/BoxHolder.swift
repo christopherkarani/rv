@@ -649,6 +649,16 @@ actor BoxHolder {
     /// that frees the VM: bounded like ``shutdown()``.
     private func stopIdleMachine() async {
         await awake()
+        // The last agent to work left while another run was starting, so no
+        // export was marked as holding everything, and that run never
+        // started: the tree leaves now, before its VM stops.
+        let layout = options.boxLayout
+        if let machine, let covers = BoxHomeProof.session(layout: layout),
+            BoxHomeProof.isExported(layout: layout, session: covers) == false,
+            await machine.exportProject(to: layout)
+        {
+            BoxHomeProof.exported(layout: layout, session: covers)
+        }
         reader?.cancel()
         reader = nil
         // A VM that would not stop: the holder exits (the VM ends with

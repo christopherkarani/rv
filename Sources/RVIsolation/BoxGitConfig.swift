@@ -190,11 +190,12 @@ enum BoxGitConfig {
 
     /// Paths the settings of the project's `.git/config` run or read, as
     /// written (a hooks folder, a filter's script, an included file):
-    /// `inGit` ones are relative to `.git`, the rest to the project. A word
+    /// an included file is relative to the config's own folder, the rest to
+    /// the project. A word
     /// of a command counts only with a `/` in it: git looks a bare name up
     /// in PATH, and `!make test` says nothing about the folder `test`.
-    static func runs(_ text: String) -> [(path: String, inGit: Bool)] {
-        (settings(text) ?? []).filter { isPlain($0) == false }.flatMap { setting -> [(path: String, inGit: Bool)] in
+    static func runs(_ text: String) -> [(path: String, isInclude: Bool)] {
+        (settings(text) ?? []).filter { isPlain($0) == false }.flatMap { setting -> [(path: String, isInclude: Bool)] in
             guard let value = setting.value else { return [] }
             if setting.section.hasPrefix("include") { return [(value, true)] }
             if setting.section == "core", setting.key == "hookspath" { return [(value, false)] }

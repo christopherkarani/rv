@@ -188,7 +188,9 @@ private struct Reader {
         #"\bshutil\.(?!which|disk_usage|get_terminal_size)|\bftruncate|\.truncate\(|\bmmap\b|\binplace\b"#,
         // `Path.replace(new)`; a string's `replace` takes two values.
         #"\.replace\(\s*[^,()\n]*\)|\.rename\(|\.(?:chmod|symlink_to|hardlink_to|link_to)\("#,
-        #"\bconnect\(|FileHandler|\bfilename\s*="#,
+        #"\bconnect\(|FileHandler|\bfilename\s*=|\burlretrieve\b|\bFileIO\b"#,
+        // An XML tree writes itself to the file it is given.
+        #"\b(?:ElementTree|minidom)\b[\s\S]*\.write(?:xml)?\("#,
         // Programs it starts.
         #"child_process|\bpopen|\bpty\.|exec(?:File)?Sync|\bspawn|\bsystem\s*\("#,
         // Code from elsewhere, or a call by a name the text hides.
@@ -262,8 +264,9 @@ private struct Reader {
             if matches(#"\bpardir\b|\bpw_dir\b|expandvars|cwd\(\)\)?\s*\.parent|dirname\(\s*(?:os\.getcwd|process\.cwd)"#)
                 || matches(#"\b(?:walk|r?glob|scandir|listdir|Path|chdir|readdirSync)\(\s*['"]/['"*]"#)
                 || matches(#"(?<![\w./])\.git/\w"#)
+                || matches(#"\benviron\b[^\n]{0,8}\bHOME\b|\bgetenv\(\s*['"]HOME\b|\benv\.HOME\b|\bhomedir\(|\bPath\.home\b|\bexpanduser\("#)
             { return true }
-            let place = #"(?:/(?:Users|home|root|Volumes|mnt|media|srv|Applications|private|var)(?=[/'"])|~/|\.\.(?=[/'"]))"#
+            let place = #"(?:/(?:Users|home|root|Volumes|mnt|media|srv|Applications|private|var|opt)(?=[/'"])|~/|\$HOME/|\$\{HOME\}/|\.\.(?=[/'"]))"#
             let found = groups(#"(?<![\w./~$}-])("# + place + #"[^\s'"`;|&<>(){},\\]*)"#, skippingHeads: true)
             return found.contains { UnreadWriteScan.landing($0, project: project) == .outside }
         }
@@ -277,7 +280,11 @@ private struct Reader {
         guard matches("^" + Self.name + "$", in: expression) else { return nil }
         let name = #"(?<![\w.])"# + expression + #"\b"#
         // Everything that may set it, each of which must be read below.
-        let bindings = count(name + #"\s*(?:=(?!=)|:=|[-+*/|&%]=)"#) + count(#"\bfor\b[^\n]*?"# + name + #"[^\n]*?\bin\b"#)
+        let bindings = count(name + #"\s*(?:=(?!=)|:=|[-+*/|&%]=)"#)
+            // `p: str = …`, a parameter list over several lines, `({p}) =>`.
+            + count(#"(?:^|[\n;])[ \t]*"# + expression + #"\s*:\s*[^=\n]+=(?!=)"#)
+            + count(#"\b(?:def\s+\w+|function\b\s*\w*)\s*\([^)]*?"# + name)
+            + count(#"\{[^{}()]*?"# + name + #"[^{}()]*\}[^()\n]*\)?\s*=>"#) + count(#"\bfor\b[^\n]*?"# + name + #"[^\n]*?\bin\b"#)
             + count(name + #"\s+of\b"#) + count(#"\bas\s+"# + expression + #"\b"#)
             + count(#"\b(?:def|lambda|function|global|nonlocal|import)\b[^:\n]*"# + name)
             + count(#"(?:^|[\n;])[ \t(\[]*[\w, \t]*"# + name + #"\s*,[^\n=(]*=(?!=)"#) + count(name + #"\)?\s*=>"#)

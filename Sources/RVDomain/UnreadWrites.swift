@@ -12,6 +12,17 @@ public enum UnreadWrites: Sendable, Equatable {
     /// `rebuilt` folders its text mentions.
     case anywhere(named: [String])
 
+    /// What either of two readings of one program may change.
+    public func joined(with other: UnreadWrites) -> UnreadWrites {
+        switch (self, other) {
+        case (.nothing, let writes), (let writes, .nothing): writes
+        case (.paths(let a), .paths(let b)): .paths(Set(a + b).sorted())
+        case (.anywhere(let a), .anywhere(let b)): .anywhere(named: Set(a + b).sorted())
+        case (.anywhere, .paths): self
+        case (.paths, .anywhere): other
+        }
+    }
+
     /// Ignored folders a tool fills again by itself (installed packages,
     /// build output, caches). A copy leaves them out, so they hold no work
     /// a program is promised to bring back, unless it names them.

@@ -59,7 +59,8 @@ extension GatedEvaluate {
         var kept = copies
         if judged.result.decision != .allow, unread == nil {
             guard let place else { return nil }
-            kept += LeanStops.projectCopies(place, for: request.command.rawValue)
+            kept += LeanStops.projectCopies(
+                place, for: request.command.rawValue, readings: judged.result.headReadings)
         }
         guard judged.result.decision == .allow || stillUnread(judged.result),
               UndoHookPoint.keepFirst(kept, command: request.command, host: host, home: home, isPeek: isPeek)
@@ -87,7 +88,8 @@ extension GatedEvaluate {
         context.runsUnread = true
         guard case .observed = ObserveFloor.rule(result, door: door.observeFloor, context: context),
               UndoHookPoint.keepFirst(
-                  LeanStops.projectCopies(place, for: request.command.rawValue), command: request.command, host: host, home: home, isPeek: isPeek)
+                  LeanStops.projectCopies(place, for: request.command.rawValue, readings: judged.headReadings),
+                  command: request.command, host: host, home: home, isPeek: isPeek)
         else { return nil }
         return .observed(result.observedAllow, wouldBe: judged, basis: .judged)
     }
