@@ -43,11 +43,16 @@ public enum RVFolderReadGate {
     /// listing shows counts as read, whatever folder it is in. Text in
     /// single quotes is data.
     public static func mayReadListingBack(_ command: String) -> Bool {
+        // Quoted text reads as one space, and every run of blanks as its
+        // first: the patterns' `\s*` would otherwise try each blank of a
+        // long run against the rest of it (a 30 KB quoted word took minutes).
         var unquoted = ""
         var inSingle = false
         for char in command {
             if char == "'" { inSingle.toggle() }
-            unquoted.append(inSingle || char == "'" ? " " : char)
+            let shown: Character = inSingle || char == "'" ? " " : char
+            if shown.isWhitespace, let last = unquoted.last, last.isWhitespace { continue }
+            unquoted.append(shown)
         }
         let patterns = [
             #"\$_($|[^A-Za-z0-9_])|\$\{_"#,

@@ -52,6 +52,25 @@ struct RVFolderCarrierTests {
         #expect(RVFolderReadGate.relaxation(command) == .none, "\(command)")
     }
 
+    /// A long quoted word, or a long run of blanks, is read in one pass:
+    /// the patterns' `\s*` once tried every blank against the rest.
+    static let longWord: String = {
+        let words: [String] = (0..<20_000).map { "w\($0)" }
+        return "grep '" + words.joined(separator: " ") + "' notes.txt"
+    }()
+    static let longBlanks: String = "echo" + String(repeating: " ", count: 100_000) + "x"
+    static let longMixedBlanks: String = "echo" + String(repeating: " \t\n", count: 30_000) + "x"
+
+    @Test("a long quoted word or run of blanks is read quickly", arguments: [longWord, longBlanks, longMixedBlanks])
+    func longBlankRuns(command: String) {
+        let clock = ContinuousClock()
+        var found = true
+        let took = clock.measure { found = RVFolderReadGate.mayReadListingBack(command) }
+        #expect(found == false)
+        #expect(took < .seconds(2), "\(took)")
+        #expect(RVFolderReadGate.mayReadListingBack(command + "; while read d; do cat $d; done"))
+    }
+
     @Test("no carrier: build 35's relaxations", arguments: [
         "H=$(git rev-parse --short=9 HEAD); echo \"(now) $H\"; tail -2 ~/.config/rv/box-landings.jsonl | cut -c1-220",
         "echo \"pids: [$(pgrep -x rvd | tr '\\n' ' ')]\"; tail -3 ~/.config/rv/hook-misses.jsonl",
