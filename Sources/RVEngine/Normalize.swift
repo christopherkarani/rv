@@ -5,7 +5,7 @@ public enum Normalize {
     public static let maxWrapperIterations = 32
 
     public static func matchingView(of command: String) -> MatchingView {
-        ShellPipeline.matchingView(of: command)
+        recentMatchingViews.remembered(command, ShellPipeline.matchingView(of:))
     }
 
     /// Returns the matching view of `command`.
@@ -732,3 +732,6 @@ private func joinTokenLexemes(_ tokens: [ShellPipeline.Token]) -> String {
     }
     return out
 }
+
+/// Matching views of the last few long texts (`RecentAnswers`).
+private let recentMatchingViews = Locked(RecentAnswers<MatchingView>())

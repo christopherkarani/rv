@@ -16,7 +16,7 @@ extension SecretPathGuard {
     /// are given must be a readable one (`isReadableRVConfigName`).
     private static let cdContentReaders: Set<String> = [
         "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "cut", "sort", "uniq", "tr", "column",
-        "shasum", "sha256sum", "md5", "md5sum",
+        "shasum", "sha256sum", "md5", "md5sum", "od", "hexdump", "xxd",
     ]
 
     /// `view` with the folder of a plain `cd` into rv's config folder
@@ -129,6 +129,7 @@ extension SecretPathGuard {
             // `sort -o x` and `uniq in out` write a file.
             if name == "sort", operands.contains(where: { $0.hasPrefix("-o") || $0.hasPrefix("--o") }) { return .other }
             if name == "uniq", operands.filter({ $0.hasPrefix("-") == false }).count > 1 { return .other }
+            if name == "xxd", xxdOnlyPrints(operands) == false { return .other }
             for operand in operands where operand.hasPrefix("-") == false {
                 // A name spelled from home or `/` is the scan's own.
                 if operand.hasPrefix("/") || operand.hasPrefix("~") { continue }

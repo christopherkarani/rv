@@ -4,25 +4,39 @@ import Foundation
 /// ("Packs are the stop list", pack fix 1): reads of `~/.config/rv` run
 /// (logs, decisions, `config.json`, listings, sizes), except the files that
 /// hold a key, token or login, which stay stopped (Chris, 19 Dec 2026):
-/// `seats.json`, `workspace-sessions.jsonl`, `secrets.json`, rv's gateway
-/// `mcp.json` (server environments carry keys), the secrets and sign-in
-/// folders, and any name that says key, token, secret, auth, credential,
-/// login, session, seat, password, private, cookie, account or cert. Every
-/// write there still stops: a read counts only through a plain reader with
-/// nothing written. Split from `SecretPathGuard.swift`.
+/// `seats.json`, `workspace-sessions.jsonl` (its `created` lines carry the
+/// workspace host's owner token), `secrets.json`, rv's gateway `mcp.json`
+/// (server environments carry keys), the secrets and sign-in folders, and
+/// any name that says key, token, secret, auth, credential, login,
+/// session, seat, password, private, cookie, account or cert. Chris, 22 Dec
+/// 2026 ("Yes, keep only key files"): `runtime-sessions.jsonl` and the box
+/// folders (`microvm/`, `workspaces/`, `SecretPathGuardRVBoxFolders.swift`)
+/// read too, but for their sign-in, home and seat files. Every write there
+/// still stops: a read counts only through a plain reader with nothing
+/// written. Split from `SecretPathGuard.swift`.
 extension SecretPathGuard {
-    /// Folders whose every file is a log or a published image part, so a
-    /// glob or a recursive read inside them reads nothing else.
-    private static let readableFolders: [String] = ["decisions", "microvm/kernel"]
+    /// Folders whose every file is a log rv wrote or a published image
+    /// part, so a glob or a recursive read inside them reads nothing else:
+    /// the decision logs, the box step logs (`BoxStepsRecord`: agents'
+    /// session logs mirrored by the holder, named after the log's own path,
+    /// so a name may say "sessions"), the kernel and the guest tools rv
+    /// installs (`BoxCodeReview.installScript`).
+    static let readableFolders: [String] = ["decisions", "microvm/kernel", "microvm/steps", "microvm/guest"]
 
     /// First names under rv's config folder that hold a key, token or
-    /// login, or a folder that may (a box or workspace home, the undo and
-    /// backup copies of the person's own files, VM images with sign-ins).
+    /// login, or a folder that may (the undo and backup copies of the
+    /// person's own files, macOS VM images with sign-ins). `microvm` and
+    /// `workspaces` are judged name by name (`boxFolderHoldsToken`).
     private static let tokenHoldingNames: Set<String> = [
-        "seats.json", "workspace-sessions.jsonl", "runtime-sessions.jsonl", "secrets.json", "mcp.json",
+        "seats.json", "workspace-sessions.jsonl", "secrets.json", "mcp.json",
         "console.json", "link.json", "codex-account.json", "rv-chatgpt.json", "secrets", "secrets-oauth",
-        "mcp-oauth", "logins", "boxes", "workspaces", "microvm", "macvm", "undo", "backups", "rvd-state",
+        "mcp-oauth", "logins", "boxes", "macvm", "undo", "backups", "rvd-state",
     ]
+
+    /// Logs whose name says "session" but that hold no key, token or login:
+    /// `RuntimeSessionLog` writes a launch's id, host, workspace path,
+    /// backend, start time and workspace id, nothing more.
+    private static let readableSessionLogs: Set<String> = ["runtime-sessions.jsonl"]
 
     /// Words that mark a name, at any depth, as holding a key or login.
     private static let tokenHoldingWords = [
@@ -35,12 +49,22 @@ extension SecretPathGuard {
     private static func holdsToken(_ rest: String) -> Bool {
         let parts = rest.split(separator: "/").map { $0.lowercased() }
         guard let first = parts.first else { return true }
-        if readableFolders.contains(where: { rest == $0 || rest.hasPrefix($0 + "/") }) == false,
-           tokenHoldingNames.contains(first)
-        {
-            return true
+        let lowered = parts.joined(separator: "/")
+        if readableFolders.contains(where: { lowered == $0 || lowered.hasPrefix($0 + "/") }) {
+            // Every file there is one rv wrote; only a name that says
+            // key, token or login past the folder keeps it, as before,
+            // but a step log's own path may say "sessions".
+            return lowered.hasPrefix("microvm/steps") == false && wordsHoldToken(parts)
         }
-        return parts.contains { part in tokenHoldingWords.contains(where: { part.contains($0) }) }
+        if let inBox = boxFolderHoldsToken(parts) { return inBox || wordsHoldToken(parts) }
+        if parts.count == 1, readableSessionLogs.contains(first) { return false }
+        if tokenHoldingNames.contains(first) { return true }
+        return wordsHoldToken(parts)
+    }
+
+    /// Whether any name in `parts` says key, token, login and the like.
+    private static func wordsHoldToken(_ parts: [String]) -> Bool {
+        parts.contains { part in tokenHoldingWords.contains(where: { part.contains($0) }) }
     }
 
     /// Commands that only read their file operands and print to stdout.
@@ -48,7 +72,7 @@ extension SecretPathGuard {
     /// in out`, `file -C`).
     private static let logReaders: Set<String> = [
         "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "cut",
-        "shasum", "sha256sum", "md5", "md5sum", "stat", "ls", "du",
+        "shasum", "sha256sum", "md5", "md5sum", "stat", "ls", "du", "od", "hexdump", "xxd",
     ]
 
     /// `view` with the rv-config words of each plain log read blanked:
@@ -79,6 +103,7 @@ extension SecretPathGuard {
                 word.lexeme.hasPrefix("-L") || word.lexeme.hasPrefix("--library-path")
                     || word.lexeme.contains("import") || word.lexeme.contains("include")
             }) { continue }
+            if head.lexeme == "xxd", xxdOnlyPrints(words.dropFirst().map(\.lexeme)) == false { continue }
             let named = words.dropFirst().map(\.lexeme).filter { $0.contains(".config/rv") }
             guard named.isEmpty == false, named.allSatisfy(isReadableRVLog) else { continue }
             var inSegment = String(blanked[range])
@@ -160,16 +185,20 @@ extension SecretPathGuard {
               rest.contains(where: { "$`{},".contains($0) }) == false,
               rest.contains("//") == false
         else { return false }
-        // Past a readable folder, only the last name may hold a glob, and
-        // never one that can reach a dot name: old bash matches `.?` and
-        // `.*` against `..` (`decisions/.?/mcp.json`).
+        // Past a readable folder a name may hold a glob, but never one
+        // that can reach a dot name: old bash matches `.?` and `.*`
+        // against `..` (`decisions/.?/mcp.json`), and a class may hold a
+        // dot (`.[.]`, and past the last name any class at all). A `*` or
+        // `?` that starts no name (`steps/*/a.jsonl`) matches no dot name.
         let globs: (Substring) -> Bool = { part in part.contains(where: { "*?[]".contains($0) }) }
         let inReadableFolder = readableFolders.contains { folder in
             guard rest == folder || rest == folder + "/" || rest.hasPrefix(folder + "/") else { return false }
             let parts = rest.dropFirst(folder.count).split(separator: "/")
             for (index, part) in parts.enumerated() {
                 if part == "." { return false }
-                if globs(part), index != parts.count - 1 || part.hasPrefix(".") || part.hasPrefix("[") {
+                if globs(part), part.hasPrefix(".") || part.hasPrefix("[")
+                    || (index != parts.count - 1 && part.contains("["))
+                {
                     return false
                 }
             }

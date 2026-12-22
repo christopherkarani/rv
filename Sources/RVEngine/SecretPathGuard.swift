@@ -158,6 +158,7 @@ enum SecretPathGuard {
             let words = stage.split(whereSeparator: { " \t)".contains($0) }).map(String.init)
             let head = words.first ?? ""
             return textFilters.contains(head) || filtersLikeText(head, words.dropFirst())
+                || (head == "xxd" && xxdOnlyPrints(Array(words.dropFirst())))
         }
     }
 
@@ -210,7 +211,9 @@ enum SecretPathGuard {
         return ranges
     }
 
-    private static let textFilters: Set<String> = ["head", "tail", "wc", "sort", "uniq", "cut", "column", "tr"]
+    private static let textFilters: Set<String> = [
+        "head", "tail", "wc", "sort", "uniq", "cut", "column", "tr", "od", "hexdump",
+    ]
 
     /// The haystack's candidate operands, each expanded to the spellings it
     /// can open, flattened in scan order. Pure in (haystack, metadata, catalog).

@@ -20,6 +20,10 @@ import RVDomain
 /// Heredoc bodies and comments are not words; their text splits at blanks.
 extension ShellPipeline {
     public static func tokenize(_ input: String) -> [Token] {
+        recentTokens.remembered(input, tokenizeUnremembered)
+    }
+
+    private static func tokenizeUnremembered(_ input: String) -> [Token] {
         let bytes = Array(input.utf8)
         guard bytes.isEmpty == false else { return [] }
         var inWord = [Bool](repeating: false, count: bytes.count)
@@ -298,3 +302,6 @@ extension ShellPipeline {
         }
     }
 }
+
+/// Tokens of the last few long texts (`RecentAnswers`).
+private let recentTokens = Locked(RecentAnswers<[ShellPipeline.Token]>())

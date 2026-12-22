@@ -178,6 +178,9 @@ private func mapping(_ pairs: [String: String]) -> SecretPathResolution {
         "/Users/u/.config/rv/policy.toml",
         "/Users/u/.config/rv/other/proj-abcd/home/x",
         "/Users/u/.config/rv/policy.toml/workspaces/proj-abcd/home/x",
+        // rv's shims in a caged workspace hold no key (Chris, 22 Dec 2026
+        // 13:31Z, "Yes, keep only key files").
+        "/Users/u/.config/rv/workspaces/proj-abcd/bin/git",
     ]
     for path in [
         "/Users/u/.config/rv/policy.toml",
