@@ -114,11 +114,14 @@ struct ProtectChoicesTests {
         #expect(stop.out.contains("✓ git reset --hard stops again in shop"), "\(stop.out)\(stop.err)")
     }
 
-    @Test func allowNeedsAProject() async throws {
+    @Test func allowNeedsAProject_andNeverAWipe() async throws {
         let home = try isolatedHome()
         let loose = try await Self.run(["git", "allow", "git reset --hard"], home: home, owner: true)
         #expect(loose.exit == 1)
         #expect(loose.err.contains("--everywhere"))
+        let wipe = try await Self.run(["files", "allow", "rm -rf ~", "--everywhere"], home: home, owner: true)
+        #expect(wipe.exit == 1)
+        #expect(wipe.err.contains("Wiping your Mac, your home folder or a disk always stops. Nothing changed."), "\(wipe.err)")
     }
 
     // 6
@@ -152,6 +155,12 @@ struct ProtectChoicesTests {
         let window = try #require(ProtectFlow.window(.today, now: now))
         #expect(window.isOpen(at: now, limit: GuardWindow.packOffLimit))
         #expect(Calendar.current.isDate(window.until.addingTimeInterval(-1), inSameDayAs: now))
+    }
+
+    // 7
+    @Test func filesOffSaysWhatStillStops() async throws {
+        let off = try await Self.run(["files", "off", "1h"], home: isolatedHome(), owner: true)
+        #expect(off.out.contains("  Still stopped: wiping your Mac, your home folder or a disk."), "\(off.out)")
     }
 
     // 8, and the names rv has no pack for

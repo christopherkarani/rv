@@ -126,6 +126,11 @@ enum ProtectAllow {
                 why: "\(ProtectView.name(owner)) stops that, not \(name).",
                 next: "rv protect \(owner.tool) allow \"\(DisplayedText.field(command))\"")
         }
+        guard await AlwaysStopped.covers(ShellCommand(rawValue: command), home: place.home, read: {
+            await result($0.rawValue, place: place, allowlist: .empty)
+        }) == false else {
+            return .refused(why: "Wiping your Mac, your home folder or a disk always stops.", next: nil)
+        }
         let reason = Self.reason(command, tool: target.tool)
         let now = Date()
         // Files and Disks judge paths, not verbs: their rules cover too
@@ -156,6 +161,10 @@ enum ProtectAllow {
     /// rv's own answer here, with `allowlist` in place of the owner's.
     private static func answer(_ command: String, place: Place, allowlist: AllowlistSnapshot) async -> Decision {
         await verdict(command, place: place, allowlist: allowlist).decision
+    }
+
+    private static func result(_ command: String, place: Place, allowlist: AllowlistSnapshot) async -> EvaluationResult {
+        await verdict(command, place: place, allowlist: allowlist).result
     }
 
     private static func verdict(

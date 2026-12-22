@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv box list` stays open at your terminal: see what each agent is doing, open a box, tick some, close them in place. The count is right, a folder hidden behind a dead box comes first, and what rv's own tests left is one grey line that rv clears by itself.
 - `rv box close` works on boxes that broke: it puts back files hidden behind a dead box, and frees a folder whose box lost its disk, keeping that box's changes in a disk image.
 - One name is all of a tool: `rv protect aws` turns on its nine packs and tests each one, and `rv protect aws off` turns them all off. A pack id, `rv protect cloud.aws`, is still that pack alone.
+- Wiping your Mac, your home folder or a disk always stops, even with Files, Git and Disks turned off.
 - An allowlist entry for a rule lets that rule's command run and nothing chained to it: `git push --force && rm -rf ~` still stops.
 - `rv protect` lists only the commands that really stop, and says so when rv is only watching.
 - Every app has one `rv` MCP entry instead of one per server, so adding or removing a server reaches agents that are already running.

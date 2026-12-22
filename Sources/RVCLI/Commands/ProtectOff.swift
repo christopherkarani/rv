@@ -112,6 +112,9 @@ extension ProtectFlow {
                 ?? .plain("\(ink.warn("▲")) \(name) is off until you turn it on")
         }
         if window != nil { steps.detail("Then rv turns it back on by itself.") }
+        if target.packIDs.contains(where: pathTools.contains) {
+            steps.detail("Still stopped: wiping your Mac, your home folder or a disk.")
+        }
         steps.line()
         steps.line(ProtectRenderer.next(ProtectText.protect(target) + " on", window == nil ? "turn it on" : "back on now", ink))
     }

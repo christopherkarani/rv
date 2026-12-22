@@ -1239,7 +1239,7 @@ public struct GatedEvaluate: Sendable {
         let session = resolvedSession()
         var memo = EvaluationMemoCache.checkOut(request, cwd: cwd, packs: session.memoVersion)
         defer { EvaluationMemoCache.checkIn(memo, request, cwd: cwd, packs: session.memoVersion) }
-        func run(_ secretPaths: SecretPathDecider) -> EvaluationResult {
+        func run(_ secretPaths: SecretPathDecider, _ request: EvaluationRequest, _ memo: inout EvaluationMemo) -> EvaluationResult {
             session.evaluateWithSemantics(
                 request,
                 secretPaths: secretPaths,
@@ -1273,15 +1273,19 @@ public struct GatedEvaluate: Sendable {
         // would allow does the alias-resolution seam run, escalating allows
         // whose candidates really land on secret paths (F-2: symlinks
         // disarming path rules must not buy an allow).
-        let stance = run(secretPaths)
+        let stance = run(secretPaths, request, &memo)
         let resolved = secretPaths.escalatesToAliasPass(stance)
-            ? run(secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
+            ? run(secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)), request, &memo)
             : stance
         // `git commit --no-verify` or moving core.hooksPath skips rv's
         // commit check, but only in a repository that has it.
         let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
         let nested = NestedAgentLaunch.tighten(scanned, command: request.command)
-        return OwnCommandRules.tighten(nested, command: request.command, rules: policy.rules)
+        let own = OwnCommandRules.tighten(nested, command: request.command, rules: policy.rules)
+        return AlwaysStopped.tighten(own, request: request, home: home) { inner in
+            var fresh = EvaluationMemo()
+            return run(secretPaths, inner, &fresh)
+        }
     }
 
     /// After apply stayed deny. Not peek. Not Ask. Nil when the deny is not unlockable.
