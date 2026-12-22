@@ -25,6 +25,7 @@ struct DynamicHeadTests {
         "$SHELL -lc 'echo ready'",
         "\"$(command -v node)\" scripts/build.js",
         "d=src; ls $d",
+        "$(which python3) -m pytest && $(which python3) -m mypy src",
     ]
 
     @Test(arguments: everyday)
@@ -70,6 +71,14 @@ struct DynamicHeadTests {
         "$(which nosuchprog) cp a /etc/x",
         "$SHELL -c 'echo \"$(cp a /etc/x)\"'",
         "$(which node) -e \"require('fs').rmSync('/Users/me/x')\"",
+        // One lookup finds its program and another finds nothing.
+        "$(command -v cd) ~ && $(command -v nosuch) rm Documents/thesis.docx",
+        "$(which nosuch) cd ~ && $(which rm) Documents/thesis.docx",
+        "$(which rm) Documents/a; $(which nosuch) cp a /etc/x; $(which ls) src",
+        // `$SHELL` is a shell: an unknown git alias inside it is asked about.
+        "$SHELL -lc 'git pf'",
+        "${SHELL:-true} -lc 'git pf'",
+        "$SHELL -c 'cd ~ && rm Documents/thesis.docx'",
     ]
 
     /// A head nothing names keeps the filesystem reader's stop: it could
@@ -94,6 +103,14 @@ struct DynamicHeadTests {
         "f() { $EDITOR eraseDisk APFS X disk2; }; export ED\\ITOR=diskutil; f",
         "for i in 1 2; do $EDITOR eraseDisk APFS X disk2; export ED\\ITOR=diskutil; done",
         "$EDITOR eraseDisk APFS X disk2; export E''DITOR=diskutil",
+        // `/usr/bin/cd` moves nothing: from `~` the delete lands there.
+        "$(which cd) /isolated-home/repo && rm -r src/old",
+        "\"$(npm bin)/cd\" /isolated-home/repo && rm -r src/old",
+        // More mixes of named and empty than are judged.
+        "$(which a) x; $(which b) x; $(which c) x; $(which d) x",
+        "$EDITOR notes.md; $(which python3) -m pytest",
+        // Its text cannot be read back from the line.
+        "echo `\\$(which python3) x.py`",
     ]
 
     @Test(arguments: unnamed)
@@ -108,6 +125,19 @@ struct DynamicHeadTests {
         let harness = try StressHarness.dayOne()
         let result = try Self.door(harness, command)
         #expect(result.decision != .allow, "\(describeDecision(result)): \(command.debugDescription)")
+    }
+
+    /// A lifted stop carries every text the shell may run, the named line
+    /// first, for the checks that read the command after the engine.
+    @Test func aLiftedStopCarriesItsReadings() throws {
+        let harness = try StressHarness.dayOne()
+        func readings(_ command: String) throws -> [String] {
+            try Self.door(harness, command).headReadings.map(\.rawValue)
+        }
+        #expect(try readings("$(which perl) -e 'print 1'") == ["perl -e 'print 1'", " -e 'print 1'"])
+        #expect(try readings("$SHELL -lc 'echo ready'").contains("bash -lc 'echo ready'"))
+        #expect(try readings("echo \"$( $(which perl) -e 'print 1' )\"").first == "echo \"$( perl -e 'print 1' )\"")
+        #expect(try readings("perl -e 'print 1'") == [])
     }
 
     /// The grant key stays the written line, and the verdict is reported

@@ -277,6 +277,17 @@ public struct EvaluationResult: Sendable, Equatable {
     /// reads this. In-process only, like `boundReview`; `matchingView`
     /// stays the written command's, the grant key.
     public var judgedText: ShellCommand?
+    /// For an allow of a line that does not write a program's name out
+    /// (`$(which perl) -e …`): the texts a later check reads for it
+    /// (`readings(of:)`). The first stands for the written line, with the
+    /// names it gives in place; the rest are what else the shell may run.
+    /// Empty when the written text says it all. In-process only.
+    public var headReadings: [ShellCommand] = []
+
+    /// The texts a check of this allow reads for the `written` command.
+    public func readings(of written: ShellCommand) -> [ShellCommand] {
+        headReadings.isEmpty ? [written] : headReadings
+    }
 
     public var decision: Decision { outcome.decision }
 
@@ -319,8 +330,8 @@ public struct EvaluationResult: Sendable, Equatable {
         return copy
     }
 
-    /// The verdict alone: `cause` is presentation and `judgedText` names
-    /// where it was read; neither is compared.
+    /// The verdict alone: `cause` is presentation, `judgedText` and
+    /// `headReadings` name where it was read; none is compared.
     public static func == (lhs: EvaluationResult, rhs: EvaluationResult) -> Bool {
         lhs.outcome == rhs.outcome && lhs.matchingView == rhs.matchingView && lhs.analysis == rhs.analysis
             && lhs.boundReview == rhs.boundReview

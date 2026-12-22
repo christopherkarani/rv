@@ -1,3 +1,4 @@
+import Foundation
 import RVDomain
 
 /// A command whose name is not written out (`$EDITOR notes.md`,
@@ -12,13 +13,17 @@ import RVDomain
 /// own environment names (`$EDITOR`, `${PAGER:-less}`, `$SHELL`) is read
 /// once with a neutral name, once as its default, and once as each
 /// program whose rules reach most stops (`rm`, `git`, `find`, `dd`,
-/// `xargs`, a shell, `eval`, `cd`). Every dynamic head is also read as
-/// empty, as bash runs it when the variable is unset or the lookup prints
-/// nothing: the rest of the line is then the command. The line stops when
-/// any reading stops, so `$EDITOR -rf ~` (read as `rm -rf ~`) and
-/// `$(which nosuch) cp a /etc/x` still stop. A head nothing names (`$X`,
-/// `$(echo eval)`, an unquoted `$D/eslint`, which may split into another
-/// command) keeps the stop, and so does any head on a line that defines a
+/// `xargs`, a shell, `eval`, `cd`); `$SHELL` is a shell, so it is read as
+/// one in full. Every dynamic head is also read as empty, as bash runs it
+/// when the variable is unset or the lookup prints nothing: the rest of
+/// the line is then the command. With more than one head, every mix of
+/// named and empty is read. The line stops when any reading stops, so
+/// `$EDITOR -rf ~` (read as `rm -rf ~`) and `$(which nosuch) cp a /etc/x`
+/// still stop. Where no reading is sure to be what the shell runs the stop
+/// stays: a head nothing names (`$X`, `$(echo eval)`, an unquoted
+/// `$D/eslint`, which may split into another command), one that names a
+/// shell builtin (`shellBuiltins`), more heads than `maxLiftedHeads`, a
+/// lookup beside a personal head, and any head on a line that defines a
 /// function, which may stand in for `which` or the program.
 ///
 /// On a line that already allows, every reading only tightens: any head
@@ -50,6 +55,19 @@ extension ShellPipeline {
         "EDITOR", "VISUAL", "PAGER", "MANPAGER", "GIT_EDITOR", "GIT_PAGER", "SHELL",
     ]
 
+    /// Builtins that act on the shell itself. `$(which cd)` is a program
+    /// file on macOS (`/usr/bin/cd`, which moves nothing) and the builtin's
+    /// name from `command -v`, so no one reading of such a head is sure.
+    static let shellBuiltins: Set<String> = [
+        "cd", "pushd", "popd", "dirs", "chdir", "eval", "source", ".", "exec", "command", "builtin", "alias",
+        "unalias", "export", "declare", "typeset", "readonly", "local", "unset", "read", "set", "enable", "hash",
+        "trap",
+    ]
+
+    /// Most dynamic heads on one line whose stop may be lifted: each may
+    /// be named or empty, and every mix is judged.
+    static let maxLiftedHeads = 3
+
     /// What is known about the program a head runs.
     enum HeadKind: Equatable {
         /// The line names it: `$(which python3)`, `"$(npm bin)/eslint"`.
@@ -57,6 +75,8 @@ extension ShellPipeline {
         /// The person's environment names it (`personalPrograms`), with the
         /// default the line gives when it is unset (`${PAGER:-less}`).
         case personal(default: String?)
+        /// `$SHELL`: the person's shell, with the line's default.
+        case shell(default: String?)
         /// Nothing names it.
         case unknown
     }
@@ -65,28 +85,34 @@ extension ShellPipeline {
         /// The line with every named head read as its name and every
         /// other dynamic head named `neutralHead`.
         var neutral: String
+        /// The line with every named head read as its name and any other
+        /// dynamic head as written.
+        var named: String
         /// The line once for each of `dynamicHeadReadings`, named heads
         /// kept as their names.
-        var programs: [String]
-        /// The line with every dynamic head dropped, and with each head
-        /// the line does not name read as `eval` (`exactHeadReadings`).
+        var programs: [(program: String, text: String)]
+        /// The line with each mix of its dynamic heads dropped (past
+        /// `maxLiftedHeads`, all of them and each alone), and with each
+        /// head the line does not name read as `eval` (`exactHeadReadings`).
         var emptied: [String]
         /// The line with each personal head's default in its place.
         var defaults: String?
+        /// The line with `$SHELL` read as a shell.
+        var shell: String?
         /// The line with each unquoted `${IFS}` / `$IFS` read as a blank.
         var splitOnIFS: String?
         /// The line (split on IFS first) with each word that is one
         /// `$name` set by a plain assignment earlier on the line read as
         /// that value.
         var assigned: String?
-        /// True when every head is named or personal: only then may the
-        /// filesystem reader's unnamed-head stop be lifted.
+        /// True when one of these readings is what the shell runs: only
+        /// then may the filesystem reader's unnamed-head stop be lifted.
         var liftable: Bool
 
         /// Readings judged in full: what bash runs given a name the line
         /// or the person chose, the default IFS and the line's own
         /// assignments.
-        var exact: [String] { emptied + [defaults, splitOnIFS, assigned].compactMap { $0 } }
+        var exact: [String] { emptied + [defaults, shell, splitOnIFS, assigned].compactMap { $0 } }
     }
 
     /// Nil when nothing in `command` names its program dynamically and no
@@ -112,7 +138,8 @@ extension ShellPipeline {
             {
                 named.append((head.span.utf8, ShellSyntax.quoted(name)))
                 // Unquoted, `$D/eslint` may split into another command.
-                liftable = liftable && quotesEveryExpansion(head)
+                liftable = liftable && quotesEveryExpansion(head) && shellBuiltins.contains(name) == false
+                    && isWrittenAt(head, in: utf8)
             }
             splits = splits || (simple.words + simple.assignments.map(\.value)).contains { splitsOnIFS($0.parts) }
         }
@@ -120,35 +147,76 @@ extension ShellPipeline {
         for site in sites {
             let simple = simples.first { $0.head?.span.utf8 == site }
             let kind = simple.map { headKind($0, firstOnLine: site == first, in: utf8) } ?? .unknown
-            liftable = liftable && kind != .unknown
+            liftable = liftable && kind != .unknown && simple?.head.map { isWrittenAt($0, in: utf8) } == true
             dynamic.append((site, kind))
         }
+        let lookups = dynamic.count { if case .named = $0.kind { true } else { false } }
+        // A personal head beside a lookup: too many mixes to judge.
+        liftable = liftable && dynamic.count <= maxLiftedHeads && (lookups == 0 || lookups == dynamic.count)
         let ifs = splits ? readingIFSAsBlank(command) : nil
         // On the split line, so `"${v}"${IFS}f` reads as two words first.
         let assigned = assignedReading(of: ifs ?? command)
         guard dynamic.isEmpty == false || named.isEmpty == false || ifs != nil || assigned != nil else { return nil }
-        func spliced(_ other: (HeadKind) -> String) -> String {
-            splicing(utf8, named + dynamic.map { site in
+        /// The line with each head named or `other`, those in `empty` dropped.
+        func spliced(empty: Set<Int> = [], _ other: (HeadKind) -> String?) -> String {
+            splicing(utf8, named + dynamic.enumerated().compactMap { index, site in
+                if empty.contains(index) { return (site.span, "") }
                 if case .named(let name) = site.kind { return (site.span, ShellSyntax.quoted(name)) }
-                return (site.span, other(site.kind))
+                return other(site.kind).map { (site.span, $0) }
             })
         }
-        let neutral = dynamic.isEmpty && named.isEmpty ? command : spliced { _ in neutralHead }
-        let unnamed = dynamic.contains { if case .named = $0.kind { false } else { true } }
-        let programs = unnamed ? dynamicHeadReadings.map { program in spliced { _ in program } } : []
-        var emptied: [String] = []
-        if dynamic.isEmpty == false {
-            emptied.append(splicing(utf8, named + dynamic.map { ($0.span, "") }))
-            if unnamed { emptied.append(spliced { _ in "eval" }) }
+        let holdsHead = dynamic.isEmpty == false || named.isEmpty == false
+        let unnamed = lookups < dynamic.count
+        var emptied = emptyMixes(dynamic.count).map { spliced(empty: $0) { _ in neutralHead } }
+        if unnamed { emptied.append(spliced { _ in "eval" }) }
+        func defaulted(_ shell: String?) -> String? {
+            var found = false
+            let text = spliced { kind in
+                switch kind {
+                case .personal(let value?), .shell(let value?) where shell == nil && value.isEmpty == false:
+                    found = true
+                    return ShellSyntax.quoted(value)
+                case .shell where shell != nil:
+                    found = true
+                    return shell
+                case .personal, .shell, .named, .unknown:
+                    return neutralHead
+                }
+            }
+            return found ? text : nil
         }
-        let hasDefault = dynamic.contains { if case .personal(let value?) = $0.kind { value.isEmpty == false } else { false } }
-        let defaults = hasDefault ? spliced { kind in
-            if case .personal(let value?) = kind { return ShellSyntax.quoted(value) }
-            return neutralHead
-        } : nil
         return HeadReadings(
-            neutral: neutral, programs: programs, emptied: emptied, defaults: defaults, splitOnIFS: ifs,
-            assigned: assigned, liftable: liftable && (dynamic.isEmpty == false || named.isEmpty == false))
+            neutral: holdsHead ? spliced { _ in neutralHead } : command,
+            named: holdsHead ? spliced { _ in nil } : command,
+            programs: unnamed ? dynamicHeadReadings.map { program in (program, spliced { _ in program }) } : [],
+            emptied: emptied, defaults: defaulted(nil), shell: defaulted("bash"), splitOnIFS: ifs,
+            assigned: assigned, liftable: liftable && holdsHead)
+    }
+
+    /// Which of `count` heads to drop, per reading: every mix, or past
+    /// `maxLiftedHeads` all of them and each alone.
+    private static func emptyMixes(_ count: Int) -> [Set<Int>] {
+        guard count > 0 else { return [] }
+        guard count <= maxLiftedHeads else { return [Set(0..<count)] + (0..<count).map { [$0] } }
+        return (1..<(1 << count)).map { mask in Set((0..<count).filter { mask & (1 << $0) != 0 }) }
+    }
+
+    /// Whether `word`'s span holds the word itself. Inside a backtick body
+    /// with escapes a span covers the whole body, so a splice there would
+    /// drop text the shell runs.
+    private static func isWrittenAt(_ word: ShellSyntax.Word, in utf8: [UInt8]) -> Bool {
+        let span = word.span.utf8
+        guard span.lowerBound < span.upperBound, span.upperBound <= utf8.count else { return false }
+        let alone = ShellSyntax.parse(String(decoding: utf8[span], as: UTF8.self)).script.simpleCommands.first
+        guard let alone, alone.words.count == 1 else { return false }
+        return rendered(alone.words[0]) == rendered(word)
+    }
+
+    private static func rendered(_ word: ShellSyntax.Word) -> String {
+        let command = ShellSyntax.Command.simple(ShellSyntax.SimpleCommand(words: [word], span: word.span))
+        return ShellSyntax.render(ShellSyntax.Script(lists: [
+            ShellSyntax.AndOrList(first: ShellSyntax.Pipeline(commands: [command])),
+        ]))
     }
 
     /// What names the program `simple`'s dynamic head runs. A personal
@@ -162,7 +230,8 @@ extension ShellPipeline {
         guard parts.count == 1 else { return .unknown }
         switch parts[0] {
         case .commandSubstitution(let script, _):
-            return lookedUpProgram(script).map(HeadKind.named) ?? .unknown
+            guard let name = lookedUpProgram(script), shellBuiltins.contains(name) == false else { return .unknown }
+            return .named(name)
         case .parameter(let parameter):
             guard firstOnLine, personalPrograms.contains(parameter.name), parameter.expansions.isEmpty else {
                 return .unknown
@@ -172,13 +241,16 @@ extension ShellPipeline {
             // As bash reads it once quotes are removed: `ED\ITOR=…`.
             rest.removeAll { $0 == UInt8(ascii: "\\") || $0 == UInt8(ascii: "\"") || $0 == UInt8(ascii: "'") }
             guard mentions(parameter.name, in: rest) == false else { return .unknown }
+            func kind(_ value: String?) -> HeadKind {
+                parameter.name == "SHELL" ? .shell(default: value) : .personal(default: value)
+            }
             switch parameter.op {
             case nil:
-                return .personal(default: nil)
+                return kind(nil)
             case ":-"?, "-"?:
                 let value = ShellSyntax.Word(parts: parameter.operand, span: head.span).staticText
-                guard let value, isProgramName(value) else { return .unknown }
-                return .personal(default: value)
+                guard let value, isProgramName(value), shellBuiltins.contains(value) == false else { return .unknown }
+                return kind(value)
             default:
                 return .unknown
             }
@@ -351,10 +423,12 @@ extension ShellPipeline {
 ///
 /// When the written line allows, a reading that stops tightens it. When
 /// the written line stops on the filesystem reader's unnamed-head rule
-/// (an outside write or an unresolved path), every head is named or
-/// personal (`HeadReadings.liftable`) and the neutral reading allows,
-/// that stop came from the head alone: the readings decide, and allow
-/// when none stops. Any other stop stands.
+/// (an outside write or an unresolved path), one of the readings is what
+/// the shell runs (`HeadReadings.liftable`) and the neutral reading
+/// allows, that stop came from the head alone: the readings decide, and
+/// allow when none stops. Any other stop stands. The allow carries the
+/// readings (`EvaluationResult.headReadings`), so a later check of the
+/// command text sees the programs too.
 ///
 /// A verdict read here is reported on the written line (no `judgedText`):
 /// the lean cut rules then see its dynamic heads and never cut a write
@@ -371,17 +445,16 @@ func judgingDynamicHeads(
         result.matchingView = written.matchingView
         return result
     }
-    // A program reading the line does not fit (`git notes.md`, an unknown
-    // git subcommand) says nothing about the line: only its rules count.
-    // A name the line or the person chose is judged in full, an unknown
-    // git alias included.
-    func guessed(_ text: String) -> EvaluationResult {
+    // The git stand-in on a line that is not git's (`git notes.md`) reads
+    // as an unknown git alias, which says nothing about the line: only
+    // git's rules count. Every other reading is judged in full.
+    func guessed(_ program: String, _ text: String) -> EvaluationResult {
         let result = judged(text)
-        guard result.decision == .indeterminate(.unresolvedInvocation) else { return result }
+        guard program == "git", result.decision == .indeterminate(.unresolvedInvocation) else { return result }
         return EvaluationResult(outcome: .plain, matchingView: written.matchingView)
     }
     func verdicts(_ neutral: String?) -> [(String, EvaluationResult)] {
-        readings.programs.map { ($0, guessed($0)) }
+        readings.programs.map { ($0.text, guessed($0.program, $0.text)) }
             + (readings.exact + [neutral].compactMap { $0 }).map { ($0, judged($0)) }
     }
     func strongest(_ verdicts: [(String, EvaluationResult)]) -> EvaluationResult? {
@@ -395,9 +468,12 @@ func judgingDynamicHeads(
     case .deny(let deny):
         let headRule = BuiltinRule(deny.ruleID) == .outOfRepoWrite || BuiltinRule(deny.ruleID) == .unresolvedPath
         guard headRule, readings.liftable, readings.neutral != command.rawValue else { return written }
-        let neutral = judged(readings.neutral)
+        var neutral = judged(readings.neutral)
         guard neutral.decision == .allow else { return written }
-        return strongest(verdicts(nil)) ?? neutral
+        if let stop = strongest(verdicts(nil)) { return stop }
+        neutral.headReadings = ([readings.named] + readings.exact).map(ShellCommand.init(rawValue:))
+            + neutral.headReadings
+        return neutral
     case .indeterminate:
         return written
     }
