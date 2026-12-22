@@ -32,7 +32,8 @@ import RVUndo
 ///   `commandTooLarge`): padding a command until rv gives up must not run
 ///   it (review of build 29).
 ///
-/// Off it: what rv cannot read (`cantRead`), an `rv` command it cannot read
+/// Off it: what rv cannot read (`cantRead`, package scripts it cannot see
+/// included: Chris, 22 Dec 2026), an `rv` command it cannot read
 /// plainly (rvd asks the owner for those itself), and writes anywhere else.
 /// A command made of parts stops when any part rv can read is on the list.
 enum HostStopList {
@@ -96,12 +97,16 @@ enum HostStopList {
             switch reason {
             case .selfProtection:
                 return weakensPlainly(part, writtenIn: reader.command ?? part)
-            case .unresolvedInvocation, .inlineProgramNeedsJudge, .observeUnanalyzable:
+            // Package scripts rv cannot see (`npm init -y && npm install x`:
+            // the install reads a manifest the init writes) run and are
+            // logged; Chris, 22 Dec 2026 ("Run it and log it"). A readable
+            // script on the list, or any other part on it, still stops.
+            case .unresolvedInvocation, .inlineProgramNeedsJudge, .observeUnanalyzable, .packageScriptUnresolved:
                 return false
             // A spent budget or an oversize command stops: otherwise padding
             // a command until rv gives up reading it runs whatever it hides
             // (review of build 29).
-            case .corePacksUnavailable, .packageScriptUnresolved, .budgetExhausted, .commandTooLarge:
+            case .corePacksUnavailable, .budgetExhausted, .commandTooLarge:
                 return true
             }
         case .deny(let deny):
@@ -122,7 +127,7 @@ enum HostStopList {
         case .allow:
             return false
         case .indeterminate(let reason):
-            return [.unresolvedInvocation, .inlineProgramNeedsJudge].contains(reason)
+            return [.unresolvedInvocation, .inlineProgramNeedsJudge, .packageScriptUnresolved].contains(reason)
         case .deny(let deny):
             return [BuiltinRule.unwrapLimited, .unresolvedPath].contains { $0.ruleID == deny.ruleID }
         }

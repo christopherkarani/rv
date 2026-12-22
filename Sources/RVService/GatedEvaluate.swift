@@ -1489,11 +1489,9 @@ public struct GatedEvaluate: Sendable {
                 // A would-stop the host's stop list let run (what rv could
                 // not read) is logged whatever it is, as the hook-local
                 // evaluator logs it (`performBounded`): rv logs every
-                // command it lets run.
-                if let ledgerRow = row.ledgerRow {
+                // command it lets run (`keptLedgerRow`).
+                if let ledgerRow = row.keptLedgerRow {
                     recordLedgerRow(ledgerRow, home: home)
-                } else if row.observed, row.lean {
-                    recordLedgerRow(row, home: home)
                 }
             case .keepCopy(let request):
                 UndoHookPoint.keep(request, home: home)
@@ -1578,7 +1576,10 @@ public struct GatedEvaluate: Sendable {
                     record.drops.append(.judgeLog)
                 }
             case .denialRow(let row):
-                if recordDenial(row, home: home, wait: wait) == false { record.drops.append(.denialLedger) }
+                // The rows rvd's `perform` keeps, no others: an observed
+                // refusal rv could not finish deciding stays off the ledger.
+                guard let kept = row.keptLedgerRow else { continue }
+                if recordDenial(kept, home: home, wait: wait) == false { record.drops.append(.denialLedger) }
             case .overrideAudit:
                 record.drops.append(.audit)
             case .keepCopy:

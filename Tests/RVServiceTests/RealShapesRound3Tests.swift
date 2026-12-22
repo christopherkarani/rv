@@ -151,8 +151,9 @@ struct RealShapesRound3Tests {
             "for p in main; do git push --force origin $p; done",
             // Escaped paths with globs.
             "rm -rf ~/Library/Application\\ Support/*",
-            // Global installs of a local folder.
-            "npm install -g ./evil",
+            // Global installs of a local folder: moved to
+            // `LeanPackageScriptTests.globalLocalInstall` (Chris, 22 Dec 2026,
+            // "Run it and log it": rv cannot see the folder's scripts).
             // A quoted `<b>` one segment back leaves later redirects the shell's.
             "git commit -m \"a <b>\"; git checkout -- . 2>&1 | tail -1",
             "git commit -m \"a <b>\"; git checkout '<b>' -- . 2>&1",

@@ -137,6 +137,13 @@ enum GatedEffect: Sendable, Equatable {
                 return nil
             }
         }
+
+        /// The row the denial ledger gets, rvd's and the hook-local
+        /// evaluator's alike: `ledgerRow`, or a would-stop the host's stop
+        /// list let run (what rv could not read), logged whatever it is.
+        var keptLedgerRow: DenialRow? {
+            ledgerRow ?? (observed && lean ? self : nil)
+        }
     }
 
     struct OverrideRow: Sendable, Equatable {

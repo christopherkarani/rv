@@ -324,7 +324,8 @@ struct HostStopListTests {
             #expect(HostStopList.stops(verdict, part: "x", reader: reader), "\(reason)")
             #expect(HostStopList.cantRead(verdict) == false, "\(reason)")
         }
-        for reason in [IndeterminateReason.unresolvedInvocation, .inlineProgramNeedsJudge] {
+        // Package scripts rv cannot see run too (Chris, 22 Dec 2026).
+        for reason in [IndeterminateReason.unresolvedInvocation, .inlineProgramNeedsJudge, .packageScriptUnresolved] {
             let verdict = EvaluationResult(outcome: .indeterminate(reason))
             #expect(HostStopList.stops(verdict, part: "x", reader: reader) == false, "\(reason)")
             #expect(HostStopList.cantRead(verdict), "\(reason)")
