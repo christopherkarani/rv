@@ -83,6 +83,22 @@ struct DoctorGlanceFitTests {
         ])
     }
 
+    /// 22 Dec, Pantaa_Website: a Claude whose window was gone held the box,
+    /// rv claude there gave up after 45 s, and doctor said only "1 box on".
+    @Test func aBoxWithAnAgentWhoseWindowIsGoneIsSaid() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.windowless = [DoctorWindowlessBox(
+            place: "CodingProjects/Pantaa_Website", path: "~/CodingProjects/Pantaa_Website", agents: ["claude"])]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  ◐ CodingProjects/Pantaa_Website's box still runs claude with no window"))
+        #expect(lines.joined(separator: " ").split(separator: " ").joined(separator: " ")
+            .contains("Its window is gone, so a new rv claude there can't get in. End it from that folder; its work lands:"))
+        #expect(lines.contains("    cd ~/CodingProjects/Pantaa_Website && rv box done"))
+        #expect(lines.contains { $0.contains("1 thing needs you") })
+        #expect(DoctorGlanceRenderer.shellPath("~/My Site") == "~/'My Site'")
+        #expect(DoctorGlanceRenderer.shellPath("~/it's") == "~/'it'\\''s'")
+    }
+
     @Test func aBrokenColouredLineCarriesItsColour() {
         let grey = "\u{1B}[90m"
         let line = "  rvd       " + grey + "running · answers in 31 ms · last day: 17 unexpected exits, 11 restarts" + DoctorGlanceFit.reset
