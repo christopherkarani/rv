@@ -48,6 +48,7 @@ Sources/RVMCPCustodianCore/ApprovalKeychain.swift 25
 Sources/RVPacks/CustomPack.swift 6
 Sources/RVService/CustomPacksFacade.swift 2
 Sources/RVService/JudgeCalibration.swift 2
-Sources/RVService/JudgeGate.swift 4
-Sources/RVService/PackageScriptGate.swift 2
+Sources/RVService/JudgeRuntime+Bundle.swift 2
+Sources/RVService/JudgeRuntime+Log.swift 2
+Sources/RVService/PackageScriptGate+ScriptGraph.swift 2
 Sources/rv-judge/main.swift 4

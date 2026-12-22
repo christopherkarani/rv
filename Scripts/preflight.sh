@@ -67,7 +67,7 @@ Available checks:
   corpus-structure      All corpus files have valid schema (cases array)
   test-target-isolation Only RVCorpusTests may list 3+ module deps
   isolation-test-modules RVIsolationTests may depend on RVIsolation*, rv-isolation-exec, and rv-pty-claim only
-  file-lines            No Sources Swift file over 1000 lines (ratchet: Scripts/agent-rules/)
+  file-lines            No Sources Swift file over 800 lines (ratchet: Scripts/agent-rules/)
   unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
   module-layers         Every Sources module imports only modules on a lower layer (Scripts/agent-rules.py MODULE_LAYERS)
   core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
@@ -147,7 +147,7 @@ check_value_types() {
   #   RVMCP/MCPGatewayRuntime.swift — owns upstream processes and reader
   #            threads; RVMCP/MCPRemoteUpstream.swift — URLSession delegates
   #            (NSObject subclasses); the rest of RVMCP stays value-only.
-  #   RVMCP/MCPSandbox.swift HeldDirectory — owns one directory fd and
+  #   RVMCP/MCPSandbox+PinnedScratch.swift HeldDirectory — owns one directory fd and
   #            closes it on deinit; arrays of held ancestors rely on that.
   #   RVMCPCustodianCore — the custodian service edge (XPC listener,
   #            idle watchdog), mirroring RVService; and
@@ -212,7 +212,7 @@ check_value_types() {
     | grep -v 'Sources/rv-mcp-signal-probe/main.swift:.*final class Count' \
     | grep -v 'Sources/rv-mcp-probe/main.swift:.*final class GatewaySink: SecretResponseSink' \
     | grep -v 'Sources/RVMCP/CustodianSocketClient.swift:' \
-    | grep -v 'Sources/RVMCP/MCPSandbox.swift:.*final class HeldDirectory' || true)
+    | grep -v 'Sources/RVMCP/MCPSandbox+PinnedScratch.swift:.*final class HeldDirectory' || true)
   local count
   count=$(echo "$matches" | grep -c . || true)
   if [ "$count" -eq 0 ]; then
