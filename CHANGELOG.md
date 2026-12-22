@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Wiping your Mac, your home folder or a disk always stops, even with Files, Git and Disks turned off.
 - An allowlist entry for a rule lets that rule's command run and nothing chained to it: `git push --force && rm -rf ~` still stops.
 - `rv protect` lists only the commands that really stop, and says so when rv is only watching.
+- A busy Mac no longer stops ordinary long commands as "too slow to check". rv counts the work a check does instead of the time it takes, so a command gets the same answer during a release build as on a quiet machine. Padded commands still stop.
 - Every app has one `rv` MCP entry instead of one per server, so adding or removing a server reaches agents that are already running.
 - A tool whose wording changed keeps running on the wording you accepted.
 - An agent's `rv run npm test` (and `op run -- …`, `varlock run -- …`) is judged by what the script runs, like `npm test` alone. It used to stop as a script rv can't follow.
@@ -41,6 +42,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- A folder hidden behind a box that died before it copied anything in comes back by itself. rv took the empty disk for an empty folder and retried forever.
 - `rv mcp connect` signs in to servers whose sign-in page is on another host, such as RevenueCat. When a sign-in can't work, it says why and what to do next.
 - `rv setup` keeps an agent you set to watch.
 - `rv status` no longer takes many seconds after a busy week, or while another app's virtual machine has thousands of files open.

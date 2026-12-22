@@ -313,8 +313,8 @@ enum BoxCloseRun {
         }
     }
 
-    /// The person's files behind a dead box's disk: the disk comes off,
-    /// never by force, and the files go back.
+    /// The person's files behind a dead box's disk: the disk comes off
+    /// only when nobody is inside it, and the files go back.
     private static func uncover(_ mount: StrandedBoxMount) -> BoxCloseRender.Outcome {
         let busy = "something is still open in it. Close that window, then try again"
         switch WorkspaceHosts.putBack(project: mount.folder) {

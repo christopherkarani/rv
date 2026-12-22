@@ -40,20 +40,38 @@ enum OrphanedSavedRecovery: Equatable, Sendable {
     case blocked
 }
 
+/// Why a hidden project stayed hidden, as rvd's log says it.
+enum OrphanedSavedBlock: String, Equatable, Sendable {
+    case unreadableParent = "its parent folder can't be read"
+    case ambiguousMarkers = "more than one saved copy claims it"
+    case occupied = "something else is at its name"
+    case stillMounted = "the box's disk did not detach"
+    case notRenamed = "its saved copy could not be moved back"
+}
+
 /// Find a `.rv-saved-*` sibling whose orphan marker names this workspace
 /// and put it back. A marker whose saved tree is gone is stale and retired.
 /// When the workspace name is the mount of the marker's own image (a host
-/// killed between mount and `.created`), that image is detached first; the
-/// image file stays. Blocked when the marker is ambiguous, the workspace
+/// killed between mount and `.created`), that image is detached first, also
+/// when the volume is still empty (killed before the copy): it looks like
+/// an empty folder, but nothing can be renamed onto a mount. The image file
+/// stays. Blocked when the marker is ambiguous, the workspace
 /// name holds any other non-empty directory (never clobber), or the parent
 /// cannot be listed: an orphan that cannot be ruled out fails closed.
+/// `blocked` hears which.
 func recoverOrphanedSavedTree(
     at workspacePath: String,
-    detachMarkedMount: (_ workspacePath: String, _ token: String) -> Bool = detachMarkedWorkspaceMount
+    detachMarkedMount: (_ workspacePath: String, _ token: String) -> Bool = detachMarkedWorkspaceMount,
+    isMounted: (_ workspacePath: String) -> Bool = { WorkspaceMountUsers.mountedDevice($0) != nil },
+    blocked: (OrphanedSavedBlock) -> Void = { _ in }
 ) -> OrphanedSavedRecovery {
+    func stop(_ why: OrphanedSavedBlock) -> OrphanedSavedRecovery {
+        blocked(why)
+        return .blocked
+    }
     let parent = PathText.deletingLastComponent(workspacePath)
     guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent) else {
-        return .blocked
+        return stop(.unreadableParent)
     }
     var matches: [String] = []
     // A marker is found through its own name too: its saved tree may be gone.
@@ -74,18 +92,20 @@ func recoverOrphanedSavedTree(
         matches.append(savedPath)
     }
     guard let savedPath = matches.first else { return .none }
-    guard matches.count == 1 else { return .blocked }
+    guard matches.count == 1 else { return stop(.ambiguousMarkers) }
     var occupied = ObjCBool(false)
     if FileManager.default.fileExists(atPath: workspacePath, isDirectory: &occupied) {
-        guard occupied.boolValue else { return .blocked }
-        if directoryIsEmpty(workspacePath) == false {
+        guard occupied.boolValue else { return stop(.occupied) }
+        let mounted = isMounted(workspacePath)
+        if mounted || directoryIsEmpty(workspacePath) == false {
             let token = String(PathText.lastComponent(savedPath).dropFirst(".rv-saved-".count))
-            guard detachMarkedMount(workspacePath, token), directoryIsEmpty(workspacePath) else {
-                return .blocked
+            guard detachMarkedMount(workspacePath, token), isMounted(workspacePath) == false else {
+                return stop(mounted ? .stillMounted : .occupied)
             }
+            guard directoryIsEmpty(workspacePath) else { return stop(.occupied) }
         }
     }
-    guard renamePath(savedPath, workspacePath) else { return .blocked }
+    guard renamePath(savedPath, workspacePath) else { return stop(.notRenamed) }
     retireOrphanMarker(savedPath: savedPath)
     return .restored
 }
