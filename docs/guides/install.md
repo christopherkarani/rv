@@ -380,7 +380,9 @@ a variable or file; interpreter or script forms (a `python`/`node`
 subprocess, `bash -c "$(… | base64 -d)"`, a script file, a make/npm
 script); and a renamed or symlinked `launchctl`. When `rvd` is *absent*,
 that host's hooks let the call run unchecked and
-unlogged (with a notice on stderr) instead of prompting; a slow `rvd`, a
+unlogged (with a notice on stderr) instead of prompting, but only if `rvd`
+never ran here or rv announced its restart: once an `rvd` that ran was
+killed or crashed, calls stop. A slow `rvd`, a
 daemon that fails its identity check, or a malformed reply still asks or
 denies (a stop by default; with `RV_HOOK_WHEN_DOWN=ask` an absent
 `rvd` gets Claude Code's own prompt in an attended session in a
