@@ -34,7 +34,7 @@ struct ProtectCommandTests {
     /// the owner's to type.
     static let redisSteps = """
 
-    ✓ Turned on Redis 13 checks
+    ✓ Turned on Redis 12 checks
       covers Valkey too
     ✓ rvd is using it
     ✓ Stopped a test redis-cli FLUSHALL before it ran
@@ -68,7 +68,7 @@ struct ProtectCommandTests {
         #expect(Self.untimed(capture.stdout) == """
         ◆ rv protect
 
-        ✓ Turned on Redis 13 checks
+        ✓ Turned on Redis 12 checks
           covers Valkey too
         ◐ rvd isn't answering, so nothing is checked yet
           Redis is saved and starts the moment rvd is back.
@@ -117,7 +117,7 @@ struct ProtectCommandTests {
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) { try await Protect.parse(["Terraform"]).run() }
         #expect(capture.stdout.hasPrefix("◆ rv protect\n\n✓ Terraform is already protected\n\n  Stops agents from\n  ✕ terraform destroy"), "\(capture.stdout)")
-        #expect(capture.stdout.contains("  + 4 more: rv protect terraform --details\n"))
+        #expect(capture.stdout.contains("  + 2 more: rv protect terraform --details\n"))
         #expect(capture.stdout.hasSuffix("\n> Turn it off: rv protect terraform off · you, with Touch ID\n"))
     }
 
@@ -152,7 +152,7 @@ struct ProtectCommandTests {
         #expect(Self.untimed(capture.stdout) == """
         ◆ rv protect
 
-          Agents will be able to run redis-cli FLUSHALL, redis-cli DEBUG SEGFAULT and 11 more.
+          Agents will be able to run redis-cli FLUSHALL, redis-cli DEBUG SEGFAULT and 10 more.
 
         \(approved)✓ rv stopped checking Redis
 
@@ -198,17 +198,18 @@ struct ProtectCommandTests {
         ◆ rv protect · on · protecting 4 tools
 
           On from the start
-          ✓ Files    rm -rf, find -delete, unlink, truncate   26 checks
-          ✓ Git      reset --hard, push --force, clean -f     12 checks
-          ✓ Disks    dd, mkfs, diskutil erase, wipefs         55 checks
+          ✓ Files    rm -rf, find -delete, unlink, truncate   17 checks
+          ✓ Git      reset --hard, push --force, clean -f     7 checks
+          ✓ Disks    dd, mkfs, diskutil erase, wipefs         44 checks
 
           You added
-          ✓ Redis    FLUSHALL, FLUSHDB, DEBUG, SHUTDOWN       13 checks
+          ✓ Redis    FLUSHALL, FLUSHDB, DEBUG, SHUTDOWN       12 checks
 
           On this Mac, not protected yet
           ○ Terraform  ○ GitHub
 
         > Protect one: rv protect terraform
+        > All 71 tools rv knows: rv packs
 
         """)
         #expect(capture.stdout.contains("database.") == false)
@@ -220,7 +221,7 @@ struct ProtectCommandTests {
         try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "[packs]\nbogus = 3\n".write(to: config, atomically: true, encoding: .utf8)
         let skipped = CLIOutputCapture()
-        try await withCLIProcess(home: home, output: skipped) { try await Packs.List.parse([]).run() }
+        try await withCLIProcess(home: home, output: skipped) { try await Protect.parse([]).run() }
         #expect(skipped.stdout.contains("◐ 1 line in ~/.config/rv/config.toml is skipped\n"))
         #expect(skipped.stdout.contains("unknown key bogus in [packs]"))
 
@@ -228,24 +229,30 @@ struct ProtectCommandTests {
         try FileManager.default.removeItem(at: config)
         try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
         let unreadable = CLIOutputCapture()
-        try await withCLIProcess(home: home, output: unreadable) { try await Packs.List.parse([]).run() }
+        try await withCLIProcess(home: home, output: unreadable) { try await Protect.parse([]).run() }
         #expect(unreadable.stdout.contains(
             "✕ rv can't read ~/.config/rv/config.toml, so every tool it knows is protected\n"
             + "  until you fix or remove that file\n"))
+        // `rv packs` says it beside the list.
+        let list = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: list) { try await Packs.List.parse([]).run() }
+        #expect(list.stderr == "✕ rv can't read ~/.config/rv/config.toml, so every tool it knows is on until you fix or remove it\n")
     }
 
-    @Test func all_isOneScreen_byKind_withNoIDs() async throws {
+    /// `rv protect --all` is the list `rv packs` opens, one line a tool.
+    @Test func all_isTheFullList_withNoIDs() async throws {
         let home = try isolatedHome()
-        let capture = CLIOutputCapture()
-        try await withCLIProcess(home: home, output: capture) {
-            try await Protect.parse(["--all"]).run()
+        func run(_ command: any AsyncParsableCommand) async throws -> String {
+            let capture = CLIOutputCapture()
+            var command = command
+            try await withCLIProcess(home: home, output: capture) { try await command.run() }
+            return capture.stdout
         }
-        let lines = capture.stdout.split(separator: "\n", omittingEmptySubsequences: false)
-        #expect(lines.count < 60, "\(lines.count) lines")
-        #expect(capture.stdout.contains("  Your Mac        ✓ Files  ✓ Git  ✓ Disks"))
-        #expect(capture.stdout.contains("○ PostgreSQL"))
-        #expect(capture.stdout.contains("core.") == false && capture.stdout.contains("Legend") == false)
-        #expect(lines.allSatisfy { $0.count <= 80 })
+        let all = try await run(Protect.parse(["--all"]))
+        #expect(try await all == run(Packs.List.parse([])))
+        #expect(all.contains("\n  postgresql     off      dropping databases and tables\n"))
+        #expect(all.contains("core.") == false && all.contains("Legend") == false)
+        #expect(all.split(separator: "\n").allSatisfy { $0.count <= 80 })
     }
 
     @Test func protect_off_whenOff_asksNobody() async throws {
@@ -329,7 +336,7 @@ struct ProtectCommandTests {
           Or say what to stop:
             rv protect "never run zzzzzzzz …"
 
-        > Every tool rv knows: rv protect --all
+        > Every tool rv knows: rv packs
         ✕ Name one tool at a time
 
             rv protect redis

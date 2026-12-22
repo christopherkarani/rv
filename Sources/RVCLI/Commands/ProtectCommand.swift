@@ -222,8 +222,8 @@ enum ProtectFlow {
     /// rvd is using it with a test stop (fail closed: never ✓ unproven).
     static func turnOn(_ target: ProtectTarget, screen: ProtectScreen) async throws {
         let home = try CommandContext.requireHome(command: "protect")
-        try preflightPackMutation(ids: [target.packID.rawValue])
-        if try isOn(target, home: home) {
+        try preflightPackMutation(ids: target.packIDs.map(\.rawValue))
+        if try isOn(target.packIDs, any: false, home: home) {
             try await screen.details(target, home: home, limit: 4)
             return
         }
@@ -231,30 +231,34 @@ enum ProtectFlow {
         let name = ProtectView.name(target)
         var steps = screen.steps()
         let undo = ProtectText.protect(target, off: true)
-        let test = ProtectView.testCommand(home: home, packID: target.packID)
+        let tests = ProtectView.packTests(home: home, target: target)
         steps.line(screen.header())
         steps.line()
         // Three steps fold into one line when they all pass (the bold look).
-        steps.beginGroup(steps: test == nil ? 1 : 3, title: "\(CommandVocabulary.Command.protect.invocation) \(target.tool)")
+        steps.beginGroup(steps: tests.isEmpty ? 1 : 3, title: "\(CommandVocabulary.Command.protect.invocation) \(target.tool)")
         steps.begin("Turning on \(name)")
         do {
-            try applyTightening(ids: [target.packID.rawValue], home: home)
+            try applyTightening(ids: target.packIDs.map(\.rawValue), home: home)
         } catch {
             steps.abandon()
             steps.dropGroup()
             throw error
         }
-        let checks = target.ruleCount == 1 ? "1 check" : "\(target.ruleCount) checks"
+        let count = (try? ProtectView.details(home: home, target: target).checks.count) ?? 0
+        let checks: String? = count == 0 ? nil : count == 1 ? "1 check" : "\(count) checks"
         steps.finish { .done("Turned on \(name)", detail: [checks, Ink.worthTiming($0)].compactMap { $0 }.joined(separator: " ")) }
         if let also = PackDisplay.alsoCovers[target.packID.rawValue] { steps.detail(also) }
-        guard let test else {
+        guard tests.isEmpty == false else {
             verdict(&steps, name: name, stops: stops(target, home: home), undo: undo)
             return
         }
         steps.begin("Waiting for rvd")
-        let waited = ProtectProof.waitForRvd(test, pack: target.packID, home: home)
-        switch waited {
-        case .using:
+        // Every pack of the tool, one test each: AWS is proven when all nine stop.
+        let proof = ProtectProof.waitForRvd(tests, home: home)
+        let tested: String
+        switch proof {
+        case .stopped(let command):
+            tested = command
             steps.finish { .done("rvd is using it", detail: Ink.worthTiming($0)) }
         case .noAnswer:
             steps.finish { _ in .watched("rvd isn't answering, so nothing is checked yet") }
@@ -263,38 +267,95 @@ enum ProtectFlow {
             steps.line()
             steps.line(ink.hint("Find out why:", command: "rv doctor"))
             return
-        case .notUsing:
-            steps.finish { _ in .stopped("rvd let a test \(test) through") }
+        case .hidden(let command):
+            // Stopped, but not by this pack: true to say, not proof of it.
+            steps.finish { _ in .watched("Another pack stops \(PackStops.shown(command)) first, so \(name) isn't tested by itself") }
+            steps.dropGroup()
+            steps.line()
+            steps.line(ink.hint("Undo it:", command: undo) + ink.detail(Screen.ownerTail))
+            return
+        case .ran(let command):
+            steps.finish { _ in .stopped("rvd let a test \(PackStops.shown(command)) through") }
             steps.dropGroup()
             steps.detail("\(name) is saved, but rvd isn't using it.")
             steps.line()
             steps.line(ink.hint("Fix it:", command: "rv doctor"))
             throw ExitCode(1)
         }
-        let observing = GuardConfig.read(home: home).machineMode == .observe
+        let shown = ink.name(PackStops.shown(tested))
         steps.begin("Testing a stop")
-        let answer = ProtectProof.probe(test, home: home)
-        switch answer {
-        case .stopped(let rule) where rule.pack == target.packID:
-            let words = observing
-                ? "rv would stop a test \(ink.name(test)) (observe mode logs it instead)"
-                : "Stopped a test \(ink.name(test)) before it ran"
-            steps.finish { .done(words, detail: Ink.worthTiming($0)) }
-        case .stopped, .runs:
-            steps.finish { _ in .stopped("rvd let a test \(test) through") }
-            steps.dropGroup()
-            steps.line()
-            steps.line(ink.hint("Fix it:", command: "rv doctor"))
-            throw ExitCode(1)
-        case .noAnswer:
-            // Not proven: the steps stay on screen, unfolded.
-            steps.finish { _ in .watched("Couldn't run the test stop") }
-            steps.dropGroup()
-            steps.line()
-            steps.line(ink.hint("Undo it:", command: undo) + ink.detail(Screen.ownerTail))
+        let words = switch (ProtectScreen.observing(home: home), tests.count) {
+        case (true, 1): "rv would stop a test \(shown) (observe mode logs it instead)"
+        case (true, let count): "rv would stop \(count) test commands (observe mode logs them instead)"
+        case (false, 1): "Stopped a test \(shown) before it ran"
+        case (false, let count): "Stopped \(count) test commands, one from each pack"
+        }
+        steps.finish { .done(words, detail: Ink.worthTiming($0)) }
+        verdict(&steps, name: name, stops: stops(target, home: home), undo: undo)
+    }
+
+    /// Several tools marked in `rv packs`: one change, then each tool's own
+    /// proof on its own line. Fail closed like one tool: a tool whose test
+    /// isn't stopped is never ✓, and the exit is 1.
+    static func turnOn(_ targets: [ProtectTarget], screen: ProtectScreen) throws {
+        let home = try CommandContext.requireHome(command: "packs")
+        let ids = targets.flatMap(\.packIDs).map(\.rawValue)
+        try preflightPackMutation(ids: ids)
+        let ink = screen.ink
+        let observing = ProtectScreen.observing(home: home)
+        var steps = screen.steps()
+        steps.line(ink.header("packs", state: observing ? .watching : .on, width: screen.width))
+        steps.line()
+        steps.begin("Turning on \(targets.count) tools")
+        do {
+            try applyTightening(ids: ids, home: home)
+        } catch {
+            steps.abandon()
+            throw error
+        }
+        steps.finish { .done("Turned on \(targets.count) tools", detail: Ink.worthTiming($0)) }
+        let names = (targets.map { ProtectView.name($0).count }.max() ?? 0) + 2
+        var letThrough = false, unanswered = false
+        for target in targets {
+            let name = ProtectView.name(target)
+            let gap = String(repeating: " ", count: names - name.count)
+            let tests = ProtectView.packTests(home: home, target: target)
+            guard tests.isEmpty == false else {
+                steps.row("\(ink.done) \(name)\(gap)\(ink.detail("on"))")
+                continue
+            }
+            steps.begin("Testing \(name)")
+            // rvd loads the new set once; later tools answer at once.
+            switch ProtectProof.waitForRvd(tests, home: home) {
+            case .stopped(let command):
+                let words = observing ? "would have stopped a test" : "stopped a test"
+                let line = "\(name)\(gap)\(ink.detail(words)) \(PackStops.shown(command))"
+                steps.finish { _ in observing ? .watched(line) : .done(line) }
+            case .hidden(let command):
+                steps.finish { _ in
+                    .watched("\(name)\(gap)on; another pack stops \(PackStops.shown(command)) first")
+                }
+            case .noAnswer:
+                unanswered = true
+                steps.finish { _ in .watched("\(name)\(gap)saved; rvd isn't answering, so nothing is checked yet") }
+            case .ran(let command):
+                letThrough = true
+                steps.finish { _ in .stopped("\(name)\(gap)rvd let a test \(PackStops.shown(command)) through") }
+            }
+        }
+        steps.line()
+        if letThrough || unanswered {
+            steps.line(ink.hint(letThrough ? "Fix it:" : "Find out why:", command: "rv doctor"))
+            if letThrough { throw ExitCode(1) }
             return
         }
-        verdict(&steps, name: name, stops: stops(target, home: home), undo: undo)
+        steps.detail(observing
+            ? "rv is only watching: your agents can still run these."
+            : "On for every agent, from their next command.")
+        steps.line()
+        steps.line(observing
+            ? ink.hint("Start stopping:", command: "rv hooks all on")
+            : ink.hint("See what they stop:", command: "rv protect"))
     }
 
     /// `destroy, state rm and apply -auto-approve now stop`: the first few
@@ -323,11 +384,15 @@ enum ProtectFlow {
         let home = try CommandContext.requireHome(command: "protect")
         let ink = screen.ink
         let name = ProtectView.name(target)
-        try preflightPackMutation(ids: [target.packID.rawValue], enabling: false)
-        if ManagedGate.requiredPacks(home: home).contains(target.packID) {
+        try preflightPackMutation(ids: target.packIDs.map(\.rawValue), enabling: false)
+        // A tool whose packs the team requires stays on; one of several
+        // required keeps that one and turns the rest off.
+        let required = Set(ManagedGate.requiredPacks(home: home))
+        let turning = target.packIDs.filter { required.contains($0) == false }
+        guard turning.isEmpty == false else {
             try CommandContext.fail(ProtectText.required(target, ink: ink))
         }
-        guard try isOn(target, home: home) else {
+        guard try isOn(turning, any: true, home: home) else {
             CommandContext.writeStdout("\n\(ink.detail("○")) \(name) isn't protected. Nothing to do.\n")
             return
         }
@@ -339,10 +404,10 @@ enum ProtectFlow {
         }
         if propose {
             guard let authorization = try await packsOffAuthorization(
-                summary, sheet: sheet, packs: [target.packID.rawValue], command: "protect", propose: true)
+                summary, sheet: sheet, packs: turning.map(\.rawValue), command: "protect", propose: true)
             else { return }
             try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try applyLoosening(ids: [target.packID.rawValue], home: home)
+                try applyLoosening(ids: turning.map(\.rawValue), home: home)
             }
             return
         }
@@ -373,7 +438,7 @@ enum ProtectFlow {
 #endif
         steps.begin("Turning off \(name)")
         try ConfigChangeAudit.$authorization.withValue(authorization) {
-            try applyLoosening(ids: [target.packID.rawValue], home: home)
+            try applyLoosening(ids: turning.map(\.rawValue), home: home)
         }
         steps.finish { .done("rv stopped checking \(name)", detail: Ink.worthTiming($0)) }
         steps.line()
@@ -383,9 +448,11 @@ enum ProtectFlow {
         steps.line(ink.hint("Turn it back on:", command: ProtectText.protect(target)))
     }
 
-    private static func isOn(_ target: ProtectTarget, home: HomeDirectory) throws -> Bool {
+    /// Whether every one of `packs` is on (`any`: at least one).
+    private static func isOn(_ packs: [PackID], any: Bool, home: HomeDirectory) throws -> Bool {
         do {
-            return try PacksFacade.effectiveIDs(home: home).contains(target.packID)
+            let on = Set(try PacksFacade.effectiveIDs(home: home))
+            return any ? packs.contains(where: on.contains) : packs.allSatisfy(on.contains)
         } catch let error as PacksCommandError {
             try failPackMutation(error, home: home)
         }

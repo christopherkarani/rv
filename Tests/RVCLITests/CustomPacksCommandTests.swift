@@ -100,7 +100,7 @@ struct CustomPacksCommandTests {
         let at = try #require(lines.firstIndex(of: "  custom (yours):"))
         #expect(lines[at + 1] == "    ✓ custom.acme - Acme")
         #expect(lines[at + 2] == "    ✕ custom.garbled - not loaded: not valid JSON (a pack is one JSON object)")
-        #expect(lines.last == "4 of 90 packs on. See every pack: rv packs --all")
+        #expect(lines.last == "4 of 90 packs on. See every pack: rv packs")
     }
 
     @Test func packsList_noCustomPacks_unchanged() async throws {
@@ -109,7 +109,7 @@ struct CustomPacksCommandTests {
             try await Packs.List.parse(["--enabled", "--plain", "--no-color"]).run()
         }
         #expect(capture.stdout.contains("custom") == false)
-        #expect(capture.stdout.hasSuffix("3 of 89 packs on. See every pack: rv packs --all\n"))
+        #expect(capture.stdout.hasSuffix("3 of 89 packs on. See every pack: rv packs\n"))
     }
 
     @Test func packsNew_writesAStarterThatPasses() async throws {
@@ -160,7 +160,7 @@ struct CustomPacksCommandTests {
         #expect(capture.stdout.contains("    ✕ custom.acme - not loaded: other accounts can change it (chmod go-w)"))
         // An unrelated pack still turns on.
         let protect = try await Self.run(home) { try await Protect.parse(["redis"]).run() }
-        #expect(protect.stdout.hasPrefix("◆ rv protect\n\n✓ Turned on Redis 13 checks"))
+        #expect(protect.stdout.hasPrefix("◆ rv protect\n\n✓ Turned on Redis 12 checks"))
         // Bare `rv protect` (and bare `rv packs`) names it with the fix.
         let view = try await Self.run(home) { try await Protect.parse([]).run() }
         #expect(view.stdout.contains("  ✕ acme     didn't load: other accounts can change it (chmod go-w)"), "\(view.stdout)")

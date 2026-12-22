@@ -52,7 +52,7 @@ struct ProtectScreen {
         }
         let model: ProtectOverview
         do {
-            model = try ProtectView.overview(home: home, onPath: ProtectScreen.onPath)
+            model = try ProtectView.overview(home: home, observing: ProtectScreen.observing(home: home), onPath: ProtectScreen.onPath)
         } catch {
             try CommandContext.fail(ink.error("rv can't read what's protected", commands: ["rv doctor"]))
         }
@@ -67,15 +67,9 @@ struct ProtectScreen {
         for line in screen.tail { steps.row(line) }
     }
 
-    /// `rv protect --all`.
+    /// `rv protect --all`: the list `rv packs` opens.
     func catalog(home: HomeDirectory) async throws {
-        if ctx.explicitRobot {
-            try await Packs.List.parse(["--all", "--json"]).run()
-            return
-        }
-        let model = try ProtectView.catalog(home: home)
-        var steps = steps()
-        for line in ProtectRenderer.catalog(model, ink: ink, width: max(40, width - 8)) { steps.row(line) }
+        try await Packs.List.parse(ctx.explicitRobot ? ["--all", "--json"] : []).run()
     }
 
     /// What one tool stops: `limit` rows (already on), or every row.
@@ -89,6 +83,13 @@ struct ProtectScreen {
         steps.line(header())
         steps.line()
         for line in ProtectRenderer.details(model, ink: ink, limit: limit) { steps.row(line) }
+    }
+
+    /// Whether nothing stops now: `rv observe on` (`guard.observe`), or the
+    /// older whole-Mac watch mode.
+    static func observing(home: HomeDirectory) -> Bool {
+        let guardConfig = GuardConfig.read(home: home)
+        return guardConfig.observesAll || guardConfig.machineMode == .observe
     }
 
     /// Whether `command` is an executable file on PATH. Looked up, never run.
@@ -207,7 +208,7 @@ enum ProtectRuleFlow {
             }
         }
         let test = proof.examples.first { $0.shouldMatch }?.command
-        let waited = test.map { ProtectProof.waitForRvd($0, pack: nil, home: home) } ?? .noAnswer
+        let waited = test.map { ProtectProof.waitForRvd($0, home: home) } ?? .noAnswer
         switch waited {
         case .using:
             steps.finish { .done("Saved, rvd is using it", detail: Ink.worthTiming($0)) }

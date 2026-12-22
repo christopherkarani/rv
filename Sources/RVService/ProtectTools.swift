@@ -6,18 +6,19 @@ import RVPolicy
 /// A pack `rv protect <tool>` names, with the words it shows.
 public struct ProtectTarget: Equatable, Sendable {
     public var packID: PackID
+    /// Every pack it turns on: all of a tool's packs when its lead pack was
+    /// named by tool name (`aws`), else the one pack (`PackFamilies`).
+    public var packIDs: [PackID]
     /// The pack's display name (`Redis`, `Terraform`, `kubectl`).
     public var name: String
     /// The name a person types for it (`redis`), for the next command.
     public var tool: String
-    /// Rules a command can reach (placeholders the analyzers emit are left out).
-    public var ruleCount: Int
 
-    public init(packID: PackID, name: String, tool: String, ruleCount: Int) {
+    public init(packID: PackID, packIDs: [PackID]? = nil, name: String, tool: String) {
         self.packID = packID
+        self.packIDs = packIDs ?? [packID]
         self.name = name
         self.tool = tool
-        self.ruleCount = ruleCount
     }
 }
 
@@ -84,7 +85,9 @@ public struct ProtectTools: Sendable {
             target.tool = word
             return .found(target)
         }
-        if let id = documents[PackID(rawValue: word)]?.id, let target = target(id) {
+        if let id = documents[PackID(rawValue: word)]?.id, var target = target(id) {
+            // A pack id is that pack alone, not the whole tool.
+            target.packIDs = [id]
             return .found(target)
         }
         guard word.isEmpty == false,
@@ -107,13 +110,23 @@ public struct ProtectTools: Sendable {
         return hit.flatMap { target($0.id) }
     }
 
+    /// The name people say (`terraform`, `aws`) when it is one word that
+    /// names the pack, over the shortest one (`tf`).
+    private func said(_ id: PackID) -> String? {
+        guard let document = documents[id] else { return nil }
+        let words = [PackDisplay.name(id, fallback: document.name).lowercased()]
+            + (PackListText.words[id.rawValue] ?? "").split(separator: " ").map(String.init)
+            + (id.rawValue.split(separator: ".").last.map { [String($0)] } ?? [])
+        return words.first { $0.contains(" ") == false && table[$0] == id }
+    }
+
     public func target(_ id: PackID) -> ProtectTarget? {
         guard let document = documents[id] else { return nil }
         return ProtectTarget(
             packID: id,
+            packIDs: PackFamilies.packs(of: id).filter { documents[$0] != nil },
             name: document.name,
-            tool: toolName[id] ?? id.rawValue,
-            ruleCount: document.destructive.filter { $0.pattern != "(?!)" }.count
+            tool: said(id) ?? toolName[id] ?? id.rawValue
         )
     }
 }

@@ -47,7 +47,7 @@ struct PacksTestCommandTests {
                 try await command.run()
             }
         }
-        #expect(capture.stderr == "✕ No pack is named database.rediss. Did you mean database.redis?\n\n  Every pack:\n    rv packs --all\n")
+        #expect(capture.stderr == "✕ No pack is named database.rediss. Did you mean database.redis?\n\n  Every pack:\n    rv packs\n")
     }
 
     @Test func json_reportsEveryRule() async throws {

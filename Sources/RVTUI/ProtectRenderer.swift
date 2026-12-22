@@ -47,6 +47,7 @@ public enum ProtectRenderer {
             let stops = ink.detail(pad(tool.stops ?? "", stopsWidth))
             var checks = tool.checks == 1 ? "1 check" : "\(tool.checks) checks"
             if tool.requiredByTeam { checks += " · your team" }
+            if let part = tool.part { return "  \(ink.watched) \(name)\(stops)\(ink.warn(part))" }
             return "  \(ink.done) \(name)\(stops)\(ink.detail(checks))"
         }
         if model.fromTheStart.isEmpty == false {
@@ -77,35 +78,16 @@ public enum ProtectRenderer {
         }
 
         var tail = [""]
-        // One next step, last: what's wrong, else what to protect.
+        // What's wrong, else what to protect; then always where the rest is.
         if let broken = model.broken.first {
             tail.append(ink.hint("See what's wrong:", command: broken.command))
         } else if let next = model.notYetCommand {
             tail.append(ink.hint("Protect one:", command: "rv protect \(next)"))
         } else if all.isEmpty {
             tail.append(ink.hint("Protect a tool:", command: "rv protect redis"))
-        } else {
-            tail.append(ink.hint("Every tool rv knows:", command: "rv protect --all"))
         }
+        tail.append(ink.hint("All \(model.known) tools rv knows:", command: "rv packs"))
         return Overview(head: head, macHeading: macHeading, mac: mac, tail: tail)
-    }
-
-    /// `rv protect --all`: one screen, grouped by kind.
-    public static func catalog(_ model: ProtectCatalog, ink: Ink, width: Int = 72) -> [String] {
-        var lines = [ink.header("protect", note: "--all", right: "can protect \(model.total) tools · \(model.on) on", width: width + 8), ""]
-        let label = (model.kinds.map(\.name.count).max() ?? 0) + 2
-        for kind in model.kinds {
-            let cells = kind.tools.map { ($0.on ? ink.done : ink.detail("○")) + " " + $0.name }
-            let plain = kind.tools.map { "○ " + $0.name }
-            let rows = wrap(cells, plain: plain, indent: "", width: width - label - 2)
-            for (index, row) in rows.enumerated() {
-                let lead = index == 0 ? ink.detail(pad(kind.name, label)) : String(repeating: " ", count: label)
-                lines.append("  " + lead + row)
-            }
-        }
-        lines += ["", ink.hint("Protect one:", command: "rv protect postgres"),
-                  ink.hint("What one stops:", command: "rv protect stripe --details")]
-        return lines
     }
 
     /// `rv protect redis` when Redis is already on (`limit` 4), and
@@ -147,7 +129,7 @@ public enum ProtectRenderer {
         }
         lines.append("  " + ink.detail("Or say what to stop:"))
         lines.append("    " + ink.command("rv protect \"never run \(typed) …\""))
-        lines += ["", ink.hint("Every tool rv knows:", command: "rv protect --all")]
+        lines += ["", ink.hint("Every tool rv knows:", command: "rv packs")]
         return lines.joined(separator: "\n") + "\n"
     }
 

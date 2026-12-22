@@ -117,8 +117,9 @@ Secret files such as `.env`, SSH keys and cloud credentials are guarded
 too, in shell commands and, for Claude Code, Cursor and Grok, in the
 agent's own file tools.
 
-See what's on with `rv packs` (`rv packs --all` browses all 89) and
-protect another tool with `rv protect <tool>`. Packs read what a command *does*, not just its
+`rv packs` lists every tool rv knows: type a tool or a command you're
+worried about, and Enter turns it on. `rv protect` shows what's on, and
+`rv protect <tool>` protects one straight away. Packs read what a command *does*, not just its
 first word, so `npm test` can't hide a payload: rv checks the scripts in
 `package.json` that it would actually run.
 

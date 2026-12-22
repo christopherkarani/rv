@@ -25,6 +25,15 @@ enum ProtectProof {
     static let pollInterval: TimeInterval = 0.15
     static let callTimeout: TimeInterval = 2
 
+    /// Commands tried per pack before giving up on seeing its own rule.
+    static let triesPerPack = 12
+
+    /// One pack and the commands that can show it at work, best first.
+    struct PackTest: Equatable {
+        let pack: PackID
+        let commands: [String]
+    }
+
     enum Waited: Equatable {
         case using
         /// rvd answered, but not with a stop from the pack.
@@ -32,21 +41,69 @@ enum ProtectProof {
         case noAnswer
     }
 
-    /// Asks until the pack (nil: any rule, for a sentence rule) stops
-    /// `command`, or `waitLimit` passes.
-    static func waitForRvd(_ command: String, pack: PackID?, home: HomeDirectory?) -> Waited {
-        let deadline = Date().addingTimeInterval(waitLimit)
+    /// How testing a tool ended. Only `stopped` is proof.
+    enum Outcome: Equatable {
+        /// Every pack stopped a command with its own rule; the first one.
+        case stopped(String)
+        /// rvd let this one run.
+        case ran(String)
+        /// Every command was stopped, but always by another pack first.
+        case hidden(String)
+        case noAnswer
+    }
+
+    /// Asks until any rule stops `command` (a sentence rule's proof), or
+    /// `waitLimit` passes.
+    static func waitForRvd(_ command: String, home: HomeDirectory?) -> Waited {
         var answered = false
-        while true {
+        let stopped = poll {
             switch probe(command, home: home) {
-            case .stopped(let rule) where pack == nil || rule.pack == pack:
-                return .using
-            case .stopped, .runs:
-                answered = true
-            case .noAnswer:
-                break
+            case .stopped: return true
+            case .runs: answered = true
+            case .noAnswer: break
             }
-            guard Date() < deadline else { return answered ? .notUsing : .noAnswer }
+            return false
+        }
+        return stopped ? .using : answered ? .notUsing : .noAnswer
+    }
+
+    /// Asks until every pack stops a command with its own rule, or
+    /// `waitLimit` passes: rvd may still be loading the new set, so the
+    /// last answer counts, not the first.
+    static func waitForRvd(_ tests: [PackTest], home: HomeDirectory?) -> Outcome {
+        var last = Outcome.noAnswer
+        _ = poll {
+            last = probe(tests, home: home)
+            if case .stopped = last { return true }
+            return false
+        }
+        return last
+    }
+
+    /// Each pack's commands in turn until its own rule stops one.
+    static func probe(_ tests: [PackTest], home: HomeDirectory?) -> Outcome {
+        var first: String?
+        for test in tests {
+            var own: String?
+            for command in test.commands where own == nil {
+                switch probe(command, home: home) {
+                case .stopped(let rule):
+                    if rule.pack == test.pack { own = command }
+                case .runs: return .ran(command)
+                case .noAnswer: return .noAnswer
+                }
+            }
+            guard let own else { return .hidden(test.commands.first ?? "") }
+            if first == nil { first = own }
+        }
+        return first.map(Outcome.stopped) ?? .noAnswer
+    }
+
+    private static func poll(_ proven: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(waitLimit)
+        while true {
+            if proven() { return true }
+            guard Date() < deadline else { return false }
             Thread.sleep(forTimeInterval: pollInterval)
         }
     }
