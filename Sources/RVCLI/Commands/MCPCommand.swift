@@ -1760,6 +1760,15 @@ struct MCPList: AsyncParsableCommand {
     @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
     @OptionGroup var format: FormatFlags
 
+    /// `rv mcp forget <server>` is a planned name: without this, `forget`
+    /// would read as a server's name.
+    func validate() throws {
+        guard let first = words.first,
+            CommandVocabulary.plannedNames.contains(where: { $0.spelling.hasPrefix("rv mcp \(first) ") })
+        else { return }
+        throw ValidationError("`rv mcp \(first)` isn't built yet. `rv mcp <server> off` keeps a server from every agent.")
+    }
+
     func run() throws {
         if words.isEmpty == false { return try MCPServerRun.run(words, format: format) }
         // Bare `rv mcp` (this is its default subcommand) on a person's
