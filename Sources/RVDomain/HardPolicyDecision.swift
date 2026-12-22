@@ -8,6 +8,10 @@ package enum ActionPolicyZone: String, Sendable, Equatable, Codable {
 }
 
 /// Deterministic hard-policy verdict produced by `ActionPolicyEngine`.
+///
+/// Not `Decision`: it has two ask zones (`mandatoryHuman`, `reviewEligible`)
+/// that `Decision` never has. `BoundReview.decision` projects it onto
+/// `Decision`, failing closed (an ask is a deny).
 public enum HardPolicyDecision: Sendable, Equatable, Codable {
     case hardAllow
     case hardDeny(Deny)

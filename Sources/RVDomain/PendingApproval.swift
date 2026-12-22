@@ -104,6 +104,8 @@ public enum ApprovalContinuation: Sendable, Equatable, Codable {
 }
 
 /// Human decision for this request only. Not a grant ledger or Always Allow preview.
+/// Wider than `AgentHumanDecision`: it has `createRule`, which the agent
+/// door refuses (`AgentAuthorization.humanDecision`).
 public enum ApprovalDecision: String, Sendable, Equatable, Codable {
     case allowOnce
     case createRule

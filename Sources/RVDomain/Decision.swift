@@ -36,6 +36,9 @@ public enum IndeterminateReason: String, Sendable, Equatable, Codable {
 }
 
 /// Pack-door evaluate result: allow, deny, or indeterminate. Never Ask.
+///
+/// The one verdict type. The other `…Decision` types feed it, answer a
+/// person's question, or record it; CONTEXT.md (Verdicts) says which.
 public enum Decision: Sendable, Equatable {
     case allow
     case deny(Deny)

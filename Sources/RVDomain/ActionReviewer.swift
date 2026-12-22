@@ -23,6 +23,8 @@ public enum RiskLevel: String, Sendable, Equatable, Codable {
     case critical
 }
 
+/// A reviewer's advice, not a verdict: `abstain` is a case, and advice only
+/// counts in the `reviewEligible` zone of `HardPolicyDecision`.
 public enum ReviewDecision: String, Sendable, Equatable, Codable {
     case allow
     case deny
