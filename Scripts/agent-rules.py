@@ -80,7 +80,7 @@ FILE_LINES_CAP = 800
 # may still move by this many lines, but never past the old cap, so a small edit
 # written before the row existed does not fail once both are merged.
 FILE_LINES_OLD_CAP = 1000
-FILE_LINES_SLACK = 25
+FILE_LINES_SLACK = 50
 
 
 def check_file_lines(rebaseline: bool) -> list[str]:

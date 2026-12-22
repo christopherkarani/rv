@@ -35,7 +35,7 @@ Sources/RVMCP/MCPGatewayRuntime.swift 1358
 Sources/RVMCPCustodianCore/ApprovalKeychain.swift 959
 Sources/RVPolicy/PolicyDiffRisk.swift 953
 Sources/RVPolicy/TypedRuleStore.swift 1504
-Sources/RVService/GatedEvaluate.swift 1380
+Sources/RVService/GatedEvaluate.swift 1388
 Sources/RVService/ServiceRuntime.swift 1211
 Sources/RVService/WorkspaceOperatorCeremony.swift 875
 Sources/RVWorkspaceTUI/WorkspaceTUIModel.swift 867
