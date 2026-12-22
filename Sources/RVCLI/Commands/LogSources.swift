@@ -19,13 +19,14 @@ enum LogSources {
     /// Commands the lean stop list let run under guard (`LeanStops`) are
     /// not near misses: they are left out unless `leanCuts` (`rv log --all`).
     static func entries(
-        ledger: [DenialLedgerRecord], decisions: DecisionLogStops?, home: HomePath?, leanCuts: Bool = true
+        ledger: [DenialLedgerRecord], decisions: DecisionLogStops?, home: HomePath?, leanCuts: Bool = true,
+        commands: Bool = true
     ) -> [LogEntry] {
         let ledger = leanCuts ? ledger : ledger.filter { $0.lean == false }
         guard let decisions else { return ledger.map { entry($0) } }
         let listed = decisions.records
             .filter { leanCuts || $0.wouldBe?.isLeanCut != true }
-            .compactMap { entry($0, home: home) }
+            .compactMap { entry($0, home: home, commands: commands) }
         let ids = Set(decisions.records.compactMap(\.id))
         let missing = ledger.filter { record in
             if let id = record.id { return ids.contains(id) == false }
@@ -55,7 +56,7 @@ enum LogSources {
 
     /// A decision-log row as a stop or a would-stop, or nil for a plain
     /// allow. The command and path are redacted again.
-    static func entry(_ decision: DecisionRecord, home: HomePath?) -> LogEntry? {
+    static func entry(_ decision: DecisionRecord, home: HomePath?, commands: Bool = true) -> LogEntry? {
         let stopped: Bool
         let rule: String
         let wouldAsk: Bool
@@ -80,7 +81,7 @@ enum LogSources {
             isJudge: rule.hasPrefix(PackID.coreJudge.rawValue + ":"),
             tool: decision.tool.rawValue,
             target: decision.path.map { DecisionRedaction.path($0, home: home) } ?? "",
-            command: decision.command.map { DecisionRedaction.command($0, home: home) },
+            command: commands ? decision.command.map { DecisionRedaction.command($0, home: home) } : nil,
             code: decision.code,
             session: decision.session,
             id: decision.id

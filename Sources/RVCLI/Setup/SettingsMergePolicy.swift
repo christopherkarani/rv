@@ -17,6 +17,10 @@ struct SettingsMergeDescriptor: Sendable {
     /// Superseded own-command marker, treated as outdated rather than
     /// occupied. Claude-only; nil disables the stale-legacy arm.
     let legacyFingerprint: String?
+    /// The host whose hook command asks rv before it starts Python
+    /// (`AdapterCommand.renderThroughRv`). Claude-only; nil runs the
+    /// adapter for every call.
+    var asksRvFirst: HookHost? = nil
 }
 
 /// Deep module owning the occupancy-trap merge/inspect policy shared by the
@@ -45,12 +49,25 @@ enum SettingsMergePolicy {
             + AdapterCommand.render(interpreter: interpreter, adapterPath: adapterPath)
     }
 
-    /// The forms earlier rv releases wrote: the baked interpreter without
+    /// The command this rv writes for `descriptor`'s host.
+    static func hookCommand(
+        rvPath: String, interpreter: String, adapterPath: String, descriptor: SettingsMergeDescriptor
+    ) -> String {
+        guard let host = descriptor.asksRvFirst else {
+            return hookCommand(rvPath: rvPath, interpreter: interpreter, adapterPath: adapterPath)
+        }
+        return "RV_BINARY=\(ShellWord.quote(rvPath)) " + AdapterCommand.renderThroughRv(
+            rvPath: rvPath, host: host, interpreter: interpreter, adapterPath: adapterPath)
+    }
+
+    /// The forms earlier rv releases wrote: the adapter started for every
+    /// call (Claude, through 0.3.3), the baked interpreter without
     /// `/usr/bin/env` (0.2.2 on macOS), and before the interpreter was
     /// baked `python3` quoted, and before that unquoted. Still rv's own
     /// command: setup rewrites it without `--force`.
     static func legacyHookCommands(rvPath: String, interpreter: String, adapterPath: String) -> [String] {
         var forms = [
+            hookCommand(rvPath: rvPath, interpreter: interpreter, adapterPath: adapterPath),
             "RV_BINARY=\(ShellWord.quote(rvPath)) " + AdapterCommand.renderLegacy(adapterPath: adapterPath),
             "RV_BINARY=\(rvPath) \(AdapterCommand.legacyInterpreter) \(adapterPath)",
         ]
@@ -165,7 +182,8 @@ enum SettingsMergePolicy {
         }
         if parsed.interpreter.hasPrefix("/"),
            command == hookCommand(
-               rvPath: parsed.rvPath, interpreter: parsed.interpreter, adapterPath: parsed.adapterPath)
+               rvPath: parsed.rvPath, interpreter: parsed.interpreter, adapterPath: parsed.adapterPath,
+               descriptor: descriptor)
         {
             return true
         }
@@ -203,7 +221,8 @@ enum SettingsMergePolicy {
         descriptor: SettingsMergeDescriptor
     ) -> HookEntry {
         HookEntry(
-            command: hookCommand(rvPath: rvPath, interpreter: interpreter, adapterPath: adapterPath),
+            command: hookCommand(
+                rvPath: rvPath, interpreter: interpreter, adapterPath: adapterPath, descriptor: descriptor),
             timeout: descriptor.timeout,
             type: descriptor.hookType,
             failClosed: nil,

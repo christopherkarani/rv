@@ -195,8 +195,12 @@ enum StatusRun {
         decisions?.records.removeAll(where: isProbe)
         let ledger = DenialLedger(configDirectory: configDirectory).records(asOf: now)
             .filter { record in record.id.map(probes.contains) != true && isProofSession(record.session) == false }
+        // Status names a Bash row by its rule's harm, never its command, so
+        // the command is not redacted: over a week of would-stops that took
+        // 27 s (22 Dec).
         let entries = LogSources.entries(
-            ledger: ledger, decisions: decisions, home: HomePath(validating: home.rawValue), leanCuts: false)
+            ledger: ledger, decisions: decisions, home: HomePath(validating: home.rawValue), leanCuts: false,
+            commands: false)
         return entries.map(event)
     }
 
