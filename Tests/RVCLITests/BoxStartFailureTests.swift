@@ -256,6 +256,25 @@ struct BoxStartFailureTests {
         #expect(BoxStartFailure.helperSaid(message) == "  box helper said: workspace host failed: apply(cancelled)\n")
         #expect(BoxStartFailure.helperSaid("workspace host failed") == nil)
         #expect(BoxStartFailure.helperSaid("workspace host failed to start") == nil)
+        let refused = "invalid workspace request: apply(runtimeLaunchFailed)"
+        #expect(BoxStartFailure.refusal(refused).why == "The box helper did not understand this start.")
+        #expect(BoxStartFailure.helperSaid(refused) == "  box helper said: apply(runtimeLaunchFailed)\n")
+        #expect(BoxStartFailure.helperSaid("invalid workspace request") == nil)
+    }
+
+    /// 22 Dec 2026, Pantaa_Website: a Claude whose window was gone kept the
+    /// box busy, and each new start gave up as "did not understand".
+    @Test func aStartThatCouldNotJoinSaysWhoHoldsTheBox() {
+        let cancelled = "invalid workspace request: apply(RVIsolation.IsolationApplyError.cancelled)"
+        #expect(BoxStartFailure.couldNotJoin(cancelled))
+        #expect(BoxStartFailure.couldNotJoin("invalid workspace request: apply(RVIsolation.IsolationApplyError.seatbeltNotEstablished)"))
+        #expect(BoxStartFailure.couldNotJoin("workspace host disconnected") == false)
+        let gone = BoxStartFailure.busyBox(windowless: ["claude"], elsewhere: [("pi", "ttys004")])
+        #expect(gone?.why == "This folder's box still runs claude from a window that's gone, so this start couldn't get in.")
+        #expect(gone?.fix == "end it, its work lands: rv box done")
+        let busy = BoxStartFailure.busyBox(windowless: [], elsewhere: [("claude", "ttys004"), ("claude", nil)])
+        #expect(busy?.why == "This folder's box is busy with claude in ttys004, so this start couldn't get in.")
+        #expect(BoxStartFailure.busyBox(windowless: [], elsewhere: []) == nil)
     }
 
     @Test func aStartFailureNoteKeepsItsLastLinesAndOnlyThisStartsOne() throws {

@@ -2277,7 +2277,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         .sorted { $0.id.uuidString < $1.id.uuidString }
     }
     /// SIGHUP to a left runtime's leader, as a closed window would (WorkspaceHostSelfEnd).
-    func hangUp(_ runtime: UUID) { if let pid = state.withLock({ $0.children[RuntimeSessionID(rawValue: runtime)]?.live.pid }) { kill(pid, SIGHUP) } }
+    func hangUp(_ runtime: UUID, signal: Int32 = SIGHUP) { if let pid = state.withLock({ $0.children[RuntimeSessionID(rawValue: runtime)]?.live.pid }) { kill(pid, signal) } }
     func subscribeTerminal(
         runtime: UUID,
         client: UUID,
