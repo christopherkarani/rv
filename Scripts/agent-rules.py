@@ -800,14 +800,20 @@ def check_swallowed_errors(rebaseline: bool) -> list[str]:
 
 # engine-regex: a regex rv writes compiles through `EngineRegex`, whose
 # queries throw the typed compile error or take a stated `whenBroken:`
-# answer. `try? NSRegularExpression(...)` and `options: .regularExpression`
-# both read a pattern that does not compile as "no match", which is how
-# `callArguments` once reported no file write at all. ICUPatternEngine is
-# the one place that builds an NSRegularExpression. Every
-# `static let … = EngineRegex(` is listed in `EngineRegex.catalog`, which
-# EngineRegexTests compiles.
+# answer. `range(of:options: .regularExpression)` reads a pattern that does
+# not compile as "no match", which is how the interpreter scans' `matches`
+# would have called a suspect program clean; `try? NSRegularExpression(...)`
+# leaves the same reading to each caller. ICUPatternEngine is the one place
+# that builds an NSRegularExpression. Every EngineRegex or CallPattern
+# constant (static or file-level, however its type is spelled) is listed in
+# `EngineRegex.catalog`, which EngineRegexTests compiles.
 RAW_REGEX = re.compile(r"\bNSRegularExpression\s*\(|\.regularExpression\b|\btry\s*\?\s*Regex\s*\(")
-STATIC_ENGINE_REGEX = re.compile(r"\bstatic\s+let\s+(\w+)\s*=\s*(?:EngineRegex|CallPattern)\s*\(")
+_REGEX_TYPE = r"(?:EngineRegex|CallPattern)"
+STATIC_ENGINE_REGEX = re.compile(
+    # `static let`, or a `let` at the start of a line (a local one is indented).
+    r"(?:\bstatic\s+|^(?:(?:public|package|internal|private|fileprivate|nonisolated)\s+)*)(?:let|var)\s+(\w+)\s*"
+    rf"(?::\s*{_REGEX_TYPE}\s*=\s*(?:{_REGEX_TYPE}\s*)?(?:\.\s*init\s*)?\("
+    rf"|=\s*{_REGEX_TYPE}\s*(?:\.\s*init\s*)?\()", re.M)
 REGEX_HOME = "Sources/RVEngine/ICUPatternEngine.swift"
 CATALOG_FILE = SOURCES / "RVEngine" / "EngineRegex.swift"
 
@@ -824,8 +830,8 @@ def check_engine_regex(rebaseline: bool) -> list[str]:
                         f"{rel(p)}:{n}: build the regex with `EngineRegex(pattern)` (RVEngine) and pass "
                         "`whenBroken:` the answer that keeps the command checked, or catch its typed "
                         "PatternCompileError; a regex that does not compile must never read as no match")
-            raw = p.read_text(encoding="utf-8", errors="replace")
-            statics += [(m.group(1), f"{rel(p)}:{_line_of(raw, m.start())}") for m in STATIC_ENGINE_REGEX.finditer(raw)]
+            text = "\n".join(lines)
+            statics += [(m.group(1), f"{rel(p)}:{_line_of(text, m.start(1))}") for m in STATIC_ENGINE_REGEX.finditer(text)]
     catalog = CATALOG_FILE.read_text(encoding="utf-8") if CATALOG_FILE.exists() else ""
     listed = set(re.findall(r'\(\s*"(\w+)"\s*,', catalog))
     for name, where in statics:
