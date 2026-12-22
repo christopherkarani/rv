@@ -308,7 +308,10 @@ struct MCPPlaceholderLiveTests {
         }
         try #require(eventually(60) { contents(scratch, "ready") == "ready" }, "the server never got going")
         let leader = try #require(pid_t(contents(scratch, "pid")))
-        grandchild = try #require(pid_t(contents(scratch, "grandchild")))
+        // Typed first: `grandchild` is optional, so `#require` straight into it
+        // would infer `pid_t??` and never fail.
+        let grandchildPid: pid_t = try #require(pid_t(contents(scratch, "grandchild")))
+        grandchild = grandchildPid
         #expect(getpgid(leader) == leader)
 
         #expect(eventually(60) { logged.withLock { $0 }.contains { $0.contains("did not answer initialize within 5 s") } },

@@ -211,7 +211,7 @@ private func expectCoherent(_ state: WorkspaceTUIState, sourceLocation: SourceLo
         // Both retry arms are reachable at once: an observer pane that
         // overflowed (subscribe arm) and then heard a free notice
         // (acquire arm). The tick fires both, acquire first.
-        var state = rtConnected(
+        let state = rtConnected(
             terminal: rtAttached(lease: .readOnly, subscribed: true),
             leasedRuntime: nil
         )
@@ -559,7 +559,7 @@ private func expectCoherent(_ state: WorkspaceTUIState, sourceLocation: SourceLo
     @Test func unboundFreshLaunchFailureDropsTheRecord() {
         // Dropping the record is only valid for an unbound pane.
         // lastOutcome still derives .launchFailed, and Enter can retry.
-        var fresh = rtConnected(terminal: nil, leasedRuntime: nil)
+        let fresh = rtConnected(terminal: nil, leasedRuntime: nil)
         let target = PrefixTarget(pane: rtPane, generation: nil)
         let started = WorkspaceTUIReducer.reduce(fresh, .key(.enter))
         #expect(started.effects == [.queueLaunch(target: target, choice: rtShell)])

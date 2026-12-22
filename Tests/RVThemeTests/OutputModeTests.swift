@@ -175,6 +175,7 @@ private struct ModeCase {
     #expect(probe.isBrowseEligible == false)
 }
 
+@diagnose(DeprecatedDeclaration, as: ignored, reason: "this test covers the deprecated wrappers until they are removed")
 @Test func themeProbe_composedInitAndDeprecatedWrappers() {
     let terminal = TTYPair(stdinIsTTY: true, stdoutIsTTY: false)
     let forbid = OutputForbid(

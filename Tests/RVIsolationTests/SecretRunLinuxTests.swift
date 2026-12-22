@@ -430,7 +430,7 @@ extension SecretRunLaunchTests {
         let directory = try scratchDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let errors = directory.appendingPathComponent("stderr")
-        FileManager.default.createFile(atPath: errors.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: errors.path, contents: nil)
         let sink = open(errors.path, O_WRONLY | O_CLOEXEC)
         try #require(sink >= 0)
         defer { close(sink) }

@@ -151,7 +151,7 @@ struct DaemonDownOwnerConfirmationTests {
     ) async rethrows {
         var context = CLIProcess.Context(ownerAuthOutcome: ownerAuthOutcome)
         context.daemonDownConfirmation = recorder?.seams
-        try await CLIProcess.$context.withValue(context, operation: body)
+        try await CLIProcess.$context.withValue(context) { try await body() }
     }
 
     private func authenticate() async throws {

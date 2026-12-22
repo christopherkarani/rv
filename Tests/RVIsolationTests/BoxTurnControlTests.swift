@@ -71,7 +71,8 @@ struct BoxTurnControlTests {
     // MARK: the wire
 
     @Test func wordsTravelAndAreReadBackAsTheirTypes() throws {
-        let call = BoxTurnCall.diff(.turn(try #require(BoxTurnNumber(12))), path: try #require(BoxTurnPath("a b/c")))
+        let path: BoxTurnPath = try #require(BoxTurnPath("a b/c"))
+        let call = BoxTurnCall.diff(.turn(try #require(BoxTurnNumber(12))), path: path)
         let request = BoxAttachRequest.turn(project: "/p", call: call, seat: "codex-1")
         #expect(request.turn == "diff@codex-1" && request.turnWords == ["turn", "12", "a b/c"])
         let decoded = try JSONDecoder().decode(BoxAttachRequest.self, from: JSONEncoder().encode(request))
@@ -250,7 +251,8 @@ struct BoxTurnControlTests {
 
         let one = try #require(BoxTurnNumber(1))
         let two = try #require(BoxTurnNumber(2))
-        let ran = try run(.diff(.turn(two), path: try #require(BoxTurnPath("src/a.txt"))))
+        let path: BoxTurnPath = try #require(BoxTurnPath("src/a.txt"))
+        let ran = try run(.diff(.turn(two), path: path))
         let diff = try #require(BoxTurns.diff(status: ran.status, stdout: ran.stdout))
         #expect(diff.cut == false && diff.text.contains("\n-b\n+B\n") && diff.text.contains("README") == false)
         let stat = try #require(try { let r = try run(.stat(.all)); return BoxTurns.stat(status: r.status, stdout: r.stdout) }())

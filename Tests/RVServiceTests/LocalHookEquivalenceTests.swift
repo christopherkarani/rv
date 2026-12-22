@@ -139,7 +139,7 @@ struct LocalHookEquivalenceTests {
             tally.poolRequests, tally.askedTwice, tally.localJudgedFinal,
             tally.escalated.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ","))
         let handle = FileHandle(forWritingAtPath: path) ?? {
-            FileManager.default.createFile(atPath: path, contents: nil)
+            _ = FileManager.default.createFile(atPath: path, contents: nil)
             return FileHandle(forWritingAtPath: path)!
         }()
         defer { try? handle.close() }

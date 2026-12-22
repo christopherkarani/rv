@@ -245,10 +245,10 @@ struct Doctor: AsyncParsableCommand {
         do {
             switch repair {
             case .setup:
-                var setup = try Setup.parse([])
+                let setup = try Setup.parse([])
                 try await setup.run()
             case .restart:
-                var restart = try Restart.parse([])
+                let restart = try Restart.parse([])
                 try restart.run()
             }
         } catch is ExitCode {

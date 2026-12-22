@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Dispatch
 import Foundation
+import RVDomain
 import Synchronization
 
 /// The supervisor's diagnostic log, `~/Library/Logs/rv/judge.log`.
@@ -165,7 +166,7 @@ public enum JudgePoolServe {
         var capacity = UInt32(PATH_MAX)
         var buffer = [CChar](repeating: 0, count: Int(capacity))
         guard _NSGetExecutablePath(&buffer, &capacity) == 0 else { return nil }
-        let raw = String(cString: buffer)
+        let raw = String(nulTerminated: buffer)
         #else
         guard let raw = try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/exe") else { return nil }
         #endif

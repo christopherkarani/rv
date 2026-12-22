@@ -152,7 +152,7 @@ enum ServiceRestart {
         } else {
             target = nil
         }
-        if let target {
+        if target != nil {
             SetupRun.announceRvdRestart(env)
         }
         if let target, (try? env.launchctl.kickstart(domain: target, label: label)) != nil {

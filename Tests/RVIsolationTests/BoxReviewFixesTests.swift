@@ -337,7 +337,7 @@ extension BoxReviewFixesTests {
     /// Runs the holder's guest argv on `root` and returns the tar it wrote.
     static func guestTar(_ root: URL) throws -> URL {
         let output = root.deletingLastPathComponent().appendingPathComponent("tree-\(UUID().uuidString).tar")
-        FileManager.default.createFile(atPath: output.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: output.path, contents: nil)
         let handle = try FileHandle(forWritingTo: output)
         defer { try? handle.close() }
         let arguments = macTar(BoxProjectExport.guestArguments(projectPath: root.path))

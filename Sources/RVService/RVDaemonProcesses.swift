@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -23,7 +24,7 @@ package func runningRVDaemonPIDs() -> Set<Int32>? {
     for pid in all.prefix(min(Int(bytes) / stride, all.count)) where pid > 0 {
         var name = [CChar](repeating: 0, count: 64)
         guard proc_name(pid, &name, UInt32(name.count)) > 0 else { continue }
-        if String(cString: name) == "rvd" { pids.insert(pid) }
+        if String(nulTerminated: name) == "rvd" { pids.insert(pid) }
     }
     #else
     guard let entries = try? FileManager.default.contentsOfDirectory(atPath: "/proc") else { return nil }

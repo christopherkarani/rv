@@ -45,7 +45,7 @@ final class FakeAskBackend: ActionApprovalAsking, Sendable {
     }
 
     func setConsumable(_ approvalID: UUID) {
-        state.withLock { $0.consumable.insert(approvalID) }
+        _ = state.withLock { $0.consumable.insert(approvalID) }
     }
 
     func setCreateDeclined(_ declined: Bool) {

@@ -18,7 +18,7 @@ struct AllowOnceCommandRunTests {
         for tty in [true, false] {
             let out = CLIOutputCapture()
             try await withCLIProcess(home: home, stdinIsTTY: tty, stdoutIsTTY: tty, output: out) {
-                var command = try AllowOnceRedeem.parse(arguments)
+                let command = try AllowOnceRedeem.parse(arguments)
                 await #expect(throws: ExitCode(1)) {
                     try await command.run()
                 }
@@ -34,7 +34,7 @@ struct AllowOnceCommandRunTests {
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, output: out) {
-            var command = try AllowOnceMint.parse(["git", "status"])
+            let command = try AllowOnceMint.parse(["git", "status"])
             await #expect(throws: ExitCode(1)) {
                 try await command.run()
             }
@@ -197,9 +197,9 @@ struct AllowOnceCommandRunTests {
     @Test func list_emptyPrettyAndRobot() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home) {
-            var pretty = try AllowOnceList.parse([])
+            let pretty = try AllowOnceList.parse([])
             try await pretty.run()
-            var robot = try AllowOnceList.parse(["--json"])
+            let robot = try AllowOnceList.parse(["--json"])
             try await robot.run()
         }
     }
@@ -216,16 +216,16 @@ struct AllowOnceCommandRunTests {
             now: Date()
         )
         try await withCLIProcess(home: home) {
-            var pretty = try AllowOnceList.parse([])
+            let pretty = try AllowOnceList.parse([])
             try await pretty.run()
-            var robot = try AllowOnceList.parse(["--robot"])
+            let robot = try AllowOnceList.parse(["--robot"])
             try await robot.run()
         }
     }
 
     @Test func list_missingHome() async throws {
         try await withCLIProcess(environment: [:]) {
-            var command = try AllowOnceList.parse([])
+            let command = try AllowOnceList.parse([])
             await #expect(throws: ExitCode(1)) {
                 try await command.run()
             }
@@ -236,14 +236,14 @@ struct AllowOnceCommandRunTests {
         let home = try isolatedHome()
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: out) {
-            var tty = try AllowOnceClear.parse([])
+            let tty = try AllowOnceClear.parse([])
             await #expect(throws: ExitCode(77)) {
                 try await tty.run()
             }
         }
         #expect(out.stderr == "✕ Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal.\n")
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            var ok = try AllowOnceClear.parse([])
+            let ok = try AllowOnceClear.parse([])
             try await ok.run()
         }
     }
@@ -254,7 +254,7 @@ struct AllowOnceCommandRunTests {
         try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, output: out) {
-            var command = try AllowOnceClear.parse([])
+            let command = try AllowOnceClear.parse([])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
@@ -295,7 +295,7 @@ struct AllowOnceCommandRunTests {
         #expect(parsed.contains { $0["cwd"] as? String == raw })
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) {
-            var command = try AllowOnceList.parse([])
+            let command = try AllowOnceList.parse([])
             try await command.run()
         }
         let text = capture.stdout
@@ -325,7 +325,7 @@ struct AllowOnceCommandRunTests {
             invocationDisplay: tag)
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) {
-            var command = try AllowOnceList.parse([])
+            let command = try AllowOnceList.parse([])
             try await command.run()
         }
         let text = capture.stdout

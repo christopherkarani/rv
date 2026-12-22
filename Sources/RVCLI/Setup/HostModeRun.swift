@@ -250,7 +250,7 @@ enum HostModeRun {
             let clearsAgentBlock = authorization != nil && mode == .block && config?.temporaryBlocks[host] != nil
             let endsAgentBlock = authorization != nil && mode != .block ? openBlock : nil
             do {
-                try await ConfigChangeAudit.$authorization.withValue(authorization) {
+                try ConfigChangeAudit.$authorization.withValue(authorization) {
                     try store.save(mode, for: host) {
                         if mode == .off { try applyWiring(from: wiredFrom, to: mode, host: host, env: env) }
                     }

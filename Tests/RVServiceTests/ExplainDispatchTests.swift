@@ -85,7 +85,7 @@ struct ExplainDispatchTests {
             home: try isolatedJudgeHome(),
             allowOnceDirectory: try isolatedAllowOnceDirectory()
         )
-        try await runtime.insertGranted(matchingView: "git reset --hard", cwd: wd("/tmp/ws"))
+        _ = await runtime.insertGranted(matchingView: "git reset --hard", cwd: wd("/tmp/ws"))
         let request = EvaluationRequest(
             command: ShellCommand(rawValue: "git reset --hard"),
             enabledPacks: dayOnePackIDs
@@ -163,7 +163,7 @@ struct ExplainDispatchTests {
             home: try isolatedJudgeHome(),
             allowOnceDirectory: try isolatedAllowOnceDirectory()
         )
-        try await runtime.insertGranted(matchingView: "git reset --hard", cwd: wd("/tmp/ws"))
+        _ = await runtime.insertGranted(matchingView: "git reset --hard", cwd: wd("/tmp/ws"))
         let request = EvaluationRequest(
             command: ShellCommand(rawValue: "git reset --hard"),
             enabledPacks: dayOnePackIDs

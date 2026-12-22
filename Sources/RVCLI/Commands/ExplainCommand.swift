@@ -45,7 +45,6 @@ struct Explain: AsyncParsableCommand {
                 code: code, home: home, json: ctx.explicitRobot, palette: ctx.appearance.palette
             )
             try ctx.emit(stdout: outcome.stdout, exitCode: outcome.exitCode)
-            return
         }
         // `rv why '<command>' --all` (the full frame: pack text, regex,
         // pipeline) and `--json`: rv's own flags after a quoted command.

@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 
 /// Why a secret-free endpoint spelling is refused, as data. Adapters map
 /// a kind to their own sentences; the classification itself never words a
@@ -91,7 +92,7 @@ public enum SecretFreeEndpoint {
         if inet_pton(AF_INET6, bare, &v6) == 1 {
             var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
             guard inet_ntop(AF_INET6, &v6, &text, socklen_t(text.count)) != nil else { return false }
-            let canonical = String(cString: text)
+            let canonical = String(nulTerminated: text)
             if canonical == "::1" { return true }
             if canonical.hasPrefix("::ffff:127.") { return true }
             return false
@@ -126,7 +127,7 @@ public enum SecretFreeEndpoint {
             guard inet_pton(AF_INET, bare, &v4) == 1 else { return true }
             var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             guard inet_ntop(AF_INET, &v4, &text, socklen_t(text.count)) != nil else { return true }
-            return String(cString: text) != bare
+            return String(nulTerminated: text) != bare
         }
         if bare.hasPrefix("0x") && bare.dropFirst(2).allSatisfy({ $0.isHexDigit }) && bare.count > 2 { return true }
         if bare.allSatisfy(\.isNumber) && bare.isEmpty == false { return true }

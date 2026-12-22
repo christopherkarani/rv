@@ -197,7 +197,7 @@ struct AllowOnceStoreTests {
         // encodeFailed.
         let occupied = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-allow-once-occupied-\(UUID().uuidString)")
-        FileManager.default.createFile(atPath: occupied.path, contents: Data())
+        _ = FileManager.default.createFile(atPath: occupied.path, contents: Data())
         let store = AllowOnceStore(baseDirectory: occupied)
         let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
         await #expect(throws: AllowOnceError.encodeFailed) {

@@ -14,7 +14,7 @@ struct AuditCursorTests {
         func append(_ name: String, _ text: String) throws {
             let url = directory.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: url.path) == false {
-                FileManager.default.createFile(atPath: url.path, contents: nil)
+                _ = FileManager.default.createFile(atPath: url.path, contents: nil)
             }
             let handle = try FileHandle(forWritingTo: url)
             try handle.seekToEnd()

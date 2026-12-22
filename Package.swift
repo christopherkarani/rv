@@ -106,11 +106,6 @@ let testOwnerPresence: [SwiftSetting] = Context.environment["RV_TEST_OWNER_PRESE
     ? [.define("RV_TEST_OWNER_PRESENCE", .when(configuration: .debug))]
     : []
 
-// The decision core builds warning-free: a warning there (a deprecated call,
-// an unused result, a dead branch) fails the build. Widen this list as other
-// modules reach zero warnings on both platforms.
-let warningFree: [SwiftSetting] = [.treatAllWarnings(as: .error)]
-
 // Strict memory safety (SE-0458): every use of an unsafe API is marked
 // `unsafe` under an `// unsafe:` comment saying why it holds, and an unmarked
 // one fails the build. Modules join this list as they reach zero unmarked
@@ -122,7 +117,7 @@ let memorySafe: [SwiftSetting] = [
 ]
 
 let coreLibraryTargets: [Target] = [
-    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: warningFree + memorySafe),
+    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: memorySafe),
     .target(name: "RVFileStore"),
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.
@@ -148,12 +143,12 @@ let coreLibraryTargets: [Target] = [
         resources: [.embedInCode("Resources/providers")]
     ),
     .target(name: "RVTheme"),
-    .target(name: "RVEngine", dependencies: ["RVDomain"], swiftSettings: warningFree + memorySafe),
+    .target(name: "RVEngine", dependencies: ["RVDomain"], swiftSettings: memorySafe),
     .target(
         name: "RVPacks",
         dependencies: ["RVDomain"],
         resources: [.copy("Resources/packs")],
-        swiftSettings: warningFree + memorySafe
+        swiftSettings: memorySafe
     ),
     .target(
         name: "RVScan",
@@ -162,14 +157,12 @@ let coreLibraryTargets: [Target] = [
     ),
     .target(
         name: "RVPolicy",
-        dependencies: policyTargetDependencies,
-        swiftSettings: warningFree
+        dependencies: policyTargetDependencies
     ),
     .target(
         name: "RVHooks",
         dependencies: ["RVDomain"],
-        resources: [.embedInCode("Resources/hosts")],
-        swiftSettings: warningFree
+        resources: [.embedInCode("Resources/hosts")]
     ),
     .target(
         name: "RVLaya",
@@ -196,8 +189,8 @@ let coreLibraryTargets: [Target] = [
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
     // supervisor state machine, worker spawner, XPC listener and client.
     // Model-agnostic: it must never depend on RVLaya / Core ML.
-    .target(name: "RVJudgePool", dependencies: ["RVIPC", "RVIsolation"]),
-    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"], swiftSettings: warningFree + memorySafe),
+    .target(name: "RVJudgePool", dependencies: ["RVDomain", "RVIPC", "RVIsolation"]),
+    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"], swiftSettings: memorySafe),
     .target(name: "RVTUI", dependencies: ["RVDomain", "RVTheme", "RVPresentation"], swiftSettings: memorySafe),
     .target(
         name: "RVWorkspaceTUI",
@@ -518,11 +511,24 @@ let package = Package(
     swiftLanguageModes: [.v6]
 )
 
+// Every Swift target builds warning-free on macOS and Linux: a warning (a
+// deprecated call, an unused result, a dead branch, a needless `await`)
+// fails the build. A deliberate exception is a `@diagnose` attribute on the
+// one declaration that needs it, naming the diagnostic group and a reason:
+//
+//     @diagnose(DeprecatedDeclaration, as: warning, reason: "no replacement before macOS 26")
+//
+// Never a module-wide flag. Group names are in the bracket the compiler
+// prints after each warning, e.g. [#DeprecatedDeclaration].
+//
 // Every file in this package imports the modules it uses (SE-0444,
 // MemberImportVisibility). Packages/ has its own manifests.
 // Without it, a file compiles only because some other file in the module
 // imported what it needs, and moving or deleting that file breaks the build
 // somewhere unrelated.
 for target in package.targets where [.regular, .executable, .test].contains(target.type) {
-    target.swiftSettings = (target.swiftSettings ?? []) + [.enableUpcomingFeature("MemberImportVisibility")]
+    target.swiftSettings = (target.swiftSettings ?? []) + [
+        .treatAllWarnings(as: .error),
+        .enableUpcomingFeature("MemberImportVisibility"),
+    ]
 }

@@ -699,7 +699,7 @@ func productiveSystemTemporaryDirectory() -> String? {
         guard size > 1 else { return nil }
         var buffer = [CChar](repeating: 0, count: size)
         guard confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, size) > 1 else { return nil }
-        var path = String(cString: buffer)
+        var path = String(nulTerminated: buffer)
         while path.hasSuffix("/"), path.count > 1 {
             path.removeLast()
         }

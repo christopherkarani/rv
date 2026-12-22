@@ -105,7 +105,7 @@ struct SetupFlow {
     ) async -> SetupOutcome {
         nonisolated(unsafe) let flow = self
         nonisolated(unsafe) let env = env
-        nonisolated(unsafe) let clock = clock
+        let clock = clock
         // A task-local does not cross into a Thread: carry the test seam over.
         let context = CLIProcess.context
         return await withCheckedContinuation { continuation in

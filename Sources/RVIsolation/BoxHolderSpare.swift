@@ -1,5 +1,6 @@
-#if canImport(Darwin)
 import RVIsolationCore
+
+#if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
 import Glibc

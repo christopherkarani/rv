@@ -187,7 +187,8 @@ struct AlwaysAllowRedeemTests {
         let prompt = FakeAuthenticator(approve: true)
         let rig = try rig(prompt)
         defer { try? FileManager.default.removeItem(at: rig.homeURL) }
-        let params = try await issue(command, in: rig.app, rig, rule: try #require(RuleID(rawValue: rule)))
+        let ruleID: RuleID = try #require(RuleID(rawValue: rule))
+        let params = try await issue(command, in: rig.app, rig, rule: ruleID)
         let reply = try #require(await attest(params, rig))
         #expect(reply.alwaysRefused == why)
         #expect(reply.planted == false)
