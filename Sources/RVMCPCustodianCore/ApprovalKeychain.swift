@@ -803,6 +803,7 @@ extension ApprovalKeychain {
     /// (read silently), this device only, in the approvals access group.
     static let checkedAccount = "checked-macs"
 
+    @diagnose(DeprecatedDeclaration, as: warning, reason: "kSecUseAuthenticationUIFail keeps the read silent; moving to LAContext.interactionNotAllowed changes a security path and needs its own change and proof")
     static func readChecked() -> ApprovalCheckedMACs.Store? {
         guard let accessGroup = liveAccessGroup else { return nil }
         var query = deleteQuery(account: checkedAccount, accessGroup: accessGroup)

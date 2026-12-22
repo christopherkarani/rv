@@ -115,7 +115,7 @@ enum HostModeRun {
                 lines.append(PauseRun.pausedLine(pause, now: now, timeZone: timeZone))
             }
             if env.observing.everything {
-                lines.append("Observe is on, so every agent's command runs, whatever its mode (rv observe off)")
+                lines.append("rv observe is on, so every agent's command runs, whatever its mode (rv observe off)")
             }
             lines += zip(shown, rows).map { host, row in
                 let until = blocks[host].map { "  until \(ClockText.hourMinute($0.until, timeZone: timeZone))" } ?? ""
