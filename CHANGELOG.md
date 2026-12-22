@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- A malformed digest in `allowlist.toml` (`payload_digest` or `invocation_digest` that is not 64 lowercase hex) makes rv refuse the whole file, as a bad date already does: none of its exceptions apply, and `rv allowlist add` and `remove` refuse to write, until the line is fixed or removed by hand. Before, only that one exception was dead. rv never writes such a digest itself.
+- `rv unlock CODE --always` is also refused for a rule named `reset-hard`, `reset-merge` or `clean-force` in a custom pack, as it is for rv's own rules of those names.
+
 ## [0.3.2] - 2026-12-13
 
 The first published release since 0.3.0: it also carries everything listed under 0.3.1.
