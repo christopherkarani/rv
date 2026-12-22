@@ -339,7 +339,7 @@ detail_later() {
 # step it waits for the step's own line.
 warn() {
   dirty=1
-  warned="$lead$e_amber◐$e_reset $1
+  warned="$lead${e_amber}◐$e_reset $1
 "
   shift
   for warn_detail in "$@"; do
@@ -686,7 +686,7 @@ progress_bar() {
   bar_off=""
   bar_cell=0
   while [ "$bar_cell" -lt 12 ]; do
-    if [ "$bar_cell" -lt "$bar_filled" ]; then bar_on="$bar_on▇"; else bar_off="$bar_off░"; fi
+    if [ "$bar_cell" -lt "$bar_filled" ]; then bar_on="${bar_on}▇"; else bar_off="${bar_off}░"; fi
     bar_cell=$((bar_cell + 1))
   done
   printf '%s%s%s%s%s  %s of %s MB%s' "$o_blue" "$bar_on" "$o_grey" "$bar_off" "" "$(megabytes "$1")" "$(megabytes "$2")" "$o_reset"
@@ -1684,7 +1684,7 @@ print_bold_header() {
     head_note="$old_version → $new_version"
   fi
   if [ -n "$o_bold" ]; then
-    head_left="$o_bold◆$o_reset ${o_bold}rv $head_word$o_reset${head_note:+  $o_grey$head_note$o_reset}"
+    head_left="${o_bold}◆$o_reset ${o_bold}rv $head_word$o_reset${head_note:+  $o_grey$head_note$o_reset}"
     # `◆ rv ` is five columns, ◆ counted as one whatever the locale.
     head_seen=$((5 + ${#head_word}))
     # Counted with "→" as one character, whatever the shell's locale.
@@ -2489,7 +2489,7 @@ path_line='export PATH="$HOME/.local/bin:$PATH"'
 
 path_added=0
 path_by_hand() {
-  say "$lead$o_amber◐$o_reset rv isn't on your PATH yet"
+  say "$lead${o_amber}◐$o_reset rv isn't on your PATH yet"
   say_detail "$1"
   say "$lead  $o_blue$path_line$o_reset"
 }
@@ -2547,7 +2547,7 @@ put_back_previous() {
   if restore_previous && RV_FROM_INSTALL=rollback "$bin/rv" "$@" > /dev/null; then
     step_done "Put $old_version back, rvd is answering"
     say ""
-    say "$o_bold◆ rv $old_version$o_reset is still guarding $machine_word. Nothing was lost."
+    say "${o_bold}◆ rv $old_version$o_reset is still guarding $machine_word. Nothing was lost."
     say "$o_grey>$o_reset What went wrong: $o_blue""rv doctor$o_reset"
     exit 75
   fi
