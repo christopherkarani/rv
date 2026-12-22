@@ -89,12 +89,30 @@ struct RVDHealthTests {
         #expect(summary.calls == 120)
         #expect(summary.slowCalls == 2)
         #expect(summary.worstP95Ms == 40)
-        #expect(summary.downSeconds == 45)
+        // The 40 s gap and the 0.9 s to serving overlap; the 5 s planned
+        // wait is inside start-to-serving: 40 s, not 45.
+        #expect(summary.downSeconds == 40)
         #expect(summary.ownerRestarts == 1)
         #expect(summary.isQuiet == false)
         #expect(summary.line
-            == "1 unexpected exit, 2 stalls (longest 4.2 s), 1 restart by you, about 45 s unanswered; 120 calls, 2 over 1 s")
+            == "1 unexpected exit, 2 stalls (longest 4.2 s), 1 restart by you, about 40 s unanswered; 120 calls, 2 over 1 s")
         #expect(RVDHealthSummary.make([], since: now).line == "no outages")
+    }
+
+    /// 18 Dec on Chris's Mac: kill tests read as 58 min unanswered when
+    /// rvd was down about 11. Repeated kills inside one outage, each with
+    /// a long planned wait, count the outage once.
+    @Test func repeatedKillsCountTheOutageOnce() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var events: [RVDHealthEvent] = []
+        for i in 0..<5 {
+            let at = t0.addingTimeInterval(Double(i) * 20)
+            events.append(RVDHealthEvent(at: at, event: .start, pid: Int32(100 + i), previous: .unclean, goneSeconds: 30))
+            events.append(RVDHealthEvent(at: at, event: .backoffWait, pid: Int32(100 + i), ms: 300_000, count: i))
+        }
+        let summary = RVDHealthSummary.make(events, since: t0.addingTimeInterval(-3_600))
+        // Gaps [t0-30, t0], [t0-10, t0+20], … [t0+50, t0+80]: 110 s in all.
+        #expect(summary.downSeconds == 110)
     }
 
     @Test func callStatsDrainOneWindow() {

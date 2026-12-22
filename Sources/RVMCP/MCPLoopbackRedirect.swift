@@ -75,7 +75,7 @@ struct MCPLoopbackRedirect: ~Copyable {
                 continue
             }
             guard parameters["state"] == expectedState else {
-                Self.respond(connection, status: "400 Bad Request", text: "rv: that sign-in link does not match this attempt.")
+                Self.respond(connection, status: "400 Bad Request", text: "That sign-in link does not match this rv sign-in.")
                 close(connection)
                 // A knock carrying a code or an error is the browser flow
                 // itself, gone wrong: fail fast. A bare knock (a port scan,
@@ -86,7 +86,7 @@ struct MCPLoopbackRedirect: ~Copyable {
             let failed = parameters["error"] != nil
             Self.respond(
                 connection, status: "200 OK",
-                text: failed ? "rv: sign-in was refused. You can close this window." : "rv: signed in. You can close this window.")
+                text: failed ? "The sign-in was refused. You can close this window." : "rv is signed in. You can close this window.")
             close(connection)
             return parameters
         }

@@ -273,6 +273,7 @@ public struct MCPCustodianSocketService: Sendable {
         case .status:
             return .key(.status(status(uid)))
         case .beginFreshAuth:
+            // Linux asks for the password on the terminal: no sheet to word.
             connection.unlocked = nil
             return .key(.status(status(uid)))
         case .verify(let candidate, let purpose, let fields):
@@ -289,7 +290,7 @@ public struct MCPCustodianSocketService: Sendable {
             // A used grant is recorded as used before it is reported valid.
             if ledger != before, storage.saveLedger(uid, ledger) == false { return .key(.error(.unavailable)) }
             return .key(.verify(true))
-        case .mac(let purpose, let fields, let createIfMissing):
+        case .mac(let purpose, let fields, let createIfMissing, _):
             if purpose.needsOwnerPresence {
                 guard let unlocked = connection.unlocked, now < unlocked.until, unlocked.uses > 0 else {
                     connection.unlocked = nil

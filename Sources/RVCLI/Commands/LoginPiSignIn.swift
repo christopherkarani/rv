@@ -9,7 +9,7 @@ import RVIsolation
 import RVPolicy
 import RVTheme
 
-/// `rv pi`'s first run and `rv auth login pi`: Pi runs on the API keys
+/// `rv pi`'s first run and `rv auth pi login`: Pi runs on the API keys
 /// rv holds, one secret per provider (``PiProviders``). At most one
 /// question:
 /// 1. Keys in rv's own environment (`ANTHROPIC_API_KEY`, ...) are taken,
@@ -87,7 +87,7 @@ enum LoginPiSignIn {
         return PiProviders.heldSecrets(configuration: configuration, catalog: catalog).isEmpty == false
     }
 
-    /// Runs the sign-in. `forced` (`rv auth login pi`) runs it even when
+    /// Runs the sign-in. `forced` (`rv auth pi login`) runs it even when
     /// rv already holds a key and offers auth.json again. True when a key
     /// was stored just now. Never fails the launch.
     @discardableResult
@@ -169,7 +169,7 @@ enum PiLines {
 
     static func blue(_ text: String, _ palette: Palette) -> String { Ink(palette).command(text) }
 
-    /// `  > rv auth login pi`
+    /// `  > rv auth pi login`
     static func hint(_ command: String, _ palette: Palette) -> String {
         "  " + grey(">", palette) + " " + blue(command, palette) + "\n"
     }
@@ -177,7 +177,7 @@ enum PiLines {
     /// `✓ Pi keys  Anthropic, OpenAI · from your environment  [0.2s]`
     static func stored(_ names: [String], origin: String, seconds: Double, palette: Palette) -> String {
         Ink(palette).done + " Pi \(names.count == 1 ? "key" : "keys")  "
-            + grey("\(names.joined(separator: ", ")) · from \(origin)  \(Ink.timing(seconds))", palette) + "\n"
+            + grey("\(names.joined(separator: ", ")) · from \(origin)" + (Ink.worthTiming(seconds).map { "  " + $0 } ?? ""), palette) + "\n"
     }
 
     /// `◐ Anthropic key not stored: why`
@@ -188,7 +188,7 @@ enum PiLines {
     /// `◐ Pi starts with no key from rv` and the two ways to add one.
     static func noKey(palette: Palette) -> String {
         Ink(palette).watched + " Pi starts with no key from rv  "
-            + grey("sign in inside Pi with /login, or later:", palette) + "\n" + hint("rv auth login pi", palette)
+            + grey("sign in inside Pi with /login, or later:", palette) + "\n" + hint("rv auth pi login", palette)
     }
 
     /// The one auth.json question.

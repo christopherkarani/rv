@@ -43,6 +43,8 @@ private let pythonDangerousWords: [String] = [
     "O_WRONLY", "O_RDWR", "O_CREAT", "O_APPEND", "O_TRUNC",
     // A changed cwd breaks the repo-relative resolution of literal write paths.
     "chdir", "fchdir", "chroot",
+    // Writers outside `open` and the guarded modules.
+    "urlretrieve", "extractall", "copyfile", "copy2", "copytree", "hardlink_to", "link_to", "mkfifo", "mknod",
 ]
 
 /// Modules whose attributes spawn processes or delete/move files.

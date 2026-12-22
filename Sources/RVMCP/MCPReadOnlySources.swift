@@ -46,7 +46,8 @@ enum MCPReadOnlySources {
                 }
             case .claudeCodeUser, .claudeDesktopUser, .cursorUser, .codexUser, .opencodeUser, .opencodeUserJSONC,
                  .geminiUser, .antigravityUser, .antigravityCLIUser, .vscodeUser, .windsurfUser, .museUser, .claudeCodeProject,
-                 .cursorProject, .vscodeProject, .opencodeProject, .geminiProject:
+                 .cursorProject, .vscodeProject, .opencodeProject, .opencodeProjectJSONC, .opencodeProjectDirectory,
+                 .opencodeProjectDirectoryJSONC, .geminiProject:
                 continue
             }
         }

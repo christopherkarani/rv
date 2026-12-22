@@ -1,53 +1,44 @@
 import RVDomain
 import Foundation
 
-// MARK: - Self-protection says its name (North Star B2, S3)
+// MARK: - Self-protection, in the card's shape
 //
 // A command that would weaken rv (`rv uninstall`, `rv secrets set`, `rv
-// host mode claude observe`, ...) is not a crash and not "rv could not
-// finish". It is rv protecting itself, and the stop says so, in the same
-// shape as every other stop:
+// host mode claude observe`, ...) is rv protecting itself:
 //
-//     ✕ rv protects itself   rv secrets set STRIPE_KEY (rv.indeterminate/selfProtection)
-//     cause   content · runs rv secrets set STRIPE_KEY
-//     why     agents can't change rv's own settings
-//     safer   rv secrets set --help
-//     who     ask Chris to run  rv secrets set STRIPE_KEY
+//     ✕ Stopped · agents can't change rv's settings
+//       rv secrets set STRIPE_KEY
 //
-// The `who` line names the human's command, the one the agent tried, only
-// when it is a plain `rv` invocation that cannot weaken rv (storing a key,
-// turning a guard up, `ownerPasteable`); anything else (an uninstall, a
-// watch mode, a pipe, a script) asks them to run it in their own terminal.
-// The safer command is that verb's help page (`rvHelpPageVerbs`), which
-// self-protection lets through and the hook door checks is allowed before
-// it shows it, so the agent can read about the command without the judge
-// in the way.
+//       You    run it yourself:  rv secrets set STRIPE_KEY
+//
+// The `You` line names the person's command, the one the agent tried,
+// only when it is a plain `rv` invocation that cannot weaken rv (storing a
+// key, turning a guard up, `ownerPasteable`); anything else asks them to
+// run it in their own terminal. The safer command is that verb's help page
+// (`rvHelpPageVerbs`), which self-protection lets through and the hook
+// door checks is allowed before it shows it.
 
-/// The verdict word self-protection uses in place of `Stopped`.
-public let selfProtectionVerdict = "rv protects itself"
+public let selfProtectionWhy = "agents can't change rv's settings"
 
-/// Why, in under ten words.
-public let selfProtectionWhy = "agents can't change rv's own settings"
-
-/// The stop for a command self-protection floored.
 public func selfProtectionStopNotice(
     command: ShellCommand?, cause: StopCause? = nil, voice: StopVoice = .plain
 ) -> StopNotice {
-    let words = command.flatMap(plainRVInvocation)
+    let pasteable = command.flatMap(plainRVInvocation).flatMap(ownerPasteable)
+    let name = voice.owner.spoken
+    let subject = command.map(hookDenyCommandPreview)
     return StopNotice(
-        verdict: selfProtectionVerdict,
-        subject: command.map(hookDenyCommandPreview),
+        subject: subject,
         rule: indeterminateStopRule(.selfProtection),
         why: selfProtectionWhy,
         safer: voice.offersSelfProtectionHelp ? command.flatMap(selfProtectionSaferCommand) : nil,
-        who: words.flatMap(ownerPasteable).map { ownerRunsLine($0, owner: voice.owner) }
-            ?? ownTerminalLine(owner: voice.owner),
+        who: pasteable.map { "\(dontRetrySentence) Only \(name) can run it: ask them to run\(commandGap)\($0)." }
+            ?? asOneCommand(ownTerminalLine(owner: voice.owner)),
+        you: pasteable.map { "run it yourself:\(commandGap)\($0)" } ?? meantItLine,
         again: stopStreakNote(voice.streak),
-        cause: cause?.line
+        cause: cause.flatMap { causeFact($0, subject: subject) }
     )
 }
 
-/// The help page a self-protection stop of `command` offers, or nil.
 public func selfProtectionSaferCommand(_ command: ShellCommand) -> String? {
     plainRVInvocation(command).flatMap(rvHelpCommand)
 }
@@ -95,7 +86,7 @@ func ownerPasteable(_ words: [String]) -> String? {
 /// `prompt`, `hook`, `term`), and the unlock verbs are left out.
 public let rvHelpPageVerbs: [CommandVocabulary.Command] = [
     .wait, .news, .week, .tune, .packs, .protect, .policy, .scan, .service, .setup, .initialize, .uninstall, .doctor,
-    .egress, .safety, .blocks, .log, .host, .pause, .audit, .secrets, .login, .managed, .report,
+    .egress, .safety, .blocks, .log, .host, .pause, .observe, .audit, .secrets, .login, .managed, .report,
 ]
 
 /// `rv <verb> [<sub>] --help` for a plain rv invocation: the verb (one of

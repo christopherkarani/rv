@@ -116,7 +116,7 @@ public enum RulePinning: Sendable {
             case .remoteSharedBranchMutation,
                 .remoteBranchMutation, .localBranchCreate, .inRepoWrite, .outOfRepoRead,
                 .uncovered, .secretRequestApproval, .packIncomplete, .publicHTTPSGet,
-                .leftoverAsk, .typedRulesInvalid, .nestedAgentBypass:
+                .leftoverAsk, .typedRulesInvalid, .nestedAgentBypass, .budgetSpent:
                 return .protectedSharedBranch
             }
         }

@@ -53,12 +53,32 @@ public final class LocalTerminalRestorer: Sendable {
 
     public func restore() {
         guard active.withLock({ $0 }) else { return }
+        // What ran in the terminal may have turned on mouse reports, the
+        // alternate screen or bracketed paste, and asked the terminal for
+        // its colours; the answers and any mouse moves must not reach the
+        // shell as typed lines. Turn those modes off, give answers in
+        // flight a moment to land, and drop them while still raw (no echo).
+        let output = isatty(STDOUT_FILENO) == 1 ? STDOUT_FILENO : fd
+        try? FileHandle(fileDescriptor: output, closeOnDealloc: false).write(contentsOf: Data(Self.modeReset))
+        usleep(Self.answersSettleMicroseconds)
+        tcflush(fd, TCIFLUSH)
         guard applySavedTermios(saved, fd: fd) else { return }
         active.withLock { $0 = false }
         if installSignals {
             LocalTerminalSignal.disarm(fd: fd)
         }
     }
+
+    /// Mouse reports (all encodings), focus events and bracketed paste off,
+    /// cursor shown, keyboard protocols popped, colours reset. Each is a
+    /// no-op where it was never on. (Not `?1049l`: off the alternate screen
+    /// it moves the cursor to a saved spot.)
+    static let modeReset = Array(
+        ("\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l\u{1B}[?1005l\u{1B}[?1006l\u{1B}[?1015l"
+            + "\u{1B}[?1004l\u{1B}[?2004l\u{1B}[?25h\u{1B}[<u\u{1B}[>4;0m\u{1B}[0m").utf8)
+    /// How long answers to the agent's last terminal queries get to arrive
+    /// before they are dropped.
+    static let answersSettleMicroseconds: useconds_t = 120_000
 
     /// Restores the attributes the signal handler would restore, without exiting.
     func restoreInstalledSignal() {

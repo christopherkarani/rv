@@ -613,7 +613,7 @@
     },
     {
       "name": "mv-dynamic-path",
-      "pattern": "\\bmv\\b[^|;&]*[\\\\$`]",
+      "pattern": "\\bmv\\b[^|;&\\n]*[\\\\$`]",
       "severity": "high",
       "description": "mv with a shell-expanded or escaped path cannot be verified before execution.",
       "explanation": "Shell variables and command substitutions are controlled by the calling environment and may resolve to `/`, `/etc`, a home directory, or another persistent tree. Backslash escapes can also hide traversal from lexical path checks, so the engine cannot safely classify this move.\n\nSafer alternatives:\n- Resolve and inspect every path before moving it.\n- Use an explicit literal `/tmp/<subdir>` or `/var/tmp/<subdir>` path.\n- Use `the engine allow-once` only after verifying the resolved source and destination.",

@@ -26,11 +26,17 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DISABLE_AUTOUPDATER=1
 
 # Build basics, git, python. --no-install-recommends keeps the image lean.
+# The -dev libraries after xz-utils are what rv's Swift add-on needs to
+# compile and link on Debian 12 (swift.org's list, less lldb's python and
+# ICU), plus sqlite and PAM for rv itself. About 40 MB; Swift itself is
+# the add-on (addons/swift), attached only for folders with a Package.swift.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       bash build-essential ca-certificates curl e2fsprogs file git gnupg jq \
       less procps python3 python3-pip python3-venv ripgrep unzip util-linux \
       xz-utils \
+      libcurl4-openssl-dev libedit-dev libncurses-dev libpam0g-dev \
+      libsqlite3-dev libxml2-dev pkg-config tzdata uuid-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # GitHub CLI from GitHub's signed apt repository (cli.github.com/packages).
@@ -81,6 +87,13 @@ RUN groupmod -n rv node \
 # Box setup that runs as root before any agent: mounts the project copy,
 # home and build disks, and refuses to start if a network card exists.
 COPY guest-init/rv-box-init /usr/local/sbin/rv-box-init
+
+# `swift` and `swiftc` when the Swift add-on is attached at /opt/rv/swift,
+# and a plain sentence when it is not (a box that started in a folder
+# without a Package.swift, or whose add-on download failed).
+COPY --chmod=0755 guest-init/rv-swift /usr/local/bin/swift
+COPY --chmod=0755 guest-init/rv-swift /usr/local/bin/swiftc
+RUN mkdir -p /opt/rv/swift
 
 # One checkpoint of the project tree after every agent turn, for `rv undo`
 # on the Mac (the agents' end-of-turn hooks and the box holder call it).

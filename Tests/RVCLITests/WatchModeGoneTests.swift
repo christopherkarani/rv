@@ -16,7 +16,7 @@ struct WatchModeGoneTests {
             #expect(answer.code == 0)
             #expect(answer.text == WatchModeGone.watchLine)
         }
-        #expect(WatchModeGone.watchLine.contains("watch mode is gone"))
+        #expect(WatchModeGone.watchLine.contains("Watch mode is gone"))
         #expect(WatchModeGone.watchLine.contains("rv pause 10m, 30m or 1h"))
     }
 

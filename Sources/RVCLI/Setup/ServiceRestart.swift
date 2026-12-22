@@ -22,7 +22,6 @@ enum ServiceRestart {
     /// (`onlyIfStopped`) leaves an rvd that already answers alone, so a
     /// shell profile can run it at every login.
     static func run(_ env: SetupEnvironment, onlyIfStopped: Bool = false) -> SetupOutcome {
-        let verb = onlyIfStopped ? "start" : "restart"
         switch env.supervisor {
         case .systemdUser:
             return runLinux(env, onlyIfStopped: onlyIfStopped)
@@ -30,12 +29,12 @@ enum ServiceRestart {
             break
         }
         if onlyIfStopped, env.serviceAnswersNow() {
-            return SetupOutcome(stdout: "rv service start: rvd is already running\n", exitCode: 0)
+            return SetupOutcome(stdout: "\(CommandVocabulary.Glyph.done.rawValue) rvd is already running\n", exitCode: 0)
         }
         guard env.touchLaunchd else {
             return SetupOutcome(
                 stdout: "",
-                stderr: "rv service \(verb): HOME is not this user's login home; refusing to touch launchd\n",
+                stderr: CLIErrorLine.text("HOME is not this user's login home, so rv did not touch launchd"),
                 exitCode: EX_USAGE
             )
         }
@@ -46,16 +45,16 @@ enum ServiceRestart {
             switch try perform(env) {
             case .kickstarted(let target):
                 domain = target
-                line = "rv service \(verb): restarted \(SetupRun.launchAgentLabel) in \(domain)"
+                line = "\(CommandVocabulary.Glyph.done.rawValue) Restarted \(SetupRun.launchAgentLabel) in \(domain)"
             case .reloaded(let target):
                 domain = target
-                line = "rv service \(verb): reloaded \(SetupRun.launchAgentLabel) into \(domain)"
+                line = "\(CommandVocabulary.Glyph.done.rawValue) Reloaded \(SetupRun.launchAgentLabel) into \(domain)"
             }
             // An SSH session cannot look up a gui/ job's Mach service, so a
             // probe from here would fail against a healthy rvd. launchd can
             // still say whether rvd's process is up and stays up.
             if domain.hasPrefix("gui/"), env.launchctl.sessionIsAqua() == false {
-                return try outsideTheDesktopSession(env, verb: verb, domain: domain, line: line)
+                return try outsideTheDesktopSession(env, domain: domain, line: line)
             }
             // launchctl accepting the job is not rvd answering: a crash on
             // start or an untrusted binary must fail here, as setup does.
@@ -73,32 +72,35 @@ enum ServiceRestart {
     /// (rv cannot verify rvd started), or rvd not staying up.
     private static func outsideTheDesktopSession(
         _ env: SetupEnvironment,
-        verb: String,
         domain: String,
         line: String
     ) throws(SetupError) -> SetupOutcome {
-        let unreachable = "rv service \(verb): this session (SSH or another non-desktop login) cannot reach "
+        let unreachable = "this session (SSH or another non-desktop login) cannot reach "
             + "rvd in \(domain); run rv doctor from the desktop session to check that it answers, "
-            + "or read \(RVDLogFile.launchdPath(home: "~"))\n"
+            + "or read \(RVDLogFile.launchdPath(home: "~"))"
+        let job = "\(domain)/\(SetupRun.launchAgentLabel)"
         switch launchdKeepsRvdRunning(env, domain: domain) {
         case .running(let pid):
             return SetupOutcome(
                 stdout: line + "\n",
-                stderr: "rv service \(verb): launchd reports rvd running (pid \(pid)); " + unreachable,
+                stderr: "\(CommandVocabulary.Glyph.watched.rawValue) launchd reports rvd running (pid \(pid)); "
+                    + unreachable + "\n",
                 exitCode: 0
             )
         case .unknown:
             return SetupOutcome(
                 stdout: "",
-                stderr: "rv service \(verb): launchctl print \(domain)/\(SetupRun.launchAgentLabel) showed no "
-                    + "state; could not verify rvd started; " + unreachable,
+                stderr: CLIErrorLine.text(
+                    "rv could not verify rvd started: launchctl print \(job) showed no state", detail: [unreachable]),
                 exitCode: EX_UNAVAILABLE
             )
         case .printFailed:
             return SetupOutcome(
                 stdout: "",
-                stderr: "rv service \(verb): launchctl print \(domain)/\(SetupRun.launchAgentLabel) failed "
-                    + "(launchd job not found or print failed); " + unreachable,
+                stderr: CLIErrorLine.text(
+                    "rv could not verify rvd started: launchctl print \(job) failed "
+                        + "(launchd job not found or print failed)",
+                    detail: [unreachable]),
                 exitCode: EX_UNAVAILABLE
             )
         case .notRunning:
@@ -182,12 +184,12 @@ enum ServiceRestart {
         guard env.touchSystemd else {
             return SetupOutcome(
                 stdout: "",
-                stderr: "rv \(command.rawValue): HOME is not this user's login home; refusing to touch the service\n",
+                stderr: CLIErrorLine.text("HOME is not this user's login home, so rv did not touch the service"),
                 exitCode: EX_USAGE
             )
         }
         if onlyIfStopped, env.serviceAnswersNow() {
-            return SetupOutcome(stdout: "rv service start: rvd is already running\n", exitCode: 0)
+            return SetupOutcome(stdout: "\(CommandVocabulary.Glyph.done.rawValue) rvd is already running\n", exitCode: 0)
         }
         // Only now does a start or restart happen: an operator's own start
         // must not wait out rvd's crash-loop backoff.
@@ -203,9 +205,9 @@ enum ServiceRestart {
                     throw SetupError.systemdApplyFailed(.restart)
                 }
                 guard env.serviceAnswers() else { throw SetupError.serviceNotAnswering(.systemdUser) }
-                let did = onlyIfStopped ? "started" : "restarted"
+                let did = onlyIfStopped ? "Started" : "Restarted"
                 return SetupOutcome(
-                    stdout: "rv \(command.rawValue): \(did) \(SystemdUserTemplate.unitName) (systemctl --user)\n",
+                    stdout: "\(CommandVocabulary.Glyph.done.rawValue) \(did) \(SystemdUserTemplate.unitName) (systemctl --user)\n",
                     exitCode: 0
                 )
             }
@@ -216,7 +218,7 @@ enum ServiceRestart {
             }
             let observing = GuardConfig.read(home: env.home).machineMode == .observe
             return SetupOutcome(
-                stdout: "rv \(command.rawValue): rvd is running\n",
+                stdout: "\(CommandVocabulary.Glyph.done.rawValue) rvd is running\n",
                 stderr: DirectRvd.notice(
                     command: command.rawValue, rvPath: env.rvPath, rvdPath: env.rvdPath, observing: observing),
                 exitCode: 0

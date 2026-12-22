@@ -19,13 +19,26 @@ import RVDomain
 /// name rv cannot see (`eval`, `source`, `declare`, `printf -v`, a heredoc,
 /// `IFS`). Anything else is left exactly as written. Uses before the
 /// assignment and in single quotes stay as written.
+///
+/// One heredoc with a quoted delimiter (`python3 - <<'EOF'`, `cat > f
+/// <<'E'`) is data the shell never expands: its body is set aside while the
+/// rest resolves, and put back unchanged (`HeredocAside`).
 public func resolvingLiteralAssignments(_ command: ShellCommand, home: String?) -> ShellCommand {
     let raw = command.rawValue
     // bash and zsh read a lone `\r` as an ordinary character, never as a
     // separator: `HOME=/tmp/x\r rm -rf $HOME` is a prefix assignment.
-    guard raw.contains("$"), raw.contains("="), raw.unicodeScalars.contains("\r") == false,
-          assignsOnlyVisibly(raw)
-    else { return command }
+    guard raw.contains("$"), raw.contains("="), raw.unicodeScalars.contains("\r") == false else { return command }
+    if containsUnquoted(raw, ["<<"]), let aside = HeredocAside(raw) {
+        let resolved = resolvingVisibleAssignments(aside.masked, home: home)
+        return resolved.flatMap(aside.restoring).map { ShellCommand(rawValue: $0) } ?? command
+    }
+    return resolvingVisibleAssignments(raw, home: home).map { ShellCommand(rawValue: $0) } ?? command
+}
+
+/// `raw` with its literal assignments resolved, or nil when nothing
+/// resolves (see `resolvingLiteralAssignments`).
+private func resolvingVisibleAssignments(_ raw: String, home: String?) -> String? {
+    guard raw.contains("$"), raw.contains("="), assignsOnlyVisibly(raw) else { return nil }
     let (prefix, parts) = splitTopLevelWithGaps(raw)
     var pieces = parts.map(\.piece)
     let operators = parts.map { separatorOperator($0.gap) }
@@ -35,7 +48,9 @@ public func resolvingLiteralAssignments(_ command: ShellCommand, home: String?) 
         let outside = depth == 0
         depth = max(0, depth + compoundDepthChange(pieces[index]))
         guard outside, startsCompound(pieces[index]) == false else { continue }
-        for (name, value) in literalAssignments(pieces[index], home: home, homeReassigned: raw.contains("HOME=")) {
+        for (name, value) in literalAssignments(
+            pieces[index], home: home, homeReassigned: raw.contains("HOME="), tmpdirSet: raw.contains("TMPDIR")
+        ) {
             guard nameAppearsOnlyAsUses(name, in: raw, assignments: 1) else { continue }
             for use in usesReached(from: index, operators: operators, pieces: pieces) {
                 let resolved = substitute(name, with: value, in: pieces[use])
@@ -46,12 +61,12 @@ public func resolvingLiteralAssignments(_ command: ShellCommand, home: String?) 
             }
         }
     }
-    guard changed else { return command }
+    guard changed else { return nil }
     var out = prefix
     for (index, part) in parts.enumerated() {
         out += pieces[index] + part.gap
     }
-    return ShellCommand(rawValue: out)
+    return out
 }
 
 /// The operator a top-level gap holds: `;` (also a newline), `&&`, `||`,
@@ -105,7 +120,9 @@ private func compoundDepthChange(_ piece: String) -> Int {
 
 /// `NAME=value` words (after an optional `export`) making up the whole
 /// piece, each with its literal value. `~` and `~/...` take `home`.
-private func literalAssignments(_ piece: String, home: String?, homeReassigned: Bool) -> [(String, String)] {
+private func literalAssignments(
+    _ piece: String, home: String?, homeReassigned: Bool, tmpdirSet: Bool
+) -> [(String, String)] {
     var words = ShellPipeline.tokenize(piece)
     if words.first?.lexeme == "export", words.first?.wasQuoted == false { words.removeFirst() }
     guard words.isEmpty == false else { return [] }
@@ -115,6 +132,10 @@ private func literalAssignments(_ piece: String, home: String?, homeReassigned: 
         let name = String(word.lexeme[..<equals])
         guard isShellName(name) else { return [] }
         var value = String(word.lexeme[word.lexeme.index(after: equals)...])
+        if let temporary = freshTemporaryFolder(value, name: name, tmpdirSet: tmpdirSet) {
+            found.append((name, temporary))
+            continue
+        }
         if value.hasPrefix("~") {
             guard word.wasQuoted == false, homeReassigned == false, value == "~" || value.hasPrefix("~/"),
                   let home, home.hasPrefix("/"), home.allSatisfy(isLiteralValueCharacter)
@@ -127,6 +148,18 @@ private func literalAssignments(_ piece: String, home: String?, homeReassigned: 
         found.append((name, value))
     }
     return found
+}
+
+/// `S=$(mktemp -d)` (or `$(mktemp)`): a name for a fresh file or folder
+/// mktemp made in the temporary folder, spelled as a path there of its own
+/// (`/tmp/rv.mktemp.S`), so `> $S/build.log` reads as the temporary write it
+/// is. Nil for any other value, a template or `-p` folder (`mktemp -d
+/// ~/x.XXXX`), or a command that names `TMPDIR` (it moves the folder).
+private func freshTemporaryFolder(_ value: String, name: String, tmpdirSet: Bool) -> String? {
+    guard tmpdirSet == false else { return nil }
+    let forms: Set<String> = ["$(mktemp)", "$(mktemp -d)", "`mktemp`", "`mktemp -d`"]
+    guard forms.contains(value) else { return nil }
+    return "/tmp/rv.mktemp." + name
 }
 
 /// Characters a value may hold to mean the same text quoted or not: no
@@ -284,7 +317,7 @@ private func substitute(_ name: String, with value: String, in text: String) -> 
 }
 
 /// Whether any of `needles` starts outside single and double quotes.
-private func containsUnquoted(_ raw: String, _ needles: [String]) -> Bool {
+func containsUnquoted(_ raw: String, _ needles: [String]) -> Bool {
     let chars = Array(raw)
     var quote: Character?
     var index = 0

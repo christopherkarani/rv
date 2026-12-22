@@ -113,14 +113,21 @@ enum SetupError: Error, Equatable, Sendable {
 
 /// The single owner of failure output for setup/uninstall. Exhaustive over
 /// `SetupError`; no default arm exists. Errors that leave the install in a
-/// half-working state add a consequence line and a `fix:` line.
+/// half-working state add a consequence line and a `fix:` line. The text
+/// is the one look's error (docs/cli-style.md#errors): the phrase in bold
+/// after `✕`, the detail grey under it.
 func setupFailureOutput(
     _ error: SetupError,
     command: SetupFailureCommand
 ) -> (stderr: String, exitCode: Int32) {
     let parts = setupFailureParts(error, command: command)
-    let lines = ["rv \(command.rawValue) failed: \(parts.phrase)"] + parts.detail
-    return (lines.joined(separator: "\n") + "\n", parts.exitCode)
+    return (CLIErrorLine.text(parts.phrase, detail: parts.detail), parts.exitCode)
+}
+
+/// What went wrong in one plain line, for a note that is not a screen
+/// (the agent watch's record).
+func setupFailurePhrase(_ error: SetupError, command: SetupFailureCommand) -> String {
+    setupFailureParts(error, command: command).phrase
 }
 
 private func setupFailureParts(
@@ -266,9 +273,10 @@ private func setupFailureParts(
         detail.append("no hooks were wired")
         detail.append(contentsOf: ConfigUnreadableRefusal.detail)
     case .guardModeUnrecorded(let unrecorded):
-        phrase = unrecorded.description
+        phrase = ConfigChangeRefusal.what(unrecorded)
         exitCode = ConfigChangeRefusal.exitCode
         detail.append("no hooks were wired")
+        detail.append(contentsOf: ConfigChangeRefusal.detail)
     }
     return (phrase, exitCode, detail)
 }

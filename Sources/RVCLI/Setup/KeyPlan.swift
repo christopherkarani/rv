@@ -90,34 +90,13 @@ enum KeysScreen {
         }
     }
 
-    /// Linux only: the question before the password prompt. On macOS the
-    /// Touch ID sheet is the question. Enter keeps them.
+    /// The one question before rv keeps new keys. Enter keeps them.
     static func question(_ count: Int) -> String {
         count == 1 ? "  Keep it? ⏎ " : "  Keep them? ⏎ "
     }
 
-    /// What the owner check is asked to approve, and the prompt shows.
-    /// Names first, so a cut-off dialog still shows them; each with its
-    /// source: `keep 2 keys in rv (OPENAI_API_KEY from ~/.zshrc:3, GITHUB_TOKEN from gh)`.
-    /// rvd refuses a summary past `maxSummaryBytes`: then the names alone.
-    static func ownerSummary(_ offers: [KeyOffer]) -> String {
-        let head = "keep \(count(offers.count, "key")) in rv ("
-        let full = head + offers.map { "\($0.name) \(origin($0.source))" }.joined(separator: ", ") + ")"
-        if full.unicodeScalars.count <= ConfirmOwnerActionParams.maxSummaryBytes { return full }
-        return UserPresence.ownerSummary(head + offers.map(\.name).joined(separator: ", ") + ")")
-    }
-
-    /// `from ~/.zshrc:3`, `from the environment`, `from gh`. Paths are escaped (`KeySighting.label`).
-    static func origin(_ sighting: KeySighting) -> String {
-        switch sighting {
-        case .shellFile: "from \(sighting.label)"
-        case .environment: "from the environment"
-        case .login(let tool): "from \(tool)"
-        }
-    }
-
-    /// A no at the question, a cancelled Touch ID sheet, a refused password.
-    static let declined = "  Nothing changed.\n→ rv setup keys\n"
+    /// A no at the question, or no answer.
+    static let declined = "  Nothing changed.\n> Ask again: rv setup keys\n"
 
     /// After the move: v6c's line, a `✕` line for each key not kept, a `◐`
     /// line for each place agents can still read a kept key, and the
@@ -134,9 +113,9 @@ enum KeysScreen {
         }
         text += exposureLines(exposures, kept: false)
         if kept.isEmpty {
-            text += "→ rv doctor\n"
+            text += "> See what's wrong: rv doctor\n"
         } else {
-            text += "→ rv run " + kept.map { "--secret \($0)" }.joined(separator: " ") + " -- <command>\n"
+            text += "> Use \(kept.count == 1 ? "it" : "them"): rv run " + kept.map { "--secret \($0)" }.joined(separator: " ") + " -- <command>\n"
         }
         return text
     }

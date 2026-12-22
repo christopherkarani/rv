@@ -9,12 +9,10 @@ import RVDomain
             == [.id(PackID(rawValue: "database.redis"))]
     )
     #expect(SelectionToken.tokens(from: "database", index: index) == [.category("database")])
+    // The retired Windows preset is no longer a selection.
     #expect(
         SelectionToken.tokens(from: "careful_company_running_windows", index: index)
-            == [
-                .category("careful_company_running_windows"),
-                .preset("careful_company_running_windows"),
-            ]
+            == [.id(PackID(rawValue: "careful_company_running_windows"))]
     )
 }
 
@@ -43,7 +41,7 @@ import RVDomain
 
 @Test func selectionToken_rawValueRoundTripsThroughParse() throws {
     let index = try PackRegistry.loadIndex()
-    for raw in ["database.redis", "database", "careful_company_running_windows"] {
+    for raw in ["database.redis", "database", "strict_git"] {
         for token in SelectionToken.tokens(from: raw, index: index) {
             #expect(token.rawValue == raw)
         }

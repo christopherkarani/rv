@@ -335,7 +335,7 @@ public enum MCPLinuxCage {
     public static func notice(server: String, abi: LandlockABI) -> String? {
         let gaps = MCPLinuxCageGap.open(at: abi)
         guard gaps.isEmpty == false else { return nil }
-        return "rv mcp: \(server) runs in its sandbox; this kernel's Landlock (ABI \(abi)) does not block "
+        return "\(server) runs in rv's sandbox, but this kernel's Landlock (ABI \(abi)) does not block "
             + gaps.map(\.summary).joined(separator: " or ")
     }
 }

@@ -165,18 +165,14 @@ struct TermChangesTests {
         }
     }
 
-    @Test func aRequestWaitingIsAnsweredFromTheChangesPage() {
+    @Test func aDoesNothingOnTheChangesPage() {
         var state = Self.onRun()
         _ = state.press(.changes, width: 80)
         _ = state.takeBoxCall()
         state.applyStat(Self.files, total: 3)
         _ = state.takeBoxCall()
-        state.asks = [TermAsk(agent: "claude", summary: "asks for: registry.yarnpkg.com", since: Self.now, kind: "Egress",
-                              detail: "in /Users/chris/code/app", allow: .run("rv mcp allow 7"))]
-        let lines = TermRunTests.text(state)
-        #expect(lines[21].contains("⏺ claude asks for: registry.yarnpkg.com"))
         _ = state.press(.character("a"), width: 80)
-        #expect(state.takeRequest() != nil)
+        #expect(state.takeBoxCall() == nil)
         #expect(state.changes != nil, "the page stays")
     }
 }

@@ -132,6 +132,72 @@ public struct HostModeStore: Sendable {
         try MachineConfigJSON.set(nil, for: setting, in: configFile)
     }
 
+    /// `rv observe on` (`since` set) or `rv observe off` (nil): every hook
+    /// call runs and stops are logged as would-stops
+    /// (`GuardConfig.observesAll`). On is recorded as a loosening, behind
+    /// the CLI's owner check; off tightens and needs no owner.
+    public func setObserveAll(since: Date?) throws(ObserveConfigWriteError) {
+        let writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)] = since.map {
+            [(Self.observeSinceKeyPath, .string(Self.stamp($0)), .tightening),
+             (Self.observeKeyPath, .string(GuardConfig.observeAllValue), .loosening)]
+        } ?? [(Self.observeKeyPath, nil, .tightening), (Self.observeSinceKeyPath, nil, .tightening)]
+        try write(writes)
+    }
+
+    /// `rv auto on` (`since` set: `judge.mode` live) or `rv auto off`
+    /// (nil: `judge.mode` off). The judge only raises a verdict, so on
+    /// tightens; off is recorded as a loosening, behind the CLI's owner
+    /// check. A flat `judge.mode` the owner wrote by hand stays: the nested
+    /// key written here outranks it (`GuardConfig`).
+    public func setAuto(since: Date?) throws(ObserveConfigWriteError) {
+        let writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)] = since.map {
+            [(Self.judgeSinceKeyPath, .string(Self.stamp($0)), .tightening),
+             (Self.judgeModeKeyPath, .string(JudgeMode.live.rawValue), .tightening)]
+        } ?? [(Self.judgeModeKeyPath, .string(JudgeMode.off.rawValue), .loosening),
+              (Self.judgeSinceKeyPath, nil, .loosening)]
+        try write(writes)
+    }
+
+    /// The nested `judge.mode` and `judge.since` as stored now (nil when
+    /// missing), so `rv auto on` can put them back when the judge does not
+    /// answer.
+    public func autoSnapshot() -> AutoSnapshot {
+        let judge = MachineConfigJSON.load(from: configFile)["judge"]
+        return AutoSnapshot(mode: judge?["mode"], since: judge?[GuardConfig.judgeSinceKey])
+    }
+
+    /// Puts back what `autoSnapshot` read. Recorded as a loosening: it
+    /// undoes an `rv auto on` that never took.
+    public func restoreAuto(_ snapshot: AutoSnapshot) throws(ObserveConfigWriteError) {
+        try write([(Self.judgeModeKeyPath, snapshot.mode, .loosening),
+                   (Self.judgeSinceKeyPath, snapshot.since, .loosening)])
+    }
+
+    private func write(
+        _ writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)]
+    ) throws(ObserveConfigWriteError) {
+        for write in writes {
+            let direction = write.direction
+            let setting = MachineConfigJSON.Setting(
+                keyPath: write.keyPath, describe: Self.describe, direction: { _, _ in direction })
+            do {
+                try MachineConfigJSON.set(write.value, for: setting, in: configFile)
+            } catch OwnerConfigWriteError.unreadable {
+                throw .unreadable
+            } catch let unrecorded as ConfigChangeUnrecorded {
+                throw .unrecorded(unrecorded)
+            } catch {
+                throw .unwritable
+            }
+        }
+    }
+
+    private static let judgeModeKeyPath = ["judge", "mode"]
+    private static let judgeSinceKeyPath = ["judge", GuardConfig.judgeSinceKey]
+
+    private static let observeKeyPath = ["guard", "observe"]
+    private static let observeSinceKeyPath = ["guard", GuardConfig.observeSinceKey]
+
     private static func temporaryBlockKeyPath(_ host: HookHost) -> [String] {
         ["guard", "temporary_blocks", host.rawValue]
     }
@@ -195,4 +261,21 @@ public struct HostModeStore: Sendable {
         if mode == .block { return .tightening }
         return HostMode(rawValue: prior)?.isLooser(than: mode) == true ? .tightening : .loosening
     }
+}
+
+/// `judge.mode` and `judge.since` as `config.json` stored them.
+public struct AutoSnapshot: Sendable, Equatable {
+    public var mode: JSONValue?
+    public var since: JSONValue?
+}
+
+/// Why `HostModeStore.setObserveAll` or `setAuto` wrote nothing (or not
+/// all of it).
+public enum ObserveConfigWriteError: Error, Sendable {
+    /// config.json is one rv will not rewrite (`OwnerConfigWriteError.unreadable`).
+    case unreadable
+    /// The change could not be recorded in the audit chain, so it was not made.
+    case unrecorded(ConfigChangeUnrecorded)
+    /// The file could not be written.
+    case unwritable
 }

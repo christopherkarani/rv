@@ -120,7 +120,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl))
             #expect(outcome.exitCode == 0)
             #expect(exists(layout.modelsDirectory + "/laya-ft-v2-coreml/weights.bin"))
-            #expect(outcome.stderr.contains("kept judge weights at \(layout.modelsDirectory)"))
+            #expect(outcome.stderr.contains("Kept judge weights at \(layout.modelsDirectory)"))
             #expect(outcome.stderr.contains("rv uninstall --remove-models"))
         }
     }
@@ -132,7 +132,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             #expect(outcome.exitCode == 0)
             #expect(exists(layout.modelsDirectory) == false)
             #expect(exists(layout.configDirectory) == false)
-            #expect(outcome.stderr.contains("kept judge weights") == false)
+            #expect(outcome.stderr.contains("Kept judge weights") == false)
         }
     }
 
@@ -393,7 +393,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             let outcome = SetupRun.uninstall(environment, purge: true)
 
             #expect(outcome.exitCode == EX_SOFTWARE, "\(outcome.stderr)")
-            #expect(outcome.stderr.contains("owned path still exists"), "\(outcome.stderr)")
+            #expect(outcome.stderr.contains("Owned path still exists"), "\(outcome.stderr)")
             #expect(outcome.stderr.contains("GH_TOKEN"), "\(outcome.stderr)")
         }
     }

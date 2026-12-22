@@ -89,7 +89,7 @@ private func explain(_ command: String, json: Bool = false, home: HomeDirectory?
         jsonFlag: json, robotFlag: false, plainFlag: json == false, noColorFlag: true,
         stdinIsTTY: true, stdoutIsTTY: true, environment: ["TERM": "xterm"])
     return try await CommandRun.run(
-        kind: .explain,
+        kind: .explainAll,
         command: command,
         probe: probe,
         requested: .automatic,

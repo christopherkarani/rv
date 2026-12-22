@@ -402,13 +402,15 @@ enum AllowOnceCLI {
     }
 }
 
+/// `rv unlock` (`rv allow-once`): retired with the plain stop (18 Dec). rv
+/// stops print no codes, so redeeming one and minting one each print one
+/// line and exit 1. Hidden from help; `list` and `clear` still tidy rows an
+/// older rv left behind.
 struct AllowOnceCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "allow-once",
-        abstract: "Redeem the six-character code from a hook deny.",
-        discussion: """
-            Redeem the six-character code printed on a hook deny. mint is optional pre-arm.
-            """,
+        abstract: "rv doesn't use codes. Run the command yourself, in your terminal.",
+        shouldDisplay: false,
         subcommands: [AllowOnceRedeem.self, AllowOnceMint.self, AllowOnceList.self, AllowOnceClear.self],
         defaultSubcommand: AllowOnceRedeem.self
     )
@@ -421,122 +423,39 @@ struct AllowOnceCommand: AsyncParsableCommand {
 struct AllowOnceRedeem: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "redeem",
-        abstract: "Redeem the six-character code from a hook deny."
+        abstract: "rv doesn't use codes. Run the command yourself, in your terminal."
     )
 
-    @Argument(help: "Six-character allow-once code.")
+    @Argument(help: "A code from an older rv's stop.")
     var code: String?
 
-    @Flag(
-        name: .customLong("always"),
-        help: "Also always allow exactly this command in the repo the stop came from.")
+    @Flag(name: .customLong("always"), help: .hidden)
     var always = false
 
     @OptionGroup
     var format: FormatFlags
 
     func run() async throws {
-        guard let code, code.isEmpty == false else {
-            try CommandContext.fail(
-                """
-                usage: rv unlock mint -- <command>
-                       rv unlock <code>
-                       rv unlock list
-                       rv unlock clear
-
-                """,
-                exitCode: ExitStatus.usage.rawValue
-            )
-        }
         let ctx = CommandContext.current(command: "allow-once", format: format)
-        if always {
-            try await AlwaysAllowRun.run(code: code, ctx: ctx)
-            return
-        }
-        do {
-            let redeemed = try await AllowOnceCLI.redeem(
-                code: code,
-                tty: ctx.tty,
-                robot: ctx.explicitRobot,
-                store: AllowOnceCLI.store(home: try ctx.requireHome()),
-                now: Date()
-            )
-            if redeemed.epochChanged {
-                ctx.writeStderr(
-                    "rv allow-once: note: RV service restarted; approvals from before the restart were invalidated\n"
-                )
-            }
-            ctx.writeStdout(
-                "granted \(DisplayedText.field(redeemed.row.commandRedacted)) (cwd \(DisplayedText.field(redeemed.row.cwd.rawValue)))\n"
-            )
-        } catch AllowOnceError.unknownCode, AllowOnceError.expired, AllowOnceError.alreadySpent {
-            try ctx.fail("rv allow-once: code not redeemable\n", exitCode: 2)
-        } catch AllowOnceAttestError.serviceUnavailable {
-            try ctx.fail(
-                "rv allow-once: RV service unavailable; approval not recorded (code stays live, retry later)\n",
-                exitCode: 2
-            )
-        } catch AllowOnceAttestError.serviceDenied {
-            try ctx.fail(
-                "rv allow-once: rvd refused this request (it could not identify the caller); nothing was allowed\n",
-                exitCode: 2
-            )
-        } catch {
-            try ctx.failOwnerGate(error, command: "allow-once", subject: .grant)
-        }
+        try ctx.fail(NoCodes.line + "\n", exitCode: 1)
     }
 }
 
 struct AllowOnceMint: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mint",
-        abstract: "Mint a single-use allow-once code for a command."
+        abstract: "rv doesn't use codes. Run the command yourself, in your terminal."
     )
 
     @OptionGroup
     var format: FormatFlags
 
-    @Argument(parsing: .captureForPassthrough, help: "Command to unlock once.")
+    @Argument(parsing: .captureForPassthrough, help: "Ignored.")
     var commandParts: [String] = []
 
     func run() async throws {
-        let raw = commandParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard raw.isEmpty == false else {
-            try CommandContext.fail("rv allow-once mint: missing command\n", exitCode: ExitStatus.usage.rawValue)
-        }
         let ctx = CommandContext.current(command: "allow-once", format: format)
-        do {
-            guard let cwd = WorkingDirectory(validating: FileManager.default.currentDirectoryPath) else {
-                try ctx.fail("rv allow-once mint: missing working directory\n", exitCode: 2)
-            }
-            let code = try await AllowOnceCLI.mint(
-                command: ShellCommand(rawValue: raw),
-                cwd: cwd,
-                tty: ctx.tty,
-                robot: ctx.explicitRobot,
-                store: AllowOnceCLI.store(home: try ctx.requireHome()),
-                now: Date()
-            )
-            ctx.writeStdout(AllowOnceCLI.mintedMessage(code: code.rawValue))
-        } catch AllowOnceError.emptyCommand {
-            try ctx.fail("rv allow-once mint: missing command\n", exitCode: ExitStatus.usage.rawValue)
-        } catch AllowOnceAttestError.serviceUnavailable {
-            try ctx.fail("rv allow-once mint: \(AllowOnceCLI.mintServiceUnavailableMessage)\n", exitCode: 2)
-        } catch AllowOnceAttestError.serviceDenied {
-            try ctx.fail("rv allow-once mint: \(AllowOnceCLI.mintServiceDeniedMessage)\n", exitCode: 2)
-        } catch AllowOnceError.notUnlockable {
-            try ctx.fail(
-                "rv allow-once mint: no one-shot unlock is possible for this command\n",
-                exitCode: 2
-            )
-        } catch AllowOnceError.alreadyPending {
-            try ctx.fail(
-                "rv allow-once mint: a pending unlock already exists for this command\n",
-                exitCode: 2
-            )
-        } catch {
-            try ctx.failOwnerGate(error, command: "allow-once mint", subject: .newCode)
-        }
+        try ctx.fail(NoCodes.line + "\n", exitCode: 1)
     }
 }
 

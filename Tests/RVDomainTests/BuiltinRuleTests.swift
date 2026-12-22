@@ -49,6 +49,7 @@ struct BuiltinRuleTests {
             .leftoverAsk: "leftover-ask",
             .typedRulesInvalid: "typed-rules-invalid",
             .nestedAgentBypass: "nested-agent-bypass",
+            .budgetSpent: "budget-spent",
         ]
         #expect(expected.count == BuiltinRule.allCases.count)
         for (rule, spelling) in expected { #expect(rule.rawValue == spelling) }

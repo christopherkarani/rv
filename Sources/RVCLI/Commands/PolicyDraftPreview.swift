@@ -1,10 +1,11 @@
 import RVDomain
+import RVPolicy
 import RVTheme
 import Foundation
 
 /// The draft preview as the artifact shows it: the verdict as glyph and
-/// verb, the command in bold, the branch after a dim arrow, then the rule
-/// id dim on its own line. `✕ never git push --force → main`.
+/// verb, the command in bold, the branch after a grey arrow, then the rule
+/// id grey on its own line. `✕ never git push --force → main`.
 /// The predicate fields stay in `--json`; text shows what the rule does.
 enum PolicyDraftPreview {
     private typealias Glyph = CommandVocabulary.Glyph
@@ -14,23 +15,24 @@ enum PolicyDraftPreview {
 
     static func lines(_ preview: TypedRulePreview, palette: Palette) -> [String] {
         let rule = preview.rule
-        let (glyph, verb, ink): (String, String, String)
+        let ink = Ink(palette)
+        let (glyph, verb): (String, String)
         switch rule.verdict {
-        case .deny: (glyph, verb, ink) = (Glyph.stopped.rawValue, "never", palette.deny)
-        case .ask: (glyph, verb, ink) = (Glyph.watched.rawValue, CommandVocabulary.Verdict.ask, palette.mark)
-        case .allow: (glyph, verb, ink) = (Glyph.done.rawValue, CommandVocabulary.Verdict.allow, palette.allow)
+        case .deny: (glyph, verb) = (ink.bad(Glyph.stopped.rawValue), "never")
+        case .ask: (glyph, verb) = (ink.warn(Glyph.watched.rawValue), CommandVocabulary.Verdict.ask)
+        case .allow: (glyph, verb) = (ink.good(Glyph.done.rawValue), CommandVocabulary.Verdict.allow)
         }
         let (command, target, detail) = words(rule.predicate)
-        var line = "  \(paint(glyph, ink, palette)) \(verb) \(paint(command, palette.fact, palette))"
+        var line = "  \(glyph) \(verb) \(ink.name(command))"
         if let target {
-            line += " \(paint(Glyph.next.rawValue, palette.muted, palette)) \(paint(DisplayedText.field(target), palette.fact, palette))"
+            line += " \(ink.detail(RuleExamples.towards)) \(ink.name(DisplayedText.field(target)))"
         }
         for note in [detail, readAs(preview.sentence)].compactMap({ $0 }) {
-            line += " " + paint("· \(note)", palette.muted, palette)
+            line += " " + ink.detail("· \(note)")
         }
-        var lines = [line, "  " + paint(DisplayedText.field(rule.id.rawValue), palette.muted, palette)]
+        var lines = [line, "  " + ink.detail(DisplayedText.field(rule.id.rawValue))]
         if rule.verdict == .allow {
-            lines.append("  " + paint(restrictOnlyNote, palette.muted, palette))
+            lines.append("  " + ink.detail(restrictOnlyNote))
         }
         return lines
     }
@@ -88,9 +90,10 @@ enum PolicyDraftPreview {
         let saysNo = ["can't", "cannot", "not", "nothing", "doesn't", "isn't", "won't"]
             .contains { lower.contains(" \($0) ") || lower.contains(" \($0),") }
         let headline = saysNo ? problem : "\(lead(refusal)): \(problem)"
+        let ink = Ink(palette)
         return [
-            "  \(paint(Glyph.stopped.rawValue, palette.deny, palette)) \(headline)",
-            "  \(paint(Glyph.next.rawValue, palette.trace, palette)) \(fix)",
+            "  \(ink.stopped) \(headline)",
+            "  \(ink.hintMark) \(fix)",
         ]
     }
 
@@ -100,9 +103,5 @@ enum PolicyDraftPreview {
         case .unsupported, .unsupportedPredicate, .alreadyBuiltIn: return "can't make that a rule"
         case .hardStop: return "can't change that"
         }
-    }
-
-    private static func paint(_ text: String, _ ink: String, _ palette: Palette) -> String {
-        palette.colorsEnabled && ink.isEmpty == false ? ink + text + palette.reset : text
     }
 }
