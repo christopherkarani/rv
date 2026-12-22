@@ -54,6 +54,24 @@ struct HooksCommandTests {
 
     // MARK: Board
 
+    @Test func page_fitsTheTerminal() throws {
+        let keys = (1...6).map { "A_RATHER_LONG_PROVIDER_API_KEY_\($0)" }
+        let facts = Self.facts()
+        for width in [80, 110] {
+            let extras = HooksPage.Extras(
+                settingsPath: "~/.claude/settings.json", stops: ["Files", "Git"],
+                mcpThroughRV: ["a-long-server-name-one", "a-long-server-name-two", "a-long-server-name-three"],
+                mcpDirect: ["figma"], keys: keys, changes: [])
+            let text = HooksPage.screen(
+                try #require(facts.agent(.claude)), facts, extras, now: Self.t0, timeZone: Self.utc, width: width)
+                .render(Ink(colorOffPalette), width: width)
+            #expect(text.split(separator: "\n").allSatisfy { $0.count <= width }, "\(text)")
+            #expect(text.contains("A_RATHER_LONG_PROVIDER_API_KEY_1 · "))
+            #expect(text.contains(" more · stand-ins only"))
+        }
+        #expect(HooksPage.list(["ABCDEFGHIJ"], shown: 4, room: 6) == "ABCDE…")
+    }
+
     private static func facts() -> HooksFacts {
         HooksFacts(agents: [
             .init(host: .claude, wiring: .wired, mode: .block, proof: .init(at: t0.addingTimeInterval(-120), stopped: true),
