@@ -134,6 +134,27 @@ struct BoxListViewTests {
         }
     }
 
+    @Test("build 33 at 44 columns: an opened test row keeps its ids and words, and the next steps don't wrap")
+    func narrowLeftovers() {
+        let rows = BoxRows.rows([S.leftBlocked], stranded: [S.leftMount], now: S.now)
+        #expect(S.view(rows, columns: 80).details(rows[0]) == [
+            "      Folders  /private/tmp/rv-containment-F25E…/repo/ws",
+            "               /private/tmp/rv-containment-F65E…/repo/ws",
+            "      Close    clears both. They sit in the trash for 7 days",
+        ])
+        let narrow = S.view(rows, columns: 44)
+        #expect(narrow.details(rows[0]) == [
+            "      Folders  rv-containment-F25E…",
+            "               rv-containment-F65E…",
+            "      Close    clears both. They sit in",
+            "               the trash for 7 days",
+        ])
+        #expect(narrow.next() == [
+            "  > rv box close", "    clears them",
+            "  > rv claude", "    starts a box in this folder",
+        ])
+    }
+
     @Test("an agent or a script gets whole paths and no marks, and never what an agent did")
     func plain() {
         #expect(S.view(S.busy).plain() == """
