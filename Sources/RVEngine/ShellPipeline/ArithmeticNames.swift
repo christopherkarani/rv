@@ -194,6 +194,17 @@ private func numberAssignments(_ piece: String, loopsOK: Bool) -> [(String, Int,
     return found
 }
 
+/// The first match of a pattern whose absence proves nothing: a pattern
+/// that does not compile reads as no match, so the text stays unproven.
+/// Its caller is `arithmeticStep`, which #806 adds to this file.
+private func firstMatch(_ pattern: String, in text: String) -> NSTextCheckingResult? {
+    do {
+        return try EngineRegex(pattern).firstMatch(in: text)
+    } catch {
+        return nil // swallow: no match is the closed answer here
+    }
+}
+
 /// Offsets where `name` stands as a name of its own.
 private func nameMentions(_ name: String, in chars: [Character]) -> [Int] {
     let target = Array(name)
