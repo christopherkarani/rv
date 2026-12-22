@@ -130,17 +130,6 @@ extension Ink {
         return left + String(repeating: " ", count: gap) + detail(right)
     }
 
-    /// The row under the cursor on a grey ground `width` wide. Colour off
-    /// it leads with `❯` in the indent's place instead.
-    public func selected(_ line: String, width: Int) -> String {
-        guard colorsEnabled, palette.selection.isEmpty == false else {
-            return line.hasPrefix(" ") ? "❯" + line.dropFirst() : line
-        }
-        let ground = palette.selection
-        let fill = String(repeating: " ", count: max(0, width - Ink.visibleWidth(line)))
-        return ground + line.replacing(palette.reset, with: palette.reset + ground) + fill + palette.reset
-    }
-
     /// `▌ text`: a colour bar beside the one thing that matters. Colour
     /// off the bar is two spaces, so the text keeps its place.
     public func bar(_ tone: Tone, _ text: String) -> String {

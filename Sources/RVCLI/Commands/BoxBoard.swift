@@ -130,7 +130,7 @@ struct BoxBoard: Equatable, Sendable {
         for row in rows {
             let drawn = view.lines(row, ticked: ticks.contains(row.id))
             lines += row.id == cursor && busy == false
-                ? drawn.map { ink.selected($0, width: view.width) } : drawn
+                ? drawn.map { ink.picked($0, width: view.width) } : drawn
             if opened == row.id { lines += view.details(row) + [""] }
         }
         if rows.isEmpty { lines.append("  " + ink.detail(BoxListView.cut(BoxListView.none, view.width - 2))) }

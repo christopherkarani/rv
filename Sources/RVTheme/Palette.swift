@@ -31,8 +31,6 @@ public struct Palette: Equatable, Sendable {
     public var pillGood: String
     public var pillWarn: String
     public var pillOff: String
-    /// The grey behind the row under the cursor (`Ink.selected`).
-    public var selection: String
     /// The faint ground under the row a person is on.
     public var picked: String
     /// The terminal draws OSC 8 links (`Ink.link`). Off unless
@@ -56,7 +54,6 @@ public struct Palette: Equatable, Sendable {
         pillGood: String = "",
         pillWarn: String = "",
         pillOff: String = "",
-        selection: String = "",
         picked: String = "",
         hyperlinks: Bool = false
     ) {
@@ -76,7 +73,6 @@ public struct Palette: Equatable, Sendable {
         self.pillGood = pillGood
         self.pillWarn = pillWarn
         self.pillOff = pillOff
-        self.selection = selection
         self.picked = picked
         self.hyperlinks = hyperlinks
     }
@@ -133,7 +129,6 @@ extension Palette {
             pillGood: "\u{001B}[1;" + hues.onPill + ";" + hues.greenBack + "m",
             pillWarn: "\u{001B}[1;" + hues.onPill + ";" + hues.amberBack + "m",
             pillOff: "\u{001B}[1;7;2m",
-            selection: "\u{001B}[" + hues.rowBack + "m",
             picked: "\u{001B}[" + hues.rowBack + "m",
             hyperlinks: hyperlinks
         )
