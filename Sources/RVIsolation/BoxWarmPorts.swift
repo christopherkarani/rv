@@ -23,12 +23,6 @@ package struct BoxWarmPorts: Codable, Equatable, Sendable {
     package var gateway: Int?
     package var mcp: Int?
 
-    package init(egress: Int? = nil, gateway: Int? = nil, mcp: Int? = nil) {
-        self.egress = egress
-        self.gateway = gateway
-        self.mcp = mcp
-    }
-
     static let fileName = "warm-ports.json"
 
     package static func path(layout: BoxProjectVMLayout) -> String { "\(layout.directory)/\(fileName)" }

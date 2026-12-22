@@ -83,19 +83,10 @@ public enum OwnerOnlyFile {
         let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")
         let fd = open(temporary.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return .notReplaced }
-        var written = 0
-        while written < data.count {
-            let n = data.withUnsafeBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                return posixWrite(fd, base + written, raw.count - written)
-            }
-            if n < 0, errno == EINTR { continue }
-            guard n > 0 else { break }
-            written += n
-        }
+        let written = writeAll(fd, data)
         let synced = fsync(fd) == 0
         close(fd)
-        guard written == data.count, synced, rename(temporary.path, url.path) == 0 else {
+        guard written, synced, rename(temporary.path, url.path) == 0 else {
             unlink(temporary.path)
             return .notReplaced
         }
@@ -119,13 +110,5 @@ private func posixRead(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: 
     Darwin.read(fd, buffer, count)
     #else
     Glibc.read(fd, buffer, count)
-    #endif
-}
-
-private func posixWrite(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
-    #if canImport(Darwin)
-    Darwin.write(fd, buffer, count)
-    #else
-    Glibc.write(fd, buffer, count)
     #endif
 }

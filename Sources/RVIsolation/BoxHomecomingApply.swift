@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVFileStore
 
 /// Runs a `BoxHomePlan` on the box before it closes. Every copy into the
 /// trash runs first; the first step that fails stops the rest, so a
@@ -139,27 +140,7 @@ public enum BoxHomecomingApply {
         guard fstat(input, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
         let output = openat(folder, target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard output >= 0 else { return false }
-        var copied = true
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        copying: while true {
-            let count = buffer.withUnsafeMutableBytes { read(input, $0.baseAddress, $0.count) }
-            if count < 0, errno == EINTR { continue }
-            guard count >= 0 else {
-                copied = false
-                break
-            }
-            if count == 0 { break }
-            var written = 0
-            while written < count {
-                let wrote = buffer.withUnsafeBytes { write(output, $0.baseAddress.map { $0 + written }, count - written) }
-                if wrote < 0, errno == EINTR { continue }
-                guard wrote > 0 else {
-                    copied = false
-                    break copying
-                }
-                written += wrote
-            }
-        }
+        var copied = if case .copied = copyAll(from: input, to: output) { true } else { false }
         // The create mode is masked by the umask; set the one asked for.
         if fchmod(output, mode) != 0 { copied = false }
         if close(output) != 0 { copied = false }

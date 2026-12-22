@@ -1,8 +1,3 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import Foundation
 import RVDomain
 import RVFileStore
@@ -34,8 +29,8 @@ struct WorkspaceDurableIdentity: Equatable, Sendable, Codable {
 }
 
 /// One line in the workspace lifecycle log.
-struct WorkspaceLifecycleRecord: Equatable, Sendable {
-    enum Kind: String, Equatable, Sendable {
+struct WorkspaceLifecycleRecord: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Equatable, Sendable {
         case created
         case runtimeStarted
         case runtimeEnded
@@ -55,9 +50,9 @@ struct WorkspaceLifecycleRecord: Equatable, Sendable {
     var workspace: UUID
     var originalPath: String
     var protectedPath: String
-    var volumeDevice: UInt64?
-    var disk: String?
-    var runtime: UUID?
+    let volumeDevice: UInt64?
+    let disk: String?
+    let runtime: UUID?
     var recordedAt: Date
     var identity: WorkspaceDurableIdentity?
     var processGroup: Int64?
@@ -69,83 +64,16 @@ struct WorkspaceLifecycleRecord: Equatable, Sendable {
     /// Why a runtime ended, when rv ended it on purpose (`timeout`).
     /// Absent for an ordinary exit and on older lines.
     var endReason: String?
-
-    init(
-        kind: Kind,
-        workspace: UUID,
-        originalPath: String,
-        protectedPath: String,
-        volumeDevice: UInt64?,
-        disk: String?,
-        runtime: UUID?,
-        recordedAt: Date,
-        identity: WorkspaceDurableIdentity? = nil,
-        processGroup: Int64? = nil,
-        processStartSeconds: Int64? = nil,
-        processStartMicroseconds: Int64? = nil,
-        blockReason: String? = nil,
-        host: UUID? = nil,
-        endReason: String? = nil
-    ) {
-        self.kind = kind
-        self.workspace = workspace
-        self.originalPath = originalPath
-        self.protectedPath = protectedPath
-        self.volumeDevice = volumeDevice
-        self.disk = disk
-        self.runtime = runtime
-        self.recordedAt = recordedAt
-        self.identity = identity
-        self.processGroup = processGroup
-        self.processStartSeconds = processStartSeconds
-        self.processStartMicroseconds = processStartMicroseconds
-        self.blockReason = blockReason
-        self.host = host
-        self.endReason = endReason
-    }
 }
 
 /// Append-only workspace lifetime log. Not the denial ledger.
-struct WorkspaceLifecycleStore: Sendable {
-    var append: @Sendable (WorkspaceLifecycleRecord) -> Result<Void, IsolationApplyError>
-    /// File recovery reads. Nil when the home directory cannot be named.
-    var file: URL?
+typealias WorkspaceLifecycleLog = RecordJournal<WorkspaceLifecycleRecord>
+typealias WorkspaceLifecycleStore = RecordJournalStore<WorkspaceLifecycleRecord>
+typealias WorkspaceLogRead = WorkspaceLifecycleLog.Read
+typealias WorkspaceLogLoad = WorkspaceLifecycleLog.Load
 
-    static let production: WorkspaceLifecycleStore = {
-        let url = WorkspaceLifecycleLog.productionURL()
-        return WorkspaceLifecycleStore(
-            append: { record in
-                guard let url = WorkspaceLifecycleLog.productionURL() else {
-                    return .failure(.sessionRecordFailed)
-                }
-                return WorkspaceLifecycleLog.append(record, to: url)
-            },
-            file: url
-        )
-    }()
-
-    static func file(_ url: URL) -> WorkspaceLifecycleStore {
-        WorkspaceLifecycleStore(
-            append: { record in
-                WorkspaceLifecycleLog.append(record, to: url)
-            },
-            file: url
-        )
-    }
-}
-
-struct WorkspaceLogRead: Equatable, Sendable {
-    var records: [WorkspaceLifecycleRecord]
-    /// The last line is not a complete record. Earlier records are kept.
-    var tornTrailing: Bool
-    /// A non-trailing line could not be decoded. The sequence is not trustworthy.
-    var interiorCorruption: Bool
-}
-
-enum WorkspaceLogLoad: Equatable, Sendable {
-    case missing
-    case unreadable
-    case decoded(WorkspaceLogRead)
+extension RecordJournalStore<WorkspaceLifecycleRecord> {
+    static let production = file(WorkspaceLifecycleLog.productionURL())
 }
 
 /// Outcome of opportunistic lifecycle-log compaction. Refusals leave the
@@ -166,133 +94,15 @@ enum WorkspaceLifecycleCompactResult: Equatable, Sendable {
     case compacted(dropped: Int, kept: Int)
 }
 
-enum WorkspaceLifecycleLog {
-    private struct Encoded: Codable {
-        var kind: String
-        var workspace: UUID
-        var originalPath: String
-        var protectedPath: String
-        var volumeDevice: UInt64?
-        var disk: String?
-        var runtime: UUID?
-        var recordedAt: Double
-        var identity: WorkspaceDurableIdentity?
-        var processGroup: Int64?
-        var processStartSeconds: Int64?
-        var processStartMicroseconds: Int64?
-        var blockReason: String?
-        var host: UUID?
-        var endReason: String?
-    }
-
+extension RecordJournal<WorkspaceLifecycleRecord> {
     /// `$HOME/.config/rv/workspace-sessions.jsonl`. Ignores `XDG_CONFIG_HOME`.
     static func productionURL() -> URL? {
         HomeDirectory.processConfigDirectory()?
             .appendingPathComponent("workspace-sessions.jsonl", isDirectory: false)
     }
 
-    static func append(
-        _ record: WorkspaceLifecycleRecord,
-        to url: URL
-    ) -> Result<Void, IsolationApplyError> {
-        let encoded = Encoded(
-            kind: record.kind.rawValue,
-            workspace: record.workspace,
-            originalPath: record.originalPath,
-            protectedPath: record.protectedPath,
-            volumeDevice: record.volumeDevice,
-            disk: record.disk,
-            runtime: record.runtime,
-            recordedAt: record.recordedAt.timeIntervalSince1970,
-            identity: record.identity,
-            processGroup: record.processGroup,
-            processStartSeconds: record.processStartSeconds,
-            processStartMicroseconds: record.processStartMicroseconds,
-            blockReason: record.blockReason,
-            host: record.host,
-            endReason: record.endReason
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard var data = try? encoder.encode(encoded) else {
-            return .failure(.sessionRecordFailed)
-        }
-        data.append(UInt8(ascii: "\n"))
-        do {
-            try JSONLAppendLog.append(data, to: url)
-        } catch {
-            return .failure(.sessionRecordFailed)
-        }
-        return .success(())
-    }
-
-    static func records(at url: URL) -> [WorkspaceLifecycleRecord] {
-        guard case .decoded(let read) = load(at: url) else { return [] }
-        return read.records
-    }
-
-    /// Missing file is an empty history. A file that cannot be read is not.
-    static func load(at url: URL) -> WorkspaceLogLoad {
-        var isDirectory: ObjCBool = false
-        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-        if exists == false {
-            return .missing
-        }
-        if isDirectory.boolValue {
-            return .unreadable
-        }
-        guard let data = try? Data(contentsOf: url) else {
-            return .unreadable
-        }
-        if data.isEmpty {
-            return .decoded(WorkspaceLogRead(records: [], tornTrailing: false, interiorCorruption: false))
-        }
-        guard let text = String(data: data, encoding: .utf8) else {
-            return .decoded(WorkspaceLogRead(records: [], tornTrailing: true, interiorCorruption: false))
-        }
-        return .decoded(decode(text))
-    }
-
-    /// Splits a log body into lines, dropping the empty element a trailing
-    /// newline produces. Shared by `decode` and compaction so the
-    /// torn-vs-corrupt boundary cannot drift between readers and rewriters.
-    private static func splitLines(_ text: String) -> (lines: [String], endsWithNewline: Bool) {
-        let endsWithNewline = text.hasSuffix("\n")
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if endsWithNewline, lines.last?.isEmpty == true {
-            lines.removeLast()
-        }
-        return (lines, endsWithNewline)
-    }
-
-    private static func decode(_ text: String) -> WorkspaceLogRead {
-        let (lines, _) = splitLines(text)
-        let decoder = JSONDecoder()
-        var records: [WorkspaceLifecycleRecord] = []
-        var tornTrailing = false
-        var interiorCorruption = false
-        for (index, line) in lines.enumerated() {
-            if line.isEmpty { continue }
-            let isLast = index == lines.index(before: lines.endIndex)
-            if let record = decodeLine(line, decoder: decoder) {
-                records.append(record)
-                continue
-            }
-            if isLast {
-                tornTrailing = true
-            } else {
-                interiorCorruption = true
-            }
-        }
-        return WorkspaceLogRead(
-            records: records,
-            tornTrailing: tornTrailing,
-            interiorCorruption: interiorCorruption
-        )
-    }
-
     /// Compaction runs only when the log exceeds this size.
-    static let compactThresholdBytes = 1_048_576
+    static var compactThresholdBytes: Int { 1_048_576 }
 
     /// Drops lines of workspaces recovery classifies as closed when the log
     /// exceeds `thresholdBytes`.
@@ -348,8 +158,8 @@ enum WorkspaceLifecycleLog {
         guard let text = String(data: data, encoding: .utf8) else {
             return .refusedCorrupt
         }
-        let (lines, endsWithNewline) = splitLines(text)
-        let decoder = JSONDecoder()
+        let (lines, endsWithNewline) = Self.lines(text)
+        let decoder = lineDecoder()
         var records: [WorkspaceLifecycleRecord?] = []
         records.reserveCapacity(lines.count)
         for (index, line) in lines.enumerated() {
@@ -388,99 +198,9 @@ enum WorkspaceLifecycleLog {
         if endsWithNewline, kept.isEmpty == false {
             output.append("\n")
         }
-        guard writeAtomically(Data(output.utf8), to: url) else {
+        guard OwnerOnlyFile.replace(Data(output.utf8), at: url) != .notReplaced else {
             return .refusedUnreadable
         }
         return .compacted(dropped: dropped, kept: kept.count)
-    }
-
-    /// Temp-file + rename rewrite with the same durability shape as endpoint
-    /// files: exclusive create, full write, fsync, 0600, atomic rename, then
-    /// a directory fsync. Runs under `JSONLAppendLog.withExclusiveLock`.
-    private static func writeAtomically(_ data: Data, to url: URL) -> Bool {
-        let temporary = url.appendingPathExtension("tmp")
-        _ = temporary.path.withCString { unlink($0) }
-        let fd = temporary.path.withCString {
-            open($0, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
-        }
-        guard fd >= 0 else {
-            return false
-        }
-        var offset = 0
-        let bytes = [UInt8](data)
-        var wrote = true
-        var interrupts = 0
-        while offset < bytes.count {
-            var writeError: Int32 = 0
-            let count = bytes.withUnsafeBytes { buffer -> Int in
-                guard let base = buffer.baseAddress else { return -1 }
-                let written = write(fd, base.advanced(by: offset), bytes.count - offset)
-                if written < 0 {
-                    writeError = errno
-                }
-                return written
-            }
-            if count > 0 {
-                offset += count
-                interrupts = 0
-                continue
-            }
-            if count < 0, writeError == EINTR, interrupts < 16 {
-                interrupts += 1
-                continue
-            }
-            wrote = false
-            break
-        }
-        if wrote {
-            wrote = fsync(fd) == 0 && fchmod(fd, 0o600) == 0
-        }
-        close(fd)
-        guard wrote else {
-            _ = temporary.path.withCString { unlink($0) }
-            return false
-        }
-        guard temporary.path.withCString({ source in
-            url.path.withCString { destination in
-                rename(source, destination) == 0
-            }
-        }) else {
-            _ = temporary.path.withCString { unlink($0) }
-            return false
-        }
-        let parent = url.deletingLastPathComponent().path.withCString {
-            open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        }
-        if parent >= 0 {
-            _ = fsync(parent)
-            close(parent)
-        }
-        return true
-    }
-
-    private static func decodeLine(_ line: String, decoder: JSONDecoder) -> WorkspaceLifecycleRecord? {
-        guard let data = line.data(using: .utf8),
-            let record = try? decoder.decode(Encoded.self, from: data),
-            let kind = WorkspaceLifecycleRecord.Kind(rawValue: record.kind)
-        else {
-            return nil
-        }
-        return WorkspaceLifecycleRecord(
-            kind: kind,
-            workspace: record.workspace,
-            originalPath: record.originalPath,
-            protectedPath: record.protectedPath,
-            volumeDevice: record.volumeDevice,
-            disk: record.disk,
-            runtime: record.runtime,
-            recordedAt: Date(timeIntervalSince1970: record.recordedAt),
-            identity: record.identity,
-            processGroup: record.processGroup,
-            processStartSeconds: record.processStartSeconds,
-            processStartMicroseconds: record.processStartMicroseconds,
-            blockReason: record.blockReason,
-            host: record.host,
-            endReason: record.endReason
-        )
     }
 }

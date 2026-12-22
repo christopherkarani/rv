@@ -13,18 +13,11 @@ public struct BoxTreeEntry: Equatable, Sendable {
     }
 
     public var kind: Kind
-    public var size: UInt64
+    public var size: UInt64 = 0
     /// Permission bits (`st_mode & 0o7777`).
-    public var mode: UInt16
+    public var mode: UInt16 = 0o644
     /// The later of its content change (mtime) and status change (ctime).
     public var changedAt: Date
-
-    public init(kind: Kind, size: UInt64 = 0, mode: UInt16 = 0o644, changedAt: Date) {
-        self.kind = kind
-        self.size = size
-        self.mode = mode
-        self.changedAt = changedAt
-    }
 
     var isDirectory: Bool { kind == .directory }
 

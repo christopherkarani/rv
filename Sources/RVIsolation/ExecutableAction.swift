@@ -19,12 +19,6 @@ public struct ExecutableAction: Sendable, Equatable {
     public let allowed: AllowedAction
     public let command: IsolatedCommand
     public let plan: ContainedPlan
-
-    init(allowed: AllowedAction, command: IsolatedCommand, plan: ContainedPlan) {
-        self.allowed = allowed
-        self.command = command
-        self.plan = plan
-    }
 }
 
 /// Compiles an authorized proposal into argv. Does not decide and does not spawn.
