@@ -52,7 +52,10 @@ enum WorkspaceMicroVM {
 
     /// Why a VM image is not ready to launch. `message` is the text
     /// `rv workspace run` prints; `rv box` words it its own way.
-    enum Unready: Error, Equatable {
+    enum Unready: Error, Equatable, CustomStringConvertible {
+        /// `"\(error)"` prints `message`, never the case name.
+        var description: String { message }
+
         /// `rv-microvm` / `rv-macvm` is not next to rv.
         case helperMissing(MicroVMGuest)
         /// A macOS image is built only on request (about 26 GB).

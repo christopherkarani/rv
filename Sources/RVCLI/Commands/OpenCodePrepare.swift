@@ -11,7 +11,10 @@ struct OpenCodePreparedCommand: Sendable {
     var arguments: [String]
 }
 
-enum OpenCodeLaunchError: Error, Sendable, Equatable {
+enum OpenCodeLaunchError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    var description: String { message }
+
     case executableMustBeAbsolute
     case executableUnavailable
     case workspaceMustBeAbsolute

@@ -250,7 +250,10 @@ public struct SecretsConfiguration: Sendable, Equatable {
     }
 }
 
-public enum SecretsConfigurationError: Error, Sendable, Equatable {
+public enum SecretsConfigurationError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case unreadable
     case unsafeFile(String)
     case oversized

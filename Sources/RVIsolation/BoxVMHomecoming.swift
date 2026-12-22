@@ -56,7 +56,10 @@ enum BoxVMHomecoming {
         var offset: UInt64
     }
 
-    enum Failure: Error, Equatable, Sendable {
+    enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
+        /// `"\(error)"` prints `message`, never the case name.
+        var description: String { message }
+
         case unreadable
         case malformed(String)
         case unsafeName(String)

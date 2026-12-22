@@ -138,7 +138,10 @@ public struct MCPToolPinStore: Sendable {
         public var changed: [String: [String: JSONValue]]
     }
 
-    public enum LoadFailure: Error, Sendable, Equatable {
+    public enum LoadFailure: Error, Sendable, Equatable, CustomStringConvertible {
+        /// `"\(error)"` prints `reason`, never the case name.
+        public var description: String { reason }
+
         case unreadable
         case unverifiable(String)
         /// The approvals key is readable by any process running as the

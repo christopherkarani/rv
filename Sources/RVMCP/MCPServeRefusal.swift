@@ -15,7 +15,10 @@ import RVIsolation
 /// carry resolver or sandbox detail meant for the owner, and the agent's
 /// channel is the model's context. Server and secret names are the only
 /// configuration text the agent sees, escaped as every gateway field is.
-public struct MCPServeRefusal: Error, Sendable, Equatable {
+public struct MCPServeRefusal: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `reason`, never the case name.
+    public var description: String { reason }
+
     public enum Cause: Sendable, Equatable {
         /// mcp.json does not verify as what rv wrote or the owner trusted.
         case untrusted

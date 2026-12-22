@@ -92,6 +92,7 @@ Available checks:
   memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
   no-rank-int           Verdict/mode order is one Comparable, not Int rank tables
+  error-description     An Error with a computed message/reason/text property is CustomStringConvertible
 EOF
 }
 
@@ -731,6 +732,7 @@ ALL_CHECKS=(
   memory-safety
   comparable-law
   no-rank-int
+  error-description
 )
 
 run_check() {
@@ -783,6 +785,7 @@ run_check() {
     memory-safety) check_agent_rule memory-safety ;;
     comparable-law) check_agent_rule comparable-law ;;
     no-rank-int) check_agent_rule no-rank-int ;;
+    error-description) check_agent_rule error-description ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

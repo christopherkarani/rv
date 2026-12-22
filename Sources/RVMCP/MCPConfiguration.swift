@@ -229,7 +229,10 @@ public struct MCPServerDefinition: Sendable, Equatable {
     }
 }
 
-public enum MCPConfigurationError: Error, Sendable, Equatable {
+public enum MCPConfigurationError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case unsafeFile(String)
     case unreadable
     case oversized
