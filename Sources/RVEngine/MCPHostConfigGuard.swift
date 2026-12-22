@@ -23,11 +23,11 @@ import Foundation
 /// The deny is `core.mcp`, not pinned: the owner may approve one through
 /// allow-once.
 func mcpHostConfigDeny(pack: EvaluationResult, analysis: SemanticAnalysis) -> EvaluationResult {
-    EvaluationResult(
+    VerdictFloor.hold(pack, EvaluationResult(
         outcome: .deny(Deny(ruleID: MCPHostConfigPaths.ruleID, reason: MCPHostConfigPaths.reason), matched: nil),
         matchingView: pack.matchingView,
         analysis: analysis
-    )
+    ))
 }
 
 /// `world` with the guard attached while rv's MCP gateway is in use (`nil`:

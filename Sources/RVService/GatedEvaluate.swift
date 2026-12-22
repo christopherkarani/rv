@@ -1090,12 +1090,12 @@ public struct GatedEvaluate: Sendable {
     private static func projectScriptHit(
         _ hit: EvaluationResult, over base: EvaluationResult
     ) -> EvaluationResult {
-        EvaluationResult(
+        VerdictFloor.hold(base, EvaluationResult(
             outcome: hit.outcome,
             matchingView: base.matchingView,
             analysis: base.analysis,
             boundReview: hit.boundReview
-        )
+        ))
     }
 
     /// Script bodies in the request's workspace reuse the gathered store;

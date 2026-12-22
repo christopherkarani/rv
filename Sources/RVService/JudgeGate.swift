@@ -851,12 +851,12 @@ public enum JudgeRuntime {
             ruleID: (isBlock ? JudgeRule.block : JudgeRule.review).ruleID,
             reason: reason
         )
-        return EvaluationResult(
+        return VerdictFloor.hold(result, EvaluationResult(
             outcome: .deny(deny, matched: nil),
             matchingView: result.matchingView,
             analysis: result.analysis,
             boundReview: isBlock ? .deny(deny) : nil
-        )
+        ))
     }
 
     /// Which result a judge-log row describes: the enforced verdict, or the

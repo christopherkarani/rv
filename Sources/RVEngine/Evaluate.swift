@@ -527,7 +527,7 @@ private func floorSelfProtection(
 private func withMatchingView(_ result: EvaluationResult, _ matchingView: MatchingView) -> EvaluationResult {
     var copy = result
     copy.matchingView = matchingView
-    return copy
+    return VerdictFloor.hold(result, copy)
 }
 
 /// Returns whether `core.git` and `core.filesystem` snapshots are present and whether each required compiled rule is present in `compiled` when that rule exists on a snapshot.
