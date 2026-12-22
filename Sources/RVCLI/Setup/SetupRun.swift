@@ -67,7 +67,7 @@ enum SetupRun {
                 AdapterRuntime.setupRefusal(
                     hosts: report.unwiredForMissingInterpreter[interpreter] ?? [], interpreter: interpreter)
             }
-            let observing = GuardConfig.read(home: env.home).machineMode == .observe
+            let observing = env.observing.isMachineWide
             let direct = report.serviceStartedDirectly
                 ? DirectRvd.notice(command: "setup", rvPath: env.rvPath, rvdPath: env.rvdPath, observing: observing)
                 : ""

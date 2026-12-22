@@ -263,18 +263,34 @@ public struct LogBoard: Equatable, Sendable {
         }
     }
 
+    /// What a word after `rv log` names on this board.
+    public enum RunMatch: Equatable, Sendable {
+        case none
+        case one(LogBoardRun)
+        /// More than one session starts with it, newest first. Never a guess.
+        case several([LogBoardRun])
+    }
+
     /// The run `word` names: `1`, `#1`, `last`, or a session id or the
-    /// start of one (old `rv log 5eab7` keeps working). Several runs under
-    /// one prefix name none.
-    public func run(named word: String) -> LogBoardRun? {
+    /// start of one (old `rv log 5eab7` keeps working). A session id can
+    /// start with digits, so digits are a run number only when the board
+    /// shows a run with exactly that number.
+    public func match(_ word: String) -> RunMatch {
         var key = word.lowercased()
-        if key == "last" { return runs.first }
+        if key == "last" { return runs.first.map(RunMatch.one) ?? .none }
         if key.hasPrefix("#") { key.removeFirst() }
-        if let number = Int(key), number > 0 { return runs.first { $0.number == number } }
+        guard key.isEmpty == false else { return .none }
+        if let run = runs.first(where: { String($0.number) == key }) { return .one(run) }
         let exact = runs.filter { $0.session.lowercased() == key }
-        if exact.count == 1 { return exact[0] }
+        if exact.count == 1 { return .one(exact[0]) }
         let found = runs.filter { $0.session.lowercased().hasPrefix(key) }
-        return found.count == 1 ? found[0] : nil
+        return found.isEmpty ? .none : found.count == 1 ? .one(found[0]) : .several(found)
+    }
+
+    /// The one run `word` names, else nil.
+    public func run(named word: String) -> LogBoardRun? {
+        guard case .one(let run) = match(word) else { return nil }
+        return run
     }
 
     /// Calls with no session, grouped where they came within two minutes

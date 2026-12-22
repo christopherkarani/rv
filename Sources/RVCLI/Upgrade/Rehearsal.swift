@@ -51,6 +51,9 @@ enum Rehearsal {
         /// Rows the log cut short or redacted: never asked.
         var skipped = 0
         var lost: [Lost] = []
+        /// Core stops the new version still makes, run only by the owner's
+        /// own `rv unlock --always` exception. Not lost: the owner's choice.
+        var allowedByOwner = 0
 
         var same: Int { asked - nowRuns.count - nowStops.count }
         /// The new version may guard: every core stop still stops.
@@ -97,11 +100,16 @@ enum Rehearsal {
     }
 
     /// Asks every distinct command once (and the core stops), newest row
-    /// first, reporting progress as `(done, total)`.
+    /// first, reporting progress as `(done, total)`. `askWithoutExceptions`
+    /// asks the same engine with the owner's saved exceptions set aside: a
+    /// command that stops there and runs in `ask` runs because the owner
+    /// said so, not because the new version lost the stop. Without it, or
+    /// without a stop from it, the command counts as lost (fail closed).
     static func run(
         rows: [Row],
         skipped: Int,
         ask: Ask,
+        askWithoutExceptions: Ask? = nil,
         isCore: (String) -> Bool,
         progress: (Int, Int) -> Void = { _, _ in }
     ) async -> Report {
@@ -128,12 +136,17 @@ enum Rehearsal {
             let change = Change(row: newest, times: group.count, last: newest.time)
             if stops { report.nowStops.append(change) } else { report.nowRuns.append(change) }
         }
+        func ownerAllows(_ command: String, _ cwd: String?, _ host: LedgerHost) async -> Bool {
+            await askWithoutExceptions?(command, cwd, host) == true
+        }
         for command in coreStops {
             let answer = await ask(command, nil, .hook(.claude))
             done += 1
             progress(done, total)
             // A core stop must stop. No answer is not a stop: fail closed.
-            if answer != true {
+            if answer == false, await ownerAllows(command, nil, .hook(.claude)) {
+                report.allowedByOwner += 1
+            } else if answer != true {
                 let logged = rows.first { $0.command == command && $0.stopped }
                 report.lost.append(Lost(command: command, logged: logged))
             }
@@ -142,6 +155,10 @@ enum Rehearsal {
         // whose rule is one of rv's core stops, counts as lost too.
         for change in report.nowRuns {
             guard let rule = change.row.rule, isCore(rule) else { continue }
+            if await ownerAllows(change.row.command, change.row.cwd, change.row.host) {
+                if coreStops.contains(change.row.command) == false { report.allowedByOwner += 1 }
+                continue
+            }
             if report.lost.contains(where: { $0.command == change.row.command }) == false {
                 report.lost.append(Lost(command: change.row.command, logged: change.row))
             }

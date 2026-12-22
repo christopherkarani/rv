@@ -427,12 +427,14 @@ private func parseXargsOptions(_ words: [String]) -> ParsedXargs? {
 let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 
 /// `rv upgrade` words that only read: the rehearsal install.sh runs, the
-/// kept versions, and colour switches.
+/// kept versions, and colour switches. A colour switch reads nothing by
+/// itself: `rv upgrade --plain` still switches (`upgradeReadingFlags`).
 let upgradeReadOnlyWords: Set<String> = ["--rehearse", "--list", "--plain", "--no-color"]
+let upgradeReadingFlags: Set<String> = ["--rehearse", "--list"]
 
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
-    "workspace", "proposals", "protect", "pause", "observe", "auto", "rule", "box",
+    "workspace", "proposals", "protect", "pause", "observe", "auto", "review", "rule", "box",
 ]
 
 /// `--propose` makes the CLI send a loosen to rvd as a proposal and never
@@ -508,7 +510,8 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     // and the list of kept versions only read.
     if verb == "upgrade" {
         let rest = args[(verbIndex + 1)...]
-        return rest.isEmpty || rest.allSatisfy { upgradeReadOnlyWords.contains($0) } == false
+        let reads = rest.contains { upgradeReadingFlags.contains($0) }
+        return (reads && rest.allSatisfy { upgradeReadOnlyWords.contains($0) }) == false
     }
     // `rv tune` answers teach the judge (H5): the owner's, like a loosen.
     // Only the listing and the export read, and change nothing.
@@ -701,11 +704,12 @@ private func isWeakeningSub(
         // keep-all without the person seeing it.
         return sub == "upload" || sub == "download" || sub == "close"
     case "box":
-        // L5: `rv box done` brings a box's work home and `rv box default
-        // on|off` decides whether agents start boxed; both are the owner's.
+        // L5: `rv box done` brings a box's work home, `rv box close` ends
+        // one and drops what is still in it, and `rv box default on|off`
+        // decides whether agents start boxed; all are the owner's.
         // Bare `rv box default` only shows the setting. Every other word is
         // an agent or command run in a box, which only tightens.
-        if sub == "done" { return true }
+        if sub == "done" || sub == "close" { return true }
         guard sub == "default" else { return false }
         return tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
     case "pause":
@@ -716,9 +720,10 @@ private func isWeakeningSub(
         // `rv observe on` lets every command run. Off and the bare status
         // only tighten or read, but like pause every form stays the owner's.
         return true
-    case "auto":
-        // `rv auto on` only adds the judge's stops; bare `rv auto` reads.
-        // `off`, or any other or unmodelled word, is the owner's.
+    case "auto", "review":
+        // `rv auto on` only adds the judge's stops, and `rv review on` a
+        // review of a box's finished code; bare, both read. `off`, or any
+        // other or unmodelled word, is the owner's.
         return sub != "on" || tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
     case "host":
         // `mode <host> block` is the one tightening form; a missing, extra,

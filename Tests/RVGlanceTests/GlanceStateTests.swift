@@ -177,6 +177,15 @@ struct GlanceStateTests {
         #expect(state.glyph(at: from.addingTimeInterval(600)) == .guarding)
     }
 
+    /// `rv observe on` is `guard.observe`: the menu bar must not guard.
+    @Test func observingEverythingWatchesEveryAgent() {
+        let one = GuardConfig(hosts: [.claude: .observe])
+        let everything = ObservingState(config: one, everything: true)
+        #expect(GlancePosture(config: .empty, observing: ObservingState(config: .empty, everything: true)) == .watching([]))
+        #expect(GlancePosture(config: one, observing: everything) == .watching([]))
+        #expect(GlancePosture(config: one, observing: .off) == .guarding)
+    }
+
     // MARK: - Helpers
 
     private func reply(_ events: [LiveEvent]) -> EventsReply {

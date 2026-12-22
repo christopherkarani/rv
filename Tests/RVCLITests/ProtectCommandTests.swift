@@ -4,9 +4,23 @@ import Testing
 import RVDomain
 import RVPacks
 import RVPolicy
+import RVPresentation
 import RVService
 @testable import RVCLI
 import RVIPC
+
+/// An organization policy directory turns `rv observe on` off.
+let noPolicyInstalled = FileManager.default.fileExists(atPath: ManagedPolicyLocation.installedDirectory) == false
+
+/// Owner-only, as rv writes it: a config others can write never turns
+/// observe on.
+func writeGuardConfig(_ home: HomeDirectory, _ json: String) throws {
+    let directory = RVPolicyPaths.configDirectory(home: home)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let file = directory.appendingPathComponent("config.json")
+    try Data(json.utf8).write(to: file)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+}
 
 /// G6: `rv protect <tool>` adds protection with no owner check and offers
 /// the undo; `rv protect <tool> off` always needs the owner.
@@ -90,6 +104,36 @@ struct ProtectCommandTests {
         #expect(capture.stdout.contains("✕ rvd let a test redis-cli FLUSHALL through"))
         #expect(capture.stdout.contains("is protected") == false)
         #expect(capture.stdout.contains("✓ rvd is using it") == false)
+    }
+
+    /// `rv observe on` is `guard.observe`, not `guard.mode`: nothing stops,
+    /// so no screen may say it does.
+    @Test(.enabled(if: noPolicyInstalled)) func whileObservingEverything_protectNeverSaysItStops() async throws {
+        let home = try isolatedHome()
+        try writeGuardConfig(home, #"{"guard":{"observe":"all"}}"#)
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, protectProbe: Self.rvdStops("database.redis"), output: capture) {
+            try await Protect.parse(["redis"]).run()
+        }
+        #expect(capture.stdout.contains("rv would stop a test redis-cli FLUSHALL (observe mode logs it instead)"), "\(capture.stdout)")
+        #expect(capture.stdout.contains("now stop") == false, "\(capture.stdout)")
+        let overview = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: overview) { try await Protect.parse([]).run() }
+        #expect(overview.stdout.contains("◐ Observe mode: nothing stops"), "\(overview.stdout)")
+        #expect(try ProtectView.overview(home: home, onPath: { _ in false }).observing)
+    }
+
+    /// `guard.mode = observe`: rvd's own answer to a test is "it runs", so
+    /// the screen can't call that rvd ignoring the pack.
+    @Test(.enabled(if: noPolicyInstalled)) func whileTheMachineObserves_aTestThatRunsIsNotAFault() async throws {
+        let home = try isolatedHome()
+        try writeGuardConfig(home, #"{"guard":{"mode":"observe"}}"#)
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, protectProbe: { _ in .runs }, output: capture) {
+            try await Protect.parse(["redis"]).run()
+        }
+        #expect(capture.stdout.contains("✕") == false, "\(capture.stdout)")
+        #expect(capture.stdout.contains("◐ rv is observing, so a test stop runs"), "\(capture.stdout)")
     }
 
     /// Two names for one pack (`terraform`, `tofu`): the undo names the
@@ -473,6 +517,37 @@ struct ProtectRuleTests {
         let view = try await Self.run(home, [])
         #expect(view.stdout.contains("rv protect · on · protecting 3 tools and 1 rule of yours"))
         #expect(view.stdout.contains("✓ \"never force-push main\""), "\(view.stdout)")
+    }
+
+    /// Fail closed: rvd answering without the rule's stop is ✕, exit 1.
+    @Test func rvdLetsTheTestThrough_isAStop() async throws {
+        let home = try isolatedHome()
+        let result = try await Self.run(home, ["never force-push main"], probe: { _ in .runs })
+        #expect(result.exit == 1)
+        #expect(result.stdout.contains("""
+        ✕ rvd let a test git push --force origin main through
+          Your rule is saved, but rvd isn't using it.
+
+        > Fix it: rv doctor
+        """), "\(result.stdout)")
+        #expect(result.stdout.contains("Your rule is on") == false)
+        #expect(try RuleCommandTests.machineRules(home).count == 1)
+    }
+
+    @Test func rvdNotAnswering_isSavedAndSaysSo() async throws {
+        let home = try isolatedHome()
+        let result = try await Self.run(home, ["never force-push main"])
+        #expect(result.exit == 0)
+        #expect(result.stdout.contains("◐ rvd isn't answering, so it starts the moment rvd is back"))
+    }
+
+    /// `rv observe on`: the rule is saved, and nothing stops yet.
+    @Test(.enabled(if: noPolicyInstalled)) func whileObservingEverything_theRuleSaysNothingStops() async throws {
+        let home = try isolatedHome()
+        try writeGuardConfig(home, #"{"guard":{"observe":"all"}}"#)
+        let result = try await Self.run(home, ["never force-push main"], probe: Self.stops)
+        #expect(result.exit == 0)
+        #expect(result.stdout.contains("◐ rv is observing: agents still run it, and rv log lists it"), "\(result.stdout)")
     }
 
     @Test func off_fromAnAgent_isAPlainStop_andKeepsTheRule() async throws {

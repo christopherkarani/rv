@@ -58,3 +58,13 @@ public enum ObserveAllSwitch {
         RVPolicyPaths.configDirectory(home: home).appendingPathComponent("config.json").path
     }
 }
+
+extension ObservingState {
+    /// `home`'s config.json, read the way rvd and the hooks read it.
+    /// `pinnedByOrganization`: a policy keeps rv guarding, whatever the
+    /// config says.
+    public static func read(home: HomeDirectory, pinnedByOrganization: Bool) -> ObservingState {
+        guard pinnedByOrganization == false else { return .off }
+        return ObservingState(config: GuardConfig.read(home: home), everything: ObserveAllSwitch.isOn(home: home))
+    }
+}

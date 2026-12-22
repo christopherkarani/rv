@@ -67,7 +67,7 @@ enum ProtectView {
         let skipped = problems.flatMap { $0.lines(file: DisplayedText.field(file)) }
         return ProtectOverview(
             fromTheStart: start, added: added, rules: rules, broken: broken, notYet: notYet, notYetCommand: next,
-            observing: GuardConfig.read(home: home).machineMode == .observe,
+            observing: ObservingState.current(home: home).isMachineWide,
             skippedLines: skipped, skippedCount: problems.count, configUnreadable: unreadable, configFile: tilde(file, home: home), known: snapshot.totalCount)
     }
 

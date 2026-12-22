@@ -46,6 +46,10 @@ extension SetupRun {
         opened: UninstallOpened? = nil,
         startedAt: Date
     ) -> SetupOutcome {
+        // Read before anything goes: a purge takes the opt-out and the id
+        // with it, and asking for them afterwards would read "analytics is
+        // on" and make a new id in the folder it just deleted.
+        let analytics = askReason == nil ? nil : env.leaveAnalytics(env.home)
         let streams = write != nil
         let moves = animate && streams && InkMotion.allowed(environment: CLIProcess.environment(), isTerminal: true)
         var steps = InkSteps(palette: palette, animate: moves, write: write ?? { _ in })
@@ -182,7 +186,7 @@ extension SetupRun {
         if let askReason {
             screen.steps.line()
             let digit = askReason()
-            let sent = digit.map { sendLeaveReason($0, env: env) } ?? false
+            let sent = digit.map { sendLeaveReason($0, through: analytics) } ?? false
             screen.reason(digit, sent: sent)
         }
         screen.goodbye(purged: purged)
@@ -248,12 +252,18 @@ extension SetupRun {
 #endif
     }
 
-    /// Sends the digit only, and only when analytics is on.
-    static func sendLeaveReason(_ digit: Int, env: SetupEnvironment) -> Bool {
+    /// Live `SetupEnvironment.leaveAnalytics`: nil when analytics is off or
+    /// this machine has no id. Writes nothing.
+    static func liveLeaveAnalytics(home: HomeDirectory) -> AnalyticsCoordinator? {
         var environment = CLIProcess.environment()
-        environment["HOME"] = env.home.rawValue
-        guard let coordinator = AnalyticsBootstrap.makeLive(productVersion: ProductVersion.semver, environment: environment)
-        else { return false }
+        environment["HOME"] = home.rawValue
+        return AnalyticsBootstrap.makeLive(
+            productVersion: ProductVersion.semver, createsIdentity: false, environment: environment)
+    }
+
+    /// Sends the digit only, and only when analytics was on.
+    static func sendLeaveReason(_ digit: Int, through coordinator: AnalyticsCoordinator?) -> Bool {
+        guard let coordinator else { return false }
         let result = Locked(false)
         let done = DispatchSemaphore(value: 0)
         Task.detached {

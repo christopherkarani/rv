@@ -10,7 +10,9 @@ import RVTheme
 /// reviews the whole change and Claude fixes what it finds before it
 /// stops. Look: https://claude.ai/artifact/AsuiFNuy4cu4xtDuNSXQR5 (v2).
 ///
-/// It asks nothing: review only adds care, it never loosens a stop. A
+/// It asks nothing: review only adds care, it never loosens a stop. An
+/// agent may turn it on; `rv review off` typed by an agent is stopped
+/// (`SelfProtectionGuard`), since the code under review is its own. A
 /// change reaches boxes started after it; open boxes keep running as they
 /// are.
 struct ReviewCommand: AsyncParsableCommand {

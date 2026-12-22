@@ -248,9 +248,10 @@ enum ProtectFlow {
         steps.finish { .done("Turned on \(name)", detail: [checks, Ink.worthTiming($0)].compactMap { $0 }.joined(separator: " ")) }
         if let also = PackDisplay.alsoCovers[target.packID.rawValue] { steps.detail(also) }
         guard let test else {
-            verdict(&steps, name: name, stops: stops(target, home: home), undo: undo)
+            verdict(&steps, name: name, stops: stops(target, home: home, observing: ObservingState.current(home: home).isMachineWide), undo: undo)
             return
         }
+        let observing = ObservingState.current(home: home)
         steps.begin("Waiting for rvd")
         let waited = ProtectProof.waitForRvd(test, pack: target.packID, home: home)
         switch waited {
@@ -263,6 +264,15 @@ enum ProtectFlow {
             steps.line()
             steps.line(ink.hint("Find out why:", command: "rv doctor"))
             return
+        case .notUsing where observing.machine:
+            // rvd's own answer while the machine observes is that it runs:
+            // no proof either way.
+            steps.finish { _ in .watched("rv is observing, so a test stop runs") }
+            steps.dropGroup()
+            steps.detail("\(name) is saved. \(CommandVocabulary.program) log lists what it would stop.")
+            steps.line()
+            steps.line(ink.hint("Undo it:", command: undo) + ink.detail(Screen.ownerTail))
+            return
         case .notUsing:
             steps.finish { _ in .stopped("rvd let a test \(test) through") }
             steps.dropGroup()
@@ -271,12 +281,11 @@ enum ProtectFlow {
             steps.line(ink.hint("Fix it:", command: "rv doctor"))
             throw ExitCode(1)
         }
-        let observing = GuardConfig.read(home: home).machineMode == .observe
         steps.begin("Testing a stop")
         let answer = ProtectProof.probe(test, home: home)
         switch answer {
         case .stopped(let rule) where rule.pack == target.packID:
-            let words = observing
+            let words = observing.isMachineWide
                 ? "rv would stop a test \(ink.name(test)) (observe mode logs it instead)"
                 : "Stopped a test \(ink.name(test)) before it ran"
             steps.finish { .done(words, detail: Ink.worthTiming($0)) }
@@ -294,18 +303,19 @@ enum ProtectFlow {
             steps.line(ink.hint("Undo it:", command: undo) + ink.detail(Screen.ownerTail))
             return
         }
-        verdict(&steps, name: name, stops: stops(target, home: home), undo: undo)
+        verdict(&steps, name: name, stops: stops(target, home: home, observing: observing.isMachineWide), undo: undo)
     }
 
     /// `destroy, state rm and apply -auto-approve now stop`: the first few
-    /// commands the tool's pack stops, from its own examples.
-    static func stops(_ target: ProtectTarget, home: HomeDirectory) -> String? {
+    /// commands the tool's pack stops, from its own examples. While rv
+    /// observes they still run, and it says so.
+    static func stops(_ target: ProtectTarget, home: HomeDirectory, observing: Bool) -> String? {
         guard let checks = try? ProtectView.details(home: home, target: target).checks, checks.isEmpty == false else {
             return nil
         }
         let shown = checks.prefix(3).map(\.command)
         let list = shown.count == 1 ? shown[0] : shown.dropLast().joined(separator: ", ") + " and " + (shown.last ?? "")
-        return "\(list) now stop"
+        return observing ? "rv is observing: \(list) still run, and rv log lists them" : "\(list) now stop"
     }
 
     /// The steps fold into `✓ Terraform is protected  3 steps [0.9s]`, the

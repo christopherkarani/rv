@@ -81,13 +81,14 @@ enum PromptPosture: Equatable, Sendable {
     /// The hosts whose guard is off, in name order.
     case off([HookHost])
 
-    /// Off when any host is off; else watching when any host, or the
-    /// machine, is in observe mode.
-    init(config: GuardConfig) {
+    /// Off when any host is off; else watching when rv observes for any
+    /// agent (`observing`: `ObservingState.current`; without it, what the
+    /// config text alone says).
+    init(config: GuardConfig, observing: ObservingState? = nil) {
         let off = config.hosts.filter { $0.value == .off }.keys.sorted { $0.rawValue < $1.rawValue }
         if off.isEmpty == false {
             self = .off(off)
-        } else if config.hosts.values.contains(.observe) || config.machineMode == .observe {
+        } else if (observing ?? ObservingState(config: config, everything: false)).isOn {
             self = .watching
         } else {
             self = .guarding
@@ -167,7 +168,7 @@ enum PromptRun {
     ) async -> PromptState {
         async let rvd = liveness()
         let configDirectory = RVPolicyPaths.configDirectory(home: home)
-        let posture = PromptPosture(config: GuardConfig.read(home: home))
+        let posture = PromptPosture(config: GuardConfig.read(home: home), observing: .current(home: home))
         let waiting = PendingApprovalStore(baseDirectory: configDirectory).awaitingSnapshot(now: now).map(\.identity.agent)
         let dayStart = calendar.startOfDay(for: now)
         let watched = posture == .watching

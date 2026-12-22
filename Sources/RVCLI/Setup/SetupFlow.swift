@@ -198,6 +198,7 @@ extension SetupEnvironment {
         setup.found = { SetupFound.live(home: home, environment: captured) }
         setup.parked = { UninstallParked.live(home: home) }
         setup.rvdStillRunning = SetupRun.rvdStillRunning
+        setup.leaveAnalytics = SetupRun.liveLeaveAnalytics
         if setup.managesService {
             setup.proof = SetupProof.live(home: home)
             setup.watchesAgents = true
