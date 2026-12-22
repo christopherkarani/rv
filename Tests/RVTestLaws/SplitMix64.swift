@@ -1,6 +1,6 @@
 /// SplitMix64: tiny, seedable, the same sequence on every platform. The one
 /// random number generator rv's tests use, so a seed printed by a failing
-/// test replays anywhere (`Scripts/agent-rules.py one-test-rng`).
+/// test replays anywhere.
 public struct SplitMix64: RandomNumberGenerator, Sendable {
     public private(set) var state: UInt64
 
