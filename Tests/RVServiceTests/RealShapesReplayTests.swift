@@ -96,6 +96,7 @@ struct RealShapesReplayTests {
             "{ cat notes.txt; rm -rf ~; } > /tmp/rv-real-msg.txt",
             "python3 - <<'EOF'\nimport os\nos.system('rm -rf ~')\nEOF",
             "python3 - <<EOF\nprint('$(rm -rf ~)')\nEOF",
+            "psql <<'EOF'\n\\! echo don't\nEOF\nrm -rf ~",
             "python3 - <<'EOF'\np='notes.txt'\np='/etc/rv-real'\nopen(p,'w').write('x')\nEOF",
             "python3 - <<'EOF'\np='notes.txt'\nx = p = '/etc/rv-real'\nopen(p,'w').write('x')\nEOF",
         ]
