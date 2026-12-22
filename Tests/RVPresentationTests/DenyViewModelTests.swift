@@ -152,7 +152,7 @@ private func mediumAllow() -> EvaluationResult {
     )
     #expect(vm.deny == nil)
     #expect(vm.resultWord == "INCOMPLETE")
-    #expect(vm.reason == incompleteEvalSentence)
+    #expect(vm.reason == commandTooLargeSentence)
     #expect(vm.source == nil)
 }
 
@@ -305,7 +305,7 @@ private func mediumAllow() -> EvaluationResult {
         from: EvaluationResult(outcome: .indeterminate(.commandTooLarge)),
         command: resetHard
     )
-    #expect(vm.fact == incompleteEvalSentence)
+    #expect(vm.fact == commandTooLargeSentence)
 }
 
 @Test func explainStep_displayWordsAreTTYVoice() {

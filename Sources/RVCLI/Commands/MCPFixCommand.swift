@@ -287,8 +287,9 @@ enum MCPFixRun {
                 case .success:
                     signed.append(server)
                     steps.finish { .done("Signed in to \(name), in your browser", detail: Ink.worthTiming($0)) }
-                case .failure:
+                case .failure(let failure):
                     steps.finish { _ in .watched("\(name) is still signed out") }
+                    for line in failure.signIn?.detail ?? [] { steps.line("    " + ink.detail(CLIErrorLine.sentence(line))) }
                 }
             }
             steps.begin("Asking \(count == 1 ? "it" : "them") again")

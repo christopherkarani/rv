@@ -16,6 +16,16 @@ extension HomeDirectory {
         HomeDirectory(validating: TestProcessHome.home(for: ProcessInfo.processInfo.environment["HOME"] ?? ""))
     }
 
+    /// This process's environment with HOME as ``process()`` reads it: the
+    /// same everywhere but in a test process, where the account's home is
+    /// the scratch home (22 Dec 2026: a cage's developer home under
+    /// `~/.config/rv/workspaces` came from the raw environment's HOME).
+    public static func processEnvironment() -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        if let home = environment["HOME"] { environment["HOME"] = TestProcessHome.home(for: home) }
+        return environment
+    }
+
     /// `process()` narrowed to an absolute, NUL-free path, as a raw string for
     /// APIs that take one (e.g. `SecretResolver.live(home:)`). nil otherwise.
     public static func processValidatedHome() -> String? {

@@ -422,9 +422,13 @@ jobs:
           merge-multiple: true
 
       - name: Attach install script and checksums
+        env:
+          RV_POSTHOG_API_KEY: ${{ secrets.RV_POSTHOG_API_KEY }}
         run: |
           set -euo pipefail
           cp install.sh assets/install.sh
+          # install_started / install_failed need the key in the script.
+          Scripts/bundle-posthog-key.sh --install-sh assets/install.sh
           (cd assets && sha256sum -- * > SHA256SUMS)
 
       # Linux downloads carry no code signature, so SHA256SUMS is signed with

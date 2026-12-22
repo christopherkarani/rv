@@ -366,7 +366,11 @@ rv mcp connect tickets
 rv finds the server's authorization server, registers a client (or uses
 `--client-id`), opens your browser (`--no-browser` prints the URL
 instead) and waits up to 300 seconds for the redirect on
-`http://127.0.0.1:<port>/callback`. Tokens are kept in the Keychain on
+`http://127.0.0.1:<port>/callback`. The sign-in page may be on another
+host than the server (RevenueCat's is), but the page you sign in on and
+the address that receives the sign-in must be the same host. rv refuses
+a server that splits them, because a fake server could show you a real
+sign-in page and collect the result. Tokens are kept in the Keychain on
 macOS (service `rv.mcp.oauth`) and in
 `~/.config/rv/mcp-oauth/<server>.json` (mode 0600) on Linux. On Linux
 that file is readable by anything running as you, the agent included.

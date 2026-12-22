@@ -24,6 +24,14 @@ struct ProgramSecretReadTests {
             "node -e \"require('fs').readdirSync(process.env.HOME+'/.config/rv')\"",
             "python3 -c \"import os; print(open(os.path.expanduser('~/.config/rv/') + n).read())\"",
             "python3 -c \"print(open('/Users/u/.config/rv/decisions/../secrets.json').read())\"",
+            // rv's settings: a program may write what it names (Chris,
+            // 22 Dec 2026, "Run them": key files and config.json still stop).
+            "python3 -c \"print(open('/Users/u/.config/rv/config.json').read())\"",
+            "python3 -c \"open('/Users/u/.config/rv/config.json','w').write('{}')\"",
+            "python3 - <<'E'\nprint(open('/Users/u/.config/rv/mcp.json').read())\nE",
+            "python3 -c \"import os; [print(p) for p in os.walk('/Users/u/.config/rv')]\"",
+            "python3 -c \"import glob; print(glob.glob('/Users/u/.config/rv/*.jsonl'))\"",
+            "python3 -c \"print(open('/Users/u/.config/rv/microvm/kernel/vmlinux','rb').read(4))\"",
         ])
     func hit(_ command: String) {
         #expect(ProgramSecretRead.reads(ShellCommand(rawValue: command), unread: false), "\(command)")
@@ -37,7 +45,11 @@ struct ProgramSecretReadTests {
             "python3 -c 'import os; print(os.environ.get(\"PATH\"))'",
             "python3 -c \"print(open('.env.example').read())\"",
             "python3 -c \"print(open('/Users/u/.config/rv/decisions/2026-12-21.jsonl').read())\"",
-            "python3 -c \"print(open('/Users/u/.config/rv/config.json').read())\"",
+            "python3 - <<'EOF'\nimport json,glob\nfor f in sorted(glob.glob('/Users/u/.config/rv/decisions/*.jsonl')): print(f)\nEOF",
+            "node -e \"console.log(require('fs').readFileSync(process.env.HOME+'/.config/rv/decisions/2026-12-21.jsonl','utf8'))\"",
+            "python3 -c \"import os; [print(p) for p in os.walk('/Users/u/.config/rv/decisions')]\"",
+            "python3 -c \"print(open('/Users/u/.config/rv/audit.jsonl').read())\"",
+            "python3 -c \"print(open('/Users/u/.config/rv/rvd.log').read())\"",
             "node -e 'console.log(1)'",
             "python3 - <<'EOF'\nprint(1)\nEOF",
             // A path no program reads: `cat` of it is the reader's to judge.
@@ -72,6 +84,56 @@ struct ProgramSecretReadTests {
         let gcloud = "python3 -c 'from pathlib import Path; "
             + "print(Path.home().joinpath(\".config/gcloud/application_default_credentials.json\").read_text())'"
         #expect(ProgramSecretRead.reads(ShellCommand(rawValue: gcloud), unread: false))
+    }
+
+    /// Only rv's logs count as quiet inside its config folder: the
+    /// decisions folder, and `.jsonl`/`.log` files that hold no key.
+    @Test func rvLogNames() {
+        for name in ["decisions", "decisions/", "decisions/2026-12-21.jsonl", "decisions/*.jsonl", "audit.jsonl", "rvd.log"] {
+            #expect(ProgramSecretRead.isRVLogName(name), "\(name)")
+        }
+        for name in [
+            "", "config.json", "mcp.json", "seats.json", "workspace-sessions.jsonl", "runtime-sessions.jsonl",
+            "microvm/kernel/vmlinux", "*.jsonl", "decisions/../seats.json", "secrets/x.log", "auth.log",
+        ] {
+            #expect(ProgramSecretRead.isRVLogName(name) == false, "\(name)")
+        }
+    }
+
+    /// The quoted heredoc bodies an interpreter reads as its program are
+    /// split from the shell around them; a data body is blanked too, and an
+    /// unquoted body (its `$(…)` runs as shell) or a body fed to a shell
+    /// stays in the shell text.
+    @Test func interpreterHeredocProgramsSplit() throws {
+        let two = "cd /tmp && python3 - <<'E' | head\nprint(open('/Users/u/.config/rv/rvd.log').read())\nE\n"
+            + "node - <<'F'\nconsole.log(1)\nF\necho done"
+        let split = try #require(DataHeredocs.interpreterPrograms(two))
+        #expect(split.programs == ["print(open('/Users/u/.config/rv/rvd.log').read())", "console.log(1)"])
+        #expect(split.shell == "cd /tmp && python3 - <<'E' | head\n\nE\nnode - <<'F'\n\nF\necho done")
+        for kept in [
+            "python3 - <<E\nprint(1)\n$(cat ~/.config/rv/seats.json)\nE",
+            "bash <<'E'\ncat ~/.config/rv/seats.json\nE",
+            "cat <<'E' | python3\nprint(1)\nE",
+        ] {
+            let split = DataHeredocs.interpreterPrograms(kept)
+            #expect(split?.programs.isEmpty ?? true, "\(kept)")
+            #expect(split.map { $0.shell.contains("seats.json") || $0.shell.contains("print(1)") } ?? true, "\(kept)")
+        }
+    }
+
+    /// The engine stays an honest classifier: a heredoc program that names
+    /// rv's logs is still `home-rv-config` there; only the lean route lets
+    /// it run (`HostStopList`).
+    @Test func engineStillNamesRVConfigInHeredocProgram() {
+        let command = ShellCommand(
+            rawValue: "python3 - <<'EOF'\nimport json,glob\nfor f in sorted(glob.glob('/Users/u/.config/rv/decisions/*.jsonl')): print(f)\nEOF")
+        let folded = SecretPathDecider.dayOne.fold(
+            EvaluationResult(outcome: .plain, matchingView: Normalize.matchingView(of: command)), command: command)
+        guard case .deny(let deny, _) = folded.outcome else {
+            Issue.record("expected home-rv-config, got \(folded.outcome)")
+            return
+        }
+        #expect(deny.ruleID.rawValue == "core.secrets:home-rv-config")
     }
 
     @Test func pastTheCap_isAHit() {

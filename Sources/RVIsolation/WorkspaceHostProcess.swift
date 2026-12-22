@@ -20,7 +20,7 @@ public enum WorkspaceHostProcess {
             let directory = WorkingDirectory(validating: workspace),
             let configuration = WorkspaceHostLocation.configurationDirectory()
         else {
-            complain("workspace host failed")
+            complain("workspace host failed: the folder or rv's config folder can't be used")
             return WorkspaceHostExit.failed
         }
         let resourcePolicy: RuntimeResourcePolicy
@@ -68,9 +68,9 @@ public enum WorkspaceHostProcess {
             agentDefinitions: agentDefinitions,
             admission: admission
         ) {
-        case .failure:
+        case .failure(let error):
             _ = supervisor.close()
-            complain("workspace host failed")
+            complain("workspace host failed: could not serve the box: \(error)")
             return WorkspaceHostExit.failed
         case .success(let server):
             principalBridge(server.principalAuthority)
@@ -90,7 +90,7 @@ public enum WorkspaceHostProcess {
             complain("workspace recovery is blocked")
             return WorkspaceHostExit.recoveryBlocked
         default:
-            complain("workspace host failed")
+            complain("workspace host failed: \(error)")
             return WorkspaceHostExit.failed
         }
     }
@@ -137,9 +137,12 @@ public enum WorkspaceHostLauncher {
         let null = open("/dev/null", O_RDWR | O_CLOEXEC)
         guard null >= 0 else { return .failure(.spawnFailed) }
         defer { close(null) }
+        // What the host says if it quits before it is ready, read back by
+        // ``WorkspaceHostSaid``; /dev/null when no file can be made.
+        let said = WorkspaceHostSaid.open()
         guard posix_spawn_file_actions_adddup2(&actions, null, STDIN_FILENO) == 0,
             posix_spawn_file_actions_adddup2(&actions, null, STDOUT_FILENO) == 0,
-            posix_spawn_file_actions_adddup2(&actions, null, STDERR_FILENO) == 0,
+            posix_spawn_file_actions_adddup2(&actions, said ?? null, STDERR_FILENO) == 0,
             posix_spawn_file_actions_addclose(&actions, null) == 0
         else {
             return .failure(.spawnFailed)
@@ -168,7 +171,11 @@ public enum WorkspaceHostLauncher {
                 }
             }
         }
-        guard spawned == 0, pid > 0 else { return .failure(.spawnFailed) }
+        guard spawned == 0, pid > 0 else {
+            if let said { close(said) }
+            return .failure(.spawnFailed)
+        }
+        if let said { WorkspaceHostSaid.keep(said, for: pid) }
         return .success(pid)
     }
 
@@ -251,6 +258,8 @@ public enum WorkspaceHosts {
         var spawn: (URL, String) -> Result<pid_t, WorkspaceHostFailure> = WorkspaceHostLauncher.spawn
         /// Nil while the child runs; its wait status once reaped.
         var reap: (pid_t) -> Int32? = WorkspaceHosts.reap
+        /// The last lines a spawned host wrote before it quit.
+        var said: (pid_t) -> String? = WorkspaceHostSaid.take
         /// False when the child outlived SIGKILL's grace.
         var terminate: (pid_t) -> Bool = { WorkspaceHosts.terminateChild($0) }
         var report: (String) -> Void = WorkspaceHosts.standardErrorReport
@@ -422,6 +431,7 @@ public enum WorkspaceHosts {
                 break
             }
             if progress.child > 0, let status = seams.reap(progress.child) {
+                let child = progress.child
                 progress.child = -1
                 let code = exitedCode(status)
                 if code == WorkspaceHostExit.recoveryBlocked {
@@ -431,7 +441,7 @@ public enum WorkspaceHosts {
                     continue
                 }
                 if code != nil {
-                    return .failure(.hostExited(code ?? 1))
+                    return .failure(.hostExited(code ?? 1, said: seams.said(child)))
                 }
             }
             seams.pause()

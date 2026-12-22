@@ -515,16 +515,28 @@ protocol BoxAgentCommand: AsyncParsableCommand {
 extension BoxAgentCommand {
     func run() async throws {
         guard Task.isCancelled == false else { throw ExitCode(130) }
+        // `box_start`: Ready is told from the launch (`BoxStartAnalytics.ready`);
+        // a start that ends before it is told here, by a fixed code only.
+        BoxStartAnalytics.began(agent: Self.agent)
         // `--` stays: `BoxAgentFlags` reads it as "the rest is the agent's".
         do {
             try await BoxAgentFrontDoor.run(agent: Self.agent, arguments: agentArguments)
+            // Ended well without the agent ever drawing (it quit at once).
+            BoxStartAnalytics.ended(failure: "ended_before_ready", cancelled: false)
         } catch let error as ValidationError {
             // A refusal from below says its words in rv ink; the parser's
             // usage block ("Usage: rv <subcommand>") never follows it.
+            BoxStartAnalytics.ended(failure: BoxStartFailure.code(error.message), cancelled: false)
             guard error.message.isEmpty == false else { throw ExitCode.failure }
             let refusal = BoxStartFailure.refusal(error.message)
             BoxRun.writeRefusal(refusal)
             throw ExitCode(refusal.exitCode)
+        } catch let exit as ExitCode {
+            BoxStartAnalytics.ended(failure: "exit_\(exit.rawValue)", cancelled: exit.rawValue == 130)
+            throw exit
+        } catch {
+            BoxStartAnalytics.ended(failure: "error", cancelled: false)
+            throw error
         }
     }
 }

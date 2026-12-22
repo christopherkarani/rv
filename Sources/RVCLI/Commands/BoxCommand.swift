@@ -455,6 +455,9 @@ enum BoxRun {
         // `wait` is the session's hold: the agent's first screen waits
         // behind Ready while its output is still read.
         func frontDoorReady(wait: (Double) -> Void) {
+            // `box_start`: the agent drew, the start worked (a plain
+            // `rv box` start has not begun one, so says nothing).
+            BoxStartAnalytics.ready(wall: launch.wall, seconds: launchedSeconds ?? elapsed())
             guard case .frontDoor(let firstStart, var summary) = presentation else { return }
             summary?.sharing = BoxStartLine.sharing(others: alreadyIn, branch: joinedBranch.value)
             summary?.addons = attachedAddons.map(BoxAddons.readyWord)
@@ -614,9 +617,11 @@ enum BoxRun {
             let refusal = stale.isEmpty
                 ? BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stalePID)
                 : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count)
+            // A box helper that quit early says why on a line of its own.
+            let helperSaid = BoxStartFailure.helperSaid(error.message)
             try refuse(BoxStartFailure.said(refusal, again: again, agentStarted: finished.value,
                                             agent: launch.agentName.map(BoxStartSteps.agentLabel)),
-                       detail: verbose ? BoxStartFailure.detail(error.message) : nil)
+                       detail: verbose ? BoxStartFailure.detail(error.message) : helperSaid)
         } catch {
             line.stop()
             // Anything else the start throws is still one line and one fix.
