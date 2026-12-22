@@ -38,7 +38,7 @@ public func resolvingLineNumberArithmetic(_ command: ShellCommand) -> ShellComma
     let raw = command.rawValue
     guard raw.contains("$(("), raw.contains("grep"), raw.contains("cut"), let assignment = lineNumberAssignment
     else { return command }
-    if bannedSetters.contains(where: { raw.contains(pattern: $0) }) { return command }
+    if bannedSetters.contains(where: { raw.hasMatch(ofPattern: $0) }) { return command }
     let ns = raw as NSString
     var names: [String: Int] = [:]
     for match in assignment.matches(in: raw, range: NSRange(location: 0, length: ns.length)) {
@@ -79,7 +79,7 @@ private func setsOnce(_ name: String, in raw: String) -> Bool {
     let patterns = [
         "(?<![A-Za-z0-9_])" + name + #"(\+=|\[)"#, #"\bfor[ \t]+"# + name + "(?![A-Za-z0-9_])",
     ]
-    let others = patterns.contains { raw.contains(pattern: $0) }
+    let others = patterns.contains { raw.hasMatch(ofPattern: $0) }
     // `NAME=`, `NAME+=`, `NAME++` in arithmetic: only the assignment itself.
     let arithmeticSets = raw.matches(of: "(?<![A-Za-z0-9_$])" + name + #"[ \t]*(\+\+|--|[-+*/%]?=(?!=))"#)
     return others == false && arithmeticSets == 1

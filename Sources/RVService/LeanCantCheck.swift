@@ -19,7 +19,7 @@ extension LeanStops {
             rest = command[opening.end...]
         }
         let moves = #"\b(?:cd|pushd|popd|chdir)\b|(?:^|\s)-C\s|--git-dir|--work-tree|GIT_DIR|GIT_WORK_TREE|CDPATH"#
-        guard String(rest).contains(pattern: moves) == false,
+        guard String(rest).hasMatch(ofPattern: moves) == false,
               let folder = WorkingDirectory(validating: place),
               UndoRepository.isOutsideEveryRepository(folder.rawValue) == false
         else { return nil }

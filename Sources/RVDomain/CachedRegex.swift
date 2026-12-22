@@ -37,13 +37,15 @@ extension String {
         return start..<utf16.index(start, offsetBy: found.length)
     }
 
-    /// Whether `pattern` matches anywhere.
-    package func contains(pattern: String) -> Bool {
+    /// Whether `pattern` matches anywhere. Never an overload of `contains`:
+    /// `words.contains(where: text.contains)` would then pick this one and
+    /// read each word as a pattern.
+    package func hasMatch(ofPattern pattern: String) -> Bool {
         CachedRegex.regex(pattern)?.firstMatch(in: self, range: whole) != nil
     }
 
     /// `replacingOccurrences(of: pattern, with: template, options: .regularExpression)`.
-    package func replacing(pattern: String, with template: String) -> String {
+    package func replacingMatches(ofPattern pattern: String, with template: String) -> String {
         CachedRegex.regex(pattern)?.stringByReplacingMatches(in: self, range: whole, withTemplate: template) ?? self
     }
 }

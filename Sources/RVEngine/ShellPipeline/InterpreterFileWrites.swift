@@ -191,7 +191,7 @@ private enum ModeLiteral {
 
 private func classifyMode(_ expression: String) -> ModeLiteral {
     let text = expression.trimmed(.whitespaces)
-    if text.contains(pattern: #"^(?:File|IO)::RDONLY(?:\s*\|\s*(?:File|IO)::(?:BINARY|NONBLOCK|NOCTTY))*$"#) {
+    if text.hasMatch(ofPattern: #"^(?:File|IO)::RDONLY(?:\s*\|\s*(?:File|IO)::(?:BINARY|NONBLOCK|NOCTTY))*$"#) {
         return .readOnly
     }
     guard text.count >= 2, let quote = text.first, quote == "\"" || quote == "'", text.last == quote else {
@@ -351,7 +351,7 @@ private func nodeFsResidue(_ code: String) -> String {
         (nodeFsReceiver + #"\s*\.\s*("# + nodeReaderNames + #")\b"#, "$1"),
     ]
     for (pattern, template) in steps {
-        text = text.replacing(pattern: pattern, with: template)
+        text = text.replacingMatches(ofPattern: pattern, with: template)
     }
     return text
 }
@@ -387,7 +387,7 @@ private func withoutPlainImports(_ code: String) -> String {
     let specifier = #"(['"])(?!"# + nodeUnmodeledModules + #"\1)(?![^'"\n]*\.\.)(?:node:)?[@A-Za-z][\w@./-]*\1"#
     let clause = #"(?:[\w$]+\s*,?\s*)?(?:\{[^{}]*\}|\*\s*as\s+[\w$]+)?"#
     let pattern = #"(?<![\w$.])import\s*"# + clause + #"\s*(?:from\s*)?"# + specifier + #"\s*;?"#
-    return code.replacing(pattern: pattern, with: " ")
+    return code.replacingMatches(ofPattern: pattern, with: " ")
 }
 
 func nodeFileWrites(_ code: String) -> InterpreterWrites {
@@ -445,10 +445,10 @@ func rubyFileWrites(_ code: String) -> InterpreterWrites {
 func removingBenignEval(_ code: String, arithmeticLiterals: Bool, blockEval: Bool) -> String {
     var program = code
     if arithmeticLiterals {
-        program = program.replacing(pattern: #"eval\(\s*(["'])[0-9+\-*/%().\s]*\1\s*\)"#, with: "0")
+        program = program.replacingMatches(ofPattern: #"eval\(\s*(["'])[0-9+\-*/%().\s]*\1\s*\)"#, with: "0")
     }
     if blockEval {
-        program = program.replacing(pattern: #"\beval\s*\{"#, with: "{")
+        program = program.replacingMatches(ofPattern: #"\beval\s*\{"#, with: "{")
     }
     return program
 }

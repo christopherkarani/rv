@@ -67,11 +67,11 @@ enum SettingsMergePolicy {
     /// command: setup rewrites it without `--force`.
     static func legacyHookCommands(rvPath: String, interpreter: String, adapterPath: String) -> [String] {
         var forms = [
-            hookCommand(rvPath: rvPath, interpreter: interpreter, adapterPath: adapterPath),
             "RV_BINARY=\(ShellWord.quote(rvPath)) " + AdapterCommand.renderLegacy(adapterPath: adapterPath),
             "RV_BINARY=\(rvPath) \(AdapterCommand.legacyInterpreter) \(adapterPath)",
         ]
         if interpreter.hasPrefix("/") {
+            forms.append(hookCommand(rvPath: rvPath, interpreter: interpreter, adapterPath: adapterPath))
             forms.append(
                 "RV_BINARY=\(ShellWord.quote(rvPath)) "
                     + AdapterCommand.render(interpreter: interpreter, adapterPath: adapterPath, throughEnv: false)

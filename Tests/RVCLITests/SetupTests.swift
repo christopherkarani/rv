@@ -1819,7 +1819,7 @@ private func expectedClaudeHookCommand(
                 .last?["hooks"] as? [[String: Any]])?.first?["command"] as? String
         )
         #expect(command == expectedClaudeHookCommand(layout: layout))
-        #expect(command.contains("hook --host claude") == false)
+        #expect(command.contains("/old/rv") == false)
         let timeout = try #require(
             (try claudePreToolUseEntries(try claudeSettingsObject(at: layout.claudeSettings))
                 .last?["hooks"] as? [[String: Any]])?.first?["timeout"] as? Int

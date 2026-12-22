@@ -23,7 +23,7 @@ func sedScriptEffects(_ script: String) -> SedScriptEffects {
     // in it is read as arithmetic again (`L='a[$(cmd)]'` runs `cmd`): the
     // script stays unparseable (the command sets it to a number first:
     // `resolvingArithmeticLiterals`).
-    let numbered = script.replacing(pattern: #"\$\(\([0-9+\-*/% ]*\)\)"#, with: "1")
+    let numbered = script.replacingMatches(ofPattern: #"\$\(\([0-9+\-*/% ]*\)\)"#, with: "1")
     var scanner = SedScanner(chars: Array(numbered))
     scanner.run()
     return scanner.effects

@@ -259,7 +259,7 @@ private func tamperedEntry(matcher: String, timeout: Int) -> String {
 
     let antigravity = SharedMergeHost.antigravity
     let partial = antigravity.document(
-        currentEntry(host, matcher: antigravity.shellMatcher, timeout: antigravity.timeout)
+        currentEntry(antigravity, matcher: antigravity.shellMatcher, timeout: antigravity.timeout)
     )
     #expect(
         SettingsMergePolicy.inspectionState(of: partial, descriptor: antigravity.descriptor)

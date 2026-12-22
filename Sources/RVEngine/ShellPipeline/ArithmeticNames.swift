@@ -100,7 +100,7 @@ public func resolvingArithmeticLiterals(_ command: ShellCommand) -> ShellCommand
     var values: [String: String] = [:]
     for name in numbers {
         let escaped = NSRegularExpression.escapedPattern(for: name)
-        guard raw.contains(pattern: #"\bfor\s+"# + escaped + #"\b"#) == false,
+        guard raw.hasMatch(ofPattern: #"\bfor\s+"# + escaped + #"\b"#) == false,
               // swallow: no regex leaves this name unresolved, as for any unproven name
               let regex = CachedRegex.regex(#"(?<![A-Za-z0-9_$])"# + escaped + #"=([0-9]+)(?![0-9])"#)
         else { continue }
@@ -115,7 +115,7 @@ public func resolvingArithmeticLiterals(_ command: ShellCommand) -> ShellCommand
     for span in arithmeticBodies(chars).reversed() {
         var body = String(chars[span])
         for (name, value) in values {
-            body = body.replacing(pattern: #"\$?(?<![A-Za-z0-9_])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![A-Za-z0-9_])"#,
+            body = body.replacingMatches(ofPattern: #"\$?(?<![A-Za-z0-9_])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![A-Za-z0-9_])"#,
                 with: value)
         }
         chars.replaceSubrange(span, with: Array(body))
@@ -146,8 +146,8 @@ func arithmeticIsStatic(_ body: String, numbers: Set<String>) -> Bool {
     }
     chars = kept
     var text = String(chars).replacingOccurrences(of: "$((", with: " ((")
-    text = text.replacing(pattern: #"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"#, with: " $1 ")
-    text = text.replacing(pattern: #"\$([A-Za-z_][A-Za-z0-9_]*)"#, with: " $1 ")
+    text = text.replacingMatches(ofPattern: #"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"#, with: " $1 ")
+    text = text.replacingMatches(ofPattern: #"\$([A-Za-z_][A-Za-z0-9_]*)"#, with: " $1 ")
     guard text.contains(where: { "$`'\"[]#\\{}".contains($0) }) == false else { return false }
     // swallow: no regex means not proven static, which keeps the command checked
     guard let regex = CachedRegex.regex(#"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*"#) else {
@@ -253,5 +253,5 @@ private func loopDepthChange(_ piece: String) -> Int {
 /// A word that can set a name rv cannot see.
 private func hidesAssignment(_ text: String) -> Bool {
     let pattern = #"(?<![A-Za-z0-9_.\-])(?:eval|source|read|readarray|mapfile|declare|typeset|local|readonly|let|getopts|unset|printf\s+-v)(?![A-Za-z0-9_\-])|(?:^|[;&|(\n])\s*\.\s"#
-    return text.contains(pattern: pattern)
+    return text.hasMatch(ofPattern: pattern)
 }

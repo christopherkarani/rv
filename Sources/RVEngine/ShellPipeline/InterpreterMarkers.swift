@@ -8,6 +8,50 @@ import RVDomain
 
 /// True when `word` occurs in `code` delimited by non-identifier characters.
 func containsWord(_ code: String, _ word: String) -> Bool {
+    containsAnyWord(code, [word])
+}
+
+func containsAnyWord(_ code: String, _ words: [String]) -> Bool {
+    let bytes = Array(code.utf8)
+    // Plain ASCII, as most programs are: the same answer from the bytes.
+    guard bytes.allSatisfy({ $0 < 0x80 }) else { return words.contains { foundationContainsWord(code, $0) } }
+    return words.contains { word in
+        let word = Array(word.utf8)
+        return word.allSatisfy { $0 < 0x80 } && containsWord(ascii: bytes, word)
+    }
+}
+
+/// `foundationContainsWord` for ASCII text and an ASCII word.
+private func containsWord(ascii code: [UInt8], _ word: [UInt8]) -> Bool {
+    guard let first = word.first, code.count >= word.count else { return false }
+    var start = 0
+    let last = code.count - word.count
+    while start <= last {
+        guard code[start] == first, code[start..<(start + word.count)].elementsEqual(word) else {
+            start += 1
+            continue
+        }
+        let end = start + word.count
+        if start == 0 || isIdentifierByte(code[start - 1]) == false,
+           end == code.count || isIdentifierByte(code[end]) == false
+        {
+            return true
+        }
+        start = end
+    }
+    return false
+}
+
+private func isIdentifierByte(_ byte: UInt8) -> Bool {
+    switch byte {
+    case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+         UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "_"): true
+    default: false
+    }
+}
+
+/// The search by Foundation, for text outside ASCII.
+func foundationContainsWord(_ code: String, _ word: String) -> Bool {
     var searchStart = code.startIndex
     while let range = code.range(of: word, range: searchStart..<code.endIndex) {
         let before = range.lowerBound == code.startIndex
@@ -26,12 +70,8 @@ private func isIdentifierBoundary(_ character: Character?) -> Bool {
     return character.isLetter == false && character.isNumber == false && character != "_"
 }
 
-func containsAnyWord(_ code: String, _ words: [String]) -> Bool {
-    words.contains { containsWord(code, $0) }
-}
-
 func matches(_ code: String, pattern: String) -> Bool {
-    code.contains(pattern: pattern)
+    code.hasMatch(ofPattern: pattern)
 }
 
 // MARK: python
@@ -83,8 +123,8 @@ func pythonCodeCanSpawn(_ code: String) -> Bool {
     // Any remaining bare mention escapes the checks above: `x = os`, and
     // `from os import ...` (whose names are then called without the module).
     let bare = program
-        .replacing(pattern: "\\b(\(pythonGuardedModules))\\s*\\.\\s*\\w+", with: " ")
-        .replacing(pattern: #"\bimport\s+[\w.]+(\s*,\s*[\w.]+)*"#, with: " ")
+        .replacingMatches(ofPattern: "\\b(\(pythonGuardedModules))\\s*\\.\\s*\\w+", with: " ")
+        .replacingMatches(ofPattern: #"\bimport\s+[\w.]+(\s*,\s*[\w.]+)*"#, with: " ")
     return containsAnyWord(bare, pythonGuardedModules.split(separator: "|").map(String.init))
 }
 

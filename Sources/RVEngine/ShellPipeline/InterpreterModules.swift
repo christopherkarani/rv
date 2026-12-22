@@ -54,7 +54,7 @@ private func pythonImportedModules(_ program: String) -> [String]? {
             let words = statement[match].split(whereSeparator: \.isWhitespace)
             guard words.count >= 2 else { return nil }
             modules.append(topLevel(String(words[1])))
-        } else if statement.contains(pattern: #"^import\s+[A-Za-z_][\w.]*(\s+as\s+\w+)?(\s*,\s*[A-Za-z_][\w.]*(\s+as\s+\w+)?)*$"#) {
+        } else if statement.hasMatch(ofPattern: #"^import\s+[A-Za-z_][\w.]*(\s+as\s+\w+)?(\s*,\s*[A-Za-z_][\w.]*(\s+as\s+\w+)?)*$"#) {
             let list = statement.dropFirst("import".count)
             for item in list.split(separator: ",") {
                 guard let name = item.split(whereSeparator: \.isWhitespace).first else { return nil }
@@ -76,7 +76,7 @@ private func topLevel(_ dotted: String) -> String {
 private func rubyRequiredLibraries(_ program: String) -> [String]? {
     guard matches(program, pattern: #"\b(require_relative|load|autoload)\b"#) == false else { return nil }
     let plain = #"\brequire\s*\(?\s*(['"])([\w/-]+)\1\s*\)?"#
-    let residue = program.replacing(pattern: plain, with: " ")
+    let residue = program.replacingMatches(ofPattern: plain, with: " ")
     guard matches(residue, pattern: #"\brequire\b"#) == false else { return nil }
     // swallow: a pattern that does not compile reads as no plain requires, so the program stays limited.
     guard let regex = CachedRegex.regex(plain) else { return nil }

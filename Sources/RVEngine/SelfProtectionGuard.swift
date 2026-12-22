@@ -217,9 +217,9 @@ private func positionalShellScriptReachesRV(_ argv: [String], depth: Int) -> Boo
           argv[2].contains(xargsStdinWord) == false,
           argv[3...].contains(where: { $0.contains(xargsStdinWord) })
     else { return nil }
-    let script = argv[2].replacing(pattern: #"\$(?:[0-9@*]|\{[0-9@*]+\})"#, with: xargsStdinWord)
+    let script = argv[2].replacingMatches(ofPattern: #"\$(?:[0-9@*]|\{[0-9@*]+\})"#, with: xargsStdinWord)
     // Anything else naming parameters (`$#`, `${@:1}`, `shift`) is not modelled.
-    if script.contains("${") || script.contains(pattern: #"\bshift\b"#) { return true }
+    if script.contains("${") || script.hasMatch(ofPattern: #"\bshift\b"#) { return true }
     return scriptTakesStdin([script]) || splitStringTakesStdin([script])
         || launchedCommandHeads(script).contains { fed in
             fed.truncated || fed.head.contains(xargsStdinWord) || launchWeakens(fed, xargsDepth: depth + 1)

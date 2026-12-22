@@ -37,8 +37,14 @@ import Testing
                 for text in texts {
                     let found = text.range(of: pattern, options: .regularExpression)
                     #expect(text.firstRange(ofPattern: pattern) == found, "\(pattern) in \(text)")
-                    #expect(text.contains(pattern: pattern) == (found != nil))
-                    #expect(text.replacing(pattern: pattern, with: "<$0>")
+                    #expect(text.hasMatch(ofPattern: pattern) == (found != nil))
+                    // Linux Foundation empties the text for a pattern that does
+                    // not compile; ours leaves it to be judged.
+                    guard found != nil else {
+                        #expect(text.replacingMatches(ofPattern: pattern, with: "<$0>") == text)
+                        continue
+                    }
+                    #expect(text.replacingMatches(ofPattern: pattern, with: "<$0>")
                         == text.replacingOccurrences(of: pattern, with: "<$0>", options: .regularExpression))
                 }
             }
@@ -47,6 +53,6 @@ import Testing
 
     @Test func theCacheStaysBounded() {
         for index in 0..<(CachedRegex.limit + 10) { _ = CachedRegex.regex("name\(index)") }
-        #expect("name3".contains(pattern: "name3"))
+        #expect("name3".hasMatch(ofPattern: "name3"))
     }
 }

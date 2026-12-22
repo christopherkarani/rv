@@ -89,7 +89,7 @@ private func closingBrace(_ text: NSString, from start: Int) -> (Int, Int)? {
 private func plainBody(_ body: String, name: String) -> Bool {
     let banned = ["{", "}", "<<", "`", "$(", "${", "$@", "$*", "$#", "$0"]
     if banned.contains(where: body.contains) { return false }
-    if body.contains(pattern: #"\$[0-9][0-9]"#) { return false }
+    if body.hasMatch(ofPattern: #"\$[0-9][0-9]"#) { return false }
     let words = Set(body.split(whereSeparator: { ($0.isLetter || $0.isNumber || $0 == "_") == false }).map(String.init))
     // Quoted text never calls a function (`$(`, backquotes and `eval` are
     // refused above), so NAME may stand in a quoted argument (`s(){ sed
@@ -100,7 +100,7 @@ private func plainBody(_ body: String, name: String) -> Bool {
     if ["shift", "local", "return", "exit", "eval", "source", "set", "unset", "trap", "alias"].contains(where: words.contains) {
         return false
     }
-    if body.contains(pattern: #"(^|[;\n&|(]\s*)\.\s"#) { return false }
+    if body.hasMatch(ofPattern: #"(^|[;\n&|(]\s*)\.\s"#) { return false }
     return quotesClose(body)
 }
 
