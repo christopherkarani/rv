@@ -414,7 +414,9 @@ jobs:
     needs: gate
     if: needs.gate.outputs.hook == 'true'
     runs-on: macos-26
-    timeout-minutes: 60
+    # Release staging and the test build alone took 57 of the old 60 minutes
+    # on a slow hosted Mac, and the job was cut off in the middle of its tests.
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
 
