@@ -72,6 +72,7 @@ struct Upgrade: AsyncParsableCommand {
             steps: &steps, screen: screen,
             rows: RehearsalLive.rows(configDirectory: configDirectory, now: Date()),
             ask: RehearsalLive.ask(home: home, now: Date()),
+            askWithoutExceptions: RehearsalLive.ask(home: home, now: Date(), exceptions: false),
             isCore: RehearsalLive.isCore()
         )
         if status != 0 { throw ExitCode(status) }
@@ -136,6 +137,11 @@ struct Upgrade: AsyncParsableCommand {
         let moved: UpgradeSwitch.Moved
         do {
             moved = try switcher.move(to: target)
+        } catch is UpgradeSwitch.NotStarted {
+            // Nothing has moved: the version on is whole, and needs no way back.
+            steps.finish { _ in .stopped("Couldn't switch to \(target)") }
+            steps.dropGroup()
+            return ended(.putBack(why: "rv couldn't keep \(current) here first"), current: current, steps: &steps, ink: ink)
         } catch {
             // A half-placed version: the leaving one goes back as a whole.
             let (outcome, _) = switcher.prove(UpgradeSwitch.Moved(seconds: 0, setupStatus: 1), target: target)
@@ -212,6 +218,8 @@ struct Upgrade: AsyncParsableCommand {
     }
 
     static let installCommand = "curl -fsSL https://rykanv.com/install | sh"
+    /// The same install with install.sh's rehearsal left out.
+    static let installAnywayCommand = "curl -fsSL https://rykanv.com/install | RV_INSTALL_REHEARSE=0 sh"
 
     /// Paints the rehearsal and returns its exit status.
     static func rehearse(
@@ -219,17 +227,20 @@ struct Upgrade: AsyncParsableCommand {
         screen: RehearsalScreen,
         rows: (rows: [Rehearsal.Row], skipped: Int),
         ask: Rehearsal.Ask,
+        askWithoutExceptions: Rehearsal.Ask? = nil,
         isCore: (String) -> Bool,
         now: Date = Date()
     ) async -> Int32 {
-        let counter = UnfairLock<(done: Int64, total: Int64)?>(nil)
+        let counter = Locked<(done: Int64, total: Int64)?>(nil)
         steps.beginProgress(
             RehearsalScreen.progressWords, column: 14, cells: 10,
             progress: { counter.withLock { $0 } },
             tail: { done, total in screen.progressTail(done: done, total: total) }
         )
         let started = ContinuousClock.now
-        let report = await Rehearsal.run(rows: rows.rows, skipped: rows.skipped, ask: ask, isCore: isCore) { done, total in
+        let report = await Rehearsal.run(
+            rows: rows.rows, skipped: rows.skipped, ask: ask, askWithoutExceptions: askWithoutExceptions, isCore: isCore
+        ) { done, total in
             counter.withLock { $0 = (Int64(done), Int64(total)) }
         }
         let took = started.duration(to: .now)
@@ -237,6 +248,12 @@ struct Upgrade: AsyncParsableCommand {
         steps.finish { _ in screen.result(report, seconds: seconds) }
         for line in screen.changes(report, now: now) { steps.line(line, pause: 350_000_000) }
         for line in screen.lost(report, now: now) { steps.line(line, pause: 160_000_000) }
+        if report.safe == false {
+            // A release can drop a stop on purpose (a false positive): the
+            // owner may still take it, and nothing else says how.
+            steps.line()
+            steps.line(screen.ink.hint("Switch anyway:", command: installAnywayCommand))
+        }
         return report.safe ? 0 : lostCoreStop
     }
 }

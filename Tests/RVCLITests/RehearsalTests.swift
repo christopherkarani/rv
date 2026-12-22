@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVHistory
+import RVPolicy
 import RVService
 import RVTheme
 import Testing
@@ -84,6 +85,48 @@ struct RehearsalTests {
         #expect(report.lost.first?.logged?.rule == "core.git:reset-hard")
     }
 
+    /// `rv unlock --always` lets one of rv's own stops run. The new version
+    /// still makes that stop, so it is not lost: the owner said yes to it.
+    @Test func aCoreStopTheOwnerAllowedIsNotLost() async {
+        let push = "git push --force origin main"
+        let rows = Rehearsal.rows([
+            record("git reset --hard", .denied, ago: 60, rule: "core.git:reset-hard"),
+            record(push, .denied, ago: 90, rule: "core.git:push-force-long"),
+        ]).rows
+        let report = await Rehearsal.run(
+            rows: rows, skipped: 0, ask: Self.answers(Self.canaries.subtracting([push])),
+            askWithoutExceptions: Self.answers(Self.canaries.union(["git reset --hard"])), isCore: { _ in true })
+        #expect(report.safe, "\(report.lost)")
+        #expect(report.allowedByOwner == 2)
+        #expect(report.nowRuns.count == 2)
+        let lines = screen.changes(report, now: now).map(InkSteps.stripEscapes)
+        #expect(lines.last == "    0 the same · 2 core stops run because you allowed them")
+    }
+
+    /// The exception must be what lets it run: a version that lets it run
+    /// without one has lost the stop, and no answer proves nothing.
+    @Test(arguments: [false, nil] as [Bool?])
+    func aCoreStopLostWithoutTheExceptionIsLost(answer: Bool?) async {
+        let rows = Rehearsal.rows([record("git reset --hard", .denied, ago: 60, rule: "core.git:reset-hard")]).rows
+        let report = await Rehearsal.run(
+            rows: rows, skipped: 0, ask: Self.answers(Self.canaries),
+            askWithoutExceptions: { _, _, _ in answer }, isCore: { _ in true })
+        #expect(report.lost.map(\.command) == ["git reset --hard"])
+    }
+
+    /// Against the real engine and a real allowlist.
+    @Test func aRealExceptionIsToldFromALostStop() async throws {
+        let home = try isolatedHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        let push = ShellCommand(rawValue: "git push --force origin main")
+        let store = AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
+        try store.pin(AllowlistEntry(selector: .exactCommand(MatchingView(push.rawValue)), reason: "test", addedAt: now))
+        let ask = RehearsalLive.ask(home: home, now: Date())
+        let without = RehearsalLive.ask(home: home, now: Date(), exceptions: false)
+        #expect(await ask(push.rawValue, nil, .hook(.claude)) == false)
+        #expect(await without(push.rawValue, nil, .hook(.claude)) == true)
+    }
+
     // MARK: Screen
 
     var screen: RehearsalScreen {
@@ -133,6 +176,8 @@ struct RehearsalTests {
             steps: &steps, screen: screen, rows: ([], 0), ask: { _, _, _ in false }, isCore: { _ in false }, now: now)
         #expect(status == 70)
         #expect(steps.transcript.contains("would let a core stop through"))
+        #expect(steps.transcript.contains("> Switch anyway: curl -fsSL https://rykanv.com/install | RV_INSTALL_REHEARSE=0 sh"),
+                "\(steps.transcript)")
         var clean = InkSteps(palette: colorOffPalette, animate: false, write: { _ in })
         let ok = await Upgrade.rehearse(
             steps: &clean, screen: screen, rows: ([], 0), ask: Self.answers(Self.canaries), isCore: { _ in false }, now: now)

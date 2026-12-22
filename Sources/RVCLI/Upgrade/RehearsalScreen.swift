@@ -38,7 +38,7 @@ struct RehearsalScreen {
             return .watched("\(to) answers \(TryScreen.grouped(changed)) of your last \(TryScreen.grouped(report.asked)) commands differently")
         }
         var detail = report.asked == 0
-            ? "no commands logged in the last 7 days · every core stop still stops"
+            ? "no commands logged in the last 7 days · \(coreStops(report))"
             : "same answers on \(TryScreen.grouped(report.asked)) commands from your last 7 days"
         if report.skipped > 0 { detail += " · \(TryScreen.grouped(report.skipped)) cut short, not asked" }
         if let time = Ink.worthTiming(seconds) { detail += " " + time }
@@ -61,7 +61,7 @@ struct RehearsalScreen {
                 + ink.detail(was("ran", change, now: now))))
         }
         let hidden = report.nowRuns.count - shownRuns.count + report.nowStops.count - shownStops.count
-        var tail = "\(TryScreen.grouped(report.same)) the same · every core stop still stops"
+        var tail = "\(TryScreen.grouped(report.same)) the same · \(coreStops(report))"
         if hidden > 0 { tail = "and \(TryScreen.grouped(hidden)) more · " + tail }
         if report.skipped > 0 { tail += " · \(TryScreen.grouped(report.skipped)) cut short, not asked" }
         lines.append(margin + "  " + ink.detail(tail))
@@ -91,6 +91,16 @@ struct RehearsalScreen {
     }
 
     // MARK: Words
+
+    /// `every core stop still stops`, or how many the owner's own
+    /// exceptions let run.
+    private func coreStops(_ report: Rehearsal.Report) -> String {
+        switch report.allowedByOwner {
+        case 0: return "every core stop still stops"
+        case 1: return "1 core stop runs because you allowed it"
+        default: return "\(TryScreen.grouped(report.allowedByOwner)) core stops run because you allowed them"
+        }
+    }
 
     private func was(_ verb: String, _ change: Rehearsal.Change, now: Date) -> String {
         switch change.times {

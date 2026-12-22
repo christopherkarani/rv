@@ -128,6 +128,23 @@ struct VersionShelfTests {
         #expect(steps.transcript.contains("rv 0.4.1 is still guarding this Mac. Nothing changed."), "\(steps.transcript)")
     }
 
+    /// The switch stops before it moves a file when the version on can't be
+    /// kept first: rv is whole and says so, never that it is broken.
+    @Test func aVersionThatCantBeKeptChangesNothing() throws {
+        let home = try Home()
+        try home.stage(home.shelf.bin, version: "0.4.1")
+        try home.stage(home.shelf.root.appendingPathComponent("0.4.0"), version: "0.4.0")
+        // A file where the kept copy goes: shelving fails before any move.
+        let switcher = UpgradeSwitch(shelf: home.shelf, current: "../0.4.1", setup: { 0 }, proof: { .stopped(ms: 3) })
+        var steps = InkSteps(palette: colorOffPalette, animate: false, write: { _ in })
+        let status = Upgrade.paintSwitch(
+            to: "0.4.0", back: true, switcher: switcher, steps: &steps, screen: UpgradeScreen(ink: Ink(colorOffPalette)), now: Date())
+        #expect(status == 70)
+        #expect(home.body("rv-cli") == "rv-cli 0.4.1\n")
+        #expect(steps.transcript.contains("is still guarding this Mac. Nothing changed."), "\(steps.transcript)")
+        #expect(steps.transcript.contains("Install it again") == false, "\(steps.transcript)")
+    }
+
     @Test func listShowsTheVersionOnAndWhatGoesNext() {
         let now = Date()
         let lines = UpgradeScreen(ink: Ink(colorOffPalette)).list(
