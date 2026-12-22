@@ -1,5 +1,6 @@
 import Foundation
 import RVIPC
+import RVIsolation
 import Testing
 @testable import RVService
 

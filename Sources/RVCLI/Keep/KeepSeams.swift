@@ -13,6 +13,9 @@ struct KeyChecker: Sendable {
     static let timeout: TimeInterval = 8
 
     static let live = KeyChecker { probe, value in
+        #if RV_TEST_OWNER_PRESENCE
+        if let standIns = TestStandIns.current { return standIns.answer }
+        #endif
         guard let url = probe.url else { return .offline }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = "GET"
@@ -51,7 +54,10 @@ struct KeepClipboard: Sendable {
 
     static func current(environment: [String: String]) -> KeepClipboard {
         #if canImport(AppKit)
-        return .pasteboard
+        #if RV_TEST_OWNER_PRESENCE
+        if let standIns = TestStandIns(environment) { return .pasteboard(named: standIns.name) }
+        #endif
+        return .pasteboard()
         #else
         return LinuxClipboard.make(environment: environment)
         #endif

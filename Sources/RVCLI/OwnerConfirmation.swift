@@ -104,6 +104,10 @@ enum OwnerConfirmation {
             }
             return testAuthorization
         }
+        #if RV_TEST_OWNER_PRESENCE
+        // No sheet on the owner's screen: these runs hold only made-up keys.
+        if TestStandIns.current != nil { return testAuthorization }
+        #endif
         #if canImport(LocalAuthentication)
         if announce {
             CommandContext.writeStderr("Approve \"\(summary)\" with Touch ID or your password.\n")

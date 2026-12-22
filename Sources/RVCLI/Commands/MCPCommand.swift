@@ -2125,6 +2125,9 @@ struct MCPConnect: AsyncParsableCommand {
     }
 
     static func open(_ url: URL) {
+        #if RV_TEST_OWNER_PRESENCE
+        if TestStandIns.current != nil { return }
+        #endif
         #if os(macOS)
         let opener = "/usr/bin/open"
         #else

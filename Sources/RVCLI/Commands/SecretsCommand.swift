@@ -19,12 +19,19 @@ struct SecretsEnvironment: Sendable {
     var now: @Sendable () -> Date = { Date() }
 
     static func live(home: HomeDirectory) -> SecretsEnvironment {
-        SecretsEnvironment(
+        var live = SecretsEnvironment(
             configDirectory: RVPolicyPaths.configDirectory(home: home),
             resolver: .live(home: home.rawValue),
             keychain: .live,
             managed: ManagedRun.installed(home: home)
         )
+        #if RV_TEST_OWNER_PRESENCE
+        if let standIns = TestStandIns.current {
+            live.resolver = standIns.resolver(live.resolver)
+            live.keychain = standIns.writer(live.keychain)
+        }
+        #endif
+        return live
     }
 }
 

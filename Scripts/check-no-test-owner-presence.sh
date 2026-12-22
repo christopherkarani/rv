@@ -17,7 +17,7 @@ set -euo pipefail
 
 # Not the bare type name TestOwnerPresence: a debug binary names the source
 # file TestOwnerPresence.swift in its debug info even when it compiled to nothing.
-MARKERS="rv-test-owner-presence RV_TEST_OWNER_PASSWORD TestOwnerPasswordChecker"
+MARKERS="rv-test-owner-presence RV_TEST_OWNER_PASSWORD TestOwnerPasswordChecker RV_TEST_STANDINS"
 
 if [[ $# -eq 0 ]]; then
   printf 'usage: %s FILE|DIRECTORY...\n' "$0" >&2

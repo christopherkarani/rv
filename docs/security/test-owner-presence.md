@@ -77,10 +77,10 @@ RV_TEST_OWNER_PRESENCE=1 swift build --scratch-path .build/test-owner-presence
 ## The release guard
 
 `Scripts/check-no-test-owner-presence.sh` reads binaries as bytes and fails
-if any carries one of three markers the feature always leaves, stripped or
+if any carries one of four markers the feature always leaves, stripped or
 not: the string `rv-test-owner-presence`, the string
-`RV_TEST_OWNER_PASSWORD`, and the type name `TestOwnerPasswordChecker`
-(Swift keeps type names in its metadata). `Scripts/release.sh` runs it over
+`RV_TEST_OWNER_PASSWORD`, the string `RV_TEST_STANDINS`, and the type name
+`TestOwnerPasswordChecker` (Swift keeps type names in its metadata). `Scripts/release.sh` runs it over
 the whole stage before signing, so the release workflow fails on a stage
 that has it. `Scripts/test-owner-presence-e2e.sh` checks that the guard
 does fail on a test build, so a guard that stopped finding the markers
@@ -110,6 +110,29 @@ throwaway `HOME` and `XDG_RUNTIME_DIR`, it runs the real rvd and rv:
 - a normal rvd given the variable, with the test build's rv sending the
   password, approves nothing: the refusal is rvd's login-password check,
   not the CLI's "needs a terminal", so the normal rvd was really asked.
+
+## Stand-ins for the key screens
+
+The same build, given `RV_TEST_STANDINS=<label>`, drives `rv keys add`,
+`remove`, `rotate`, copy and the first-run sign-ins on a Mac somebody uses.
+It never touches what is theirs: the clipboard is the pasteboard
+`rv.test.<label>`, values go to Keychain items under the service
+`rv.test.<label>.rv.secrets`, no browser opens, no provider is asked
+(`RV_TEST_STANDINS_ANSWER` picks `rejected` or `offline`; otherwise the key
+works), and the owner check passes with no Touch ID sheet. Use it with a
+throwaway `HOME` and made-up keys. `Sources/RVCLI/TestStandIns.swift` has it.
+
+A build without it ignores the variable and would use the real clipboard,
+so check the binary first:
+
+```
+Scripts/test-standins.sh check .build/test-owner-presence/debug/rv
+Scripts/test-standins.sh copy shots "made-up key"
+HOME=$(mktemp -d) RV_TEST_STANDINS=shots .build/test-owner-presence/debug/rv keys add stripe
+Scripts/test-standins.sh clean shots
+```
+
+It does not prove Touch ID, or the general pasteboard: those need the owner.
 
 ## Why this keeps the trust model
 
