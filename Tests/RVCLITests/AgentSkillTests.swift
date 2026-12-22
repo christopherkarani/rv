@@ -418,7 +418,10 @@ struct AgentSkillContentTests {
     func humanAndNeverLists() {
         let named = Self.commands(in: AgentSkill.text)
         let human = named.filter { $0.bucket == .human }
-        #expect(human.map(\.text).contains("rv allow-once <code>"))
+        // rv has no codes to redeem or wait for (`NoCodes.line`).
+        for retired in ["rv unlock", "rv allow-once", "rv wait"] {
+            #expect(AgentSkill.text.contains(retired) == false, "retired: \(retired)")
+        }
         #expect(human.map(\.text).contains("rv egress approve <id>"))
         // The section says rv blocks agents from these: it must be true.
         for command in human {

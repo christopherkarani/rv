@@ -197,7 +197,7 @@ struct BoxLandingTests {
         let world = try World(original: ["a.txt": "one\n"], agent: [:])
         let layout = try #require(BoxVMHomecoming.layout(configDirectory: world.config, workspace: world.box))
         try FileManager.default.createDirectory(atPath: layout.homecoming, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: layout.homecomingArchive, contents: Data(repeating: 7, count: 700))
+        _ = FileManager.default.createFile(atPath: layout.homecomingArchive, contents: Data(repeating: 7, count: 700))
         #expect(BoxVMHomecoming.bringHome(layout: layout, boxRoot: world.box)?.contains("could not") == true)
         guard case .landed = BoxLanding.run(world.machine()) else {
             Issue.record("expected a landing")

@@ -151,7 +151,7 @@ struct BoxHomeProofTests {
     @Test func anAgentStartThatCantBeRecordedIsRefused() throws {
         let box = try Box()
         try FileManager.default.removeItem(atPath: box.layout.homecoming)
-        FileManager.default.createFile(atPath: box.layout.homecoming, contents: nil)
+        _ = FileManager.default.createFile(atPath: box.layout.homecoming, contents: nil)
         #expect(BoxHomeProof.agentStarts(layout: box.layout) == false)
     }
 

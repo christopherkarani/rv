@@ -274,11 +274,6 @@ MODULE_LAYERS = {
     "rv-terminal-probe": 9, "rv-workspace-host": 9,
 }
 
-# Layers agreed for modules an open PR adds (RVIsolationCore: #792). They may be
-# missing from Sources/, so that PR and this check can merge in either order.
-# Drop the name here once its directory is on main.
-COMING_MODULES = {"RVIsolationCore"}
-
 # Third-party and UI frameworks that only some modules may import, so a core
 # module can't grow a UI, argument-parsing or terminal dependency by accident.
 EXTERNAL_HOMES = {
@@ -312,7 +307,7 @@ def check_module_layers(_: bool) -> list[str]:
                         errors.append(f"{rel(p)}:{n}: {module} (layer {layer}) imports {target} (layer {MODULE_LAYERS[target]}) — import only lower layers; move the shared type down (usually to RVDomain)")
                 elif name in EXTERNAL_HOMES and module not in EXTERNAL_HOMES[name]:
                     errors.append(f"{rel(p)}:{n}: {module} imports {name}, which only {sorted(EXTERNAL_HOMES[name])} may import")
-    for stale in sorted(set(MODULE_LAYERS) - set(modules) - COMING_MODULES):
+    for stale in sorted(set(MODULE_LAYERS) - set(modules)):
         errors.append(f"MODULE_LAYERS lists {stale}, which is not a directory under Sources/ — remove it")
     return errors
 

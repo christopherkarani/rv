@@ -64,7 +64,7 @@ import Testing
 
         func step(_ line: String) -> Int32 {
             let plan = root.appendingPathComponent("plan-\(UUID().uuidString)").path
-            FileManager.default.createFile(atPath: plan, contents: Data((line + "\n").utf8))
+            _ = FileManager.default.createFile(atPath: plan, contents: Data((line + "\n").utf8))
             return BoxLandedSettleTests.run(BoxLandedSettleTests.guestInit, [plan], path: stubs)
         }
 

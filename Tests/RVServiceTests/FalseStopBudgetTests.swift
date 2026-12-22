@@ -113,8 +113,8 @@ enum FalseStopProfile: String, CaseIterable, Sendable, CustomTestStringConvertib
     /// when a fix frees one; never raise it to turn a matcher change green.
     var maximumStops: Int {
         switch self {
-        case .lean: 24
-        case .full: 32
+        case .lean: 14
+        case .full: 22
         }
     }
 

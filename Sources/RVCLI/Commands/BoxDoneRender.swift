@@ -48,6 +48,7 @@ enum BoxDoneRender {
         }
         lines += review.yours.map { yoursLine($0, ink: ink) }
         lines += review.refused.map { refusedLine($0, ink: ink) }
+        lines += review.checkouts.map { checkoutLine($0, ink: ink) }
         if let line = buildOutputLine(review.buildOutput) { lines.append(ink.detail(line)) }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -124,6 +125,13 @@ enum BoxDoneRender {
             return line("you removed it outside the box · it stays removed")
         }
         return line("you changed it outside the box · yours stays")
+    }
+
+    /// `◐ .worktrees/fix/ a git worktree · its commits come home, its
+    /// uncommitted files stay in the box`.
+    static func checkoutLine(_ relative: String, ink: Ink = Ink(colorOffPalette)) -> String {
+        "  \(ink.watched) \(DisplayedText.field(relative))/ "
+            + ink.detail("a git worktree · its commits come home, its uncommitted files stay in the box")
     }
 
     static func refusedLine(_ change: BoxPathChange, ink: Ink = Ink(colorOffPalette)) -> String {

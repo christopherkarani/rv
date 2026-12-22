@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Fixed
 
 - A database client's heredoc no longer hides the client's own shell escapes. `mysql <<EOF` holding `system rm -rf ~` (also `\!`, `pager`; psql `\!`, `\g |cmd` and backticks; sqlite and duckdb `.shell`, `.system`, `.output |cmd`, short names included; sqlcmd `!!`) is judged as the command it runs. Plain SQL in a heredoc still runs without a stop. Escapes rv cannot read (`.load`, `COPY … PROGRAM`, mongo program runners, an escape with an open quote) stop.
+- A command that lists your secret files stops again when its output is piped on over a line break (`ls ~/.ssh |` with `xargs cat` on the next line), and a shell function called by a quoted name is read before it runs.
+- `rv undo` keeps the landed files it replaces, and box work that did not reach your Mac is never recorded as landed: the receipt says when some edits, or the uncommitted files of a git worktree the agent made, are still in the box.
+- A box rests only when nothing in it is working, rv never boots a second VM on a box that is still booting, and `rv box close --all` leaves a box another window is starting.
+- Raising the daily `rv usage` line asks you again even when an earlier raise is still in force, and an agent can't close a box, turn `rv review` off or run an upgrade.
+- The skill rv gives your agents no longer teaches unlock codes: a stopped command is yours to run.
 
 ## [0.3.3] - 2026-12-21
 
@@ -35,7 +40,7 @@ The box release. Your agents run in their own small Linux VM on your Mac with yo
 
 ### Changed
 
-- What rv can't read runs after a copy instead of stopping. A script, inline program or shell arithmetic rv can't follow runs once rv has kept a copy of what it could change, and `rv undo` puts it back. Only what a copy can't take back still stops (deleting your home folder, rewriting main on the remote, wiping a disk and the like). On a replay of real agent commands, false stops fell again, round after round.
+- What rv can't read runs after a copy instead of stopping. A script, inline program or shell arithmetic rv can't follow runs once rv has kept a copy of what it could change, and `rv undo` puts it back. Only what a copy can't take back still stops (deleting your home folder, writes outside the project, cloud and database deletes, ignored files rv can't copy, rewriting main on the remote, wiping a disk and the like). On a replay of real agent commands, false stops fell again, round after round.
 - One plain stop card everywhere: what would have happened and what to do instead. No asks and no unlock codes: if you meant a stopped command, run it yourself in your own terminal. `rv unlock`, `rv allow-once` and `rv wait` now only say so.
 - One look across the CLI: every screen opens with the rv header, next steps start with a grey `>`, errors drop the `rv:` prefix, and times show only for work of 100 ms or more.
 - Scripts and CI: pass `--json`. Piped output, and output under `CI`, is now the same text a person sees; without a flag it used to switch to JSON (`rv test`, `rv why`, `rv doctor` and the rest). `rv service status` piped prints `state running`, not `state=running`.
@@ -48,7 +53,7 @@ The box release. Your agents run in their own small Linux VM on your Mac with yo
 
 ### Removed
 
-- The Windows preset and Windows-only packs. rv doesn't support Windows.
+- The Windows preset and Windows-only packs. rv doesn't support Windows. A config that names the preset keeps its 26 other packs.
 
 ### Security
 

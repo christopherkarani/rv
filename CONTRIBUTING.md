@@ -90,8 +90,11 @@ write the change. A skipped check counts as a failure.
 - A failed test in the blocking Swift runs gets one more run alone
   ([`Scripts/ci-retry-failed.py`](Scripts/ci-retry-failed.py)). If it
   passes then, the check stays green with a "flaky test" warning naming
-  it; a test that fails twice fails the check. A crash, a watchdog kill or
-  more than 8 failures get no second run.
+  it; a test that fails twice fails the check. A crash, a watchdog kill,
+  more than 8 failures, or a failed verdict test get no second run: a
+  verdict that flips is a bug. Verdict tests are everything in the modules
+  `NO_RETRY_MODULES` lists in that script (engine, packs, policy, corpus,
+  service, domain and hooks), except the suites in `RETRY_SUITES`.
 - To re-run a PR's failed checks without the Actions page (agents get 403
   there), add the `ci:retry` label. [`ci-retry.yml`](.github/workflows/ci-retry.yml)
   re-runs the failed jobs of the PR head's latest failed run of each

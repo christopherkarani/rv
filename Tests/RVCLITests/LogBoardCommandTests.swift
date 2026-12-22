@@ -81,7 +81,7 @@ struct LogBoardCommandTests {
 
     /// `rv log 1` names the same run in every form, and two runs under one
     /// prefix are listed, not called missing.
-    @Test func everyFormReadsTheSameWord() async throws {
+    @Test func everyFormReadsTheSameWord() throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         let log = DecisionLog(configDirectory: RVPolicyPaths.configDirectory(home: home))
@@ -95,24 +95,24 @@ struct LogBoardCommandTests {
             row(200, .allowed, "git status", "41955aaa"),
             row(100, .denied, "git clean -fdx", "bfef173c", rule: "core.git:clean-force"),
         ] { log.append(record, now: now) }
-        func run(_ args: [String]) async throws -> (stdout: String, stderr: String) {
+        func run(_ args: [String]) throws -> (stdout: String, stderr: String) {
             let out = CLIOutputCapture()
-            try await withCLIProcess(home: home, output: out) {
+            try withCLIProcess(home: home, output: out) {
                 do { try Log.parse(args).run() } catch is ExitCode {}
             }
             return (out.stdout, out.stderr)
         }
-        let json = try await run(["1", "--json"])
+        let json = try run(["1", "--json"])
         #expect(json.stdout.contains("git clean -fdx"), "\(json.stdout)\(json.stderr)")
-        let filtered = try await run(["3", "--rule", "core.git"])
+        let filtered = try run(["3", "--rule", "core.git"])
         #expect(filtered.stdout.contains("git reset --hard"), "\(filtered.stdout)\(filtered.stderr)")
-        let shared = try await run(["419"])
+        let shared = try run(["419"])
         #expect(shared.stderr.contains("419 starts 2 runs"), "\(shared.stderr)")
         #expect(shared.stderr.contains("rv log 41907"), "\(shared.stderr)")
-        let missing = try await run(["zz9", "--json"])
+        let missing = try run(["zz9", "--json"])
         #expect(missing.stderr.contains("No run zz9"), "\(missing.stderr)")
         // A run on the board that stopped nothing is empty, not missing.
-        let quiet = try await run(["2", "--json"])
+        let quiet = try run(["2", "--json"])
         #expect(quiet.stderr.isEmpty, "\(quiet.stderr)")
     }
 

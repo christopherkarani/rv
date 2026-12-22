@@ -640,4 +640,4 @@ public enum MCPSandbox {
     static func profileFailure(server: String, reason: String) -> MCPLaunchError {
         .sandbox("could not build the sandbox profile for MCP server \(MCPDisplayedText.field(server)): \(reason)")
     }
-
+}
