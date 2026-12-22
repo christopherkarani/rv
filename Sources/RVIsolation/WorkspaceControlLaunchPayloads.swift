@@ -20,6 +20,24 @@ struct LaunchRuntimePayload: Sendable, Equatable {
     /// Ordered exactly like the legacy handler: executable, profile, hook,
     /// command, IO. The profile lookup precedes hook/command/IO selection,
     /// so a doubly-faulty message reports resourceProfileUnavailable.
+    /// As `parse`, but a profile ID the host's copy of the policy doesn't
+    /// know is looked up once more in the owner's current policy, read
+    /// through the same checked loader: a profile `rv codex` wrote after
+    /// the host started (the box `rv claude` opened). Nothing else widens:
+    /// an ID still unknown refuses as before.
+    static func parse(
+        _ fields: WorkspaceControlRequestPayload.Launch,
+        resourcePolicy: RuntimeResourcePolicy,
+        reloading reload: (@Sendable () -> RuntimeResourcePolicy?)?,
+        project: String
+    ) -> Result<LaunchRuntimePayload, WorkspaceControlCode> {
+        let first = parse(fields, resourcePolicy: resourcePolicy, project: project)
+        guard case .failure(.resourceProfileUnavailable) = first, fields.resourceProfileID != nil,
+            let reloaded = reload?()
+        else { return first }
+        return parse(fields, resourcePolicy: reloaded, project: project)
+    }
+
     static func parse(
         _ fields: WorkspaceControlRequestPayload.Launch,
         resourcePolicy: RuntimeResourcePolicy,

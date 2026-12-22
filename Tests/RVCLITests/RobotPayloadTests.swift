@@ -77,29 +77,34 @@ private func object(from stdout: String) throws -> [String: Any] {
     #expect(json["decision"] as? String == "deny")
     #expect(json["explanation"] == nil)
     #expect(json["next_action"] == nil)
+    // The stop card's plain words (the one look): never a pack's raw text.
+    #expect(json["harm"] as? String == "throws away changes you haven't committed")
     #expect(
         trimOneNewline(deny.stdout)
-            == #"{"decision":"deny","pack_id":"core.git","reason":"git reset --hard destroys uncommitted changes","rule_id":"core.git:reset-hard","schema":"rv.test.v1"}"#
+            == #"{"decision":"deny","harm":"throws away changes you haven't committed","pack_id":"core.git","reason":"git reset --hard destroys uncommitted changes","rule_id":"core.git:reset-hard","schema":"rv.test.v1"}"#
     )
 }
 
 @Test func testRobot_stdoutKeepsStableTestSchemaAndBytes() throws {
     let allow = try renderRobot(kind: .test, result: EvaluationResult(outcome: .plain), command: "git status")
     #expect(allow.exitCode == 0)
+    // An allow has no harm key.
     #expect(trimOneNewline(allow.stdout) == #"{"decision":"allow","schema":"rv.test.v1"}"#)
 
     let deny = try renderRobot(kind: .test, result: denyResult(), command: "git reset --hard")
     #expect(deny.exitCode == 1)
     #expect(
         trimOneNewline(deny.stdout)
-            == #"{"decision":"deny","pack_id":"core.git","reason":"git reset --hard destroys uncommitted changes","rule_id":"core.git:reset-hard","schema":"rv.test.v1"}"#
+            == #"{"decision":"deny","harm":"throws away changes you haven't committed","pack_id":"core.git","reason":"git reset --hard destroys uncommitted changes","rule_id":"core.git:reset-hard","schema":"rv.test.v1"}"#
     )
 }
 
 @Test func commandRunRobot_encodesPresentationPayloads() throws {
     let result = denyResult()
     let testOut = try renderRobot(kind: .test, result: result, command: "git reset --hard")
-    let testJSON = try RobotDocument.test(testRobotPayload(from: result)).render()
+    var testPayload = testRobotPayload(from: result)
+    testPayload.harm = "throws away changes you haven't committed"
+    let testJSON = try RobotDocument.test(testPayload).render()
     #expect(trimOneNewline(testOut.stdout) == testJSON)
 
     let model = explainViewModel(
@@ -107,7 +112,9 @@ private func object(from stdout: String) throws -> [String: Any] {
         command: ShellCommand(rawValue: "git reset --hard")
     )
     let explainOut = try renderRobot(kind: .explain, result: result, command: "git reset --hard")
-    let explainJSON = try RobotDocument.explain(explainRobotPayload(from: model)).render()
+    var explainPayload = explainRobotPayload(from: model)
+    explainPayload.harm = "throws away changes you haven't committed"
+    let explainJSON = try RobotDocument.explain(explainPayload).render()
     #expect(trimOneNewline(explainOut.stdout) == explainJSON)
 }
 

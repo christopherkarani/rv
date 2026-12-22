@@ -12,11 +12,11 @@ struct CommandContextTests {
         #expect(CommandContext.requested(json: true, robot: true) == .robot)
     }
 
-    @Test func homeMissingText_matchesHistoricalStanza() {
-        #expect(CommandContext.homeMissingText(command: "blocks") == "rv blocks: HOME is not set\n")
-        #expect(CommandContext.homeMissingText(command: "policy show") == "rv policy show: HOME is not set\n")
-        #expect(CommandContext.homeMissingText(command: "setup") == "rv setup: HOME is not set\n")
-        #expect(CommandContext.homeMissingText(command: "uninstall") == "rv uninstall: HOME is not set\n")
+    @Test func homeMissingText_isOneLookErrorForEveryCommand() {
+        #expect(CommandContext.homeMissingText(command: "blocks").contains("HOME is not set, so rv cannot find its folder."))
+        #expect(CommandContext.homeMissingText(command: "policy show").contains("HOME is not set, so rv cannot find its folder."))
+        #expect(CommandContext.homeMissingText(command: "setup").contains("HOME is not set, so rv cannot find its folder."))
+        #expect(CommandContext.homeMissingText(command: "uninstall").contains("HOME is not set, so rv cannot find its folder."))
     }
 
     @Test func requireHome_throwsExit1WhenMissing() throws {
@@ -54,11 +54,10 @@ struct CommandContextTests {
         #expect(ctx.home == home)
         #expect(ctx.tty == TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: true))
         #expect(ctx.requested == .automatic)
-        // Preserved contract split: CI forces the appearance to robot, while
-        // the explicit-flags bit stays false (historical `format.json ||
-        // format.robot` behavior for JSON-or-plain-text commands).
-        #expect(ctx.appearance == .robot)
-        #expect(ctx.isRobot)
+        // The one look (2026-12-20): CI gets the words a person sees with no
+        // colour; JSON only with an explicit --json / --robot.
+        #expect(ctx.appearance == .pretty(colorOffPalette))
+        #expect(ctx.isRobot == false)
         #expect(ctx.explicitRobot == false)
     }
 

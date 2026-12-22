@@ -24,6 +24,7 @@ struct AuditReasonCodeTests {
         (.egressBinaryMismatch, "rv.egress.binary-mismatch"),
         (.egressUnattributedPeer, "rv.egress.unattributed-peer"),
         (.egressSNIMismatch, "rv.egress.sni-mismatch"),
+        (.egressBudgetSpent, "rv.egress.budget-spent"),
         (.egressDeniedOther, "rv.egress.denied-other"),
         (.egressObservedDeniedPolicy, "rv.egress.observed-denied-policy"),
         (.egressObservedOther, "rv.egress.observed-other"),

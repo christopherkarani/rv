@@ -23,10 +23,11 @@ struct SetupDryRunTests {
         let text = SetupDryRun.text(
             snapshot: snapshot(paths, claude: .absentFile(claude), cursor: .occupied(cursor)),
             paths: paths, force: false, observe: false)
-        #expect(text.hasPrefix("rv setup --dry-run: nothing was written."))
-        #expect(text.contains("claude       write    ~/"))
+        #expect(text.hasPrefix("rv setup · dry run · nothing was written\n"))
+        #expect(text.contains("  ● Claude        write    ~/"))
         #expect(text.contains("holds another hook; --force"))
-        #expect(text.contains("grok         skip     not installed"))
+        #expect(text.contains("  ○ Grok          skip     not installed"))
+        #expect(text.hasSuffix("> Apply it: rv setup\n"))
         #expect(text.contains("and start rvd"))
         #expect(text.contains("guard.mode") == false)
         #expect(text.contains(home.rawValue) == false)

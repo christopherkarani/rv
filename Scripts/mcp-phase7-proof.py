@@ -453,7 +453,7 @@ if sys.platform != "darwin":
     # is imported and the token is printed and written nowhere.
     code, out = pty_run(["mcp", "import", "--host", "cursor", "--server", "keyed"], OWNER)
     step("7.1 import keyed on Linux: no secret store, nothing imported, nothing leaked",
-         code != 0 and "could not store KEYED_AUTHORIZATION" in out and "nothing imported" in out
+         code != 0 and "Could not store KEYED_AUTHORIZATION" in out and "nothing imported" in out
          and TOKEN not in out + open(f"{CONFIG}/mcp.json").read(), last_line(out))
 r = rv("mcp", "import", "--host", "cursor", "--server", "hosted", "--server", "legacy")
 step("7.1 import without the owner present writes nothing", r.returncode != 0 and "nothing imported" in r.stderr, last_line(r.stderr))
@@ -539,10 +539,10 @@ if HOST_CAGES:
     # Where the cage is enforced (macOS, Linux with Landlock ABI 4 and
     # seccomp) a local server needs a sandbox with the network closed.
     r = rv("mcp", "serve", "--server", "bare")
-    step("7.4 a local server without a sandbox is refused", "not starting MCP server bare: sandbox: bare needs a sandbox" in r.stderr,
+    step("7.4 a local server without a sandbox is refused", "Not starting MCP server bare: sandbox: bare needs a sandbox" in r.stderr,
          r.stderr.strip()[:140])
     r = rv("mcp", "serve", "--server", "open")
-    step("7.4 open network is refused", "not starting MCP server open: sandbox: open stays off the network" in r.stderr,
+    step("7.4 open network is refused", "Not starting MCP server open: sandbox: open stays off the network" in r.stderr,
          r.stderr.strip()[:140])
     g = Gateway(args=["--server", "proxied"])
     reply = g.call(43, "query", {"sql": "caged"})

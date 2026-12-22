@@ -71,15 +71,15 @@ enum HookDaemonFallback {
         }
     }
 
-    /// Why, in under ten words; the C client prints the same.
+    /// Why, in plain words: the card's headline; the C client prints the same.
     static func why(for failure: HookDaemonFailure) -> String {
         switch failure {
-        case .unreachable: "rv's daemon was down, so this command was stopped."
-        case .timeout: "rv's daemon was slow, so this command was stopped."
-        case .untrusted: "rv's daemon failed its identity check"
-        case .protocol: "rv's daemon sent a reply rv cannot read"
-        case .connection: "rv lost its daemon before a verdict"
-        case .stopped: "rvd stopped or crashed after it last ran"
+        case .unreachable: "rv wasn't running, so nothing ran"
+        case .timeout: "rv was too slow to answer, so nothing ran"
+        case .untrusted: "rv's background service failed its identity check"
+        case .protocol: "rv's background service sent a reply rv can't read"
+        case .connection: "rv lost its connection before it answered"
+        case .stopped: "rv's background service stopped or crashed"
         }
     }
 
@@ -105,16 +105,16 @@ enum HookDaemonFallback {
         }
     }
 
-    /// The stop for `failure`, in the shape every stop has (B1): no command
-    /// (the hook never read one), the rule id, why, and the owner's step.
+    /// The stop for `failure`, in the card's shape: no command (the hook
+    /// never read one), why, and the agent's step (retry once for a down or
+    /// slow rvd, else the owner's fix). The rule id rides only in JSON.
     static func notice(for failure: HookDaemonFailure, owner: OwnerName) -> StopNotice {
-        StopNotice(
-            subject: nil,
-            rule: rule(for: failure),
-            why: why(for: failure),
-            who: ownerRunsLine(fix(for: failure), owner: owner),
-            again: again(for: failure)
-        )
+        let fix = fix(for: failure)
+        let who = again(for: failure).map { "\($0) If it stops again, ask \(owner.spoken) to run  \(fix)." }
+            ?? ownerRunsLine(fix, owner: owner)
+        return StopNotice(
+            subject: nil, rule: rule(for: failure), why: why(for: failure), who: who,
+            you: ownerRunsYouLine(fix))
     }
 
     /// The stop text for `failure`.
@@ -212,7 +212,7 @@ enum HookDaemonFallback {
     }
 
     private static func deny(host: HookHost, message: String) -> HookWire {
-        productionHostCodec(host).encodeDeny(reason: message, rule: nil, next: .none)
+        productionHostCodec(host).encodeDeny(reason: message, rule: nil)
     }
 
     private static func ask(host: HookHost, message: String) -> HookWire? {
@@ -228,36 +228,37 @@ enum HookDaemonFallback {
 /// symlink) owned by this uid, not group- or world-writable, at most
 /// `configMaxBytes`, and selects observe for `host`.
 enum HookObserveFallback {
-    static let configMaxBytes = 1024 * 1024
+    static let configMaxBytes = ObserveAllSwitch.configMaxBytes
 
     /// Same sentence as the C constant (pinned by HookDaemonFallbackTests).
     static let message =
         "RV observe mode: daemon unavailable, so this call was allowed without being checked or logged. Run `rv doctor`."
 
     @Sendable static func live(host: HookHost) -> Bool {
-        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { return false }
+        guard let data = ownerConfig() else { return false }
+        return applies(data, host: host)
+    }
+
+    /// The owner's config.json bytes under the passwd home, when every
+    /// file check holds; nil otherwise. Shared with `HookObserveAll`.
+    static func ownerConfig() -> Data? {
+        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { return nil }
         let home = String(cString: dir)
-        guard home.hasPrefix("/") else { return false }
-        return applies(
-            configFile: home + "/.config/rv/config.json",
-            managedDirectory: ManagedPolicyLocation.installedDirectory,
-            host: host
-        )
+        guard home.hasPrefix("/") else { return nil }
+        return ownerConfig(
+            configFile: home + "/.config/rv/config.json", managedDirectory: ManagedPolicyLocation.installedDirectory)
+    }
+
+    static func ownerConfig(configFile: String, managedDirectory: String) -> Data? {
+        ObserveAllSwitch.ownerConfig(configFile: configFile, managedDirectory: managedDirectory)
     }
 
     static func applies(configFile: String, managedDirectory: String, host: HookHost) -> Bool {
-        var info = stat()
-        guard lstat(managedDirectory, &info) != 0, errno == ENOENT else { return false }
-        let fd = open(configFile, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { return false }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        guard fstat(fd, &info) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              info.st_uid == getuid(),
-              (info.st_mode & mode_t(S_IWGRP | S_IWOTH)) == 0,
-              info.st_size >= 0, info.st_size <= configMaxBytes,
-              let data = try? handle.readToEnd(), data.count == Int(info.st_size)
-        else { return false }
+        guard let data = ownerConfig(configFile: configFile, managedDirectory: managedDirectory) else { return false }
+        return applies(data, host: host)
+    }
+
+    private static func applies(_ data: Data, host: HookHost) -> Bool {
         // A pause never steps the fallback aside: with rvd down there is no
         // ObserveFloor, so an agent could extend the pause or edit rv's
         // config unchecked. Agents' temporary blocks still apply (they only

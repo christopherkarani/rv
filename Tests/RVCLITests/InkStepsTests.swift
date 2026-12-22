@@ -32,6 +32,35 @@ final class InkSink: Sendable {
         #expect(out.text.contains("\u{1B}") == false)
     }
 
+    /// Without motion a group's steps stay and the summary follows; with
+    /// motion they fold into the one line. A dropped group leaves its steps
+    /// as they are and clears the tab's bar (`rv protect` when rvd is down).
+    @Test func aGroupFoldsWithMotionAndStaysWithout() {
+        let out = InkSink()
+        var steps = InkSteps(palette: colorOffPalette, animate: false, clock: CountingInkClock(), write: { out.add($0) })
+        steps.beginGroup(steps: 2)
+        steps.step("One", done: "One") {}
+        steps.step("Two", done: "Two") {}
+        steps.foldGroup("Both done", detail: "a and b now stop")
+        #expect(out.text == "✓ One\n✓ Two\n✓ Both done  2 steps\n  a and b now stop\n")
+
+        let moving = InkSink()
+        var folding = InkSteps(palette: colorOffPalette, animate: true, clock: CountingInkClock(), write: { moving.add($0) })
+        folding.beginGroup(steps: 1)
+        folding.step("One", done: "One") {}
+        folding.foldGroup("Done")
+        #expect(moving.text.contains("\u{1B}[1A\u{1B}[J"))
+        #expect(folding.transcript.hasSuffix("✓ Done  1 step [0.7s]\n"))
+
+        let dropped = InkSink()
+        var drop = InkSteps(palette: colorOffPalette, animate: false, clock: CountingInkClock(), write: { dropped.add($0) })
+        drop.beginGroup(steps: 3)
+        drop.step("One", done: "One") {}
+        drop.dropGroup()
+        drop.foldGroup("Not grouped")
+        #expect(dropped.text == "✓ One\n✓ Not grouped\n")
+    }
+
     @Test func aFastStepStaysOnScreenForTheMinimum() {
         let clock = CountingInkClock()
         let out = InkSink()

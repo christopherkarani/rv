@@ -21,6 +21,7 @@ enum HelpCatalog {
         case .status: status
         case .wait: wait
         case .undo: undo
+        case .review: review
         case .explain: explain
         case .check: check
         case .prompt: prompt
@@ -34,6 +35,7 @@ enum HelpCatalog {
         case .setup: setup
         case .initialize: initialize
         case .uninstall: uninstall
+        case .upgrade: upgrade
         case .doctor: doctor
         case .allowOnce: allowOnce
         case .packs: packs
@@ -48,6 +50,9 @@ enum HelpCatalog {
         case .log: log
         case .host: host
         case .pause: pause
+        case .observe: observe
+        case .auto: auto
+        case .usage: usage
         case .audit: audit
         case .connect: connect
         case .keep: keep
@@ -212,26 +217,8 @@ enum HelpCatalog {
         ]
     )
 
-    static let wait = HelpViewModel(
-        title: "",
-        blurb: "",
-        sections: [
-            HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv wait <code>"),
-                HelpRow(name: "rv wait <code> --timeout <seconds>"),
-            ]),
-            HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "who decides", description: "Only the person, with rv unlock in a terminal or the review window. rv wait reads the answer; it can never give one"),
-                HelpRow(name: "the code", description: "The six characters in rv's stop message (a7c835 or a7c-835)"),
-                HelpRow(name: "--timeout", description: "Seconds to wait, 1 to 3600 (default 100, under an agent's 2 minute shell limit)"),
-            ]),
-            HelpSection(heading: "Exit codes", rows: [
-                HelpRow(name: "0", description: "Unlocked: retry the exact command"),
-                HelpRow(name: "1", description: "Still waiting, expired, already used, or rv restarted"),
-                HelpRow(name: "2", description: "No stop has this code"),
-            ]),
-        ]
-    )
+    /// Retired with the plain stop (18 Dec); hidden from help.
+    static let wait = retiredCodes(usage: "rv wait <code>")
 
     static let tryDemo = HelpViewModel(
         title: "",
@@ -463,26 +450,6 @@ enum HelpCatalog {
         ]
     )
 
-    /// No Example — uninstall is destructive if pasted blindly.
-    static let uninstall = HelpViewModel(
-        title: "",
-        blurb: "",
-        sections: [
-            HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv uninstall [--remove-models] [--purge]"),
-            ]),
-            HelpSection(heading: "Flags", rows: [
-                HelpRow(name: "--remove-models", description: "Also delete the judge weights in ~/.config/rv/models"),
-                HelpRow(name: "--purge", description: "Also delete rv's data and the secret values it stored"),
-            ]),
-        ],
-        nextHeading: "After uninstall",
-        next: [
-            HelpNextItem(command: "rv setup", description: "Re-wire hosts later"),
-            HelpNextItem(command: "rv help", description: "All commands"),
-        ]
-    )
-
     static let doctor = HelpViewModel(
         title: "",
         blurb: "",
@@ -677,6 +644,77 @@ enum HelpCatalog {
             "rv pause 10m",
             "rv pause",
             "rv pause --end",
+        ]
+    )
+
+    static let observe = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv observe [--json]"),
+                HelpRow(name: "rv observe on"),
+                HelpRow(name: "rv observe off"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "owner", description: "Turning it on asks for Touch ID or your password at your terminal; agents can't"),
+                HelpRow(name: "runs", description: "Every command runs, rv's own files and secret files too, even when rvd is down or slow"),
+                HelpRow(name: "log", description: "rv still checks each one: rv log lists what it would have stopped, and why"),
+                HelpRow(name: "back", description: "It stays on until rv observe off"),
+            ]),
+        ],
+        examples: [
+            "rv observe on",
+            "rv observe",
+            "rv observe off",
+        ]
+    )
+
+    static let auto = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv auto [--json]"),
+                HelpRow(name: "rv auto on"),
+                HelpRow(name: "rv auto off"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "what", description: "rv's on-device model also checks what the rules let through, and stops risky ones"),
+                HelpRow(name: "model", description: "Runs on this Mac (macOS only); nothing leaves it. rv auto on gets it if it's missing"),
+                HelpRow(name: "owner", description: "Turning it off asks for Touch ID or your password at your terminal; agents can't"),
+                HelpRow(name: "config", description: "Same switch as judge.mode in config.json: on is live, off is off"),
+            ]),
+        ],
+        examples: [
+            "rv auto on",
+            "rv auto",
+            "rv auto off",
+        ]
+    )
+
+    static let usage = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv usage [--json]"),
+                HelpRow(name: "rv usage 20 a day"),
+                HelpRow(name: "rv usage +10 today"),
+                HelpRow(name: "rv usage off"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "counts", description: "What agents in the box use, from each agent's own usage report"),
+                HelpRow(name: "≈", description: "Plan sign-ins: the same work at API prices. Plans aren't charged per token"),
+                HelpRow(name: "line", description: "At 80% rv tells you; at the line new commands, edits and prompts stop"),
+                HelpRow(name: "owner", description: "A raise, a higher line or off asks for Touch ID at your terminal; agents can't"),
+                HelpRow(name: "amounts", description: "Type them without $: your shell reads $20 as $2 then 0"),
+            ]),
+        ],
+        examples: [
+            "rv usage 20 a day",
+            "rv usage",
+            "rv usage +10 today",
         ]
     )
 
@@ -1032,16 +1070,16 @@ enum HelpCatalog {
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv auth [list] [--json] [--robot] [--plain] [--no-color]"),
                 HelpRow(name: "rv auth status [<provider>...] [--json] [--robot] [--plain] [--no-color]"),
-                HelpRow(name: "rv auth login <provider> [--stdin] [--resource-profile <id>]"),
-                HelpRow(name: "rv auth login codex [--api-key | --device-code]"),
-                HelpRow(name: "rv auth logout <provider>"),
+                HelpRow(name: "rv auth <provider> login [--stdin] [--resource-profile <id>]"),
+                HelpRow(name: "rv auth codex login [--api-key | --device-code]"),
+                HelpRow(name: "rv auth <provider> logout"),
             ]),
             HelpSection(heading: "Providers", rows: [
                 HelpRow(name: "vercel", description: "Vercel (VERCEL_TOKEN, api.vercel.com)"),
                 HelpRow(name: "github", description: "GitHub (GITHUB_TOKEN, api.github.com)"),
-                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv auth logout claude signs out every box"),
+                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv auth claude logout signs out every box"),
                 HelpRow(name: "codex", description: "Codex with your ChatGPT sign-in: runs `codex login` in rv's own folder, never ~/.codex; rv keeps and refreshes it (chatgpt.com). --api-key holds an OpenAI API key instead (OPENAI_API_KEY)"),
-                HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv auth logout codex-chatgpt keeps an API key"),
+                HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv auth codex-chatgpt logout keeps an API key"),
                 HelpRow(name: "agy", description: "Antigravity with a Gemini API key only (GEMINI_API_KEY, generativelanguage.googleapis.com): Google's terms keep its own sign-in inside Antigravity"),
                 HelpRow(name: "anthropic", description: "An Anthropic API key (ANTHROPIC_API_KEY, api.anthropic.com) for rv opencode; never a Claude.ai login"),
             ]),
@@ -1067,9 +1105,9 @@ enum HelpCatalog {
         ],
         examples: [
             "rv auth",
-            "rv auth login vercel",
-            "printf %s \"$VERCEL_TOKEN\" | rv auth login vercel --stdin",
-            "rv auth login claude",
+            "rv auth vercel login",
+            "printf %s \"$VERCEL_TOKEN\" | rv auth vercel login --stdin",
+            "rv auth claude login",
             "rv auth status github",
         ]
     )
@@ -1124,50 +1162,22 @@ enum HelpCatalog {
         ]
     )
 
-    static let allowOnce = HelpViewModel(
-        title: "",
-        blurb: "",
-        sections: [
-            HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv unlock <code>"),
-                HelpRow(name: "rv unlock <code> --always"),
-                HelpRow(name: "rv unlock mint -- <command>"),
-                HelpRow(name: "rv unlock list"),
-                HelpRow(name: "rv unlock clear"),
-            ]),
-            HelpSection(heading: "Notes", rows: [
-                HelpRow(
-                    name: "code",
-                    description: "The six-character code in the agent's stop message (\"rv unlock a1b2c3\")"
-                ),
-                HelpRow(
-                    name: "redeem",
-                    description: "Lets exactly that command run once; the agent then retries it"
-                ),
-                HelpRow(
-                    name: "--always",
-                    description: "Also always allows exactly that command (same words, paths and flags) in the repo the stop came from, after Touch ID or your password. Never for a stop that loses work or rewrites a shared branch"
-                ),
-                HelpRow(
-                    name: "expiry",
-                    description: "A code works once and expires; rv unlock list shows what is still open"
-                ),
-                HelpRow(
-                    name: "terminal",
-                    description: "Type it in your own Terminal: rv refuses it from an agent or a script"
-                ),
-                HelpRow(
-                    name: "mint",
-                    description: "Optional pre-arm; daily unlock is the code already on the deny"
-                ),
-            ]),
-        ],
-        examples: [
-            "rv unlock a1b2c3",
-            "rv unlock a1b2c3 --always",
-            "rv unlock mint -- git reset --hard",
-        ]
-    )
+    /// Retired with the plain stop (18 Dec); hidden from help.
+    static let allowOnce = retiredCodes(usage: "rv unlock <code>")
+
+    /// `rv unlock` and `rv wait`: rv stops print no codes.
+    private static func retiredCodes(usage: String) -> HelpViewModel {
+        HelpViewModel(
+            title: "",
+            blurb: "",
+            sections: [
+                HelpSection(heading: "Usage", rows: [HelpRow(name: usage)]),
+                HelpSection(heading: "Notes", rows: [
+                    HelpRow(name: "retired", description: NoCodes.line),
+                ]),
+            ]
+        )
+    }
 
     static let packs = HelpViewModel(
         title: "",
@@ -1194,14 +1204,17 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv protect <tool>", description: "Turn on the pack for a tool; asks nobody"),
-                HelpRow(name: "rv protect <tool> off", description: "Turn it off; asks for Touch ID or your password"),
-                HelpRow(name: "rv protect <tool> off --propose", description: "Send it to the owner as a proposal; rv proposals"),
+                HelpRow(name: "rv protect", description: "What rv is protecting, and tools on this Mac it could"),
+                HelpRow(name: "rv protect --all", description: "Every tool rv can protect, by kind"),
+                HelpRow(name: "rv protect <tool>", description: "Protect a tool; asks nobody, then proves it with a test stop"),
+                HelpRow(name: "rv protect <tool> --details", description: "Every command a tool's protection stops"),
+                HelpRow(name: "rv protect <tool> off", description: "Stop protecting it; you only, with Touch ID or your password"),
                 HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words; only ever stricter (was rv rule)"),
+                HelpRow(name: "rv protect \"<sentence>\" off", description: "Take your rule back; you only, with Touch ID"),
             ]),
         ],
         examples: [
-            "rv protect redis",
+            "rv protect",
             "rv protect terraform",
             "rv protect \"never force-push to main\"",
         ]

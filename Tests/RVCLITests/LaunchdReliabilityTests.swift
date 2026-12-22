@@ -157,8 +157,8 @@ private func scriptedEnv(
         #expect(outcome.exitCode == EX_UNAVAILABLE)
         #expect(launchctl.bootstrapDomains == ["gui/501", "gui/501", "gui/501"])
         #expect(launchctl.bootstrapDomains.contains("user/501") == false)
-        #expect(outcome.stderr.hasPrefix("rv setup failed: unable to load LaunchAgent\n"))
-        #expect(outcome.stderr.contains("fix: "))
+        #expect(outcome.stderr.hasPrefix("✕ Unable to load LaunchAgent.\n"))
+        #expect(outcome.stderr.contains("Fix: "))
         // Two backoffs between three attempts.
         #expect(sleeps.naps.filter { $0 >= 0.2 }.count == 2)
     }
@@ -292,7 +292,7 @@ private func scriptedEnv(
         )
         #expect(outcome.exitCode == EX_UNAVAILABLE)
         #expect(outcome.stderr.contains("rvd not found at \(layout.localRvd)"))
-        #expect(outcome.stderr.contains("fix: reinstall rv"))
+        #expect(outcome.stderr.contains("Fix: reinstall rv"))
         #expect(launchctl.bootstrapDomains.isEmpty)
     }
 }
@@ -306,8 +306,8 @@ private func scriptedEnv(
             scriptedEnv(home: home, launchctl: launchctl, sleeps: SleepLog(), rvdPath: layout.localRvd)
         )
         #expect(outcome.exitCode == EX_UNAVAILABLE)
-        #expect(outcome.stderr.hasPrefix("rv service restart failed: unable to load LaunchAgent\n"))
-        #expect(outcome.stderr.contains("fix: "))
+        #expect(outcome.stderr.hasPrefix("✕ Unable to load LaunchAgent.\n"))
+        #expect(outcome.stderr.contains("Fix: "))
     }
 }
 
@@ -321,10 +321,9 @@ func restartOrStart_rvdDoesNotAnswer_failsAndSaysSo(onlyIfStopped: Bool) throws 
         var environment = scriptedEnv(home: home, launchctl: launchctl, sleeps: SleepLog())
         environment.serviceAnswers = { false }
         let outcome = ServiceRestart.run(environment, onlyIfStopped: onlyIfStopped)
-        let verb = onlyIfStopped ? "start" : "restart"
         #expect(outcome.exitCode == EX_UNAVAILABLE)
         #expect(outcome.stdout.isEmpty)
-        #expect(outcome.stderr.hasPrefix("rv service \(verb) failed: rvd did not answer within"))
+        #expect(outcome.stderr.hasPrefix("✕ rvd did not answer within"))
         #expect(launchctl.events.contains("kickstart gui/501/dev.rv.evaluate"))
     }
 }
@@ -362,10 +361,9 @@ func restartOrStart_fromSSHIntoGui_checksLaunchdInstead(onlyIfStopped: Bool) thr
             return false
         }
         let outcome = ServiceRestart.run(environment, onlyIfStopped: onlyIfStopped)
-        let verb = onlyIfStopped ? "start" : "restart"
         #expect(outcome.exitCode == 0)
         #expect(probes.naps.isEmpty)
-        #expect(outcome.stdout == "rv service \(verb): restarted dev.rv.evaluate in gui/501\n")
+        #expect(outcome.stdout == "✓ Restarted dev.rv.evaluate in gui/501\n")
         #expect(outcome.stderr.contains("launchd reports rvd running (pid 42)"))
         #expect(outcome.stderr.contains("cannot reach rvd in gui/501"))
         #expect(outcome.stderr.contains("~/Library/Logs/rv/rvd.log"))
@@ -406,7 +404,7 @@ func restart_fromSSH_rvdNotStayingUp_fails(processes: [LaunchdJobProcess]) throw
         #expect(outcome.exitCode == EX_UNAVAILABLE)
         #expect(outcome.stdout.isEmpty)
         #expect(outcome.stderr.contains(
-            "launchctl print gui/501/dev.rv.evaluate showed no state; could not verify rvd started"))
+            "✕ rv could not verify rvd started: launchctl print gui/501/dev.rv.evaluate showed no state.\n"))
     }
 }
 
@@ -421,7 +419,8 @@ func restart_fromSSH_rvdNotStayingUp_fails(processes: [LaunchdJobProcess]) throw
         let outcome = ServiceRestart.run(scriptedEnv(home: home, launchctl: launchctl, sleeps: SleepLog()))
         #expect(outcome.exitCode == EX_UNAVAILABLE)
         #expect(outcome.stdout.isEmpty)
-        #expect(outcome.stderr.contains("launchctl print gui/501/dev.rv.evaluate failed (launchd job not found or print failed)"))
+        #expect(outcome.stderr.contains(
+            "launchctl print gui/501/dev.rv.evaluate failed (launchd job not found or print failed).\n"))
     }
 }
 

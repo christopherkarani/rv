@@ -141,8 +141,11 @@ struct SystemctlApplyingTests {
         #expect(second.terminationStatus == 3)
     }
 
+    /// A label no launchd domain holds reads as not loaded. Not rv's own
+    /// label: the self-hosted runner is a Mac where rv is installed and
+    /// `dev.rv.evaluate` is loaded.
     @Test func launchAgentProbe_missingLaunchctlIsNotLoaded() {
-        #expect(LaunchAgentProbe.isLoaded(label: "dev.rv.evaluate") == false)
+        #expect(LaunchAgentProbe.isLoaded(label: "dev.rv.test-never-loaded-\(UUID().uuidString)") == false)
     }
 
     @Test func loginHome_pathIsReadableAndMatchIsLiteral() {

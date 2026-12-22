@@ -59,9 +59,9 @@ public struct ScanBrowseRenderer: FrameRenderer {
 
     public func render(_ state: ScanBrowseState, palette: Palette) -> [String] {
         let selectedIndex = ScanBrowseState.clampedSelection(state.selectedIndex, rowCount: state.model.rows.count)
-        var lines: [String] = [paint("RV SCAN", slot: palette.silver, reset: palette.reset), ""]
+        var lines: [String] = [Ink(palette).detail("RV SCAN"), ""]
         if state.model.rows.isEmpty {
-            lines.append(paint("No deny findings.", slot: palette.muted, reset: palette.reset))
+            lines.append(Ink(palette).detail("No deny findings."))
         } else {
             for (index, row) in state.model.rows.enumerated() {
                 lines.append(browseListLine(row, selected: index == selectedIndex, palette: palette))
@@ -71,26 +71,18 @@ public struct ScanBrowseRenderer: FrameRenderer {
         }
         for warning in state.model.warnings {
             lines.append(
-                paint(
-                    "warning \(warning.code): \(DisplayedText.field(warning.message))",
-                    slot: palette.mark,
-                    reset: palette.reset
-                )
+                Ink(palette).warn("warning \(warning.code): \(DisplayedText.field(warning.message))")
             )
         }
         lines.append("")
         lines.append(summaryBrowseLine(state.model, palette: palette))
         if state.model.setupNudgeRecommended {
             lines.append(
-                paint(
-                    "Some hosts are not wired. Run rv setup or rv doctor.",
-                    slot: palette.silver,
-                    reset: palette.reset
-                )
+                Ink(palette).detail("Some hosts are not wired. Run rv setup or rv doctor.")
             )
         }
         lines.append("")
-        lines.append(paint("j/k move · q quit", slot: palette.muted, reset: palette.reset))
+        lines.append(Ink(palette).detail("j/k move · q quit"))
         return lines
     }
 }
@@ -100,10 +92,10 @@ public func scanBrowseRender(_ state: ScanBrowseState, palette: Palette) -> [Str
 }
 
 private func browseListLine(_ row: ScanFindingRow, selected: Bool, palette: Palette) -> String {
-    let marker = selected ? paint("›", slot: palette.mark, reset: palette.reset) : " "
-    let rule = paint(row.ruleLabel, slot: selected ? palette.deny : palette.fact, reset: palette.reset)
-    let command = paint(DisplayedText.field(row.commandDisplay), slot: palette.fact, reset: palette.reset)
-    let countSuffix = row.count > 1 ? paint(" ×\(row.count)", slot: palette.muted, reset: palette.reset) : ""
+    let marker = selected ? Ink(palette).warn("›") : " "
+    let rule = Ink(palette).paint(row.ruleLabel, selected ? .bad : .name)
+    let command = Ink(palette).name(DisplayedText.field(row.commandDisplay))
+    let countSuffix = row.count > 1 ? Ink(palette).detail(" ×\(row.count)") : ""
     return "\(marker) \(rule)  \(command)\(countSuffix)"
 }
 
@@ -128,5 +120,5 @@ private func summaryBrowseLine(_ model: ScanViewModel, palette: Palette) -> Stri
     let findingWord = model.rows.count == 1 ? "finding" : "findings"
     let text =
         "\(model.filesScanned) files scanned, \(model.eventsExtracted) events, \(model.rows.count) \(findingWord)"
-    return paint(text, slot: palette.muted, reset: palette.reset)
+    return Ink(palette).detail(text)
 }

@@ -78,7 +78,7 @@ struct HostModeCommand: AsyncParsableCommand {
                 // down the human confirms locally at a TTY
                 // (DaemonDownOwnerConfirmation).
                 try await CLIOwnerAuth.requireAuthenticatedOrLocalWhenDaemonDown(
-                    reason: "Authenticate to set rv to \(hostMode.rawValue) for \(hookHost.rawValue).",
+                    reason: "set rv to \(hostMode.rawValue) for \(hookHost.rawValue)",
                     action: .hostMode(hostMode, host: hookHost))
             }
         )

@@ -359,11 +359,11 @@ enum EgressReviewRun {
     /// approving ordinary HTTPS.
     static func approveReason(host: String, port: Int) -> String {
         let marker = (port == 80 || port == 443) ? "" : " (non-web port)"
-        return "Allow network egress to \(host):\(port)\(marker)."
+        return "let boxes reach \(host)\(port == 443 ? "" : ":\(port)")\(marker)"
     }
 
     static func denyReason(host: String, port: Int) -> String {
-        "Deny network egress to \(host):\(port)."
+        "block boxes from reaching \(host)\(port == 443 ? "" : ":\(port)")"
     }
 
     /// TOCTOU bind: the re-read row must equal the reviewed row in full
@@ -659,7 +659,7 @@ struct EgressPending: AsyncParsableCommand {
                 do {
                     ctx.writeStdout(try EgressReviewRun.robot(views) + "\n")
                 } catch {
-                    try ctx.fail("rv egress pending: encode failed\n")
+                    try ctx.failError("encode failed")
                 }
             } else {
                 let loaded = EgressReviewRun.loadedSnapshot(
@@ -692,11 +692,11 @@ struct EgressShow: AsyncParsableCommand {
         do {
             view = try await EgressReviewRun.showView(id: ApprovalID(rawValue: id), store: store, now: Date())
         } catch EgressReviewError.unknownProposal {
-            try ctx.fail("rv egress show: unknown proposal\n", exitCode: 2)
+            try ctx.failError("unknown proposal", exitCode: 2)
         } catch EgressReviewError.notNetworkProposal {
-            try ctx.fail("rv egress show: not a network proposal\n", exitCode: 2)
+            try ctx.failError("not a network proposal", exitCode: 2)
         } catch {
-            try ctx.fail("rv egress show: store unavailable\n", exitCode: 2)
+            try ctx.failError("store unavailable", exitCode: 2)
         }
         let rejection = await store.rejectionReason(for: ApprovalID(rawValue: view.id))
         let loaded = EgressReviewRun.loadedSnapshot(
@@ -708,7 +708,7 @@ struct EgressShow: AsyncParsableCommand {
                         view, rejectionReason: rejection, loaded: loaded) + "\n"
                 )
             } catch {
-                try ctx.fail("rv egress show: encode failed\n")
+                try ctx.failError("encode failed")
             }
         } else {
             ctx.writeStdout(
@@ -737,17 +737,17 @@ struct EgressApprove: AsyncParsableCommand {
                 "approved \(DisplayedText.field(view.host)):\(view.port) (live within seconds; no restart)\n"
             )
         } catch EgressReviewError.unknownProposal {
-            try ctx.fail("rv egress approve: unknown proposal\n", exitCode: 2)
+            try ctx.failError("unknown proposal", exitCode: 2)
         } catch EgressReviewError.notNetworkProposal {
-            try ctx.fail("rv egress approve: not a network proposal\n", exitCode: 2)
+            try ctx.failError("not a network proposal", exitCode: 2)
         } catch EgressReviewError.notAwaiting(let state) {
-            try ctx.fail("rv egress approve: proposal is \(state)\n", exitCode: 2)
+            try ctx.failError("proposal is \(state)", exitCode: 2)
         } catch EgressReviewError.reviewChanged {
-            try ctx.fail("rv egress approve: \(EgressReviewRun.reviewChangedText(id: id))\n", exitCode: 2)
+            try ctx.failError("\(EgressReviewRun.reviewChangedText(id: id))", exitCode: 2)
         } catch EgressReviewError.reviewTokenMissing {
-            try ctx.fail("rv egress approve: \(EgressReviewRun.reviewTokenMissingText(id: id))\n", exitCode: 2)
+            try ctx.failError("\(EgressReviewRun.reviewTokenMissingText(id: id))", exitCode: 2)
         } catch let error as PolicyCeilingError {
-            try ctx.fail("rv egress approve: refused: \(error.refusal)\n", exitCode: 2)
+            try ctx.failError("refused: \(error.refusal)", exitCode: 2)
         } catch {
             try ctx.failOwnerGate(error, command: "egress approve", subject: .proposal)
         }
@@ -772,7 +772,7 @@ struct EgressDeny: AsyncParsableCommand {
     func run() async throws {
         let ctx = CommandContext.current(command: "egress deny", format: format)
         guard let reason, reason.isEmpty == false else {
-            try ctx.fail("rv egress deny: --reason is required\n", exitCode: ExitStatus.usage.rawValue)
+            try ctx.failError("--reason is required", exitCode: ExitStatus.usage.rawValue)
         }
         do {
             let view = try await EgressReviewRun.ownerDeny(
@@ -780,16 +780,13 @@ struct EgressDeny: AsyncParsableCommand {
             )
             ctx.writeStdout("denied \(DisplayedText.field(view.host)):\(view.port)\n")
         } catch EgressReviewError.reasonRequired {
-            try ctx.fail(
-                "rv egress deny: --reason is required (one line, 500 chars)\n",
-                exitCode: 2
-            )
+            try ctx.failError("--reason is required (one line, 500 chars)", exitCode: 2)
         } catch EgressReviewError.unknownProposal {
-            try ctx.fail("rv egress deny: unknown proposal\n", exitCode: 2)
+            try ctx.failError("unknown proposal", exitCode: 2)
         } catch EgressReviewError.notNetworkProposal {
-            try ctx.fail("rv egress deny: not a network proposal\n", exitCode: 2)
+            try ctx.failError("not a network proposal", exitCode: 2)
         } catch EgressReviewError.notAwaiting(let state) {
-            try ctx.fail("rv egress deny: proposal is \(state)\n", exitCode: 2)
+            try ctx.failError("proposal is \(state)", exitCode: 2)
         } catch {
             try ctx.failOwnerGate(error, command: "egress deny", subject: .proposal)
         }
@@ -811,7 +808,7 @@ struct EgressDenials: AsyncParsableCommand {
     func run() async throws {
         let ctx = CommandContext.current(command: "egress denials", format: format)
         guard limit > 0 else {
-            try ctx.fail("rv egress denials: --limit must be positive\n", exitCode: ExitStatus.usage.rawValue)
+            try ctx.failError("--limit must be positive", exitCode: ExitStatus.usage.rawValue)
         }
         let home = try ctx.requireHome()
         let url = RVPolicyPaths.configDirectory(home: home)
@@ -822,7 +819,7 @@ struct EgressDenials: AsyncParsableCommand {
             do {
                 ctx.writeStdout(try EgressReviewRun.robotDenials(views) + "\n")
             } catch {
-                try ctx.fail("rv egress denials: encode failed\n")
+                try ctx.failError("encode failed")
             }
         } else {
             ctx.writeStdout(EgressReviewRun.prettyDenials(views))

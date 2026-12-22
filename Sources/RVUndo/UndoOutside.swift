@@ -49,11 +49,14 @@ enum UndoOutside {
     /// its id, command and reason). Writes nothing when no file was there.
     static func keep(
         _ paths: [UndoPath], manifest start: UndoManifest, store: UndoStore, deadline: ContinuousClock.Instant,
-        maxBytes: UInt64, maxEntries: Int, clones: Bool, secrets: SecretPathCatalog, repository: String?
+        maxBytes: UInt64, maxEntries: Int, clones: Bool, secrets: SecretPathCatalog, repository: String?,
+        cwd: String
     ) -> UndoManifest {
         var manifest = start
-        // Outside copies belong to no repository: `rv undo` shows them anywhere.
+        // Outside copies belong to no repository; `rv undo` offers them
+        // where the agent worked (`UndoManifest.scope`).
         manifest.repoRoot = ""
+        manifest.scope = UndoKeeper.realPath(repository ?? cwd) ?? (repository ?? cwd)
         var notes: [String] = []
         var found: [Found] = []
         if paths.count > maxEntries {

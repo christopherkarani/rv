@@ -158,7 +158,7 @@ func grokDecode_otherToolOrEventIsForeign(_ file: String) throws {
     let wire = codec.encodeDeny(reason: reason)
     let parsed = try grokDenyObject(wire.stdout)
     #expect(parsed.reason == resetHardHostDeny)
-    #expect(parsed.reason.split(separator: "\n").count == 5)
+    #expect(parsed.reason.split(separator: "\n").count == 3)
     #expect(parsed.reason.contains("═") == false)
     #expect(parsed.reason.contains("\u{001B}") == false)
     #expect(parsed.keys.sorted() == ["decision", "reason"])
@@ -261,7 +261,7 @@ private func grokDenyObject(_ stdout: String) throws -> GrokDenyObject {
     // The card names the file the tool asked for, never an empty command.
     #expect(text.hasPrefix("✕ Stopped · access to a sensitive path is not allowed\n"))
     #expect(text.contains("\n  /tmp/rv-oracle/.env\n"))
-    #expect(text.contains("\nYou:     run it yourself, in your terminal\n"))
+    #expect(text.hasSuffix("\nDon't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal."))
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
     #expect(wire.stdout.contains("Blocked  (") == false)
 }

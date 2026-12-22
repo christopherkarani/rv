@@ -14,6 +14,20 @@ public struct PackIndex: Equatable, Sendable {
     public var packIDs: [PackID] {
         categories.values.flatMap { $0 }.sorted { $0.rawValue < $1.rawValue }
     }
+
+    /// Names rv once shipped and has since removed: the Windows egress
+    /// packs and their preset (rv does not run on Windows). A `[packs]`
+    /// line naming one is read as nothing, never as a mistake that blocks
+    /// every other change; `rv packs enable` with one is still refused.
+    public static let retiredSelections: Set<String> = [
+        "careful_company_running_windows",
+        "careful_company_running_windows.chat",
+        "careful_company_running_windows.email",
+        "careful_company_running_windows.guardrails",
+        "careful_company_running_windows.transfer",
+        "careful_company_running_windows.tunnel",
+        "careful_company_running_windows.upload",
+    ]
 }
 
 struct PackIndexFile: Decodable {
@@ -44,7 +58,7 @@ public enum PackIndexJSON {
     public static func decode(_ data: Data) throws -> PackIndex {
         let file = try JSONDecoder().decode(PackIndexFile.self, from: data)
         try validatePackReferences(file)
-        guard file.packCount == 95, file.categories.count == 26 else {
+        guard file.packCount == 89, file.categories.count == 25 else {
             throw PackLoadError.invalidIndex
         }
         return PackIndex(

@@ -42,7 +42,7 @@ struct ExplainWrapperSemanticsTests {
 
 private func explain(_ command: String) async throws -> CLIResult {
     try await CommandRun.run(
-        kind: .explain,
+        kind: .explainAll,
         command: command,
         probe: ThemeProbe(
             stdinIsTTY: true,

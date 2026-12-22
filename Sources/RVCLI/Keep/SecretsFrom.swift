@@ -48,7 +48,7 @@ enum SecretsFromRun {
         case .success(let loaded): current = loaded
         }
         if current.secret(named: name) != nil {
-            return refuse("✕ \(field) is already defined; --from defines a new secret · nothing saved\n→ rv secrets remove \(field)\n")
+            return refuse("✕ \(field) is already defined; --from defines a new secret · nothing saved\n> Remove it first: rv secrets remove \(field)\n")
         }
         // Organization policy admits the reference before anything is read,
         // checked live or asked of the owner. The delivery rule waits for the
@@ -97,7 +97,7 @@ enum SecretsFromRun {
         let check = probe.map { checker.check($0, value) }
         if case .rejected? = check, let check {
             return refuse(KeepScreen.rejected(recognised, check: check).replacingOccurrences(
-                of: " · nothing kept\n→ copy a fresh key, then rv keys add\n", with: " · nothing saved\n"))
+                of: " · nothing kept" + KeepScreen.rejectedNext, with: " · nothing saved\n"))
         }
 
         var updated = current

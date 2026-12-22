@@ -22,6 +22,9 @@ public enum TerminalStreamLimits {
     public static let replayBytes = 65_536
     /// Bytes queued for one subscriber before that subscriber is dropped.
     public static let subscriberQueueBytes = 65_536
+    /// How long the PTY read waits for a subscriber's queue to make room
+    /// before that subscriber is dropped as behind.
+    public static let subscriberStallSeconds = 1.5
     public static let maximumInputBytes = 4_096
     public static let maximumSubscribers = 8
     /// Base64 length of `maximumInputBytes`, including padding.

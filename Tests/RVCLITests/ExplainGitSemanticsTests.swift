@@ -8,7 +8,7 @@ import RVTheme
 struct ExplainGitSemanticsTests {
     @Test func explain_checkoutCreate_identifiesBranchCreationAndAllows() async throws {
         let result = try await cliRun(
-            kind: .explain,
+            kind: .explainAll,
             command: "git checkout -b feature",
             probe: prettyProbe(),
             requested: .automatic
@@ -22,7 +22,7 @@ struct ExplainGitSemanticsTests {
 
     @Test func explain_checkoutDiscard_identifiesLocalOverwrite() async throws {
         let result = try await cliRun(
-            kind: .explain,
+            kind: .explainAll,
             command: "git checkout -- file.swift",
             probe: prettyProbe(),
             requested: .automatic
@@ -38,7 +38,7 @@ struct ExplainGitSemanticsTests {
 
     @Test func explain_checkoutDiscardAll_staysDenied() async throws {
         let result = try await cliRun(
-            kind: .explain,
+            kind: .explainAll,
             command: "git checkout -- .",
             probe: prettyProbe(),
             requested: .automatic
@@ -49,13 +49,13 @@ struct ExplainGitSemanticsTests {
 
     @Test func explain_pushVersusForce_changesScopeAndImpact() async throws {
         let normal = try await cliRun(
-            kind: .explain,
+            kind: .explainAll,
             command: "git push origin feature",
             probe: prettyProbe(),
             requested: .automatic
         )
         let forced = try await cliRun(
-            kind: .explain,
+            kind: .explainAll,
             command: "git push --force origin main",
             probe: prettyProbe(),
             requested: .automatic
@@ -75,7 +75,7 @@ struct ExplainGitSemanticsTests {
 
     @Test func explain_unsupportedGlobals_fallBackInsteadOfAllowing() async throws {
         let result = try await cliRun(
-            kind: .explain,
+            kind: .explainAll,
             command: "git --weird-flag reset --hard",
             probe: prettyProbe(),
             requested: .automatic

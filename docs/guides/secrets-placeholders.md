@@ -262,7 +262,7 @@ Rules, from the source:
 
 ## App logins, once
 
-`rv auth login vercel` imports the Vercel or
+`rv auth vercel login` imports the Vercel or
 GitHub login you already have (CLI auth file, token variable, or
 `gh auth token`; paste as fallback) into the Keychain as a gateway
 secret, so agents use it through rv instead of logging in again.
@@ -272,7 +272,7 @@ Keyring, KWallet, KeePassXC) through `secret-tool` (package
 the hook guard refuses an agent's own `secret-tool` and Secret Service
 D-Bus calls, since that keyring has no per-app prompt.
 `rv auth` / `check` report status and fingerprints, never values;
-`rv auth logout <app>` removes it.
+`rv auth <app> logout` removes it.
 
 ## Vault addresses
 

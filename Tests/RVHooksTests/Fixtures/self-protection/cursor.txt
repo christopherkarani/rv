@@ -1,7 +1,7 @@
 == rv secrets set STRIPE_KEY
 exit 0
-stdout {"permission":"deny","user_message":"✕ rv protects itself   rv secrets set STRIPE_KEY (rv.indeterminate/selfProtection)\nwhy     agents can't change rv's own settings\nsafer   rv secrets set --help\nwho     ask Chris to run  rv secrets set STRIPE_KEY","agent_message":"✕ rv protects itself   rv secrets set STRIPE_KEY (rv.indeterminate/selfProtection)\nwhy     agents can't change rv's own settings\nsafer   rv secrets set --help\nwho     ask Chris to run  rv secrets set STRIPE_KEY"}
+stdout {"permission":"deny","user_message":"✕ Stopped · agents can't change rv's settings\n  rv secrets set STRIPE_KEY\n\n  Safer  rv secrets set --help\n  You    run it yourself:  rv secrets set STRIPE_KEY","agent_message":"✕ Stopped · agents can't change rv's settings\n  rv secrets set STRIPE_KEY\n  Safer  rv secrets set --help\nDon't retry it or reword it. Only Chris can run it: ask them to run  rv secrets set STRIPE_KEY."}
 
 == echo uninstall | xargs rv
 exit 0
-stdout {"permission":"deny","user_message":"✕ rv protects itself   echo uninstall | xargs rv (rv.indeterminate/selfProtection)\nwhy     agents can't change rv's own settings\nwho     ask Chris to run it in their own terminal","agent_message":"✕ rv protects itself   echo uninstall | xargs rv (rv.indeterminate/selfProtection)\nwhy     agents can't change rv's own settings\nwho     ask Chris to run it in their own terminal"}
+stdout {"permission":"deny","user_message":"✕ Stopped · agents can't change rv's settings\n  echo uninstall | xargs rv\n\n  You    meant it? run it yourself, in your terminal","agent_message":"✕ Stopped · agents can't change rv's settings\n  echo uninstall | xargs rv\nDon't retry it or reword it. Only Chris can run it, in their own terminal. Don't split it into steps either."}

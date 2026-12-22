@@ -24,17 +24,73 @@ public struct TermUndoRequest: Equatable, Sendable {
 extension TermState {
     /// Runs, running first, as they show now: a line or turn waiting for
     /// its moment (`TermReveal`) is not on them yet.
-    public var runs: [TermRun] { runLedger.runs(asks: waiting, now: now).map { reveal.visible($0, now: now) } }
+    public var runs: [TermRun] { runLedger.runs(now: now).map { reveal.visible($0, now: now) } }
 
     /// The guest's turns for a run (`TermRunLedger.setTurns`), each new
     /// one given its moment.
     public mutating func setTurns(runtime: String, turns: [TermTurn]?, current: TermTurnNow?, reachable: Bool? = nil) {
         runLedger.setTurns(runtime: runtime, turns: turns, current: current, reachable: reachable)
-        reveal.observe(runLedger.runs(asks: waiting, now: now), now: now)
+        reveal.observe(runLedger.runs(now: now), now: now)
+        pinGlancePick()
     }
 
-    /// Glance's runs: the live ones, the ones that never came home this
-    /// week, then up to three finished ones from the week.
+    /// Keeps Glance's pick on the run it was on when the list moved (a new
+    /// box started, one finished). Once that run left Glance the place stays.
+    mutating func pinGlancePick() {
+        let all = glanceRuns
+        // The pick stays on its run, also once it ended; a pick nobody made
+        // by hand moves to a run that started after its run ended.
+        if let id = glanceRunID, let index = all.firstIndex(where: { $0.id == id }),
+            glancePickedByHand || all[index].isRunning || !all.contains(where: {
+                $0.isRunning && $0.facts.started > (all[index].facts.ended ?? .distantFuture)
+            })
+        {
+            glanceRunIndex = index
+        } else {
+            glanceRunIndex = max(0, min(glanceRunIndex, all.count - 1))
+            glanceRunID = all[safe: glanceRunIndex]?.id
+        }
+    }
+
+    /// What came home from boxes, by project folder.
+    public mutating func setLandings(_ all: [String: [TermLanding]]) {
+        runLedger.setLandings(all)
+    }
+
+    /// The box's kept steps for a project folder (`TermRunLedger.setSteps`).
+    public mutating func setSteps(project: String, steps: [TermStep]) {
+        runLedger.setSteps(project: project, steps: steps)
+        boxRows = Self.boxRows(runLedger.runs(now: now))
+        pinGlancePick()
+    }
+
+    /// Most box commands Stream keeps.
+    static let boxRowLimit = 2000
+
+    /// Each run's commands as Stream rows, tagged with the run. Ids are
+    /// negative so they never meet a checked row's.
+    static func boxRows(_ runs: [TermRun]) -> [TermRow] {
+        var out: [TermRow] = []
+        for run in runs {
+            for step in run.steps where step.kind == .run {
+                var hasher = Hasher()
+                hasher.combine(run.id)
+                hasher.combine(step.time)
+                hasher.combine(step.callID)
+                hasher.combine(step.subject)
+                var row = TermRow(id: -1 - (hasher.finalize() & Int.max), time: step.time, event: .ran,
+                                  agent: run.facts.agent, text: step.subject, cwd: run.facts.project, run: run.id)
+                row.exitCode = step.exitCode ?? (step.ok == false ? 1 : step.ok == true ? 0 : nil)
+                row.fromBox = true
+                out.append(row)
+            }
+        }
+        out.sort { $0.time < $1.time }
+        return Array(out.suffix(boxRowLimit))
+    }
+
+    /// Glance's runs: the live ones, the box runs that never finished this
+    /// week, then up to `TermGlance.earlierShown` finished ones from the week.
     public var glanceGroups: TermGlanceGroups {
         let all = runs
         let week = all.filter { !$0.isRunning && now.timeIntervalSince($0.facts.started) <= TermTally.weekWindow }
@@ -45,7 +101,7 @@ extension TermState {
         let shown = week.filter { !closedRuns.contains($0.facts.runtime) }
         let stranded = shown.filter { $0.facts.stranded && !liveFolders.contains($0.facts.project) }
         return TermGlanceGroups(live: live, stranded: Array(stranded.prefix(TermGlance.strandedShown)),
-                                strandedTotal: stranded.count, earlier: Array(shown.filter { !$0.facts.stranded || liveFolders.contains($0.facts.project) }.prefix(3)))
+                                strandedTotal: stranded.count, earlier: Array(shown.filter { !$0.facts.stranded || liveFolders.contains($0.facts.project) }.prefix(TermGlance.earlierShown)))
     }
 
     /// What ↑↓ moves through on Glance, in order.
@@ -113,6 +169,7 @@ extension TermState {
     mutating func close(_ run: TermRun) {
         closedRuns.insert(run.facts.runtime)
         glanceRunIndex = max(0, min(glanceRunIndex, glanceRuns.count - 1))
+        glanceRunID = glanceRuns[safe: glanceRunIndex]?.id
         message = TermMessage(text: "Closed \(run.id)", at: now)
     }
 
@@ -156,7 +213,7 @@ extension TermState {
             }
             confirmingUndo = run.id
         case .filter:
-            wouldStopsOnly.toggle()
+            stopsOnly.toggle()
         case .bringHome:
             if let run = shownRun { bringHome(run) }
         case .enterAgent:
@@ -167,14 +224,6 @@ extension TermState {
             if let run = shownRun { openRewind(run) }
         case .redo:
             if let run = shownRun { redo(run) }
-        case .allow, .deny:
-            if let ask = shownRun?.asks.first, let index = waiting.firstIndex(of: ask) {
-                // `answer` takes the first waiting request: put this run's first.
-                let saved = asks
-                asks = [waiting[index]] + waiting.filter { $0.id != ask.id }
-                answer(input == .allow ? .allow : .deny)
-                asks = saved
-            }
         case .keys:
             sheet = .keys
             openRun = nil
@@ -191,14 +240,17 @@ extension TermState {
             for line in lines where !old.contains(where: { $0.foldKey != nil && $0.foldKey == line.foldKey }) && !old.contains(line) {
                 let run = runLedger.facts[owner] ?? runLedger.facts.values.first { $0.workspace == owner }
                 let event: TermEvent = switch line.verdict {
-                case .ran: .ran
+                case .ran, .failed: .ran
                 case .wouldStop: .wouldStop
                 case .stopped: .stopped
                 }
-                let text = [line.kind == .net ? nil : line.kind.rawValue, line.subject, line.note].compactMap { $0 }
-                    .joined(separator: " ")
-                insertRow(TermRow(time: line.time, event: event, agent: run?.agent ?? "box", text: text,
-                                  cwd: run?.project, run: run?.id ?? TermRunID.short(owner)))
+                // The same plain words as the run page's "Left the box".
+                let text = TermRunScreen.edgeWords(line).text
+                // A line with no box id is "a box", never a guessed run.
+                var row = TermRow(time: line.time, event: event, agent: run?.agent ?? "a box", text: text,
+                                  cwd: run?.project, run: owner.isEmpty ? "" : run?.id ?? TermRunID.short(owner))
+                row.trouble = line.verdict == .failed
+                insertRow(row)
             }
         }
     }
