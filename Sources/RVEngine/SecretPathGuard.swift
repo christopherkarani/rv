@@ -141,17 +141,56 @@ enum SecretPathGuard {
 
     /// What follows a segment: no pipe, or a pipeline of filters that
     /// each print their input as text and open no name they read (`| head
-    /// -1 | wc -l`). `| head | xargs cat` opens what the listing named.
+    /// -1 | wc -l`). `| head | xargs cat` opens what the listing named, and
+    /// so does `| head |` with `xargs cat` on the next line. `|&`, a pipe
+    /// with nothing after it, and the end of a group or a loop (`{ du x; }
+    /// | xargs cat`), whose output may be read on, are no such pipeline.
     static func pipesOnlyToTextFilter(_ rest: Substring) -> Bool {
-        let trimmed = rest.drop(while: { $0 == " " || $0 == "\t" })
-        guard trimmed.first == "|", trimmed.dropFirst().first != "|" else { return true }
-        // The pipeline ends at the first list character or newline.
-        let pipeline = trimmed.prefix(while: { ";&\n".contains($0) == false })
-        if pipeline.contains("||") { return false }
-        return pipeline.split(separator: "|").allSatisfy { stage in
-            let head = stage.split(whereSeparator: { " \t)".contains($0) }).first.map(String.init) ?? ""
+        let (pipeline, after) = pipeline(rest)
+        guard closesGroup(after) == false else { return false }
+        guard let pipe = pipeline.firstIndex(of: "|") else { return true }
+        let trimmed = pipeline[pipe...]
+        return trimmed.dropFirst().split(separator: "|", omittingEmptySubsequences: false).allSatisfy { stage in
+            let head = stage.split(whereSeparator: { " \t\n)".contains($0) }).first.map(String.init) ?? ""
             return textFilters.contains(head)
         }
+    }
+
+    /// `text` up to the end of the pipeline it starts in, and the rest. A
+    /// pipeline goes on past a line break right after its `|` and past a
+    /// backslash and a line break; it ends at `;`, `&`, `||` or any other
+    /// line break. The `&` of a redirect (`2>&1`, `&>f`) and of `|&` ends
+    /// nothing.
+    static func pipeline(_ text: Substring) -> (pipeline: String, rest: Substring) {
+        var taken = ""
+        var index = text.startIndex
+        var awaitsStage = false
+        // The segment list cuts `2>&1` at its `&`: `text` may start there.
+        var last: Character? = index > text.base.startIndex ? text.base[text.base.index(before: index)] : nil
+        while index < text.endIndex {
+            let char = text[index]
+            let next = text.index(after: index)
+            let following = next < text.endIndex ? text[next] : nil
+            if char == "\\", following == "\n" {
+                taken.append(" ")
+                index = text.index(after: next)
+                continue
+            }
+            if char == ";" || (char == "\n" && awaitsStage == false) || (char == "|" && following == "|") { break }
+            if char == "&", last != ">", last != "<", last != "|", following != ">" { break }
+            if char == "|" { awaitsStage = true } else if char.isWhitespace == false { awaitsStage = false }
+            taken.append(char)
+            last = char
+            index = next
+        }
+        return (taken, text[index...])
+    }
+
+    /// Whether a group (a function's body too) that began earlier closes in
+    /// `text`, or a loop or `if` does with its output read on: `done`, `fi`
+    /// or `esac` before a `|` or `>`.
+    private static func closesGroup(_ text: Substring) -> Bool {
+        text.range(of: #"(?:^|[\s;&])(?:\}(?=$|[\s;&|>])|(?:done|fi|esac)\s*(?:[0-9]*>|&>|\|(?!\|)))"#, options: .regularExpression) != nil
     }
 
     /// The first place `segment` stands in `text` as a whole segment: with

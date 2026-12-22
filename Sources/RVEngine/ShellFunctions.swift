@@ -21,7 +21,11 @@ import RVDomain
 ///   `then`, `else`), whose arguments are plain words (letters, digits,
 ///   `_ . / : @ % + = , -` and `$NAME`) up to the end of that command. A
 ///   `$NAME` argument stays a variable in the body, so a value rv cannot
-///   resolve is still read as dynamic there.
+///   resolve is still read as dynamic there;
+/// - at least one call is written out, and nothing else can call NAME: no
+///   word that spells it with a quote or a backslash (`"c" ~`), no command
+///   whose own name the shell expands first (`$X ~`, `{c,~}`), and NAME is
+///   not one the shell calls by itself (`command_not_found_handle`).
 ///
 /// Anything else leaves that function exactly as written. A definition
 /// whose calls are all written out becomes `:`.
@@ -50,7 +54,8 @@ private func inliningOneFunction(_ text: String) -> String? {
         let bodyStart = match.range.location + match.range.length
         guard let (bodyEnd, defEnd) = closingBrace(ns, from: bodyStart) else { continue }
         let body = ns.substring(with: NSRange(location: bodyStart, length: bodyEnd - bodyStart))
-        guard plainBody(body, name: name) else { continue }
+        guard shellCalled.contains(name) == false, name.hasPrefix("TRAP") == false, plainBody(body, name: name)
+        else { continue }
         let defRange = NSRange(location: match.range(at: 1).location, length: defEnd - match.range(at: 1).location)
         var rest = ns.replacingCharacters(in: defRange, with: ":" + String(repeating: " ", count: defRange.length - 1))
         guard let inlined = inliningCalls(of: name, body: body, in: rest, definedAt: defRange.location) else {
@@ -85,6 +90,13 @@ private func closingBrace(_ text: NSString, from start: Int) -> (Int, Int)? {
     }
     return nil
 }
+
+/// Functions a shell calls by itself: bash and zsh for an unknown command,
+/// zsh after a `cd`, around a prompt and at exit (`TRAP…` on a signal).
+private let shellCalled: Set<String> = [
+    "command_not_found_handle", "command_not_found_handler", "chpwd", "periodic", "precmd", "preexec", "zshaddhistory",
+    "zshexit",
+]
 
 private func plainBody(_ body: String, name: String) -> Bool {
     let banned = ["{", "}", "<<", "`", "$(", "${", "$@", "$*", "$#", "$0"]
@@ -125,7 +137,8 @@ private let plainArgument = try? NSRegularExpression(
 
 /// `text` with every call of `name` replaced by `{ body; }` with its
 /// arguments in place, or nil when `name` stands anywhere as a word that
-/// is not such a call.
+/// is not such a call, when none was written out, or when some other word
+/// may call it.
 private func inliningCalls(of name: String, body: String, in text: String, definedAt definition: Int) -> String? {
     let ns = text as NSString
     // swallow: a pattern that fails to compile writes out no call
@@ -137,11 +150,16 @@ private func inliningCalls(of name: String, body: String, in text: String, defin
     if ["eval", "export", "declare", "typeset", "trap", "alias", "source", "command", "builtin"].contains(where: words.contains) {
         return nil
     }
+    guard hidesCall(of: name, in: ns) == false else { return nil }
+    // `set -a` hands every later function to child shells.
+    if text.range(of: #"\bset\s+-[A-Za-z]*a|\ballexport\b"#, options: .regularExpression) != nil { return nil }
     let quoted = quotedRanges(ns)
     var result = text
+    var written = false
     for match in finder.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
-        // Quoted text is never a command here (a child shell's `-c` text
-        // cannot see this function).
+        // A word inside longer quoted text is no command here (a child
+        // shell's `-c` text cannot see this function); a word that is NAME
+        // in quotes was refused above.
         if quoted.contains(where: { NSLocationInRange(match.range.location, $0) }) { continue }
         // Before its definition runs, NAME is whatever program the shell
         // finds (`rm -rf ~/x; rm(){ :; }` runs the real `rm`).
@@ -161,8 +179,77 @@ private func inliningCalls(of name: String, body: String, in text: String, defin
         guard let filled = fillingPositionals(body, with: args) else { return nil }
         let call = NSRange(location: match.range.location, length: end - match.range.location)
         result = (result as NSString).replacingCharacters(in: call, with: "{ " + filled + " }")
+        written = true
     }
-    return result
+    return written ? result : nil
+}
+
+/// Whether some word of `text` may call `name` without spelling it plainly:
+/// a word that is NAME once its quotes and backslashes are gone, or a
+/// command name the shell expands first (a variable, a glob, braces). One
+/// with a `/` in it never names a function.
+private func hidesCall(of name: String, in text: NSString) -> Bool {
+    let chars = Array(text as String)
+    var index = 0
+    // Where a command may start: the text's start and after a list
+    // character; reserved words and assignments leave it there.
+    var atHead = true
+    while index < chars.count {
+        if " \t".contains(chars[index]) { index += 1; continue }
+        if ";|&\n()".contains(chars[index]) { atHead = true; index += 1; continue }
+        if chars[index] == "#" {
+            while index < chars.count, chars[index] != "\n" { index += 1 }
+            continue
+        }
+        var word = ""
+        var spelledPlainly = true
+        var expands = false
+        var quote: Character?
+        var isAnsi = false
+        while index < chars.count {
+            let char = chars[index]
+            if let open = quote {
+                if char == open {
+                    quote = nil
+                } else if char == "\\", open == "\"" || isAnsi, index + 1 < chars.count {
+                    index += 1
+                    word.append(chars[index])
+                } else {
+                    if open == "\"", char == "$" || char == "`" { expands = true }
+                    word.append(char)
+                }
+            } else if " \t;|&\n()".contains(char) {
+                // `$(` and `<(` end the word; what is inside starts one.
+                break
+            } else if char == "'" || char == "\"" {
+                quote = char
+                // `$'…'` reads backslashes.
+                isAnsi = char == "'" && index > 0 && chars[index - 1] == "$"
+                spelledPlainly = false
+            } else if char == "\\" {
+                spelledPlainly = false
+                index += 1
+                // A backslash before a line break joins the lines.
+                if index < chars.count, chars[index] != "\n" { word.append(chars[index]) }
+            } else {
+                if "$`*?[{".contains(char) { expands = true }
+                word.append(char)
+            }
+            index += 1
+        }
+        // A quote never closed: the words past it cannot be told apart.
+        if quote != nil { return true }
+        if spelledPlainly == false, word == name || word == "$" + name { return true }
+        let isAssignment = word.range(of: #"^[A-Za-z_][A-Za-z0-9_]*\+?="#, options: .regularExpression) != nil
+        if atHead, expands, isAssignment == false, word.contains("/") == false, ["[", "[[", "{"].contains(word) == false {
+            return true
+        }
+        let staysAtHead = isAssignment || word.isEmpty
+            || ["!", "time", "if", "then", "elif", "else", "while", "until", "do", "{", "coproc"].contains(word)
+            || word.range(of: "^[0-9]*[<>]", options: .regularExpression) != nil
+        atHead = atHead && staysAtHead
+    }
+    return false
 }
 
 private func startsCommand(_ before: String) -> Bool {

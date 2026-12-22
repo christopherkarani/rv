@@ -77,10 +77,14 @@ func numericShellNames(_ text: String) -> Set<String> {
     }
 }
 
+// swallow: no regex reads no step, so its name is never taken for a number
+private let arithmeticStepPattern = try? NSRegularExpression(
+    pattern: #"^([A-Za-z_][A-Za-z0-9_]*)=\$\(\((.*)\)\)$"#)
+
 /// `NAME=$(( … ))` as a whole piece: the name and the arithmetic body.
 private func arithmeticStep(_ piece: String) -> (name: String, body: String)? {
     let trimmed = piece.trimmingCharacters(in: .whitespaces)
-    guard let match = firstMatch(#"^([A-Za-z_][A-Za-z0-9_]*)=\$\(\((.*)\)\)$"#, in: trimmed),
+    guard let match = arithmeticStepPattern?.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
           let name = Range(match.range(at: 1), in: trimmed), let body = Range(match.range(at: 2), in: trimmed)
     else { return nil }
     let inner = Array("((" + trimmed[body] + "))")

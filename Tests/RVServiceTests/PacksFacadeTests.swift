@@ -205,27 +205,35 @@ import RVPacks
         #expect(snapshot.totalCount == 89)
     }
 
-    /// An old `[packs]` line naming the retired Windows preset or a pack
-    /// of it reads as nothing: no problem reported, every other change
-    /// still goes through, and the rest of the line still applies.
-    @Test func retiredWindowsNamesInConfigAreIgnoredQuietly() throws {
+    /// An old `[packs]` line naming a retired Windows pack reads as
+    /// nothing, and one naming the preset still turns on the packs it held:
+    /// no problem reported, every other change still goes through, and the
+    /// rest of the line still applies.
+    @Test func retiredWindowsPresetInConfigKeepsItsOtherPacks() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         try PacksConfigStore.save(
             PacksConfig(
-                enabled: ["careful_company_running_windows", "careful_company_running_windows.chat", "cloud.aws"],
+                enabled: ["careful_company_running_windows", "careful_company_running_windows.chat", "infrastructure.terraform"],
                 disabled: ["careful_company_running_windows.upload"]
             ),
             home: home
         )
         #expect(try PacksFacade.configProblems(home: home).isEmpty)
         let ids = Set(try PacksFacade.effectiveIDs(home: home).map(\.rawValue))
-        #expect(ids.contains("cloud.aws"))
+        #expect(ids.contains("infrastructure.terraform"))
         #expect(ids.contains { $0.hasPrefix("careful_company_running_windows") } == false)
-        #expect(ids.contains("backup.borg") == false)
-        let changed = try PacksFacade.enable(home: home, ids: ["database.sqlite"])
-        #expect(changed.enabledCount == dayOnePackIDs.count + 2)
+        for id in ["cloud.aws", "database.postgresql", "secrets.vault", "backup.borg"] { #expect(ids.contains(id), "\(id)") }
+        #expect(ids.count == dayOnePackIDs.count + 26 + 1)
+        let changed = try PacksFacade.enable(home: home, ids: ["kubernetes.helm"])
+        #expect(changed.enabledCount == dayOnePackIDs.count + 26 + 2)
         try PacksFacade.preflight(home: home, ids: ["database.redis"])
+        // The owner can still turn it off by its name.
+        try PacksFacade.preflight(home: home, ids: ["careful_company_running_windows"], enabling: false)
+        let off = try PacksFacade.disable(home: home, ids: ["careful_company_running_windows"])
+        #expect(off.changed.count == 26)
+        #expect(off.enabledCount == dayOnePackIDs.count + 2)
+        #expect(try PacksFacade.configProblems(home: home).isEmpty)
     }
 
     @Test func stringVerbArgsAndTokenArgsAgree() throws {
