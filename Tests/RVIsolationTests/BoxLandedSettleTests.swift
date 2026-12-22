@@ -126,6 +126,31 @@ import Testing
         #expect(box.read(box.tree, "README.md") == "box later\n")
     }
 
+    /// A worktree the agent made inside the project lands as an empty
+    /// folder: its uncommitted files are only in the box, and stay there.
+    @Test(.enabled(if: hasGNUTools)) func aWorktreeMadeInTheBoxKeepsItsUncommittedFiles() throws {
+        let box = try Box(files: ["README.md": "a\n"])
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        for folder in ["fix/src", "plain"] {
+            try FileManager.default.createDirectory(
+                atPath: "\(box.tree)/.claude/worktrees/\(folder)", withIntermediateDirectories: true)
+        }
+        try box.write(box.tree, ".claude/worktrees/fix/.git", "gitdir: /Users/me/app/.git/worktrees/fix\n")
+        try box.write(box.tree, ".claude/worktrees/fix/src/work.txt", "not committed\n")
+        try box.write(box.tree, ".claude/worktrees/plain/.git", "gitdir: ../../../.git/modules/plain\n")
+        try box.write(box.tree, ".claude/worktrees/plain/lib.txt", "lib\n")
+        // The Mac gets the folder alone, and all of the other one, which you delete.
+        box.land()
+        for path in ["fix/.git", "fix/src", "plain/lib.txt"] {
+            try FileManager.default.removeItem(atPath: "\(box.mac)/.claude/worktrees/\(path)")
+        }
+        #expect(box.settle() == 0)
+        #expect(box.refresh() == 0)
+        #expect(box.read(box.tree, ".claude/worktrees/fix/src/work.txt") == "not committed\n")
+        #expect(box.read(box.tree, ".claude/worktrees/fix/.git") != nil)
+        #expect(box.read(box.tree, ".claude/worktrees/plain/lib.txt") == nil)
+    }
+
     @Test(.enabled(if: hasGNUTools)) func theSettleNeverWritesThroughALinkedState() throws {
         let box = try Box(files: ["README.md": "a\n"])
         defer { try? FileManager.default.removeItem(at: box.root) }

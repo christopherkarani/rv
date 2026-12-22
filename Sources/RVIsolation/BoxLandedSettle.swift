@@ -55,7 +55,9 @@ package enum BoxLandedSettle {
     /// `sh -c script name <tree> <state> <init argv...>`. Records every name
     /// in `<tree>` with the box's current content and stamp in the format
     /// `rv-box-init` keeps (`record_all`: path, kind, content id, box
-    /// stamp), leaving out what its listing leaves out. Only when the state
+    /// stamp), leaving out what its listing leaves out, and what is inside
+    /// a linked worktree the agent made (``BoxGuestPlan/isLinkedWorktreeMarker(_:)``):
+    /// no landing brings that home, so it stays the box's own. Only when the state
     /// file is there (a seeded box), never through a link: the temporary
     /// file is made new (mktemp) in the state's own folder.
     package static var script: String {
@@ -76,7 +78,23 @@ package enum BoxLandedSettle {
                 scratch=$(mktemp -d) || return 1
                 if (cd "$tree" && LC_ALL=C find . -xdev -mindepth 1 \\( -name "*$nl*" -o -name "*$tab*" \\
                         -o -name '*\\\\*' -o -lname "*$nl*" -o -lname "*$tab*"\(prunes) \\) -prune -o \\
-                        \\( -type f -o -type d -o -type l \\) -printf '%P\\t%y\\t%m %s %T@\\t%l\\n') > "$scratch/list" \\
+                        \\( -type f -o -type d -o -type l \\) -printf '%P\\t%y\\t%m %s %T@\\t%l\\n') > "$scratch/all" \\
+                    && RV_TREE="$tree" awk -F '\\t' '
+                        function linked(path, stamp,   s, line, file) {
+                            split(stamp, s, " ")
+                            if (s[2] > 4096) return 0
+                            file = ENVIRON["RV_TREE"] "/" path
+                            line = ""
+                            getline line < file
+                            close(file)
+                            return line ~ /^gitdir:.*\\/worktrees\\/[^\\/]+\\/*[ \\t\\r]*$/
+                        }
+                        FNR == NR {
+                            if ($2 == "f" && $1 ~ /\\/\\.git$/ && linked($1, $3)) inside[substr($1, 1, length($1) - 4)] = 1
+                            next
+                        }
+                        { for (folder in inside) if (index($1, folder) == 1) next; print }
+                        ' "$scratch/all" "$scratch/all" > "$scratch/list" \\
                     && awk -F '\\t' '$2 == "f" { print $1 }' "$scratch/list" \\
                         | (cd "$tree" && LC_ALL=C xargs -r -d '\\n' sha256sum --) > "$scratch/hash" \\
                     && awk -F '\\t' '

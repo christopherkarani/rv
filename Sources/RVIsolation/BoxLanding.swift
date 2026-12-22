@@ -184,6 +184,7 @@ public enum BoxLanding {
             yours: split.review.yours.filter { $0.kind == .bothKept }.map(\.relative).sorted(),
             seen: machine.by == .you)
         if leftInBox { record.leftInBox = true }
+        if review.checkouts.isEmpty == false { record.checkouts = review.checkouts }
         machine.log.append(record)
         return .landed(record, review: split.review)
     }
@@ -340,6 +341,9 @@ public struct BoxLandingRecord: Codable, Equatable, Sendable {
     /// or missing export): `files` counts what came home, the rest is still
     /// in the box and its next start keeps it.
     public var leftInBox: Bool? = nil
+    /// Git worktrees the agent made inside the project: their commits land
+    /// with `.git`, their uncommitted files stay in the box.
+    public var checkouts: [String]? = nil
 
     public init(
         project: String, agent: String?, startedAt: Date, landedAt: Date, files: Int, linesAdded: Int,
