@@ -114,14 +114,14 @@ package enum BoxHomeProof {
             unlink(temporary)
             return false
         }
-        if let slash = path.lastIndex(of: "/") {
-            let folder = open(String(path[..<slash]), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-            if folder >= 0 {
-                _ = fsync(folder)
-                close(folder)
-            }
-        }
-        return true
+        // The rename is on the disk once its folder is. A failure counts: the
+        // older token may come back after a crash.
+        guard let slash = path.lastIndex(of: "/") else { return false }
+        let folder = open(String(path[..<slash]), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard folder >= 0 else { return false }
+        defer { close(folder) }
+        // EINVAL: a file system that has no sync for folders.
+        return fsync(folder) == 0 || errno == EINVAL
     }
 }
 

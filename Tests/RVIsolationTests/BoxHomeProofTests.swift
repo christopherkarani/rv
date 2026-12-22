@@ -192,6 +192,16 @@ struct BoxHomeProofTests {
         #expect(BoxHomeProof.isOutstanding(layout: box.layout))
     }
 
+    /// The new token is in place, but a crash could bring back the old one:
+    /// the folder it sits in can't be opened to sync it.
+    @Test(.enabled(if: getuid() != 0, "root opens any folder")) func aStartWhoseRecordMayNotLastIsRefused() throws {
+        let box = try Box()
+        #expect(chmod(box.layout.homecoming, 0o300) == 0)
+        defer { chmod(box.layout.homecoming, 0o700) }
+        #expect(BoxHomeProof.agentStarts(layout: box.layout) == false)
+        #expect(BoxHomeProof.isOutstanding(layout: box.layout))
+    }
+
     /// The scenario of the report: a.txt edited and new.txt made in the VM,
     /// no export, a landing, then the next start.
     @Test(.enabled(if: BoxLandedSettleTests.hasGNUTools)) func theNextStartKeepsWorkThatNeverCameHome() throws {
