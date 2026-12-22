@@ -63,7 +63,7 @@ package enum ProcessGroupRecovery {
         capture(pid: pid, in: HostProcessTable.make())
     }
 
-    static func capture(pid: pid_t, in table: some ProcessTable) -> ProcessGroupFact? {
+    package static func capture(pid: pid_t, in table: some ProcessTable) -> ProcessGroupFact? {
         guard let pgid = ValidatedPGID(pid) else { return nil }
         switch table.lookup(pid) {
         case .found(let info):
