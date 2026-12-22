@@ -225,7 +225,7 @@ enum BoxMCPPickup {
                 runs = ([shown.command] + shown.args).joined(separator: " ")
             }
             let tools = server.tools.ask.isEmpty && server.tools.allow == ["*"] ? "every tool allowed" : "tools still ask"
-            return "\(MCPRun.reviewField(server.name))  \(MCPRun.reviewField(runs)) · \(tools)"
+            return "\(MCPReview.reviewField(server.name))  \(MCPReview.reviewField(runs)) · \(tools)"
         }
     }
 

@@ -181,7 +181,7 @@ enum ReportRun {
         }
     }
 
-    static func mcpError(_ report: MCPRun.Report) -> String? {
+    static func mcpError(_ report: MCPInventoryReport) -> String? {
         let messages = report.problems.map { "\($0.path): \($0.message)" } + [report.integrityProblem].compactMap { $0 }
         return messages.isEmpty ? nil : messages.joined(separator: "; ")
     }

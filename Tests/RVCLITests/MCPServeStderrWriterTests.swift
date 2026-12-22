@@ -26,14 +26,14 @@ struct MCPServeStderrWriterTests {
 
     @Test func serveLogLinesUseTheWriter() throws {
         let code = try slice(
-            "Sources/RVCLI/Commands/MCPCommand.swift",
+            "Sources/RVCLI/Commands/MCPServeCommand.swift",
             from: "let log: @Sendable (String) -> Void = {", to: "\n        }\n")
         expectSafeWriter(code, "serve's log")
     }
 
     @Test func aFailedAuditAppendUsesTheWriter() throws {
         let code = try slice(
-            "Sources/RVCLI/Commands/MCPCommand.swift",
+            "Sources/RVCLI/Commands/MCPRun+Serve.swift",
             from: "static func auditOrLog(", to: "\n    }\n")
         expectSafeWriter(code, "auditOrLog")
     }
@@ -44,7 +44,7 @@ struct MCPServeStderrWriterTests {
             from: "notice: @escaping @Sendable (String) -> Void =", to: "\n")
         expectSafeWriter(code, "the sandbox notice")
         let serve = try slice(
-            "Sources/RVCLI/Commands/MCPCommand.swift",
+            "Sources/RVCLI/Commands/MCPServeCommand.swift",
             from: "sandbox: MCPSandbox.apply(", to: "placeholders:")
         #expect(serve.contains("notice:") == false, "serve overrides the sandbox notice")
     }
@@ -53,7 +53,7 @@ struct MCPServeStderrWriterTests {
         // Every stop reason is an `MCPServeRefusal` thrown out of `serve`;
         // `run` hands each one to `refuse`, which writes it.
         let run = try slice(
-            "Sources/RVCLI/Commands/MCPCommand.swift",
+            "Sources/RVCLI/Commands/MCPServeCommand.swift",
             from: "try serve(home: home, environment: environment)", to: "\n    }\n")
         #expect(run.contains("catch let refusal as MCPServeRefusal"), "run does not catch serve's refusals")
         #expect(run.contains("try Self.refuse(refusal, ctx: ctx)"), "run does not hand refusals to refuse")

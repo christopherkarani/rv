@@ -102,7 +102,7 @@ struct MCPAddReviewTests {
         let environment = fixture.environment()
         let report = MCPRun.report(
             environment, project: nil, configuration: try MCPRun.configuration(environment).get(), rvExecutable: "")
-        for shown in [MCPRun.listText(report, home: fixture.home), MCPRun.checkText(report, home: fixture.home)] {
+        for shown in [MCPRun.listText(report, home: fixture.home), MCPReview.checkText(report, home: fixture.home)] {
             #expect(shown.contains("hunter2pw") == false, "list/check: \(shown)")
         }
     }

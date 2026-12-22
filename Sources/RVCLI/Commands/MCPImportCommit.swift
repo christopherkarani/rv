@@ -37,8 +37,8 @@ extension MCPRun {
             return .failure(CommandFailure(
                 "\(secret.definition.name) is empty, contains NUL, or is over \(SecretValue.maximumBytes) bytes; nothing imported"))
         }
-        let review = importPresenceReview(servers: plan.servers, routes: routes)
-        guard reviewShowsEveryLiteral(plan, review.shown) else {
+        let review = MCPReview.importPresenceReview(servers: plan.servers, routes: routes)
+        guard MCPReview.reviewShowsEveryLiteral(plan, review.shown) else {
             return .failure(CommandFailure("import review omitted a literal value; nothing imported"))
         }
         // `rv mcp add` keeps the whole review (it is in --details, and saved

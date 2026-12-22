@@ -22,18 +22,18 @@ struct MCPAllowedIPsReviewTests {
 
     @Test func trustReviewListsEveryRangeAsALoosening() throws {
         let configuration = try Self.configuration()
-        let review = MCPRun.trustReview(configuration)
+        let review = MCPReview.trustReview(configuration)
         #expect(review.contains("    allowed_ips staging.corp.lan 10.0.5.0/24"), "\(review)")
         #expect(review.contains("    allowed_ips staging.corp.lan fd12:3456:789a::/48"), "\(review)")
         #expect(review.contains("private networks for staging.corp.lan (loosens public-only)"), "\(review)")
         #expect(review.contains("allowed_ips api.example.com") == false)
-        #expect(MCPRun.trustReviewShowsEveryLiteral(configuration, review))
+        #expect(MCPReview.trustReviewShowsEveryLiteral(configuration, review))
     }
 
     @Test func reviewThatOmitsARangeIsNotSigned() throws {
         let configuration = try Self.configuration()
-        let review = MCPRun.trustReview(configuration)
+        let review = MCPReview.trustReview(configuration)
             .replacingOccurrences(of: "    allowed_ips staging.corp.lan 10.0.5.0/24\n", with: "")
-        #expect(MCPRun.trustReviewShowsEveryLiteral(configuration, review) == false)
+        #expect(MCPReview.trustReviewShowsEveryLiteral(configuration, review) == false)
     }
 }
