@@ -447,7 +447,7 @@ reason = obj.get("reason") or ""
 # Stop card (shared text): harm headline, the command, then one
 # sentence for the agent. No unlock code, no ask, no --always.
 lines = reason.split("\n")
-if not lines[0].startswith("\u2715 Stopped \u00b7 ") or "changes you haven't committed" not in lines[0]:
+if not lines[0].startswith("\u2715 rv stopped this \u00b7 ") or "changes you haven't committed" not in lines[0]:
     raise SystemExit("headline=%r" % (lines[0],))
 if not lines[-1].startswith("Don't retry it"):
     raise SystemExit("last line=%r" % (lines[-1],))
@@ -475,7 +475,7 @@ obj = json.loads(text)
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = obj.get("reason") or ""
-if not reason.startswith("\u2715 Stopped \u00b7 "):
+if not reason.startswith("\u2715 rv stopped this \u00b7 "):
     raise SystemExit("reason=%r" % (reason,))
 if "git reset --hard" in reason:
     raise SystemExit("reason echoes command")

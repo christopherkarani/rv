@@ -17,7 +17,7 @@ struct SelfProtectionStopTests {
 
     @Test func uninstall_saysRvProtectsItself() {
         #expect(Self.text("rv uninstall") == """
-            ✕ Stopped · agents can't change rv's settings
+            ✕ rv stopped this · agents can't change rv's settings
               rv uninstall
               Safer  rv uninstall --help
             Don't retry it or reword it. Only Chris can run it, in their own terminal. Don't split it into steps either.
@@ -59,7 +59,7 @@ struct SelfProtectionStopTests {
     /// agent read its help.
     @Test func secretsSet_namesTheHumansCommand() {
         #expect(Self.text("rv secrets set STRIPE_KEY --gateway https://api.stripe.com") == """
-            ✕ Stopped · agents can't change rv's settings
+            ✕ rv stopped this · agents can't change rv's settings
               rv secrets set STRIPE_KEY --gateway https://api.stripe.com
               Safer  rv secrets set --help
             Don't retry it or reword it. Only Chris can run it: ask them to run  \
@@ -81,7 +81,7 @@ struct SelfProtectionStopTests {
     ])
     func notAPlainInvocation_asksForTheirOwnTerminal(_ command: String) throws {
         let text = try #require(Self.text(command))
-        #expect(text.hasPrefix("✕ Stopped · agents can't change rv's settings\n"))
+        #expect(text.hasPrefix("✕ rv stopped this · agents can't change rv's settings\n"))
         #expect(text.hasSuffix("\nDon't retry it or reword it. Only Chris can run it, in their own terminal. Don't split it into steps either."))
         #expect(text.contains("Safer") == false)
     }

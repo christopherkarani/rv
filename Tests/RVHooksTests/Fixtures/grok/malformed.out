@@ -1,1 +1,1 @@
-{"decision":"deny","reason":"✕ Stopped · rv couldn't read this request, so nothing ran\nDon't retry it yet. Ask your user to run  rv doctor.","next":"rv doctor  finds and fixes it"}
+{"decision":"deny","reason":"✕ rv stopped this · rv couldn't read this request, so nothing ran\nDon't retry it yet. Ask your user to run  rv doctor.","next":"rv doctor  finds and fixes it"}

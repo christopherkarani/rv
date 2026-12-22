@@ -73,6 +73,7 @@ struct CommandVocabularyTests {
             "rv auth logout = rv login logout",
             "rv auth status = rv login check",
             "rv auth = rv login",
+            "rv agents = rv hooks",
         ])
     }
 

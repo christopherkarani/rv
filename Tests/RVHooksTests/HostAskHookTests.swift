@@ -114,7 +114,7 @@ struct HostAskHookTests {
         #expect(wire.exitCode == 0)
         #expect(hasOwnerStep(wire.stdout))
         let text = json["reason"] as? String ?? ""
-        #expect(text.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
+        #expect(text.hasPrefix("✕ rv stopped this · destroys uncommitted changes\n"))
         #expect(text.contains("Terminal") == false)
     }
 

@@ -11,14 +11,14 @@ struct BudgetStopCardTests {
         let deny = Deny(ruleID: BuiltinRule.budgetSpent.ruleID, reason: "today's budget is spent · ≈ $20.03 of $20 today")
         let card = stopCard(command: ShellCommand(rawValue: "swift test --filter Settings"), deny: deny, voice: voice)
         #expect(card.personText == """
-            ✕ Stopped · today's budget is spent
+            ✕ rv stopped this · today's budget is spent
               swift test --filter Settings
               ≈ $20.03 of $20 today
 
               You    raise it yourself, in your terminal: rv usage +10 today
             """)
         #expect(card.agentText == """
-            ✕ Stopped · today's budget is spent
+            ✕ rv stopped this · today's budget is spent
               swift test --filter Settings
               ≈ $20.03 of $20 today
             Don't retry it or reword it. Tell Chris today's budget is spent and where you got to, then stop. Only Chris can raise it.

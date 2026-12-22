@@ -151,6 +151,8 @@ enum HostModeRun {
     /// permanent; without one it is what `HostTighten.unconfirmedBlock`
     /// says (a block that ends on its own after an hour, or a proposal the
     /// owner types). Ending an agent's open block early is a loosening.
+    /// `blockNeedsOwner: false` (`rv hooks <agent> on`): at a terminal the
+    /// block is permanent with no check, because it only tightens.
     static func setMode(
         _ mode: HostMode,
         for host: HookHost,
@@ -160,6 +162,7 @@ enum HostModeRun {
         now: Date = Date(),
         timeZone: TimeZone = .current,
         proposals: any HostModeProposalSink = UnstoredHostModeProposals(),
+        blockNeedsOwner: Bool = true,
         authenticate: () async throws -> Void
     ) async -> SetupOutcome {
         do {
@@ -187,7 +190,9 @@ enum HostModeRun {
                 let storedMode = config.map {
                     effectiveMode(stored: $0.hosts[host], guardMode: GuardModeResolution.resolveStored($0, host: nil))
                 } ?? .block
-                if storedMode != .block, requester.atTerminal {
+                if storedMode != .block, requester.atTerminal, blockNeedsOwner == false {
+                    // Permanent, recorded with no owner check.
+                } else if storedMode != .block, requester.atTerminal {
                     do {
                         try await authenticate()
                         authorization = "owner (permanent block)"
@@ -244,7 +249,7 @@ enum HostModeRun {
             // The owner's permanent block replaces the agent's record; the
             // owner ending an open one early keeps it, ended now, so the
             // cooldown counts from here. An ended record is left alone.
-            let clearsAgentBlock = authorization != nil && mode == .block && config?.temporaryBlocks[host] != nil
+            let clearsAgentBlock = (authorization != nil || (blockNeedsOwner == false && requester.atTerminal)) && mode == .block && config?.temporaryBlocks[host] != nil
             let endsAgentBlock = authorization != nil && mode != .block ? openBlock : nil
             do {
                 try await ConfigChangeAudit.$authorization.withValue(authorization) {

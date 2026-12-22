@@ -223,7 +223,7 @@ static void test_stop_text(void) {
     char text[RV_HOOK_STOP_TEXT_MAX];
     if (rv_hook_stop_text(RV_HOOK_FAIL_UNREACHABLE, "Chris", text, sizeof text) != 0
         || strcmp(text,
-                  "\xE2\x9C\x95 Stopped \xC2\xB7 rv wasn't running, so nothing ran\n"
+                  "\xE2\x9C\x95 rv stopped this \xC2\xB7 rv wasn't running, so nothing ran\n"
                   "rv is restarting itself. Run the same command again in about 5 seconds. "
                   "If it stops again, ask Chris to run  rv doctor.") != 0) {
         fprintf(stderr, "  got: %s\n", text);
@@ -232,7 +232,7 @@ static void test_stop_text(void) {
     /* A slow rvd: still a stop, but the agent is told it is temporary. */
     if (rv_hook_stop_text(RV_HOOK_FAIL_TIMEOUT, NULL, text, sizeof text) != 0
         || strcmp(text,
-                  "\xE2\x9C\x95 Stopped \xC2\xB7 rv was too slow to answer, so nothing ran\n"
+                  "\xE2\x9C\x95 rv stopped this \xC2\xB7 rv was too slow to answer, so nothing ran\n"
                   "rv is restarting itself. Run the same command again in about 5 seconds. "
                   "If it stops again, ask your user to run  rv doctor.") != 0) {
         fprintf(stderr, "  got: %s\n", text);
@@ -265,7 +265,7 @@ static void test_stop_text(void) {
     }
     if (rv_hook_stop_text(RV_HOOK_FAIL_STOPPED, NULL, text, sizeof text) != 0
         || strcmp(text,
-                  "\xE2\x9C\x95 Stopped \xC2\xB7 rv's background service stopped or crashed\n"
+                  "\xE2\x9C\x95 rv stopped this \xC2\xB7 rv's background service stopped or crashed\n"
                   "Don't retry it yet. Ask your user to run  rv service restart.") != 0) {
         fprintf(stderr, "  got: %s\n", text);
         fail("stop_text_fallback", "mismatch");
@@ -357,7 +357,7 @@ static void test_exact_wires(void) {
     memset(&named, 0, sizeof named);
     if (rv_hook_fallback_render_for("grok", RV_HOOK_FAIL_UNREACHABLE, RV_WHEN_DOWN_DENY, "Chris", &named) != 0
         || strcmp(named.out,
-                  "{\"decision\":\"deny\",\"reason\":\"\xE2\x9C\x95 Stopped \xC2\xB7 rv wasn't running, so nothing ran\\n"
+                  "{\"decision\":\"deny\",\"reason\":\"\xE2\x9C\x95 rv stopped this \xC2\xB7 rv wasn't running, so nothing ran\\n"
                   "rv is restarting itself. Run the same command again in about 5 seconds. "
                   "If it stops again, ask Chris to run  rv doctor.\"}\n") != 0) {
         fprintf(stderr, "  got: %s\n", named.out);

@@ -48,6 +48,8 @@ _rv() {
     'log:What rv stopped or would stop'
     'guard:Guard an agent (host mode block)'
     'watch:Watch an agent (host mode observe)'
+    'hooks:Each agent, its hook, and on, watch or off'
+    'agents:Same as rv hooks'
     'host:Per-host mode: block, observe, or off'
     'audit:Unified audit trail'
     'keep:Keep the key on your clipboard'

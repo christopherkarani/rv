@@ -178,7 +178,7 @@ private func robotProbe() -> ThemeProbe {
     let result = EvaluationResult(outcome: .indeterminate(.commandTooLarge))
     let text = hostDenyText(from: result, command: ShellCommand(rawValue: "x"))
     #expect(text == """
-        ✕ Stopped · it's too large for rv to check
+        ✕ rv stopped this · it's too large for rv to check
           x
         Don't retry it or reword it. Only your user can run it, in their own terminal.
         """)

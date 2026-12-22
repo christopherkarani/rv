@@ -6,7 +6,7 @@
 
 /* One shape for every stop (North Star B1), as the Swift hook prints it:
  *
- *     ✕ Stopped · rv wasn't running, so nothing ran
+ *     ✕ rv stopped this · rv wasn't running, so nothing ran
  *     rv is restarting itself. Run the same command again in about 5 seconds. If it stops again, ask Chris to run  rv doctor.
  *
  * The rule id is never printed (it rides in the host JSON's `rule` field
@@ -207,10 +207,10 @@ int rv_hook_stop_text(enum RvHookFailure failure, const char *owner, char *out, 
         snprintf(name, sizeof name, "%s", kOwnerFallback);
     }
     if (rv_hook_failure_again(failure) != NULL) {
-        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.",
+        n = snprintf(out, cap, "\xE2\x9C\x95 rv stopped this \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.",
                      text->why, rv_hook_failure_again(failure), name, text->fix);
     } else {
-        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.",
+        n = snprintf(out, cap, "\xE2\x9C\x95 rv stopped this \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.",
                      text->why, name, text->fix);
     }
     return n >= 0 && (size_t)n < cap ? 0 : -1;

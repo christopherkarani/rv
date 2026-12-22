@@ -142,7 +142,7 @@ import Synchronization
         )
         let json = try dispatchDenyJSON(deny.stdout)
         #expect(json["decision"] as? String == "deny")
-        #expect((json["reason"] as? String)?.hasPrefix("✕ Stopped   git reset --hard (core.git/reset-hard)\n") == true)
+        #expect((json["reason"] as? String)?.hasPrefix("✕ rv stopped this   git reset --hard (core.git/reset-hard)\n") == true)
         #expect((json["reason"] as? String)?.contains("\nwhy     destroys uncommitted changes\n") == true)
         #expect((json["reason"] as? String)?.contains("allow-once") == false)
         #expect(deny.status == 0)

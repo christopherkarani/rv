@@ -261,6 +261,9 @@ enum BoxAgentFrontDoor {
             let stepLines = BoxStartSteps(
                 line: live, ink: ink, header: BoxStartSteps.header(agent: word, shownPath: shownProject, ink: ink))
             steps = stepLines
+            // The header is the first line of every start; what is said
+            // or asked next goes under it.
+            stepLines.showHeader()
             stepLines.begin("Mac", InkLiveRow(BoxStartSteps.checkingMac))
             let macBegan = ContinuousClock.now
             // Counted while the rest starts; the line takes it when ready.
@@ -309,11 +312,13 @@ enum BoxAgentFrontDoor {
             if agent == .opencode, let text = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
                 FileHandle.standardError.write(Data(text.utf8))
             }
-            if choice.wall == .linux, let agent, let text = BoxSkillsLine.once(
+            // What the box starts without is named under Ready.
+            var leftOut: [BoxLeftOut] = []
+            if choice.wall == .linux, let agent, let note = BoxSkillsLine.once(
                 agent: agent, hostHome: home.rawValue,
-                configDirectory: SecretsEnvironment.live(home: home).configDirectory, palette: palette)
+                configDirectory: SecretsEnvironment.live(home: home).configDirectory)
             {
-                FileHandle.standardError.write(Data(text.utf8))
+                leftOut.append(note)
             }
             let keysSeconds = BoxRun.seconds(since: wiringBegan)
             let own = choice.wall != .mac
@@ -326,9 +331,9 @@ enum BoxAgentFrontDoor {
                 summary.missingKeys = own?.missing ?? []
                 return summary
             }
-            // Any question has been asked: the header, then what is done.
+            // Any question has been asked: from here the steps can fold.
             live.resume()
-            stepLines.showHeader()
+            live.mark()
             if choice.wall == .linux {
                 stepLines.done("Mac", BoxStartSteps.macDetail, seconds: macSeconds, short: "ready for boxes")
             } else {
@@ -352,12 +357,14 @@ enum BoxAgentFrontDoor {
                     say: { text in
                         live.say(text.replacingOccurrences(of: "\n", with: "\r\n"))
                         live.resume()
-                    })
+                    },
+                    leftOut: { leftOut.append($0) })
             }
             let mcpSeconds = BoxRun.seconds(since: mcpBegan)
             let bridged = choice.wall == .linux
                 ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : []
-            let final = facts(servers: bridged.filter { off.contains($0) == false })
+            var final = facts(servers: bridged.filter { off.contains($0) == false })
+            final.leftOut = leftOut
             summary = final
             if let servers = BoxStartLine.serversDetail(final, wall: choice.wall) {
                 stepLines.done("MCP", servers, seconds: mcpSeconds)

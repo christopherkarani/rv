@@ -4,20 +4,22 @@ import RVTheme
 import Testing
 @testable import RVCLI
 
-/// rv 0.4.0 has one posture: `rv watch <agent>` and bare `rv guard` still
-/// parse for old scripts, print one line, change nothing, and no help page
-/// lists them.
+/// Bare `rv watch` and bare `rv guard` print one line and change nothing.
+/// Watching one agent is back (`rv hooks <agent> watch`, Chris 2026-12-21),
+/// so `rv watch <agent>` reaches its alias. No help page lists them.
 @Suite("Watch mode is gone")
 struct WatchModeGoneTests {
-    @Test("rv watch <agent> answers with the pause line, exit 0")
+    @Test("bare rv watch names the way to watch an agent, exit 0; with an agent it runs")
     func watchAnswers() throws {
-        for typed in [["watch", "claude"], ["watch", "--json", "cursor"], ["watch"], ["watch", "--help"]] {
+        for typed in [["watch", "claude"], ["watch", "--json", "cursor"], ["watch", "--help"]] {
+            #expect(WatchModeGone.answer(typed) == nil)
+        }
+        for typed in [["watch"], ["watch", "--json"]] {
             let answer = try #require(WatchModeGone.answer(typed))
             #expect(answer.code == 0)
             #expect(answer.text == WatchModeGone.watchLine)
         }
-        #expect(WatchModeGone.watchLine.contains("Watch mode is gone"))
-        #expect(WatchModeGone.watchLine.contains("rv pause 10m, 30m or 1h"))
+        #expect(WatchModeGone.watchLine.contains("rv hooks codex watch 30m"))
     }
 
     @Test("bare rv guard says every agent is guarded; rv guard <agent> keeps its alias")
@@ -51,7 +53,7 @@ struct WatchModeGoneTests {
         }
     }
 
-    @Test("rv watch claude from the built rv prints the line and writes nothing")
+    @Test("rv watch claude with no terminal is refused and writes nothing")
     func builtWatchChangesNothing() throws {
         let binary = try #require(Self.builtRV(), "build rv first: swift build --build-tests")
         let home = FileManager.default.temporaryDirectory
@@ -69,8 +71,8 @@ struct WatchModeGoneTests {
         try process.run()
         let out = stdout.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        #expect(process.terminationStatus == 0)
-        #expect(String(decoding: out, as: UTF8.self) == WatchModeGone.watchLine)
+        #expect(process.terminationStatus == 77)
+        #expect(out.isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: home.path).isEmpty, "rv watch wrote to HOME")
     }
 

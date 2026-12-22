@@ -47,11 +47,14 @@ public struct Screen: Equatable, Sendable {
         public var label: String
         public var spans: [Span]
         public var mark: Mark?
+        /// A colour bar in the row's indent, for a row that needs a hand.
+        public var bar: Tone?
 
-        public init(_ label: String, _ spans: [Span], mark: Mark? = nil) {
+        public init(_ label: String, _ spans: [Span], mark: Mark? = nil, bar: Tone? = nil) {
             self.label = label
             self.spans = spans
             self.mark = mark
+            self.bar = bar
         }
 
         public init(_ label: String, _ value: String, tone: Tone = .plain, mark: Mark? = nil) {
@@ -91,7 +94,8 @@ public struct Screen: Equatable, Sendable {
                     let lead = row.mark.map { ink.mark($0) + " " } ?? ""
                     let label = row.label + String(repeating: " ", count: max(1, column - row.label.count))
                     let value = row.spans.map { ink.paint($0.text, $0.tone) }.joined()
-                    lines.append("  " + lead + label + value)
+                    let line = lead + label + value
+                    lines.append(row.bar.map { ink.bar($0, line) } ?? "  " + line)
                 }
             case .card(let tone, let texts):
                 for (index, text) in texts.enumerated() {

@@ -142,7 +142,7 @@ struct AllowOnceOwnerPromptTests {
                 Issue.record("the hook must answer")
                 return
             }
-            #expect(denied.stdout.contains("✕ Stopped · "), "\(denied.stdout)")
+            #expect(denied.stdout.contains("✕ rv stopped this · "), "\(denied.stdout)")
             #expect(denied.stdout.firstMatch(of: /rv (?:allow-once|unlock|wait)/) == nil, "\(denied.stdout)")
         }
         #expect(await rig.store.list(now: now).isEmpty)

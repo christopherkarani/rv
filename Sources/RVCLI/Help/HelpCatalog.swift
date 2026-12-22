@@ -49,6 +49,7 @@ enum HelpCatalog {
         case .blocks: blocks
         case .log: log
         case .host: host
+        case .hooks: hooks
         case .pause: pause
         case .observe: observe
         case .auto: auto
@@ -669,6 +670,39 @@ enum HelpCatalog {
             "rv observe on",
             "rv observe",
             "rv observe off",
+        ]
+    )
+
+    static let hooks = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv hooks [--json]"),
+                HelpRow(name: "rv hooks <agent> [--json]"),
+                HelpRow(name: "rv hooks <agent> <on|watch|off>"),
+                HelpRow(name: "rv hooks <agent> watch 30m"),
+                HelpRow(name: "rv hooks all <on|watch>"),
+                HelpRow(name: "rv hooks fix"),
+            ]),
+            HelpSection(heading: "Settings", rows: [
+                HelpRow(name: "on", description: "rv stops what your stop list stops"),
+                HelpRow(name: "watch", description: "Its commands run, and rv logs what it would stop; a time of up to 1h ends by itself"),
+                HelpRow(name: "off", description: "Takes rv's hook out of this agent; rv setup leaves it out"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "owner", description: "Watch and off ask for Touch ID or your password at your terminal; on asks nobody"),
+                HelpRow(name: "agents", description: "An agent can read this and turn an agent on, for an hour; it can never turn one down"),
+                HelpRow(name: "all", description: "Every agent at once: the same as rv observe, or rv pause with a time"),
+                HelpRow(name: "fix", description: "Puts back hooks that are gone or old, and tests each one"),
+                HelpRow(name: "team", description: "A team policy that keeps rv stopping can't be turned down"),
+                HelpRow(name: "stops", description: "What rv stops is rv protect; which agents it stops is rv hooks"),
+            ]),
+        ],
+        examples: [
+            "rv hooks",
+            "rv hooks codex watch 30m",
+            "rv hooks codex on",
         ]
     )
 

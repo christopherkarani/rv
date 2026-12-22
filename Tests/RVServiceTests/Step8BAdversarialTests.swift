@@ -54,7 +54,7 @@ struct Step8BAdversarialTests {
             }
             // Allow is empty stdout. Exit codes differ per host (JSON-gated
             // hosts deny at 0), so the stop's own words are the parity proof.
-            #expect(reply.stdout.contains("✕ Stopped · throws away changes you haven't committed"),
+            #expect(reply.stdout.contains("✕ rv stopped this · throws away changes you haven't committed"),
                 Comment(rawValue: "\(host): \(reply.stdout)"))
         }
         #expect(await approvals.createCalls.isEmpty)
@@ -225,7 +225,7 @@ struct Step8BAdversarialTests {
             return
         }
         #expect(reply.stdout.contains(#""decision":"deny""#))
-        #expect(reply.stdout.contains("✕ Stopped · "), "\(reply.stdout)")
+        #expect(reply.stdout.contains("✕ rv stopped this · "), "\(reply.stdout)")
         #expect(await approvals.createCalls.isEmpty)
     }
 

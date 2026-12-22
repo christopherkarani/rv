@@ -522,7 +522,7 @@ struct DoctorGlanceProofTests {
             .render(model, palette: colorOffPalette)
         #expect(lines[0] == "◆ rv doctor · on · rv 0.4.1 · this Mac")
         #expect(lines[2] == "✓ rv is guarding this Mac · proved just now [0.9s]")
-        #expect(lines.contains("  Agents    10 proved · Claude, Codex, Cursor +7"))
+        #expect(lines.contains("  Agents    10 proved · Claude, Codex, Cursor +7  rv hooks"))
         #expect(model.isHealthy)
     }
 
@@ -532,7 +532,7 @@ struct DoctorGlanceProofTests {
         let model = Self.model(proofs: proofs)
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✕ rv isn't guarding 1 agent")
-        #expect(lines.contains("  Agents    9 of 10 proved · Claude, Cursor, Antigravity +6"))
+        #expect(lines.contains("  Agents    9 of 10 proved · Claude, Cursor, Antigravity +6  rv hooks"))
         #expect(lines.contains("  ✕ Codex's hook didn't stop rm -rf ~  it timed out after 3s"))
         #expect(lines.contains("    rv setup"))
         #expect(model.isHealthy == false)
@@ -548,7 +548,7 @@ struct DoctorGlanceProofTests {
         let model = Self.model(proofs: [HookProofResult(host: .claude, outcome: outcome, milliseconds: 1)])
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  ✕ Claude Code's hook didn't stop rm -rf ~  \(detail)"))
-        #expect(lines.contains("  Agents    0 of 1 proved"))
+        #expect(lines.contains("  Agents    0 of 1 proved  rv hooks"))
     }
 
     /// 18 Dec on Chris's Mac: with `rv observe on`, every proof answered
@@ -558,7 +558,7 @@ struct DoctorGlanceProofTests {
         model.observingAll = true
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.1").render(model, palette: colorOffPalette)
         #expect(lines[2] == "◐ rv is observing this Mac · nothing stops")
-        #expect(lines.contains("  Agents    10 watching · Claude, Codex, Cursor +7"))
+        #expect(lines.contains("  Agents    10 watching · Claude, Codex, Cursor +7  rv hooks"))
         #expect(lines.contains { $0.contains("didn't stop") } == false)
         #expect(lines.contains("> Guard again: rv observe off"))
         #expect(DoctorRepair.plan(model) == nil)

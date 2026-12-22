@@ -210,14 +210,14 @@ def payload(command: str, cwd: str, session: str) -> bytes:
 
 
 def stop_shape_ok(reason: object) -> bool:
-    """The plain stop card every surface prints: `✕ Stopped · <why>`, then
+    """The plain stop card every surface prints: `✕ rv stopped this · <why>`, then
     the command, fact, Safer and Again lines, then exactly one sentence
     for the agent ("Don't retry it ..."). Never a code, an ask or a rule
     id in the text."""
     if not isinstance(reason, str) or "\x1b" in reason:
         return False
     lines = reason.split("\n")
-    if len(lines) < 2 or not lines[0].startswith("\u2715 Stopped \u00b7 "):
+    if len(lines) < 2 or not lines[0].startswith("\u2715 rv stopped this \u00b7 "):
         return False
     last = lines[-1]
     if not (last.startswith("Don't retry it") or (
@@ -248,7 +248,7 @@ def classify(stdout: str, exit_code: int) -> str:
             # Two voices (Claude): the agent reads the reason, the person
             # reads the card in systemMessage.
             card = parsed.get("systemMessage")
-            ok = (isinstance(card, str) and card.startswith("\u2715 Stopped \u00b7 ")
+            ok = (isinstance(card, str) and card.startswith("\u2715 rv stopped this \u00b7 ")
                   and "\n  You    " in card and "allow-once" not in reason + card)
             return "deny" if ok else "badshape"
         return "deny" if stop_shape_ok(reason) else "badshape"

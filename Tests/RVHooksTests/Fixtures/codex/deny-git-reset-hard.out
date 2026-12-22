@@ -1,1 +1,1 @@
-{"decision":"block","reason":"✕ Stopped · destroys uncommitted changes\n  git reset --hard\nDon't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal."}
+{"decision":"block","reason":"✕ rv stopped this · destroys uncommitted changes\n  git reset --hard\nDon't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal."}

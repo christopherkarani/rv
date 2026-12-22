@@ -1,21 +1,21 @@
 ---
 name: rv
-description: How to behave when rv blocks you. Use when a tool call or shell command is denied with "✕ Stopped" or "RV · Blocked", asks for human approval, mentions an unlock code (rv unlock, or its old name rv allow-once), or when a network request returns an rv.egress.denied.v1 body or a Proxy-Status header naming rv-egress. Also use when a command needs an API key or other secret: run it with rv run --secret.
+description: How to behave when rv blocks you. Use when a tool call or shell command is denied with "✕ rv stopped this" or "RV · Blocked", asks for human approval, mentions an unlock code (rv unlock, or its old name rv allow-once), or when a network request returns an rv.egress.denied.v1 body or a Proxy-Status header naming rv-egress. Also use when a command needs an API key or other secret: run it with rv run --secret.
 ---
 
 # Working under rv
 
 rv is a policy gate the human installed on this machine. It checks your shell
 commands, file edits, and network requests before they run, and blocks the
-ones its policy does not allow. A block is a decision by the human's policy,
-not an error to work around.
+ones its policy does not allow. A block is the human's policy, not an error to
+work around. `rv hooks` lists agents; turning one to `watch` or `off` is theirs.
 
 ## Reading a denial
 
 - **Hook deny.** A rule's stop reads like this:
 
   ```
-  ✕ Stopped · throws away changes you haven't committed
+  ✕ rv stopped this · throws away changes you haven't committed
   rv stopped this: it throws away changes you haven't committed.
   Do now:  git stash  (sets them aside; git stash pop brings them back)
   If Chris wants it: ask them to run  rv unlock a1b2c3,
@@ -25,7 +25,7 @@ not an error to work around.
 
   Don't retry it or a variant. `Do now` is a command rv allows; you may run
   it instead. A code and the `You:` line are for the human, never for you.
-  An unfinished check reads `✕ Stopped   <command> (<rule>)`, `why`, `who`.
+  An unfinished check reads `✕ rv stopped this   <command> (<rule>)`, `why`, `who`.
 - **Needs approval.** A code, or a line saying to approve it in RV, means rv
   staged the action. Once the human says it is approved, retry it once.
 - **Egress refusal.** A network request gets HTTP 403 (or 407) with a JSON body

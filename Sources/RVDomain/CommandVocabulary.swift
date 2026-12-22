@@ -65,6 +65,9 @@ public enum CommandVocabulary {
         /// `rv log`: the same ledger as `blocks`, in fixed columns.
         case log
         case host
+        /// `rv hooks`: each agent's hook, and stops on, watching or off for
+        /// one. The face of `host mode`, `observe` and `pause`.
+        case hooks
         /// `rv pause 10m` (H4).
         case pause
         /// `rv observe on|off`: every command runs; would-stops are logged.
@@ -112,6 +115,11 @@ public enum CommandVocabulary {
         /// `rv test` result for a deny.
         public static let blocked = "blocked"
     }
+
+    /// The verdict on a stop an agent's own screen shows: `✕ rv stopped
+    /// this · <why>`. There the person did not type rv, so the card says
+    /// who is talking (Chris, 22 Dec 2026). rv's own screens say `Stopped`.
+    public static let stopCardVerdict = "rv stopped this"
 
     /// The six glyphs every rv screen is built from (North Star v2,
     /// "The language", with the v5c rv term cut's event words that Q1
@@ -187,6 +195,8 @@ public enum CommandVocabulary {
         case authStatus = "auth status"
         /// Bare `rv auth` (and `rv auth list`) is `rv login`.
         case auth
+        /// `rv agents` is `rv hooks` (Chris, 2026-12-21).
+        case agents
 
         /// The words a person types after `rv`: `["secrets", "add"]`.
         public var words: [String] {
@@ -210,6 +220,7 @@ public enum CommandVocabulary {
             case .authLogout: [Command.login.rawValue, "logout"]
             case .authStatus: [Command.login.rawValue, "check"]
             case .auth: [Command.login.rawValue]
+            case .agents: [Command.hooks.rawValue]
             }
         }
 
