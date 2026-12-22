@@ -187,6 +187,48 @@ struct PatternWorkBoundTests {
         #expect(budget.spent == 0)
     }
 
+    /// Owner's Mac, build 34: a fixed 10,000 a request stopped ordinary
+    /// commands of 600 to 2,200 characters, quiet or loaded, where ICU
+    /// reports a little past the start positions. A cadence of one report
+    /// in eleven past them, over hundreds of searches of a 2,200-unit
+    /// command, stays inside the budget: it grows with the text scanned.
+    @Test func aFinerCadenceOverALongOrdinaryCommandStaysInBudget() {
+        var budget = PatternBudget(cpuNow: Self.frozenCPU)
+        let units = 2_200
+        for _ in 0..<1_000 {
+            var search = budget.beginSearch(textUnits: units)
+            let reports = (units + 1) + (units + 1) / 11
+            let stopped = (0..<reports).contains { _ in search.progress() }
+            #expect(stopped == false)
+            budget.finish(search)
+        }
+        #expect(budget.spent > PatternBudget.defaultTotalWork)
+        #expect(budget.isSpent == false)
+    }
+
+    /// Runaway work outgrows the text: a search over 6,000 units charging
+    /// 0.6 a position (a padded `rm -rrr…` on Linux) still meets its cap,
+    /// and so does a request that keeps charging past its rate.
+    @Test func runawayWorkStillMeetsTheTextScaledCaps() {
+        var budget = PatternBudget(cpuNow: Self.frozenCPU)
+        let units = 6_000
+        var search = budget.beginSearch(textUnits: units)
+        let stopped = (0..<(units + 1 + units * 6 / 10)).contains { _ in search.progress() }
+        #expect(stopped)
+        budget.finish(search)
+
+        var request = PatternBudget(cpuNow: Self.frozenCPU)
+        var searches = 0
+        while request.isSpent == false, searches < 10_000 {
+            var next = request.beginSearch(textUnits: 100)
+            _ = (0..<(101 + 1_000)).contains { _ in next.progress() }
+            request.finish(next)
+            searches += 1
+        }
+        #expect(request.isSpent)
+        #expect(searches < 10_000)
+    }
+
     /// Work the count cannot prove still ends: past the per-search thread
     /// CPU backstop the search is `.exhausted`.
     @Test func theCPUBackstopEndsASearchTheCountCannotProve() throws {

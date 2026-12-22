@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
-- A busy Mac no longer stops ordinary long commands as "too slow to check". rv counts the work a check does instead of the time it takes, so a command gets the same answer during a release build as on a quiet machine. Padded commands still stop.
+- A busy Mac no longer stops ordinary long commands as "too slow to check". rv counts the work a check does instead of the time it takes, so a command gets the same answer during a release build as on a quiet machine. The allowance grows with the command, so a 2,000-character pipeline or a script in a heredoc runs on every Mac. Padded commands still stop.
 - Every app has one `rv` MCP entry instead of one per server, so adding or removing a server reaches agents that are already running.
 - A tool whose wording changed keeps running on the wording you accepted.
 - An agent's `rv run npm test` (and `op run -- …`, `varlock run -- …`) is judged by what the script runs, like `npm test` alone. It used to stop as a script rv can't follow.

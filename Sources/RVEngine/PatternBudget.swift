@@ -17,6 +17,18 @@ import Foundation
 /// and capped, per search and per request. The cap therefore only ever
 /// stops a search that has certainly done that much work.
 ///
+/// The caps grow with the text scanned. ICU's report cadence is not the
+/// same everywhere: on Linux an ordinary search never reports past its
+/// start positions, while on the owner's Mac (build 34) a fixed 10,000 per
+/// request stopped ordinary commands whose searches scan 147,000 positions
+/// or more (counted on Linux) and passed one at 118,000: under 0.085 a
+/// position. A request's allowance is therefore the larger of its floor
+/// and `workPerThousandUnits` per 1,000 positions its searches have
+/// scanned; one search's is the larger of its floor and the same rate over
+/// its own text. Runaway work grows faster than the text (a 6 KB
+/// `rm -rrr…` charges 0.6 a position, `(a+)+$` grows exponentially), so it
+/// still meets its cap.
+///
 /// Work the count cannot prove (fewer start positions than `n + 1`, so up
 /// to `n + 1` uncounted step reports) has two time backstops: a per-search
 /// thread-CPU cap far above any ordinary search, and the wall ceiling,
@@ -26,12 +38,18 @@ import Foundation
 /// A value threaded `inout` through one evaluation: every pass charges the
 /// same copy, so the request has one allowance.
 public struct PatternBudget: Sendable {
-    /// Proven ICU work one request may spend: 100 million engine steps.
-    public static let defaultTotalWork = 10_000
-    /// Proven ICU work one search may spend: 10 million engine steps, so
-    /// one slow pattern cannot starve the rules after it (a deny they find
-    /// still wins). Each unit is 10,000 steps: about 0.1 ms of CPU.
-    public static let defaultPerSearchWork = 1_000
+    /// Proven ICU work one request may always spend: 200 million engine
+    /// steps.
+    public static let defaultTotalWork = 20_000
+    /// Proven ICU work one search may always spend: 20 million engine
+    /// steps, so one slow pattern cannot starve the rules after it (a deny
+    /// they find still wins). Each unit is 10,000 steps: about 0.1 ms of
+    /// CPU.
+    public static let defaultPerSearchWork = 2_000
+    /// Work allowed per 1,000 positions scanned, past the floors above:
+    /// more than four times the 85 the owner's Mac charged ordinary
+    /// commands, and under the 600 a 6 KB padded flag charges.
+    public static let defaultWorkPerThousandUnits = 400
     /// Thread CPU one search may use whatever its count: bounds the work
     /// the count cannot prove. Ordinary searches use microseconds.
     public static let defaultPerSearchCPU: Duration = .seconds(1)
@@ -39,10 +57,12 @@ public struct PatternBudget: Sendable {
 
     private let totalWork: Int
     private let perSearchWork: Int
+    private let workPerThousandUnits: Int
     private let perSearchCPU: Double
     private let wallDeadline: ContinuousClock.Instant
     private let cpuNow: @Sendable () -> Double
     private var spentWork = 0
+    private var scannedUnits = 0
 
     /// `hardDeadline` pulls the wall ceiling in to an absolute instant: rvd
     /// passes the hook client's deadline, so an evaluation the client has
@@ -54,6 +74,7 @@ public struct PatternBudget: Sendable {
     public init(
         totalWork: Int = PatternBudget.defaultTotalWork,
         perSearchWork: Int = PatternBudget.defaultPerSearchWork,
+        workPerThousandUnits: Int = PatternBudget.defaultWorkPerThousandUnits,
         perSearchCPU: Duration = PatternBudget.defaultPerSearchCPU,
         wallCeiling: Duration = PatternBudget.defaultWallCeiling,
         hardDeadline: ContinuousClock.Instant? = nil,
@@ -61,6 +82,7 @@ public struct PatternBudget: Sendable {
     ) {
         self.totalWork = totalWork
         self.perSearchWork = perSearchWork
+        self.workPerThousandUnits = max(0, workPerThousandUnits)
         self.perSearchCPU = perSearchCPU.seconds
         self.cpuNow = cpuNow ?? { threadCPUSeconds() }
         let ceiling = ContinuousClock.now + wallCeiling
@@ -73,7 +95,13 @@ public struct PatternBudget: Sendable {
 
     /// True once no further search may start.
     public var isSpent: Bool {
-        spentWork >= totalWork || ContinuousClock.now >= wallDeadline
+        spentWork >= allowance(floor: totalWork, units: scannedUnits) || ContinuousClock.now >= wallDeadline
+    }
+
+    /// `floor`, or the rate over `units` positions when that is larger.
+    private func allowance(floor: Int, units: Int) -> Int {
+        let (scaled, overflow) = units.multipliedReportingOverflow(by: workPerThousandUnits)
+        return overflow ? .max : max(floor, scaled / 1_000)
     }
 
     /// Proven work charged so far.
@@ -81,15 +109,19 @@ public struct PatternBudget: Sendable {
 
     /// Starts one search over a text of `textUnits` UTF-16 units: that
     /// many reports plus one are start positions and free. Its `progress`
-    /// turns true past the per-search work cap, the remaining total, the
-    /// CPU backstop or the wall ceiling; `finish` charges the work it did.
+    /// turns true past the per-search work cap, the remaining total (this
+    /// search's positions counted), the CPU backstop or the wall ceiling;
+    /// `finish` charges the work it did.
     public func beginSearch(textUnits: Int) -> Search {
         let positions = textUnits + 1
-        let allowance = max(0, min(perSearchWork, totalWork - spentWork))
-        let (stopAfter, overflow) = positions.addingReportingOverflow(allowance)
+        let (scanned, overflow) = scannedUnits.addingReportingOverflow(positions)
+        let total = allowance(floor: totalWork, units: overflow ? .max : scanned)
+        let own = allowance(floor: perSearchWork, units: positions)
+        let granted = max(0, min(own, total - spentWork))
+        let (stopAfter, past) = positions.addingReportingOverflow(granted)
         return Search(
             positions: positions,
-            stopAfter: overflow ? .max : stopAfter,
+            stopAfter: past ? .max : stopAfter,
             started: ContinuousClock.now,
             startCPU: cpuNow(),
             perSearchCPU: perSearchCPU,
@@ -98,9 +130,12 @@ public struct PatternBudget: Sendable {
         )
     }
 
-    /// Charges the proven work `search` did.
+    /// Charges the proven work `search` did and counts the text it scanned.
     public mutating func finish(_ search: Search) {
-        spentWork += search.work
+        let (spent, overflow) = spentWork.addingReportingOverflow(search.work)
+        spentWork = overflow ? .max : spent
+        let (scanned, past) = scannedUnits.addingReportingOverflow(search.positions)
+        scannedUnits = past ? .max : scanned
     }
 
     public struct Search: Sendable {

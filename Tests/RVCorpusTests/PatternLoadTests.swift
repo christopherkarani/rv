@@ -38,6 +38,44 @@ struct PatternLoadTests {
         }
     }
 
+    /// Owner's Mac, build 34: long ordinary commands stopped as "too slow
+    /// to check", quiet and loaded alike. Two of their shapes, made up: a
+    /// 2,200-character pipeline of reads (19 pipes, `&&` and `;`) and a
+    /// 1,500-character script in a heredoc piped on.
+    private static let longPipeline: String = {
+        let stages = (0..<19).map { i in
+            [
+                "grep -n 'pattern\(i)' logs/run-\(i).txt", "sort -k2,2 -t: -n", "uniq -c",
+                "awk '{ print $1, $2 }'", "cut -d' ' -f1-3", "head -n 40",
+            ][i % 6]
+        }
+        let pipeline = "cat logs/summary-a.txt logs/summary-b.txt | " + stages.joined(separator: " | ")
+        let tail = (0..<26).map { "wc -l logs/part-\($0).txt && sed -n '1,20p' logs/part-\($0).txt" }
+        return pipeline + " && " + tail.joined(separator: "; ") + "; echo checked-\(String(repeating: "x", count: 150))"
+    }()
+
+    private static let heredocScript: String = {
+        let body = (0..<20).map {
+            "rows.append({'id': \($0), 'name': 'item-\($0)', 'score': (\($0) * 7) % 13})"
+        }
+        return "python3 - <<'EOF' | sort -t, -k3 -n | uniq -c | head -n 20\n"
+            + "import json\nrows = []\n" + body.joined(separator: "\n")
+            + "\nfor row in rows:\n    print(f\"{row['id']},{row['name']},{row['score']}\")\nEOF"
+    }()
+
+    @Test func longOrdinaryShapesAllowOnAnyCore() throws {
+        #expect((2_100...2_400).contains(Self.longPipeline.utf8.count), "\(Self.longPipeline.utf8.count)")
+        #expect(Self.longPipeline.filter { $0 == "|" }.count == 19)
+        #expect((1_400...1_700).contains(Self.heredocScript.utf8.count), "\(Self.heredocScript.utf8.count)")
+        let harness = try StressHarness.dayOne()
+        for command in [Self.longPipeline, Self.heredocScript] {
+            for clock in [Self.loadedCPU(), Self.frozenCPU] {
+                let result = harness.door(command, budget: PatternBudget(cpuNow: clock))
+                #expect(result.decision == .allow, "\(describeDecision(result))")
+            }
+        }
+    }
+
     /// `rm -rrrr…`: one flag padded to 6 KB drives a pack pattern past its
     /// work cap. Indeterminate whatever the clock says, never allow.
     @Test func aPaddedFlagEndsIndeterminateOnAnyCore() throws {
