@@ -37,7 +37,6 @@ struct Explain: AsyncParsableCommand {
             }
             let outcome = try WhyRun.output(code: code, home: home, json: ctx.explicitRobot, palette: ctx.appearance.palette)
             try ctx.emit(stdout: outcome.stdout, exitCode: outcome.exitCode)
-            return
         }
         if let code = WhyRun.code(commandParts) {
             let ctx = CommandContext.current(command: "explain", format: format)

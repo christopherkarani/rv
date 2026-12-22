@@ -34,7 +34,7 @@ extension TermRunScreen {
         var top = 4
         // While it runs, the turn it is on (as its Glance card shows);
         // once finished, the prompt that named it.
-        if let prompt = run.isRunning ? run.stepTurns.last { $0.prompt != nil }?.prompt : run.stepTurns.first?.prompt {
+        if let prompt = run.isRunning ? run.stepTurns.last(where: { $0.prompt != nil })?.prompt : run.stepTurns.first?.prompt {
             canvas.put(3, top, TermScreen.fit("\u{201C}\(prompt)\u{201D}", width - 6), .soft)
             top += 1
         }
