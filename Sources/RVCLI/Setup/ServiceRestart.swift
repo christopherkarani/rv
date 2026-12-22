@@ -216,7 +216,7 @@ enum ServiceRestart {
                 throw SetupError.directRvdNotAnswering(
                     rvdPath: env.rvdPath, logPath: RVDLogFile.path(home: env.home.rawValue))
             }
-            let observing = GuardConfig.read(home: env.home).machineMode == .observe
+            let observing = env.observing.isMachineWide
             return SetupOutcome(
                 stdout: "\(CommandVocabulary.Glyph.done.rawValue) rvd is running\n",
                 stderr: DirectRvd.notice(

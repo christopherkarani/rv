@@ -34,7 +34,7 @@ struct RVMenuApplication: App {
         }
         // Intents get their own read-only reader and no freeze until rvd has the verb.
         GlanceIntentEnvironment.services = GlanceIntentServices(reader: GlanceReader(wire: XPCGlanceWire())) {
-            GlancePosture(config: GuardConfig.read(home: HomeDirectory.process()))
+            currentPosture()
         }
     }
 
@@ -59,7 +59,7 @@ struct RVMenuApplication: App {
         Self.started = true
         let reader = GlanceReader(wire: XPCGlanceWire())
         model.start(reader: reader, notices: UserNotificationSink()) {
-            GlancePosture(config: GuardConfig.read(home: HomeDirectory.process()))
+            currentPosture()
         }
         let model = model
         let unlocks = unlocks
@@ -73,6 +73,14 @@ struct RVMenuApplication: App {
     }
 
     @MainActor private static var started = false
+}
+
+/// What config.json asks for right now, `rv observe on` included.
+private func currentPosture() -> GlancePosture {
+    let home = HomeDirectory.process()
+    return GlancePosture(
+        config: GuardConfig.read(home: home),
+        observing: home.map { ObservingState.read(home: $0, pinnedByOrganization: false) })
 }
 
 /// The diamond, plus the count of waiting asks beside it.

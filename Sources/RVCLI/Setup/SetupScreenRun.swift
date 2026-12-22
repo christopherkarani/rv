@@ -103,17 +103,19 @@ extension SetupRun {
         let watchModeGone = performed.retiredWatchMode || guardRequest == .observe
         if screen.agentsFound(findings, summary: summary) {
             if watchModeGone { screen.watchModeGone() }
+            if env.observing.everything { screen.stillObserving() }
         } else {
             var proven = true
             if story.runsTestStop, let proof = env.proof {
                 proven = screen.testStop(
-                    observing: GuardConfig.read(home: env.home).machineMode == .observe, proof)
+                    observing: env.observing.isMachineWide, proof)
             }
             if proven, story == .fresh {
                 // Fresh install (bold pass): the proof folds into the
                 // verdict, then what was found, the promise, one next step.
                 screen.freshVerdict(findings)
                 if watchModeGone { screen.watchModeGone() }
+                if env.observing.everything { screen.stillObserving() }
                 if let parts = InstallBoxParts.fromEnvironment(CLIProcess.environment()) {
                     screen.boxParts(parts)
                 }
@@ -126,6 +128,7 @@ extension SetupRun {
             } else if proven {
                 screen.verdict(findings, seconds: Date().timeIntervalSince(startedAt ?? began))
                 if watchModeGone { screen.watchModeGone() }
+                if env.observing.everything { screen.stillObserving() }
                 screen.after(findings)
             } else {
                 exitCode = EX_SOFTWARE
@@ -133,7 +136,7 @@ extension SetupRun {
         }
         GuardedAgents.write(Set(findings.guarded), layout: layout, files: files)
 
-        let observing = GuardConfig.read(home: env.home).machineMode == .observe
+        let observing = env.observing.isMachineWide
         let direct = report.serviceStartedDirectly
             ? DirectRvd.notice(command: "setup", rvPath: env.rvPath, rvdPath: env.rvdPath, observing: observing)
             : ""

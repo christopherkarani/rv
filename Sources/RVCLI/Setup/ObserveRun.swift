@@ -29,7 +29,7 @@ enum ObserveRun {
         var wouldStops: Int? = nil
     }
 
-    private static var offCommand: String { "\(CommandVocabulary.Command.observe.invocation) off" }
+    static var offCommand: String { "\(CommandVocabulary.Command.observe.invocation) off" }
     private static var onCommand: String { "\(CommandVocabulary.Command.observe.invocation) on" }
     private static var logCommand: String { CommandVocabulary.Command.log.invocation }
     private static var doctorCommand: String { CommandVocabulary.Command.doctor.invocation }
@@ -128,7 +128,7 @@ enum ObserveRun {
         ])
         if stops.isEmpty == false { screen.blocks.append(.gap) }
         for record in stops.suffix(shownStops).reversed() {
-            screen.blocks.append(.text(row(record, timeZone: timeZone)))
+            screen.blocks.append(.text(row(record, home: env.home, timeZone: timeZone)))
         }
         if stops.count > shownStops {
             screen.blocks.append(.raw("  " + ink.detail("\(stops.count - shownStops) more:") + " " + ink.command(logCommand)))
@@ -177,7 +177,7 @@ enum ObserveRun {
     /// guarding. Status never says observing when they guard, or the
     /// other way round.
     static func observing(_ env: SetupEnvironment) -> Bool {
-        ObserveAllSwitch.isOn(home: env.home) && env.managedEnforce(env.home) == false
+        env.observing.everything
     }
 
     /// `◐ Observing since 21:40 · 12 would-stops`; a start before today
@@ -202,10 +202,18 @@ enum ObserveRun {
         stops == 1 ? "1 would-stop" : "\(stops) would-stops"
     }
 
+    /// A logged command or path on one line, redacted again on its way to
+    /// the screen: a row an older rv wrote may hold a secret its redactor
+    /// did not know. Redacted before it is cut, so no secret is cut in half.
+    static func logged(_ record: DecisionRecord, home: HomeDirectory, limit: Int) -> String {
+        let what = record.command.map { DecisionRedaction.command($0, home: home) }
+            ?? record.path.map { DecisionRedaction.path($0, home: home) } ?? ""
+        return DisplayedText.field(what.count > limit ? String(what.prefix(limit - 1)) + "…" : what)
+    }
+
     /// `21:52  claude  sed -i 's/a/b/' run.sh   rv.indeterminate:selfProtection`.
-    static func row(_ record: DecisionRecord, timeZone: TimeZone) -> String {
-        let what = record.command ?? record.path ?? ""
-        let shown = DisplayedText.field(what.count > 56 ? String(what.prefix(55)) + "…" : what)
+    static func row(_ record: DecisionRecord, home: HomeDirectory, timeZone: TimeZone) -> String {
+        let shown = logged(record, home: home, limit: 56)
         let host: String = {
             switch record.host {
             case .tty: "you"

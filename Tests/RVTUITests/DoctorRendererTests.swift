@@ -28,6 +28,14 @@ private let doctorRendererFixture = DoctorViewModel(
     judgeEnabled: true
 )
 
+/// `rv doctor --details` agrees with `rv doctor`: observing is not ON.
+@Test func doctorRenderer_whileObserving_isNotOn() {
+    var model = doctorRendererFixture
+    model.observingAll = true
+    let header = DoctorRenderer().render(model, palette: colorOffPalette).first
+    #expect(header == "rv doctor · watching · --details", "\(header ?? "")")
+}
+
 @Test func doctorRenderer_emitsSectionedPrettyFacts() {
     let lines = DoctorRenderer().render(doctorRendererFixture, palette: colorOffPalette)
 

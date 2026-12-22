@@ -180,6 +180,15 @@ struct PromptCommandTests {
             == .off([.claude, .grok]))
     }
 
+    /// `rv observe on` lives in `guard.observe`, not `guard.mode`.
+    @Test(.enabled(if: noPolicyInstalled)) func observeOnWatches() async throws {
+        let home = try isolatedHome()
+        try writeGuardConfig(home, #"{"guard":{"observe":"all"}}"#)
+        #expect(await PromptRun.state(home: home, liveness: { .up }) == .watching(today: 0))
+        try writeGuardConfig(home, #"{"guard":{"observe":"none"}}"#)
+        #expect(await PromptRun.state(home: home, liveness: { .up }) == .guarding)
+    }
+
     @Test("an off host is never shown as ◆: it takes the stop glyph and stop ink")
     func offIsNeverGuarding() {
         #expect(PromptSegment.text(.off(count: 1, host: .claude), shell: nil, depth: .none) == "✕ claude off")

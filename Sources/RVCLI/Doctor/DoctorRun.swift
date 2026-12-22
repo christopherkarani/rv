@@ -436,7 +436,7 @@ enum DoctorRun {
         model.modeWord = observingSince(home: environment.home) != nil
             ? observingWord
             : modeWord(
-                GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
+                GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment, now: Date()),
                 paused: config.activePause(at: Date()) != nil)
         return model
     }
@@ -447,11 +447,10 @@ enum DoctorRun {
     /// When `rv observe on` started (distant past when the switch has no
     /// start time), or nil when rv is not observing.
     static func observingSince(home: HomeDirectory) -> Date? {
-        guard ManagedGate.pinsEnforce(home: home) == false,
+        guard ObservingState.current(home: home).everything,
               let config = ObserveAllSwitch.config(
                   configFile: ObserveAllSwitch.configFile(home: home),
-                  managedDirectory: ManagedPolicyLocation.installedDirectory),
-              config.observesAll
+                  managedDirectory: ManagedPolicyLocation.installedDirectory)
         else { return nil }
         return config.observeSince ?? .distantPast
     }

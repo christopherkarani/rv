@@ -82,7 +82,7 @@ enum HostModeRun {
             var unpaused = config
             unpaused.pause = nil
             let guardMode = GuardModeResolution.resolve(
-                unpaused, host: nil, environment: ProcessInfo.processInfo.environment)
+                unpaused, host: nil, environment: ProcessInfo.processInfo.environment, now: now)
             let shown = HookHost.allCases
                 .filter { only == nil || $0 == only }
                 .sorted { $0.rawValue < $1.rawValue }
@@ -113,6 +113,9 @@ enum HostModeRun {
             var lines: [String] = []
             if let pause {
                 lines.append(PauseRun.pausedLine(pause, now: now, timeZone: timeZone))
+            }
+            if env.observing.everything {
+                lines.append("rv observe is on: every agent's command runs, whatever its mode (rv observe off)")
             }
             lines += zip(shown, rows).map { host, row in
                 let until = blocks[host].map { "  until \(ClockText.hourMinute($0.until, timeZone: timeZone))" } ?? ""

@@ -116,7 +116,7 @@ enum AutoRun {
                 .joined(separator: " · ")
             var screen = Screen([.header("auto", pill: .on, right: right), .gap])
             for record in activity.stops.suffix(shownStops).reversed() {
-                screen.blocks.append(.raw("  " + row(record, ink: ink, timeZone: world.timeZone)))
+                screen.blocks.append(.raw("  " + row(record, home: world.home, ink: ink, timeZone: world.timeZone)))
             }
             if activity.stops.count > shownStops {
                 screen.blocks.append(.raw("  " + ink.detail("\(activity.stops.count - shownStops) more:") + " " + ink.command("rv log")))
@@ -346,9 +346,8 @@ enum AutoRun {
     }
 
     /// `21:52  claude  curl -s $URL | python3 -   ✕`.
-    static func row(_ record: DecisionRecord, ink: Ink, timeZone: TimeZone) -> String {
-        let what = record.command ?? record.path ?? ""
-        let shown = DisplayedText.field(what.count > 40 ? String(what.prefix(39)) + "…" : what)
+    static func row(_ record: DecisionRecord, home: HomeDirectory, ink: Ink, timeZone: TimeZone) -> String {
+        let shown = ObserveRun.logged(record, home: home, limit: 40)
         let host: String = switch record.host {
         case .tty: "you"
         case .hook(let hook): hook.rawValue
