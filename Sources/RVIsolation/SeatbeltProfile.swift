@@ -698,7 +698,6 @@ func productiveSystemTemporaryDirectory() -> String? {
 /// string constants plus a getuid-keyed scratch path.
 enum AgentHomeStaging {
     static let cageDirectoryName = ".rv-cage"
-    static let cageTmpSubpath = ".rv-cage/tmp"
     /// Workspace-relative link path to home-relative credential source.
     static let credentialLinks = [
         (relative: ".codex/auth.json", source: ".codex/auth.json"),

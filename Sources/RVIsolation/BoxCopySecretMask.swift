@@ -57,11 +57,6 @@ enum BoxCopySecretMask {
             return ProjectSecretMask.summary(
                 count: swaps.count, files: files, urlPasswords: swaps.contains { $0.name == "url password" })
         }
-
-        /// `text` with every placeholder of this manifest back to its real value.
-        func unmask(_ text: String) -> String {
-            swaps.reduce(text) { $0.replacingOccurrences(of: $1.placeholder.text, with: $1.value) }
-        }
     }
 
     /// Mints one placeholder. Return nil to leave the value as it is.

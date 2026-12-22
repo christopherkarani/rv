@@ -172,17 +172,6 @@ import Testing
         }
     }
 
-    #if os(macOS)
-    @Test func failureIsTerminalMatchesSupervisorPredicate() {
-        for error in Self.terminalErrors + [.childTeardownFailed] {
-            #expect(
-                WorkspaceSessionSupervisor.closeFailureIsTerminal(error)
-                    == WorkspaceCloseState.failureIsTerminal(error)
-            )
-        }
-    }
-    #endif
-
     /// Breadth-first over the supervisor's protocol: anyone may activate,
     /// begin close without a leader, or elect; only a leader marks closed
     /// or completes, and only with the outcomes `performFinish` can return

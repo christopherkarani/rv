@@ -121,7 +121,7 @@ struct WorkspaceLifecycleTests {
         // The leader's retryable-vs-terminal decision: only a close that
         // stopped with children alive releases leadership so a later close
         // can publish. Every other failure replays without new work.
-        #expect(WorkspaceSessionSupervisor.closeFailureIsTerminal(.childTeardownFailed) == false)
+        #expect(WorkspaceCloseState.failureIsTerminal(.childTeardownFailed) == false)
         let terminal: [WorkspaceSessionError] = [
             .apply(.workspaceInodeBoundaryFailed),
             .notAcceptingRuntime(.closing),
@@ -139,7 +139,7 @@ struct WorkspaceLifecycleTests {
         ]
         for error in terminal {
             #expect(
-                WorkspaceSessionSupervisor.closeFailureIsTerminal(error),
+                WorkspaceCloseState.failureIsTerminal(error),
                 "\(error) must be terminal"
             )
         }

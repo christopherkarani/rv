@@ -52,14 +52,6 @@ struct TerminalStreamTests {
         #expect(terminalWriteOutcome(written: 0, hardFailure: false) == .flushed)
         #expect(terminalWriteOutcome(written: 4, hardFailure: true) == .prefixCommitted)
         #expect(terminalWriteOutcome(written: 0, hardFailure: true) == .failed)
-        #expect(admitClientTerminalBytes(queued: 100, incoming: 20, limit: 128) == .accept(queued: 120))
-        #expect(admitClientTerminalBytes(queued: 100, incoming: 40, limit: 128) == .overflow)
-        #expect(
-            planClientTerminalFrame(queued: 65_536, incoming: 1, limit: 65_536) == .overflow
-        )
-        #expect(
-            planClientTerminalFrame(queued: 65_536, incoming: 0, limit: 65_536) == .store(queued: 65_536)
-        )
         #expect(
             TerminalQueue.decide(queued: 65_536, incoming: 1, limit: 65_536) == .overflow
         )
