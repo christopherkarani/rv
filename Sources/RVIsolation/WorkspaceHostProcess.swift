@@ -90,8 +90,10 @@ public enum WorkspaceHostProcess {
             complain("workspace recovery is blocked")
             return WorkspaceHostExit.recoveryBlocked
         default:
-            complain("workspace host failed: \(error)")
-            return WorkspaceHostExit.failed
+            // The folder disk's step that failed, when that was the cause.
+            let fault = WorkspaceBoundaryFaults.lastOpen.withLock { $0 }
+            complain("workspace host failed: \(error)" + (fault.map { ": \($0)" } ?? ""))
+            return fault?.timedOut == true ? WorkspaceHostExit.diskTimedOut : WorkspaceHostExit.failed
         }
     }
 
@@ -219,6 +221,9 @@ public enum WorkspaceHosts {
     /// host that publishes always gets this whole window, even past a
     /// shorter overall timeout.
     public static let readinessTimeout: TimeInterval = 15
+    /// The time a start gets for its one more try after the folder's disk
+    /// timed out: hdiutil's own 45 s and the rest of the start.
+    static let diskRetrySeconds: TimeInterval = 75
 
     /// Writes a line for the user; the CLI default is stderr, the TUI's
     /// raw-mode reconnect passes a silent one.
@@ -333,15 +338,16 @@ public enum WorkspaceHosts {
         seams: EnsureSeams,
         progress: inout EnsureProgress
     ) -> Result<WorkspaceEndpoint, WorkspaceHostFailure> {
-        let deadline = seams.now().addingTimeInterval(timeout)
+        var deadline = seams.now().addingTimeInterval(timeout)
         var spawned = false
+        var diskRetried = false
         // The readiness clock belongs to one endpoint seen continuously live
         // and unanswered; any other state or a new endpoint restarts it.
         // While it runs it outlasts the overall deadline: the failed-probe
         // branch ends the loop as `.notAnswering` once it passes. It never
         // runs past `hardStop`, so endpoints that change on every poll
         // cannot keep re-arming it.
-        let hardStop = deadline.addingTimeInterval(readinessTimeout)
+        var hardStop = deadline.addingTimeInterval(readinessTimeout)
         var answerDeadline: Date?
         var answerEndpoint: WorkspaceEndpoint?
         while seams.now() < deadline || answerDeadline != nil {
@@ -438,6 +444,17 @@ public enum WorkspaceHosts {
                     continue
                 }
                 if code == WorkspaceHostExit.liveOwner {
+                    continue
+                }
+                // Making the folder's disk ran out of time on a very busy
+                // Mac (22 Dec 2026): one more host, with time of its own.
+                // The host that gave up put the folder back before exiting.
+                if code == WorkspaceHostExit.diskTimedOut, diskRetried == false {
+                    diskRetried = true
+                    _ = seams.said(child)
+                    spawned = false
+                    deadline = max(deadline, seams.now().addingTimeInterval(diskRetrySeconds))
+                    hardStop = deadline.addingTimeInterval(readinessTimeout)
                     continue
                 }
                 if code != nil {
