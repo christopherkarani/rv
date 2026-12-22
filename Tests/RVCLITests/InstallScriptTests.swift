@@ -2663,9 +2663,14 @@ func installSh_aRepairFetchesTheBoxPartsThatNeverLanded() throws {
     #expect(marker == "from=repair argv=setup\n")
 }
 
-/// Parts that can't be checked don't land, and the repair goes on.
+/// Parts that can't be checked don't land, and the repair goes on. With no
+/// shims Linux has no codesign and a Mac's own finds the fixtures unsigned,
+/// which only a script that takes signed releases alone refuses.
 @Test func installSh_aRepairWhoseBoxPartsCannotBeCheckedStillRepairs() throws {
-    let run = try runSignedDownloadInstall(previousInstall: true, previousRV: installedWithoutBoxParts, withSignatureShims: false)
+    let script = try flippedSignedReleasesScript()
+    defer { try? FileManager.default.removeItem(at: script) }
+    let run = try runSignedDownloadInstall(
+        script: script, previousInstall: true, previousRV: installedWithoutBoxParts, withSignatureShims: false)
     defer { removeTemporaryRoot(of: run) }
     #expect(run.status == 0, "\(run.stderr)")
     #expect(run.stdout.contains("◐ Couldn't get the box parts"), "\(run.stdout)")
