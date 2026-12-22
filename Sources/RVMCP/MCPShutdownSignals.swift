@@ -38,7 +38,7 @@ package final class MCPShutdownSignals {
     private var previous: [(number: Int32, action: sigaction)] = []
     /// The thread that installed this, and the signals it unblocked there
     /// that were blocked before: `cancel` on that thread blocks them again.
-    private let owner = pthread_self()
+    private let owner = MCPShutdownSignals.currentThreadID()
     private var reblock: [Int32] = []
     /// Whether signals are heard at all. False only on Linux when the relay
     /// pipe could not be made: then nothing was installed, and serve must
@@ -84,7 +84,9 @@ package final class MCPShutdownSignals {
         }
         for number in numbers {
             var before = sigaction()
-            guard sigaction(number, nil, &before) == 0 else { continue }
+            // unsafe: sigaction/sigemptyset/pthread_sigmask read and write local sigaction and sigset_t
+            // values; the handler is a @convention(c) function that only writes one byte to a pipe.
+            guard unsafe sigaction(number, nil, &before) == 0 else { continue }
             if catching, Self.ignores(before) { continue }
             #if canImport(Darwin)
             // The source first: a signal before the handler is in place
@@ -96,20 +98,20 @@ package final class MCPShutdownSignals {
             sources.append(source)
             guard catching else { continue }
             var handler = sigaction()
-            handler.__sigaction_u.__sa_handler = { _ in }
+            unsafe handler.__sigaction_u.__sa_handler = { _ in }
             #else
             var handler = sigaction()
-            handler.__sigaction_handler.sa_handler = mcpShutdownSignalHandler
+            unsafe handler.__sigaction_handler.sa_handler = mcpShutdownSignalHandler
             #endif
             handler.sa_flags = SA_RESTART
-            sigemptyset(&handler.sa_mask)
-            if sigaction(number, &handler, nil) == 0 { previous.append((number, before)) }
+            unsafe sigemptyset(&handler.sa_mask)
+            if unsafe sigaction(number, &handler, nil) == 0 { previous.append((number, before)) }
         }
         let unblocking = previous.map(\.number) + (catching ? [] : numbers)
         var blocked = sigset_t()
-        sigemptyset(&blocked)
-        if pthread_sigmask(SIG_BLOCK, nil, &blocked) == 0 {
-            reblock = unblocking.filter { sigismember(&blocked, $0) == 1 }
+        unsafe sigemptyset(&blocked)
+        if unsafe pthread_sigmask(SIG_BLOCK, nil, &blocked) == 0 {
+            reblock = unblocking.filter { unsafe sigismember(&blocked, $0) == 1 }
         }
         Self.unblock(unblocking)
     }
@@ -122,9 +124,10 @@ package final class MCPShutdownSignals {
     static func unblock(_ numbers: [Int32]) {
         guard numbers.isEmpty == false else { return }
         var set = sigset_t()
-        sigemptyset(&set)
-        for number in numbers { sigaddset(&set, number) }
-        _ = pthread_sigmask(SIG_UNBLOCK, &set, nil)
+        // unsafe: sigemptyset/sigaddset/pthread_sigmask use the local `set`.
+        unsafe sigemptyset(&set)
+        for number in numbers { unsafe sigaddset(&set, number) }
+        _ = unsafe pthread_sigmask(SIG_UNBLOCK, &set, nil)
     }
 
     /// The first signal heard, if any: serve exits 128 plus it.
@@ -142,6 +145,19 @@ package final class MCPShutdownSignals {
         for _ in 0..<pending { action() }
     }
 
+    /// The calling thread's identity, compared with `==` (a stored
+    /// `pthread_t` is a raw pointer on Darwin).
+    private static func currentThreadID() -> UInt64 {
+        #if canImport(Darwin)
+        var id: UInt64 = 0
+        // unsafe: nil asks for the calling thread; `&id` points at a local that outlives the call.
+        _ = unsafe pthread_threadid_np(nil, &id)
+        return id
+        #else
+        return UInt64(pthread_self())
+        #endif
+    }
+
     /// Restores the dispositions (and, called on the thread that installed
     /// them, the signal mask), then stops hearing signals. Idempotent. In
     /// that order a signal in between has its restored action (or is still
@@ -150,14 +166,15 @@ package final class MCPShutdownSignals {
     package func cancel() {
         for entry in previous.reversed() {
             var action = entry.action
-            _ = sigaction(entry.number, &action, nil)
+            // unsafe: sigaction restores the saved local actions; the signal set is a local.
+            _ = unsafe sigaction(entry.number, &action, nil)
         }
         previous = []
-        if reblock.isEmpty == false, pthread_equal(pthread_self(), owner) != 0 {
+        if reblock.isEmpty == false, Self.currentThreadID() == owner {
             var set = sigset_t()
-            sigemptyset(&set)
-            for number in reblock { sigaddset(&set, number) }
-            _ = pthread_sigmask(SIG_BLOCK, &set, nil)
+            unsafe sigemptyset(&set)
+            for number in reblock { unsafe sigaddset(&set, number) }
+            _ = unsafe pthread_sigmask(SIG_BLOCK, &set, nil)
         }
         reblock = []
         #if canImport(Darwin)
@@ -207,24 +224,27 @@ package final class MCPShutdownSignals {
 
     private static func defaultChildSignal() {
         var current = sigaction()
-        guard sigaction(SIGCHLD, nil, &current) == 0, ignores(current) else { return }
+        // unsafe: sigaction reads and writes local sigaction values.
+        guard unsafe sigaction(SIGCHLD, nil, &current) == 0, ignores(current) else { return }
         var standard = sigaction()
         #if canImport(Darwin)
-        standard.__sigaction_u.__sa_handler = SIG_DFL
+        unsafe standard.__sigaction_u.__sa_handler = SIG_DFL
         #else
-        standard.__sigaction_handler.sa_handler = SIG_DFL
+        unsafe standard.__sigaction_handler.sa_handler = SIG_DFL
         #endif
-        sigemptyset(&standard.sa_mask)
-        _ = sigaction(SIGCHLD, &standard, nil)
+        unsafe sigemptyset(&standard.sa_mask)
+        _ = unsafe sigaction(SIGCHLD, &standard, nil)
     }
 
     private static func ignores(_ action: sigaction) -> Bool {
+        // unsafe: reads the handler member of sigaction's C union and compares its address with SIG_IGN's;
+        // nothing is called through it.
         #if canImport(Darwin)
-        let handler = action.__sigaction_u.__sa_handler
+        let handler = unsafe action.__sigaction_u.__sa_handler
         #else
-        let handler = action.__sigaction_handler.sa_handler
+        let handler = unsafe action.__sigaction_handler.sa_handler
         #endif
-        return unsafeBitCast(handler, to: Int.self) == unsafeBitCast(SIG_IGN as sig_t?, to: Int.self)
+        return unsafe unsafeBitCast(handler, to: Int.self) == unsafeBitCast(SIG_IGN as sig_t?, to: Int.self)
     }
 }
 
@@ -259,7 +279,9 @@ private enum MCPSignalRelay {
 
     private static func start() -> Bool {
         var ends: [Int32] = [-1, -1]
-        guard pipe(&ends) == 0 else { return false }
+        // unsafe: pipe writes the local two-element `ends`; read fills at most numbers.count bytes of the
+        // local `numbers`.
+        guard unsafe pipe(&ends) == 0 else { return false }
         let (readEnd, writing) = (ends[0], ends[1])
         // Never inherited. A full pipe drops a signal instead of blocking its handler.
         guard fcntl(readEnd, F_SETFD, FD_CLOEXEC) == 0, fcntl(writing, F_SETFD, FD_CLOEXEC) == 0,
@@ -275,7 +297,7 @@ private enum MCPSignalRelay {
             MCPShutdownSignals.unblock(MCPShutdownSignals.handled)
             var numbers = [UInt8](repeating: 0, count: 64)
             while true {
-                let count = read(readEnd, &numbers, numbers.count)
+                let count = unsafe read(readEnd, &numbers, numbers.count)
                 if count < 0, errno == EINTR { continue }
                 guard count > 0 else { return }
                 // Recorded outside the lock: `record` runs serve's action.
@@ -294,7 +316,8 @@ private func mcpShutdownSignalHandler(_ number: Int32) {
     let descriptor = MCPSignalRelay.writeEnd.load(ordering: .sequentiallyConsistent)
     if descriptor >= 0 {
         var byte = UInt8(truncatingIfNeeded: number)
-        _ = write(descriptor, &byte, 1)
+        // unsafe: async-signal-safe: one write of the local `byte` to the pipe.
+        _ = unsafe write(descriptor, &byte, 1)
     }
     errno = saved
 }

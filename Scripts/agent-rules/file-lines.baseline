@@ -20,7 +20,7 @@ Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2520
 Sources/RVMCP/MCPGatewayCore.swift 2128
 Sources/RVMCP/MCPGatewayRuntime.swift 1378
 Sources/RVMCP/MCPRedaction.swift 1096
-Sources/RVMCP/MCPSandbox.swift 2064
+Sources/RVMCP/MCPSandbox.swift 1969
 Sources/RVPolicy/TypedRuleStore.swift 1504
 Sources/RVService/GatedEvaluate.swift 1819
 Sources/RVService/JudgeGate.swift 1099

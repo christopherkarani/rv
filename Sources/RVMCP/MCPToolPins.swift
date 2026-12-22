@@ -426,7 +426,8 @@ public struct MCPToolPinStore: Sendable {
             return nil
         }
         let lockPath = configDirectory.appendingPathComponent(".mcp-tool-pins.lock").path
-        let lock = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        // unsafe: open gets the lock path as a C string that lives for the call.
+        let lock = unsafe open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard lock >= 0 else { return nil }
         defer { close(lock) }
         let deadline = Date().addingTimeInterval(lockTimeout)

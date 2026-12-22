@@ -10,7 +10,6 @@ RVIsolation 242
 RVIsolationCore 20
 RVJudgePool 8
 RVLaya 5
-RVMCP 50
 RVMCPCustodianCore 1
 RVPolicy 10
 RVScan 54

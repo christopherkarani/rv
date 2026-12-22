@@ -227,7 +227,7 @@ public enum MCPSandbox {
 
     /// 32 random bytes, hex. The proxy requires this as `Proxy-Authorization`.
     static func proxyCredential() -> String {
-        (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        (0..<32).map { _ in UInt8.random(in: 0...255).paddedDigits(width: 2, radix: 16) }.joined()
     }
 
     /// Points HTTP clients at the proxy; Node's fetch needs `NODE_USE_ENV_PROXY`.
@@ -451,8 +451,7 @@ public enum MCPSandbox {
     }
 
     static func passwdHome() -> String? {
-        guard let entry = getpwuid(geteuid()), let dir = entry.pointee.pw_dir else { return nil }
-        let home = String(cString: dir)
+        guard let home = UserRecord(uid: geteuid())?.home else { return nil }
         return home.isEmpty ? nil : home
     }
 
@@ -1035,7 +1034,7 @@ public enum MCPSandbox {
 
     private static func isRealDirectory(_ path: String) -> Bool {
         var info = stat()
-        guard lstat(path, &info) == 0 else { return false }
+        guard unsafe lstat(path, &info) == 0 else { return false }  // unsafe: lstat gets the path as a C string and a pointer to the local `info`.
         return (info.st_mode & S_IFMT) == S_IFDIR
     }
 
@@ -1052,9 +1051,9 @@ public enum MCPSandbox {
     }
 
     static func resolveExisting(_ path: String) -> String? {
-        guard let resolved = realpath(path, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        guard let resolved = unsafe realpath(path, nil) else { return nil }  // unsafe: realpath mallocs its result; it is copied into a String and freed in the defer.
+        defer { unsafe free(resolved) }
+        return unsafe String(cString: resolved)
     }
 
     static func escape(_ path: String) -> String {
@@ -1099,100 +1098,6 @@ public enum MCPSandbox {
     static func profileFailure(server: String, reason: String) -> MCPLaunchError {
         .sandbox("could not build the sandbox profile for MCP server \(MCPDisplayedText.field(server)): \(reason)")
     }
-
-    #if os(macOS)
-    private typealias CompileProfile = @convention(c) (
-        UnsafePointer<CChar>, UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
-    ) -> UnsafeMutableRawPointer?
-    private typealias FreeProfile = @convention(c) (UnsafeMutableRawPointer) -> Void
-
-    /// Two C function pointers, set once when libsandbox is loaded and never
-    /// changed; `@convention(c)` types are not Sendable only because the
-    /// compiler cannot see that. Each call gets its own buffers.
-    private struct ProfileCompiler: @unchecked Sendable {
-        let compile: CompileProfile
-        let free: FreeProfile
-    }
-
-    /// libsandbox's compiler, the one `sandbox-exec -p` runs. Nil when the
-    /// symbols are missing; launch then reports what sandbox-exec prints.
-    private static let profileCompiler: ProfileCompiler? = {
-        guard let library = dlopen("/usr/lib/libsandbox.1.dylib", RTLD_NOW),
-            let compile = dlsym(library, "sandbox_compile_string"),
-            let free = dlsym(library, "sandbox_free_profile")
-        else { return nil }
-        return ProfileCompiler(
-            compile: unsafeBitCast(compile, to: CompileProfile.self), free: unsafeBitCast(free, to: FreeProfile.self))
-    }()
-
-    /// The largest profile rv compiles. libsandbox's limit is on filter
-    /// count, not bytes: measured on macOS 27 it refuses about 2700 deny
-    /// rules (~5400 filters) as "profile too large", cleanly, on both the
-    /// compile thread and under `sandbox-exec -p`, and the stack it recurses
-    /// on grows with that count. Dense short filters reach the limit at fewer
-    /// bytes than long ones, so the byte cap is set for the densest shape: at
-    /// 288 KiB such a profile is ~2050 rules with a ~1.9 MiB peak stack — over
-    /// 4x inside the 8 MB stack `sandbox-exec -p` recompiles on in the child,
-    /// ~8x inside `profileCompileStackBytes` — and compiles in about 0.7 s.
-    /// The cap is 312 KiB (~2220 such rules, ~18% under the limit, ~2 MiB of
-    /// stack) so a letter-heavy home, ~306 KB on macOS with the judge Core ML
-    /// caches and `~/.local/share/opencode` denied (few, long filters, a far
-    /// smaller peak), still compiles; an everyday profile is about 24 KB.
-    static let maximumProfileBytes = 312 * 1024
-
-    /// The compile's own stack. A 128 KB profile of distinct filters
-    /// overflowed a 512 KiB thread (SIGBUS in `expand_logical_conditions`),
-    /// the stack `rv mcp serve` and Swift Testing run synchronous code on.
-    static let profileCompileStackBytes = 16 << 20
-
-    /// How long a compile may take before the profile is refused. Round 12
-    /// measured a profile shape that compiled for over 20 minutes.
-    static let profileCompileSeconds = 60
-
-    /// Each compile's answer, by its key, until the caller takes it. A
-    /// compile that outlived its caller (and so refused its server) leaves
-    /// its one entry behind.
-    private static let compileOutcomes = Mutex<[UUID: String?]>([:])
-
-    /// The compiler's first error line for `profile`, or nil when it
-    /// compiles. Nothing is applied or launched. It runs on a thread of its
-    /// own with `profileCompileStackBytes`, never on the caller's stack, and
-    /// a profile over `maximumProfileBytes` or a compile that does not
-    /// return in `profileCompileSeconds` is an error.
-    static func profileCompileError(_ profile: String) -> String? {
-        let size = profile.utf8.count
-        if size > maximumProfileBytes {
-            return "the profile is \(size) bytes, more than the \(maximumProfileBytes) rv compiles"
-        }
-        guard let compiler = profileCompiler else { return nil }
-        let key = UUID()
-        let done = DispatchSemaphore(value: 0)
-        let thread = Thread {
-            let error = compile(profile, with: compiler)
-            compileOutcomes.withLock { _ = $0.updateValue(error, forKey: key) }
-            done.signal()
-        }
-        thread.stackSize = profileCompileStackBytes
-        thread.start()
-        guard done.wait(timeout: .now() + .seconds(profileCompileSeconds)) == .success,
-            let error = compileOutcomes.withLock({ $0.removeValue(forKey: key) })
-        else { return "the profile did not compile within \(profileCompileSeconds) seconds" }
-        return error
-    }
-
-    private static func compile(_ profile: String, with compiler: ProfileCompiler) -> String? {
-        var error: UnsafeMutablePointer<CChar>?
-        if let compiled = profile.withCString({ compiler.compile($0, nil, &error) }) {
-            compiler.free(compiled)
-            return nil
-        }
-        guard let error else { return "the profile did not compile" }
-        defer { Darwin.free(error) }
-        let text = String(cString: error)
-        let line = text.split(separator: "\n").first.map(String.init) ?? ""
-        return line.isEmpty ? "the profile did not compile" : MCPDisplayedText.field(line)
-    }
-    #endif
 
     /// Each symlink in a credential chain is denied by a regex built from the
     /// path Seatbelt checks; `paths(_:denyTargets:writable:)` denies the target the
@@ -1327,7 +1232,7 @@ public enum MCPSandbox {
                 let itself = resolvedAbove == "/" ? "/" + name : resolvedAbove + "/" + name
                 guard add(realPath(parent)), add(itself) else { return false }
                 var info = stat()
-                if lstat(parent, &info) == 0, (info.st_mode & S_IFMT) == S_IFLNK, let target = absoluteLinkTarget(parent) {
+                if unsafe lstat(parent, &info) == 0, (info.st_mode & S_IFMT) == S_IFLNK, let target = absoluteLinkTarget(parent) {  // unsafe: lstat gets the path as a C string and a pointer to the local `info`.
                     pending.append((target, true))
                 }
                 parent = above
@@ -1406,7 +1311,7 @@ public enum MCPSandbox {
         var seen = Set<String>()
         while seen.insert(current).inserted, links.count < 32 {
             var info = stat()
-            guard lstat(current, &info) == 0, (info.st_mode & S_IFMT) == S_IFLNK else { break }
+            guard unsafe lstat(current, &info) == 0, (info.st_mode & S_IFMT) == S_IFLNK else { break }  // unsafe: lstat gets the path as a C string and a pointer to the local `info`.
             links.append(current)
             guard let target = readLink(current) else { break }
             if target.hasPrefix("/") {
@@ -1422,11 +1327,11 @@ public enum MCPSandbox {
     static func readLink(_ path: String) -> String? {
         let capacity = 4096
         let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: capacity)
-        defer { buffer.deallocate() }
-        let count = readlink(path, buffer, capacity - 1)
+        defer { unsafe buffer.deallocate() }  // unsafe: the buffer holds `capacity` bytes and readlink writes at most capacity - 1, so the NUL at `count` is in bounds; it is copied into a String before the defer frees it.
+        let count = unsafe readlink(path, buffer, capacity - 1)
         guard count > 0 else { return nil }
-        buffer[count] = 0
-        return String(cString: buffer)
+        unsafe buffer[count] = 0
+        return unsafe String(cString: buffer)
     }
 
     /// `^/+(\./+)*` between components, letters as classes, so `/a/./b`,
@@ -1706,10 +1611,10 @@ public enum MCPSandbox {
         let inode: UInt64
 
         init?(path: String) {
-            let opened = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            let opened = unsafe open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)  // unsafe: open gets the path as a C string; fstat writes the local `info`.
             guard opened >= 0 else { return nil }
             var info = stat()
-            guard fstat(opened, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else {
+            guard unsafe fstat(opened, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else {
                 close(opened)
                 return nil
             }
@@ -1722,7 +1627,7 @@ public enum MCPSandbox {
 
         func stillChecked() -> Bool {
             var info = stat()
-            guard fstat(fd, &info) == 0 else { return false }
+            guard unsafe fstat(fd, &info) == 0 else { return false }  // unsafe: fstat writes the local `info`.
             return UInt64(info.st_dev) == device && UInt64(info.st_ino) == inode
         }
     }
@@ -1745,7 +1650,7 @@ public enum MCPSandbox {
         for (index, part) in parts.enumerated() {
             built += "/" + part
             var info = stat()
-            if lstat(built, &info) != 0 {
+            if unsafe lstat(built, &info) != 0 {  // unsafe: lstat gets the path as a C string and a pointer to the local `info`.
                 guard errno == ENOENT else { return nil }
                 return PinnedScratch(directories: directories, missing: Array(parts[index...]))
             }
@@ -1780,23 +1685,23 @@ public enum MCPSandbox {
         guard existingCount == pinned.directories.count - 1, let last = pinned.directories.last, last.stillChecked()
         else { return false }
         let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        let root = open("/", flags)
+        let root = unsafe open("/", flags)  // unsafe: open/openat get each component as a C string inside withCString; fstat writes locals.
         guard root >= 0 else { return false }
         var opened = [root]
         defer { opened.forEach { close($0) } }
         var rootInfo = stat()
-        guard fstat(root, &rootInfo) == 0,
+        guard unsafe fstat(root, &rootInfo) == 0,
             UInt64(rootInfo.st_dev) == pinned.directories[0].device,
             UInt64(rootInfo.st_ino) == pinned.directories[0].inode
         else { return false }
         var current = root
         if existingCount > 0 {
             for index in 0..<existingCount {
-                let next = parts[index].withCString { openat(current, $0, flags) }
+                let next = parts[index].withCString { unsafe openat(current, $0, flags) }
                 guard next >= 0 else { return false }
                 opened.append(next)
                 var info = stat()
-                guard fstat(next, &info) == 0 else { return false }
+                guard unsafe fstat(next, &info) == 0 else { return false }
                 let held = pinned.directories[index + 1]
                 if UInt64(info.st_dev) != held.device || UInt64(info.st_ino) != held.inode {
                     return false
@@ -1805,7 +1710,7 @@ public enum MCPSandbox {
             }
         }
         var parent = stat()
-        guard fstat(current, &parent) == 0,
+        guard unsafe fstat(current, &parent) == 0,
             UInt64(parent.st_dev) == last.device,
             UInt64(parent.st_ino) == last.inode,
             last.stillChecked()
@@ -1860,7 +1765,7 @@ public enum MCPSandbox {
     private static func watchedRootIdentities(_ scratch: String) -> [RootIdentity] {
         watchedWritableRoots(scratch).map { root in
             var info = stat()
-            guard lstat(root, &info) == 0 else { return errno == ENOENT ? .absent : .unreadable(UUID()) }
+            guard unsafe lstat(root, &info) == 0 else { return errno == ENOENT ? .absent : .unreadable(UUID()) }  // unsafe: lstat gets the path as a C string and a pointer to the local `info`.
             return .entry(
                 kind: UInt32(info.st_mode & S_IFMT), device: UInt64(info.st_dev), inode: UInt64(info.st_ino))
         }
@@ -1889,14 +1794,14 @@ public enum MCPSandbox {
 
     private static func leafIdentity(_ path: String) -> LeafIdentity {
         var info = stat()
-        guard lstat(path, &info) == 0 else {
+        guard unsafe lstat(path, &info) == 0 else {  // unsafe: lstat gets each path as a C string and a pointer to a local stat.
             return LeafIdentity(
                 present: false, device: 0, inode: 0, parentDevice: 0, parentInode: 0,
                 ancestors: [], watched: [])
         }
         var parentInfo = stat()
         let parent = parentDirectory(path)
-        let parentOK = lstat(parent, &parentInfo) == 0
+        let parentOK = unsafe lstat(parent, &parentInfo) == 0
         return LeafIdentity(
             present: true, device: UInt64(info.st_dev), inode: UInt64(info.st_ino),
             parentDevice: parentOK ? UInt64(parentInfo.st_dev) : 0,
@@ -1910,7 +1815,7 @@ public enum MCPSandbox {
         var current = path
         while true {
             var info = stat()
-            if lstat(current, &info) == 0 {
+            if unsafe lstat(current, &info) == 0 {  // unsafe: lstat gets the path as a C string and a pointer to the local `info`.
                 pins.append(AncestorPin(device: UInt64(info.st_dev), inode: UInt64(info.st_ino)))
             } else {
                 pins.append(AncestorPin(device: 0, inode: 0))
@@ -1939,19 +1844,19 @@ public enum MCPSandbox {
         guard path.hasPrefix("/") else { return false }
         let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        let root = open("/", flags)
+        let root = unsafe open("/", flags)  // unsafe: open/openat get each component as a C string inside withCString; fstat writes the local `info`.
         guard root >= 0 else { return false }
         var current = root
         var opened = [root]
         defer { opened.forEach { close($0) } }
         for part in parts {
-            let next = part.withCString { openat(current, $0, flags) }
+            let next = part.withCString { unsafe openat(current, $0, flags) }
             guard next >= 0 else { return false }
             opened.append(next)
             current = next
         }
         var info = stat()
-        guard fstat(current, &info) == 0 else { return false }
+        guard unsafe fstat(current, &info) == 0 else { return false }
         return UInt64(info.st_dev) == held.device && UInt64(info.st_ino) == held.inode
     }
 
@@ -1965,14 +1870,14 @@ public enum MCPSandbox {
         var opened: [Int32] = []
         defer { opened.forEach { close($0) } }
         for part in parts {
-            let next = part.withCString { openat(current, $0, flags) }
+            let next = part.withCString { unsafe openat(current, $0, flags) }  // unsafe: openat/unlinkat get each component as a C string inside withCString.
             guard next >= 0 else { return }
             opened.append(next)
             current = next
         }
         for index in parts.indices.reversed() {
             let directory = index == 0 ? parent : opened[index - 1]
-            _ = parts[index].withCString { unlinkat(directory, $0, AT_REMOVEDIR) }
+            _ = parts[index].withCString { unsafe unlinkat(directory, $0, AT_REMOVEDIR) }  // unsafe: openat/unlinkat get each component as a C string inside withCString.
         }
     }
 
@@ -1987,16 +1892,16 @@ public enum MCPSandbox {
         var opened: [Int32] = []
         defer { opened.forEach { close($0) } }
         var info = stat()
-        guard fstat(current, &info) == 0,
+        guard unsafe fstat(current, &info) == 0,  // unsafe: openat gets each component as a C string inside withCString; fstat writes locals.
             UInt64(info.st_dev) == held.device,
             UInt64(info.st_ino) == held.inode
         else { return false }
         for part in missing {
-            let next = part.withCString { openat(current, $0, flags) }
+            let next = part.withCString { unsafe openat(current, $0, flags) }
             guard next >= 0 else { return false }
             opened.append(next)
             var child = stat()
-            guard fstat(next, &child) == 0, (child.st_mode & S_IFMT) == S_IFDIR else { return false }
+            guard unsafe fstat(next, &child) == 0, (child.st_mode & S_IFMT) == S_IFDIR else { return false }
             if UInt64(child.st_dev) == held.device && UInt64(child.st_ino) == held.inode {
                 return false
             }
@@ -2016,11 +1921,11 @@ public enum MCPSandbox {
         defer { opened.forEach { close($0) } }
         for part in parts {
             var existing = stat()
-            let present = part.withCString { fstatat(current, $0, &existing, AT_SYMLINK_NOFOLLOW) }
+            let present = part.withCString { unsafe fstatat(current, $0, &existing, AT_SYMLINK_NOFOLLOW) }  // unsafe: fstatat/mkdirat/openat get each component as a C string inside withCString, and fstatat the local `existing`.
             if present == 0 { return false }
-            let created = part.withCString { mkdirat(current, $0, mode_t(0o700)) }
+            let created = part.withCString { unsafe mkdirat(current, $0, mode_t(0o700)) }
             if created != 0 { return false }
-            let next = part.withCString { openat(current, $0, flags) }
+            let next = part.withCString { unsafe openat(current, $0, flags) }
             guard next >= 0 else { return false }
             opened.append(next)
             current = next
@@ -2037,14 +1942,14 @@ public enum MCPSandbox {
         var opened: [Int32] = []
         defer { opened.forEach { close($0) } }
         for (index, part) in parts.enumerated() {
-            let created = part.withCString { mkdirat(current, $0, mode_t(0o700)) }
+            let created = part.withCString { unsafe mkdirat(current, $0, mode_t(0o700)) }  // unsafe: mkdirat/openat get each component as a C string inside withCString; fstat writes the local `parent`.
             if created != 0 && errno != EEXIST { return false }
             guard held.stillChecked() else { return false }
-            let next = part.withCString { openat(current, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+            let next = part.withCString { unsafe openat(current, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
             guard next >= 0 else { return false }
             if index + 1 == parts.count {
                 var parent = stat()
-                guard fstat(current, &parent) == 0 else {
+                guard unsafe fstat(current, &parent) == 0 else {  // unsafe: mkdirat/openat get each component as a C string inside withCString; fstat writes the local `parent`.
                     close(next)
                     return false
                 }
