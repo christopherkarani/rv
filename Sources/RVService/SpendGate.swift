@@ -7,8 +7,10 @@ import Synchronization
 
 /// rvd's budget stop (`rv usage`): when today's spend is at or past the
 /// owner's line, a command or edit rv would let run gets the plain budget
-/// stop card instead. A stop rv already made stays as it was. Observe mode
-/// doesn't relax it: the owner drew this line on purpose.
+/// stop card instead. A stop rv already made stays as it was. Watch mode
+/// (`rv host mode … observe`) doesn't relax it: the owner drew this line on
+/// purpose. `rv observe on` does: it has no floor, so the hook lets the
+/// command run past this stop as past any other, with a note.
 ///
 /// Counting never stops on a guess: no budget, a budget file rv can't
 /// trust, or nothing counted means no stop. Today's sum is read at most
@@ -79,7 +81,9 @@ package final class SpendGate: Sendable {
         guard let stop else { return result }
         switch result.outcome {
         case .quickRejected, .plain, .safeOnly, .hit:
-            return EvaluationResult(outcome: .deny(stop, matched: nil), matchingView: result.matchingView, analysis: result.analysis)
+            return VerdictFloor.hold(
+                result,
+                EvaluationResult(outcome: .deny(stop, matched: nil), matchingView: result.matchingView, analysis: result.analysis))
         case .deny, .indeterminate:
             return result
         }

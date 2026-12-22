@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import RVDomain
 import RVPolicy
@@ -221,9 +222,9 @@ struct PolicyDocumentTOMLTests {
             predicate: .gitPush(force: .exactly(.force), branch: "main"),
             english: "Never allow force-push to main"
         )
-        let merged = PolicyDocumentTOML.mergeLayer(existing: [allow], incoming: [deny])
+        let merged = PolicyDocumentTOML.mergeLayer(existing: [allow], incoming: [deny], now: Date())
         #expect(merged == [deny])
-        let unchanged = PolicyDocumentTOML.mergeLayer(existing: [deny], incoming: [allow])
+        let unchanged = PolicyDocumentTOML.mergeLayer(existing: [deny], incoming: [allow], now: Date())
         #expect(unchanged == [deny])
     }
 

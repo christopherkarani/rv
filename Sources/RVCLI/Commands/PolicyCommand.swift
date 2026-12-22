@@ -311,7 +311,7 @@ struct Policy: AsyncParsableCommand {
             }
             let merged: PolicyDocument
             do {
-                merged = try session.mergeIncoming(incoming, layer: layer, save: false)
+                merged = try session.mergeIncoming(incoming, layer: layer, save: false, now: Date())
             } catch {
                 try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures()))
             }
@@ -331,8 +331,8 @@ struct Policy: AsyncParsableCommand {
                     "apply policy from \(path) to the \(repo ? "repo" : "machine") layer")
                 let saved: PolicyDocument
                 do {
-                    saved = try await ConfigChangeAudit.$authorization.withValue(authorization) {
-                        try session.mergeIncoming(incoming, layer: layer, save: true)
+                    saved = try ConfigChangeAudit.$authorization.withValue(authorization) {
+                        try session.mergeIncoming(incoming, layer: layer, save: true, now: Date())
                     }
                 } catch let unrecorded as ConfigChangeUnrecorded {
                     try ConfigChangeRefusal.fail(command: "policy apply", unrecorded)
@@ -413,7 +413,7 @@ enum PolicyShowRun {
         workspace: URL,
         builtin: [TypedRule] = []
     ) throws -> PolicyShowSnapshot {
-        try PolicyWorkspace(home: home, workspace: workspace).loadLayers(builtin: builtin)
+        try PolicyWorkspace(home: home, workspace: workspace).loadLayers(builtin: builtin, now: Date())
     }
 
     static func loadEffective(
@@ -421,7 +421,7 @@ enum PolicyShowRun {
         workspace: URL,
         builtin: [TypedRule] = []
     ) throws -> [TypedRule] {
-        try PolicyWorkspace(home: home, workspace: workspace).loadEffectiveRules(builtin: builtin)
+        try PolicyWorkspace(home: home, workspace: workspace).loadEffectiveRules(builtin: builtin, now: Date())
     }
 
     /// Read-only exemption view. Missing files are empty; nothing is minted.

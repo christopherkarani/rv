@@ -42,7 +42,7 @@ Fix the runtime boundary, not unrelated hook, UI or policy features. Keep functi
 | T12 | Repository gate health | open | Broader 652-test run had 3 failures reproduced at pristine HEAD; preflight fails on ignored historical handoff | Hermetic fixtures and correct preflight inputs, then real unsuppressed gate. U23. |
 | T13 | Secrets, wallets, MCP and enterprise products | deferred | No security-boundary certification for those consumers | Only start after this release gate passes. |
 
-Evidence is tied to [source hashes](evidence/source-sha256.json) and [verification notes](evidence/verification.txt). Rehash after implementation; never relabel the old evidence as a new run.
+Evidence is tied to [source hashes](https://github.com/christopherkarani/rv/blob/0599698916e20f1d1ea1000552c05453e78206ab/docs/security/evidence/source-sha256.json) and [verification notes](https://github.com/christopherkarani/rv/blob/0599698916e20f1d1ea1000552c05453e78206ab/docs/security/evidence/verification.txt). Rehash after implementation; never relabel the old evidence as a new run.
 
 ## 2. Locked decisions and feasibility gate
 

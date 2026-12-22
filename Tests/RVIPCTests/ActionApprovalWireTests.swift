@@ -66,7 +66,7 @@ struct ActionApprovalWireRoundTripTests {
         let create = HostActionApprovalCreateDTO(
             reference: reference(), action: action(), reason: .reviewAsk,
             policyContext: "runtime:/work",
-            definitionID: AgentDefinitionID(rawValue: "test-agent"),
+            definitionID: AgentDefinitionID(unchecked: "test-agent"),
             definitionRevision: AgentDefinitionRevision(
                 digestHex: String(repeating: "c", count: 64)))
         #expect(try IPCJSON.decode(

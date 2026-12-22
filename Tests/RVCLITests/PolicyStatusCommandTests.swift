@@ -184,8 +184,7 @@ struct PolicyStatusCommandTests {
             clock: clock,
             observe: { _, _ in
                 let hash = calls.next() < 2 ? "old" : "new"
-                return .rvd(PolicyLoadStatus(
-                    state: .loaded, repo: .init(hash: hash, ruleCount: 0, exceedsCeiling: false)))
+                return .rvd(PolicyLoadStatus.loaded(PolicyLoadStatus.Loaded(repo: .init(hash: hash, ruleCount: 0, exceedsCeiling: false))))
             })
         #expect(outcome == .loaded)
         #expect(calls.value == 3)
@@ -194,7 +193,7 @@ struct PolicyStatusCommandTests {
     }
 
     @Test func wait_failsFastWhenRvdCannotLoad() async {
-        let failed = PolicyLoadStatus(state: .failed, failure: .repoInvalid)
+        let failed = PolicyLoadStatus.failed(.repoInvalid)
         let outcome = await PolicyLoadWait.run(
             layer: .machine, hash: "h", cwd: nil, timeout: .seconds(30),
             observe: { _, _ in .rvd(failed) })
@@ -202,8 +201,7 @@ struct PolicyStatusCommandTests {
     }
 
     @Test func wait_timesOutWhileRvdKeepsReportingAnotherHash() async {
-        let other = PolicyStatusObservation.rvd(PolicyLoadStatus(
-            state: .loaded, machine: .init(hash: "old", ruleCount: 1, exceedsCeiling: false)))
+        let other = PolicyStatusObservation.rvd(PolicyLoadStatus.loaded(PolicyLoadStatus.Loaded(machine: .init(hash: "old", ruleCount: 1, exceedsCeiling: false))))
         let calls = Counter()
         let outcome = await PolicyLoadWait.run(
             layer: .machine, hash: "new", cwd: nil, timeout: .milliseconds(300), pollInterval: .milliseconds(20),
@@ -245,7 +243,7 @@ struct PolicyStatusCommandTests {
         try await withFixture { fixture in
             let share = try fixture.share([denyReset])
             let output = CLIOutputCapture()
-            let failed = PolicyLoadStatus(state: .failed, failure: .repoInvalid)
+            let failed = PolicyLoadStatus.failed(.repoInvalid)
 
             await #expect(throws: ExitCode(1)) {
                 try await fixture.run(
@@ -264,7 +262,7 @@ struct PolicyStatusCommandTests {
         try await withFixture { fixture in
             let share = try fixture.share([denyReset])
             let output = CLIOutputCapture()
-            let stale = PolicyLoadStatus(state: .loaded, machine: .init(hash: "old", ruleCount: 0, exceedsCeiling: false))
+            let stale = PolicyLoadStatus.loaded(PolicyLoadStatus.Loaded(machine: .init(hash: "old", ruleCount: 0, exceedsCeiling: false)))
 
             await #expect(throws: ExitCode(1)) {
                 try await fixture.run(
@@ -372,7 +370,7 @@ private struct StatusFixture {
     var rvdAnswer: PolicyStatusSource {
         let home = home
         return { cwd, _ in
-            .rvd(PolicyWorkspace(home: home, workspace: cwd.map { URL(fileURLWithPath: $0.rawValue) }).loadStatus())
+            .rvd(PolicyWorkspace(home: home, workspace: cwd.map { URL(fileURLWithPath: $0.rawValue) }).loadStatus(now: Date()))
         }
     }
 

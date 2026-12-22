@@ -281,7 +281,7 @@ private final class AntigravityEvaluateProbe: Sendable {
 
 @Test func antigravityHookWire_mandatoryHumanIsAskDeny() throws {
     let deny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     let result = EvaluationResult(

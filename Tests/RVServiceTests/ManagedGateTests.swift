@@ -21,16 +21,16 @@ struct ManagedGateTests {
         defer { try? FileManager.default.removeItem(at: homeURL) }
         let home = try #require(HomeDirectory(validating: homeURL.path))
         var gate = ManagedPolicy.Gate()
-        gate.requirePacks = [PackID(rawValue: "database.sqlite")]
+        gate.requirePacks = [PackID(unchecked: "database.sqlite")]
         let walked = ManagedGate.$override.withValue(active(gate)) {
             EvaluationWorld.walkedPackIDs(home: home)
         }
-        #expect(walked.ids.contains(PackID(rawValue: "database.sqlite")))
+        #expect(walked.ids.contains(PackID(unchecked: "database.sqlite")))
         for id in dayOnePackIDs { #expect(walked.ids.contains(id)) }
         let noHome = ManagedGate.$override.withValue(active(gate)) {
             EvaluationWorld.walkedPackIDs(home: nil)
         }
-        #expect(noHome.ids.contains(PackID(rawValue: "database.sqlite")))
+        #expect(noHome.ids.contains(PackID(unchecked: "database.sqlite")))
     }
 
     @Test func userConfigCannotDropARequiredPack() throws {
@@ -53,7 +53,7 @@ struct ManagedGateTests {
         defer { try? FileManager.default.removeItem(at: homeURL) }
         let home = try #require(HomeDirectory(validating: homeURL.path))
         var gate = ManagedPolicy.Gate()
-        gate.requirePacks = [PackID(rawValue: "database.sqlite")]
+        gate.requirePacks = [PackID(unchecked: "database.sqlite")]
         let decision = await ManagedGate.$override.withValue(active(gate)) {
             let runtime = ServiceRuntime(home: home, allowOnceDirectory: try! isolatedAllowOnceDirectory())
             return await runtime.evaluate(
@@ -89,7 +89,7 @@ struct ManagedGateTests {
 
     @Test func gateRequirementsPinEnforceMode() {
         var packs = ManagedPolicy.Gate()
-        packs.requirePacks = [PackID(rawValue: "database.sqlite")]
+        packs.requirePacks = [PackID(unchecked: "database.sqlite")]
         var strict = ManagedPolicy.Gate()
         strict.requireStrictSafety = true
         for gate in [packs, strict] {
@@ -110,8 +110,8 @@ struct ManagedGateTests {
     }
 
     @Test func unknownRequiredPackIDsAreReported() {
-        let ids = [PackID(rawValue: "database.sqlite"), PackID(rawValue: "cloud.aw"), PackID(rawValue: "cloud")]
-        #expect(ManagedGate.unknownRequiredPacks(ids) == [PackID(rawValue: "cloud.aw"), PackID(rawValue: "cloud")])
+        let ids = [PackID(unchecked: "database.sqlite"), PackID(unchecked: "cloud.aw"), PackID(unchecked: "cloud")]
+        #expect(ManagedGate.unknownRequiredPacks(ids) == [PackID(unchecked: "cloud.aw"), PackID(unchecked: "cloud")])
         #expect(ManagedGate.unknownRequiredPacks([]).isEmpty)
     }
 
@@ -122,12 +122,12 @@ struct ManagedGateTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let home = try #require(HomeDirectory(validating: url.path))
         var gate = ManagedPolicy.Gate()
-        gate.requirePacks = [PackID(rawValue: "database.sqlite")]
+        gate.requirePacks = [PackID(unchecked: "database.sqlite")]
         try ManagedGate.$override.withValue(active(gate)) {
-            let row = try PacksFacade.info(home: home, id: PackID(rawValue: "database.sqlite"))
+            let row = try PacksFacade.info(home: home, id: PackID(unchecked: "database.sqlite"))
             #expect(row.enabled)
             #expect(row.requiredByOrganization)
-            let other = try PacksFacade.info(home: home, id: PackID(rawValue: "database.redis"))
+            let other = try PacksFacade.info(home: home, id: PackID(unchecked: "database.redis"))
             #expect(other.requiredByOrganization == false)
         }
     }

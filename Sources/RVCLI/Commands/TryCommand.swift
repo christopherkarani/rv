@@ -213,7 +213,9 @@ enum TryDemo {
     /// enforce, and an organization gate pins enforce. Reads only.
     static func claudeGuardMode(home: HomeDirectory?, environment: [String: String]) -> GuardMode {
         if ManagedGate.pinsEnforce(home: home) { return .enforce }
-        return GuardModeResolution.resolve(GuardConfig.read(home: home), host: .claude, environment: environment)
+        // `rv observe on` lets every agent's command run, whatever its mode.
+        if let home, ObservingState.current(home: home).everything { return .observe }
+        return GuardModeResolution.resolve(GuardConfig.read(home: home), host: .claude, environment: environment, now: Date())
     }
 
     /// Exit code: 0 when a real agent's reset would be stopped and the

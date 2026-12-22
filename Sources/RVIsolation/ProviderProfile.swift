@@ -56,7 +56,10 @@ public struct ProviderProfile: Sendable, Equatable {
     }
 }
 
-public enum ProviderCatalogError: Error, Sendable, Equatable {
+public enum ProviderCatalogError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case invalid(String)
 
     public var message: String {

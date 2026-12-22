@@ -219,12 +219,13 @@ struct MicroVMWorkspaceEndToEndTests {
         defer { tree.tearDown() }
         let supervisor = try openE2EWorkspace(tree)
         defer { _ = supervisor.close() }
+        let microVM: MicroVMLaunchOptions = try #require(MicroVMLaunchOptions(image: "rv-never-prepared/none:0"))
         let result = supervisor.launch(
             host: nil,
             command: try #require(IsolatedCommand(executable: "/bin/true")),
             plan: compileContainedPlan(workspace: supervisor.snapshot.policyWorkspace),
             io: .discard,
-            microVM: try #require(MicroVMLaunchOptions(image: "rv-never-prepared/none:0")),
+            microVM: microVM,
             admission: .failClosed,
             sessionStore: .file(tree.rootURL.appendingPathComponent("runtime.jsonl"))
         )

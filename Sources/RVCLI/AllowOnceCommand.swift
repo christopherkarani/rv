@@ -196,6 +196,14 @@ enum AllowOnceCLI {
         else {
             throw AllowOnceError.redemptionChanged
         }
+        // A malformed digest is refused here, never planted unbound.
+        let payloadDigest: ContentPayloadDigest?
+        if let raw = rechecked.payloadDigest {
+            guard let digest = ContentPayloadDigest(rawValue: raw) else { throw AllowOnceError.encodeFailed }
+            payloadDigest = digest
+        } else {
+            payloadDigest = nil
+        }
         var params = AttestTTYRedemptionParams(
             fingerprint: GrantFingerprint(rawValue: rechecked.fingerprint),
             cwd: rechecked.row.cwd,
@@ -204,7 +212,7 @@ enum AllowOnceCLI {
             // M-07: the rechecked row's payload digest binds the planted
             // grant to the reviewed hidden payload (digest only — exact
             // segments never cross IPC). Nil rows plant unbound.
-            payloadDigest: rechecked.payloadDigest.map(ContentPayloadDigest.init(rawValue:)),
+            payloadDigest: payloadDigest,
             always: alwaysRepo == nil ? nil : true
         )
         var attested = await service.attestTTYRedemption(params)

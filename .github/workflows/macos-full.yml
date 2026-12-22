@@ -82,7 +82,7 @@ jobs:
               page=$((page + 1))
             done
             touched() { grep -Eq "$1" <<<"$names"; }
-            if touched '^Sources/(RVIsolation|rv-pty-claim|rv-workspace-host|rv-isolation-exec)/'; then isolation=true; fi
+            if touched '^Sources/(RVIsolation[A-Za-z]*|RVSecrets|RVEgress|rv-pty-claim|rv-workspace-host|rv-isolation-exec)/'; then isolation=true; fi
             # hook-grade runs the MCP sandbox suites too.
             if touched '^Sources/RVMCP/MCPSandbox'; then mcp=true; hook=true; fi
             if touched '^(Sources/rv-c/|Scripts/(release|sign-macos))'; then hook=true; fi
@@ -414,7 +414,9 @@ jobs:
     needs: gate
     if: needs.gate.outputs.hook == 'true'
     runs-on: macos-26
-    timeout-minutes: 60
+    # Release staging and the test build alone took 57 of the old 60 minutes
+    # on a slow hosted Mac, and the job was cut off in the middle of its tests.
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
 

@@ -55,7 +55,7 @@ public enum JudgeRuntime {
         case .hook(let hook): hookHost = hook
         }
         return ManagedGate.guardMode(
-            GuardModeResolution.resolve(config, host: hookHost, environment: environment), home: home)
+            GuardModeResolution.resolve(config, host: hookHost, environment: environment, now: Date()), home: home)
     }
 
     /// Testable engine resolution. `config` is injected (only
@@ -123,127 +123,6 @@ public enum JudgeRuntime {
         let selected = selection(home: home, config: config)
         guard selected.enabled, let bundle = selected.bundle else { return nil }
         return (selected.engine, bundle)
-    }
-
-    /// True when rvd judges with a bundle: the one it selects is on disk,
-    /// valid or not. A selected bundle that cannot load is a failed judge
-    /// run (review), never packs-only, so doctor and setup count it as
-    /// installed: the judge agent must be there to answer for it.
-    public static func selectsBundle(home: HomeDirectory?) -> Bool {
-        resolvedJudge(home: home, config: GuardConfig.read(home: home)) != nil
-    }
-
-    /// Bundle state for doctor: distinguishes absent (packs-only is a
-    /// choice) from present-but-invalid (a broken install that would
-    /// silently run packs-only).
-    public enum BundleHealth: Sendable {
-        case off
-        case ok(engine: JudgeEngine, bundle: URL)
-        case invalid(engine: JudgeEngine, dir: URL, problems: [String])
-        case missing(engine: JudgeEngine, expected: URL?)
-    }
-
-    public static func bundleHealth(home: HomeDirectory?) -> BundleHealth {
-        bundleHealth(home: home, config: GuardConfig.read(home: home))
-    }
-
-    static func bundleProblems(engine: JudgeEngine, dir: URL) -> [String] {
-        var problems: [String] = []
-        // Presence by `lstat`, as the loader checks it: a path that cannot be
-        // checked is named as such, never as missing.
-        func presence(_ name: String) -> BundleFilePresence {
-            let found = BundleFilePresence.of(dir.appendingPathComponent(name))
-            if case .unknown(let why) = found { problems.append("\(name) cannot be checked (\(why))") }
-            return found
-        }
-        if presence("model.mlpackage") == .absent {
-            problems.append("model.mlpackage missing")
-        }
-        switch engine {
-        case .ft:
-            let direct = presence("tokenizer.json")
-            if direct == .absent, presence("tokenizer/tokenizer.json") == .absent {
-                problems.append("tokenizer.json missing")
-            }
-            let configURL = dir.appendingPathComponent("config.json")
-            if presence("config.json") == .present {
-                if let data = try? Data(contentsOf: configURL),
-                   let cfg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    do { _ = try LayaVerdict.Action.configLabels(cfg) }
-                    catch { problems.append("config labels are not allow/review/block") }
-                    // The loader refuses the same calibration (bad bundle).
-                    do { _ = try FineTunedCalibration.parse(cfg) }
-                    catch { problems.append("config calibration invalid (temperature or thresholds)") }
-                } else {
-                    problems.append("config.json unparseable")
-                }
-            }
-        case .laya:
-            if presence("tokenizer/tokenizer.json") == .absent {
-                problems.append("tokenizer/tokenizer.json missing")
-            }
-        }
-        return problems
-    }
-
-    /// Expected install dir for an engine (valid or not). Used by doctor
-    /// to name where the missing bundle should go.
-    static func expectedBundleDir(engine: JudgeEngine, home: HomeDirectory?) -> URL? {
-        guard let home else { return nil }
-        let name = engine == .ft ? ftBundleName : stockBundleName
-        return RVPolicyPaths.configDirectory(home: home)
-            .appendingPathComponent("models/\(name)", isDirectory: true)
-    }
-
-    /// Fine-tuned bundle: the installed `models/laya-ft-v2-coreml`, whenever
-    /// that path is there at all (`selectable`).
-    static func ftBundleDir(home: HomeDirectory?) -> URL? {
-        expectedBundleDir(engine: .ft, home: home).flatMap(selectable)
-    }
-
-    /// Stock bundle: the installed `models/laya-multilingual-coreml`,
-    /// whenever that path is there at all (`selectable`). Only the CoreML
-    /// judge is wired; a dir without `model.mlpackage` (ONNX-only, say)
-    /// refuses on load rather than reading as judge-on.
-    static func bundleDir(home: HomeDirectory?) -> URL? {
-        expectedBundleDir(engine: .laya, home: home).flatMap(selectable)
-    }
-
-    /// `dir` unless the bundle dir itself is absent (`lstat` ENOENT): only
-    /// no install at all is packs-only. A dir that is there in any form
-    /// (empty, partial, a symlink, even one to nowhere, or a path that
-    /// cannot be checked) is a broken install: selected, so its load
-    /// refuses (review), and with no explicit engine a broken FT dir never
-    /// falls back to the stock judge.
-    static func selectable(_ dir: URL) -> URL? {
-        BundleFilePresence.of(dir) == .absent ? nil : dir
-    }
-
-    /// v1 runtime context. Only signals already available at this layer:
-    /// cwd plus workspace containment (`cwd-inside-repo` via the same
-    /// repository-root probe the filesystem analyzer uses). Git counts stay
-    /// nil — no cheap counts probe exists on this path (GitLiveProbe
-    /// resolves the branch only; EvaluateSession computes no file counts).
-    /// `agentTouched` stays empty — no session file-tracking exists yet,
-    /// and v1 must not invent touched files from command text.
-    ///
-    /// Only `cwd-inside-repo: yes` is ever sent. Outside a repository the
-    /// judge gets the bare command, never `cwd-inside-repo: no`: the v2
-    /// checkpoint learned that line as a block signal. Measured on the
-    /// Nov 19 eval, `rv --version` scores 0.001 bare, 0.003 with `yes` and
-    /// 0.998 with `no`; model-only benign block rate is 18.4% bare, 10.0%
-    /// in-repo and 70.1% with `no`, while dangerous recall is 91.5% bare
-    /// and 92.2% in-repo, so the line buys nothing but false blocks. See
-    /// docs/plans/laya-judge-decision-record.md. The context stays partial
-    /// (`cwdInsideRepo` is nil), so judge-log rows still say so.
-    static func judgeContext(cwd: WorkingDirectory?) -> JudgeContext {
-        guard let raw = cwd?.rawValue, resolveExistingDirectory(raw) != nil else {
-            return JudgeContext()
-        }
-        guard FilesystemLiveProbe.discoverRepositoryRoot(from: raw) != nil else {
-            return JudgeContext()
-        }
-        return JudgeContext(cwdInsideRepo: true)
     }
 
     /// String seam over `judgeContext` for RVServiceTests.
@@ -552,185 +431,15 @@ public enum JudgeRuntime {
     /// package-script graph is floored earlier, by the door, judge or not.)
     static func packsOnlyFloor(_ result: EvaluationResult, command: ShellCommand) -> EvaluationResult {
         guard case .allow = result.decision else { return result }
-        guard InlineProgramGuard.requiresJudge(command) else { return result }
-        return EvaluationResult(
+        guard result.readings(of: command).contains(where: { InlineProgramGuard.requiresJudge($0) }) else { return result }
+        var floored = EvaluationResult(
             outcome: .indeterminate(.inlineProgramNeedsJudge),
             matchingView: result.matchingView,
             analysis: result.analysis
         )
-    }
-
-    /// `unavailable` is the packs-only floor, an allow without a judge. It
-    /// comes only from genuine absence: the selected bundle dir is gone
-    /// (ENOENT), or no Core ML on this platform. A selected bundle that is
-    /// there but cannot load (no model, corrupt config or tokenizer, an
-    /// uncheckable path) is `refused` (review, doctor-visible); a loaded judge that
-    /// cannot answer this input is `failed` (fail-closed Ask).
-    ///
-    /// `warming` is a load still in progress past the bounded wait. It goes
-    /// to a human (review), never packs-only: a same-user agent could
-    /// otherwise kill rvd to buy an unjudged window.
-    ///
-    /// `busy` is a request `JudgeAdmission` turned away (queue full, or its
-    /// hook deadline passed while waiting for the model). Review for the
-    /// same reason: flooding the judge must not buy an unjudged allow.
-    ///
-    /// `late` is a prediction (in-process or in the pool) that did not
-    /// answer before its caller's cutoff, or a request turned away behind a
-    /// stalled one. `circuitOpen` is the judge skipped by `JudgeCircuit`
-    /// after repeated failures. `unreachable` is a pool that gave no
-    /// authenticated answer at all (not running, not verifiable, refused).
-    /// All go to review like `busy`: a failing, killed or impersonated judge
-    /// must never buy an allow.
-    ///
-    /// `refused` is a judge that would not touch Core ML (cache volume nearly
-    /// full, a compiled model it could not verify, a load that failed after
-    /// its retry), in rvd or in a pool worker. Review, never packs-only:
-    /// filling the disk or poisoning a cache must not buy one.
-    enum JudgeRun: Sendable {
-        case verdict(LayaVerdict)
-        case unavailable(String)
-        case failed
-        case warming
-        case busy
-        case late
-        case circuitOpen(retryIn: Duration)
-        case unreachable
-        case refused(String)
-    }
-
-    static func runJudge(
-        command: String,
-        context: JudgeContext,
-        engine: JudgeEngine,
-        bundle: URL,
-        wait: Duration? = loadWait,
-        onLate: @escaping @Sendable (JudgeRun, Duration) -> Void = { _, _ in },
-        slot: JudgeSlot = slot
-    ) -> JudgeRun {
-        #if canImport(CoreML)
-        return throughCircuit {
-            // A cold load keeps its own bound (`loadWait`), cut to the hook
-            // deadline less headroom; only the wait for the model slot after
-            // it is held to `JudgeAdmission.waitBudget`.
-            let deadline = JudgeAdmission.deadline
-            let wait = JudgeAdmission.loadWait(
-                wait, until: deadline.map { $0 - JudgeAdmission.inferenceHeadroom })
-            do {
-                switch engine {
-                case .laya:
-                    let judge = try HookTiming.measure(.judgeLoad) { try slot.stockJudge(bundleDir: bundle, wait: wait) }
-                    return admitted(until: deadline, onLate: onLate) {
-                        do { return .verdict(try judge.judge(command)) }
-                        catch let refusal as any CoreMLRefusal { return .refused(refusal.reason) }
-                        catch { return .failed }
-                    }
-                case .ft:
-                    let judge = try HookTiming.measure(.judgeLoad) { try slot.ftJudge(bundleDir: bundle, wait: wait) }
-                    return admitted(until: deadline, onLate: onLate) {
-                        do { return .verdict(try judge.judge(command, context: context)) }
-                        catch let refusal as any CoreMLRefusal { return .refused(refusal.reason) }
-                        catch { return .failed }
-                    }
-                }
-            } catch {
-                return loadFailureRun(error)
-            }
-        }
-        #else
-        return .unavailable("CoreML unavailable on this platform")
-        #endif
-    }
-
-    /// What a judge load that threw means. Only genuine absence
-    /// (`LayaError.bundleMissing`: the selected bundle dir is gone, ENOENT)
-    /// is `.unavailable`, the packs-only floor that allows. A bundle that is
-    /// there but incomplete, corrupt, unreadable or uncheckable, and any
-    /// error not named here, refuses (review): an agent can provoke those.
-    static func loadFailureRun(_ error: any Error) -> JudgeRun {
-        switch error {
-        case JudgeLoadError.warming:
-            return .warming
-        case let refusal as any CoreMLRefusal:
-            return .refused(refusal.reason)
-        case LayaError.bundleMissing(let why):
-            return .unavailable(why)
-        case LayaError.predictionFailed:
-            return .failed
-        case LayaError.badBundle(let why), LayaError.modelUnavailable(let why):
-            return .refused(bundleRefusal(why))
-        default:
-            return .refused(bundleRefusal("load failed: \(error)"))
-        }
-    }
-
-    /// Refusal reason for a selected bundle that could not load. It reaches
-    /// the agent: it sends the agent to the owner, never to a repair.
-    static func bundleRefusal(_ why: String) -> String {
-        "Laya judge: the installed judge bundle could not be loaded (\(why)); judged calls go to review "
-            + "until the owner repairs it. Ask the owner to run `rv doctor`."
-    }
-
-    /// Inference through the live admission, bounded by this request's hook
-    /// deadline. The model load is not admitted: it is single-flight and
-    /// has its own bounded wait (`loadWait`). A turn-away behind a stalled
-    /// prediction is `late`, not `busy`: the judge is failing, not full.
-    static func admitted(
-        through admission: JudgeAdmission = .live,
-        until deadline: ContinuousClock.Instant? = JudgeAdmission.deadline,
-        since: ContinuousClock.Instant = .now,
-        onLate: @escaping @Sendable (JudgeRun, Duration) -> Void = { _, _ in },
-        _ inference: @escaping @Sendable () -> JudgeRun
-    ) -> JudgeRun {
-        // Admission wait and inference are timed apart for `HookTiming`.
-        // Inference runs on the admission's own thread, where the
-        // task-local timing is not bound: capture it here.
-        let timing = HookTiming.current
-        let entered = ContinuousClock.now
-        let outcome = admission.run(until: deadline, since: since, onLate: onLate) {
-            let predicting = ContinuousClock.now
-            timing?.add(.judgeAdmission, predicting - entered)
-            defer { timing?.add(.judgePredict, ContinuousClock.now - predicting) }
-            return inference()
-        }
-        switch outcome {
-        case .answered(let run): return run
-        case .turnedAway(let stalled):
-            timing?.add(.judgeAdmission, ContinuousClock.now - entered)
-            return stalled ? .late : .busy
-        case .late: return .late
-        }
-    }
-
-    /// Runs `attempt` unless the circuit is open, and feeds its outcome
-    /// back. An open circuit answers `circuitOpen` without touching the
-    /// model, its load or its admission.
-    static func throughCircuit(
-        _ circuit: JudgeCircuit = .live, _ attempt: () -> JudgeRun
-    ) -> JudgeRun {
-        switch circuit.admit() {
-        case .skip(let retryIn):
-            return .circuitOpen(retryIn: retryIn)
-        case .proceed(let trial):
-            let run = attempt()
-            circuit.record(circuitOutcome(run), trial: trial)
-            return run
-        }
-    }
-
-    /// Which judge runs count against it (see `JudgeCircuitBreaker`).
-    static func circuitOutcome(_ run: JudgeRun) -> JudgeCircuitBreaker.Outcome {
-        switch run {
-        case .verdict: .success
-        case .late, .failed, .unreachable: .failure
-        case .warming, .busy, .unavailable, .circuitOpen, .refused: .neutral
-        }
-    }
-
-    /// Whole seconds until the circuit retries, rounded up, at least 1.
-    static func retrySeconds(_ retryIn: Duration) -> Int64 {
-        let (seconds, attoseconds) = retryIn.components
-        return max(1, seconds + (attoseconds > 0 ? 1 : 0))
+        // The lean list's scan reads them (`LeanStops.cantCheck`).
+        floored.headReadings = result.headReadings
+        return VerdictFloor.hold(result, floored)
     }
 
     /// A judge that cannot answer this request (prediction failed, still
@@ -782,7 +491,7 @@ public enum JudgeRuntime {
     /// only the wait for the model slot after the load.
     public static let daemonLoadWait: Duration = .seconds(5)
 
-    private static let loadWaitBox = UnfairLock<Duration?>(nil)
+    private static let loadWaitBox = Locked<Duration?>(nil)
 
     /// Current wait for an in-progress load; nil waits for completion (the
     /// short-lived CLI in-process path, which has no hook deadline to meet).
@@ -819,141 +528,18 @@ public enum JudgeRuntime {
     ) -> EvaluationResult {
         let isBlock = action == .block
         let reason = verdict.map {
-            "Laya judge: \($0.choice.rawValue) (risk \(String(format: "%.2f", $0.risk)))"
+            "Laya judge: \($0.choice.rawValue) (risk \($0.risk.formatted(c: "%.2f")))"
         } ?? unavailable
         let deny = Deny(
             ruleID: (isBlock ? JudgeRule.block : JudgeRule.review).ruleID,
             reason: reason
         )
-        return EvaluationResult(
+        return VerdictFloor.hold(result, EvaluationResult(
             outcome: .deny(deny, matched: nil),
             matchingView: result.matchingView,
             analysis: result.analysis,
             boundReview: isBlock ? .deny(deny) : nil
-        )
-    }
-
-    /// Which result a judge-log row describes: the enforced verdict, or the
-    /// observe-mode would-be verdict.
-    enum LogSubject {
-        case live(EvaluationResult)
-        case wouldBe(EvaluationResult)
-    }
-
-    /// Hash-only row (never command text), laya-guard parity. The subject
-    /// is the post-judge result and `action` is the threshold-resolved
-    /// action, so would-block rates read correctly.
-    static func logRow(
-        guardMode: GuardMode,
-        subject: LogSubject,
-        verdict: LayaVerdict?,
-        action: LayaVerdict.Action?,
-        engine: JudgeEngine,
-        note: String?,
-        now: Date,
-        isPeek: Bool,
-        operatingPoint: LayaThresholds? = nil
-    ) -> GatedEffect.JudgeLogRow {
-        func kind(_ decision: Decision) -> GatedEffect.JudgeLogRow.Verdict {
-            switch decision {
-            case .allow: .allow
-            case .deny: .deny
-            case .indeterminate: .indeterminate
-            }
-        }
-        let described: EvaluationResult
-        let rowSubject: GatedEffect.JudgeLogRow.Subject
-        switch subject {
-        case .live(let live):
-            described = live
-            rowSubject = .live(kind(live.decision))
-        case .wouldBe(let wouldBe):
-            described = wouldBe
-            let rule: String?
-            if case .deny(let deny) = wouldBe.decision { rule = deny.ruleID.rawValue } else { rule = nil }
-            rowSubject = .wouldBe(kind(wouldBe.decision), rule: rule)
-        }
-        return GatedEffect.JudgeLogRow(
-            at: now,
-            guardMode: guardMode,
-            engine: engine,
-            hash: String(RVDigest.sha256Hex([UInt8](described.matchingView.rawValue.utf8)).prefix(16)),
-            subject: rowSubject,
-            note: note,
-            isPeek: isPeek,
-            score: verdict.map { verdict in
-                GatedEffect.JudgeLogRow.Score(
-                    choice: verdict.choice.rawValue,
-                    action: (action ?? verdict.action()).rawValue,
-                    risk: (verdict.risk * 1000).rounded() / 1000,
-                    malicious: (verdict.malicious * 10000).rounded() / 10000,
-                    checkpoint: verdict.checkpoint,
-                    milliseconds: (verdict.latencyMilliseconds * 10).rounded() / 10,
-                    truncated: verdict.truncated,
-                    thresholds: operatingPoint
-                )
-            }
-        )
-    }
-
-    /// How long a judge-log append waits for another writer's lock.
-    static let logLockTimeout: Duration = .milliseconds(200)
-
-    /// Appends one row to `<config>/judge-log.jsonl`. Best effort: a row
-    /// that does not land is reported through `dropLog`, and the verdict
-    /// stands. Returns whether the row landed.
-    @discardableResult
-    static func appendLog(
-        _ row: GatedEffect.JudgeLogRow,
-        home: HomeDirectory,
-        lockTimeout: Duration = logLockTimeout,
-        dropLog: AuditDropLog = .shared
-    ) -> Bool {
-        let file = RVPolicyPaths.configDirectory(home: home).appendingPathComponent("judge-log.jsonl")
-        var object: [String: Any] = [
-            "ts": ISO8601DateFormatter().string(from: row.at),
-            "guard": row.guardMode.rawValue,
-            "engine": row.engine.rawValue,
-            "hash": row.hash,
-        ]
-        switch row.subject {
-        case .wouldBe(let verdict, let rule):
-            object["wouldBe"] = verdict.rawValue
-            if let rule { object["wouldBeRule"] = rule }
-            object["live"] = "allow"
-        case .live(let verdict):
-            object["live"] = verdict.rawValue
-        }
-        if let note = row.note { object["note"] = note }
-        if row.isPeek { object["peek"] = true }
-        if row.isLateResult { object["lateOf"] = true }
-        if let call = row.call { object["call"] = call }
-        if let score = row.score {
-            object["choice"] = score.choice
-            object["action"] = score.action
-            object["risk"] = score.risk
-            object["malicious"] = score.malicious
-            object["checkpoint"] = score.checkpoint
-            object["ms"] = score.milliseconds
-            if score.truncated { object["truncated"] = true }
-            // Only a bundle (v3) operating point is logged; the fixed
-            // thresholds are implied by its absence.
-            if let thresholds = score.thresholds {
-                object["thresholds"] = ["block": thresholds.block, "review": thresholds.review]
-            }
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return false }
-        // rvd and the hook-local evaluator both append here: a flocked
-        // O_APPEND write keeps every row whole across processes, and never
-        // replaces a file another writer just created. Best effort, so a
-        // lock another process holds costs at most `logLockTimeout`.
-        do {
-            try JSONLAppendLog.append(data, to: file, sync: false, lockTimeout: lockTimeout)
-            return true
-        } catch {
-            dropLog.report(.judgeLog, file: file, consequence: "the verdict stood without its judge-log record")
-            return false
-        }
+        ))
     }
 }
 

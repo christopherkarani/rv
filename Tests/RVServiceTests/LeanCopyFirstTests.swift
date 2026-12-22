@@ -119,8 +119,9 @@ struct LeanCopyFirstTests {
         try GitFixture.git(["worktree", "add", "-q", worktree.path, "feature"], in: place.repo)
         defer { try? FileManager.default.removeItem(at: worktree) }
         try "unsaved".write(to: worktree.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        let worktreeCWD: WorkingDirectory = try #require(WorkingDirectory(validating: worktree.path))
         let inWorktree = await Self.apply(
-            "git checkout -- README.md", place: place, cwd: try #require(WorkingDirectory(validating: worktree.path)))
+            "git checkout -- README.md", place: place, cwd: worktreeCWD)
         #expect(inWorktree.decision != .allow)
         #expect(Self.store(place).list().allSatisfy { $0.kind != .git || $0.repoRoot != worktree.path })
     }

@@ -220,7 +220,7 @@ struct LocalHookRecordBudgetTests {
 final class FileLockHolder: @unchecked Sendable {
     private let process: Process
     private let out: FileHandle
-    private let released = UnfairLock(false)
+    private let released = Locked(false)
 
     init(path: String) throws {
         let process = Process()

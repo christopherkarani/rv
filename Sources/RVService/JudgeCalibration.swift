@@ -38,7 +38,7 @@ extension JudgeRuntime {
 
     static func calibrationNote(_ calibration: FineTunedCalibration?) -> String? {
         guard let calibration, let t = calibration.thresholds else { return nil }
-        func fmt(_ x: Double) -> String { String(format: "%.3g", x) }
+        func fmt(_ x: Double) -> String { x.formatted(c: "%.3g") }
         return "bundle thresholds block \(fmt(t.block)), review \(fmt(t.review)), "
             + "temperature \(fmt(calibration.temperature)) (untrusted input: stricter of these and 0.6/0.3)"
     }

@@ -73,12 +73,41 @@ def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int,
     return errors
 
 
-# ─── file-lines: thermo-nuclear rule "no Swift file over 1000 lines" ─────────
+# ─── file-lines: thermo-nuclear rule "no Swift file over 800 lines" ─────────
+
+FILE_LINES_CAP = 800
+# The cap was 1000 until this rule tightened. A listed file that was under it
+# may still move by this many lines, but never past the old cap, so a small edit
+# written before the row existed does not fail once both are merged.
+FILE_LINES_OLD_CAP = 1000
+FILE_LINES_SLACK = 50
+
 
 def check_file_lines(rebaseline: bool) -> list[str]:
     counts = {rel(p): sum(1 for _ in p.open(encoding="utf-8", errors="replace")) for p in swift_files(SOURCES)}
-    errs = ratchet("file-lines", "Sources/**/*.swift over 1000 lines", counts, 1000, rebaseline)
-    return [e + " — split the file by responsibility; do not grow a listed file" for e in errs]
+    header = f"Sources/**/*.swift over {FILE_LINES_CAP} lines"
+    if rebaseline:
+        return ratchet("file-lines", header, counts, FILE_LINES_CAP, True, admit_new=False)
+    base = read_baseline("file-lines")
+    lower = "python3 Scripts/agent-rules.py file-lines --rebaseline"
+    errs = []
+    for path, n in sorted(counts.items()):
+        row = base.get(path)
+        # The row stays put when a file uses its slack (a rebaseline only
+        # lowers it), so the slack cannot add up.
+        allowed = FILE_LINES_CAP if row is None else max(row, min(row + FILE_LINES_SLACK, FILE_LINES_OLD_CAP))
+        if n > allowed:
+            errs.append(f"{path}: {n} (allowed {allowed}) — split the file by responsibility; do not grow a listed file")
+    # Ratchet down: a listed file that shrank by more than the slack, fell
+    # under the cap, or is gone must lower or leave its row, so the headroom
+    # can't be spent again later.
+    for path, row in sorted(base.items()):
+        n = counts.get(path)
+        if n is None:
+            errs.append(f"{path}: listed in file-lines.baseline but no longer exists — run: {lower}")
+        elif n <= FILE_LINES_CAP or n < row - FILE_LINES_SLACK:
+            errs.append(f"{path}: {n} lines, baseline says {row} — lower it: {lower}")
+    return errs
 
 
 # ─── unsafe-concurrency: every escape hatch states its invariant ────────────
@@ -183,17 +212,121 @@ CORE_IMPORTS = {
     "RVEngine": {"Foundation", "Darwin", "Glibc", "RVDomain"},
     "RVHooks": {"Foundation", "RVDomain"},
 }
-IMPORT = re.compile(r"^\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?([A-Za-z_][A-Za-z0-9_]*)")
+# An import starts a statement: at a line's start, after `;`, or after the end
+# of a block comment that began on an earlier line.
+IMPORT = re.compile(r"(?:^|;|\*/)\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?`?([A-Za-z_][A-Za-z0-9_]*)", re.M)
+_NOT_CODE = re.compile(r'"(?:\\.|[^"\\\n])*"|//.*|/\*.*?\*/')
+
+
+def imports(path: Path) -> list[tuple[int, str]]:
+    """(line, module) for every import in the file, several on a line included."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    # Strings and one-line comments go first, so nothing in them reads as `;` or `*/`.
+    text = _NOT_CODE.sub(lambda m: '""' if m[0].startswith('"') else " ", text)
+    return [(text.count("\n", 0, m.start(1)) + 1, m[1]) for m in IMPORT.finditer(text)]
 
 
 def check_core_imports(_: bool) -> list[str]:
     errors = []
     for module, allowed in CORE_IMPORTS.items():
         for p in swift_files(SOURCES / module):
-            for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                m = IMPORT.match(line)
-                if m and m.group(1) not in allowed:
-                    errors.append(f"{rel(p)}:{n}: {module} may import only {sorted(allowed)}, not {m.group(1)}")
+            for n, name in imports(p):
+                if name not in allowed:
+                    errors.append(f"{rel(p)}:{n}: {module} may import only {sorted(allowed)}, not {name}")
+    return errors
+
+
+# ─── module-layers: every module imports only modules below it ─────────────
+#
+# One layer number per directory under Sources/. A first-party `import X` in
+# module M needs MODULE_LAYERS[X] < MODULE_LAYERS[M]: modules on the same layer
+# may not import each other, and nothing imports upward. A new Sources/
+# directory must be added here before it builds clean under preflight.
+# Package.swift dependencies must follow the same order; SwiftPM checks the
+# import is declared, this checks the direction.
+#
+# To add a module: give it the lowest layer above everything it imports.
+# Moving a module down a layer is fine when its imports allow it; moving one
+# up to admit a new import is an architecture change, so say why in the PR.
+
+MODULE_LAYERS = {
+    # 0 — leaves: no first-party imports.
+    "RVDomain": 0, "RVFileStore": 0, "RVTheme": 0, "CRVPAM": 0,
+    # 1 — pure logic and wire formats over RVDomain.
+    "RVEngine": 1, "RVPacks": 1, "RVHooks": 1, "RVIPC": 1, "RVLaya": 1,
+    "RVHistory": 1, "RVUndo": 1, "RVAnalytics": 1, "RVPresentation": 1,
+    # 2 — policy, scanning and presentation built on layer 1.
+    "RVPolicy": 2, "RVScan": 2, "RVGlance": 2, "RVTUI": 2, "RVTerm": 2,
+    "RVIsolationCore": 2,
+    # 3 — isolation and the menu-bar views.
+    "RVIsolation": 3, "RVGlanceUI": 3,
+    # 4 — adapters over isolation.
+    "RVMCP": 4, "RVXPC": 4, "RVJudgePool": 4, "RVWorkspaceTUI": 4,
+    # 5 — the daemon service and the apps' UI cores.
+    "RVService": 5, "RVMCPCustodianCore": 5, "RVOperatorUI": 5,
+    # 6 — the CLI.
+    "RVCLI": 6,
+    # 9 — executables: may import any library; nothing imports them.
+    "rv": 9, "rvd": 9, "rv-c": 9, "rv-guest-relay": 9, "rv-hook-local": 9,
+    "rv-isolation-exec": 9, "rv-judge": 9, "rv-mcp-custodian": 9,
+    "rv-mcp-custodian-linux": 9, "rv-mcp-probe": 9, "rv-mcp-signal-probe": 9,
+    "rv-menu": 9, "rv-operator-ui": 9, "rv-pty-claim": 9, "rv-run-probe": 9,
+    "rv-terminal-probe": 9, "rv-workspace-host": 9,
+}
+
+# Third-party and UI frameworks that only some modules may import, so a core
+# module can't grow a UI, argument-parsing or terminal dependency by accident.
+EXTERNAL_HOMES = {
+    "ArgumentParser": {"RVCLI", "rv"},
+    "SwiftUI": {"RVGlanceUI", "RVOperatorUI", "rv-menu", "rv-operator-ui"},
+    "AppKit": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-operator-ui"},
+    # The umbrella that re-exports AppKit.
+    "Cocoa": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-operator-ui"},
+    "SwiftTUICLI": {"RVWorkspaceTUI"},
+    "SwiftTerm": {"RVWorkspaceTUI"},
+}
+
+
+def check_module_layers(_: bool) -> list[str]:
+    errors = []
+    modules = sorted(d.name for d in SOURCES.iterdir() if d.is_dir())
+    # Swift spells a module with `-` in its target name as `_`.
+    by_import = {m.replace("-", "_"): m for m in MODULE_LAYERS}
+    for module in modules:
+        if module not in MODULE_LAYERS:
+            errors.append(f"Sources/{module}: not in MODULE_LAYERS — add it to Scripts/agent-rules.py with the lowest layer above everything it imports")
+            continue
+        layer = MODULE_LAYERS[module]
+        for p in swift_files(SOURCES / module):
+            for n, name in imports(p):
+                if name in by_import:
+                    target = by_import[name]
+                    if target == module:
+                        continue
+                    if MODULE_LAYERS[target] >= layer:
+                        errors.append(f"{rel(p)}:{n}: {module} (layer {layer}) imports {target} (layer {MODULE_LAYERS[target]}) — import only lower layers; move the shared type down (usually to RVDomain)")
+                elif name in EXTERNAL_HOMES and module not in EXTERNAL_HOMES[name]:
+                    errors.append(f"{rel(p)}:{n}: {module} imports {name}, which only {sorted(EXTERNAL_HOMES[name])} may import")
+    for stale in sorted(set(MODULE_LAYERS) - set(modules)):
+        errors.append(f"MODULE_LAYERS lists {stale}, which is not a directory under Sources/ — remove it")
+    return errors
+
+
+# ─── no-run-output: test, gate and proof output stays out of the repo ───────
+
+RUN_OUTPUT_IN_DOCS = re.compile(r"\.(txt|json|jsonl|log)$")
+
+
+def check_no_run_output(_: bool) -> list[str]:
+    import subprocess
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True)
+    if tracked.returncode != 0:
+        # Fail closed: no file list must not read as "nothing committed".
+        return [f"git ls-files failed: {tracked.stderr.strip()}"]
+    errors = []
+    for path in tracked.stdout.splitlines():
+        if path.endswith(".log") or (path.startswith("docs/") and RUN_OUTPUT_IN_DOCS.search(path)):
+            errors.append(f"{path}: run output is committed — attach it to the PR or CI run instead (docs/security/PHASE-LOGS.md)")
     return errors
 
 
@@ -216,6 +349,36 @@ def check_core_purity(rebaseline: bool) -> list[str]:
             counts[rel(p)] = n
     errs = ratchet("core-purity", "Date()/FileManager/ProcessInfo in RVDomain or RVPacks (inject them instead)", counts, 0, rebaseline)
     return [e + " — take the clock, file system or environment as a parameter" for e in errs]
+
+
+# ─── clock-injected: the decision core reads time only from its caller ──────
+
+WALL_CLOCK = re.compile(
+    r"\bDate\(\)|\bDate\.now\b|\bDate\.init\b|\bDate\(timeIntervalSinceNow"
+    # The same reads with the type left out: `.now` with nothing before it
+    # (`= .now`, `{ .now }`, `at: .now`), and `.init()` where a Date is wanted.
+    r"|(?<![\w)\]}?!.])\.now\b"
+    r"|\bDate\b[?!)]*\s*(?:=\s*\{?|\{)\s*(?:return\s+)?\.init\(\s*(?:\)|timeIntervalSinceNow\b)")
+# A line may keep a wall-clock seam only with this marker and a reason.
+CLOCK_SEAM = "// wall-clock seam:"
+CLOCK_MODULES = ("RVDomain", "RVPolicy")
+CLOCK_HELP = """  RVDomain and RVPolicy take time as a value, default arguments included:
+    bad:  func typedRules(origin: TypedRuleOrigin, at now: Date = Date())
+    good: func typedRules(origin: TypedRuleOrigin, at now: Date)
+  The shell (RVCLI, RVService, rvd) reads its clock once and passes it in.
+  A deliberate seam keeps `// wall-clock seam: <why>` on the same line."""
+
+
+def check_clock_injected(_: bool) -> list[str]:
+    errors = []
+    for module in CLOCK_MODULES:
+        for p in swift_files(SOURCES / module):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            raw = text.splitlines()
+            for i, line in enumerate(_code_only(text).splitlines(), 1):
+                if WALL_CLOCK.search(line) and CLOCK_SEAM not in raw[i - 1]:
+                    errors.append(f"{rel(p)}:{i}: reads the wall clock")
+    return errors + [CLOCK_HELP] if errors else []
 
 
 # ─── hook-wire: one deny sentence; never infer allow from nil deny text ─────
@@ -763,6 +926,9 @@ def check_typed_throws(rebaseline: bool) -> list[str]:
 # `try?` whose line (or the line above) says `// swallow: <why nil is safe>`
 # is on record and not counted.
 TRY_OPTIONAL = re.compile(r"\btry\?")
+# Every form of catch, one that names its error included: `catch is any Error`
+# takes everything, and `catch TypedRuleStoreError.invalidFile { return nil }`
+# around a load reads an unreadable policy as no policy.
 EMPTY_CATCH = re.compile(r"\bcatch\b[^{]*\{\s*(?:return\s+nil\s*)?\}")
 
 
@@ -775,7 +941,15 @@ def swallowed_lines(path: Path, lines: list[str]) -> list[int]:
                 continue
             out.append(i + 1)
     text = "\n".join(lines)
-    out += [_line_of(text, m.start()) for m in EMPTY_CATCH.finditer(text)]
+    for m in EMPTY_CATCH.finditer(text):
+        first, last = _line_of(text, m.start()), _line_of(text, m.end())
+        # A catch with `// swallow:` inside it (or on a line of its own above it)
+        # is on record too; the note of the statement before it is not its own.
+        if any("// swallow:" in raw[n - 1] for n in range(first, last + 1)):
+            continue
+        if first > 1 and raw[first - 2].strip().startswith("// swallow:"):
+            continue
+        out.append(first)
     return sorted(out)
 
 
@@ -787,10 +961,53 @@ def check_swallowed_errors(rebaseline: bool) -> list[str]:
         f"`// swallow: <why nil is safe>`; {SWIFT_GUIDE}#no-swallowed-errors")
 
 
+# engine-regex: a regex rv writes compiles through `EngineRegex`, whose
+# queries throw the typed compile error or take a stated `whenBroken:`
+# answer. `range(of:options: .regularExpression)` reads a pattern that does
+# not compile as "no match", which is how the interpreter scans' `matches`
+# would have called a suspect program clean; `try? NSRegularExpression(...)`
+# leaves the same reading to each caller. ICUPatternEngine is the one place
+# that builds an NSRegularExpression. Every EngineRegex or CallPattern
+# constant (static or file-level, however its type is spelled) is listed in
+# `EngineRegex.catalog`, which EngineRegexTests compiles.
+RAW_REGEX = re.compile(r"\bNSRegularExpression\s*\(|\.regularExpression\b|\btry\s*\?\s*Regex\s*\(")
+_REGEX_TYPE = r"(?:EngineRegex|CallPattern)"
+STATIC_ENGINE_REGEX = re.compile(
+    # `static let`, or a `let` at the start of a line (a local one is indented).
+    r"(?:\bstatic\s+|^(?:(?:public|package|internal|private|fileprivate|nonisolated)\s+)*)(?:let|var)\s+(\w+)\s*"
+    rf"(?::\s*{_REGEX_TYPE}\s*=\s*(?:{_REGEX_TYPE}\s*)?(?:\.\s*init\s*)?\("
+    rf"|=\s*{_REGEX_TYPE}\s*(?:\.\s*init\s*)?\()", re.M)
+REGEX_HOME = "Sources/RVEngine/ICUPatternEngine.swift"
+CATALOG_FILE = SOURCES / "RVEngine" / "EngineRegex.swift"
+
+
+def check_engine_regex(rebaseline: bool) -> list[str]:
+    errors = []
+    statics: list[tuple[str, str]] = []
+    for module in DECISION_CORE:
+        for p in swift_files(SOURCES / module):
+            lines = code_lines(p)
+            for n, code in enumerate(lines, 1):
+                if RAW_REGEX.search(code) and rel(p) != REGEX_HOME:
+                    errors.append(
+                        f"{rel(p)}:{n}: build the regex with `EngineRegex(pattern)` (RVEngine) and pass "
+                        "`whenBroken:` the answer that keeps the command checked, or catch its typed "
+                        "PatternCompileError; a regex that does not compile must never read as no match")
+            text = "\n".join(lines)
+            statics += [(m.group(1), f"{rel(p)}:{_line_of(text, m.start(1))}") for m in STATIC_ENGINE_REGEX.finditer(text)]
+    catalog = CATALOG_FILE.read_text(encoding="utf-8") if CATALOG_FILE.exists() else ""
+    listed = set(re.findall(r'\(\s*"(\w+)"\s*,', catalog))
+    for name, where in statics:
+        if name not in listed:
+            errors.append(f"{where}: static pattern `{name}` is not in EngineRegex.catalog "
+                          f"({rel(CATALOG_FILE)}); add (\"{name}\", …) so EngineRegexTests compiles it")
+    return errors
+
+
 # verdict-default: a switch whose cases name a verdict (allow, deny, ask,
 # indeterminate, tuples included) lists every case; `default:` would decide
 # what the next verdict case means without anyone seeing it.
-VERDICT_MODULES = DECISION_CORE + ["RVService", "RVIsolation", "RVMCP"]
+VERDICT_MODULES = DECISION_CORE + ["RVService", "RVIsolation", "RVIsolationCore", "RVMCP"]
 VERDICT_IN_CASE = re.compile(r"\.(?:allow|deny|ask|indeterminate)\b")
 DEFAULT_ARM = re.compile(r"(?:^|[;{}])\s*default\s*:", re.M)
 
@@ -918,8 +1135,9 @@ UNSAFE_API = re.compile(
 )
 # The `unsafe` effect marker anywhere in an expression, and `@safe`, which
 # vouches for a whole declaration. Not `@unsafe`, `nonisolated(unsafe)`
-# (removed before matching) or identifiers such as `unsafeFlags`.
-UNSAFE_MARK = re.compile(r"(?<![\w@.$])unsafe\b|@safe\b")
+# (removed before matching), identifiers such as `unsafeFlags`, or a
+# `case unsafe` that ends its line.
+UNSAFE_MARK = re.compile(r"(?<![\w@.$])unsafe(?=\s+[\w$&(\[!\"\\#.{])|@safe\b")
 NONISOLATED_UNSAFE = re.compile(r"nonisolated\s*\(\s*unsafe\s*\)")
 # A `//` comment (not a `///` doc comment) that starts with `unsafe:` and says something.
 UNSAFE_REASON = re.compile(r"(?<!/)//(?!/)\s*unsafe:\s*\S")
@@ -1122,6 +1340,401 @@ def check_comparable_law(_: bool) -> list[str]:
         errors.append(COMPARABLE_LAW_HELP)
     return errors
 
+
+# ─── lock-body-length: the logic a lock guards lives in a pure value ────────
+
+LOCK_CALL = re.compile(r"\.withLock(?:IfAvailable)?\s*(?:\(\s*)?\{")
+# Inner lines a withLock closure may span: enough for a call, a guard and a
+# return, not for a state machine.
+LOCK_BODY_MAX = 4
+LOCK_BODY_HELP = """  The lock guards a value; the logic belongs in that value's mutating
+  method, which law tests drive without threads (Tests/RVTestLaws/ReducerLaws.swift).
+    bad:  state.withLock { state in
+              if state.inFlight.contains(id) { return false }
+              if let last = state.last[id], now - last < interval { return false }
+              state.inFlight.insert(id)
+              state.last[id] = now
+              return true
+          }
+    good: struct ProposalPrompts: Sendable, Equatable {
+              mutating func begin(_ id: ProposalID, now: Date) -> Bool { ... }
+          }
+          state.withLock { $0.begin(id, now: now) }
+  Resume continuations and call out after the lock: return them from the
+  method (see AdmissionLedger in Sources/RVService/HookAdmission.swift).
+  The baseline is keyed by the type that holds the lock call, so moving a
+  type to another file keeps its entry; a new type starts at 0."""
+
+
+def _enclosing_types(code: str, at: list[int]) -> list[str]:
+    """The qualified type (`Outer.Inner`) around each offset in `at`
+    (ascending); "" at file scope. An extension counts as its type."""
+    opens = {m.start(): m.group(1) for m in TYPE_DECL.finditer(code)
+             if m.group(1) not in ("func", "var", "let", "subscript", "init")}
+    wanted, out = iter(at), []
+    target = next(wanted, None)
+    stack: list[tuple[str, int]] = []
+    depth, pending = 0, None
+    for i, ch in enumerate(code):
+        if target is None:
+            break
+        if i == target:
+            out.append(".".join(name for name, _ in stack))
+            target = next(wanted, None)
+        pending = opens.get(i, pending)
+        if ch == "{":
+            depth += 1
+            if pending is not None:
+                stack.append((pending, depth))
+                pending = None
+        elif ch == "}":
+            if stack and stack[-1][1] == depth:
+                stack.pop()
+            depth -= 1
+    return out
+
+
+def lock_bodies(text: str) -> list[tuple[str, int, int]]:
+    """(enclosing type, line, inner line count) of each lock closure in `text`."""
+    code = _code_only(text)
+    calls = list(LOCK_CALL.finditer(code))
+    found = []
+    for m, owner in zip(calls, _enclosing_types(code, [m.start() for m in calls])):
+        depth, i = 0, m.end() - 1
+        while i < len(code):
+            if code[i] == "{":
+                depth += 1
+            elif code[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        first = code.count("\n", 0, m.start()) + 1
+        last = code.count("\n", 0, i) + 1
+        found.append((owner, first, max(0, last - first - 1)))
+    return found
+
+
+def check_lock_body_length(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    where: dict[str, list[str]] = {}
+    for p in swift_files(SOURCES):
+        for owner, line, n in lock_bodies(p.read_text(encoding="utf-8", errors="replace")):
+            if n > LOCK_BODY_MAX:
+                key = owner or p.name  # a free function: its file
+                counts[key] = counts.get(key, 0) + 1
+                where.setdefault(key, []).append(f"{rel(p)}:{line} ({n} lines)")
+    errs = ratchet("lock-body-length",
+                   f"withLock closures over {LOCK_BODY_MAX} inner lines, by enclosing type", counts, 0, rebaseline)
+    if not errs:
+        return []
+    out = []
+    for e in errs:
+        name = e.split(":", 1)[0]
+        out.append(e + " — move the logic into the guarded value: " + ", ".join(where.get(name, [])))
+    return out + [LOCK_BODY_HELP]
+
+
+# ─── rule-name-sniff: a rule's meaning is a type, not its name ──────────────
+# Bad:   if rule.pattern.contains("push-force") || rule.pattern.hasPrefix("push-main") { … }
+#        guard ruleID.pack.rawValue.hasPrefix("database.") else { … }
+# Good:  if RuleEffect.of(rule).contains(.forcePush) { … }
+#        guard ruleID.pack.isIn(namespace: "database") else { … }
+# A renamed rule, or a custom pack that names one differently, silently
+# changes what a substring test decides. Add a case to RuleEffect
+# (Sources/RVDomain/RuleEffect.swift) and list the bundled rules there.
+
+RULE_NAME_SNIFF = re.compile(
+    r"\b(?:pattern|patternName|pack|packID)(?:\.rawValue)?\.(?:hasPrefix|hasSuffix|contains)\(\s*\""
+)
+# The same test through a local: `let name = ruleID.pattern` … `name.hasPrefix("rm-")`.
+_RULE_NAME = r"(?:\.pattern|\bpatternName|\.(?:pack|packID)\.rawValue)"
+RULE_NAME_LOCAL = re.compile(r"\b(?:let|var)\s+(\w+)\s*(?::\s*String\s*)?=\s*[\w.]*" + _RULE_NAME + r"(?![\w.(])")
+RULE_NAME_SWITCH = re.compile(r"\bswitch\s+[\w.]*" + _RULE_NAME + r"\s*\{")
+RULE_NAME_HOME = "Sources/RVDomain/RuleEffect.swift"
+
+
+def _strip_comments(text: str) -> str:
+    """Blank // comments, keep strings, offsets and newlines."""
+    return "\n".join(code_part(line).ljust(len(line)) for line in text.split("\n"))
+
+
+def _block_end(code: str, start: int) -> int:
+    """The offset of the `}` that closes the block `start` is in, or the end."""
+    depth = 0
+    for i in range(start, len(code)):
+        if code[i] == "{":
+            depth += 1
+        elif code[i] == "}":
+            depth -= 1
+            if depth < 0:
+                return i
+    return len(code)
+
+
+def rule_name_sniffs(text: str) -> int:
+    """How often `text` reads a rule's or pack's meaning out of its name."""
+    found = sum(1 for line in text.splitlines() if RULE_NAME_SNIFF.search(code_part(line)))
+    code, spelled = _code_only(text), _strip_comments(text)
+    for m in RULE_NAME_LOCAL.finditer(code):
+        name = m.group(1)
+        if name in ("pattern", "patternName", "pack", "packID"):
+            continue  # RULE_NAME_SNIFF counts these
+        scope = spelled[m.end():_block_end(code, m.end())]
+        found += len(re.findall(rf"(?<![\w.]){name}\.(?:hasPrefix|hasSuffix|contains)\(\s*\"", scope))
+        found += len(re.findall(rf"\bswitch\s+{name}\s*\{{[^}}]*?\bcase\s+\"", scope))
+    for m in RULE_NAME_SWITCH.finditer(code):
+        if re.search(r"\bcase\s+\"", spelled[m.end():_block_end(code, m.end())]):
+            found += 1
+    return found
+
+
+def check_rule_name_sniff(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(SOURCES):
+        if rel(p) == RULE_NAME_HOME:
+            continue
+        n = rule_name_sniffs(p.read_text(encoding="utf-8", errors="replace"))
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("rule-name-sniff", "name tests on rule pattern / pack names outside RuleEffect.swift",
+                   counts, 0, rebaseline, admit_new=False)
+    advice = (" — ask RuleEffect.of(rule).contains(.forcePush) (or PackID.isIn(namespace:) / isRVOwned)"
+              " instead of rule.pattern.contains(\"push-force\"), a local holding the name, or `switch rule.pattern`;"
+              " add a RuleEffect case if none fits")
+    return [e + advice for e in errs]
+
+
+# ─── floor-shape: every verdict floor goes through VerdictFloor.hold ───────
+# Bad:   static func tighten(_ r: EvaluationResult, command: ShellCommand) -> EvaluationResult {
+#            guard case .allow = r.decision, launches(command) else { return r }
+#            return EvaluationResult(outcome: .deny(deny, matched: nil), …)
+#        }
+# Good:  static func tighten(_ r: EvaluationResult, command: ShellCommand) -> EvaluationResult {
+#            guard case .allow = r.decision, launches(command) else { return r }
+#            return VerdictFloor.hold(r, EvaluationResult(outcome: .deny(deny, matched: nil), …))
+#        }
+# hold keeps the original when the proposal would turn a stop into allow, or
+# a pinned deny or an indeterminate into an unlockable deny
+# (RVDomain/VerdictFloor.swift). Every function with an EvaluationResult
+# parameter that returns one is a floor. It passes when either
+#   - it returns only that parameter or `VerdictFloor.hold(<parameter>, …)`;
+#   - its first statement alone is `guard <parameter>.decision == .allow else
+#     { return <parameter> }`: past it there is no stop left to loosen;
+#   - it only hands the parameter on to other floors and returns the last
+#     one's answer (each is checked itself).
+# A function named proposed… computes a proposal and is wrapped by its
+# caller. One that returns an optional is a finding its caller folds in.
+
+FUNC_NAME = re.compile(r"\bfunc\s+(\w+)\s*(?:<[^(]*>)?\s*\(")
+FUNC_TAIL = re.compile(
+    r"\s*(?:async\b\s*)?(?:(?:re)?throws\b\s*(?:\([^)]*\)\s*)?)?(?:->\s*(?P<ret>(?:(?!\b(?:func|var|let|init|case)\b)[^{}])*?)\s*)?\{")
+
+
+def _closing(code: str, start: int, pair: str) -> int:
+    """The offset of the bracket closing the one at `start`, or the end."""
+    depth = 0
+    for i in range(start, len(code)):
+        if code[i] == pair[0]:
+            depth += 1
+        elif code[i] == pair[1]:
+            depth -= 1
+            if depth == 0:
+                return i
+    return len(code)
+
+
+def _parameters(text: str) -> list[tuple[str, str]]:
+    """(internal name, type) of each parameter in a parameter list."""
+    parts, depth, last = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch in "([{<":
+            depth += 1
+        elif ch in ")]}" or (ch == ">" and text[i - 1] != "-"):
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[last:i])
+            last = i + 1
+    parts.append(text[last:])
+    found = []
+    for part in parts:
+        names, _, kind = part.partition(":")
+        if names.split():
+            found.append((names.split()[-1], kind.split("=")[0].strip()))
+    return found
+
+
+def swift_functions(code: str):
+    """(name, parameters, return type, body, body offset) of each function with a body in
+    `code` (from `_code_only`), signatures over several lines included."""
+    for m in FUNC_NAME.finditer(code):
+        close = _closing(code, m.end() - 1, "()")
+        tail = FUNC_TAIL.match(code, close + 1)
+        if tail:
+            returns = re.split(r"\bwhere\b", tail.group("ret") or "")[0].strip()
+            start = tail.end() - 1
+            yield m.group(1), _parameters(code[m.end():close]), returns, code[start:_closing(code, start, "{}") + 1], start
+
+
+def _keeps_its_stop(body: str, original: str, floors: set[str]) -> bool:
+    returned = re.findall(r"\breturn\b\s*([^\n]*(?:\n\s*[^\n]*)?)", body)
+    held = rf"VerdictFloor\.hold\(\s*{original}\b"
+    if re.search(held, body) and all(re.match(rf"{held}|{original}\s*(?:$|[\n}}])", r) for r in returned):
+        return True
+    is_allow = rf"(?:case\s+\.allow\s*=\s*{original}(?:\.outcome)?\.decision|{original}(?:\.outcome)?\.decision\s*==\s*\.allow)"
+    if re.match(rf"\{{\s*guard\s+{is_allow}\s+else\s*\{{\s*return\s+{original}\s*\}}", body):
+        return True
+    # Hands it on: blank nested braces, then one answer, from a floor.
+    flat, depth = "", 0
+    for ch in body:
+        depth -= ch == "}"
+        flat += ch if depth <= 1 else " "
+        depth += ch == "{"
+    known = {original}
+
+    def hands_on(call: re.Match) -> bool:
+        """`floor(…, original, …)`: a floor's name, a known result as a whole argument."""
+        arguments = flat[call.end():_closing(flat, call.end() - 1, "()")]
+        return call.group("floor") in floors and any(
+            re.search(rf"(?:^|[,:])\s*{name}\s*(?:,|$)", arguments) for name in known)
+
+    for m in re.finditer(r"\blet\s+(?P<name>\w+)\s*=\s*(?P<floor>\w+)\(", flat):
+        if hands_on(m):
+            known.add(m.group("name"))
+    returns = flat.count("return ")
+    answer = re.search(r"\breturn\s+(?P<floor>\w+)\(", flat) if returns else re.match(r"\{\s*(?P<floor>\w+)\(", flat)
+    return returns <= 1 and answer is not None and hands_on(answer)
+
+
+def check_floor_shape(rebaseline: bool) -> list[str]:
+    floors = []
+    for module in ("RVEngine", "RVService", "RVHooks", "RVPolicy"):
+        for p in swift_files(SOURCES / module):
+            for name, parameters, returns, body, _ in swift_functions(
+                    _code_only(p.read_text(encoding="utf-8", errors="replace"))):
+                originals = [n for n, kind in parameters if kind == "EvaluationResult"]
+                if originals and returns == "EvaluationResult" and not name.startswith("proposed"):
+                    floors.append((p, name, originals, body))
+    names = {name for _, name, _, _ in floors}
+    counts: dict[str, int] = {}
+    loose: dict[str, list[str]] = {}
+    for p, name, originals, body in floors:
+        if not any(_keeps_its_stop(body, original, names) for original in originals):
+            counts[rel(p)] = counts.get(rel(p), 0) + 1
+            loose.setdefault(rel(p), []).append(name)
+    errs = ratchet("floor-shape", "EvaluationResult -> EvaluationResult functions that skip VerdictFloor.hold",
+                   counts, 0, rebaseline, admit_new=False)
+    advice = (" — a function that takes and returns an EvaluationResult must return"
+              " VerdictFloor.hold(original, proposed), so it can never loosen a stop: ")
+    return [e + advice + ", ".join(loose.get(e.split(":", 1)[0], [])) for e in errs]
+
+
+# ─── one-test-rng: tests draw from RVTestLaws.SplitMix64 ────────────────────
+#
+# A failing property or fuzz test prints its seed; the seed only replays if
+# every test draws from the same generator. Seven private SplitMix64 copies
+# and three copied FuzzMutator files drifted apart once already.
+
+RNG_COPY = re.compile(r"0x9E37_?79B9_?7F4A_?7C15|:\s*RandomNumberGenerator\b|\bmutating\s+func\s+next\(\)\s*->\s*UInt64")
+ONE_TEST_RNG_HELP = """
+  tests use the shared seeded generator and property kit in Tests/RVTestLaws:
+    bad:  struct Seeded: RandomNumberGenerator {
+              var state: UInt64
+              mutating func next() -> UInt64 { state &+= 0x9E37_79B9_7F4A_7C15; … }
+          }
+    good: import RVTestLaws
+          var random = SplitMix64(seed: 0x5EED)          // or SplitMix64(fnv1aOf: bytes)
+          let found = Property.counterexample(gen, seed: 7, shrink: Shrink.array) { holds($0) }
+          #expect(found == nil, "\\(found!)")
+  Add "RVTestLaws" to the test target's dependencies. Byte fuzzing:
+  FuzzMutator / FuzzBudget (Tests/RVTestLaws/Fuzz.swift)."""
+
+
+def check_one_test_rng(_: bool) -> list[str]:
+    errors = []
+    for p in swift_files(TESTS):
+        if p.relative_to(TESTS).parts[0] == "RVTestLaws":
+            continue
+        for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if RNG_COPY.search(code_part(line)):
+                errors.append(f"{rel(p)}:{n}: private random generator in a test")
+    return errors + [ONE_TEST_RNG_HELP] if errors else []
+
+
+# ─── stringly-id: ids, sessions, workspaces and digests have types ──────────
+#
+# A stored `session: String` accepts a workspace path, a request id or "".
+# RVDomain has validated newtypes (SessionID, WorkingDirectory, PackID,
+# AgentDefinitionID, ContentPayloadDigest, RuntimeSessionID,
+# WorkspaceSessionID …). Untrusted raw input (Raw* structs) and wire DTOs
+# may stay String; convert at the edge.
+
+STRINGLY_ID = re.compile(
+    r"^\s*(?:(?:public|package|internal|private|fileprivate|private\(set\)|public\s+private\(set\))\s+)*"
+    r"(?:let|var)\s+(\w*ID|\w*Id|session|workspace|fingerprint|\w*[dD]igest\w*|configDirectory)\s*:\s*String\??\s*(?:$|=|//)"
+)
+STRINGLY_ID_HELP = """
+  a stored id, session, workspace or digest in RVDomain/RVPolicy/RVEngine is a type, not a String:
+    bad:  public let definitionID: String?          // anything fits, "" included
+    good: public let definitionID: AgentDefinitionID? // validated once, at the edge
+          // wire DTO: keep String there and convert with AgentDefinitionID(rawValue:)
+  New ids get a RawRepresentable struct in RVDomain with a validating init?(rawValue:)."""
+
+
+def check_stringly_id(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ("RVDomain", "RVPolicy", "RVEngine"):
+        for p in swift_files(SOURCES / module):
+            n = sum(1 for line in p.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if STRINGLY_ID.search(code_part(line)))
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("stringly-id", "stored String ids/sessions/workspaces/digests per file (RVDomain, RVPolicy, RVEngine)",
+                   counts, 0, rebaseline, admit_new=False)
+    return errs + [STRINGLY_ID_HELP] if errs else []
+
+
+# ─── flag-soup: argv walkers keep their state in one value ──────────────────
+#
+# A walker with four or more `var x = false` locals lets states exist that
+# mean nothing (`expectRegexp && expectFile`), and option-value confusion is
+# the bypass class the metamorphic suite keeps finding. Model the grammar
+# as data and the pending role as one enum.
+
+BOOL_LOCAL = re.compile(r"^\s*var\s+\w+\s*(?::\s*Bool\s*)?=\s*(?:true|false)\s*$")
+FLAG_SOUP_HELP = """
+  a function holds 4 or more Bool state flags; keep a walk's state in one value:
+    bad:  var expectRegexp = false; var expectFile = false; var afterDoubleDash = false; var skipValues = 0
+          for word in words { if skipValues > 0 { … } if expectRegexp { … } if expectFile { … } … }
+    good: enum Pending { case none, pattern, file, glob(fold: Bool), skip(count: Int, thenFile: Bool) }
+          struct Walk { var pending = Pending.none; mutating func step(_ word: String, spec: ArgvSpec, …) }
+          for word in words { walk.step(word, spec: .of(head), into: &scan) }
+  Example: GrepArgvSpec / GrepArgvScan in Sources/RVEngine/SecretPathGuard.swift."""
+
+
+def flag_soup_functions(text: str) -> int:
+    found, end = 0, 0
+    for _, _, _, body, start in swift_functions(_code_only(text)):
+        if start < end:
+            continue  # nested: its flags count toward the function around it
+        end = start + len(body)
+        if sum(1 for line in body.splitlines() if BOOL_LOCAL.match(line)) >= 4:
+            found += 1
+    return found
+
+
+def check_flag_soup(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ("RVDomain", "RVEngine", "RVHooks"):
+        for p in swift_files(SOURCES / module):
+            n = flag_soup_functions(p.read_text(encoding="utf-8", errors="replace"))
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("flag-soup", "functions with 4+ Bool state locals per file (RVDomain, RVEngine, RVHooks)",
+                   counts, 0, rebaseline, admit_new=False)
+    return errs + [FLAG_SOUP_HELP] if errs else []
+
+
 # ─── cli-style: the one look (docs/cli-style.md) ─────────────────────────────
 #
 # Per file and kind; a file not in the baseline must have none. Counts only go
@@ -1170,11 +1783,193 @@ def check_cli_style(rebaseline: bool) -> list[str]:
     return [e + " — see docs/cli-style.md#" + e.split(" ", 1)[0] for e in errs]
 
 
+# ─── no-rank-int: verdict and mode order lives in one Comparable ─────────────
+#
+# allow < ask < deny was once written as five Int rank tables. A new table can
+# drift from the others. Compare `TypedRuleVerdict` / `HostMode` values (or map
+# to them) and take `max()` for a tighten-only merge.
+
+# An Int-valued computed property or function, or an `[Enum: Int]` table over
+# the ordered types. Two of an order's three words are enough: a table may
+# leave the third to `default:` or a trailing `return 0`. A body that names
+# `.indeterminate` ranks `Decision`, whose order is not one of these.
+RANK_INT_HEAD = re.compile(r"\bfunc\s+(?P<func>\w+)|\bvar\s+(?P<var>\w+)\s*:\s*Int\??\s*\{")
+RANK_INT_RESULT = re.compile(
+    r"\s*(?:async\s+)?(?:throws(?:\s*\([^)]*\))?\s*)?->\s*Int\??\s*(?:where\b[^{]*)?\{")
+RANK_INT_TABLE = re.compile(r"\[\s*(?:TypedRuleVerdict|HostMode|MCPToolDecision|ManagedPolicy\.Decision)\s*:\s*Int\??\s*\]")
+RANK_INT_LITERAL = re.compile(r"\[(?:[^\[\]:,]*\.\w+\s*:\s*-?\d+\s*(?:,\s*|(?=\]))){2,}\]")
+# The two canonical tables, and only as `private var`.
+RANK_INT_KEEP = {("Sources/RVDomain/TypedRule.swift", "strictness"), ("Sources/RVDomain/GuardConfig.swift", "oversight")}
+VERDICT_WORDS = (("allow", "ask", "deny"), ("off", "observe", "block"))
+NO_RANK_INT_HELP = """
+  verdict and mode order lives in one Comparable:
+    bad:  static func rank(_ v: TypedRuleVerdict) -> Int {
+              switch v { case .allow: 0; case .ask: 1; case .deny: 2 }
+          }
+          matched.max { rank($0) < rank($1) }
+    good: rule.verdict > current.verdict      // TypedRuleVerdict: Comparable
+          matched.max()                       // tighten-only merge
+  A type with the same words maps to TypedRuleVerdict (see
+  ManagedPolicy.Decision.verdict) instead of carrying its own table."""
+
+
+def _braced_body(code: str, open_at: int) -> str:
+    """Text from the `{` at open_at to its matching `}`."""
+    depth = 0
+    for i in range(open_at, len(code)):
+        depth += {"{": 1, "}": -1}.get(code[i], 0)
+        if depth == 0:
+            return code[open_at:i + 1]
+    return code[open_at:]
+
+
+def _after_parameters(code: str, at: int) -> int:
+    """Offset past a function's generic clause and parameter list, or -1.
+    `->` inside either (a closure parameter) is not a closing `>`."""
+    depth = 0
+    for i in range(at, len(code)):
+        c = code[i]
+        if c in "(<[":
+            depth += 1
+        elif c in ")]" or (c == ">" and code[i - 1] != "-"):
+            depth -= 1
+            if depth == 0 and c == ")":
+                return i + 1
+        elif c in "{}":
+            return -1
+    return -1
+
+
+def _ranks_words(text: str) -> bool:
+    if re.search(r"\.indeterminate\b", text):
+        return False
+    return any(sum(re.search(rf"\.{w}\b", text) is not None for w in words) >= 2 for words in VERDICT_WORDS)
+
+
+def rank_int_sites(code: str, path: str = "") -> list[tuple[int, str]]:
+    """(line, what) for each Int rank table in comment- and string-free code."""
+    out = [(_line_of(code, m.start()), "Int table over an ordered verdict/mode type")
+           for m in RANK_INT_TABLE.finditer(code)]
+    out += [(_line_of(code, m.start()), "Int table over verdict or mode words")
+            for m in RANK_INT_LITERAL.finditer(code) if _ranks_words(m.group())]
+    for m in RANK_INT_HEAD.finditer(code):
+        name = m.group("func") or m.group("var")
+        open_at = m.end() - 1
+        if m.group("func"):
+            after = _after_parameters(code, m.end())
+            result = RANK_INT_RESULT.match(code, after) if after >= 0 else None
+            if result is None:
+                continue
+            open_at = result.end() - 1
+        line_start = code.rfind("\n", 0, m.start()) + 1
+        if (path, name) in RANK_INT_KEEP and re.match(r"\s*private\s+var\b", code[line_start:m.start() + 3]):
+            continue
+        if _ranks_words(_braced_body(code, open_at)):
+            out.append((_line_of(code, m.start()), f"{name} ranks verdicts or modes as Int"))
+    return out
+
+
+# What the check must and must not flag; run on every use, before Sources.
+RANK_INT_BAD = (
+    "static func rank(_ v: TypedRuleVerdict) -> Int { switch v { case .allow: 0; case .ask: 1; case .deny: 2 } }",
+    "func rank(_ v: TypedRuleVerdict) -> Int { switch v { case .deny: 2; case .ask: 1; default: 0 } }",
+    "func rank(_ v: TypedRuleVerdict) -> Int { if v == .deny { return 2 }; if v == .ask { return 1 }; return 0 }",
+    "func rank(\n    _ v: HostMode\n) throws(Bad) -> Int? {\n    switch v { case .block: 2; case .observe: 1; default: 0 }\n}",
+    "func rank<V: Verdict>(_ v: V) -> Int where V: Sendable { switch v.word { case .allow: 0; default: v == .deny ? 2 : 1 } }",
+    "func rank(_ v: Rule, by word: (Rule) -> TypedRuleVerdict) -> Int { switch word(v) { case .deny: 2; case .ask: 1; default: 0 } }",
+    "var rank: Int { switch self { case .off: 0; case .observe: 1; default: 2 } }",
+    "let ranks: [TypedRuleVerdict: Int] = table",
+    "let ranks = [TypedRuleVerdict.allow: 0, .ask: 1, .deny: 2]",
+)
+RANK_INT_GOOD = (
+    "func strength(_ r: EvaluationResult) -> Int { switch r.decision { case .allow: 0; case .deny: 1; case .indeterminate: 2 } }",
+    "func denied(_ rules: [TypedRule]) -> Int { rules.count { $0.verdict == .deny } }",
+    "func merged(_ v: [TypedRuleVerdict]) -> TypedRuleVerdict { v.max() ?? .deny }",
+    "func count(_ body: () -> Void) { body() }\nfunc pick(_ n: Int) -> TypedRuleVerdict { n > 0 ? .deny : .allow }",
+)
+
+
+def check_no_rank_int(_: bool) -> list[str]:
+    errors = [f"self-test: not flagged: {s}" for s in RANK_INT_BAD if not rank_int_sites(s)]
+    errors += [f"self-test: wrongly flagged: {s}" for s in RANK_INT_GOOD if rank_int_sites(s)]
+    if errors:
+        return errors
+    for p in swift_files(SOURCES):
+        code = _code_only(p.read_text(encoding="utf-8", errors="replace"))
+        errors += [f"{rel(p)}:{line}: {what}" for line, what in rank_int_sites(code, rel(p))]
+    if errors:
+        errors.append(NO_RANK_INT_HELP)
+    return errors
+
+
+# ─── error-description: an error's text is its description ───────────────────
+#
+# `"\(error)"` prints the case name (`commandExecutableMustBeAbsolute`) unless
+# the error is CustomStringConvertible. An Error type that already has a text
+# property (message, reason, …) must conform, so interpolation, logs and
+# agents all reach the same text.
+
+ERROR_DECL = re.compile(r"(?<![\w.])(?:struct|enum|class|actor)\s+(\w+)\s*(?:<[^>{]*>)?\s*:\s*([^{]*)\{")
+ERROR_TEXT_PROP = re.compile(
+    r"^\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|nonisolated)\s+)*"
+    r"var\s+(message|reason|summary|detail|text|explanation|line)\s*:\s*String\s*\{",
+    re.M)
+ERROR_DESCRIPTION_HELP = """
+  an Error with a text property conforms to CustomStringConvertible:
+    bad:  enum OpenCodeLaunchError: Error {
+              var message: String { ... }      // "\\(error)" prints the case name
+          }
+    good: enum OpenCodeLaunchError: Error, CustomStringConvertible {
+              var description: String { message }
+              var message: String { ... }
+          }
+  description is diagnostic text: payloads in it are raw unless you quote
+  them (`x.debugDescription`). Text for a person or a log line still goes
+  through RVPresentation / DisplayedText."""
+
+
+def check_error_description(_: bool) -> list[str]:
+    errors = []
+    # `extension X: CustomStringConvertible` counts in the same file, or in
+    # any file when X names one error type only (12 types are `Refusal`).
+    sources = {p: _code_only(p.read_text(encoding="utf-8", errors="replace")) for p in swift_files(SOURCES)}
+    declared: dict[str, int] = {}
+    for code in sources.values():
+        for m in ERROR_DECL.finditer(code):
+            declared[m.group(1)] = declared.get(m.group(1), 0) + 1
+    described_anywhere = {m.group(1) for code in sources.values()
+                          for m in re.finditer(r"extension\s+((?:\w+\.)*\w+)\b[^{]*CustomStringConvertible", code)}
+    for p, code in sources.items():
+        described_here = {m.group(1).split(".")[-1] for m in
+                          re.finditer(r"extension\s+((?:\w+\.)*\w+)\b[^{]*CustomStringConvertible", code)}
+        for m in ERROR_DECL.finditer(code):
+            name, inherits = m.group(1), [c.strip() for c in m.group(2).split(",")]
+            if not {"Error", "Swift.Error", "LocalizedError"} & set(inherits) or "CustomStringConvertible" in inherits:
+                continue
+            if name in described_here or (declared.get(name) == 1 and any(
+                    d.split(".")[-1] == name for d in described_anywhere)):
+                continue
+            body = _braced_body(code, m.end() - 1)
+            extensions = "".join(_braced_body(code, e.end() - 1)
+                                 for e in re.finditer(rf"extension\s+(?:\w+\.)*{name}\b[^{{]*\{{", code))
+            # Computed text properties only: a stored `let message` already
+            # prints quoted in the default dump (`T(message: "…")`).
+            if (prop := ERROR_TEXT_PROP.search(body + extensions)):
+                line = code.count("\n", 0, m.start()) + 1
+                errors.append(f"{rel(p)}:{line}: {name} has `{prop.group(1)}` but is not CustomStringConvertible")
+    if errors:
+        errors.append(ERROR_DESCRIPTION_HELP)
+    return errors
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
+    "module-layers": check_module_layers,
     "core-imports": check_core_imports,
+    "no-run-output": check_no_run_output,
     "core-purity": check_core_purity,
+    "clock-injected": check_clock_injected,
     "hook-wire": check_hook_wire,
     "corpus-landmines-full": check_corpus_landmines,
     "agent-text-refs": check_agent_text_refs,
@@ -1189,11 +1984,20 @@ CHECKS = {
     "one-json-type": check_one_json_type,
     "typed-throws": check_typed_throws,
     "swallowed-errors": check_swallowed_errors,
+    "engine-regex": check_engine_regex,
     "verdict-default": check_verdict_default,
     "modern-idioms": check_modern_idioms,
     "memory-safety": check_memory_safety,
     "comparable-law": check_comparable_law,
+    "lock-body-length": check_lock_body_length,
+    "rule-name-sniff": check_rule_name_sniff,
+    "floor-shape": check_floor_shape,
+    "one-test-rng": check_one_test_rng,
+    "stringly-id": check_stringly_id,
+    "flag-soup": check_flag_soup,
     "cli-style": check_cli_style,
+    "no-rank-int": check_no_rank_int,
+    "error-description": check_error_description,
 }
 
 

@@ -10,8 +10,8 @@ struct BoxRestTests {
         (0..<count).map { BoxRest.CPUReading(at: from + Double($0) * 60, usedMicros: start + UInt64($0) * perMinute) }
     }
 
-    static func look(agents: Int = 1, awake: Bool = true, last: Double = 0, readings: [BoxRest.CPUReading]) -> BoxRest.Look {
-        BoxRest.Look(agents: agents, awake: awake, lastActivity: last, readings: readings)
+    static func look(agents: Int = 1, unattended: Int = 0, awake: Bool = true, last: Double = 0, readings: [BoxRest.CPUReading]) -> BoxRest.Look {
+        BoxRest.Look(agents: agents, unattended: unattended, awake: awake, lastActivity: last, readings: readings)
     }
 
     @Test("an agent at its prompt for five minutes rests")
@@ -19,6 +19,29 @@ struct BoxRestTests {
         // 0.3 s of CPU a minute = 0.5% of a core.
         let look = Self.look(readings: Self.readings(from: 30, count: 6, perMinute: 300_000))
         #expect(BoxRest.shouldRest(look, now: 330))
+    }
+
+    @Test("an agent that waits on no person keeps the box awake, however quiet")
+    func unattended() {
+        let quiet = Self.readings(from: 30, count: 6, perMinute: 0)
+        #expect(BoxRest.shouldRest(Self.look(agents: 2, readings: quiet), now: 400))
+        #expect(BoxRest.shouldRest(Self.look(agents: 2, unattended: 1, readings: quiet), now: 400) == false)
+    }
+
+    @Test("who waits on a person: a screen its terminal answered, not a print run or a pipe")
+    func waitsForPerson() {
+        func waits(_ command: [String], terminal: Bool = true, typed: Bool = true) -> Bool {
+            BoxRest.waitsForPerson(terminal: terminal, typed: typed, command: command)
+        }
+        #expect(waits(["/usr/local/bin/claude"]))
+        #expect(waits(["/usr/local/bin/codex", "resume", "x"]))
+        #expect(waits(["/usr/local/bin/claude"], terminal: false) == false)
+        // `rv claude -p` from a terminal, with a key typed ahead or not.
+        #expect(waits(["/usr/local/bin/claude", "-p", "check the deploy"]) == false)
+        #expect(waits(["/usr/local/bin/codex", "exec", "x"]) == false)
+        #expect(waits(["/usr/local/bin/opencode", "run", "x"]) == false)
+        // `rv box -- ./deploy.sh`: it never asked its terminal anything.
+        #expect(waits(["/usr/bin/sh", "deploy.sh"], typed: false) == false)
     }
 
     @Test("not before five minutes of quiet")

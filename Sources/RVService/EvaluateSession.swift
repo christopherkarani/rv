@@ -125,6 +125,7 @@ public struct EvaluateSession: Sendable {
         filesystemProbe: (UnwrapOutcome) -> FilesystemAnalysisWorld = { _ in .unprobed },
         policy: EffectiveActionPolicy = .empty,
         patternBudget: PatternBudget = PatternBudget(),
+        judgesHiddenCommands: Bool = true,
         memo: inout EvaluationMemo
     ) -> EvaluationResult {
         let result = engineEvaluateWithSemantics(
@@ -138,6 +139,7 @@ public struct EvaluateSession: Sendable {
             filesystemProbe: filesystemProbe,
             policy: policy,
             patternBudget: patternBudget,
+            judgesHiddenCommands: judgesHiddenCommands,
             memo: &memo
         )
         guard corePacksReady else {
@@ -181,6 +183,7 @@ private func engineEvaluateWithSemantics(
     filesystemProbe: (UnwrapOutcome) -> FilesystemAnalysisWorld,
     policy: EffectiveActionPolicy,
     patternBudget: PatternBudget,
+    judgesHiddenCommands: Bool,
     memo: inout EvaluationMemo
 ) -> EvaluationResult {
     evaluateWithSemantics(
@@ -194,6 +197,7 @@ private func engineEvaluateWithSemantics(
         filesystemProbe: filesystemProbe,
         policy: policy,
         patternBudget: patternBudget,
+        judgesHiddenCommands: judgesHiddenCommands,
         memo: &memo
     )
 }

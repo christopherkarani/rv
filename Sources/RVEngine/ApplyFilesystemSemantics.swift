@@ -31,6 +31,21 @@ public func applyFilesystemSemantics(
     enabledPacks: [PackID] = dayOnePackIDs,
     policy: EffectiveActionPolicy = .empty
 ) -> EvaluationResult {
+    VerdictFloor.hold(
+        pack,
+        proposedFilesystemSemantics(
+            pack: pack, analysis: analysis, command: command, filesystemWorld: filesystemWorld,
+            enabledPacks: enabledPacks, policy: policy))
+}
+
+private func proposedFilesystemSemantics(
+    pack: EvaluationResult,
+    analysis: SemanticAnalysis,
+    command: ShellCommand,
+    filesystemWorld: FilesystemAnalysisWorld,
+    enabledPacks: [PackID],
+    policy: EffectiveActionPolicy
+) -> EvaluationResult {
     // Single-segment git claims skip filesystem policy (the command was
     // fully classified as git) — except their shell-side redirects, which
     // the git claim must not shadow: `git stash list > /tmp/x` writes
@@ -38,7 +53,7 @@ public func applyFilesystemSemantics(
     // segment must not shadow a filesystem risk in a later segment (§24).
     let chainView = Normalize.matchingView(of: command.rawValue).rawValue
     if splitSegments(chainView).count < 2, pack.analysis.gitAction != nil {
-        return gitClaimRedirectResult(
+        return proposedGitClaimRedirect(
             pack: pack,
             analysis: analysis,
             command: command,
@@ -129,7 +144,7 @@ public func applyFilesystemSemantics(
 /// parsed) returns `pack` untouched, exactly like the legacy skip; a pack
 /// floor still wins first, exactly like chains. Dynamic segments stay
 /// pack-covered.
-private func gitClaimRedirectResult(
+private func proposedGitClaimRedirect(
     pack: EvaluationResult,
     analysis: SemanticAnalysis,
     command: ShellCommand,
@@ -267,12 +282,12 @@ private func filesystemBound(
     case .allow:
         return pack
     case .deny(let deny), .mandatoryHuman(let deny):
-        return EvaluationResult(
+        return VerdictFloor.hold(pack, EvaluationResult(
             outcome: .deny(deny, matched: nil),
             matchingView: pack.matchingView,
             analysis: analysis,
             boundReview: bound
-        )
+        ))
     }
 }
 

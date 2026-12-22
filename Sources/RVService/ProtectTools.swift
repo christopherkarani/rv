@@ -84,7 +84,7 @@ public struct ProtectTools: Sendable {
             target.tool = word
             return .found(target)
         }
-        if let id = documents[PackID(rawValue: word)]?.id, let target = target(id) {
+        if let typed = PackID(rawValue: word), let id = documents[typed]?.id, let target = target(id) {
             return .found(target)
         }
         guard word.isEmpty == false,

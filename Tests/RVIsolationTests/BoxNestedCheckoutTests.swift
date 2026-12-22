@@ -58,6 +58,23 @@ struct BoxNestedCheckoutTests {
         #expect(paths.contains { $0.hasPrefix(".claude/worktrees/feature/") } == false, "never listed as removed")
     }
 
+    /// One the agent made in the box: still an empty folder, but named.
+    @Test func aCheckoutMadeInTheBoxIsNamedInTheReview() throws {
+        let base = try BoxReviewFixesTests.tree()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let saved = base.appendingPathComponent("saved")
+        let box = base.appendingPathComponent("box")
+        for root in [saved, box] { try BoxReviewFixesTests.put(root, "a.txt", "a\n") }
+        try BoxReviewFixesTests.put(saved, ".worktrees/mine/.git", "gitdir: \(saved.path)/.git/worktrees/mine\n")
+        try FileManager.default.createDirectory(
+            at: box.appendingPathComponent(".worktrees/mine"), withIntermediateDirectories: true)
+        try BoxReviewFixesTests.put(box, ".claude/worktrees/fix/.git", "gitdir: /p/.git/worktrees/fix\n")
+        try BoxReviewFixesTests.put(box, ".claude/worktrees/fix/work.txt", "not committed\n")
+        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast).get()
+        #expect(review.checkouts == [".claude/worktrees/fix"])
+        #expect(review.items.flatMap(\.changes).contains { $0.relative.hasSuffix("work.txt") } == false)
+    }
+
     @Test func aProjectThatIsItselfAWorktreeKeepsItsContents() throws {
         let base = try BoxReviewFixesTests.tree()
         defer { try? FileManager.default.removeItem(at: base) }

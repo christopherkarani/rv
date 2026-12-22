@@ -133,7 +133,7 @@ evidence; they do not substitute for deliberate descriptor/send-right forwarding
 
 ## Files changed
 
-See [files-changed.txt](files-changed.txt) for exact candidate source/test/script/document paths.
+See [files-changed.txt](https://github.com/christopherkarani/rv/blob/0599698916e20f1d1ea1000552c05453e78206ab/docs/security/phase2a/files-changed.txt) for exact candidate source/test/script/document paths.
 Verification logs are under `verification/`. Pre-existing `Vendor/` is untouched.
 
 ## Tests

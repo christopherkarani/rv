@@ -35,7 +35,6 @@ struct BudgetCommand: AsyncParsableCommand {
         guard let change else {
             try CeremonyCLI.emit(BudgetRun.view(
                 world, ink: ink, json: json, width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
-            return
         }
         // The owner check is the gate for anything that lets more run.
         try CeremonyCLI.emit(await BudgetRun.change(

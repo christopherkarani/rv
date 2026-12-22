@@ -367,7 +367,7 @@ private func modesSplit() -> WorkspaceTUIState {
     }
 
     @Test func confirmCancelRequiresBindingAndConfirmsExplicitly() {
-        var refused = modesPress(modesState(), .control("b"), .character("!"))
+        let refused = modesPress(modesState(), .control("b"), .character("!"))
         #expect(refused.state.mode == .terminal)
         #expect(refused.state.feedback == "No runtime to cancel")
 
@@ -400,7 +400,7 @@ private func modesSplit() -> WorkspaceTUIState {
         #expect(transition.effects == [.queueLaunch(target: target, choice: modesShell)])
         #expect(transition.state.view.panes[exited.activePaneID!]!.lifecycle == .launching)
 
-        var empty = modesState()
+        let empty = modesState()
         transition = modesPress(empty, .enter)
         let emptyTarget = PrefixTarget(pane: empty.activePaneID!, generation: nil)
         #expect(transition.effects == [.queueLaunch(target: emptyTarget, choice: modesShell)])
@@ -427,7 +427,7 @@ private func modesSplit() -> WorkspaceTUIState {
     }
 
     @Test func prefixCannotStartInsideOverlay() {
-        var state = modesSplit()
+        let state = modesSplit()
         var transition = modesPress(state, .control("b"), .character("r"))
         #expect(transition.state.mode == .resize)
         transition = modesPress(transition.state, .control("b"))

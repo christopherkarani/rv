@@ -80,7 +80,13 @@ public enum CustomPack {
         // make the id rv checks differ from the id it loads. Refuse it.
         if let why = JSONKeyScan.encodingProblem(data) { return refuse(why) }
         if let why = JSONKeyScan.duplicateKeyProblem(data) { return refuse(why) }
-        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        let parsed: Any
+        do {
+            parsed = try JSONSerialization.jsonObject(with: data)
+        } catch {
+            return refuse("not valid JSON (a pack is one JSON object)")
+        }
+        guard let object = parsed as? [String: Any] else {
             return refuse("not valid JSON (a pack is one JSON object)")
         }
         if let why = topLevelProblem(object, id: id) { return refuse(why) }
@@ -106,6 +112,7 @@ public enum CustomPack {
     /// to stop commands (`PackLibrary.failClosedDocuments`).
     public static func recoverKeywords(_ data: Data) -> [String] {
         guard data.count <= CustomPackLimits.maxFileBytes,
+              // swallow: a file that is not JSON has no keywords to recover; it stays refused and reported
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let keywords = object["keywords"] as? [String]
         else { return [] }

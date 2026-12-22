@@ -67,10 +67,6 @@ public struct GraphQLRequestSummary: Equatable, Sendable {
     /// ``Operation/variables`` instead: each batch item has its own.
     public var variables: JSONValue?
 
-    public var mutationFields: [String] {
-        operations.filter { $0.type == .mutation }.flatMap(\.rootFields)
-    }
-
     public enum Failure: Error, Equatable, Sendable {
         case tooLarge
         /// Not a JSON object (or array of them) with a string `query`.

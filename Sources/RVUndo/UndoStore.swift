@@ -46,6 +46,12 @@ public struct UndoManifest: Sendable, Equatable, Codable {
     /// repository root or else its folder. `rv undo` offers the copy
     /// there, not everywhere. Nil in copies made before it was kept.
     public var scope: String? = nil
+    /// True for a copy kept before a command rv could not read
+    /// (`UndoRequest.unread`). Nil in every other copy.
+    public var unread: Bool? = nil
+    /// For an unread run's copy: what it holds, in one word, so an identical
+    /// earlier one is dropped (`UndoStore.removeSame`).
+    public var content: String? = nil
 }
 
 extension UndoManifest {
@@ -181,14 +187,48 @@ public struct UndoStore: Sendable {
     /// Skipped requests keep only their note; at most this many are kept.
     static let maxSkipped = 10
 
+    /// Removes the unread runs' copies that hold what `manifest`, a newer
+    /// one, holds: a hundred programs over the same unsaved work are one
+    /// copy. Never a copy kept before a destructive command.
+    func removeSame(as manifest: UndoManifest, deadline: ContinuousClock.Instant?) {
+        guard manifest.unread == true, manifest.content != nil else { return }
+        for other in list() where other.id != manifest.id && other.unread == true && other.kind == manifest.kind
+            && other.repoRoot == manifest.repoRoot && other.content == manifest.content
+        {
+            remove(id: other.id, deadline: deadline)
+        }
+    }
+
+    /// An unread run's copy this young is never evicted: its command may
+    /// not have run yet.
+    static let unreadGrace: TimeInterval = 60
+
     /// Which copies go, oldest first: expired ones, skipped notes past
     /// `maxSkipped`, then the oldest copies, of any kind, while the store
     /// holds more than `maxCopies` or `maxBytes` (git copies count the
-    /// bytes they put in their repository). Pure.
+    /// bytes they put in their repository). Copies kept before commands rv
+    /// could not read are counted apart (`UndoLimits.unreadMaxCopies`,
+    /// `unreadMaxBytes`), so neither kind pushes out the other. Pure.
     static func evictions(
         _ manifests: [UndoManifest], now: Date, retention: TimeInterval = UndoLimits.retention,
         maxCopies: Int = UndoLimits.storeMaxCopies, maxBytes: UInt64 = UndoLimits.storeMaxBytes
     ) -> [UndoManifest] {
+        let unread = manifests.filter { $0.unread == true }
+        guard unread.isEmpty else {
+            let others = evictions(
+                manifests.filter { $0.unread != true }, now: now, retention: retention, maxCopies: maxCopies,
+                maxBytes: maxBytes)
+            var plain = unread
+            for index in plain.indices { plain[index].unread = nil }
+            let going = Set(
+                evictions(
+                    plain, now: now, retention: retention, maxCopies: UndoLimits.unreadMaxCopies,
+                    maxBytes: UndoLimits.unreadMaxBytes
+                ).map(\.id))
+            return others + unread.sorted { $0.createdAt < $1.createdAt }.filter {
+                going.contains($0.id) && now.timeIntervalSince($0.createdAt) >= unreadGrace
+            }
+        }
         let newestFirst = manifests.sorted { $0.createdAt > $1.createdAt }
         var going = Set<String>()
         for manifest in newestFirst where now.timeIntervalSince(manifest.createdAt) > retention {

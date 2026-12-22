@@ -37,7 +37,7 @@ struct RuleCommandTests {
             ownerAuthOutcome: owner, englishCompiler: compiler, output: out
         ) {
             do {
-                var command = try RuleAdd.parse(args)
+                let command = try RuleAdd.parse(args)
                 try await command.run()
             } catch let code as ExitCode {
                 exit = code.rawValue
@@ -75,7 +75,7 @@ struct RuleCommandTests {
         #expect(abs(end.timeIntervalSince(before) - 3600) < 5)
         // The evaluator reads it now, and not after it ends.
         let document = try PolicyWorkspace(home: home).loadMachineDocument()
-        #expect(document.typedRules(origin: .machine).count == 1)
+        #expect(document.typedRules(origin: .machine, at: Date()).count == 1)
         #expect(document.typedRules(origin: .machine, at: end).isEmpty)
     }
 
@@ -130,7 +130,7 @@ struct RuleCommandTests {
             ownerAuthOutcome: owner, output: out
         ) {
             do {
-                var command = try RuleKeep.parse([id])
+                let command = try RuleKeep.parse([id])
                 try await command.run()
             } catch let code as ExitCode {
                 exit = code.rawValue
@@ -209,6 +209,21 @@ struct RuleCommandTests {
         #expect(try Self.machineRules(home).map(\.verdict) == [.deny])
     }
 
+    /// An agent's save to the healthy machine layer also reads the repo
+    /// layer's cooldowns, so the message names the repo file that is broken.
+    @Test func aBrokenOtherLayerIsNamed() async throws {
+        let home = try isolatedHome()
+        let repo = URL(fileURLWithPath: home.rawValue, isDirectory: true).appendingPathComponent(".rv", isDirectory: true)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try Data("schema_version = 1\n[[rule\n".utf8).write(to: repo.appendingPathComponent("policy.toml"))
+        let result = try await Self.add(home, ["never force-push main"])
+        #expect(result.exit == 1)
+        #expect(result.stderr.contains(".rv/policy.toml:2"))
+        #expect(result.stderr.hasSuffix("Nothing changed.\n"))
+        #expect(result.stderr.contains("cannot be written") == false)
+        #expect(try Self.machineRules(home).isEmpty)
+    }
+
     // MARK: undo
 
     static func undo(_ home: HomeDirectory, terminal: Bool, owner: UIAuthenticationOutcome? = nil) async throws
@@ -221,7 +236,7 @@ struct RuleCommandTests {
             ownerAuthOutcome: owner, output: out
         ) {
             do {
-                var command = try RuleUndo.parse([])
+                let command = try RuleUndo.parse([])
                 try await command.run()
             } catch let code as ExitCode {
                 exit = code.rawValue
@@ -314,7 +329,7 @@ struct RuleCommandTests {
         let reset: PolicyPredicate = .gitReset(mode: .hard)
         try PolicyWorkspace(home: home).upsert(
             PolicyDocumentRule(id: RuleID(pack: .typedGit, pattern: "t-allow"), verdict: .allow, predicate: reset),
-            layer: .machine)
+            layer: .machine, now: Date())
         _ = try await Self.add(home, ["x"], compiler: Self.preview(.deny, reset), terminal: true, owner: .authenticated)
         #expect(try Self.machineRules(home).map(\.verdict) == [.deny])
         let result = try await Self.undo(home, terminal: true, owner: .authenticated)

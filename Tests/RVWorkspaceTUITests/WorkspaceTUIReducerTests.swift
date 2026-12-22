@@ -964,7 +964,7 @@ private func connectedState(
         // The host had silently dropped us; the probe's subscribe revived
         // the subscription. Claimants keep the lease and confirm it on
         // tick instead of flopping read-only and back.
-        var before = connectedState()
+        let before = connectedState()
         let transition = WorkspaceTUIReducer.reduce(
             before, .attachCompleted(runtime: runtimeA, context: .probe, outcome: .readOnly)
         )

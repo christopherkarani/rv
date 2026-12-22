@@ -42,7 +42,7 @@ struct AgentDeathPropagationTests {
 
     private func definition() -> AgentDefinition {
         AgentDefinition(
-            id: AgentDefinitionID(rawValue: "death-agent"),
+            id: AgentDefinitionID(unchecked: "death-agent"),
             displayName: "Death agent",
             blurb: "",
             executableRequirement: ExecutableRequirement(allowsUnsigned: true),
@@ -141,7 +141,7 @@ struct AgentDeathPropagationTests {
             action: action ?? self.action(),
             reason: .reviewAsk,
             policyContext: "runtime:/work",
-            definitionID: AgentDefinitionID(rawValue: "death-agent"),
+            definitionID: AgentDefinitionID(unchecked: "death-agent"),
             definitionRevision: AgentDefinitionRevision(digestHex: String(repeating: "d", count: 64)))
     }
 

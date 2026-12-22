@@ -13,18 +13,23 @@ extension LeanStops {
     /// work, and are logged as would-stops, unless a text scan of the whole
     /// command finds something undo cannot take back (`HardStopScan`:
     /// deletes, dotfiles and keys, rv's own files, secrets leaving, a
-    /// download run as code, hidden code). Chris, 19 Dec 2026: rv works
+    /// download run as code, hidden code, files outside the project, cloud
+    /// and database deletes). Chris, 19 Dec 2026: rv works
     /// like the plain scanners here; when it cannot read a command, it scans the text and
     /// runs it unless the scan hits.
     ///
     /// Every other deny, rv's own protection, secrets and whatever the
     /// observe floor holds still stop. A scan that cannot run, or text past
-    /// its size cap, is a hit.
+    /// its size cap, is a hit. A line that does not write a program's name
+    /// out is scanned under each name too (`EvaluationResult.headReadings`).
     ///
     /// An inline program runs on the same terms as any other text rv cannot
     /// read: the scan alone decides, with no proof that it is tame (Chris,
     /// 21 Dec 2026: "every unread program after a copy").
-    static func cantCheck(_ result: EvaluationResult, command: String) -> Bool {
+    ///
+    /// `place` is where the copy is kept (`unreadPlace`): a write to
+    /// anything outside that repository is a hit.
+    static func cantCheck(_ result: EvaluationResult, command: String, place: WorkingDirectory?) -> Bool {
         // Wrappers stacked past the unwrap depth (`env env … ls`) hide the
         // command they wrap on purpose; no agent writes them by accident.
         guard result.analysis.wrappers.count < UnwrapBudget.default.maxDepth else { return false }
@@ -36,7 +41,21 @@ extension LeanStops {
         case .deny(let deny):
             guard cantCheckRules.contains(deny.ruleID) else { return false }
         }
-        return HardStopScan.hit(in: command) == nil
+        let project = project(place)
+        return HardStopScan.hit(in: command, project: project) == nil
+            && result.headReadings.allSatisfy { HardStopScan.hit(in: $0.rawValue, project: project) == nil }
+    }
+
+    /// The repository `place` is in, as the scan reads paths against it.
+    static func project(_ place: WorkingDirectory?) -> UnreadProject? {
+        guard let place, let root = UndoKeeper.repositoryRoot(from: place.rawValue),
+              let real = UndoKeeper.realPath(place.rawValue)
+        else { return nil }
+        let below = real.dropFirst(root.count)
+        let spelled = LexicalPath.normalized(place.rawValue)
+        // The root as the command may spell it (`/tmp/x` for `/private/tmp/x`).
+        let roots = spelled.hasSuffix(below) ? [root, String(spelled.dropLast(below.count))] : [root]
+        return UnreadProject(roots: roots, folder: below.split(separator: "/").map(String.init))
     }
 
     /// The folder an unread run's copy is kept in: where the command starts,
@@ -94,34 +113,55 @@ extension LeanStops {
     /// The copies a command rv cannot read through needs before it runs:
     /// the unsaved tracked and untracked work of the repository it starts
     /// in. Nil when `result` is no such stop, or when a part of the command
-    /// rv can read stops on its own (anything but an allow, another part
-    /// rv cannot read, or a plain lean cut).
+    /// rv can read, a hidden one included, stops on its own (anything but an
+    /// allow, another part rv cannot read, or a plain lean cut).
     static func cantCheckCopies(
         _ result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?,
         segmentVerdict: ((ShellCommand) -> EvaluationResult)?
     ) -> [CopyFirst]? {
-        guard cantCheck(result, command: command.rawValue), let cwd, let segmentVerdict,
-              let place = unreadPlace(command.rawValue, cwd: cwd, home: home)
+        guard let cwd, let segmentVerdict, let place = unreadPlace(command.rawValue, cwd: cwd, home: home),
+              cantCheck(result, command: command.rawValue, place: place)
         else { return nil }
-        let masked = ShellCommand(rawValue: segmentsView(command.rawValue))
-        guard let segments = ObserveFloor.catastropheSegments(masked, inTime: { true }) else { return nil }
-        for segment in segments where segment != command.rawValue {
+        guard var parts = segments(of: command), let hidden = hiddenCommands(of: command) else { return nil }
+        // A command `$( )` or a heredoc hides is a part too: the verdict
+        // names one of them, and another may stop on its own. One the parse
+        // could not find is text rv cannot read: the scan decides.
+        for hidden in hidden.commands {
+            guard let inner = segments(of: hidden) else { return nil }
+            parts += [hidden.rawValue] + inner
+        }
+        for part in parts where part != command.rawValue {
             // A part rv could not scan at all is no proof of anything.
-            if segment == unscannableSegment || segment == "$rv_unscannable" { return nil }
+            if part == unscannableSegment || part == "$rv_unscannable" { return nil }
             // Arithmetic rv cannot work out is text it cannot read: it runs
             // on the scan's terms like the rest (Chris, 21 Dec 2026).
-            if segment == unknownArithmeticSegment || segment == "$rv_arithmetic" { continue }
-            let read = segmentVerdict(ShellCommand(rawValue: segment))
+            if part == unknownArithmeticSegment || part == "$rv_arithmetic" { continue }
+            let read = segmentVerdict(ShellCommand(rawValue: part))
             if case .allow = read.decision { continue }
-            if cantCheck(read, command: segment) || isCut(read, command: segment, cwd: cwd, home: home) { continue }
+            if cantCheck(read, command: part, place: place) || isCut(read, command: part, cwd: cwd, home: home) { continue }
             return nil
         }
-        return projectCopies(place)
+        return projectCopies(place, for: command.rawValue, readings: result.headReadings)
     }
 
-    /// The unsaved tracked and untracked work of the repository `cwd` is in.
-    static func projectCopies(_ cwd: WorkingDirectory) -> [CopyFirst] {
-        [CopyFirst(cwd: cwd.rawValue, target: .gitWorkingTree), CopyFirst(cwd: cwd.rawValue, target: .gitUntracked)]
+    private static func segments(of command: ShellCommand) -> [String]? {
+        ObserveFloor.catastropheSegments(
+            ShellCommand(rawValue: segmentsView(command.rawValue)), inTime: { true })
+    }
+
+    /// The unsaved tracked and untracked work of the repository `cwd` is
+    /// in, with the ignored files `command` may change (`UnreadWrites`),
+    /// read under each name it may give its program (`readings`) too.
+    static func projectCopies(
+        _ cwd: WorkingDirectory, for command: String, readings: [ShellCommand]
+    ) -> [CopyFirst] {
+        let project = project(cwd)
+        let writes = readings.reduce(HardStopScan.writes(in: command, project: project)) {
+            $0.joined(with: HardStopScan.writes(in: $1.rawValue, project: project))
+        }
+        return [UndoTarget.gitWorkingTree, .gitUntracked].map {
+            CopyFirst(cwd: cwd.rawValue, target: $0, unread: writes)
+        }
     }
 
     /// `raw` split for its shell parts (`shellPartsView`).

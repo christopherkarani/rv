@@ -444,7 +444,7 @@ private func waitForJournalFinished(_ url: URL, timeout: TimeInterval) throws {
 
 private func makeDeathDefinition() -> AgentDefinition {
     AgentDefinition(
-        id: AgentDefinitionID(rawValue: "death-fixture"),
+        id: AgentDefinitionID(unchecked: "death-fixture"),
         displayName: "Death fixture",
         blurb: "",
         executableRequirement: ExecutableRequirement(allowsUnsigned: true),
@@ -519,7 +519,7 @@ private func deathOperatorSelection(_ tree: ContainmentTree, executable: String)
     ])
     let definitions = try AgentDefinitionStore.decode(document, resourcePolicy: policy).get()
     return try AgentLaunchSelection.resolveNamed(
-        id: AgentDefinitionID(rawValue: "death-fixture"), definitions: definitions,
+        id: AgentDefinitionID(unchecked: "death-fixture"), definitions: definitions,
         project: tree.workspaceURL.path
     ).get()
 }

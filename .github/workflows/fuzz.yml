@@ -8,7 +8,7 @@ on:
       - "Fuzz/**"
       - "Sources/rv-c/**"
       - "Sources/RVIsolation/SecretGateway*.swift"
-      - "Sources/RVIsolation/ProcFS*.swift"
+      - "Sources/RVIsolationCore/ProcFS*.swift"
       - "Sources/RVIsolation/EgressProxy.swift"
       - "Sources/RVIsolation/EgressAdmission.swift"
       - "Sources/RVMCP/JSONValue*.swift"

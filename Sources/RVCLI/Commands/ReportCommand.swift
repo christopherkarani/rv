@@ -5,6 +5,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVIsolationCore
 
 /// `rv report`: one machine's governance posture for MDM / fleet collection.
 /// Never resolves secret values, so it never prompts or touches the network.
@@ -180,7 +181,7 @@ enum ReportRun {
         }
     }
 
-    static func mcpError(_ report: MCPRun.Report) -> String? {
+    static func mcpError(_ report: MCPInventoryReport) -> String? {
         let messages = report.problems.map { "\($0.path): \($0.message)" } + [report.integrityProblem].compactMap { $0 }
         return messages.isEmpty ? nil : messages.joined(separator: "; ")
     }

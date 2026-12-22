@@ -34,7 +34,7 @@ package final class HookLocalSpoolDrainer: Sendable {
 
     private struct State {
         var scheduled = false
-        var lastReport: Date?
+        var reports = RepeatThrottle(interval: HookLocalSpoolDrainer.reportInterval)
         var timer: (any DispatchSourceTimer)?
     }
 
@@ -138,13 +138,7 @@ package final class HookLocalSpoolDrainer: Sendable {
 
     private func report(_ drained: HookLocalSpool.Drained, gapUnwritten: Bool, now: Date) {
         guard let message = HookLocalSpool.reportMessage(drained, gapUnwritten: gapUnwritten) else { return }
-        let due = state.withLock { state -> Bool in
-            if let last = state.lastReport, now >= last, now.timeIntervalSince(last) < Self.reportInterval {
-                return false
-            }
-            state.lastReport = now
-            return true
-        }
+        let due = state.withLock { $0.reports.due(now: now) }
         guard due else { return }
         write(RVDLogFile.line(message + ". Further reports are not logged for a minute", now: now))
     }

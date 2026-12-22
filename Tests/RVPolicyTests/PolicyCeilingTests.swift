@@ -230,8 +230,8 @@ struct PolicyCeilingTests {
             _ = try workspace.mergeIncoming(incoming, layer: .repo, save: true)
             #expect(try workspace.session.loadRepoDocument().rules.count == 1)
             let ceiling = try #require(try workspace.session.loadCeiling())
-            #expect(ceiling.check(incoming) == .contained)
-            guard case .exceeds(let note) = ceiling.advisory(incoming) else {
+            #expect(ceiling.check(incoming, at: Date()) == .contained)
+            guard case .exceeds(let note) = ceiling.advisory(incoming, at: Date()) else {
                 Issue.record("expected an advisory witness for the allow")
                 return
             }
@@ -260,7 +260,7 @@ struct PolicyCeilingTests {
         try withPolicyDirs { workspace in
             try workspace.machineStore.saveMachine(try PolicyDocumentTOML.parse(askForcePushLayer))
             let ceiling = try PolicyCeilingTOML.parse(forcePushCeiling)
-            #expect(throws: PolicyCeilingError.self) { try workspace.session.replaceCeiling(ceiling) }
+            #expect(throws: PolicyCeilingError.self) { try workspace.session.replaceCeiling(ceiling, now: Date()) }
             let store = PolicyCeilingStore(configDirectory: workspace.config)
             #expect(try store.load() == nil)
             #expect(FileManager.default.fileExists(atPath: store.revisionsURL.path) == false)
@@ -272,8 +272,8 @@ struct PolicyCeilingTests {
             let store = PolicyCeilingStore(configDirectory: workspace.config)
             #expect(try store.load() == nil)
             let ceiling = try PolicyCeilingTOML.parse(forcePushCeiling)
-            try workspace.session.replaceCeiling(ceiling)
-            try workspace.session.replaceCeiling(PolicyCeiling())
+            try workspace.session.replaceCeiling(ceiling, now: Date())
+            try workspace.session.replaceCeiling(PolicyCeiling(), now: Date())
             #expect(try store.load() == PolicyCeiling())
             let mode = try #require(
                 FileManager.default.attributesOfItem(atPath: store.fileURL.path)[.posixPermissions] as? Int)
@@ -292,19 +292,19 @@ struct PolicyCeilingTests {
         try withPolicyDirs { workspace in
             let store = PolicyCeilingStore(configDirectory: workspace.config)
             let first = try PolicyCeilingTOML.parse(forcePushCeiling)
-            try workspace.session.replaceCeiling(first)
+            try workspace.session.replaceCeiling(first, now: Date())
             try FileManager.default.removeItem(at: store.revisionsURL)
             // A directory, then a symlink, where the revision log goes.
             try FileManager.default.createDirectory(at: store.revisionsURL, withIntermediateDirectories: false)
             try expectWriteFailed(containing: "ceiling.toml is unchanged") {
-                try workspace.session.replaceCeiling(PolicyCeiling())
+                try workspace.session.replaceCeiling(PolicyCeiling(), now: Date())
             }
             #expect(try store.load() == first)
             try FileManager.default.removeItem(at: store.revisionsURL)
             let elsewhere = workspace.config.appendingPathComponent("elsewhere.jsonl")
             try FileManager.default.createSymbolicLink(at: store.revisionsURL, withDestinationURL: elsewhere)
             try expectWriteFailed(containing: "ceiling.toml is unchanged") {
-                try workspace.session.replaceCeiling(PolicyCeiling())
+                try workspace.session.replaceCeiling(PolicyCeiling(), now: Date())
             }
             #expect(try store.load() == first)
             #expect(FileManager.default.fileExists(atPath: elsewhere.path) == false)
@@ -319,7 +319,7 @@ struct PolicyCeilingTests {
             try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: false)
             try "x".write(to: store.fileURL.appendingPathComponent("keep"), atomically: true, encoding: .utf8)
             try expectWriteFailed(containing: "never took effect") {
-                try workspace.session.replaceCeiling(try PolicyCeilingTOML.parse(forcePushCeiling))
+                try workspace.session.replaceCeiling(try PolicyCeilingTOML.parse(forcePushCeiling), now: Date())
             }
             let lines = try String(contentsOf: store.revisionsURL, encoding: .utf8).split(separator: "\n")
             #expect(lines.count == 1)
@@ -330,9 +330,9 @@ struct PolicyCeilingTests {
     @Test func replaceCeiling_recordsConfigChangedWithItsDirection() throws {
         try withPolicyDirs { workspace in
             try ConfigChangeAudit.$authorization.withValue("owner (test)") {
-                try workspace.session.replaceCeiling(try PolicyCeilingTOML.parse(forcePushCeiling))
+                try workspace.session.replaceCeiling(try PolicyCeilingTOML.parse(forcePushCeiling), now: Date())
             }
-            try workspace.session.replaceCeiling(PolicyCeiling())
+            try workspace.session.replaceCeiling(PolicyCeiling(), now: Date())
             let events = AuditLedger(configDirectory: workspace.config).events(AuditFilter(kinds: ["config"]))
             #expect(events.map(\.kind) == [.configChanged, .configChanged])
             #expect(events.map(\.subject) == ["policy.ceiling", "policy.ceiling"])
@@ -360,16 +360,16 @@ struct PolicyCeilingTests {
             try FileManager.default.createDirectory(
                 at: AuditLog.fileURL(configDirectory: workspace.config), withIntermediateDirectories: true)
             let first = try PolicyCeilingTOML.parse(forcePushCeiling)
-            try workspace.session.replaceCeiling(first)
+            try workspace.session.replaceCeiling(first, now: Date())
             #expect(try store.load() == first)
             #expect(throws: ConfigChangeUnrecorded.self) {
-                try workspace.session.replaceCeiling(PolicyCeiling())
+                try workspace.session.replaceCeiling(PolicyCeiling(), now: Date())
             }
             #expect(try store.load() == first)
             // An unreadable current ceiling cannot be classified: loosening.
             try "not toml".write(to: store.fileURL, atomically: true, encoding: .utf8)
             #expect(throws: ConfigChangeUnrecorded.self) {
-                try workspace.session.replaceCeiling(first)
+                try workspace.session.replaceCeiling(first, now: Date())
             }
             let lines = try String(contentsOf: store.revisionsURL, encoding: .utf8).split(separator: "\n")
             #expect(lines.count == 1)
@@ -503,10 +503,10 @@ struct PolicyCeilingTests {
         var session: PolicyWorkspace { PolicyWorkspace(configDirectory: config, workspace: repo) }
         var machineStore: TypedRuleStore { TypedRuleStore(baseDirectory: config) }
 
-        func loadEffectiveRules() throws -> [TypedRule] { try session.loadEffectiveRules() }
+        func loadEffectiveRules() throws -> [TypedRule] { try session.loadEffectiveRules(now: Date()) }
         func loadMachineDocument() throws -> PolicyDocument { try session.loadMachineDocument() }
         func mergeIncoming(_ document: PolicyDocument, layer: PolicyDocumentLayer, save: Bool) throws -> PolicyDocument {
-            try session.mergeIncoming(document, layer: layer, save: save)
+            try session.mergeIncoming(document, layer: layer, save: save, now: Date())
         }
     }
 

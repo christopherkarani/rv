@@ -134,7 +134,7 @@ struct AlwaysAllowCommandTests {
         for tty in [true, false] {
             let out = CLIOutputCapture()
             try await withCLIProcess(home: stop.home, stdinIsTTY: tty, stdoutIsTTY: tty, output: out) {
-                var command = try AllowOnceRedeem.parse([stop.code, "--always"])
+                let command = try AllowOnceRedeem.parse([stop.code, "--always"])
                 await #expect(throws: ExitCode(1)) {
                     try await command.run()
                 }

@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import Synchronization
+import RVIsolationCore
 
 /// Seatbelt launch: persist the session, spawn into an RV process group,
 /// read a handshake byte string that only the in-sandbox wrapper can write,
@@ -243,18 +244,6 @@ final class LiveSeatbeltChild: Sendable {
 
     func recordTerminal(_ error: IsolationApplyError?) {
         terminal.withLock { $0 = error }
-    }
-
-    /// Spawn succeeded and then the runtime was not registered. Stop the
-    /// reader, close the master once, and drop the admission pipes. The
-    /// watch thread is not running, so nothing else will do this.
-    func releaseAbandoned() {
-        pty?.finish(status: nil)
-        let fd = takeHandshakeRead()
-        if fd >= 0 {
-            close(fd)
-        }
-        admission.finish()
     }
 
     /// Takes the handshake fd exactly once, so concurrent teardown paths

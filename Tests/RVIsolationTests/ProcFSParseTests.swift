@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// `line` with `count` more zero fields, which bring a short stat line up
 /// to the fields the kernel prints, and then `end`.

@@ -60,6 +60,32 @@ struct BoxEndRenderTests {
         #expect(text.contains("landed in ~/rv_test · box stopped\n"))
     }
 
+    @Test("work that stayed in the box is named, even when nothing else came home")
+    func whatStaysInTheBox() throws {
+        var record = Self.record(files: 0, minutes: 6)
+        record.leftInBox = true
+        record.checkouts = [".worktrees/fix"]
+        let nothing = BoxEndRender.receipt(.init(
+            agent: "claude", record: record, place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)
+        #expect(nothing == """
+            ✓ rv claude · nothing changed · 6 min · box stopped
+              ◐ some of the agent's edits are still in the box · its next start keeps them
+              ◐ .worktrees/fix/ a git worktree · its commits come home, its uncommitted files stay in the box
+
+            """)
+        let away = BoxEndRender.bareBlock(
+            running: [], away: [record], home: nil, timeZone: try #require(TimeZone(identifier: "UTC")), ink: Self.ink)
+        #expect(away.contains("    ◐ some of the agent's edits are still in the box · its next start keeps them"))
+        record.files = 2
+        let landed = BoxEndRender.receipt(.init(
+            agent: "claude", record: record, place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)
+        #expect(landed.contains("some of the agent's edits are still in the box"))
+        #expect(landed.contains("◐ .worktrees/fix/ a git worktree"))
+        #expect(BoxEndRender.receipt(.init(
+            agent: "claude", record: Self.record(files: 2), place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil),
+            ink: Self.ink).contains("in the box") == false)
+    }
+
     @Test("rv's review rules are held as rules, not as something that runs")
     func heldReviewRules() {
         let text = BoxEndRender.receipt(.init(

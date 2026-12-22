@@ -220,7 +220,7 @@ import RVDomain
         }
     }
 
-    static let databasePacks = ["database.mysql", "database.postgresql", "database.sqlite"].map { PackID(rawValue: $0) }
+    static let databasePacks = ["database.mysql", "database.postgresql", "database.sqlite"].map { PackID(unchecked: $0) }
 
     /// A database client runs a shell from its own quoted query text, and
     /// sqlite3 opens its first operand: none of these keep the database

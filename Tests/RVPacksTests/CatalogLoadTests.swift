@@ -44,6 +44,10 @@ let frozenPackIDs: Set<String> = [
     #expect(index.presets.isEmpty)
     #expect(index.tiers["careful_company_running_windows"] == nil)
     #expect(index.packIDs.allSatisfy { PackIndex.retiredSelections.contains($0.rawValue) == false })
+    // What the preset held is still here, for a config that names it.
+    let held = try #require(PackIndex.retiredPresets["careful_company_running_windows"])
+    #expect(Set(held).count == 26)
+    #expect(Set(held).isSubset(of: index.packIDs))
     #expect(Set(index.defaultEnabled) == Set(dayOnePackIDs))
     #expect(Set(index.packIDs.map(\.rawValue)) == frozenPackIDs)
 

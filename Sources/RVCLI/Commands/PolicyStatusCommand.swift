@@ -126,7 +126,7 @@ enum PolicyStatusRun {
             status = answered
             source = .rvd
         case .unavailable(let why):
-            status = session.loadStatus()
+            status = session.loadStatus(now: Date())
             source = .local
             unavailable = why
         }

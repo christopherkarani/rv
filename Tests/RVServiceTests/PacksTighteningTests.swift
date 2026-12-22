@@ -5,8 +5,8 @@ import RVDomain
 /// G6b: the no-owner enable gate (`PacksFacade.enableTightening`). The
 /// real enable path cannot loosen today, so the gate is driven directly.
 @Suite struct PacksTighteningTests {
-    private let git = PackID(rawValue: "core.git")
-    private let redis = PackID(rawValue: "database.redis")
+    private let git = PackID(unchecked: "core.git")
+    private let redis = PackID(unchecked: "database.redis")
 
     @Test func droppingAPackThatWasOn_throwsWouldLoosen() {
         #expect(throws: PacksCommandError.wouldLoosen) {

@@ -10,6 +10,7 @@ import Synchronization
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import RVIsolationCore
 
 /// What happened to one gateway request.
 public enum SecretGatewayActivity: String, Sendable, Equatable {

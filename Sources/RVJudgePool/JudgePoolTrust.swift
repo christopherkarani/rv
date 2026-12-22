@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 import RVIsolation
 
 /// Who may talk to whom on `dev.rv.judge`, with the exact mechanisms rvd's
@@ -127,7 +128,7 @@ public enum JudgePoolTrust {
         var capacity = UInt32(PATH_MAX)
         var buffer = [CChar](repeating: 0, count: Int(capacity))
         guard _NSGetExecutablePath(&buffer, &capacity) == 0 else { return nil }
-        let directory = (String(cString: buffer) as NSString).deletingLastPathComponent
+        let directory = (String(nulTerminated: buffer) as NSString).deletingLastPathComponent
         guard !directory.isEmpty else { return nil }
         return (directory as NSString).appendingPathComponent(name)
     }

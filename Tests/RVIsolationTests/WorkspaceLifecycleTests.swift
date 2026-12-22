@@ -103,6 +103,8 @@ struct WorkspaceLifecycleTests {
         let detail = workspaceControlDetail(error)
         #expect(detail?.hasPrefix(image) == true)
         #expect(workspaceControlDetail(.alreadyClosed) == nil)
+        // `rv box` reads this word back (`BoxStartFailure.neverCheckedIn`).
+        #expect(workspaceControlDetail(.apply(.seatbeltNotEstablished)) == "apply(seatbeltNotEstablished)")
         #expect(WorkspaceSessionFailure.isolation(error) == .workspaceInodeBoundaryFailed)
         // The path survives the wire bound and the control-character filter;
         // only the reason's tail may be cut.

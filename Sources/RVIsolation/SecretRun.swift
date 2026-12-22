@@ -1,5 +1,6 @@
 import Foundation
 import RVPolicy
+import RVIsolationCore
 
 /// One `rv run`: the secrets to stage and the command to start.
 package struct SecretRunRequest: Sendable, Equatable {

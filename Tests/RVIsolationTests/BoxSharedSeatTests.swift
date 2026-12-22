@@ -163,7 +163,7 @@ struct BoxSharedSeatTests {
         environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
         process.environment = environment
         if let stdout {
-            FileManager.default.createFile(atPath: stdout.path, contents: nil)
+            _ = FileManager.default.createFile(atPath: stdout.path, contents: nil)
             process.standardOutput = try FileHandle(forWritingTo: stdout)
         }
         try process.run()

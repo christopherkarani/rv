@@ -590,7 +590,7 @@ struct PendingDispatchTests {
         let snap = AllowlistStore(baseDirectory: allowOnceDirectory)
             .loadUserSnapshot(workspacePath: nil, now: now)
         #expect(snap.entries.isEmpty)
-        #expect(try TypedRuleStore(baseDirectory: allowOnceDirectory).loadMachine().isEmpty)
+        #expect(try TypedRuleStore(baseDirectory: allowOnceDirectory).loadMachine(now: Date()).isEmpty)
         let listed = try requireList(await runtime.dispatch(IPCRequest(method: .pendingList), context: peerServiceContext()))
         #expect(listed.items.map(\.id) == [wait.id])
     }
@@ -834,7 +834,7 @@ struct PendingDispatchTests {
         #expect(earlyReply.terminal)
         #expect(await store.list(now: now).filter { $0.kind == .granted }.isEmpty)
 
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         _ = try PacksFacade.enable(home: home, ids: [sqlite.rawValue])
         let catalog = try PacksFacade.makeCatalog(home: home)
         #expect(catalog.records.first(where: { $0.id == sqlite })?.isEnabled == true)

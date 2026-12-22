@@ -6,6 +6,7 @@ import RVDomain
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 #if os(macOS)
 @Suite("Workspace recovery", .serialized)

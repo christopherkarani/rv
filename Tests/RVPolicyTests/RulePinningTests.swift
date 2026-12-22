@@ -387,7 +387,7 @@ struct RulePinningTests {
         let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
         #expect(snap.entries.isEmpty)
         #expect(snap.blocked.entries.isEmpty)
-        #expect(try TypedRuleStore(baseDirectory: root).loadMachine().isEmpty)
+        #expect(try TypedRuleStore(baseDirectory: root).loadMachine(now: Date()).isEmpty)
     }
 
     @Test func savePinsCallerMatchingView() throws {

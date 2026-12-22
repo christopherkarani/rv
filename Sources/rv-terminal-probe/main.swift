@@ -8,7 +8,7 @@ guard let restorer = LocalTerminalRestorer.engage(STDIN_FILENO) else {
 }
 // engage() arms SIGINT. Dropping the restorer here disarms that handler,
 // and raise then dies as an uncaught SIGINT instead of exiting 1.
-withExtendedLifetime(restorer) {
+_ = withExtendedLifetime(restorer) {
     raise(SIGINT)
 }
 exit(3)

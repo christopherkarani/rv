@@ -16,7 +16,7 @@ import RVPacks
 /// `Scripts/gate.sh --quiet RVCorpusTests --filter AllPacksFalsePositiveStress`
 @Suite("All-packs false-positive stress")
 struct AllPacksFalsePositiveStressTests {
-    static let strictGit = PackID(rawValue: "strict_git")
+    static let strictGit = PackID(unchecked: "strict_git")
 
     @Test func catalog_hasEightyNinePacks() throws {
         let packs = try PackRegistry.loadAll()

@@ -334,6 +334,7 @@ public struct ToolArgumentRule: Sendable, Equatable {
         if let digits = JSONExactInteger.markedDigits(value) { return digits }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        // swallow: display text only; "?" is never matched against
         guard let data = try? encoder.encode(unmarked(value)) else { return "?" }
         return String(decoding: data, as: UTF8.self)
     }

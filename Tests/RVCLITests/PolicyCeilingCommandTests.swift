@@ -89,14 +89,14 @@ struct PolicyCeilingCommandTests {
         defer { cleanup(home, workspace) }
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            var within = try PolicyCheck.parse(["--ceiling"])
+            let within = try PolicyCheck.parse(["--ceiling"])
             try await within.run()
             try writeCeiling(ceilingText, home: home)
             try writeRepo(askForce, workspace: workspace)
-            var exceeds = try PolicyCheck.parse(["--ceiling"])
+            let exceeds = try PolicyCheck.parse(["--ceiling"])
             await #expect(throws: ExitCode(1)) { try await exceeds.run() }
             try writeCeiling("schema_version = 1\nbogus = 1\n", home: home)
-            var invalid = try PolicyCheck.parse(["--ceiling"])
+            let invalid = try PolicyCheck.parse(["--ceiling"])
             await #expect(throws: ExitCode(2)) { try await invalid.run() }
         }
     }
@@ -204,7 +204,7 @@ struct PolicyCeilingCommandTests {
         try await withCLIProcess(
             home: home, workspacePath: workspace.path, ownerAuthOutcome: .authenticated, output: output
         ) {
-            var command = try PolicyCeilingCommand.SetCeiling.parse([file.path])
+            let command = try PolicyCeilingCommand.SetCeiling.parse([file.path])
             do {
                 try await command.run()
                 Issue.record("an unrecordable loosening was stored")
@@ -249,7 +249,7 @@ struct PolicyCeilingCommandTests {
             try writeCeiling(ceilingText, home: home)
             let session = PolicyWorkspace(home: home, workspace: workspace)
             do {
-                _ = try session.mergeIncoming(try PolicyDocumentTOML.parse(askForce), layer: .repo, save: true)
+                _ = try session.mergeIncoming(try PolicyDocumentTOML.parse(askForce), layer: .repo, save: true, now: Date())
                 Issue.record("expected a ceiling refusal")
             } catch let error as PolicyCeilingError {
                 #expect(error.refusal.hasPrefix("git push --force origin main exceeds the policy ceiling"))

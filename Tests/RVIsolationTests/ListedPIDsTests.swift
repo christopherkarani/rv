@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// `proc_listchildpids` and `proc_listpgrppids` return a pid count, not a
 /// byte count. Dividing by four dropped every list shorter than four pids.

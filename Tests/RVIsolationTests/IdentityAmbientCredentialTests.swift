@@ -5,6 +5,7 @@ import RVDomain
 import RVPolicy
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 @Suite(.serialized)
 struct IdentityAmbientCredentialTests {

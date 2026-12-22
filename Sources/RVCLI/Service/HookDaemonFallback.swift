@@ -265,7 +265,7 @@ enum HookObserveFallback {
         // tighten). rv.c ignores both and reads the stored mode.
         var config = GuardConfig(jsonData: data)
         config.pause = nil
-        return GuardModeResolution.resolve(config, host: host, environment: [:]) == .observe
+        return GuardModeResolution.resolve(config, host: host, environment: [:], now: Date()) == .observe
     }
 
     /// Twin of rv.c's `rvd_state_allows_observe`: the rvd state marker under

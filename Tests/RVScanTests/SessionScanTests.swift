@@ -433,7 +433,7 @@ import RVDomain
                     home: home,
                     now: now,
                     rootPath: root.path,
-                    packIDs: [PackID(rawValue: "no.such.pack")]
+                    packIDs: [PackID(unchecked: "no.such.pack")]
                 )
             )
         }
@@ -569,7 +569,7 @@ private func writeSQLiteDatabase(at url: URL, sql: String) throws {
     guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
         throw SessionScanSQLiteFixtureError.openFailed
     }
-    defer { sqlite3_close(db) }
+    defer { _ = sqlite3_close(db) }
     guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
         throw SessionScanSQLiteFixtureError.execFailed
     }

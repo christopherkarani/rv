@@ -203,7 +203,10 @@ struct GatewayRoute: Equatable {
 /// what reaches the log. Raw-value enums cannot carry associated values: a case
 /// that needs a payload drops the raw type and makes `code` an exhaustive
 /// switch returning the same literals, so no code changes with the payload.
-public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable {
+public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable, CustomStringConvertible {
+    /// `"\(error)"` prints `reason`, never the case name.
+    public var description: String { reason }
+
     case malformed = "malformed"
     case unknownRoute = "unknownRoute"
     case noPlaceholder = "noPlaceholder"

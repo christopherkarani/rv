@@ -21,7 +21,7 @@ struct RulePinStoreTests {
         )
 
         let session = PolicyWorkspace(configDirectory: root)
-        let loaded = try session.loadMachineDocument().typedRules(origin: .machine)
+        let loaded = try session.loadMachineDocument().typedRules(origin: .machine, at: Date())
         let rule = try #require(loaded.first)
         #expect(loaded.count == 1)
         #expect(rule.id == outcome.ruleID)
@@ -49,7 +49,7 @@ struct RulePinStoreTests {
         #expect(throws: RulePinError.hardStop) {
             try pin.save(record: record, polarity: .allow, draft: draft, now: now)
         }
-        #expect(try TypedRuleStore(baseDirectory: root).loadMachine().isEmpty)
+        #expect(try TypedRuleStore(baseDirectory: root).loadMachine(now: Date()).isEmpty)
         let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
         #expect(snap.entries.isEmpty)
         #expect(snap.blocked.entries.isEmpty)
@@ -67,7 +67,7 @@ struct RulePinStoreTests {
                 now: now
             )
         }
-        #expect(try TypedRuleStore(baseDirectory: root).loadMachine().isEmpty)
+        #expect(try TypedRuleStore(baseDirectory: root).loadMachine(now: Date()).isEmpty)
         let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
         #expect(snap.entries.isEmpty)
         #expect(snap.blocked.entries.isEmpty)
@@ -86,7 +86,7 @@ struct RulePinStoreTests {
             now: now
         )
 
-        let loaded = try TypedRuleStore(baseDirectory: root).loadMachine()
+        let loaded = try TypedRuleStore(baseDirectory: root).loadMachine(now: Date())
         let rule = try #require(loaded.first)
         #expect(loaded.count == 1)
         #expect(rule.id == outcome.ruleID)
@@ -110,7 +110,7 @@ struct RulePinStoreTests {
             now: now,
             matchingView: MatchingView("git reset --hard")
         )
-        #expect(try TypedRuleStore(baseDirectory: root).loadMachine().isEmpty)
+        #expect(try TypedRuleStore(baseDirectory: root).loadMachine(now: Date()).isEmpty)
         let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
         #expect(snap.matches(ruleID: nil, matchingView: "git reset --hard", now: now))
     }
@@ -145,7 +145,7 @@ struct RulePinStoreTests {
                     predicate: .gitPush(force: .exactly(.force), branch: "main")
                 )
         )
-        #expect(try TypedRuleStore(baseDirectory: root).loadMachine().count == 1)
+        #expect(try TypedRuleStore(baseDirectory: root).loadMachine(now: Date()).count == 1)
     }
 }
 

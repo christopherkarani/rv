@@ -230,7 +230,7 @@ func codexHonorPath_missingReasonExitTwoWithWhitespaceStderrIsNotEnough(_ missin
 
 @Test func codexHookWire_mandatoryHumanIsAskDeny() throws {
     let deny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     let result = EvaluationResult(

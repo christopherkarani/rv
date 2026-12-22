@@ -4,18 +4,22 @@ import RVFileStore
 import RVIsolation
 import RVPolicy
 
-public enum MCPToolDecision: String, Sendable, Equatable, CaseIterable {
+public enum MCPToolDecision: String, Sendable, Equatable, CaseIterable, Comparable {
     case allow
     case ask
     case deny
 
-    var strictness: Int {
+    /// The same three words as a typed rule verdict, so the order is
+    /// `TypedRuleVerdict`'s: allow < ask < deny.
+    var verdict: TypedRuleVerdict {
         switch self {
-        case .allow: 0
-        case .ask: 1
-        case .deny: 2
+        case .allow: .allow
+        case .ask: .ask
+        case .deny: .deny
         }
     }
+
+    public static func < (lhs: MCPToolDecision, rhs: MCPToolDecision) -> Bool { lhs.verdict < rhs.verdict }
 }
 
 /// The strictest matching glob or argument rule (deny > ask > allow), else
@@ -50,7 +54,7 @@ public struct MCPToolPolicy: Sendable, Equatable {
         if let arguments, let ruled = ToolArgumentRule.strictest(rules, tool: tool, arguments: arguments.domainValue) {
             matched.append(MCPToolDecision(ruled))
         }
-        return matched.max { $0.strictness < $1.strictness } ?? defaultDecision ?? fallback
+        return matched.max() ?? defaultDecision ?? fallback
     }
 
     public func hasArgumentRules(for tool: String) -> Bool {
@@ -225,7 +229,10 @@ public struct MCPServerDefinition: Sendable, Equatable {
     }
 }
 
-public enum MCPConfigurationError: Error, Sendable, Equatable {
+public enum MCPConfigurationError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case unsafeFile(String)
     case unreadable
     case oversized
@@ -293,7 +300,7 @@ public struct MCPConfiguration: Sendable, Equatable {
         guard let organization = organizationDecision(server: server.name, tool: tool, arguments: arguments) else {
             return user
         }
-        return [user, organization].max { $0.strictness < $1.strictness } ?? user
+        return [user, organization].max() ?? user
     }
 
     public func organizationDecision(server: String, tool: String, arguments: JSONValue? = nil) -> MCPToolDecision? {

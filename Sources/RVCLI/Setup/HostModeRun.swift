@@ -82,7 +82,7 @@ enum HostModeRun {
             var unpaused = config
             unpaused.pause = nil
             let guardMode = GuardModeResolution.resolve(
-                unpaused, host: nil, environment: ProcessInfo.processInfo.environment)
+                unpaused, host: nil, environment: ProcessInfo.processInfo.environment, now: now)
             let shown = HookHost.allCases
                 .filter { only == nil || $0 == only }
                 .sorted { $0.rawValue < $1.rawValue }
@@ -113,6 +113,9 @@ enum HostModeRun {
             var lines: [String] = []
             if let pause {
                 lines.append(PauseRun.pausedLine(pause, now: now, timeZone: timeZone))
+            }
+            if env.observing.everything {
+                lines.append("rv observe is on, so every agent's command runs, whatever its mode (rv observe off)")
             }
             lines += zip(shown, rows).map { host, row in
                 let until = blocks[host].map { "  until \(ClockText.hourMinute($0.until, timeZone: timeZone))" } ?? ""
@@ -247,7 +250,7 @@ enum HostModeRun {
             let clearsAgentBlock = authorization != nil && mode == .block && config?.temporaryBlocks[host] != nil
             let endsAgentBlock = authorization != nil && mode != .block ? openBlock : nil
             do {
-                try await ConfigChangeAudit.$authorization.withValue(authorization) {
+                try ConfigChangeAudit.$authorization.withValue(authorization) {
                     try store.save(mode, for: host) {
                         if mode == .off { try applyWiring(from: wiredFrom, to: mode, host: host, env: env) }
                     }

@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- A command whose name is not written out stops only when the program it could be would. A name the line gives (`$(which python3) -m pytest`, `"$(npm bin)/eslint" src`) is checked as that program. A name your own environment gives (`$EDITOR notes.md`, `${PAGER:-less} README.md`, `$SHELL -lc …`, on the line's first command and not set on the line; `$SHELL` as a shell) is checked as each program whose rules stop most (`rm`, `git`, `find`, `dd`, `xargs`, a wrapper, a shell, `eval`, `cd`), so `$EDITOR -rf ~` still stops and the everyday lines above now run. Any other dynamic name (`$X …`, `$(echo eval) …`, `$(which cd) …`, an unquoted `$D/tool`, more than three on one line) stops as before. The package-script and inline-program checks read the program too, so `$(which perl) -e …` is treated like `perl -e …`. `${IFS}` is read as the blank it splits on, and `x=value` earlier on the line is read into a later `$x`, so `rm${IFS}-rf${IFS}~` and `m=--hard; git reset $m` stop.
+- What runs inside `$( )`, backticks and `<( )`, and a script a shell reads from a heredoc (`bash <<'E'`), is checked as a command of its own. A stopped command hidden in a substitution (`echo "$( true; bash -c 'rm -r ~' )"`, `x=$(curl … | sh)`) now stops the line, with the same verdict it gets on its own. It only adds stops: `git commit -m "$(cat <<'EOF' … EOF)"`, `cd $(git rev-parse --show-toplevel)` and `diff <(sort a) <(sort b)` still run, and always-allow keys are unchanged.
+- A malformed digest in `allowlist.toml` (`payload_digest` or `invocation_digest` that is not 64 lowercase hex) makes rv refuse the whole file, as a bad date already does: none of its exceptions apply, and `rv allowlist add` and `remove` refuse to write, until the line is fixed or removed by hand. Before, only that one exception was dead. rv never writes such a digest itself.
+
+### Fixed
+
+- A database client's heredoc no longer hides the client's own shell escapes. `mysql <<EOF` holding `system rm -rf ~` (also `\!`, `pager`; psql `\!`, `\g |cmd` and backticks; sqlite and duckdb `.shell`, `.system`, `.output |cmd`, short names included; sqlcmd `!!`) is judged as the command it runs. Plain SQL in a heredoc still runs without a stop. Escapes rv cannot read (`.load`, `COPY … PROGRAM`, mongo program runners, an escape with an open quote) stop.
+- A command that lists your secret files stops again when its output is piped on over a line break (`ls ~/.ssh |` with `xargs cat` on the next line), and a shell function called by a quoted name is read before it runs.
+- `rv undo` keeps the landed files it replaces, and box work that did not reach your Mac is never recorded as landed: the receipt says when some edits, or the uncommitted files of a git worktree the agent made, are still in the box.
+- A box rests only when nothing in it is working, rv never boots a second VM on a box that is still booting, and `rv box close --all` leaves a box another window is starting.
+- Raising the daily `rv usage` line asks you again even when an earlier raise is still in force, and an agent can't close a box, turn `rv review` off or run an upgrade.
+- A box can't land a file that sends git on your Mac to other hooks: `.git/commondir`, a worktree's own config, and hook scripts your config names with `~` or through an included file are held for your yes, as `.git/hooks` already was.
+- The skill rv gives your agents no longer teaches unlock codes: a stopped command is yours to run.
+
 ## [0.3.3] - 2026-12-21
 
 The first published release since 0.3.0: it also carries everything listed under 0.3.2 and 0.3.1, which were tagged but never published.
@@ -15,7 +31,7 @@ The box release. Your agents run in their own small Linux VM on your Mac with yo
 ### Added
 
 - Boxes. `rv claude`, `rv codex`, `rv pi` and `rv opencode` start the agent in a micro-VM with your folder, your sign-ins, your skills and your MCP servers, ready to work. The first start downloads the agent image once (it resumes if cut off) and shows its steps live, then folds them into one Ready line. Swift folders get a Swift add-on the first time. When the last agent leaves, the box ends by itself: the work lands in your real folder and you get a short receipt (what changed, time, memory, cost). `rv box list` shows boxes and VMs, `rv box close` ends one.
-- `rv observe on|off`: nothing stops, and every command rv would have stopped is logged. Handy while you try rv on real work; rv's own files and your secret files stay protected.
+- `rv observe on|off`: nothing stops, and every command rv would have stopped is logged. Every command means every command: rv's own files and your secret files are not protected while it is on, and when `rvd` is down or too slow the command runs unchecked. Turning it on takes Touch ID or your password in your own terminal, so an agent can't, and an organization policy refuses it. It stays on until `rv observe off`. To loosen rv for a while and keep your secret files, rv's own files and the worst deletes protected, use `rv pause 10m`.
 - `rv usage`: what your box agents spent today and this week, with an optional daily line. At 80% and at the line you get a Mac notice; past the line the next model call is refused until you raise it.
 - `rv review on`: when Claude finishes a task in a box, Opus 5.5 reviews the whole change and Claude fixes what it finds.
 - `rv log` is a day board of numbered runs; `rv log 3` is one run's receipt; `rv log other` shows activity outside runs.
@@ -25,18 +41,20 @@ The box release. Your agents run in their own small Linux VM on your Mac with yo
 
 ### Changed
 
-- What rv can't read runs after a copy instead of stopping. A script, inline program or shell arithmetic rv can't follow runs once rv has kept a copy of what it could change, and `rv undo` puts it back. Only what a copy can't take back still stops (deleting your home folder, rewriting main on the remote, wiping a disk and the like). On a replay of real agent commands, false stops fell again, round after round.
-- One plain stop card everywhere: what would have happened and what to do instead. No asks and no unlock codes.
+- What rv can't read runs after a copy instead of stopping. A script, inline program or shell arithmetic rv can't follow runs once rv has kept a copy of what it could change, and `rv undo` puts it back. Only what a copy can't take back still stops (deleting your home folder, writes outside the project, cloud and database deletes, ignored files rv can't copy, rewriting main on the remote, wiping a disk and the like). On a replay of real agent commands, false stops fell again, round after round.
+- One plain stop card everywhere: what would have happened and what to do instead. No asks and no unlock codes: if you meant a stopped command, run it yourself in your own terminal. `rv unlock`, `rv allow-once` and `rv wait` now only say so.
 - One look across the CLI: every screen opens with the rv header, next steps start with a grey `>`, errors drop the `rv:` prefix, and times show only for work of 100 ms or more.
+- Scripts and CI: pass `--json`. Piped output, and output under `CI`, is now the same text a person sees; without a flag it used to switch to JSON (`rv test`, `rv why`, `rv doctor` and the rest). `rv service status` piped prints `state running`, not `state=running`.
 - `rv term` was redesigned: Glance shows live agent cards with their last steps, Stream shows every step, and a run page tells one run's story, including what the agent did inside its box.
 - `rv doctor` was redesigned to match its mockup: it spins while it proves rv, plays its report line by line, and after a fix shows only what changed. An old box helper names the one folder it holds instead of "Boxes can't open on this Mac".
 - The install and uninstall screens take the bold look, and coming back says welcome back.
 - Touch ID sheets use plain words, one sheet per command.
 - `rv budget` is now `rv usage`.
+- Released builds now carry rv's analytics key, so the anonymous usage counts the README describes are really sent: one event at install, then at most one a day with the rv and OS version, how many calls were allowed and stopped, which packs are on and which agents are wired, and the one digit you press if you answer why you are leaving when you uninstall. Never a command, a path or a secret. Turn it off with `"analytics": {"enabled": false}` in `~/.config/rv/config.json`. A build from source has no key and sends nothing.
 
 ### Removed
 
-- The Windows preset and Windows-only packs. rv doesn't support Windows.
+- The Windows preset and Windows-only packs. rv doesn't support Windows. A config that names the preset keeps its 26 other packs.
 
 ### Security
 

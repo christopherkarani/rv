@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 
 @testable import RVDomain
@@ -121,7 +122,7 @@ struct GraphQLOperationReaderTests {
     }
 
     @Test func survivesMutatedQueries() {
-        var generator = SplitMix(seed: 42)
+        var generator = SplitMix64(seed: 42)
         let seed = Array("mutation M($i: X!) { a: mergePullRequest(input: $i) @skip(if: false) { b ...F } } fragment F on Y { c }".utf8)
         let alphabet = Array("{}()[]:.@$\"#\n ,!=|abcmutation".utf8)
         for _ in 0..<3000 {
@@ -152,5 +153,12 @@ struct GraphQLOperationReaderTests {
 enum EgressJSON {
     static func quote(_ text: String) -> String {
         String(decoding: try! JSONEncoder().encode(text), as: UTF8.self)
+    }
+}
+
+extension GraphQLRequestSummary {
+    /// Root fields of every mutation in the request: what these tests check.
+    var mutationFields: [String] {
+        operations.filter { $0.type == .mutation }.flatMap(\.rootFields)
     }
 }

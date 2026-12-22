@@ -44,6 +44,9 @@ struct SegmentHeadState {
     mutating func strip(_ piece: String) -> String? {
         var current = stripLeadingReservedWords(piece)
         var settled = false
+        // A pattern that does not compile cannot show where the command
+        // starts: the piece is unscannable, never a head-less allow.
+        do {
         for _ in 0..<8 {
             let before = current
             if let rest = Self.caseBody(of: current) {
@@ -53,16 +56,19 @@ struct SegmentHeadState {
             } else if current == "esac" {
                 caseDepth = max(0, caseDepth - 1)
                 return nil
-            } else if caseDepth > 0, let rest = Self.afterArmPattern(current) {
+            } else if caseDepth > 0, let rest = try Self.afterArmPattern(current) {
                 guard rest.isEmpty == false else { return nil }
                 current = stripLeadingReservedWords(rest)
-            } else if let rest = Self.afterFunctionHead(current) {
+            } else if let rest = try Self.afterFunctionHead(current) {
                 current = stripLeadingReservedWords(rest)
             }
             if current == before {
                 settled = true
                 break
             }
+        }
+        } catch {
+            return unscannableSegment
         }
         return settled ? current : unscannableSegment
     }
@@ -127,20 +133,15 @@ struct SegmentHeadState {
 
     /// `pattern) cmd` or `(pattern) cmd` becomes `cmd`. Only called inside a
     /// `case`, where a pattern head cannot be a command.
-    private static func afterArmPattern(_ text: String) -> String? {
-        let pattern = #"^\(?(?:"[^"]*"|'[^']*'|[^\s()|;&<>"'])+\)\s*"#
-        guard let range = text.range(of: pattern, options: .regularExpression) else { return nil }
+    private static func afterArmPattern(_ text: String) throws(PatternCompileError) -> String? {
+        guard let range = try EngineRegex.caseArmPattern.firstRange(in: text) else { return nil }
         return String(text[range.upperBound...])
     }
 
     /// `name() body`, `name () body`, `function name body` become `body`.
-    private static func afterFunctionHead(_ text: String) -> String? {
-        let patterns = [
-            #"^function\s+[^\s(){}]+(?:\s*\(\s*\))?\s*"#,
-            #"^[^\s(){}=$"'`|&;<>]+\s*\(\s*\)\s*"#,
-        ]
-        for pattern in patterns {
-            guard let range = text.range(of: pattern, options: .regularExpression) else { continue }
+    private static func afterFunctionHead(_ text: String) throws(PatternCompileError) -> String? {
+        for pattern in [EngineRegex.functionKeywordHead, EngineRegex.functionParenHead] {
+            guard let range = try pattern.firstRange(in: text) else { continue }
             let rest = String(text[range.upperBound...])
             if rest.isEmpty == false { return rest }
         }
@@ -234,4 +235,13 @@ func prefixIntroducesBody(_ prefix: String) -> Bool {
     if first == "function" { return words.count <= 2 }
     if first == "coproc" { return words.count <= 2 }
     return false
+}
+
+extension EngineRegex {
+    /// `pattern) ` or `(pattern) ` opening a case arm.
+    static let caseArmPattern = EngineRegex(#"^\(?(?:"[^"]*"|'[^']*'|[^\s()|;&<>"'])+\)\s*"#)
+    /// `function name ` or `function name() `.
+    static let functionKeywordHead = EngineRegex(#"^function\s+[^\s(){}]+(?:\s*\(\s*\))?\s*"#)
+    /// `name() ` or `name () `.
+    static let functionParenHead = EngineRegex(#"^[^\s(){}=$"'`|&;<>]+\s*\(\s*\)\s*"#)
 }

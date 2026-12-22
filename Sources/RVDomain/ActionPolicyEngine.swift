@@ -593,7 +593,7 @@ public enum ActionPolicyEngine: Sendable {
                 continue
             }
             if let current = strongest {
-                if typedRestrictionRank(rule.verdict) > typedRestrictionRank(current.verdict) {
+                if rule.verdict > current.verdict {
                     strongest = rule
                 }
             } else {
@@ -621,17 +621,6 @@ public enum ActionPolicyEngine: Sendable {
             )
         case .allow:
             return hit
-        }
-    }
-
-    private static func typedRestrictionRank(_ verdict: TypedRuleVerdict) -> Int {
-        switch verdict {
-        case .allow:
-            return 0
-        case .ask:
-            return 1
-        case .deny:
-            return 2
         }
     }
 

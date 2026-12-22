@@ -56,7 +56,8 @@ public struct DoctorRenderer: FrameRenderer {
             lines.append(contentsOf: next)
         }
         let header = Ink(palette).header(
-            CommandVocabulary.Command.doctor.rawValue, pill: model.isHealthy ? .on : nil, note: "--details")
+            CommandVocabulary.Command.doctor.rawValue, pill: model.isHealthy ? (model.observingAll ? .watching : .on) : nil,
+            note: "--details")
         return [header, ""] + lines.map { $0.isEmpty ? $0 : Self.leadingPad + $0 }
     }
 

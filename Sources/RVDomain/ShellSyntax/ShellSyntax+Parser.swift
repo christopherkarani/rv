@@ -20,6 +20,9 @@ extension ShellSyntax {
         var ambiguous = false
         /// Open `(`/`$(`/`<(`: a `)` in command position closes the innermost.
         var parenDepth = 0
+        /// Inside `$(…)`, `<(…)` or `>(…)`: bash ends a heredoc there at
+        /// `EOF)` too.
+        var inSubstitution = false
         /// Open `{` groups: a `}` in command position closes the innermost.
         var braceGroups = 0
         /// Open `case` items: `;;`, `;&`, `;;&` end an item body.
@@ -85,6 +88,7 @@ extension ShellSyntax.Parser {
     static let slash = UInt8(ascii: "/")
     static let bang = UInt8(ascii: "!")
     static let caret = UInt8(ascii: "^")
+    static let percent = UInt8(ascii: "%")
     static let plus = UInt8(ascii: "+")
     static let minus = UInt8(ascii: "-")
     static let dot = UInt8(ascii: ".")
@@ -724,6 +728,12 @@ extension ShellSyntax.Parser {
             var patternEnd = index
             while exhausted == false {
                 skipBlanks()
+                // A `#` that starts a pattern word starts a comment in
+                // bash (`(#x)`), so the pattern is never closed.
+                if peek(index) == Self.hash {
+                    recordSyntax(at: index)
+                    break
+                }
                 guard let word = parseWord(.command) else { break }
                 pattern += word.parts
                 patternEnd = index

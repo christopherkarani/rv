@@ -156,8 +156,8 @@ struct SaferCommandModeTests {
         #expect(StopVoice.live.advice(ActionPolicyEngine.Builtin.remoteBranchAsk.ruleID)?.saferCommand == nil)
         #expect(StopVoice.live.advice(ActionPolicyEngine.Builtin.remoteBranchAsk.ruleID)?.harm != nil)
         // An indeterminate id or an unknown pack has none.
-        #expect(StopVoice.live.advice(RuleID(pack: PackID(rawValue: "no.such-pack"), pattern: "x")) == nil)
-        #expect(StopVoice.live.advice(RuleID(pack: PackID(rawValue: "../core.git"), pattern: "reset-hard")) == nil)
+        #expect(StopVoice.live.advice(RuleID(pack: PackID(unchecked: "no.such-pack"), pattern: "x")) == nil)
+        #expect(StopVoice.live.advice(RuleID(pack: PackID(unchecked: "../core.git"), pattern: "reset-hard")) == nil)
     }
 
     /// Every bundled rule's stop says why in under ten words, one line,
@@ -192,7 +192,7 @@ struct SaferCommandModeTests {
 
 /// A judge that counts its calls and answers unavailable.
 private final class CountingJudge: JudgePort, Sendable {
-    private let count = UnfairLock(0)
+    private let count = Locked(0)
     var calls: Int { count.withLock { $0 } }
 
     func judge(_ call: JudgeCall) -> JudgeRuntime.JudgeRun {

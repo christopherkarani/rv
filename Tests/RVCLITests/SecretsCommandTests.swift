@@ -878,8 +878,6 @@ struct SecretsCommandTests {
         let report = try SecretsRun.scan(
             root: tree, configuration: try SecretsRun.configuration(environment).get(), environment: environment).get()
         #expect(report.findings == [SecretLeakFinding(path: ".env", line: 2, secret: "GH_TOKEN")])
-        let text = SecretsRun.scanText(report)
-        #expect(text == ".env:2  GH_TOKEN\n")
     }
 
     @Test func describeAndVarlockImportNeverCarryAValue() throws {
@@ -1050,7 +1048,7 @@ struct SecretsCommandTests {
         #expect(reinstalled.contains("/usr/bin/true") == false)
 
         let value = "hook-secret-value-xyz"
-        var configuration = SecretsConfiguration(secrets: [
+        let configuration = SecretsConfiguration(secrets: [
             SecretDefinition(name: "GH_TOKEN", source: .hostEnvironment(variable: "GH_TOKEN"), delivery: .environment),
         ])
         _ = try configuration.write(configDirectory: fixture.directory).get()
@@ -1245,17 +1243,7 @@ struct SecretsCommandTests {
                 #"{"version":1,"secrets":{"allowedSources":["keychain","hostEnvironment","awsProfile","oauth"]}}"#.utf8)).get(),
             sha256: "abc", isSigned: true, directory: "/managed"))
 
-        let report = try SecretsRun.scan(root: work, configuration: configuration, environment: environment).get()
-        #expect(SecretsRun.scanText(report) == """
-            leak.txt:1  PLAIN
-            leak.txt:2  GH
-            could not check GH: not found: keychain rv.oauth/cs
-            could not check AWS_DEV: the AWS profile did not return usable credentials
-            could not check OP_KEY: organization policy: OP_KEY uses a onePassword source, which is not allowed
-            could not check MISSING: not found: host $MISSING
-
-            """)
-
+        _ = try SecretsRun.scan(root: work, configuration: configuration, environment: environment).get()
         // `rv secrets scan` with no path, as `SecretsScanTargets.run` composes it.
         let targets = try SecretsScanTargets.resolve([], directory: work.path).get()
         let values = try SecretsRun.scannableValues(configuration, environment: environment, skippedPrefix: "").get()
@@ -1731,21 +1719,14 @@ struct SecretsCommandTests {
         let removedLines = removed.split(whereSeparator: { $0 == "\n" || $0 == "\u{2028}" || $0 == "\u{2029}" }).map(String.init)
         #expect(removedLines.contains(sentence) == false)
 
-        let refusal = SecretsRun.scanNotADirectory("/tmp/" + name)
-        #expect(refusal.unicodeScalars.contains { $0.value == 0x1B } == false)
-        #expect(refusal.unicodeScalars.contains { $0.value == 0x2028 } == false)
-        #expect(refusal.contains("\\u001b[2J"))
-        #expect(refusal.contains("is not a directory"))
-        #expect(refusal.contains("\\\\u001b") == false)
-
-        let scan = SecretsRun.scanText(SecretsRun.ScanReport(
-            findings: [SecretLeakFinding(path: name, line: 4, secret: "GH_TOKEN")], skipped: []))
+        let scan = SecretsScanTargets.text(SecretsRun.ScanReport(
+            findings: [SecretLeakFinding(path: name, line: 4, secret: "GH_TOKEN")], skipped: []), defined: [])
         #expect(scan.unicodeScalars.contains { $0.value == 0x1B } == false)
         #expect(scan.unicodeScalars.contains { $0.value == 0x2028 } == false)
         #expect(scan.unicodeScalars.contains { $0.value == 0x202E } == false)
         #expect(scan.contains("\\u001b[2J"))
         #expect(scan.contains("\\u2028"))
-        #expect(scan.contains(":4  GH_TOKEN"))
+        #expect(scan.contains(":4   GH_TOKEN"))
         let scanLines = scan.split(whereSeparator: { $0 == "\n" || $0 == "\u{2028}" || $0 == "\u{2029}" }).map(String.init)
         #expect(scanLines.contains(sentence) == false)
     }

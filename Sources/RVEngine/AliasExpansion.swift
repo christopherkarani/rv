@@ -95,6 +95,22 @@ func gateAliases(
     expand: (String) -> AliasExpansion = expandAliases,
     judge: (ShellCommand) -> EvaluationResult
 ) -> EvaluationResult {
+    VerdictFloor.hold(
+        result,
+        proposedAliasGate(
+            result, command: command, packs: packs, enabledPacks: enabledPacks,
+            floorUnresolved: floorUnresolved, expand: expand, judge: judge))
+}
+
+private func proposedAliasGate(
+    _ result: EvaluationResult,
+    command: ShellCommand,
+    packs: [PackSnapshot],
+    enabledPacks: [PackID],
+    floorUnresolved: Bool,
+    expand: (String) -> AliasExpansion,
+    judge: (ShellCommand) -> EvaluationResult
+) -> EvaluationResult {
     guard result.decision == .allow else { return result }
     let analysis = expand(command.rawValue)
     if analysis.unverifiable {

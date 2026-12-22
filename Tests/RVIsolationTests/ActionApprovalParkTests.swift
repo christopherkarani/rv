@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVIPC
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// Scripted `ActionApprovalAsking`. No service, no XPC: drives the session
 /// park/waiter/resume machinery through its exact production seam.
@@ -44,7 +45,7 @@ final class FakeAskBackend: ActionApprovalAsking, Sendable {
     }
 
     func setConsumable(_ approvalID: UUID) {
-        state.withLock { $0.consumable.insert(approvalID) }
+        _ = state.withLock { $0.consumable.insert(approvalID) }
     }
 
     func setCreateDeclined(_ declined: Bool) {
@@ -175,7 +176,7 @@ struct ParkHarness {
             askBackend: backend
         )
         let definition = AgentDefinition(
-            id: AgentDefinitionID(rawValue: "park-agent"),
+            id: AgentDefinitionID(unchecked: "park-agent"),
             displayName: "Park",
             blurb: "",
             executableRequirement: ExecutableRequirement(allowsUnsigned: true),

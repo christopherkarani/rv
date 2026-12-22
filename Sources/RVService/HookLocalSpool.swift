@@ -236,14 +236,17 @@ package enum HookLocalSpool {
     package static func countLost(audits: Int, others: Int, home: HomeDirectory) {
         let url = uncountedURL(home: home)
         let fd = url.path.withCString {
-            open($0, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
+            // unsafe: open gets String arguments as C strings that live for the call; `&` passes pointers to
+            // locals (`info`) that outlive the call; buffer pointers are used only inside their closure, with
+            // the buffer's own count.
+            unsafe open($0, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
         }
         guard fd >= 0 else { return }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, isOwnedRegular(info), Int(info.st_size) < maxUncountedBytes else { return }
+        guard unsafe fstat(fd, &info) == 0, isOwnedRegular(info), Int(info.st_size) < maxUncountedBytes else { return }
         let bytes = [UInt8](repeating: lostAuditByte, count: audits) + [UInt8](repeating: lostRowByte, count: others)
-        _ = bytes.withUnsafeBytes { posixWrite(fd, $0.baseAddress, $0.count) }
+        _ = bytes.withUnsafeBytes { unsafe posixWrite(fd, $0.baseAddress, $0.count) }
     }
 
     /// rvd's drain, never waiting for the evaluators' spool lock. It takes
@@ -345,7 +348,8 @@ package enum HookLocalSpool {
             start = next
         }
         guard let stop else {
-            unlink(url.path)
+            // unsafe: unlink gets String arguments as C strings that live for the call.
+            unsafe unlink(url.path)
             return true
         }
         let rest = data[stop...]
@@ -358,7 +362,7 @@ package enum HookLocalSpool {
             if case .unreadable = line(Data(bytes), now: now) { drained.lost += 1 } else { drained.lostAudits += 1 }
         }
         drained.atLeast = true
-        unlink(url.path)
+        unsafe unlink(url.path)
         return true
     }
 
@@ -366,21 +370,24 @@ package enum HookLocalSpool {
     private static func keep(_ rest: Data, at url: URL) -> Bool {
         let temporary = url.appendingPathExtension("tmp")
         let fd = temporary.path.withCString {
-            open($0, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
+            // unsafe: file syscalls get String paths as C strings that live for the call; `&` passes pointers
+            // to locals that outlive the call; `base + written` stays inside the buffer because the loop runs
+            // only while written < buffer.count.
+            unsafe open($0, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
         }
         guard fd >= 0 else { return false }
         var info = stat()
-        guard fstat(fd, &info) == 0, isOwnedRegular(info) else {
+        guard unsafe fstat(fd, &info) == 0, isOwnedRegular(info) else {
             close(fd)
-            unlink(temporary.path)
+            unsafe unlink(temporary.path)
             return false
         }
         var written = 0
-        let complete = rest.withUnsafeBytes { buffer -> Bool in
+        let complete = unsafe rest.withUnsafeBytes { buffer -> Bool in
             // Only an empty buffer has no base address, and then there is nothing to write.
             guard let base = buffer.baseAddress else { return true }
             while written < buffer.count {
-                let count = posixWrite(fd, base + written, buffer.count - written)
+                let count = unsafe posixWrite(fd, base + written, buffer.count - written)
                 if count < 0, errno == EINTR { continue }
                 guard count > 0 else { return false }
                 written += count
@@ -388,8 +395,8 @@ package enum HookLocalSpool {
             return true
         }
         close(fd)
-        guard complete, rename(temporary.path, url.path) == 0 else {
-            unlink(temporary.path)
+        guard complete, unsafe rename(temporary.path, url.path) == 0 else {
+            unsafe unlink(temporary.path)
             return false
         }
         return true
@@ -401,8 +408,10 @@ package enum HookLocalSpool {
     private static func takeSpool(_ url: URL, to draining: URL) -> Bool {
         JSONLAppendLog.withExclusiveLock(at: url, lockTimeout: .zero) { locked in
             var info = stat()
-            guard lstat(locked.path, &info) == 0, isOwnedRegular(info) else { return false }
-            return rename(locked.path, draining.path) == 0
+            // unsafe: lstat, rename get String arguments as C strings that live for the call; `&` passes
+            // pointers to locals (`info`) that outlive the call.
+            guard unsafe lstat(locked.path, &info) == 0, isOwnedRegular(info) else { return false }
+            return unsafe rename(locked.path, draining.path) == 0
         } ?? false
     }
 
@@ -416,11 +425,13 @@ package enum HookLocalSpool {
             drained.lost += data.count - audits
             // Full: the writers stopped counting.
             if size >= maxUncountedBytes { drained.atLeast = true }
-            unlink(aside.path)
+            // unsafe: lstat, rename, unlink get String arguments as C strings that live for the call; `&`
+            // passes pointers to locals (`info`) that outlive the call.
+            unsafe unlink(aside.path)
         }
         var info = stat()
-        guard lstat(aside.path, &info) != 0, errno == ENOENT else { return }
-        _ = rename(uncountedURL(home: home).path, aside.path)
+        guard unsafe lstat(aside.path, &info) != 0, errno == ENOENT else { return }
+        _ = unsafe rename(uncountedURL(home: home).path, aside.path)
     }
 
     /// The bytes (at most `limit`) and size of this user's single-link
@@ -428,12 +439,15 @@ package enum HookLocalSpool {
     /// which is then removed unread and counted.
     private static func readOwned(_ url: URL, limit: Int, into drained: inout Drained) -> (Data, Int)? {
         var status = stat()
-        guard lstat(url.path, &status) == 0 else { return nil }
-        let fd = url.path.withCString { open($0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) }
+        // unsafe: file syscalls get String paths as C strings that live for the call; `&` passes pointers to
+        // locals that outlive the call; `base + read` stays inside the buffer because the loop runs only
+        // while read < buffer.count.
+        guard unsafe lstat(url.path, &status) == 0 else { return nil }
+        let fd = url.path.withCString { unsafe open($0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) }
         var info = stat()
-        guard fd >= 0, fstat(fd, &info) == 0, isOwnedRegular(info) else {
+        guard fd >= 0, unsafe fstat(fd, &info) == 0, isOwnedRegular(info) else {
             if fd >= 0 { close(fd) }
-            unlink(url.path)
+            unsafe unlink(url.path)
             drained.atLeast = true
             return nil
         }
@@ -441,11 +455,11 @@ package enum HookLocalSpool {
         let size = Int(info.st_size)
         var data = Data(count: min(size, limit))
         var read = 0
-        data.withUnsafeMutableBytes { buffer in
+        unsafe data.withUnsafeMutableBytes { buffer in
             // Only an empty buffer has no base address, and then there is nothing to read.
             guard let base = buffer.baseAddress else { return }
             while read < buffer.count {
-                let count = pread(fd, base + read, buffer.count - read, off_t(read))
+                let count = unsafe pread(fd, base + read, buffer.count - read, off_t(read))
                 if count < 0, errno == EINTR { continue }
                 guard count > 0 else { return }
                 read += count
@@ -459,8 +473,10 @@ package enum HookLocalSpool {
     /// following it, so the evaluators' writes work again; counted.
     private static func removePlanted(_ url: URL, _ drained: inout Drained) {
         var info = stat()
-        guard lstat(url.path, &info) == 0, isOwnedRegular(info) == false else { return }
-        unlink(url.path)
+        // unsafe: lstat, unlink get String arguments as C strings that live for the call; `&` passes pointers
+        // to locals (`info`) that outlive the call.
+        guard unsafe lstat(url.path, &info) == 0, isOwnedRegular(info) == false else { return }
+        unsafe unlink(url.path)
         drained.atLeast = true
     }
 
@@ -471,7 +487,9 @@ package enum HookLocalSpool {
     /// The `lstat` size; nil when missing.
     private static func lstatSize(_ url: URL) -> Int? {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { return nil }
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call.
+        guard unsafe lstat(url.path, &info) == 0 else { return nil }
         return Int(info.st_size)
     }
 
@@ -480,7 +498,9 @@ package enum HookLocalSpool {
     /// against.
     private static func ownedRegularSize(_ url: URL) -> Int? {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { return errno == ENOENT ? 0 : nil }
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call.
+        guard unsafe lstat(url.path, &info) == 0 else { return errno == ENOENT ? 0 : nil }
         return isOwnedRegular(info) ? Int(info.st_size) : nil
     }
 
@@ -514,5 +534,6 @@ package enum HookLocalSpool {
 }
 
 private func posixWrite(_ fd: Int32, _ buffer: UnsafeRawPointer?, _ count: Int) -> Int {
-    write(fd, buffer, count)
+    // unsafe: thin write(2) wrapper; callers pass a buffer of at least `count` bytes that lives for the call.
+    unsafe write(fd, buffer, count)
 }

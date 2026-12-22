@@ -182,7 +182,7 @@ struct LocalHookDeciderTests {
         let config = configDirectory.appendingPathComponent("config.json")
         let enforce = Data(#"{"judge":{"mode":"live"},"guard":{"mode":"enforce"}}"#.utf8)
         let observe = flip.observe
-        let stop = UnfairLock(false)
+        let stop = Locked(false)
         let flipper = Thread {
             var toggle = false
             while stop.withLock({ $0 }) == false {

@@ -8,6 +8,7 @@
       "artifact": "Isolation v4 / box-first plan, docs/security/box-permits.md",
       "paths": [
         "Sources/RVIsolation/**",
+        "Sources/RVIsolationCore/**",
         "Sources/rv-workspace-host/**",
         "Sources/rv-isolation-exec/**",
         "Sources/RVCLI/Commands/Box*",
@@ -43,6 +44,7 @@
         "Sources/rv-guest-relay/**",
         "Sources/RVCLI/Commands/WorkspaceMicroVM.swift",
         "Sources/RVIsolation/**",
+        "Sources/RVIsolationCore/**",
         "Scripts/box-door-proof.py"
       ],
       "proof": {
@@ -197,6 +199,8 @@
         "Sources/RVCLI/Keys/**",
         "Sources/RVCLI/Keep/**",
         "Sources/RVIsolation/*Secret*",
+        "Sources/RVIsolationCore/*Secret*",
+        "Sources/RVIsolationCore/GatewayPeer.swift",
         "Scripts/secrets-phase8-proof.py"
       ],
       "proof": {
@@ -220,6 +224,7 @@
       "artifact": "Secrets gateway policy (docs/security/secrets-gateway-policy.md)",
       "paths": [
         "Sources/RVIsolation/**",
+        "Sources/RVIsolationCore/**",
         "Sources/rv-run-probe/**",
         "Scripts/linux-rv-run-e2e.*"
       ],

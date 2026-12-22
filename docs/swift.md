@@ -44,14 +44,16 @@ must match the protocol.
 ## no-swallowed-errors
 
 **Checked** (`swallowed-errors`: `try?`, `catch { }` and
-`catch { return nil }` in the same five modules).
+`catch { return nil }` in the same five modules, a catch that names its
+error included).
 
 `try?` turns a failure into `nil`. In the decision core, `nil` must never
 reach allow (CLAUDE.md: fail closed). Catch the typed error and end in deny
 or indeterminate, or keep the error next to the value. When `nil` really is
 the closed answer, say why on the line or the line above with
 `// swallow: <why nil is safe>`; that site is on record and not counted.
-Rewriting `try?` as `do { … } catch { return nil }` does not dodge the check.
+Rewriting `try?` as `do { … } catch { return nil }` does not dodge the check;
+the same `// swallow:` note inside the catch puts it on record.
 
 ```swift
 // Good: the nil branch is the closed one. Sources/RVHooks/CodexHostCodec.swift
@@ -66,8 +68,36 @@ return ParsedCommand(…, error: error)   // callers check `error` before readin
 let segments = (try? parseStage(tokens).get()) ?? []
 ```
 
-The listed sites predate the rule and were not each audited. When you
-touch one, check where its `nil` goes; a new site is not admitted.
+RVEngine, RVPacks and RVPolicy are at zero: every site there was audited
+and either throws its typed error, ends in the closed answer, or carries
+its `// swallow:` reason. RVDomain and RVHooks still list unaudited sites.
+When you touch one, check where its `nil` goes; a new site is not admitted.
+
+## engine-regex
+
+**Checked** (`engine-regex`: `NSRegularExpression(`, `.regularExpression`
+and `try? Regex(` anywhere in the five modules, outside
+`ICUPatternEngine.swift`; and every static or file-level `EngineRegex`
+constant listed in `EngineRegex.catalog`).
+
+`range(of:options: .regularExpression)` gives `nil` for a pattern that does
+not compile, the same as for no match: with a typo in its pattern, the
+interpreter scans' `matches(_:pattern:)` would have called a suspect program
+clean. `try? NSRegularExpression(...)` leaves that reading to each caller.
+Build rv's own patterns with `EngineRegex`: its queries throw
+`PatternCompileError` or take the answer a broken pattern gives, and
+`EngineRegexTests` compiles the catalog.
+
+```swift
+// Good: the caller names the closed answer. Sources/RVEngine/ShellPipeline/InterpreterMarkers.swift
+EngineRegex(pattern).isMatched(in: code, whenBroken: true)   // "is this program suspect?"
+
+// Good: a static pattern, compiled by EngineRegexTests via the catalog
+static let shiftWord = EngineRegex(#"\bshift\b"#)
+
+// Bad: a pattern typo reads as "not found"
+text.range(of: pattern, options: .regularExpression) != nil
+```
 
 ## exhaustive-verdicts
 

@@ -184,7 +184,7 @@ private func scanReport(
             _ = try scanReport(
                 home: home,
                 rootPath: homeURL.path,
-                packIDs: [PackID(rawValue: "no.such.pack")]
+                packIDs: [PackID(unchecked: "no.such.pack")]
             )
             Issue.record("expected packsUnavailable")
         } catch SessionScanError.packsUnavailable {

@@ -71,8 +71,9 @@ public enum PackToolNames {
         var table: [String: PackID] = [:]
         for (name, ids) in derived where ids.count == 1 { table[name] = ids[0] }
         let known = Set(documents.map(\.id))
-        for (name, id) in aliases where known.contains(PackID(rawValue: id)) {
-            table[name] = PackID(rawValue: id)
+        for (name, raw) in aliases {
+            guard let id = PackID(rawValue: raw), known.contains(id) else { continue }
+            table[name] = id
         }
         return table
     }

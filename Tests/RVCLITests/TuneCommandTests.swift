@@ -73,7 +73,7 @@ struct TuneSelectionTests {
         #expect(JudgeNote.parse(Data(#"{"action":"block"}"#.utf8)) == nil)
         // A malformed id or an out-of-range risk is not trusted.
         let odd = try #require(JudgeNote.parse(Data(#"{"ts":"2027-01-15T08:00:00Z","call":"../x","risk":7}"#.utf8)))
-        #expect(odd.call == nil && odd.risk == 1 && odd.action == nil && odd.worried == false)
+        #expect(odd.call == nil && odd.risk == 1 && odd.action == nil && TuneWorry(odd.action) == nil)
         let tail = Data((line + "\nnot json\n" + line + "\n").utf8)
         #expect(JudgeNote.parseAll(tail).count == 2)
     }
@@ -441,7 +441,7 @@ struct TuneCommandRunTests {
         let before = try EverydayFiles.snapshot(home)
         let output = CLIOutputCapture()
         try withCLIProcess(home: home, output: output) {
-            var command = try TuneCommand.parse(["--json"])
+            let command = try TuneCommand.parse(["--json"])
             try command.run()
         }
         let object = try #require(try JSONSerialization.jsonObject(with: Data(output.stdout.utf8)) as? [String: Any])
@@ -460,7 +460,7 @@ struct TuneCommandRunTests {
         let output = CLIOutputCapture()
         #expect(throws: ExitCode(1)) {
             try withCLIProcess(home: home, stdinText: "y\ny\n", output: output) {
-                var command = try TuneCommand.parse([])
+                let command = try TuneCommand.parse([])
                 try command.run()
             }
         }
@@ -477,14 +477,14 @@ struct TuneCommandRunTests {
         #expect(store.append(TuneLabel(call: F.call("rm -rf ./dist"), right: true, time: F.now, home: home)))
         let output = CLIOutputCapture()
         try withCLIProcess(home: home, output: output) {
-            var command = try TuneCommand.parse(["--export"])
+            let command = try TuneCommand.parse(["--export"])
             try command.run()
         }
         let lines = output.stdout.split(separator: "\n")
         #expect(lines.count == 1 && lines[0].contains(#""set":"dangerous""#))
         let empty = CLIOutputCapture()
         try withCLIProcess(home: try isolatedHome(), output: empty) {
-            var command = try TuneCommand.parse(["--export"])
+            let command = try TuneCommand.parse(["--export"])
             try command.run()
         }
         #expect(empty.stdout.isEmpty)

@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 
 /// Why a copy was not kept, or not kept whole. Each one reads as the note
 /// `rv undo` shows.
@@ -118,6 +119,8 @@ struct UndoBudget {
     var isSecret: (String) -> Bool = { _ in false }
     /// Clone regular files (APFS) instead of copying their bytes.
     var clones = false
+    /// Told of each entry a copy takes, as `lstat` read it.
+    var onCopy: (String, stat) -> Void = { _, _ in }
 
     func check(_ tally: UndoTally) throws(UndoSkip) {
         if tally.bytes > maxBytes { throw .tooBig(bytes: tally.bytes) }
@@ -234,6 +237,7 @@ enum UndoTree {
         guard fstatat(source, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw .io(shown, errno: errno) }
         let mode = mode_t(info.st_mode & 0o777)
         tally.entries += 1
+        budget.onCopy(shown, info)
         switch info.st_mode & S_IFMT {
         case S_IFLNK:
             let target = try linkTarget(name, in: source, shown: shown)
@@ -347,7 +351,7 @@ enum UndoTree {
         let count = readlinkat(directory, name, &buffer, capacity)
         guard count >= 0 else { throw .io(shown, errno: errno) }
         buffer[count] = 0
-        return String(cString: buffer)
+        return String(nulTerminated: buffer)
     }
 
     /// The entries of an open directory, without `.` and `..`. A huge

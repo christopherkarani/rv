@@ -17,7 +17,8 @@ enum GitRebaseProbe {
 
     private static func isRebaseDirectory(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
+        // unsafe: `&` passes pointers to locals (`isDirectory`) that outlive the call.
+        guard unsafe FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
             return false
         }
         return isDirectory.boolValue

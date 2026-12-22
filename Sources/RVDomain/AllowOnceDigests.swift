@@ -86,17 +86,23 @@ public struct SaltedPayloadDigest: RawRepresentable, Hashable, Sendable, Equatab
 /// Unsalted content digest of masked payload segments. Durable form for
 /// file rows, allowlist entries, pending asks, and TTY attestation.
 public struct ContentPayloadDigest: RawRepresentable, Hashable, Sendable, Equatable, Codable {
-    public var rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
+    public private(set) var rawValue: String
 
     /// Failable 64-hex shape gate. Single source of truth for the
     /// content-digest shape, shared by decode and the attest handler.
-    public init?(validatingHex text: String) {
+    public init?(rawValue text: String) {
         guard isLowercaseHex64(text) else { return nil }
         rawValue = text
+    }
+
+    public init?(validatingHex text: String) {
+        self.init(rawValue: text)
+    }
+
+    /// Unvalidated, for tests that need a malformed digest. Not for text
+    /// that came from outside.
+    package init(unchecked rawValue: String) {
+        self.rawValue = rawValue
     }
 
     public init(from decoder: Decoder) throws {

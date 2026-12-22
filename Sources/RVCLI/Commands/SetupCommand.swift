@@ -188,7 +188,7 @@ struct Setup: AsyncParsableCommand {
             outcome.stderr += "\n"
         }
         let config = GuardConfig.read(home: home)
-        let text = if config.machineMode == .observe {
+        let text = if ObservingState.current(home: home).isMachineWide {
             SetupServiceWarning.observeText
         } else if let pause = config.activePause(at: Date()) {
             SetupServiceWarning.pausedText(until: pause.until)

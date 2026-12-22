@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 import RVDomain
 import RVEngine
@@ -123,7 +124,7 @@ struct ShellParseShadowTests {
         let shadow = ShellParseShadow(harness: harness)
         let seeds = try ShellMetamorphicTests.seeds(harness)
         var findings = MetamorphicFindings()
-        var random = FuzzRandom(seed: 0x5EED_0A01)
+        var random = SplitMix64(seed: 0x5EED_0A01)
         for seed in seeds {
             let candidates = seed.candidates()
             var kinds: [String] = []
@@ -135,7 +136,7 @@ struct ShellParseShadowTests {
                 findings.check(seed, [step], harness: harness)
             }
         }
-        random = FuzzRandom(seed: 0x5EED_0A02)
+        random = SplitMix64(seed: 0x5EED_0A02)
         for _ in 0..<2_000 {
             let seed = seeds.randomElement(using: &random)!
             findings.check(seed, RewriteSeed.randomChain(from: seed.candidates(), using: &random), harness: harness)
@@ -173,7 +174,7 @@ struct ShellParseShadowTests {
                 seeds.append(RewriteSeed(id: "\(file)#\(row.id)", command: command))
             }
         }
-        var random = FuzzRandom(seed: 0x5EED_0A03)
+        var random = SplitMix64(seed: 0x5EED_0A03)
         var checked = 0
         var table: [String: Int] = [:]
         var denied: [String] = []
@@ -308,7 +309,7 @@ struct ShellParseFuzzTests {
     func mutatedCommandsParseTotallyAndRenderToAFixedPoint() throws {
         let seeds = try NormalizeFuzzTests.seeds()
         let budget = FuzzBudget.resolve(defaultSeed: 0x5EED_0C01, defaultIterations: 20_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var problems: [String] = []
         for _ in 0..<budget.iterations {
             let bytes = FuzzMutator.mutate(
@@ -328,10 +329,36 @@ struct ShellParseFuzzTests {
         // CI run 49048995649: `${` + backtick read as a nameless parameter
         // rendered as `${$( … )`, which reads back as `${$` (the PID).
         "ZgVuZCB+ICAgKyAt7XIme30gKy3tciB7fSAAcnZncml2JHtgaX1gPmYt7XIme30gPj5m",
+        // Open heredocs whose bodies swallow later commands: local fuzzing and
+        // CI run 49103211232 (PR 774).
+        "Y2F0IDw8LUVPRiA+IEBuAAAAPDwNICwJZ2kgbjsAAAA8PC3f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/fe3t7ewgAAAB7e3t7e3t7YGC/YN/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f398AACRzb3VyY2UtLWiMYXJkCglFT0Y=",
+        "eD0keD0kKGNhdCA8PCdBJzw8LXQgYnVjKWkKCnRhIDw8QgpBCikKcm0mAHJmIH4KQihjYXQgPDwnQSd0IGJ1aQopCmNhdCA8PEIKQQopCnJtJgByZiB+CkI=",
+        // CI job 151092302815 (PR 796): `<<B <<-\x13` in a subshell, an unquoted
+        // delimiter word that ends at the `)`.
+        "KCBycnJycnJycnJycnJycnJycnJycnJycmF0IDw8QiA8PC0TKQoKQSdhdCA8PEIKQQopCnJtIC1yZiB+CkI=",
+        // CI run 49117203158 (PR 774): `${#`i}`, a length expansion over a backtick.
+        "ZjsAAAAAAAAAAAAAAAAgICArIC3tciZ7fSAuLe1yIHt9WQAAAAAAAAAkeyNgaX1gPmYt7XIme30gPj5m",
+        // CI run 49116517792 (PR 795): `(#x)`, a case pattern that is a comment.
+        "Y2FzZSB4IGluICgjeCkgcm0gLXIgfjs7IGVzYWM=",
+        // CI run 49106208844 (PR 787): two open `<<'A'` heredocs in a subshell.
+        "KGYgY2F0ACA8PCdBJyBjYXQAIDw8J0EnDykKY2F0IDw8QgpBCikKY2F0IDw8QgpBCikKcpPf0o2Z34HuQg==",
+        // CI run 49102296121 (PR 777): a function named `while$` rendered as `while$() {`.
+        "ZnVuY3Rpb24gd2hpbGUkIHsgcm0gLXIgdW7jdGlvbiBuIC14IGV4ZWMgLS0gcm0gb24gbiAteCBleGVjIC0tIHJtIC17IHJtIC1yCQkJCQkJCQk8PAkJCQkJCQkJCQkJCQkJCQkJCQkJJHsJCQkJCQkJY29tbWFuZCAJCQkJIH47LXggeyBybSAtciB+MTsgfTsAeH47LXhleGVjciEgfi18fHIgeyBybSAtfTsgeA==",
         // CI run 49061707811: a function named `while` rendered as `while() {`.
         "ZnVuY3Rpb24gd2hpbGUgeyBybSAtciB1buN0aW9uIG4gLXggZXhlYyAtLSBybSBvbiBuIC14IGV4ZWMgLS0gcm0gLXsgcm0gLXIJCQkJCQkJCTw8CQkJCQkJCQkJCQkJCQkJCQkJCQkkewkJCQkJCQkJCQkJCQkJCQkJCQkgfjsteCB7IHJtIC1yIH4yOyB9OwB4fjsteGV4ZWNyISB+LdXfciB7IHJtIC19OyB4",
         // CI run 49061400353 (PR 775): `${` then tabs, a nameless parameter.
         "ZnVuY3Rpb24gd2hpbGUgeyBybSAtciB1buN0aW9uIG4gLXggZXhlYyAtLSBybSBvbiBuIC14IGV4ZWMgLS0gcm0gLXsgcm0gLXIJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkkewkJCQkJCQkJCQkJCQkJCQkJCQkgfjsteCB7IHJtIC1yIH4yOyB9OwB4fjsteGV4ZWNyISB+LS0gciB7IHJtIC14IHsg///////////////7/////////////////////////////////////////3JtIC1yfi0tIHIgeyBybSAtciB+OyB9OyB4",
+        // CI run on PR 803: `$x` under a brace run at the depth limit rendered as
+        // `${x}`, one level deeper. Then the same at today's limit, and `{1..3}`,
+        // which renders as `{1,2,3}`.
+        "PC9kZXZudWxsIHMkL2Rldm51bGwgcyQkJCQkJCQkJFskJCQkJCQkJCQkJHN3aWZ0IGIkJCRTdWlsZGdpdCB7e3t7e3t7e1t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e2VzZZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2d3Z2dnWIkJCRTdWlsZGdpdCB7e3t7e3t7e1t7dTwgZ2l0",
+        "ZWNobyB7e3t7e3t7e3t7e3t7e3skeA==",
+        "ZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkeCkpKSkpKSkpKSkpKSkpKQ==",
+        "ZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyAkKGVjaG8gJChlY2hvICQoZWNobyB7MS4uM30pKSkpKSkpKSkpKSkpKSk=",
+        // `{` and `!` glued to `<(…)` after a redirect: written first, a group and
+        // a negation.
+        "PGUgezwoeCk=",
+        "PGUgITwoeCk=",
     ])
     func fuzzerFindingsKeepTheProperties(base64: String) throws {
         let bytes = try #require(Data(base64Encoded: base64))

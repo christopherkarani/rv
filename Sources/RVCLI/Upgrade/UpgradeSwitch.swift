@@ -28,10 +28,14 @@ struct UpgradeSwitch {
         var setupStatus: Int32
     }
 
-    /// Shelves `current`, places `target`, runs its setup.
+    /// `current` couldn't go on the shelf, so nothing was replaced.
+    struct NotStarted: Error {}
+
+    /// Shelves `current`, places `target`, runs its setup. Throws
+    /// `NotStarted` while the bin dir is still untouched.
     func move(to target: String) throws -> Moved {
         let started = ContinuousClock.now
-        try shelf.shelve(current: current)
+        do { try shelf.shelve(current: current) } catch { throw NotStarted() }
         try shelf.place(target)
         let took = started.duration(to: .now)
         let status = setup()

@@ -10,7 +10,7 @@ import Testing
 struct DecisionLogRecorderTests {
     static let now = Date(timeIntervalSince1970: 1_795_356_000)
     static let home = HomeDirectory(validating: "/Users/ann")
-    static let rule = RuleID(pack: PackID(rawValue: "core.git"), pattern: "force-push")
+    static let rule = RuleID(pack: PackID(unchecked: "core.git"), pattern: "force-push")
 
     static func record(_ result: EvaluationResult, timedOut: Bool = false) -> DecisionRecord {
         DecisionLogRecorder.record(

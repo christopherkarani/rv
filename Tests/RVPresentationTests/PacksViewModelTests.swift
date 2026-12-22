@@ -23,7 +23,7 @@ import RVDomain
 
 @Test func groupedPacksViewModel_sortsCategoriesAndPackIDs() {
     let later = GroupedPackRow(
-        id: PackID(rawValue: "core.network"),
+        id: PackID(unchecked: "core.network"),
         name: "Network",
         category: "core",
         description: "network",
@@ -45,7 +45,7 @@ import RVDomain
         destructivePatternCount: 3
     )
     let sqlite = GroupedPackRow(
-        id: PackID(rawValue: "database.sqlite"),
+        id: PackID(unchecked: "database.sqlite"),
         name: "SQLite",
         category: "database",
         description: "sqlite",

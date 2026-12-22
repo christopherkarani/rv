@@ -225,7 +225,7 @@ struct BoxReviewRoundTwoTests {
         defer { try? FileManager.default.removeItem(at: base) }
         let layout = try Self.layout(base)
         try FileManager.default.createDirectory(atPath: layout.homecoming, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: layout.homecomingNextBaseline, contents: Data("{}".utf8))
+        _ = FileManager.default.createFile(atPath: layout.homecomingNextBaseline, contents: Data("{}".utf8))
         BoxVMHomecoming.recordNextBaseline(layout: layout, boxRoot: base.appendingPathComponent("missing").path)
         #expect(FileManager.default.fileExists(atPath: layout.homecomingNextBaseline) == false)
     }

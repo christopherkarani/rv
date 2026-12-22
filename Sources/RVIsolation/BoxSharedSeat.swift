@@ -293,6 +293,66 @@ package enum BoxSeatLines {
     package static func isStartLine(_ line: String) -> Bool { line.hasPrefix("joined · ") }
 }
 
+// MARK: - One VM on one box's disks
+
+/// The holder's one VM: never two on a box's disks. ``BoxWarmHolder`` says
+/// what the agents need (its VM is cold as soon as the last one leaves, a
+/// boot under way included); this says what is really there, so a new boot
+/// waits until the one everybody left has ended and its VM stopped.
+package struct BoxVMSlot: Equatable, Sendable {
+    private enum State: Equatable, Sendable {
+        case empty
+        case booting(Int)
+        case up
+        case stopping
+    }
+
+    private var state = State.empty
+    private var boots = 0
+
+    package init() {}
+
+    /// A boot begins: its number, or nil while a VM is up, booting or
+    /// stopping here.
+    package mutating func begin() -> Int? {
+        guard state == .empty else { return nil }
+        boots += 1
+        state = .booting(boots)
+        return boots
+    }
+
+    /// `boot` finished: true when its VM is the box's now, false when
+    /// everybody left meanwhile (whoever called ``vacate()`` stops it).
+    package mutating func booted(_ boot: Int) -> Bool {
+        guard state == .booting(boot) else { return false }
+        state = .up
+        return true
+    }
+
+    /// `boot` failed and left nothing. False when it was given up already.
+    package mutating func failed(_ boot: Int) -> Bool {
+        guard state == .booting(boot) else { return false }
+        state = .empty
+        return true
+    }
+
+    /// Nobody needs the VM: true when the caller has one to stop, up or
+    /// still booting.
+    package mutating func vacate() -> Bool {
+        switch state {
+        case .empty, .stopping: return false
+        case .booting, .up:
+            state = .stopping
+            return true
+        }
+    }
+
+    /// The VM ``vacate()`` handed over is gone.
+    package mutating func stopped() {
+        if state == .stopping { state = .empty }
+    }
+}
+
 // MARK: - The warm holder (1.6)
 
 /// Bookkeeping of the process that holds one project's VM: which agent

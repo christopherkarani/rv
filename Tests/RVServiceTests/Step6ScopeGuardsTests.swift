@@ -66,8 +66,9 @@ struct Step6ScopeGuardsTests {
     @Test func ruleSaveDispatchDeniesEvenService() async throws {
         let homeURL = try isolatedHomeDirectory()
         defer { try? FileManager.default.removeItem(at: homeURL) }
+        let home: HomeDirectory = try #require(HomeDirectory(validating: homeURL.path))
         let runtime = ServiceRuntime(
-            home: try #require(HomeDirectory(validating: homeURL.path)),
+            home: home,
             allowOnceDirectory: try isolatedAllowOnceDirectory(),
             clock: { Date() })
         let response = await runtime.dispatch(

@@ -2,6 +2,20 @@
 
 Terms the code and reviews use with one meaning. Add a term when a module is named after it.
 
+## Verdicts
+
+**Decision** — the evaluate door's verdict: allow, deny (with a rule id and reason) or indeterminate (with a reason). Never ask. An unknown command that scanned clean is allow; a scan that could not finish is indeterminate. Every other type below feeds a `Decision`, answers a person's question, or records one. `Decision`.
+
+**Hard policy decision** — the action door's deterministic verdict before any review: hard allow, hard deny, mandatory human, or review-eligible with a fallback deny. Its ask zones are why it is not a `Decision`; projecting it onto one turns an ask into a deny. `HardPolicyDecision`, `BoundReview`.
+
+**Human answer** — a person's answer to one waiting request: allow once, or deny. The agent door and the IPC `pendingResolve` method take the same two answers. `AgentHumanDecision` (`PendingResolveDecision` on the wire).
+
+**Approval decision** — a person's answer as the pending-approval ledger records it: a human answer, or create a rule. The agent door refuses create-rule. `ApprovalDecision`.
+
+**Review advice** — what an action reviewer suggests: allow, deny or abstain, with a confidence. Advice, not a verdict; it counts only in the review-eligible zone. `ReviewDecision`.
+
+**Audit decision** — what an audit record says happened: allowed, denied, pending, failed or info. Every event kind carries one, including events that are not verdicts. `AuditDecision`.
+
 ## Secrets
 
 **Secret definition** — one entry in `secrets.json` (or imported from a Varlock schema): a name, a **source** (where the value is read), a **delivery** (how it reaches a runtime), and optional expiry, refresh and binaries. `SecretDefinition`.
@@ -26,6 +40,8 @@ Terms the code and reviews use with one meaning. Add a term when a module is nam
 **Host mode** — how rv guards one hook host: `block` (enforce, the default), `observe` (allow and record what would have been blocked) or `off` (rv's hooks removed from that host). Stored under `guard.hosts` in `config.json`, `block` included, so an explicit `block` outranks a global `guard.mode: observe`; the full ladder (environment, pause, temporary blocks, host, global) is `GuardModeResolution`, and an organization gate still pins enforce. `rv host list` reports each host's effective mode: a host with no entry reads as the global mode. A host set `off` before an organization gate arrived stays unwired (wiring `absent-file`, `managed_enforce: true`) until `rv setup` restores it. `HostMode`, `HostModeStore`.
 
 **Observe floor** — what observe never relaxes: rv's own self-protection (an agent-issued rv command that weakens rv, `SelfProtectionGuard`), rv's config dir (`core.secrets:home-rv-config`), every other secret file rv knows (`SecretPathCatalog`: `.env`, keys, cloud and host logins), and the commit check's off switch (`core.secrets:secrets-scan`, `SecretsScanGuard`). On every door those stay enforced, so an observe host cannot loosen another host or the global guard. On a shell door every floor rule reads the same texts: the command, program text it feeds a shell, interpreter or scheduler, and their re-readings (`ObserveTexts`). `ObserveFloor`.
+
+**False stop** — a benign command an agent runs that the hook stops (any verdict that is not allow: a deny or an indeterminate). The false-stop budget is the count of false stops on the replay corpus (`Tests/RVServiceTests/Fixtures/false-stop/`) under the lean and full stop lists; it may only go down (`maximumStops`). `FalseStopBudgetTests`.
 
 **Observed block** — a denial-ledger row for an observe-mode evaluation that enforcement would have denied (`"observed": true`; `command.observed` in the audit trail). The agent was not blocked. `"would_be"` says whether the enforced hook would have denied or asked for human approval (`HookAuthorization.project`).
 

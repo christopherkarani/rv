@@ -28,14 +28,14 @@ struct AllowOncePayloadDigestTests {
     }
 
     private static func boundRecord() -> AllowOnceRecord {
-        Self.record(digest: ContentPayloadDigest(rawValue: Self.digestHex))
+        Self.record(digest: ContentPayloadDigest(unchecked: Self.digestHex))
     }
 
     @Test func recordRoundTripsPayloadDigest() throws {
         let encoded = try JSONEncoder().encode(Self.boundRecord())
         let decoded = try JSONDecoder().decode(AllowOnceRecord.self, from: encoded)
         #expect(decoded == Self.boundRecord())
-        #expect(decoded.payloadDigest == ContentPayloadDigest(rawValue: Self.digestHex))
+        #expect(decoded.payloadDigest == ContentPayloadDigest(unchecked: Self.digestHex))
     }
 
     @Test func recordOmitsNilDigestAndDecodesLegacy() throws {
@@ -154,7 +154,7 @@ struct AllowOncePayloadDigestTests {
         let bindings: [PayloadBinding] = [
             .unbound,
             .salted(SaltedPayloadDigest(rawValue: "salted")),
-            .content(ContentPayloadDigest(rawValue: String(repeating: "c", count: 64))),
+            .content(ContentPayloadDigest(unchecked: String(repeating: "c", count: 64))),
         ]
         for binding in bindings {
             let decoded = try JSONDecoder().decode(

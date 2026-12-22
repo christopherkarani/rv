@@ -5,6 +5,7 @@ import Synchronization
 import Foundation
 import RVDomain
 import RVPolicy
+import RVIsolationCore
 
 /// Why a workspace operation stopped.
 ///
@@ -1989,7 +1990,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         // Cut egress first: the never-established child keeps no proxy.
         child.egressProxy.stop()
         let session = child.live.session
-        let pid = child.live.pid
         state.withLock { state in
             state.children[session.id] = nil
         }

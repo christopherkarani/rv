@@ -5,7 +5,7 @@ import Testing
 
 @Suite("Agent launch selection")
 struct AgentLaunchSelectionTests {
-    private let id = AgentDefinitionID(rawValue: "trusted-agent")
+    private let id = AgentDefinitionID(unchecked: "trusted-agent")
     private let project = "/tmp/identity-project"
 
     @Test func namedLaunchUsesOperatorExecutableAndResolvedRevision() throws {
@@ -26,7 +26,7 @@ struct AgentLaunchSelectionTests {
         let definitions = try loaded()
         for unknown in ["missing", "cat", "claude", "adhoc"] {
             #expect(AgentLaunchSelection.resolveNamed(
-                id: AgentDefinitionID(rawValue: unknown), definitions: definitions, project: project
+                id: AgentDefinitionID(unchecked: unknown), definitions: definitions, project: project
             ) == .failure(.unknownDefinition))
         }
     }
@@ -50,7 +50,7 @@ struct AgentLaunchSelectionTests {
         #expect(launch.resolved.definition.id == id)
         #expect(launch.executable == "/bin/cat")
         #expect(AgentLaunchSelection.resolveNamed(
-            id: AgentDefinitionID(rawValue: "claude"), definitions: definitions, project: project
+            id: AgentDefinitionID(unchecked: "claude"), definitions: definitions, project: project
         ) == .failure(.unknownDefinition))
     }
 

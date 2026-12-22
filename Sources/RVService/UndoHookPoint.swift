@@ -82,7 +82,7 @@ enum UndoHookPoint {
             let request = UndoRequest(
                 target: copy.target, cwd: copy.cwd,
                 command: LiveEventRedaction.command(command.rawValue, home: nil), host: hookHost.rawValue,
-                reason: .watched, budget: until - .now, deadline: until)
+                reason: .watched, budget: until - .now, deadline: until, unread: copy.unread)
             guard UndoKeeper.keptWholly(UndoKeeper.keep(request, in: store)) else { return false }
         }
         return true

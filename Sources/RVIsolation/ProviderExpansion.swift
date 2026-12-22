@@ -28,7 +28,10 @@ public struct ProviderExpansion: Sendable, Equatable {
     }
 }
 
-public enum ProviderExpansionError: Error, Sendable, Equatable {
+public enum ProviderExpansionError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case unknownProvider(String)
     case unknownEndpoint(profile: String, endpoint: String)
     /// The secret is not one of the profile's variables and the profile has several endpoints.

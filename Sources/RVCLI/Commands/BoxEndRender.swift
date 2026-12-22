@@ -45,15 +45,16 @@ enum BoxEndRender {
         let time = duration(record.landedAt.timeIntervalSince(record.startedAt))
         let stopped = "box stopped" + (receipt.memoryMiB.map { ", \(memory($0)) back" } ?? "")
         let picksUp = receipt.resume.map { ink.command($0) + ink.detail(" picks up the chat") }
+        let stays = stayingLines(record, ink: ink).map { $0 + "\n" }.joined()
         guard record.files > 0 || record.held.isEmpty == false || record.yours.isEmpty == false else {
             if endedWithError(receipt.exitStatus), receipt.agent != nil {
                 return "\(ink.stopped) \(ink.name(who))" + ink.detail(" · ended with an error after \(time) · its words are above")
-                    + "\n  " + ink.detail("nothing changed · \(stopped)") + "\n"
+                    + "\n  " + ink.detail("nothing changed · \(stopped)") + "\n" + stays
             }
             let used = receipt.spend.map { " · " + $0 } ?? ""
             var text = "\(ink.done) \(ink.name(who))" + ink.detail(" · nothing changed · \(time) · \(stopped)\(used)") + "\n"
             if let picksUp { text += "  " + picksUp + "\n" }
-            return text
+            return text + stays
         }
         var lines = ["\(ink.done) \(ink.name(who)) · changed \(BoxDoneRender.count(record.files, "file")) "
             + BoxDoneRender.painted(lineNumbers(record), ink) + ink.detail(" · \(time)")]
@@ -70,10 +71,20 @@ enum BoxEndRender {
             lines.append("  \(ink.watched) \(DisplayedText.field(path)) "
                 + ink.detail("\(heldWhat(path)) · held in rv's trash"))
         }
+        lines += stayingLines(record, ink: ink)
         var next = [ink.command("rv undo") + ink.detail(" takes it back")]
         if let picksUp { next.append(picksUp) }
         lines.append("  " + next.joined(separator: ink.detail(" · ")))
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// What did not come home and waits in the box: edits that never left
+    /// the VM, and the uncommitted files of git worktrees the agent made.
+    static func stayingLines(_ record: BoxLandingRecord, ink: Ink) -> [String] {
+        let edits = record.leftInBox == true
+            ? ["  \(ink.watched) " + ink.detail("some of the agent's edits are still in the box · its next start keeps them")]
+            : []
+        return edits + (record.checkouts ?? []).map { BoxDoneRender.checkoutLine($0, ink: ink) }
     }
 
     /// `+61 −12`; empty when no line counts.
@@ -256,6 +267,7 @@ enum BoxEndRender {
                 if record.held.isEmpty == false { facts.append("\(record.held.count) held in rv's trash") }
                 lines.append("    " + ink.detail(facts.joined(separator: " · "))
                     + (record.files > 0 ? ink.detail(" · ") + ink.command("rv undo") + ink.detail(" takes it back") : ""))
+                lines += stayingLines(record, ink: ink).map { "  " + $0 }
             }
         }
         return lines

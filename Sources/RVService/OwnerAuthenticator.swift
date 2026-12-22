@@ -39,7 +39,8 @@ struct LocalOwnerAuthenticator: OwnerAuthenticating {
         let context = LAContext()
         defer { context.invalidate() }
         var error: NSError?
-        return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+        // unsafe: `&` passes pointers to locals (`error`) that outlive the call.
+        return unsafe context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
         #else
         return false
         #endif
@@ -56,7 +57,8 @@ struct LocalOwnerAuthenticator: OwnerAuthenticating {
         context.touchIDAuthenticationAllowableReuseDuration = 0
         defer { context.invalidate() }
         var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+        // unsafe: `&` passes pointers to locals (`error`) that outlive the call.
+        guard unsafe context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
             return .unavailable
         }
         // invalidate() dismisses an open prompt; evaluatePolicy then

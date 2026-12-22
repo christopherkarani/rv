@@ -18,7 +18,7 @@ struct PolicyWorkspaceConcurrentMergeTests {
         let rules = distinctRules(count: Self.writers)
 
         try runConcurrently(rules) { rule in
-            try session.upsert(rule, layer: .machine)
+            try session.upsert(rule, layer: .machine, now: Date())
         }
 
         let saved = try session.loadMachineDocument().rules
@@ -41,7 +41,7 @@ struct PolicyWorkspaceConcurrentMergeTests {
             _ = try session.mergeIncoming(
                 PolicyDocument(rules: [rule]),
                 layer: .repo,
-                save: true
+                save: true, now: Date()
             )
         }
 

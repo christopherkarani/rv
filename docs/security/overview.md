@@ -12,6 +12,30 @@ of that commit). Every behavioural claim below carries a tag such as
 **[C12]**. [Appendix A](#appendix-a-claims-to-source) maps each tag to
 `file:line` at that commit.
 
+**Changed since that commit.** These differ in rv 0.3.3 and win over the
+sections below where they disagree:
+
+- **`rv observe on` has no floor.** While it is on, every hook call runs,
+  including reads of secret files, changes to rv's own files and commands
+  that stop `rvd`; a call `rvd` does not answer, or answers late or
+  unreadably, runs unchecked. Would-be stops are recorded
+  (`command.observed`); unchecked calls are only noted for `rv doctor`.
+  Turning it on needs the owner check at a terminal. It counts only in a
+  `config.json` that is a regular file, owned by the user and not writable
+  by group or others, and never while an organization policy directory
+  exists. "Observe mode" below means one host on observe
+  (`rv host mode <host> observe`), which keeps the floor
+  (`Sources/RVService/ObserveAll.swift`,
+  `Sources/RVPolicy/ObserveAllSwitch.swift`, `Sources/rv-c/rv.c`
+  `observe_all_run`).
+- **No unlock codes.** Stops print no code, and `rv unlock` and
+  `rv allow-once` only say so. A person who meant a stopped command runs it
+  in their own terminal (`Sources/RVCLI/Commands/NoCodes.swift`). The
+  allow-once machinery in section 3.3 is still in `rvd`, but no command
+  redeems a code.
+- **`rv setup --observe` installs rv guarding.** It loosens nothing, so it
+  is no longer an owner action.
+
 **How it was checked.** Source and tests were read on Linux. Nothing below
 was measured on a machine for this document. Behaviour marked
 **(macOS, source only)** comes from macOS code paths (XPC, Keychain,
@@ -726,9 +750,11 @@ gives the hook no signal for auto-run, background agents or
 | Installer: checksum mismatch | Install refused **[C164]** | — |
 | Installer: no release signature pinned | Linux warns **[C165]**; macOS warns on unsigned, ad-hoc and Developer ID files, refuses invalid signatures and non-Developer-ID signatures **[C199]** | — |
 
-Two allow paths exist by design and are worth naming: the observe-mode
-step-aside above, and "foreign" tool payloads, which are allowed without
-evaluation **[C48]**.
+Three allow paths exist by design and are worth naming: the observe-mode
+step-aside above; "foreign" tool payloads, which are allowed without
+evaluation **[C48]**; and `rv observe on`, under which every row above that
+a hook call can reach ends in the call running
+(`Sources/rv-c/rv.c` `fail_hook`).
 
 ---
 
@@ -761,7 +787,7 @@ evaluation **[C48]**.
 
 | Destination | What | When |
 | --- | --- | --- |
-| PostHog (`https://us.i.posthog.com`) | A random install UUID, rv version, OS version and build, daily allow/deny/indeterminate counts, enabled pack ids, which host agents are wired **[C179]** | The preference defaults to on (`analytics.enabled: false` opts out; no environment opt-out) **[C180]**, but the API key compiled into this tree is empty and an empty key disables sending; a key can be supplied with `RV_POSTHOG_API_KEY` **[C181]**. No release script that injects a key was found. Whether published binaries carry a key: not verified. |
+| PostHog (`https://us.i.posthog.com`) | A random install UUID, rv version, OS version and build, daily allow/deny/indeterminate counts, enabled pack ids, which host agents are wired **[C179]** | The preference defaults to on (`analytics.enabled: false` opts out; no environment opt-out) **[C180]**, but the API key compiled into this tree is empty and an empty key disables sending; a key can be supplied with `RV_POSTHOG_API_KEY` **[C181]**. Since 0.3.3 the release workflow writes the project key into the released macOS and Linux binaries (`Scripts/bundle-posthog-key.sh`, run by `.github/workflows/release.yml` from the `RV_POSTHOG_API_KEY` secret; without the secret the release sends nothing). So a published binary sends unless the user opts out; a build from source does not. `rv uninstall` at a terminal also sends the one digit pressed as the reason for leaving, if any. |
 | The organization's or user's audit sink | Events from `audit.jsonl` and six other local ledgers (denials, egress denials, runtime admission, workspace and runtime sessions, agent instances), as rv JSON or OCSF; OCSF includes the device hostname. Only `audit.jsonl` is hash-chained **[C182]** | Only when `rv audit forward` runs: by hand, or on macOS as a LaunchAgent installed with `--install` (on Linux `--install` only prints a cron hint). `audit.forward` in organization policy supplies the default destination and headers. HTTPS, or HTTP to localhost only; no redirects **[C183]** |
 | Secret upstreams, Vault, OAuth token endpoints, provider CLIs | Requests with the real credential | When a placeholder is spent or a secret is read **[C77] [C73]** |
 | Remote MCP servers and their OAuth endpoints | MCP traffic | As configured in `mcp.json` |
@@ -897,7 +923,8 @@ commit.
    calls unchecked while `rvd` is absent before it first ran or during an
    announced restart. The agent runs as the same user, so one opaque
    command that stops `rvd` and rewrites the marker still gets through
-   **[C53] [C154]**.
+   **[C53] [C154]**. `rv observe on` has no floor: while the owner has it
+   on, rv stops nothing and protects nothing.
 9. A missing judge bundle dir degrades to packs-only **[C50]** (a broken
    one goes to review).
 10. Searches without a path can match inside secret files **[C56]**.

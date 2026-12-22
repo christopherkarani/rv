@@ -89,21 +89,37 @@ package struct LoosenApplier: Sendable {
 /// One owner prompt per proposal at a time, and at most one per
 /// `interval` for the same proposal.
 final class ProposalPromptLimiter: Sendable {
-    static let interval: TimeInterval = 10
-    private let state = Mutex<(inFlight: Set<ProposalID>, last: [ProposalID: Date])>((inFlight: [], last: [:]))
+    static let interval = ProposalPrompts.interval
+    private let state = Mutex(ProposalPrompts())
 
     func begin(_ id: ProposalID, now: Date) -> Bool {
-        state.withLock { state in
-            if state.inFlight.contains(id) { return false }
-            if let last = state.last[id], now.timeIntervalSince(last) < Self.interval, now >= last { return false }
-            state.inFlight.insert(id)
-            state.last[id] = now
-            return true
-        }
+        state.withLock { $0.begin(id, now: now) }
     }
 
     func end(_ id: ProposalID) {
-        _ = state.withLock { $0.inFlight.remove(id) }
+        state.withLock { $0.end(id) }
+    }
+}
+
+/// The limiter's rule as a pure value (`ProposalPromptLawTests`).
+struct ProposalPrompts: Sendable, Equatable {
+    static let interval: TimeInterval = 10
+
+    private(set) var inFlight: Set<ProposalID> = []
+    private(set) var last: [ProposalID: Date] = [:]
+
+    /// True when a prompt for `id` may start now: none is showing and the
+    /// last began at least `interval` ago (or the clock went back).
+    mutating func begin(_ id: ProposalID, now: Date) -> Bool {
+        if inFlight.contains(id) { return false }
+        if let last = last[id], now.timeIntervalSince(last) < Self.interval, now >= last { return false }
+        inFlight.insert(id)
+        last[id] = now
+        return true
+    }
+
+    mutating func end(_ id: ProposalID) {
+        inFlight.remove(id)
     }
 }
 
@@ -317,7 +333,8 @@ package struct LoosenProposalService: Sendable {
         guard let evidence = context.peer?.evidence else { return nil }
         if let token = evidence.auditToken, token.count == 32 {
             // audit_token_t: auid, euid, egid, ruid, rgid, pid, asid, pidversion.
-            let asid = token.withUnsafeBytes { $0.load(fromByteOffset: 24, as: UInt32.self) }
+            // Little-endian, as the kernel writes it on every platform rv runs on.
+            let asid = token.dropFirst(24).prefix(4).enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) }
             return "asid:\(asid)"
         }
         #if os(Linux)

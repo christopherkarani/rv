@@ -36,7 +36,8 @@
 # Contract with `rv setup` (Sources/RVCLI/Commands/SetupCommand.swift): after
 # the binaries are in place this script runs (never execs) "$bin/rv" setup
 # with RV_FROM_INSTALL=1 (fresh), upgrade (RV_INSTALL_FROM_VERSION=<old>) or
-# repair (the same version was already installed: nothing is downloaded), and
+# repair (the same version was already installed: only box parts that never
+# landed are downloaded), and
 # RV_INSTALL_STARTED_AT=<unix seconds>. Setup prints everything from
 # "Starting rvd" on; this script prints nothing after a setup that worked.
 # Setup exits 75 when rvd did not answer within 10 s: an upgrade then puts the
@@ -1611,6 +1612,17 @@ print_header() {
   say ""
 }
 
+# What each box part weighs in this release; 0 for one it doesn't ship.
+box_part_sizes() {
+  size_claim="$(normalize_size "$(content_length "$release_base/rv-pty-claim-$target")")"
+  # Micro-VM backend (`rv workspace run --microvm`). Older releases omit it.
+  size_microvm="$(normalize_size "$(content_length "$release_base/rv-microvm-$target")")"
+  size_relay="$(normalize_size "$(content_length "$release_base/rv-guest-relay-$target")")"
+  # macOS guest backend (`rv workspace run --macvm`). Older releases omit it.
+  size_macvm="$(normalize_size "$(content_length "$release_base/rv-macvm-$target")")"
+  size_macvm_agent="$(normalize_size "$(content_length "$release_base/rv-macvm-agent-$target")")"
+}
+
 # Step 1: SHA256SUMS (and its signature), then every asset, each checked
 # against SHA256SUMS as it lands and before anything is unpacked.
 download_release() {
@@ -1640,15 +1652,9 @@ download_release() {
   size_approvals=0
   if [ "$os" = "Darwin" ]; then
     size_span="$(normalize_size "$(content_length "$release_base/libswiftCompatibilitySpan.dylib")")"
-    size_claim="$(normalize_size "$(content_length "$release_base/rv-pty-claim-$target")")"
+    box_part_sizes
     # Judge worker pool (dev.rv.judge; `rv setup` registers it). Older releases omit it.
     size_judge="$(normalize_size "$(content_length "$release_base/rv-judge-$target")")"
-    # Micro-VM backend (`rv workspace run --microvm`). Older releases omit it.
-    size_microvm="$(normalize_size "$(content_length "$release_base/rv-microvm-$target")")"
-    size_relay="$(normalize_size "$(content_length "$release_base/rv-guest-relay-$target")")"
-    # macOS guest backend (`rv workspace run --macvm`). Older releases omit it.
-    size_macvm="$(normalize_size "$(content_length "$release_base/rv-macvm-$target")")"
-    size_macvm_agent="$(normalize_size "$(content_length "$release_base/rv-macvm-agent-$target")")"
     size_approvals="$(normalize_size "$(content_length "$release_base/rv-approvals-darwin-arm64.zip")")"
   fi
 
@@ -2269,10 +2275,25 @@ box_parts_start() {
   box_pid=$!
 }
 
+# One part from $part_src into $bin: copied beside its place, then renamed
+# in. Every command is checked here because `set -e` is off in the job (an
+# `if` runs it): a copy a full disk cut short must not take the part's name.
+place_box_part() {
+  if rm -f "$bin/.$1.installing" \
+    && cp "$part_src/$1" "$bin/.$1.installing" \
+    && chmod 755 "$bin/.$1.installing" \
+    && mv -f "$bin/.$1.installing" "$bin/$1"; then
+    return 0
+  fi
+  rm -f "$bin/.$1.installing"
+  return 1
+}
+
 # The background job. It runs in its own subshell: no spinner, no
 # terminal, and the guard's download directory is already gone.
 box_parts_job() {
   motion=0
+  step_open=0
   spin_pid=""
   tmp_fetch=""
   box_started="$(now_ms)"
@@ -2306,6 +2327,12 @@ box_parts_job() {
     for box_part in $box_parts; do
       [ ! -f "$part_src/$box_part" ] || chmod 755 "$part_src/$box_part"
     done
+    if [ "$install_kind" = "repair" ]; then
+      # Nothing was downloaded: the guard is the one already in place.
+      verify_release_signatures "$bin" rv rv-cli rvd rv-workspace-host
+      guard_unsigned=$release_unsigned
+      release_unsigned=0
+    fi
     # rv-guest-relay is a Linux binary and carries no signature.
     verify_release_signatures "$part_src" rv-pty-claim rv-microvm rv-macvm rv-macvm-agent
     # Never a mix: box parts signed differently from the guard don't land.
@@ -2320,11 +2347,7 @@ box_parts_job() {
       rv-macvm|rv-macvm-agent) [ -x "$part_src/rv-macvm" ] && [ -x "$part_src/rv-macvm-agent" ] || continue ;;
       *) [ -x "$part_src/$box_part" ] || continue ;;
     esac
-    rm -f "$bin/.$box_part.installing"
-    cp "$part_src/$box_part" "$bin/.$box_part.installing"
-    chmod 755 "$bin/.$box_part.installing"
-    rm -f "$bin/$box_part"
-    mv -f "$bin/.$box_part.installing" "$bin/$box_part"
+    place_box_part "$box_part" || exit 1
     box_placed=$((box_placed + $(bytes_of "$bin/$box_part")))
     if [ -n "${RV_INSTALL_BIN:-}" ]; then
       progress_have=$box_placed
@@ -2343,6 +2366,83 @@ box_parts_wait() {
   box_pid=""
   [ -z "$box_state" ] || rm -rf "$box_state"
   box_state=""
+}
+
+# `rv` tells a person whose box parts didn't land to run the installer again
+# (SetupScreen.boxParts), and that run is a repair: fetch the parts that are
+# missing, checked like the guard's. Nothing is fetched when all are there.
+# Never fatal: the guard is on without them.
+repair_box_parts() {
+  [ "$os" = "Darwin" ] || return 0
+  box_missing=""
+  for box_part in $box_parts; do
+    [ -x "$bin/$box_part" ] || box_missing="$box_missing $box_part"
+  done
+  [ -n "$box_missing" ] || return 0
+  step_begin "Getting box parts"
+  box_log="$tmp_fetch/box-parts.log"
+  # In a subshell: a refused checksum file ends this step, not the repair.
+  if ( trap - EXIT INT TERM
+    motion=0 step_open=0 spin_pid=""
+    fetch_checksums
+    verify_checksums_signature ) 2> "$box_log"; then
+    [ "${RV_INSTALL_SKIP_CHECKSUMS:-}" = "1" ] || sums_file="$tmp_fetch/SHA256SUMS"
+  else
+    box_parts_missed
+    return 0
+  fi
+  box_part_sizes
+  for box_part in $box_missing; do
+    case "$box_part" in
+      rv-pty-claim) box_part_size=$size_claim ;;
+      rv-microvm) box_part_size=$size_microvm ;;
+      rv-guest-relay) box_part_size=$size_relay ;;
+      rv-macvm) box_part_size=$size_macvm ;;
+      *) box_part_size=$size_macvm_agent ;;
+    esac
+    # The release lists it but didn't say its size: the network, not an
+    # older release without the part.
+    if [ "$box_part_size" = 0 ] && [ -n "$sums_file" ] \
+      && awk -v n="$box_part-$target" '$2 == n || $2 == "*" n { found = 1 } END { exit !found }' "$sums_file"; then
+      box_parts_missed
+      return 0
+    fi
+  done
+  [ ! -x "$bin/rv-pty-claim" ] || size_claim=0
+  if [ -x "$bin/rv-microvm" ] && [ -x "$bin/rv-guest-relay" ]; then size_microvm=0 size_relay=0; fi
+  if [ -x "$bin/rv-macvm" ] && [ -x "$bin/rv-macvm-agent" ]; then size_macvm=0 size_macvm_agent=0; fi
+  if [ $((size_claim + size_microvm + size_relay + size_macvm + size_macvm_agent)) = 0 ]; then
+    step_done "Checked the box parts"
+    return 0
+  fi
+  box_later=1
+  box_parts_start
+  while [ -n "$box_pid" ] && [ ! -f "$box_state/status" ] && kill -0 "$box_pid" 2>/dev/null; do
+    read -r progress_have progress_total < "$box_state/progress" || :
+    progress_update
+    sleep 0.1
+  done
+  box_status=""
+  if [ -n "$box_state" ]; then
+    box_status="$(cat "$box_state/status" 2>/dev/null)" || :
+    cat "$box_state/log" >> "$box_log" 2>/dev/null || :
+  fi
+  box_parts_wait
+  case "$box_status" in
+    "ok "[1-9]*)
+      box_status="${box_status#ok }"
+      step_done "Got the box parts" "$(megabytes "${box_status%% *}") MB"
+      cat "$box_log" >&2
+      ;;
+    *) box_parts_missed ;;
+  esac
+}
+
+box_parts_missed() {
+  step_watch "Couldn't get the box parts"
+  say_detail "the guard is on; boxes need them"
+  cat "$box_log" >&2
+  hint "Get them:" "curl -fsSL rykanv.com/install | sh"
 }
 
 # Step 5: rv on PATH. When $bin is not on PATH, one line goes into the login
@@ -2518,6 +2618,7 @@ fi
 dirty=0
 print_header
 
+if [ "$install_kind" = "repair" ]; then repair_box_parts; fi
 if [ "$install_kind" != "repair" ]; then
   if [ -z "${RV_INSTALL_BIN:-}" ]; then
     download_release

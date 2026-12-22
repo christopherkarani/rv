@@ -75,6 +75,12 @@ public struct SecretPathDecider: Sendable {
     /// `topLevel`: the matching views of the command's top-level pieces
     /// (`topLevelViews`), when the caller has the command.
     func fold(_ result: EvaluationResult, topLevel: [String]? = nil, memo: inout EvaluationMemo) -> EvaluationResult {
+        VerdictFloor.hold(result, proposedFold(result, topLevel: topLevel, memo: &memo))
+    }
+
+    private func proposedFold(
+        _ result: EvaluationResult, topLevel: [String]?, memo: inout EvaluationMemo
+    ) -> EvaluationResult {
         switch result.outcome {
         case .quickRejected, .plain, .safeOnly, .hit:
             break
@@ -104,6 +110,12 @@ public struct SecretPathDecider: Sendable {
 
     /// `fold(_:command:)` with one call's `memo`.
     func fold(_ result: EvaluationResult, command: ShellCommand, memo: inout EvaluationMemo) -> EvaluationResult {
+        VerdictFloor.hold(result, proposedFold(result, command: command, memo: &memo))
+    }
+
+    private func proposedFold(
+        _ result: EvaluationResult, command: ShellCommand, memo: inout EvaluationMemo
+    ) -> EvaluationResult {
         // The commit check's switch is pinned even behind a pack deny: `git
         // reset --hard && git config rv.secretsScan false` must not ride on
         // an allow-once for the reset.

@@ -14,6 +14,22 @@ public func applySemantics(
     enabledPacks: [PackID] = dayOnePackIDs,
     policy: EffectiveActionPolicy = .empty
 ) -> EvaluationResult {
+    VerdictFloor.hold(
+        pack,
+        proposedSemantics(
+            pack: pack, analysis: analysis, command: command, gitWorld: gitWorld,
+            filesystemWorld: filesystemWorld, enabledPacks: enabledPacks, policy: policy))
+}
+
+private func proposedSemantics(
+    pack: EvaluationResult,
+    analysis: SemanticAnalysis,
+    command: ShellCommand,
+    gitWorld: GitAnalysisWorld,
+    filesystemWorld: FilesystemAnalysisWorld,
+    enabledPacks: [PackID],
+    policy: EffectiveActionPolicy
+) -> EvaluationResult {
     if let floored = pack.packFloor(attaching: analysis) {
         return floored
     }
@@ -61,6 +77,13 @@ extension EvaluationResult {
 
 /// Fail-closed deny when unwrap hit a depth / size / parse limit.
 public func applyUnwrapLimit(
+    pack: EvaluationResult,
+    analysis: SemanticAnalysis
+) -> EvaluationResult {
+    VerdictFloor.hold(pack, proposedUnwrapLimit(pack: pack, analysis: analysis))
+}
+
+private func proposedUnwrapLimit(
     pack: EvaluationResult,
     analysis: SemanticAnalysis
 ) -> EvaluationResult {

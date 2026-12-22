@@ -1,3 +1,4 @@
+import RVTestLaws
 import Testing
 @testable import RVEngine
 import Foundation
@@ -57,6 +58,14 @@ let tokenizers = [
     Tokenizer(name: "grantKeyTokens") { ShellPipeline.grantKeyTokens($0) },
     Tokenizer(name: "tokenize") { ShellPipeline.tokenize($0) },
 ]
+
+private func parityHolds(_ input: String) -> Bool {
+    let legacy = legacyTokenizeCommand(input)
+    let tokens = ShellPipeline.grantKeyTokens(input)
+    return tokens.map(\.lexeme) == legacy.map(\.decoded)
+        && tokens.map(\.wasQuoted) == legacy.map(\.wasQuoted)
+        && tokens.map(\.wasAnsiC) == legacy.map(\.wasAnsiC)
+}
 
 private func expectParity(
     _ input: String,
@@ -162,31 +171,8 @@ private let parityCorpus: [String] = [
     @Test func argv_defaultsAndFullCommand() {
         let argv = Argv(program: "rm")
         #expect(argv.args == [])
-        #expect(argv.redacted == [])
         #expect(argv.fullCommand == ["rm"])
         #expect(Argv(program: "rm", args: ["-rf", "/"]).fullCommand == ["rm", "-rf", "/"])
-    }
-
-    @Test func argv_redactionMarks() {
-        var argv = Argv(program: "git", args: ["commit", "-m", "oops"])
-        #expect(argv.isRedacted(at: 2) == false)
-        #expect(argv.isRedacted(at: 9) == false)
-        #expect(argv.isRedacted(at: -1) == false)
-        argv.markRedacted(at: 2)
-        #expect(argv.isRedacted(at: 2))
-        argv.markRedacted(at: 9)
-        argv.markRedacted(at: -1)
-        #expect(argv.redacted == [2])
-
-        let masked = argv.markingRedacted(at: 0)
-        #expect(masked.redacted == [0, 2])
-        #expect(argv.redacted == [2])
-
-        // Mutating args prunes marks that no longer index an argument.
-        argv.args = ["commit"]
-        #expect(argv.redacted == [])
-
-        #expect(Argv(program: "g", args: ["a"], redacted: [0, 7, -1]).redacted == [0])
     }
 
     @Test func argv_fromTokens() throws {
@@ -209,7 +195,6 @@ private let parityCorpus: [String] = [
         )
         #expect(argv.program == "git")
         #expect(argv.args == ["status", "\n"])
-        #expect(argv.redacted == [])
         // Stops at the first structural newline: multi-segment input never
         // merges into one command.
         let truncated = try #require(
@@ -227,27 +212,6 @@ private let parityCorpus: [String] = [
 
 // MARK: - Property tests (seeded, deterministic)
 
-private struct XorShift64: Sendable {
-    var state: UInt64
-
-    mutating func next() -> UInt64 {
-        var x = state
-        x ^= x << 13
-        x ^= x >> 7
-        x ^= x << 17
-        state = x == 0 ? 0x9E37_79B9_7F4A_7C15 : x
-        return state
-    }
-
-    mutating func nextInt(upperBound: Int) -> Int {
-        Int(next() % UInt64(upperBound))
-    }
-
-    mutating func nextElement<T>(_ array: [T]) -> T {
-        array[nextInt(upperBound: array.count)]
-    }
-}
-
 @Suite struct ShellPipelineTokenPropertyTests {
     /// Round-trip: re-emitting lexemes (quoting words with whitespace,
     /// newlines as newlines) and retokenizing yields identical tokens.
@@ -256,7 +220,7 @@ private struct XorShift64: Sendable {
     /// parse-based `tokenize` rightly reads these texts differently.
     @Test(arguments: [tokenizers[0]])
     func tokenize_roundTrip(tokenize: Tokenizer) {
-        var rng = XorShift64(state: 0x29F1_8C88_543A_9B11)
+        var rng = SplitMix64(seed: 0x29F1_8C88_543A_9B11)
         for _ in 0..<500 {
             let lexemes = randomLexemes(rng: &rng)
             let emitted = emit(lexemes: lexemes, rng: &rng, trailingSeparator: true)
@@ -277,18 +241,20 @@ private struct XorShift64: Sendable {
 
     /// Differential fuzz: randomized adversarial inputs give the grant-key
     /// tokens of the legacy byte loop on lexeme and both provenance flags.
+    /// A failure is shrunk to the fewest pieces that still disagree.
     @Test func grantKeyTokens_differentialParity() {
-        var rng = XorShift64(state: 0xC0FF_EE11_1979_0109)
         let alphabet = Array("aZ0-_/. ").map(String.init)
             + ["\"", "'", "$", "(", ")", "`", "\t", "\n", "\r", ";", "|", "&", "<", ">",
                "$(", "$'", "''", "\"\"", "é", "世"]
-        for _ in 0..<2000 {
-            let count = rng.nextInt(upperBound: 41)
-            var input = ""
-            for _ in 0..<count {
-                input += rng.nextElement(alphabet)
-            }
-            expectParity(input)
+        let inputs = Gen.element(of: alphabet).array(count: 0...40)
+        let found = Property.counterexample(
+            inputs, seed: 0xC0FF_EE11_1979_0109, iterations: 2000, shrink: Shrink.array
+        ) { pieces in
+            parityHolds(pieces.joined())
+        }
+        if let found {
+            Issue.record("grant-key tokens differ from the legacy byte loop: \(found)")
+            expectParity(found.value.joined())
         }
     }
 }
@@ -296,16 +262,16 @@ private struct XorShift64: Sendable {
 /// Random lexemes over a metachar-safe alphabet: no quote characters, so
 /// double-quoting words with whitespace re-emits them losslessly. May
 /// include interior spaces and empty words to exercise quoting on re-emit.
-private func randomLexemes(rng: inout XorShift64) -> [String] {
+private func randomLexemes(rng: inout SplitMix64) -> [String] {
     let pieces = ["a", "Z", "0", "-", "_", ".", "/", "=", ":", ",", "+", "@", "%",
                   "$", "(", ")", "`", ";", "|", "&", "<", ">", "{", "}", "é", "世"]
-    let count = rng.nextInt(upperBound: 7)
+    let count = rng.below(7)
     return (0..<count).map { _ in
-        if rng.nextInt(upperBound: 20) == 0 { return "" }
+        if rng.below(20) == 0 { return "" }
         var word = ""
-        for _ in 0..<rng.nextInt(upperBound: 8) {
-            word += rng.nextElement(pieces)
-            if rng.nextInt(upperBound: 12) == 0 { word += " " }
+        for _ in 0..<rng.below(8) {
+            word += pieces[rng.below(pieces.count)]
+            if rng.below(12) == 0 { word += " " }
         }
         return word.trimmingCharacters(in: [" "])
     }
@@ -316,7 +282,7 @@ private func randomLexemes(rng: inout XorShift64) -> [String] {
 /// collapse, matching the tokenizer), plus the literal lexemes.
 private func emit(
     lexemes: [String],
-    rng: inout XorShift64,
+    rng: inout SplitMix64,
     trailingSeparator: Bool,
     newlineSeparators: Bool = true
 ) -> (text: String, expected: [String]) {
@@ -329,7 +295,7 @@ private func emit(
     var expected: [String] = []
     for (index, lexeme) in lexemes.enumerated() {
         if index > 0 {
-            let separator = rng.nextElement(separators)
+            let separator = separators[rng.below(separators.count)]
             out += separator
             if separatorHasNewline(separator) {
                 expected.append("\n")
@@ -338,8 +304,8 @@ private func emit(
         out += quoteIfNeeded(lexeme)
         expected.append(lexeme)
     }
-    if trailingSeparator, rng.nextInt(upperBound: 4) == 0 {
-        let separator = rng.nextElement(separators)
+    if trailingSeparator, rng.below(4) == 0 {
+        let separator = separators[rng.below(separators.count)]
         out += separator
         if separatorHasNewline(separator) {
             expected.append("\n")
@@ -492,4 +458,38 @@ private func legacyTokenizeCommand(_ text: String) -> [LegacyToken] {
         }
     }
     return tokens
+}
+
+// The legacy tokenizer above is the oracle for these tests; production no
+// longer scans whitespace or newlines this way, so its byte helpers live here.
+
+/// Unquoted `\n` / `\r\n` / `\r` width. Quoted newlines stay inside the token.
+private func newlineWidth(_ utf8: String.UTF8View, at index: String.Index) -> Int? {
+    guard index < utf8.endIndex else { return nil }
+    let byte = utf8[index]
+    if byte == UInt8(ascii: "\n") { return 1 }
+    if byte == UInt8(ascii: "\r") {
+        let next = utf8.index(after: index)
+        if next < utf8.endIndex, utf8[next] == UInt8(ascii: "\n") {
+            return 2
+        }
+        return 1
+    }
+    return nil
+}
+
+private func whitespaceLength(_ utf8: String.UTF8View, at index: String.Index) -> Int {
+    let byte = utf8[index]
+    if byte < 0x80 {
+        switch byte {
+        case 9, 10, 11, 12, 13, 32:
+            return 1
+        default:
+            return 0
+        }
+    }
+    var iterator = utf8[index...].makeIterator()
+    var decoder = UTF8()
+    guard case .scalarValue(let scalar) = decoder.decode(&iterator) else { return 0 }
+    return Character(scalar).isWhitespace ? String(scalar).utf8.count : 0
 }

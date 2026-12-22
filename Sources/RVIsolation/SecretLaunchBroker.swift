@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVPolicy
+import RVIsolationCore
 
 /// The environment one launch receives for its profile's secrets, plus the
 /// placeholders to revoke when the runtime ends.
@@ -28,7 +29,10 @@ struct SecretLease: Sendable {
     static let empty = SecretLease(placeholders: [], environment: [])
 }
 
-enum SecretLeaseError: Error, Sendable, Equatable {
+enum SecretLeaseError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    var description: String { message }
+
     case configuration(SecretsConfigurationError)
     case unknownSecret(String)
     case resolution(secret: String, SecretResolutionError)

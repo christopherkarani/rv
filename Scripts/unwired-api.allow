@@ -6,50 +6,28 @@
 # symbol was deleted, or production now calls it) fails the check: delete it.
 # `UNWIRED:` marks a finding that looks like missing wiring or dead code, not
 # intentional test or API surface. Each one is a to-do: wire it or delete it.
+# There are none today; a new finding goes here, not into a section below.
 
-# ── UNWIRED: missing wiring or dead code ────────────────────────────────────
+# ── Parked: built and tested, wiring is its own behaviour change ─────────────
+# Each one is a deliberate decision, not dead code: production does not call
+# it yet, and wiring it changes what rv allows, stops or keeps. A change that
+# wires one deletes its line; a change that drops the feature deletes both.
 
-LiveSeatbeltChild.releaseAbandoned  # UNWIRED: dead; superseded by abandonIfUnwatched(), which WorkspaceSessionSupervisor.retireUnrecorded calls on the same spawn-then-not-registered path
-ActionApprovalCeremonyService.principalLost  # UNWIRED: no caller; hostConnectionLost is pushed from XPCListener, but nothing pushes agent death (runtime finish / instance invalidation in rvd should call this); today death is only noticed lazily in resolveAndMatch
-Argv.isRedacted  # UNWIRED: dead; nothing in production marks or reads argv redaction
-Argv.markingRedacted  # UNWIRED: dead; nothing in production marks or reads argv redaction
-UTF8Scan.newlineWidth  # UNWIRED: dead; no caller anywhere (tests mention it only in text)
-UTF8Scan.whitespaceLength  # UNWIRED: dead; no caller anywhere (tests mention it only in text)
-GlanceGlyph.meaning  # UNWIRED: no caller anywhere; GlancePopover shows the glyph without its meaning line; wire it into the popover or delete it
-BoxPathChange.isChoosable  # UNWIRED: dead; BoxHomecoming's plan builder repeats the same kind switch inline
-ContainedCredentialBroker.credentialNames  # UNWIRED: documented "names-only audit surface", but no audit or status path reads it
-TermState.showingKeys  # UNWIRED: dead; TermScreen switches on `sheet` directly
-TermTally.weekByRule  # UNWIRED: documented for the Week view, but TermScreen renders only wouldStopThisWeek; wire into the week sheet or delete
-TermTally.weekByDay  # UNWIRED: documented "for the Week bars", but no screen draws them
-PlatformSnapshot.osReleaseField  # UNWIRED: duplicate; the live snapshot reads /etc/os-release inline (PlatformSnapshot.swift ~line 50) although the doc says it uses this
-CommandContext.isRobot  # UNWIRED: dead; callers read appearance / explicitRobot instead
-GrokEventName.init  # UNWIRED: GrokHostCodec matches event names with HookWireName.isPreToolEvent strings instead of this typed vocabulary (Cursor's codec uses its own); type is used only by tests
-ClaudeEventName.init  # UNWIRED: ClaudeHostCodec matches "PreToolUse" via HookWireName.isPreToolEvent instead of this typed vocabulary; type is used only by tests
-MuseEventName.init  # UNWIRED: MuseHostCodec matches "PreToolUse" via HookWireName.isPreToolEvent instead of this typed vocabulary; type is used only by tests
-Isolation.compileIsolationPlan  # UNWIRED: production launches build plans from ExecutableAction.plan.isolationPlan() (LocalExecutor); this pure compiler is exercised only by tests
-Isolation.compileContainedIsolation  # UNWIRED: same as compileIsolationPlan; only tests compile through it
-IsolationPlan.containedIsolation  # UNWIRED: no production narrowing of a compiled plan; only tests use it
-NormalizeAgentRequest.normalizeAgentRequest  # UNWIRED: typed AgentRequest -> ProposedAction normalization is not on the hook path; HookDoor evaluates without it
-AgentRequestBridge.agentRequest  # UNWIRED: HookRequest -> AgentRequest bridge is not called by HookDoor; only tests drive it
-AgentInstanceRegistry.delegateChild  # UNWIRED: child-agent delegation is never invoked by the runtime; feature built and tested but not wired
-EgressBinaryPinCache.pinExpected  # UNWIRED: EgressProxy only admits/verifies; nothing pins a binary against an expected digest
-TypedRuleStore.reinitializeMachineLog  # UNWIRED: docs/security/runtime-boundary.md names it the only recovery for a deleted machine log, but no rv command exposes it
-LiveEventBus.addSink  # UNWIRED: documented for rvd during ServiceRuntime.init, but rvd registers no sink; publish iterates an empty list
-AgentDefinitionStore.loadFromOperatorConfig  # UNWIRED: dead; WorkspaceHostProcess calls AgentDefinitionStore.load(from:) with an explicit directory
-AgentDefinitionStore.defaultConfigFile  # UNWIRED: dead; only loadFromOperatorConfig-style tests use it
-AllowOnceStore.processHomeConfigDirectory  # UNWIRED: documented as the production config dir but nothing in production calls it
-WorkspaceSessionSupervisor.invalidatePreparedLaunch  # UNWIRED: no cancel path invalidates a prepared launch explicitly; production relies on expiry only
-ServiceClient.liveFeed  # UNWIRED: LiveEventFeed (RVIPC) has no production consumer; no CLI command reads the live events channel through it
-WorkspacePublishOutcome.isContentPolicyRejection  # UNWIRED: documented as deciding when the volume is worth keeping, but WorkspaceSessionSupervisor never consults it
-EgressBinaryPolicy.sortedRules  # UNWIRED: documented as the deterministic audit order, but no audit/log path uses it
-SecretsRun.scanText  # UNWIRED: superseded; `rv secrets scan` runs SecretsScanTargets.run, so this renderer is dead
-SecretsRun.scanNotADirectory  # UNWIRED: superseded by SecretsScanTargets (`rv secrets scan`); dead
-RulePinStore.init  # UNWIRED: RulePinStore is never constructed in production; rule pins are not persisted through it
-FoundationModelsActionReviewer.init  # UNWIRED: the on-device FoundationModels reviewer is never constructed in production
-GraphQLRequestSummary.mutationFields  # UNWIRED: dead accessor; GitHubEdgeRules reads operations directly
-ActionReview.hasConflictingRationale  # UNWIRED: dead accessor; production switches on ActionReview.body
-JudgeNote.worried  # UNWIRED: dead accessor; TuneCommand compares action itself
-Argument.isHelp  # UNWIRED: dead accessor in the help grammar; only HelpGrammarSupport (tests) reads it
+ActionApprovalCeremonyService.principalLost  # parked: rvd pushes hostConnectionLost from XPCListener but nothing pushes agent death yet; resolveAndMatch notices death lazily (fails closed). Wiring needs an rvd runtime-finish hook
+NormalizeAgentRequest.normalizeAgentRequest  # parked: typed AgentRequest -> ProposedAction path (runtime-acceptance.md ID row); HookDoor evaluates the raw command, and switching it changes verdict inputs (needs corpus proof)
+AgentRequestBridge.agentRequest  # parked: HookRequest -> AgentRequest bridge for the same typed path as normalizeAgentRequest
+AgentInstanceRegistry.delegateChild  # parked: child-agent delegation, built and tested; no runtime path delegates yet
+EgressBinaryPinCache.pinExpected  # parked: SEC-1-2 policy-authored digest pin; waits for a policy field that names expected digests (the proxy denies anything unpinned meanwhile)
+TypedRuleStore.reinitializeMachineLog  # parked: the recovery runtime-boundary.md names for a deleted machine log; no rv command exposes it yet (until then the store refuses rather than re-minting)
+LiveEventBus.addSink  # parked: sink registration for rvd's live events; no sink is registered, so publish reaches only waiters
+ServiceClient.liveFeed  # parked: client side of the live events channel; no CLI command reads it yet
+WorkspaceSessionSupervisor.invalidatePreparedLaunch  # parked: explicit cancel of a prepared launch; production relies on its expiry, which fails closed
+WorkspacePublishOutcome.isContentPolicyRejection  # parked: classifies a publish refusal as content policy; the supervisor does not yet use it to decide whether to keep the volume
+Isolation.compileIsolationPlan  # pure compiler and test fixture builder for IsolationPlan (11 test files); production builds contained plans through ContainedPlan.isolationPlan() with the same firstSliceContained guarantees
+Isolation.compileContainedIsolation  # pure compiler for ContainedIsolation, as compileIsolationPlan; IsolationPlanTests pins its refusals
+IsolationPlan.containedIsolation  # pure narrowing of a compiled plan to the contained door; tests use it to check plans fail closed
+RulePinStore.init  # parked on purpose: ruleSaveResult (ApprovalRuntime) returns authorizationDenied until an authenticated host channel exists; this is the store it will save through
+FoundationModelsActionReviewer.init  # parked: on-device FoundationModels reviewer (docs/plans/laya-guard-model-plan.md); no reviewer selection constructs it yet
 
 EvaluationResult.pendingAction  # UNWIRED: dead since the plain stop (18 Dec): hooks file no pending asks; only RulePinningTests read it; delete with the ask store
 HookAuthorization.shouldRecordPending  # UNWIRED: dead since the plain stop (18 Dec): hooks file no pending asks; delete with the ask store
@@ -185,5 +163,4 @@ OwnedPaths.piPackageManifest  # Test view of the Pi package layout; HostArtifact
 OwnedPaths.piPackageContext  # Test view of the Pi package layout; HostArtifacts builds the same path from PiPackage.contextFileName (WiringPathsDriftTests checks they agree)
 OwnedPaths.piLegacyGuard  # Test view of the retired single-file Pi guard; production retires it via PiPackage.legacyGuardComponents in RVWiringPaths
 BoxAgentMode.noPromptFlag  # Public spec of which agents have a no-prompt flag; the launch plan uses startFlag directly (BoxPiTests pins Pi has none)
-LogViewModel.countLabel  # UNWIRED: rv log in rv ink (#733) prints its own run count line; the TUI log list should show this "20 of 25" label or it should go
 UnwrapChain.interpreterHeredocProgram  # the program alone (no commands after its terminator); production reads interpreterHeredocChain, the reading tests pin this narrower form

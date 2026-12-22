@@ -27,7 +27,7 @@ struct FileLockedJSONLStoreTimeoutTests {
         let ran = Atomic<Int>(0)
         let started = ContinuousClock.now
         // Another open of the lock file holds it, as another process would.
-        try ExclusiveFileLock.withLock(at: store.lockURL) {
+        _ = try ExclusiveFileLock.withLock(at: store.lockURL) {
             #expect(throws: FileLockedJSONLStoreError.lockFailed) {
                 try store.withLock(timeout: .milliseconds(60)) { ran.add(1, ordering: .relaxed) }
             }

@@ -22,8 +22,8 @@ struct MCPGlanceTests {
     static func row(
         _ name: String, _ status: MCPEntryStatus, host: MCPHost = .cursor, routedAs governed: String? = nil,
         command: String = "/usr/local/bin/rv mcp serve"
-    ) -> MCPRun.Row {
-        MCPRun.Row(
+    ) -> MCPInventoryReport.Row {
+        MCPInventoryReport.Row(
             host: host.rawValue, scope: "user", configPath: "/Users/chris/.cursor/mcp.json", name: name,
             status: status.rawValue, command: command, environmentNames: [], headerNames: [],
             plaintextCredentials: [],

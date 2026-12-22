@@ -7,6 +7,11 @@ import RVDomain
 /// scan: the command runs unless the scan hits, and a hit stops it with the
 /// reason returned.
 ///
+/// What a copy of the project does not hold counts too: a program whose
+/// text names a folder outside the project beside a write rv cannot place
+/// (`UnreadWriteScan`), and what only a remote or git itself holds (cloud
+/// resources, databases, stashes).
+///
 /// The scan reads the whole text, program bodies and string literals
 /// included, so it is broad on purpose: a word in a string counts as much
 /// as a call. Text past `maxScanned` is not read, which is a hit: nothing
@@ -15,36 +20,64 @@ public enum HardStopScan {
     /// Bytes read at most; past this the scan reports `tooLong`.
     public static let maxScanned = 256 * 1024
 
-    /// The first hard stop in `text`, or nil when none shows.
-    public static func hit(in text: String) -> String? {
+    /// The first hard stop in `text`, or nil when none shows. `project` is
+    /// the repository a copy is kept of; with none, only the temp folders
+    /// and relative paths count as inside.
+    public static func hit(in text: String, project: UnreadProject? = nil) -> String? {
         guard text.utf8.count <= maxScanned else { return "too long to read" }
-        let range = NSRange(text.startIndex..., in: text)
+        do throws(PatternCompileError) {
+            if let reason = try hit(in: text, checks: checks) { return reason }
+            if let reason = try hit(in: spokenAsShell(text), checks: remoteChecks) { return reason }
+        } catch {
+            return "the scan could not run"
+        }
+        let scan = UnreadWriteScan(text, project: project)
+        return scan.writesOutside || scan.mayReachOutside ? "changes files outside the project" : nil
+    }
+
+    /// What `text` may change in the project, for the copy kept before it
+    /// runs.
+    public static func writes(in text: String, project: UnreadProject?) -> UnreadWrites {
+        UnreadWriteScan(text, project: project).writes
+    }
+
+    /// `text` with a program's argument lists read as the command they run:
+    /// `['terraform', 'destroy']` as `terraform destroy`.
+    private static func spokenAsShell(_ text: String) throws(PatternCompileError) -> String {
+        try EngineRegex.spokenMark.replacing(
+            in: try EngineRegex.spokenListComma.replacing(in: text, with: " "), with: " ")
+    }
+
+    private static func hit(in text: String, checks: [Check]) throws(PatternCompileError) -> String? {
         for check in checks {
-            guard let pattern = check.pattern else { return "the scan could not run" }
-            if pattern.firstMatch(in: text, range: range) != nil {
-                if let with = check.with {
-                    guard let second = with else { return "the scan could not run" }
-                    if second.firstMatch(in: text, range: range) == nil { continue }
-                }
-                return check.reason
-            }
+            guard try check.pattern.firstMatch(in: text) != nil else { continue }
+            if let second = check.with, try second.firstMatch(in: text) == nil { continue }
+            return check.reason
         }
         return nil
     }
 
+    /// Every pattern the scan reads with, for `EngineRegex.catalog`: a
+    /// check's reason, where it stands, and the pattern.
+    static var catalog: [(name: String, regex: EngineRegex)] {
+        (checks + remoteChecks).enumerated().flatMap { index, check in
+            [("hardStop \(index) \(check.reason)", check.pattern)]
+                + (check.with.map { [("hardStop \(index) \(check.reason), with", $0)] } ?? [])
+        }
+    }
+
     private struct Check {
         let reason: String
-        let pattern: NSRegularExpression?
+        let pattern: EngineRegex
         /// A second pattern the text must also hold, when the first alone
         /// is common in harmless code (`base64` decoding, network calls).
-        let with: NSRegularExpression??
+        let with: EngineRegex?
 
+        /// `^` and `$` match at every line, not only the text's ends.
         init(_ reason: String, _ pattern: String, with second: String? = nil) {
             self.reason = reason
-            // swallow: a constant pattern; a nil pattern makes `hit` report a hit.
-            self.pattern = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
-            // swallow: as above.
-            with = second.map { try? NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
+            self.pattern = EngineRegex("(?m:\(pattern))")
+            with = second.map { EngineRegex("(?m:\($0))") }
         }
     }
 
@@ -131,7 +164,7 @@ public enum HardStopScan {
             #"(?:python[0-9.]*|pypy[0-9.]*|node|ruby|irb|perl|php)\s+(?:-[A-Za-z]+\s+)*-[A-HJ-Za-hj-z]*i\b"#),
         Check(
             "runs code rv cannot see",
-            #"(?:python[0-9.]*|pypy[0-9.]*|node|ruby|perl|php|bash|zsh|dash|ksh|sh)\b[^\n|;&]*\s(?:-c|-e|--eval|-p|--print)\s+["']?\$"#),
+            #"(?:python[0-9.]*|pypy[0-9.]*|node|ruby|perl|php|bash|zsh|dash|ksh|sh)\b[^\n|;&]*\s(?:-[A-Za-z]*[ce]|--eval|-p|--print)\s+["']?\$"#),
         Check(
             "runs code rv cannot see",
             #"node\b[^\n|;&]*\s(?:-r|--require|--import|--loader|--experimental-loader)\s|\bimport\s*\(?\s*["'](?:\.{0,2}/|[^"'\n]*\.\./|data:|file:|https?:)|require\(\s*["'](?:\.{0,2}/|[^"'\n]*\.\./)"#),
@@ -169,4 +202,52 @@ public enum HardStopScan {
         // a copy (Chris, 21 Dec 2026). What it feeds still has to clear the
         // checks above (`kill -9 $((n-2))`, `rm` of a value).
     ]
+
+    /// What only a remote, a database or git's own store holds: no copy of
+    /// the working tree brings it back. Read over `spokenAsShell`, so the
+    /// shell and the argument-list spelling are one. The verbs are the
+    /// packs' (`cloud.*`, `infrastructure.*`, `kubernetes.*`, `database.*`,
+    /// `storage.*`, `platform.*`), which are off by default and which a
+    /// program rv cannot read never meets.
+    private static let remoteChecks: [Check] = [
+        Check(
+            "destroys infrastructure",
+            #"\b(?:terraform|tofu|terragrunt|atmos|pulumi|cdk|cdktf|sst|serverless|helmfile|vagrant)\b[^\n;&|]*\b(?:destroy|taint|force-unlock|state\s+(?:rm|mv|delete)|workspace\s+delete|stack\s+rm|(?:apply|up)\b[^\n;&|]*\s(?:--?auto-approve|-y|--yes))\b"#),
+        Check(
+            "deletes cluster resources",
+            #"\bkubectl\b[^\n;&|]*\b(?:delete|drain|replace\b[^\n;&|]*\s--force|scale\b[^\n;&|]*\s--replicas=0)\b|\bhelm\b[^\n;&|]*\b(?:uninstall|delete|rollback)\b"#),
+        Check(
+            "deletes cloud resources",
+            #"\baws\b[^\n;&|]*\s(?:(?:batch-)?delete-\w|terminate-\w|schedule-key-deletion|deregister-\w|purge-\w|s3\s+(?:rb|rm|mv)\b|s3\s+sync\b[^\n;&|]*\s--delete)|\b(?:gcloud|az|gsutil|bq|doctl|flyctl|heroku|vercel|netlify|wrangler|supabase|firebase|hcloud|oci|pscale|neonctl|turso|kamal)\b[^\n;&|]*[\s:](?:delete|destroy|remove|rm|rb|purge|reset|prune)\b|\bgh\s+(?:repo|release|secret|variable|gist|issue|cache|ssh-key|label|run|codespace)\s+(?:delete|remove)\b|\bgh\s+api\b[^\n;&|]*\bDELETE\b"#),
+        Check(
+            "deletes containers' data",
+            #"\b(?:docker|podman)\b[^\n;&|]*\s(?:prune|volume\s+rm|rmi\s|rm\s+[^\n;&|]*-[a-z]*[fv]|down\b[^\n;&|]*\s(?:-v|--volumes))\b"#),
+        Check(
+            "drops or resets a database",
+            #"\bdrop(?:db|user)\s|\bmysqladmin\b[^\n;&|]*\bdrop\b|\bredis-cli\b[^\n;&|]*\b(?i:flushall|flushdb|del|unlink)\b|\bmongorestore\b[^\n;&|]*--drop|\b(?:rails|rake|prisma|sequelize|knex|alembic|diesel|artisan|manage\.py)\b[^\n;&|]*\b(?:db:(?:drop|reset|purge|rollback|migrate:\w+)|migrat(?:e|ion)\s+(?:reset|down|redo)|db\s+push|migrate:(?:fresh|reset|rollback|down)|downgrade|flush|reset_db|database\s+(?:drop|reset))\b"#),
+        // SQL counts beside anything that sends it, not in a file's text.
+        Check(
+            "drops or empties a table",
+            #"\b(?i:DROP\s+(?:DATABASE|SCHEMA|TABLE|USER|ROLE|KEYSPACE|VIEW|MATERIALIZED)|TRUNCATE\s+TABLE)\s|\bTRUNCATE\s+\w|(?i:\bDELETE\s+FROM\s+[\w.`]+)\s*(?:;|$)|\b(?i:flushall|flushdb)\b|\bdropDatabase\b|\bdropCollection\b|\bdelete(?:Many|_many)\s*\{\s*\}|\bdrop_(?:all|database|collection|table)\b"#,
+            with: #"execut|\.query\b|\.raw\b|\bcursor\b|\bpsql\b|\bmysql\b|\bsqlite3?\b|\bmongo|\bredis|\bpymongo\b|sqlalchemy|\bengine\b|subprocess|child_process"#),
+        // A client library's delete call.
+        Check(
+            "deletes cloud resources",
+            #"\bboto3\b|aws-sdk|google\.cloud|@google-cloud|googleapiclient|\bazure\.|\bpymongo\b|\bMongoClient\b|\bredis\b|\bkubernetes\b|\bstripe\b|firebase|supabase|octokit|\bgithub\b"#,
+            with: #"\.(?:delete|terminate|purge|destroy|drop|empty|flush)\w*\s|\bDelete\w+Command\b|\bremove_(?:one|all|user|bucket|object)"#),
+        Check(
+            "sends a delete to a server",
+            #"\b(?:requests|httpx|axios|session|client)\.delete\s|\bmethod\s*[:=]\s*DELETE\b|\bcurl\b[^\n;&|]*\s(?:-X|--request)[\s=]*DELETE\b"#),
+        // git's own store: stashes, reflog, other worktrees, the remote.
+        Check(
+            "throws away what git keeps",
+            #"\bgit\b[^\n;&|]*\s(?:reset\b[^\n;&|]*\s--(?:hard|merge|keep)|stash\s+(?:drop|clear)|reflog\s+(?:expire|delete)|gc\b[^\n;&|]*\s--prune|update-ref\b[^\n;&|]*\s-d|worktree\s+remove\b[^\n;&|]*\s(?:--force|-f)|branch\b[^\n;&|]*\s-D|clean\b[^\n;&|]*\s-[A-Za-z]*f|push\b[^\n;&|]*\s(?:--force[\w-]*|--mirror|--prune|--delete|-f|-d|[+:]\w\S*))(?=[\s,;&|)}]|$)"#),
+    ]
+}
+
+extension EngineRegex {
+    /// The `', '` between a program's list items.
+    static let spokenListComma = EngineRegex(#"\\?["']\s*,\s*\\?["']"#)
+    /// A quote, bracket or backslash the shell spelling does not have.
+    static let spokenMark = EngineRegex(#"[\\"'\[\]()]"#)
 }
