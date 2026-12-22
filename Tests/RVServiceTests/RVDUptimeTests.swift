@@ -45,6 +45,14 @@ struct RVDUptimeTests {
         #expect(uptime.missed == 1)
     }
 
+    /// `rv observe on` let a stop rvd sent run (the budget stop): answered.
+    @Test func aStopObserveLetRunIsNoMiss() {
+        let ran = HookMissNote(
+            at: Int64(Self.now.timeIntervalSince1970) - 60, agent: "claude", reason: HookMissNote.observeRan)
+        let uptime = RVDUptime.make(events: [Self.calls(10, hoursAgo: 1)], misses: [ran], now: Self.now)
+        #expect(uptime.line == "rvd, last 7 days: 100%")
+    }
+
     @Test func aMissNeverReadsAsAHundredPercent() {
         let uptime = RVDUptime(answered: 999_999, missed: 1)
         #expect(uptime.percentText == "99.99%")

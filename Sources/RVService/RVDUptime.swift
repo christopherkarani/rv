@@ -41,7 +41,8 @@ public struct RVDUptime: Equatable, Sendable {
         let until = Int64(now.timeIntervalSince1970.rounded(.down)) + 60
         return RVDUptime(
             answered: summary.calls,
-            missed: misses.filter { $0.at >= from && $0.at <= until }.count,
+            // A stop rvd sent that `rv observe on` let run was answered.
+            missed: misses.filter { $0.at >= from && $0.at <= until && $0.reason != HookMissNote.observeRan }.count,
             stalls: summary.stalls,
             selfRestarts: summary.hangExits,
             unexpectedExits: summary.uncleanEnds

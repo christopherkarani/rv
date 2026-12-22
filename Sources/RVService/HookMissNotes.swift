@@ -42,7 +42,9 @@ public struct HookMissNote: Codable, Equatable, Sendable {
     }
 
     /// The C hook's and `HookObserveAll`'s note for a call rvd stopped
-    /// that `rv observe on` let run.
+    /// that `rv observe on` let run. rvd did answer it: the budget stop
+    /// (`SpendGate`), or an rvd past its own deadline or older than the
+    /// switch. Doctor lists it apart and `RVDUptime` counts no miss.
     public static let observeRan = "rv.observe/ran"
 
     /// The agent wrappers' notes for a call that ran while observing
