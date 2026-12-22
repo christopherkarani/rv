@@ -60,7 +60,13 @@ extension SecretPathGuard {
     /// part rv cannot place (a variable, substitution, glob, `..`, a
     /// recursive grep, another program, a redirect, a relative `cd`) keeps
     /// the whole command as it was.
-    static func blankingRVConfigCD(_ segments: [String], in view: String, atTop: TopLevelSegments = .none) -> String {
+    ///
+    /// `allShapes` false: the region reads as in build 35 (5f7cb066):
+    /// plain heads, its readers and names, no loop, find reader or find
+    /// grouping (`RVFolderReadRelaxation.older`).
+    static func blankingRVConfigCD(
+        _ segments: [String], in view: String, atTop: TopLevelSegments = .none, allShapes: Bool = true
+    ) -> String {
         guard view.contains("cd") else { return view }
         var blanked = view
         for (index, segment) in segments.enumerated() {
@@ -69,7 +75,9 @@ extension SecretPathGuard {
                   let folder = rvConfigFolderRest(words[1].lexeme),
                   let range = boundedRange(of: segment, in: blanked),
                   standsOutsideSubstitution(blanked[..<range.lowerBound]) || atTop.begins(segment),
-                  regionOnlyReads(segments[(index + 1)...], folder: folder, view: blanked, after: range.upperBound)
+                  regionOnlyReads(
+                      segments[(index + 1)...], folder: folder, view: blanked, after: range.upperBound,
+                      allShapes: allShapes)
             else { continue }
             var inSegment = String(blanked[range])
             if let found = boundedRange(of: words[1].lexeme, in: inSegment) {
@@ -100,7 +108,7 @@ extension SecretPathGuard {
     /// shell, so what follows is still judged as read in `folder` (and the
     /// scan judges it from the `cd`'s folder as well).
     private static func regionOnlyReads(
-        _ region: ArraySlice<String>, folder: String, view: String, after start: String.Index
+        _ region: ArraySlice<String>, folder: String, view: String, after start: String.Index, allShapes: Bool
     ) -> Bool {
         var loops: [String: [String]] = [:]
         var cursor = start
@@ -120,18 +128,21 @@ extension SecretPathGuard {
             let findEnds = next.map { "!-(),\\'\"{}+".contains($0.first ?? " ") == false } ?? true
             // `find . \( -name a -o -name b \)`: find's own grouping words,
             // which the matching view may spell bare (`find . ( -name a )`).
-            let core = blankingFindGroups(droppingPlainInput(
+            let core = (allShapes ? blankingFindGroups : { $0 })(droppingPlainInput(
                 trimmed.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: "")
                     .replacingOccurrences(of: "\\(", with: "  ").replacingOccurrences(of: "\\)", with: "  ")))
             // A find's own `{}` and `\;` end its `-exec` clause.
-            let shellText = core.hasPrefix("find ")
+            let shellText = allShapes && core.hasPrefix("find ")
                 ? core.replacingOccurrences(of: " {} ", with: "  ").replacingOccurrences(of: "\\;", with: "  ")
                     .replacingOccurrences(of: " {}", with: " ")
                 : core
             guard shellText.contains(where: { "`()<>{};&\n".contains($0) }) == false else { return false }
             if core.allSatisfy(\.isWhitespace) { continue }
             for stage in core.split(separator: "|", omittingEmptySubsequences: false) {
-                switch stageReads(String(stage), folder: folder, findEnds: findEnds, view: view, loops: &loops) {
+                let reading = allShapes
+                    ? stageReads(String(stage), folder: folder, findEnds: findEnds, view: view, loops: &loops)
+                    : olderStageReads(String(stage), folder: folder)
+                switch reading {
                 case .reads: continue
                 case .leaves:
                     if let placed, leavesForGood(placed, in: view) { return true }
@@ -246,6 +257,46 @@ extension SecretPathGuard {
                     let inside = folder.isEmpty ? operand : folder + "/" + operand
                     guard isReadableRVConfigName(inside) else { return .other }
                 }
+            }
+            return .reads
+        default:
+            return .other
+        }
+    }
+
+    /// The readers a build 35 region took (5f7cb066).
+    private static let olderContentReaders: Set<String> = [
+        "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "cut", "sort", "uniq", "tr", "column",
+        "shasum", "sha256sum", "md5", "md5sum",
+    ]
+
+    /// `stageReads` as build 35 read a stage: a plain head, no loop, a
+    /// `find` that only lists, and only names build 35 read
+    /// (`isOlderRVConfigName`).
+    private static func olderStageReads(_ stage: String, folder: String) -> StageReading {
+        let words = ShellPipeline.tokenize(stage)
+        guard let head = words.first, head.wasQuoted == false else { return .other }
+        let operands = words.dropFirst().map(\.lexeme)
+        let plain = operands.allSatisfy { $0.contains(where: { "$`".contains($0) }) == false }
+        switch head.lexeme {
+        case "cd":
+            var loops: [String: [String]] = [:]
+            return stageReads(stage, folder: folder, findEnds: true, view: stage, loops: &loops)
+        case let name where cdPrinters.contains(name):
+            return .reads
+        case let name where cdListers.contains(name):
+            return plain ? .reads : .other
+        case "find":
+            return plain && findOnlyLists(operands) ? .reads : .other
+        case let name where olderContentReaders.contains(name):
+            if ["grep", "egrep", "fgrep"].contains(name), operands.contains(where: isRecursiveGrepFlag) { return .other }
+            if name == "sort", operands.contains(where: { $0.hasPrefix("-o") || $0.hasPrefix("--o") }) { return .other }
+            if name == "uniq", operands.filter({ $0.hasPrefix("-") == false }).count > 1 { return .other }
+            for operand in operands where operand.hasPrefix("-") == false {
+                // A name spelled from home or `/` is the scan's own.
+                if operand.hasPrefix("/") || operand.hasPrefix("~") { continue }
+                let inside = folder.isEmpty ? operand : folder + "/" + operand
+                guard isReadableRVConfigName(inside), isOlderRVConfigName(inside) else { return .other }
             }
             return .reads
         default:

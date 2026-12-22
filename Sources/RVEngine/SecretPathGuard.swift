@@ -48,14 +48,14 @@ enum SecretPathGuard {
         resolution: SecretPathResolution? = nil,
         exempts: SecretPathExemption? = nil,
         topLevel: [String]? = nil,
-        relaxesRVReads: Bool = true,
+        relaxation: RVFolderReadRelaxation = .all,
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         guard !catalog.rules.isEmpty else { return nil }
         let view = matchingView.rawValue
         if let hit = firstHit(
             inView: view, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
-            exempts: exempts, topLevel: topLevel, relaxesRVReads: relaxesRVReads, memo: &memo)
+            exempts: exempts, topLevel: topLevel, relaxation: relaxation, memo: &memo)
         {
             return hit
         }
@@ -68,7 +68,7 @@ enum SecretPathGuard {
         let dequoted = String(view.map { $0 == "'" || $0 == "\"" ? " " : $0 })
         return firstHit(
             inView: dequoted, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
-            exempts: exempts, relaxesRVReads: relaxesRVReads, memo: &memo)
+            exempts: exempts, relaxation: relaxation, memo: &memo)
     }
 
     private static func firstHit(
@@ -78,7 +78,7 @@ enum SecretPathGuard {
         resolution: SecretPathResolution?,
         exempts: SecretPathExemption?,
         topLevel: [String]? = nil,
-        relaxesRVReads: Bool = true,
+        relaxation: RVFolderReadRelaxation = .all,
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         var view = matchingView
@@ -86,18 +86,22 @@ enum SecretPathGuard {
             // Read with each run-time date written as the digits it prints
             // (`decisions/$(date +%F).jsonl`); only what the readers blank
             // comes back, the rest stays as typed.
-            let dated = writingRunTimeDates(view)
-            let atTop = TopLevelSegments(view: dated, pieces: (topLevel ?? []).map(writingRunTimeDates))
+            // Dates are written out only where every relaxation applies.
+            let allShapes = relaxation == .all
+            let dated = allShapes ? writingRunTimeDates(view) : view
+            let atTop = TopLevelSegments(
+                view: dated, pieces: allShapes ? (topLevel ?? []).map(writingRunTimeDates) : (topLevel ?? []))
             var read = dated
             // A command that moves `~` or a reader's name (`for HOME in
-            // …`, `PATH=…`, a function), or that the rv-folder gate refuses
-            // (`relaxesRVReads`, `RVFolderReadGate`), reads nothing as rv's
-            // folder and blanks no listing.
-            if relaxesRVReads, readersAreTrusted(dated) {
+            // …`, `PATH=…`, a function), or holds a carrier (`relaxation`,
+            // `RVFolderReadGate.carrier(in:)`), reads nothing as rv's
+            // folder and blanks no listing. One the gate refuses gets
+            // build 35's relaxations only (`allShapes` false).
+            if relaxation != .none, readersAreTrusted(dated) {
                 read = blankingUnconsumedListings(memo.segments(of: read), in: read, atTop: atTop)
-                read = blankingReadableRVLogs(memo.segments(of: read), in: read, atTop: atTop)
-                read = blankingRVConfigCD(memo.segments(of: read), in: read, atTop: atTop)
-                read = blankingRVConfigForLoops(memo.segments(of: read), in: read, atTop: atTop)
+                read = blankingReadableRVLogs(memo.segments(of: read), in: read, atTop: atTop, allShapes: allShapes)
+                read = blankingRVConfigCD(memo.segments(of: read), in: read, atTop: atTop, allShapes: allShapes)
+                if allShapes { read = blankingRVConfigForLoops(memo.segments(of: read), in: read, atTop: atTop) }
             }
             view = dated == view ? read : keepingBlanks(of: read, from: dated, in: view)
         }

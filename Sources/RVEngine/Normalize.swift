@@ -91,11 +91,18 @@ func applyRoleAwareQuotesDetailed(
     var rvSubcommandPending = false
     var rvReadsCommand = false
     let unquotedDataMaskSafe = tokens.contains { tokenHasShellMeta($0.lexeme) } == false
-    // Pack fix 4 applies only to a command the rv-folder gate passes
-    // (`RVFolderReadGate`): rv's verdict text then reaches no shell.
-    let rvHeadsTrusted = wholeCommand.map(RVFolderReadGate.allows) == true && rvHeadIsTrusted(wholeCommand ?? "")
-        && rvHeadIsTrusted(tokens.map(\.lexeme).joined(separator: " "))
     let rvHeadText = wholeCommand ?? tokens.map(\.lexeme).joined(separator: " ")
+    // Pack fix 4 applies only to a command with no carrier
+    // (`RVFolderReadGate.relaxation`): rv's verdict text then reaches no
+    // shell. A bare `rv` counts as in build 35; the heads added since
+    // (`isRVNamedHead`: rv-cli, a repo build, `$RV`) only where the gate
+    // passes as well.
+    let rvRelaxation = RVFolderReadGate.relaxation(rvHeadText)
+    let rvHeadsTrusted = rvRelaxation != .none && rvHeadIsTrusted(wholeCommand ?? "")
+        && rvHeadIsTrusted(tokens.map(\.lexeme).joined(separator: " "))
+    let rvVerdictHead: (String) -> Bool = { head in
+        rvRelaxation == .all ? isRVNamedHead(head, in: rvHeadText) : isLiteralRVHead(head)
+    }
 
     // The tokenizer splits on blanks only, so a separator glued to a word
     // (`cd /x; grep 'a|b' f`, `ls|grep 'p'`) never reaches the separator
@@ -126,7 +133,7 @@ func applyRoleAwareQuotesDetailed(
             case nil: commandBase = basename(head)
             }
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(head, in: rvHeadText)
+            rvSubcommandPending = rvHeadsTrusted && rvVerdictHead(head)
             continue
         }
         if tokens[index].wasAnsiC,
@@ -187,13 +194,13 @@ func applyRoleAwareQuotesDetailed(
                 if let command = next {
                     commandBase = command
                     sedScriptPending = (command == "sed")
-                    rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(decoded, in: rvHeadText)
+                    rvSubcommandPending = rvHeadsTrusted && rvVerdictHead(decoded)
                 }
                 continue
             }
             commandBase = basename(decoded)
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = rvHeadsTrusted && isRVNamedHead(decoded, in: rvHeadText)
+            rvSubcommandPending = rvHeadsTrusted && rvVerdictHead(decoded)
             continue
         }
 

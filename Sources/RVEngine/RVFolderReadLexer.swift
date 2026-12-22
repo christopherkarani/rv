@@ -35,11 +35,36 @@ struct RVFolderReadLexer {
     /// The simple commands of `raw`, or nil when `raw` holds syntax the
     /// gate refuses (see the type's comment).
     static func commands(_ raw: String) -> [SimpleCommand]? {
-        var lexer = RVFolderReadLexer(Array(raw))
+        var lexer = RVFolderReadLexer(Array(raw), tolerant: false)
         return lexer.run() ? lexer.commands : nil
     }
 
+    /// What a tolerant pass found that a simple command's words do not
+    /// show (`RVFolderReadGate.carrier(in:)`).
+    struct Findings: Equatable {
+        /// The text inside each `$(…)`, `$((…))`, `$[…]` and backquote.
+        var substitutions: [String] = []
+        /// Names a `${…}` edits or a zsh modifier or subscript follows
+        /// (`${d%/*}`, `$d:h`, `$d[1]`).
+        var editedNames: Set<String> = []
+        /// Bodies of heredocs whose delimiter is unquoted: they expand.
+        var expandingBodies: [String] = []
+    }
+
+    /// `commands`, for `RVFolderReadGate.carrier(in:)`: substitutions,
+    /// groups, subshells, `case` arms, `<>`, unquoted heredocs and edited
+    /// expansions are followed and noted in `Findings` instead of refused.
+    /// Still nil on `$_`, `$OLDPWD`, `~-`, `~+`, `~N`, a process
+    /// substitution, `${!…}`, a function definition (`f()`), or text a
+    /// shell would not parse: each of those is a carrier.
+    static func tolerantCommands(_ raw: String) -> (commands: [SimpleCommand], findings: Findings)? {
+        var lexer = RVFolderReadLexer(Array(raw), tolerant: true)
+        return lexer.run() ? (lexer.commands, lexer.findings) : nil
+    }
+
     private let chars: [Character]
+    private let tolerant: Bool
+    private var findings = Findings()
     private var index = 0
     private var commands: [SimpleCommand] = []
     private var current = SimpleCommand(piped: false)
@@ -47,10 +72,13 @@ struct RVFolderReadLexer {
     private var inWord = false
     private var pendingRedirect: RedirectKind?
     /// Heredoc delimiters whose bodies start at the next newline.
-    private var pendingHeredocs: [(delimiter: String, stripsTabs: Bool)] = []
+    private var pendingHeredocs: [(delimiter: String, stripsTabs: Bool, expands: Bool)] = []
     private var heredocStripsTabs = false
 
-    private init(_ chars: [Character]) { self.chars = chars }
+    private init(_ chars: [Character], tolerant: Bool) {
+        self.chars = chars
+        self.tolerant = tolerant
+    }
 
     private func peek(_ offset: Int = 1) -> Character? {
         index + offset < chars.count ? chars[index + offset] : nil
@@ -66,8 +94,8 @@ struct RVFolderReadLexer {
         pendingRedirect = nil
         if kind == .heredoc {
             // Only a quoted delimiter keeps the body from expanding.
-            guard word.quoted, word.text.isEmpty == false else { return false }
-            pendingHeredocs.append((word.text, heredocStripsTabs))
+            guard word.quoted || tolerant, word.text.isEmpty == false, word.expands == false else { return false }
+            pendingHeredocs.append((word.text, heredocStripsTabs, word.quoted == false))
         }
         current.redirects.append(Redirect(kind: kind, target: word))
         return true
@@ -126,8 +154,23 @@ struct RVFolderReadLexer {
         case "$":
             inWord = true
             return dollar(inDouble: false)
-        case "`", "(", ")":
-            return false
+        case "`":
+            guard tolerant else { return false }
+            return backquoted()
+        case "(":
+            // `f()` or `f ()` defines a function: a reader's name may get
+            // another body.
+            // `(…)` is a subshell or a group of conditions, `a=(…)` a list.
+            guard tolerant, inWord ? word.text.last == "=" : (current.words.last.map {
+                $0.quoted == false && ["do", "then", "else", "{", "!", "if", "while", "until"].contains($0.text)
+            } ?? true)
+            else { return false }
+            index += 1
+            return endCommand(nextPiped: false)
+        case ")":
+            guard tolerant else { return false }
+            index += 1
+            return endCommand(nextPiped: false)
         case "~":
             if word.text.isEmpty || word.text.last == "=" || word.text.last == ":",
                let next = peek(), next == "-" || next == "+" || next.isNumber
@@ -139,7 +182,11 @@ struct RVFolderReadLexer {
             index += 1
             return true
         case ";":
-            if peek() == ";" || peek() == "&" { return false }
+            if peek() == ";" || peek() == "&" {
+                guard tolerant else { return false }
+                index += peek(2) == "&" ? 3 : 2
+                return endCommand(nextPiped: false)
+            }
             index += 1
             return endCommand(nextPiped: false)
         case "&":
@@ -191,7 +238,10 @@ struct RVFolderReadLexer {
         if next == "(" { return false }
         if char == "<" {
             switch next {
-            case ">": return false
+            case ">":
+                guard tolerant else { return false }
+                index += 2
+                return startRedirect(.write)
             case "<":
                 if peek(2) == "<" {
                     index += 3
@@ -260,7 +310,7 @@ struct RVFolderReadLexer {
                 }
                 index += 2
             case "`":
-                return false
+                guard tolerant, backquoted() else { return false }
             case "$":
                 guard dollar(inDouble: true) else { return false }
             default:
@@ -282,17 +332,32 @@ struct RVFolderReadLexer {
         }
         switch next {
         case "(", "[":
-            return false
+            guard tolerant, let end = closing(from: index + 1) else { return false }
+            findings.substitutions.append(String(chars[(index + 2)..<(end - 1)]))
+            word.text += "$"
+            word.expands = true
+            index = end
+            return true
         case "{":
             var cursor = index + 2
             while cursor < chars.count, chars[cursor] != "}" { cursor += 1 }
             guard cursor < chars.count else { return false }
             let inner = String(chars[(index + 2)..<cursor])
-            guard Self.isPlainParameter(inner) else { return false }
+            if Self.isPlainParameter(inner) == false {
+                // `${#d}`, `${d%/*}`, `${d:-x}`: the name it edits, never
+                // `_`, `OLDPWD` or an indirection (`${!x}`).
+                let name = String(inner.drop(while: { $0 == "#" }).prefix(while: Self.isNameChar))
+                guard tolerant, inner.hasPrefix("!") == false, name.isEmpty == false,
+                      name != "_", name != "OLDPWD", Self.isPlainParameter(name) || name.allSatisfy(\.isNumber)
+                else { return false }
+                findings.editedNames.insert(name)
+                // An operand inside may hold a substitution of its own.
+                if inner.contains("$(") || inner.contains("`") { findings.substitutions.append(inner) }
+            }
             word.text += "${" + inner + "}"
             word.expands = true
             index = cursor + 1
-            return guardsAfterName()
+            return guardsAfterName(inner)
         case "'" where inDouble == false:
             index += 1
             return singleQuoted(from: index + 1, ansiC: true)
@@ -308,20 +373,75 @@ struct RVFolderReadLexer {
                 word.text += "$" + name
                 word.expands = true
                 index = cursor
-                return guardsAfterName()
+                return guardsAfterName(name)
             }
             word.text += "$" + String(next)
             word.expands = true
             index += 2
-            return next.isNumber ? guardsAfterName() : true
+            return next.isNumber ? guardsAfterName(String(next)) : true
         }
     }
 
     /// No `:` (a zsh modifier, `$1:h`) and no `[` (a zsh subscript) right
-    /// after an expansion.
-    private func guardsAfterName() -> Bool {
-        guard index < chars.count else { return true }
-        return chars[index] != ":" && chars[index] != "["
+    /// after an expansion; a tolerant pass notes the name as edited.
+    private mutating func guardsAfterName(_ name: String) -> Bool {
+        guard index < chars.count, chars[index] == ":" || chars[index] == "[" else { return true }
+        guard tolerant else { return false }
+        findings.editedNames.insert(name)
+        return true
+    }
+
+    /// A backquoted substitution starting at `index`, noted whole.
+    private mutating func backquoted() -> Bool {
+        var cursor = index + 1
+        var inner = ""
+        while cursor < chars.count, chars[cursor] != "`" {
+            if chars[cursor] == "\\", cursor + 1 < chars.count {
+                cursor += 1
+            }
+            inner.append(chars[cursor])
+            cursor += 1
+        }
+        guard cursor < chars.count else { return false }
+        findings.substitutions.append(inner)
+        inWord = true
+        word.text += "$"
+        word.expands = true
+        index = cursor + 1
+        return true
+    }
+
+    /// The index just past the bracket that closes the `(` or `[` at
+    /// `open`, skipping quoted text and escapes; nil when none does.
+    private func closing(from open: Int) -> Int? {
+        let opener = chars[open]
+        let closer: Character = opener == "(" ? ")" : "]"
+        var depth = 0
+        var cursor = open
+        while cursor < chars.count {
+            switch chars[cursor] {
+            case "\\":
+                cursor += 1
+            case "'":
+                cursor += 1
+                while cursor < chars.count, chars[cursor] != "'" { cursor += 1 }
+            case "\"":
+                cursor += 1
+                while cursor < chars.count, chars[cursor] != "\"" {
+                    if chars[cursor] == "\\" { cursor += 1 }
+                    cursor += 1
+                }
+            case opener:
+                depth += 1
+            case closer:
+                depth -= 1
+                if depth == 0 { return cursor + 1 }
+            default:
+                break
+            }
+            cursor += 1
+        }
+        return nil
     }
 
     /// A parameter name a gated command may expand: a plain name, never
@@ -338,6 +458,8 @@ struct RVFolderReadLexer {
         while let heredoc = pendingHeredocs.first {
             pendingHeredocs.removeFirst()
             var found = false
+            var body = ""
+            defer { if heredoc.expands { findings.expandingBodies.append(body) } }
             while index < chars.count {
                 var end = index
                 while end < chars.count, chars[end] != "\n" { end += 1 }
@@ -348,6 +470,7 @@ struct RVFolderReadLexer {
                     found = true
                     break
                 }
+                body += line + "\n"
             }
             guard found else { return false }
         }

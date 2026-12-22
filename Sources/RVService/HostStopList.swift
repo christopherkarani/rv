@@ -187,9 +187,10 @@ enum HostStopList {
               let read = reader.segmentVerdict,
               let split = DataHeredocs.interpreterPrograms(command.rawValue), split.programs.isEmpty == false,
               split.programs.allSatisfy({ ProgramSecretRead.names($0) == false }),
-              // The shell around the programs passes the same gate as any
-              // read of rv's folder: no carrier (`| xargs cat`, `$_`).
-              RVFolderReadGate.allowsShellParts(split.shell)
+              // The shell around the programs holds no carrier (`| xargs
+              // cat`, `$_`, `RVFolderReadGate.carrier(in:)`); its reads are
+              // then judged with the relaxation the engine gives them.
+              RVFolderReadGate.carrier(in: split.shell) == false
         else { return nil }
         let shell = ShellCommand(rawValue: split.shell)
         let verdict = read(shell)

@@ -1,13 +1,13 @@
 import Foundation
 import RVDomain
 
-/// The one gate every relaxation of rv's own folder passes before it
-/// applies: the rv-log, listing, loop, `cd` and box-folder blanking of the
-/// secret-path guard (`SecretPathDecider.readsRVFolderPlainly`), pack fix
-/// 4's `rv test|why '<danger>'` as data (`applyRoleAwareQuotesDetailed`),
-/// and the shell parts of a program that names only rv's logs
-/// (`HostStopList.programLogsShellVerdict`). When it refuses, the command
-/// is scanned as if those relaxations did not exist.
+/// The gate the rv-folder relaxations added after build 35 (5f7cb066) pass
+/// before they apply: run-time date log names, box-folder reads, loops
+/// over rv's folders, path-head readers, the new reader heads, find
+/// grouping and readers after a `cd`, and pack fix 4 for rv-cli, a repo
+/// build or `$RV` (`RVFolderReadRelaxation.all`). When it refuses, a
+/// command with no carrier (`carrier(in:)`) keeps build 35's relaxations
+/// (`.older`); one with a carrier is scanned as typed (`.none`).
 ///
 /// An allowlist, not a blocklist: two reviews of 22 Dec 2026 kept finding
 /// carriers that brought a blanked name or danger text back (`$_`,
@@ -17,21 +17,10 @@ import RVDomain
 /// joined by `;`, `&&`, `||`, `&` or a pipe into a reader, with no
 /// substitution, group, heredoc or name-moving word (`RVFolderReadLexer`).
 public enum RVFolderReadGate {
-    /// Whether rv's folder relaxations may apply to `command`, the raw
-    /// command an agent wrote (or one top-level part of it).
+    /// Whether every rv-folder relaxation may apply to `command`, the raw
+    /// command an agent wrote (or one top-level part of it), when it holds
+    /// no carrier either (`relaxation`).
     public static func allows(_ command: String) -> Bool {
-        allows(command, interpreterHeredocs: false)
-    }
-
-    /// `allows`, for the shell parts of a command whose heredoc programs
-    /// were taken out (`DataHeredocs.interpreterPrograms`): an interpreter
-    /// reading its program from a quoted heredoc (`python3 - <<'EOF'`)
-    /// counts as one more reader there.
-    public static func allowsShellParts(_ shell: String) -> Bool {
-        allows(shell, interpreterHeredocs: true)
-    }
-
-    static func allows(_ command: String, interpreterHeredocs: Bool) -> Bool {
         // zsh's tables of functions and aliases (`functions[tail]=…`) give
         // a reader's name another body, quoted or not.
         let lowered = command.lowercased()
@@ -40,7 +29,7 @@ public enum RVFolderReadGate {
         else { return false }
         var state = State()
         for simple in commands {
-            guard passes(simple, state: &state, interpreterHeredocs: interpreterHeredocs) else {
+            guard passes(simple, state: &state) else {
                 return false
             }
         }
@@ -162,9 +151,7 @@ public enum RVFolderReadGate {
         var literals: [String: String] = [:]
     }
 
-    private static func passes(
-        _ simple: RVFolderReadLexer.SimpleCommand, state: inout State, interpreterHeredocs: Bool
-    ) -> Bool {
+    private static func passes(_ simple: RVFolderReadLexer.SimpleCommand, state: inout State) -> Bool {
         var words = simple.words[...]
         var assigned: [(name: String, value: String?)] = []
         let assignsOnly = simple.words.allSatisfy { assignmentName($0) != nil }
@@ -200,9 +187,6 @@ public enum RVFolderReadGate {
         guard let program = words.first.flatMap(programName) else { return false }
         let operands = words.dropFirst().map(\.text)
         let heredoc = simple.redirects.contains { $0.kind == .heredoc }
-        if interpreterHeredocs, isInterpreter(program) {
-            return heredoc && simple.piped == false
-        }
         guard heredoc == false, simple.piped ? pipeReaders.contains(program) : readers.contains(program) else {
             return false
         }
@@ -232,16 +216,11 @@ public enum RVFolderReadGate {
         return RVFolderReadLexer.Word(text: value + rest, quoted: false, expands: false)
     }
 
-    private static func isInterpreter(_ program: String) -> Bool {
-        ["python", "pypy", "node", "ruby", "perl"].contains(where: { program.hasPrefix($0) })
-            && program.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." })
-    }
-
     /// The program a head runs: a bare name, a reader in a system program
     /// folder (`/usr/bin/tail`), or rv's own (`~/.local/bin/rv`,
     /// `.build/debug/rv`, read as `rv`). Nil for any other path, a quoted
     /// or expanded head, or a path to a shell word (`/usr/bin/cd`).
-    private static func programName(_ head: RVFolderReadLexer.Word) -> String? {
+    static func programName(_ head: RVFolderReadLexer.Word) -> String? {
         guard head.quoted == false, head.expands == false else { return nil }
         let text = head.text
         if text == "rv-cli" { return "rv" }
@@ -274,7 +253,7 @@ public enum RVFolderReadGate {
 
     // MARK: Operands
 
-    private static func operandsPass(_ program: String, _ operands: [String]) -> Bool {
+    static func operandsPass(_ program: String, _ operands: [String]) -> Bool {
         let options = operands.filter { $0.hasPrefix("-") }
         switch program {
         case "cd":

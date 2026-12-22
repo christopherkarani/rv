@@ -81,6 +81,37 @@ extension SecretPathGuard {
         "sed", "file", "dumpe2fs", "debugfs",
     ]
 
+    /// The readers of build 35 (5f7cb066), before the box-folder ones.
+    private static let olderLogReaders: Set<String> = [
+        "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "cut",
+        "shasum", "sha256sum", "md5", "md5sum", "stat", "ls", "du",
+    ]
+
+    /// Whether a readable log word (`isReadableRVLog`) names what build 35
+    /// read too (`isOlderRVConfigName`).
+    static func isOlderReadableRVLog(_ word: String) -> Bool {
+        guard let range = word.range(of: "/.config/rv/") else { return false }
+        return isOlderRVConfigName(String(word[range.upperBound...]))
+    }
+
+    /// Whether `rest`, a readable name inside rv's config folder
+    /// (`isReadableRVConfigName`), was one in build 35 as well: nothing in
+    /// the box folders but the kernel (`microvm/kernel`), no
+    /// `runtime-sessions.jsonl`, and past a log folder a glob only in the
+    /// last name. Chris's 22 Dec approval of the rest applies only where the
+    /// rv-folder gate passes (`RVFolderReadRelaxation.all`).
+    static func isOlderRVConfigName(_ rest: String) -> Bool {
+        let parts = rest.split(separator: "/").map { $0.lowercased() }
+        guard let first = parts.first else { return true }
+        if ["workspaces", "runtime-sessions.jsonl"].contains(first) { return false }
+        if first == "microvm" {
+            guard parts.count >= 2 else { return false }
+            guard parts[1] == "kernel" else { return false }
+        }
+        let past = first == "microvm" ? parts.dropFirst(2) : parts.dropFirst()
+        return past.dropLast().allSatisfy { part in part.contains(where: { "*?[]".contains($0) }) == false }
+    }
+
     /// Readers that print only in some shapes (`plainReaderFiles`).
     private static let shapedReaders: Set<String> = ["sed", "file", "dumpe2fs", "debugfs"]
 
@@ -91,13 +122,19 @@ extension SecretPathGuard {
     /// and every rv-config word in it names a readable log. One word that
     /// names anything else (`cat ~/.config/rv/box-landings.jsonl
     /// ~/.config/rv/mcp.json`) keeps the whole segment.
+    ///
+    /// `allShapes` false: only build 35's readers, heads and names count
+    /// (`olderLogReaders`, `isOlderRVConfigName`), for a command the
+    /// rv-folder gate refuses (`RVFolderReadRelaxation.older`).
     static func blankingReadableRVLogs(
-        _ segments: [String], in view: String, atTop: TopLevelSegments = .none
+        _ segments: [String], in view: String, atTop: TopLevelSegments = .none, allShapes: Bool = true
     ) -> String {
         var blanked = view
+        let programOf: (String) -> String = { allShapes ? readerProgram($0, in: view) : $0 }
+        let readers = allShapes ? logReaders : olderLogReaders
         for segment in segments {
             let words = ShellPipeline.tokenize(segment)
-            guard let head = words.first, head.wasQuoted == false, logReaders.contains(readerProgram(head.lexeme, in: view)),
+            guard let head = words.first, head.wasQuoted == false, readers.contains(programOf(head.lexeme)),
                   droppingPlainInput(
                       segment.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: ""))
                       .contains(where: { "`()<>".contains($0) }) == false,
@@ -108,7 +145,7 @@ extension SecretPathGuard {
             else { continue }
             // jq loads modules from its library path (`-L ~/.config`,
             // `import "rv/mcp" as $m`): any library word keeps the segment.
-            let program = readerProgram(head.lexeme, in: view)
+            let program = programOf(head.lexeme)
             if program == "jq", words.contains(where: { word in
                 word.lexeme.hasPrefix("-L") || word.lexeme.hasPrefix("--library-path")
                     || word.lexeme.contains("import") || word.lexeme.contains("include")
@@ -118,7 +155,9 @@ extension SecretPathGuard {
                 continue
             }
             let named = words.dropFirst().map(\.lexeme).filter { $0.contains(".config/rv") }
-            guard named.isEmpty == false, named.allSatisfy(isReadableRVLog) else { continue }
+            guard named.isEmpty == false, named.allSatisfy(isReadableRVLog),
+                  allShapes || named.allSatisfy(isOlderReadableRVLog)
+            else { continue }
             var inSegment = String(blanked[range])
             for word in named {
                 guard let found = boundedRange(of: word, in: inSegment) else { continue }
