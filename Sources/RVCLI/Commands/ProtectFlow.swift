@@ -53,6 +53,10 @@ enum ProtectFlow {
                 }
             case .noAnswer:
                 steps.finish { _ in .watched(ProtectProof.unanswered(home)) }
+                guard ProtectProof.isElsewhere(home) == false else {
+                    steps.detail("\(name) is saved in this HOME. \(ProtectProof.elsewhereNext)")
+                    return
+                }
                 steps.detail("\(name) is saved and starts the moment rvd is back.")
                 steps.line()
                 steps.line(ProtectRenderer.next("rv doctor", "find out why", ink))
@@ -166,6 +170,10 @@ enum ProtectFlow {
             steps.row("  \(observing ? ink.watched : ink.done) \(targets.count) on\(each)")
         }
         steps.line()
+        if unanswered, letThrough == false, ProtectProof.isElsewhere(home) {
+            steps.detail(ProtectProof.elsewhereNext)
+            return
+        }
         if letThrough || unanswered {
             steps.line(ProtectRenderer.next("rv doctor", letThrough ? "fix it" : "find out why", ink))
             if letThrough { throw ExitCode(1) }

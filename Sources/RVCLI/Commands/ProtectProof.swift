@@ -117,10 +117,19 @@ enum ProtectProof {
 #endif
     }
 
+    /// No rvd to ask because `HOME` isn't the login home: nothing is wrong
+    /// with rvd, so `rv doctor` is no help.
+    static func isElsewhere(_ home: HomeDirectory) -> Bool {
+        CLIProcess.context == nil && reachesRvd(of: home) == false
+    }
+
+    /// What helps when `isElsewhere`.
+    static let elsewhereNext = "Run it from your own home to test a stop."
+
     /// Why nothing was proven, after "◐".
     static func unanswered(_ home: HomeDirectory) -> String {
-        CLIProcess.context != nil || reachesRvd(of: home) ? "rvd isn't answering, so nothing is checked yet"
-            : "rvd reads your own home folder, not this HOME, so nothing is checked here"
+        isElsewhere(home) == false ? "rvd isn't answering, so nothing is checked yet"
+            : "rvd uses your own home, so nothing is tested here"
     }
 
     private static func poll(_ proven: () -> Bool) -> Bool {
