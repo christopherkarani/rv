@@ -88,14 +88,13 @@ extension SecretGateway {
 
     /// Applies the edge verdict: pass goes on, stop refuses, ask holds the
     /// request for a human, bound to exactly what the ask names, once.
-    func edge(
-        _ entry: Entry, token: String, client: Int32, method: String, route: GatewayRoute, basePath: String,
-        url: URL, target: String, headers: [(name: String, value: String)], body: Data, started: DispatchTime
-    ) -> EdgeOutcome {
+    func edge(_ admitted: GatewayAdmitted, _ call: GatewayCall, body: Data, client: Int32) -> EdgeOutcome {
+        let entry = admitted.spend.entry
+        let method = call.sent.method
         // A push rule (`github-push`, the box's git binding) is spent only
         // where the edge rules read the push: with no table, refuse it.
         if entry.edge == nil, entry.rules.contains(where: \.allowsGitPush),
-            Self.isGitPush(method: method, remainder: route.remainder)
+            Self.isGitPush(method: method, remainder: call.route.remainder)
         {
             return .refuse(.outsideAllowRules)
         }
@@ -104,11 +103,12 @@ extension SecretGateway {
             return .refuse(.outsideAllowRules)
         }
         guard let (verdict, push) = Self.edgeVerdict(
-            entry, method: method, route: route, basePath: basePath, headers: headers, body: body)
+            entry, method: method, route: call.route, basePath: admitted.spend.basePath,
+            headers: call.forwardable.headers, body: body)
         else { return .proceed(held: false, log: nil) }
         func refuse(_ refusal: GatewayRefusal, line: String) -> EdgeOutcome {
             guard let push else { return .refuse(refusal) }
-            answerPush(client, push: push, refusal: refusal, line: line, entry: entry, method: method, route: route, started: started)
+            answerPush(client, push: push, refusal: refusal, line: line, entry: entry, call: call)
             return .answered
         }
         switch verdict {
@@ -117,9 +117,7 @@ extension SecretGateway {
         case .stop(let reason):
             return refuse(.edgeStopped, line: "stopped: \(reason). No approval can allow this.")
         case .ask(let ask):
-            switch edgeApproval(entry, token: token, ask: ask, method: method, url: url, route: route,
-                basePath: basePath, target: target, headers: headers, body: body)
-            {
+            switch edgeApproval(ask, admitted, call, body: body) {
             case nil: return .proceed(held: true, log: "edge ask approved: \(ask.summary)")
             case .approvalPending?:
                 return refuse(.approvalPending, line: "waiting for your OK: \(ask.summary). Approve it in rv, then run the same command again.")
@@ -143,38 +141,40 @@ extension SecretGateway {
     /// Files (or finds) the approval for `ask` and waits for it, like an
     /// `approve` rule does. A ref-update ask binds the tuples, not the pack
     /// bytes, so the retried push matches. Nil means approved and consumed.
-    func edgeApproval(
-        _ entry: Entry, token: String, ask: EdgeAsk, method: String, url: URL, route: GatewayRoute, basePath: String,
-        target: String, headers: [(name: String, value: String)], body: Data
+    private func edgeApproval(
+        _ ask: EdgeAsk, _ admitted: GatewayAdmitted, _ call: GatewayCall, body: Data
     ) -> GatewayRefusal? {
+        let entry = admitted.spend.entry
         guard let approver = entry.approver, let subject = approver.subject(), subject.agent?.isUsable == true else {
             return .approvalUnavailable
         }
         let shown = SecretRequestAction.Header(name: "x-rv-edge", value: String(ask.summary.prefix(Self.shownHeaderBytes * 2)))
-        let path = basePath + SecretPlaceholder.redactedPath(route.remainder)
+        let host = admitted.url.host ?? ""
+        let path = admitted.spend.basePath + SecretPlaceholder.redactedPath(call.route.remainder)
         let action: SecretRequestAction
         if let canonical = ask.binding.canonical {
             // Bound to the tuples: no target query, body bytes or headers.
             let bound = RVDigest.sha256Hex(Array(canonical.utf8))
             action = SecretRequestAction(
-                secret: entry.secret, method: method, host: url.host ?? "", path: path,
+                secret: entry.secret, method: call.sent.method, host: host, path: path,
                 targetSHA256: RVDigest.sha256Hex(Array(path.utf8)), bodySHA256: bound, bodyBytes: 0,
                 headersSHA256: bound, operationHeaders: [shown])
         } else {
-            let bound = Self.requestHeaders(headers)
+            let bound = Self.requestHeaders(call.forwardable.headers)
             action = SecretRequestAction(
-                secret: entry.secret, method: method, host: url.host ?? "", path: path,
-                targetSHA256: RVDigest.sha256Hex(Array(target.utf8)), bodySHA256: RVDigest.sha256Hex(Array(body)),
+                secret: entry.secret, method: call.sent.method, host: host, path: path,
+                targetSHA256: RVDigest.sha256Hex(Array(call.sent.target.utf8)), bodySHA256: RVDigest.sha256Hex(Array(body)),
                 bodyBytes: body.count, headersSHA256: bound.sha256, operationHeaders: [shown] + bound.operation)
         }
-        return fileApproval(action, token: token, approver: approver, subject: subject, policy: "edge: \(ask.summary)")
+        return fileApproval(
+            action, token: admitted.spend.token, approver: approver, subject: subject, policy: "edge: \(ask.summary)")
     }
 
     /// Writes git's own answer to a held or refused push, so `git push`
     /// prints `remote: rv: ...` and `! [remote rejected] … (… by rv …)` instead of "HTTP 403".
     private func answerPush(
         _ client: Int32, push: GitReceivePackRequest, refusal: GatewayRefusal, line: String, entry: Entry,
-        method: String, route: GatewayRoute, started: DispatchTime
+        call: GatewayCall
     ) {
         let reason: String
         switch refusal {
@@ -184,10 +184,10 @@ extension SecretGateway {
         }
         let body = GitReceivePackReply.rejection(of: push, reason: reason, messages: [line])
         let record = SecretUseRecord(
-            secret: entry.secret, runtime: entry.runtime, upstreamHost: nil, method: method,
-            path: SecretPlaceholder.redactedPath(route.remainder), status: 200, upstreamStatus: nil, activity: .refused,
+            secret: entry.secret, runtime: entry.runtime, upstreamHost: nil, method: call.sent.method,
+            path: SecretPlaceholder.redactedPath(call.route.remainder), status: 200, upstreamStatus: nil, activity: .refused,
             refusal: refusal, reason: line, surfaces: [], fingerprint: nil, responseBytes: body.count,
-            durationMilliseconds: Int((DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000),
+            durationMilliseconds: Self.milliseconds(since: call.started),
             stage: .complete)
         _ = audit(record)
         let head = "HTTP/1.1 200 OK\r\nContent-Type: \(GitReceivePackReply.contentType)\r\nCache-Control: no-cache\r\n"

@@ -152,7 +152,7 @@ public final class SecretGateway: @unchecked Sendable {
     /// on a descriptor `relocateDescriptor` has just closed.
     static let socketFloor: Int32 = 64
 
-    private let transport: SecretUpstreamTransport
+    let transport: SecretUpstreamTransport
     private let peers: GatewayPeerCheck
     /// Returns false when the record did not land; a forward record that
     /// does not land stops the request.
@@ -174,7 +174,7 @@ public final class SecretGateway: @unchecked Sendable {
     var requestedPort = 0  // what `start` binds (0: any); `start(preferring:)` sets it under `lock`
     /// Bumped by `stop`: a `start` still binding when `stop` ran must not publish its listener.
     private var lifecycleGeneration = 0
-    private let slots = DispatchSemaphore(value: SecretGateway.maximumConnections)
+    let slots = DispatchSemaphore(value: SecretGateway.maximumConnections)
     private let outsiderSlots = DispatchSemaphore(value: SecretGateway.outsiderConnections)
     private let classifiers = DispatchSemaphore(value: SecretGateway.classifyingConnections)
     /// Bounds the audit records of outsiders' refusals that present no live
@@ -595,27 +595,24 @@ public final class SecretGateway: @unchecked Sendable {
         let started = DispatchTime.now()
         let early = classify(client)
         classifiers.signal()
-        let pool = early == .member ? slots : outsiderSlots
-        guard pool.wait(timeout: .now()) == .success else {
-            GatewaySocket.writeAll(client, GatewaySocket.plainResponse(status: 503, reason: "gateway busy"))
+        guard var slot = GatewaySlot(of: early == .member ? slots : outsiderSlots) else {
+            answerBusy(client)
             return
         }
-        let slot = GatewaySlot(pool)
-        defer { slot.release() }
-        handle(client, early: early, slot: slot, started: started)
+        handle(client, early: early, slot: &slot, started: started)
+    }
+
+    private func answerBusy(_ client: Int32) {
+        GatewaySocket.writeAll(client, GatewaySocket.plainResponse(status: 503, reason: "gateway busy"))
     }
 
     /// `early` is what the peer was found to be before its head was read.
     /// Its head is still read when it is not `.member`, so a placeholder
     /// spent from outside is refused naming its runtime.
-    func handle(
-        _ client: Int32, early: GatewayPeerVerdict = .member, slot: GatewaySlot? = nil,
-        started: DispatchTime = .now()
+    private func handle(
+        _ client: Int32, early: GatewayPeerVerdict, slot: inout GatewaySlot, started: DispatchTime
     ) {
         let outsider = early != .member
-        // Taken once the full check places an `.unverifiable` peer in a runtime.
-        var promoted: GatewaySlot?
-        defer { promoted?.release() }
         let reader = GatewaySocket.Reader(fd: client)
         reader.deadline = started + (outsider ? min(requestHeadDeadline, outsiderHeadDeadline) : requestHeadDeadline)
         guard let headBytes = reader.readHead(limit: GatewayRequestHead.maximumBytes),
@@ -625,213 +622,44 @@ public final class SecretGateway: @unchecked Sendable {
             refuse(client, refusal, method: "?", path: "?", secret: nil, outsider: outsider, started: started)
             return
         }
-        let path = SecretPlaceholder.redactedPath(head.target)
         guard let route = GatewayRoute(target: head.target) else {
             refuse(
-                client, .unknownRoute, method: head.method, path: path, secret: nil,
+                client, .unknownRoute, method: head.method, path: SecretPlaceholder.redactedPath(head.target), secret: nil,
                 outsider: outsider && presentsLiveEntry(headBytes, headers: head.headers) == false, started: started)
             return
         }
-        // Every live entry the request names, so a refusal can name the
-        // runtime the placeholder was leased to.
-        var presented: [Entry] = []
-        func deny(_ refusal: GatewayRefusal, runtime: String? = presented.first?.runtime) {
-            // The route's name is the sender's to choose: an outsider's
-            // refusal is bounded unless it presented a live placeholder,
-            // also one refused before any substitution.
-            let bounded = outsider && presented.isEmpty && presentsLiveEntry(headBytes, headers: head.headers) == false
-            refuse(
-                client, refusal, method: head.method, path: path, secret: route.secret,
-                runtime: runtime, outsider: bounded, started: started)
-        }
-        guard GatewayHeaders.echoMethods.contains(head.method) == false else {
-            deny(.echoMethod)
-            return
-        }
-        var forwarded = head
-        forwarded.headers = GatewayHeaders.forwardable(head.headers)
-        func substitute() -> Result<
-            (
-                head: GatewayRequestHead, used: GatewaySubstitution.Live, surfaces: Set<GatewaySurface>,
-                echoes: [GatewaySubstitution.Echo]
-            ), GatewayRefusal
-        > {
-            presented = []
-            if let authorization = forwarded.header("Authorization"), AWSSigV4.isSigV4(authorization) {
-                // Re-signed, not substituted: no value leaves encoded, so there are no echoes to scrub.
-                return admitAWS(forwarded, route: route, authorization: authorization, presented: &presented)
-                    .map { ($0.head, $0.used, $0.surfaces, []) }
+        let call = GatewayCall(head, route: route, started: started)
+        do throws(GatewayStop) {
+            guard GatewayHeaders.echoMethods.contains(head.method) == false else {
+                throw .refused(.echoMethod, runtime: nil, presentedLive: false)
             }
-            return GatewaySubstitution.apply(forwarded, route: route) { token in
-                let found = entry(token)
-                if let found { presented.append(found) }
-                return found.map { Self.live($0, token: token) }
+            let admitted = try admit(call, client: client, early: early, slot: &slot)
+            if head.header("Expect")?.lowercased() == "100-continue" {
+                GatewaySocket.writeAll(client, Array("HTTP/1.1 100 Continue\r\n\r\n".utf8))
+            }
+            reader.deadline = .now() + requestBodyDeadline
+            guard let body = readBody(reader, head: head) else {
+                throw .refused(reader.timedOut ? .requestTimeout : .tooLarge, admitted.spend.presented)
+            }
+            try forward(approve(admitted, call, body: body, client: client), call, body: body, client: client)
+        } catch {
+            switch error {
+            case .refused(let refusal, let runtime, let presentedLive):
+                // The route's name is the sender's to choose: an outsider's
+                // refusal is bounded unless it presented a live placeholder,
+                // also one refused before any substitution.
+                let bounded = outsider && presentedLive == false
+                    && presentsLiveEntry(headBytes, headers: head.headers) == false
+                refuse(
+                    client, refusal, method: head.method, path: call.path, secret: route.secret,
+                    runtime: runtime, outsider: bounded, started: started)
+            case .busy: answerBusy(client)
+            case .answered: return
             }
         }
-        var substituted = substitute()
-        // Expiry and refresh apply once the placeholder has passed its own
-        // policy, so a misuse is never reported as an expiry.
-        if case .success(let result) = substituted {
-            // Only the placeholder's own runtime may trigger a refresh.
-            if let failure = verifyPeer(client, presented) {
-                deny(failure.refusal, runtime: failure.entry?.runtime)
-                return
-            }
-            switch early {
-            case .member:
-                break
-            case .outsider:
-                // Outside every runtime a moment ago: refused even if it passed now.
-                deny(.runtimeUnverified)
-                return
-            case .unverifiable:
-                // Could not be placed a moment ago, placed now by the full
-                // check, which decides: the request moves to a runtime's slot.
-                guard slots.wait(timeout: .now()) == .success else {
-                    GatewaySocket.writeAll(client, GatewaySocket.plainResponse(status: 503, reason: "gateway busy"))
-                    return
-                }
-                promoted = GatewaySlot(slots)
-                slot?.release()
-            }
-            if let refusal = prepare(result.used.token) {
-                deny(refusal)
-                return
-            }
-            if entry(result.used.token)?.value != result.used.value { substituted = substitute() }
-        }
-        var rewritten: GatewayRequestHead
-        let token: String
-        let surfaces: [String]
-        let echoes: [GatewaySubstitution.Echo]
-        switch substituted {
-        case .failure(let refusal):
-            deny(refusal)
-            return
-        case .success(let result):
-            rewritten = result.head
-            token = result.used.token
-            surfaces = GatewaySurface.ordered(result.surfaces).map(\.rawValue)
-            echoes = result.echoes
-        }
-        guard var live = entry(token),
-            let upstreamRoute = GatewayRoute(target: rewritten.target),
-            var url = upstreamRoute.upstreamURL(base: live.upstream)
-        else {
-            deny(.unknownPlaceholder)
-            return
-        }
-        if head.header("Expect")?.lowercased() == "100-continue" {
-            GatewaySocket.writeAll(client, Array("HTTP/1.1 100 Continue\r\n\r\n".utf8))
-        }
-        reader.deadline = .now() + requestBodyDeadline
-        guard let body = readBody(reader, head: head) else {
-            deny(reader.timedOut ? .requestTimeout : .tooLarge)
-            return
-        }
-        var edgeHeld = false
-        var edgeLog: String?
-        switch edge(
-            live, token: token, client: client, method: head.method, route: route,
-            basePath: Self.live(live, token: token).basePath, url: url, target: head.target,
-            headers: forwarded.headers, body: body, started: started)
-        {
-        case .proceed(let held, let log):
-            edgeHeld = held
-            edgeLog = log
-        case .refuse(let refusal):
-            deny(refusal)
-            return
-        case .answered:
-            return
-        }
-        if let refusal = approval(
-            live, token: token, method: head.method, route: route, basePath: Self.live(live, token: token).basePath,
-            url: url, target: head.target, headers: forwarded.headers, body: body)
-        {
-            deny(refusal)
-            return
-        }
-        // The hold can last seconds: what the human approved is the request,
-        // not the entry as it was then. Revoked, expired or refreshed since
-        // is checked again, and a changed value is substituted afresh.
-        if live.approvals.isEmpty == false || edgeHeld {
-            if let refusal = prepare(token) {
-                deny(refusal)
-                return
-            }
-            guard let current = entry(token) else {
-                deny(.unknownPlaceholder)
-                return
-            }
-            if current.value != live.value {
-                switch substitute() {
-                case .failure(let refusal):
-                    deny(refusal)
-                    return
-                case .success(let again):
-                    rewritten = again.head
-                }
-                guard let upstream = GatewayRoute(target: rewritten.target),
-                    let fresh = upstream.upstreamURL(base: current.upstream)
-                else {
-                    deny(.unknownPlaceholder)
-                    return
-                }
-                url = fresh
-            }
-            live = current
-        }
-        var headers = rewritten.headers
-        if let signing = live.signingBinding {
-            switch awsSigned(
-                live, binding: signing, method: head.method, url: url, headers: headers, body: body,
-                payloadMode: forwarded.header("X-Amz-Content-Sha256"))
-            {
-            case .failure(let refusal):
-                deny(refusal)
-                return
-            case .success(let signed): headers = signed
-            }
-        }
-        var record = SecretUseRecord(
-            secret: live.secret, runtime: live.runtime, upstreamHost: url.host, method: head.method, path: path,
-            status: 0, upstreamStatus: nil, activity: .brokered, refusal: nil, reason: edgeLog, surfaces: surfaces,
-            fingerprint: live.fingerprint, responseBytes: 0, durationMilliseconds: 0, stage: .forward)
-        // Fail closed: a request the audit log cannot hold does not leave.
-        guard audit(record) else {
-            deny(.auditUnavailable)
-            return
-        }
-        let sink = GatewayResponseWriter(
-            fd: client,
-            method: head.method,
-            // Earlier generations too: an upstream may still echo a value it held before rotation.
-            scrub: live.scrubbed.map {
-                ($0.bytes, Array(SecretPlaceholder(token: token, prefix: live.prefix).text.utf8))
-            } + echoes,
-            // A call that mints credentials answers with a new key the scrubber has never seen.
-            tripwires: live.signingBinding?.isS3 == false ? [GatewayResponseWriter.mintedCredentialsField] : [],
-            pace: GatewayClientPace(window: TimeInterval(clientSendTimeout), minimumBytes: clientMinimumBytes)
-        )
-        // Identity encoding so the scrubber sees the bytes the agent will get.
-        headers.append(GatewayHeaders.identityEncoding)
-        transport.send(SecretUpstreamRequest(method: head.method, url: url, headers: headers, body: body), sink)
-        record.stage = .complete
-        record.status = sink.status
-        record.upstreamStatus = sink.upstreamStatus
-        record.activity = sink.upstreamStatus == nil ? .error : .brokered
-        if let refusal = sink.refusal {
-            record.activity = .refused
-            record.refusal = refusal
-        }
-        record.reason = sink.failure
-        record.responseBytes = sink.bytesWritten
-        record.durationMilliseconds = Self.milliseconds(since: started)
-        _ = audit(record)
     }
 
-    private static func milliseconds(since start: DispatchTime) -> Int {
+    static func milliseconds(since start: DispatchTime) -> Int {
         Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
     }
 
@@ -866,7 +694,7 @@ public final class SecretGateway: @unchecked Sendable {
     /// that failed so the finding points at the runtime whose lease was
     /// spent from outside. Scanned again after the head is read: the socket
     /// may have changed hands since `insideARuntime` looked.
-    private func verifyPeer(_ client: Int32, _ presented: [Entry]) -> (refusal: GatewayRefusal, entry: Entry?)? {
+    func verifyPeer(_ client: Int32, _ presented: [Entry]) -> (refusal: GatewayRefusal, entry: Entry?)? {
         guard let peer = GatewayPeer.of(client) else { return (.runtimeUnverified, presented.first) }
         var homes = GatewayPeerHomes(peer: peer, check: peers)
         var matched: [ProcessGroupFact?] = []
@@ -954,20 +782,6 @@ public final class SecretGateway: @unchecked Sendable {
             client,
             GatewaySocket.plainResponse(status: refusal.status, reason: refusal.reason, retryAfter: refusal.retryAfter))
         afterRefusalSent?()
-    }
-}
-
-/// One connection's hold on the gateway's connection slots, given back once.
-final class GatewaySlot: Sendable {
-    private let slots: DispatchSemaphore
-    private let held = Atomic<Bool>(true)
-
-    init(_ slots: DispatchSemaphore) {
-        self.slots = slots
-    }
-
-    func release() {
-        if held.exchange(false, ordering: .acquiringAndReleasing) { slots.signal() }
     }
 }
 

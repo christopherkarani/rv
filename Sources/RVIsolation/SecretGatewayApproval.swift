@@ -86,27 +86,26 @@ extension SecretGateway {
 
     /// Nil lets the request through: no `approve` rule matches it, or a
     /// human approved this exact request and the grant was consumed now.
-    func approval(
-        _ entry: Entry, token: String, method: String, route: GatewayRoute, basePath: String, url: URL,
-        target: String, headers: [(name: String, value: String)], body: Data
-    ) -> GatewayRefusal? {
+    func approval(_ admitted: GatewayAdmitted, _ call: GatewayCall, body: Data) -> GatewayRefusal? {
+        let entry = admitted.spend.entry
+        let basePath = admitted.spend.basePath
         // An ambiguous path is held too: only a request clearly outside the rules skips the human.
         guard entry.approvals.isEmpty == false,
-            GatewayAccess.holds(entry.approvals, method: method, route: route, basePath: basePath)
+            GatewayAccess.holds(entry.approvals, method: call.sent.method, route: call.route, basePath: basePath)
         else { return nil }
         // Only a live, usable agent principal can be asked about; the approval
         // service refuses anything else, so fail before filing.
         guard let approver = entry.approver, let subject = approver.subject(), subject.agent?.isUsable == true else {
             return .approvalUnavailable
         }
-        let bound = Self.requestHeaders(headers)
+        let bound = Self.requestHeaders(call.forwardable.headers)
         let action = SecretRequestAction(
-            secret: entry.secret, method: method, host: url.host ?? "",
-            path: basePath + SecretPlaceholder.redactedPath(route.remainder),
-            targetSHA256: RVDigest.sha256Hex(Array(target.utf8)), bodySHA256: RVDigest.sha256Hex(Array(body)),
+            secret: entry.secret, method: call.sent.method, host: admitted.url.host ?? "",
+            path: basePath + SecretPlaceholder.redactedPath(call.route.remainder),
+            targetSHA256: RVDigest.sha256Hex(Array(call.sent.target.utf8)), bodySHA256: RVDigest.sha256Hex(Array(body)),
             bodyBytes: body.count, headersSHA256: bound.sha256, operationHeaders: bound.operation)
         return fileApproval(
-            action, token: token, approver: approver, subject: subject,
+            action, token: admitted.spend.token, approver: approver, subject: subject,
             policy: "secret \(entry.secret): approve rule")
     }
 

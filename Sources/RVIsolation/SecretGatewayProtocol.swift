@@ -377,11 +377,14 @@ enum GatewaySubstitution {
         }
     }
 
+    /// The rewritten head and what went into it.
+    typealias Applied = (head: GatewayRequestHead, used: Live, surfaces: Set<GatewaySurface>, echoes: [Echo])
+
     static func apply(
         _ head: GatewayRequestHead,
         route: GatewayRoute,
         lookup: (String) -> Live?
-    ) -> Result<(head: GatewayRequestHead, used: Live, surfaces: Set<GatewaySurface>, echoes: [Echo]), GatewayRefusal> {
+    ) -> Result<Applied, GatewayRefusal> {
         var used: Live?
         var filled: Set<GatewaySurface> = []
         var echoes: [Echo] = []

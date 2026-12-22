@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Raising the daily `rv usage` line asks you again even when an earlier raise is still in force, and an agent can't close a box, turn `rv review` off or run an upgrade.
 - A box can't land a file that sends git on your Mac to other hooks: `.git/commondir`, a worktree's own config, and hook scripts your config names with `~` or through an included file are held for your yes, as `.git/hooks` already was.
 - The skill rv gives your agents no longer teaches unlock codes: a stopped command is yours to run.
+- When a gateway secret rotates while a request waits for your OK, an upstream that echoes the login the request carried answers the agent with its own placeholder again, not with a cut-off redacted one. The value itself was already hidden.
 
 ### Security
 
