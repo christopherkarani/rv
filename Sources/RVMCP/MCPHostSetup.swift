@@ -581,6 +581,12 @@ public enum MCPHostSetup {
         return true
     }
 
+    /// The entries rv points at its gateway now (`mcp-setup.json`), for
+    /// uninstall's count and its give-back step.
+    public static func adoptedRecords(configDirectory: URL) -> [MCPSetupRecord] {
+        loadManifest(configDirectory)
+    }
+
     public static func backupDirectory(_ configDirectory: URL) -> String {
         configDirectory.appendingPathComponent("backups").path
     }

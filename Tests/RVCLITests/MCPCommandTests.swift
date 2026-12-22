@@ -233,6 +233,40 @@ struct MCPCommandTests {
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp.json").path) == false)
     }
 
+    /// The approvals key keeps only its newest mcp.json signature, so an
+    /// import that signs and then fails must sign the file it left alone
+    /// again: a failed import never leaves mcp.json untrusted.
+    @Test func failedImportKeepsTheOldFileTrusted() async throws {
+        let fixture = Fixture()
+        let backing = MCPApprovalSigning.file(configDirectory: fixture.config)
+        let newest = Mutex<String?>(nil)
+        let signing = MCPApprovalSigning(
+            honorsGrants: true, presenceAtSigning: true,
+            status: backing.status,
+            mac: { purpose, fields, create in
+                let mac = backing.mac(purpose, fields, create)
+                newest.withLock { $0 = mac }
+                return mac
+            },
+            verify: { candidate, purpose, fields in
+                newest.withLock { $0 } == candidate ? backing.verify(candidate, purpose, fields) : .forged
+            },
+            beginFreshAuth: {}, beginFreshAuthSaying: { _ in })
+        try fixture.write(".cursor/mcp.json", Self.cursorConfig)
+        _ = try await MCPRun.importServers(
+            host: .cursor, names: ["seq"], project: nil, dryRun: false,
+            environment: fixture.environment(approvalSigning: signing)
+        ).get()
+        #expect(MCPIntegrity.status(configDirectory: fixture.config, signing: signing) == .trusted)
+
+        let refusing = SecretKeychainWriter(store: { _, _, _ in false }, delete: { _, _ in true })
+        let failed = await MCPRun.importServers(
+            host: .cursor, names: ["github"], project: nil, dryRun: false,
+            environment: fixture.environment(keychain: refusing, approvalSigning: signing))
+        #expect(failed.failureMessage?.hasSuffix("nothing imported") == true)
+        #expect(MCPIntegrity.status(configDirectory: fixture.config, signing: signing) == .trusted)
+    }
+
     static let present = UserPresence { _, _ in .confirmed(method: "test") }
     static let absent = UserPresence { _, _ in .refused("this process has no terminal") }
 
@@ -281,18 +315,40 @@ struct MCPCommandTests {
         func append(_ entry: String) { entries.withLock { $0.append(entry) } }
     }
 
+    /// `sheetCancelled`: the key's own Touch ID sheet was cancelled, so it signs nothing.
     static func custodianLikeSigning(
-        backing: MCPApprovalSigning, events: EventLog
+        backing: MCPApprovalSigning, events: EventLog, sheetCancelled: Bool = false
     ) -> MCPApprovalSigning {
         MCPApprovalSigning(
             honorsGrants: true, presenceAtSigning: true,
             status: backing.status,
             mac: { purpose, fields, create in
                 events.append("mac")
-                return backing.mac(purpose, fields, create)
+                return sheetCancelled ? nil : backing.mac(purpose, fields, create)
             },
             verify: backing.verify,
-            beginFreshAuth: { events.append("freshAuth") })
+            beginFreshAuth: { events.append("freshAuth") },
+            beginFreshAuthSaying: { reason in
+                events.append("freshAuth")
+                events.append("sheet: \(reason)")
+            })
+    }
+
+    /// macOS: the approvals key's own sheet is the one sheet, so rv asks
+    /// nothing first and hands that sheet its words. Elsewhere the owner
+    /// confirms the review first. Either way the window is reset right
+    /// before the key use that signs.
+    static func expectOneOwnerStepBeforeSigning(_ order: [String], sheet: String) throws {
+        let freshAt = try #require(order.lastIndex(of: "freshAuth"))
+        let firstMac = try #require(order.firstIndex(of: "mac"))
+        #expect(freshAt < firstMac)
+        #if canImport(LocalAuthentication)
+        #expect(order.contains("presence") == false)
+        #expect(order.contains("sheet: \(sheet)"))
+        #else
+        let presenceAt = try #require(order.firstIndex(of: "presence"))
+        #expect(presenceAt < freshAt)
+        #endif
     }
 
     @Test func importWithCustodianSigningConfirmsPresenceThenAuthenticatesFreshToSign() async throws {
@@ -315,12 +371,7 @@ struct MCPCommandTests {
         ).get()
 
         #expect(imported.contains("wrote mcp.json"))
-        let order = events.all
-        let presenceAt = try #require(order.firstIndex(of: "presence"))
-        let freshAt = try #require(order.lastIndex(of: "freshAuth"))
-        let firstMac = try #require(order.firstIndex(of: "mac"))
-        #expect(presenceAt < freshAt)
-        #expect(freshAt < firstMac)
+        try Self.expectOneOwnerStepBeforeSigning(events.all, sheet: "add 2 MCP servers to rv")
     }
 
     @Test func importWithCustodianSigningSignsNothingWhenPresenceIsRefused() async throws {
@@ -328,15 +379,21 @@ struct MCPCommandTests {
         try fixture.write(".cursor/mcp.json", Self.cursorConfig)
         let events = EventLog()
         let signing = Self.custodianLikeSigning(
-            backing: .file(configDirectory: fixture.config), events: events)
+            backing: .file(configDirectory: fixture.config), events: events, sheetCancelled: true)
 
         let refused = await MCPRun.importServers(
             host: .cursor, names: [], project: nil, dryRun: false,
             environment: fixture.environment(presence: Self.absent, approvalSigning: signing))
 
+        #if canImport(LocalAuthentication)
+        // The key's sheet was the question: cancelled, nothing is signed and
+        // the keys the import stored are taken back out.
+        #expect(refused.failureMessage?.contains("nothing signed: the Touch ID sheet was cancelled") == true)
+        #else
         #expect(refused.failureMessage == "not imported: this process has no terminal; nothing imported")
         #expect(events.all.contains("mac") == false)
         #expect(events.all.contains("freshAuth") == false)
+        #endif
         #expect(fixture.keychain.items.withLock { $0 }.isEmpty)
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp.json").path) == false)
     }
@@ -352,10 +409,14 @@ struct MCPCommandTests {
             environment: fixture.environment(
                 presence: Self.absent,
                 approvalSigning: Self.custodianLikeSigning(
-                    backing: .file(configDirectory: fixture.config), events: refusedEvents)),
+                    backing: .file(configDirectory: fixture.config), events: refusedEvents, sheetCancelled: true)),
             show: { _ in })
+        #if canImport(LocalAuthentication)
+        #expect(refused.failureMessage?.hasPrefix("nothing signed: the Touch ID sheet was cancelled") == true)
+        #else
         #expect(refused.failureMessage == "not trusted: this process has no terminal")
         #expect(refusedEvents.all.contains("mac") == false)
+        #endif
         #expect(fixture.environment().integrity.isTrusted == false)
 
         let events = EventLog()
@@ -371,12 +432,7 @@ struct MCPCommandTests {
             show: { _ in }
         ).get()
         #expect(trusted.contains("trusted mcp.json"))
-        let order = events.all
-        let presenceAt = try #require(order.firstIndex(of: "presence"))
-        let freshAt = try #require(order.lastIndex(of: "freshAuth"))
-        let firstMac = try #require(order.firstIndex(of: "mac"))
-        #expect(presenceAt < freshAt)
-        #expect(freshAt < firstMac)
+        try Self.expectOneOwnerStepBeforeSigning(events.all, sheet: "trust your MCP servers")
     }
 
     @Test func importShowsEveryServerURLAndSecretBindingBeforeWriting() async throws {
@@ -3926,7 +3982,7 @@ struct MCPCommandTests {
         #expect(shown.withLock { $0 }.contains("sha256 \(digest)"))
         #expect(challenges.withLock { $0 }.contains { $0.contains(digest) })
         #expect(fixture.environment().integrity.isTrusted == false)
-        #expect(UserPresence.terminal("rv: trust", .deviceOwner) == .refused(UserPresence.deviceOwnerRefusal))
+        #expect(UserPresence.terminal("rv: trust", .deviceOwner()) == .refused(UserPresence.deviceOwnerRefusal))
     }
 
     @Test func linuxDeviceOwnerGoesThroughRvdsPasswordCheck() async {

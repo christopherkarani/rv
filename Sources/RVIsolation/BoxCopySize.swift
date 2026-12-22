@@ -7,8 +7,9 @@ import Foundation
 import RVDomain
 
 /// How much of a project a box copies: every name but the folders no box
-/// copy holds (``BoxGuestPlan/copySkippedFolders``, at any depth) and the
-/// volume's own bookkeeping at the top. Links are never followed and only
+/// copy holds (``BoxGuestPlan/copySkippedFolders``, at any depth), what is
+/// inside other checkouts (``BoxGuestPlan/isLinkedWorktreeMarker(_:)``) and
+/// the volume's own bookkeeping at the top. Links are never followed and only
 /// regular files count. Read before the copy, to warn about a huge one.
 package struct BoxCopySize: Equatable, Sendable {
     package var bytes: UInt64
@@ -37,6 +38,8 @@ package struct BoxCopySize: Equatable, Sendable {
                 continue
             }
             let listed = Set(names)
+            // Another checkout inside the project: the copy holds the folder alone.
+            if relative.isEmpty == false, BoxHomecomingScan.isLinkedWorktree(directory, listed: listed) { continue }
             for name in names {
                 if BoxGuestPlan.skipsInCopy(
                     name, isDirectory: { BoxHomecomingScan.isRealDirectory(root + "/" + (relative.isEmpty ? name : relative + "/" + name)) },
@@ -111,7 +114,7 @@ package enum BoxLargeCopy {
 
     package static func warningLine(_ size: BoxCopySize) -> String {
         let amount = BoxPreflight.bytes(size.bytes) + (size.complete ? "" : " or more")
-        return "rv: this project is \(amount) to copy into its box, even without node_modules, .build, target "
+        return "This project is \(amount) to copy into its box, even without node_modules, .build, target "
             + "and other build folders; each start copies it, which takes a while and as much disk"
     }
 

@@ -6,11 +6,14 @@ import RVIPC
 import RVPolicy
 @testable import RVService
 
+/// Asks are gone from the free product: an ask-tier command with no way
+/// back is a plain stop. No row waits for a person, no code is minted, and
+/// a legacy spend envelope is just another consult.
 @Suite("PendingHostAsk service door")
 struct PendingHostAskServiceTests {
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
 
-    @Test func PendingHostAsk_askWithSessionWritesAwaitingRowThatSurvivesNewStore() async throws {
+    @Test func PendingHostAsk_askTierStopWritesNoRow() async throws {
         let env = try IsolatedPendingHostAsk()
         defer { env.tearDown() }
 
@@ -18,35 +21,18 @@ struct PendingHostAskServiceTests {
             IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: env.askStdin))),
             context: peerHookContext()
         )
-        try assertAsk(wire)
-
-        let listed = try await env.store.list(now: now)
-        #expect(listed.count == 1)
-        let row = try #require(listed.first)
-        #expect(row.state == .awaitingHuman)
-        #expect(row.reason == .hostAsk)
-        #expect(row.continuation == .retry(row.action.fingerprint))
-        #expect(row.timeoutPolicy == .autoDeny)
-        #expect(row.identity.session.rawValue == "sess-pi")
-        #expect(row.identity.agent.rawValue == HookHost.pi.rawValue)
-        #expect(row.action.supportingCommand?.rawValue == "git reset --hard")
-        #expect(row.expiresAt == now.addingTimeInterval(PendingApprovalRequest.defaultTTL))
-
-        let restarted = PendingApprovalStore.makeLive(home: env.home)
-        let afterRestart = try await restarted.list(now: now)
-        #expect(afterRestart.map(\.id) == [row.id])
-        #expect(afterRestart.first?.state == .awaitingHuman)
+        try assertPlainStop(wire)
+        #expect(try await env.store.list(now: now).isEmpty)
 
         let ipcList = await env.runtime.dispatch(IPCRequest(method: .pendingList), context: peerServiceContext())
-        try assertNoCommandText(ipcList)
         guard case .pendingList(let reply) = ipcList.result else {
-            Issue.record("Ask with session must list the wait")
+            Issue.record("pending list must still answer")
             return
         }
-        #expect(reply.items.map(\.id) == [row.id])
+        #expect(reply.items.isEmpty)
     }
 
-    @Test func PendingHostAsk_legacySpendEnvelopeIsIgnoredRowStaysAwaiting() async throws {
+    @Test func PendingHostAsk_legacySpendEnvelopeIsAnotherPlainStop() async throws {
         let env = try IsolatedPendingHostAsk()
         defer { env.tearDown() }
 
@@ -54,63 +40,28 @@ struct PendingHostAskServiceTests {
             IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: env.askStdin))),
             context: peerHookContext()
         )
-        #expect(try await env.store.list(now: now).count == 1)
-
-        // Step 8B: the bare `hostAsk:spend` attestation is ignored. The
-        // envelope decodes as an ordinary shell consult: ask-denial again,
-        // same awaiting row by dedupe, never an allow.
         let legacy = await env.runtime.dispatch(
             IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: env.spendStdin))),
             context: peerHookContext()
         )
-        guard case .hookEvaluate(let reply) = legacy.result else {
-            Issue.record("legacy spend must return hookEvaluate")
-            return
-        }
-        let json = try #require(
-            JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any]
-        )
-        #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("\\nYou:     "))
-        #expect(reply.exitCode == 1)
-        let listed = try await env.store.list(now: now)
-        #expect(listed.count == 1)
-        #expect(listed.first?.state == .awaitingHuman)
+        try assertPlainStop(legacy)
+        #expect(try await env.store.list(now: now).isEmpty)
     }
 
-    @Test func PendingHostAsk_legacySpendWithUnwritableStoreStillAskDenies() async throws {
+    @Test func PendingHostAsk_legacySpendWithUnwritableStoreStillStops() async throws {
         let env = try IsolatedPendingHostAsk()
         defer { env.tearDown() }
-
-        _ = await env.runtime.dispatch(
-            IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: env.askStdin))),
-            context: peerHookContext()
-        )
-        #expect(try await env.store.list(now: now).count == 1)
 
         try env.makeAllowOnceUnwritable()
         let legacy = await env.runtime.dispatch(
             IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: env.spendStdin))),
             context: peerHookContext()
         )
-        guard case .hookEvaluate(let denyReply) = legacy.result else {
-            Issue.record("legacy spend must still return hookEvaluate")
-            return
-        }
-        #expect(denyReply.stdout.isEmpty == false)
-        let json = try #require(
-            JSONSerialization.jsonObject(with: Data(denyReply.stdout.utf8)) as? [String: Any]
-        )
-        #expect(json["decision"] as? String == "deny")
-        #expect(json["decision"] as? String != "ask")
-        #expect(denyReply.stdout.contains("\\nYou:     "))
-        // The pending store (under home) is intact; the row survives by dedupe.
-        #expect(try await env.store.list(now: now).count == 1)
+        try assertPlainStop(legacy)
+        #expect(try await env.store.list(now: now).isEmpty)
     }
 
-    /// No session id and no turn or task id: no row, so the wire says the
-    /// ask went unrecorded instead of promising one.
-    @Test func PendingHostAsk_missingSessionEncodesAskWithEmptyList() async throws {
+    @Test func PendingHostAsk_missingSessionIsTheSamePlainStop() async throws {
         let env = try IsolatedPendingHostAsk()
         defer { env.tearDown() }
 
@@ -127,39 +78,14 @@ struct PendingHostAskServiceTests {
             ),
             context: peerHookContext()
         )
-        try assertAsk(wire, recorded: false)
+        try assertPlainStop(wire)
         #expect(try await env.store.list(now: now).isEmpty)
-        let listed = await env.runtime.dispatch(IPCRequest(method: .pendingList), context: peerServiceContext())
-        guard case .pendingList(let reply) = listed.result else {
-            Issue.record("missing session must still list")
-            return
-        }
-        #expect(reply.items.isEmpty)
     }
 
-    @Test func PendingHostAsk_secondAskSameIdentityKeepsOneAwaiting() async throws {
+    @Test func PendingHostAsk_grokStopWritesNoRow() async throws {
         let env = try IsolatedPendingHostAsk()
         defer { env.tearDown() }
 
-        _ = await env.runtime.dispatch(
-            IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: env.askStdin))),
-            context: peerHookContext()
-        )
-        _ = await env.runtime.dispatch(
-            IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: env.askStdin))),
-            context: peerHookContext()
-        )
-        let listed = try await env.store.list(now: now)
-        #expect(listed.count == 1)
-        #expect(listed.first?.state == .awaitingHuman)
-    }
-
-    @Test func PendingHostAsk_grokAskDenialCreatesRow() async throws {
-        let env = try IsolatedPendingHostAsk()
-        defer { env.tearDown() }
-
-        // Step 8B: every host records a universal review row. Grok has no
-        // native Ask, so the row plus TTY code is its whole fallback.
         let wire = await env.runtime.dispatch(
             IPCRequest(
                 method: .hookEvaluate(
@@ -173,22 +99,12 @@ struct PendingHostAskServiceTests {
             ),
             context: peerHookContext()
         )
-        guard case .hookEvaluate(let reply) = wire.result else {
-            Issue.record("Grok must still encode")
-            return
-        }
-        let json = try #require(
-            JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any]
-        )
-        #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("\\nYou:     "))
-        let listed = try await env.store.list(now: now)
-        #expect(listed.count == 1)
-        #expect(listed.first?.state == .awaitingHuman)
-        #expect(listed.first?.identity.agent == .grok)
+        try assertPlainStop(wire, exitCode: 0)
+        #expect(try await env.store.list(now: now).isEmpty)
     }
 
-    private func assertAsk(_ response: IPCResponse, recorded: Bool = true) throws {
+    /// Pi exits 1 on a stop; Grok answers in JSON and exits 0.
+    private func assertPlainStop(_ response: IPCResponse, exitCode: Int32 = 1) throws {
         guard case .hookEvaluate(let reply) = response.result else {
             Issue.record("expected hookEvaluate, got \(response.result)")
             throw PendingHostAskExpectation()
@@ -196,44 +112,12 @@ struct PendingHostAskServiceTests {
         let json = try #require(
             JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any]
         )
-        // Step 8B: ASK renders as deny-with-guidance on the wire.
         #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains("\\nYou:     "))
-        #if os(macOS)
-        if allowOnceUnlockCode(in: reply.stdout) == nil {
-            #expect(reply.stdout.contains(approveInRVLine(owner: .current)) == recorded)
-        }
-        #else
-        #expect(reply.stdout.contains(approveInRVLine(owner: .current)) == false)
-        #endif
+        #expect(reply.stdout.contains("✕ Stopped"))
+        #expect(reply.stdout.contains("unlock") == false)
         #expect(reply.stdout.contains("\"decision\":\"allow\"") == false)
         #expect(reply.stdout.contains("\"decision\":\"ask\"") == false)
-        #expect(reply.exitCode == 1)
-    }
-
-    private func assertNoCommandText(_ response: IPCResponse) throws {
-        let data = try IPCJSON.encode(response)
-        let text = String(data: data, encoding: .utf8) ?? ""
-        #expect(text.contains("supportingCommand") == false)
-        let object = try JSONSerialization.jsonObject(with: data)
-        assertNoCommandKeys(object)
-    }
-
-    private func assertNoCommandKeys(_ object: Any) {
-        switch object {
-        case let dict as [String: Any]:
-            #expect(dict["command"] == nil)
-            #expect(dict["supportingCommand"] == nil)
-            for value in dict.values {
-                assertNoCommandKeys(value)
-            }
-        case let array as [Any]:
-            for value in array {
-                assertNoCommandKeys(value)
-            }
-        default:
-            break
-        }
+        #expect(reply.exitCode == exitCode)
     }
 
     private struct PendingHostAskExpectation: Error {}

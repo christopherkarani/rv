@@ -30,7 +30,7 @@ import RVTheme
     #expect(lines.contains("Get started"))
     #expect(lines.contains("  setup  Wire host hooks and start rvd"))
     #expect(lines.contains("Examples"))
-    #expect(lines.contains("  → rv setup"))
+    #expect(lines.contains("  rv setup"))
     #expect(lines.contains("Next"))
     #expect(lines.contains("  rv help test  Flags and usage for test"))
     #expect(lines.allSatisfy { $0.contains("\u{001B}") == false })
@@ -68,12 +68,11 @@ import RVTheme
     let explain = lines.first { $0.contains("explain") && $0.contains("Why something") }
     #expect(explain?.contains(palette.fact) == true)
     #expect(explain?.contains(palette.allow) == false)
-    #expect(explain?.contains(palette.heading) == false)
 
-    let example = lines.first { $0.contains("→") }
-    #expect(example?.contains(palette.silver) == true)
+    // An example is a command: blue, indented two, no mark.
+    let example = lines.first { $0.hasPrefix("  " + palette.command) }
+    #expect(example?.contains(palette.command) == true)
     #expect(example?.contains(palette.allow) == false)
-    #expect(example?.contains(palette.heading) == false)
 
     let next = lines.first { $0.contains("rv help test") }
     #expect(next?.contains(palette.fact) == true)
@@ -144,7 +143,8 @@ import RVTheme
     #expect(lines.allSatisfy { $0.count <= long.count + 2 })
 }
 
-/// No Next heading: each item is a `→` line, the command ready to copy.
+/// No Next heading: each item is a `>` next step, the command last and
+/// ready to copy.
 @Test func helpRenderer_nextWithoutHeading_drawsArrowLines() {
     let model = HelpViewModel(
         title: "◆ rv",
@@ -155,9 +155,9 @@ import RVTheme
     )
     let lines = HelpRenderer().render(model, palette: colorOffPalette)
     #expect(lines.first == "◆ rv  Stops destructive commands.")
-    #expect(lines.suffix(2) == ["", "  → rv setup    wire your agents and start rvd"])
+    #expect(lines.suffix(2) == ["", "> Wire your agents and start rvd: rv setup"])
     #expect(lines.contains("Next") == false)
     let painted = HelpRenderer().render(model, palette: Palette(for: ColorCapability(colorsEnabled: true)))
-    #expect(painted.last?.hasSuffix("    wire your agents and start rvd") == true)
+    #expect(painted.last?.contains("Wire your agents and start rvd: ") == true)
     #expect(painted.last?.contains("\u{001B}[") == true)
 }

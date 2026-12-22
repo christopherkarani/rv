@@ -47,21 +47,21 @@ package enum BoxGitHubRelay {
     package static func rewrite(_ buffered: [UInt8]) -> Head {
         guard let end = headEnd(buffered) else {
             return buffered.count >= maximumHeadBytes
-                ? .refuse(response(431, "Request Header Fields Too Large", "rv: the request head is too large"))
+                ? .refuse(response(431, "Request Header Fields Too Large", "The request head is too large for rv's GitHub relay."))
                 : .incomplete
         }
         guard end <= maximumHeadBytes else {
-            return .refuse(response(431, "Request Header Fields Too Large", "rv: the request head is too large"))
+            return .refuse(response(431, "Request Header Fields Too Large", "The request head is too large for rv's GitHub relay."))
         }
         let lines = split(Array(buffered[..<end]))
         guard let requestLine = lines.first, let parts = requestParts(requestLine) else {
-            return .refuse(response(400, "Bad Request", "rv: gh in the box sent a request rv can't read"))
+            return .refuse(response(400, "Bad Request", "gh in the box sent a request rv can't read."))
         }
         var hosts: [String] = []
         for line in lines.dropFirst() {
             // Folded header lines can hide a second Host from this reader.
             guard let first = line.first, first != 32, first != 9, let colon = line.firstIndex(of: 58) else {
-                return .refuse(response(400, "Bad Request", "rv: gh in the box sent a header rv can't read"))
+                return .refuse(response(400, "Bad Request", "gh in the box sent a header rv can't read."))
             }
             let name = String(decoding: line[..<colon], as: UTF8.self)
             if name.lowercased() == "host" {
@@ -69,12 +69,12 @@ package enum BoxGitHubRelay {
             }
         }
         guard hosts.count == 1, let host = normalizedHost(hosts[0]) else {
-            return .refuse(response(400, "Bad Request", "rv: gh in the box sent a request without one plain Host"))
+            return .refuse(response(400, "Bad Request", "gh in the box sent a request without one plain Host."))
         }
         // Redirects (release and run downloads) land here with their own host.
         guard host == apiHost else {
             return .refuse(response(
-                421, "Misdirected Request", "rv: gh in the box reaches \(apiHost) only, not \(host)"))
+                421, "Misdirected Request", "gh in the box reaches \(apiHost) only, not \(host)."))
         }
         let rewritten = "\(parts.method) \(gatewayPrefix)\(parts.target) \(parts.version)"
         return .forward(Array(rewritten.utf8) + Array(buffered[requestLine.count...]))

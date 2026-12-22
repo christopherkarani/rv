@@ -54,6 +54,10 @@ enum CLIProcess: Sendable {
         /// Stand-in for the wall clock in what rv prints ("just now").
         /// Nil reads the real time.
         var now: (@Sendable () -> Date)?
+        /// Stand-in for rvd's `explain` answer to `rv protect`'s test stop.
+        /// Nil in an installed context reads as rvd not answering, so
+        /// tests never reach the live daemon.
+        var protectProbe: (@Sendable (String) -> ProtectProbeAnswer)?
 
         init(
             home: HomeDirectory? = nil,

@@ -311,7 +311,7 @@ struct Init: AsyncParsableCommand {
             root: root, environment: InitEnvironment.live(home: home),
             secretsEnvironment: SecretsEnvironment.live(home: home))
         {
-        case .failure(let failure): try ctx.fail("rv init: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }

@@ -13,9 +13,15 @@ public let observeUnanalyzableSentence =
 public let budgetExhaustedSentence =
     "rv ran out of time checking this long or complex command, so it could not tell whether it is safe. Split it into smaller commands, or run it in Terminal."
 
+/// Self-protection (`IndeterminateReason.selfProtection`): rv finished;
+/// the command changes rv itself, which only the owner may do.
+public let selfProtectionSentence =
+    "rv protects itself: agents can't change rv's own settings. Only you can, by typing it in your own terminal."
+
 /// The sentence a person reads for an indeterminate verdict.
 public func indeterminateSentence(_ reason: IndeterminateReason) -> String {
     switch reason {
+    case .selfProtection: selfProtectionSentence
     case .observeUnanalyzable: observeUnanalyzableSentence
     case .budgetExhausted: budgetExhaustedSentence
     default: incompleteEvalSentence

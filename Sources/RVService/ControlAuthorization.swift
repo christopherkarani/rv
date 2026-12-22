@@ -87,9 +87,13 @@ actor ControlAuthorizationBroker {
         guard let subject = operation.row.subject else { throw ControlAuthorizationError.unavailable }
         let deadline = clock().addingTimeInterval(lifetime)
         let monotonicDeadline = monotonicNow().advanced(by: .seconds(lifetime))
-        // All prompt content originates in the service's stored row.
-        let reason = "\(operation.decision.rawValue) approval \(operation.row.id.rawValue) for action \(operation.row.fingerprint.rawValue) in policy \(operation.targetPolicyContext)"
-            + (operation.ruleDraftDigest.map { " with rule draft digest \($0)" } ?? "")
+        // The sheet finishes "rvd is trying to …" in plain words; the row
+        // the person picked is on their screen, and is reloaded below.
+        let reason = switch operation.decision {
+        case .allowOnce: "allow the stopped command once"
+        case .createRule: "allow the stopped command from now on"
+        case .deny: "turn down the stopped command"
+        }
         guard await authenticator.authenticate(reason: reason) else { throw ControlAuthorizationError.rejected }
         guard clock() < deadline, monotonicNow() < monotonicDeadline else {
             throw ControlAuthorizationError.expired

@@ -36,7 +36,7 @@ struct CheckCommand: AsyncParsableCommand {
         case .success(let parsed):
             steps = parsed
         case .failure(let problem):
-            try ctx.fail("rv check: \(problem.message)\n", exitCode: 64)
+            try ctx.failError("\(problem.message)", exitCode: 64)
         }
         let report = await CheckRun.report(
             steps: steps,

@@ -380,12 +380,14 @@ enum SetupRun {
         animate: Bool = false,
         write: (@Sendable (String) -> Void)? = nil,
         askDelete: (() -> Bool)? = nil,
+        askReason: (() -> Int?)? = nil,
+        opened: UninstallOpened? = nil,
         startedAt: Date? = nil
     ) -> SetupOutcome {
         if case .pretty(let palette) = appearance {
             return prettyUninstall(
                 env, removeModels: removeModels, purge: purge, palette: palette, animate: animate, write: write,
-                askDelete: askDelete, startedAt: startedAt ?? Date())
+                askDelete: askDelete, askReason: askReason, opened: opened, startedAt: startedAt ?? Date())
         }
         do {
             let formatted = try uninstallPerform(

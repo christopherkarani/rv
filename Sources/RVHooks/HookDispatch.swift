@@ -55,8 +55,7 @@ private func hookBody(
 /// A stop about the hook call itself (unreadable payload, no command,
 /// rvd's deadline), in the stop shape.
 public func hookCallStopPresentation(_ stop: HookCallStop, voice: StopVoice = .plain) -> HookDenyPresentation {
-    let notice = hookCallStopNotice(stop, voice: voice)
-    return HookDenyPresentation(reason: notice.text, nextText: notice.who)
+    noticePresentation(hookCallStopNotice(stop, voice: voice))
 }
 
 private func hookRequestBody(
@@ -78,50 +77,15 @@ private func hookRequestBody(
     case .shell(_, let command, let cwd, _):
         let result = await world.evaluate(command, cwd)
         let auth = HookAuthorization.project(result: result, cwd: cwd)
-        // An ask-tier stop goes to the agent's own prompt where it has one
-        // (the person answers there; no code, no pending row). With no
-        // prompt, rvd already let it run if it kept a way back, and an
-        // allow arrived; otherwise it stops below with its unlock.
-        if let wire = nativeAskWire(result: result, authorization: auth, prompt: request.prompt, codec: codec) {
-            return wire
-        }
-        let unlockCode = await mintUnlockCodeIfNeeded(
-            result: result,
-            authorization: auth,
-            cwd: cwd,
-            command: command,
-            mintOnDeny: world.mintOnDeny,
-            mintOnDenyWithCommand: world.mintOnDenyWithCommand
-        )
-        // M-25: the ask guidance promises a pending row, so the record
-        // outcome rides into the wire; a failed record renders the
-        // unrecorded guidance instead of a promise no row can keep.
-        var askRecorded = true
-        if auth.shouldRecordPending {
-            askRecorded = await recordHostAskIgnoringFailure {
-                try await world.recordHostAsk(
-                    request,
-                    pendingAction(from: result, request: request, command: command)
-                )
-            }
-        }
+        // No asks in the free product: an ask-tier command rvd could take
+        // back already ran (an allow arrived); anything else is a plain
+        // stop. No unlock code is minted and no pending row is recorded, so
+        // no screen offers Allow or Deny.
         // The pack's safer command shows only when rv allows it here.
         let vetted = await world.voice.vetted(for: result, command: command, cwd: cwd, by: world.saferAllowed)
         let voice = world.voice(countingStopOf: result, authorization: auth, request: request, from: vetted)
-        return firstCall(result, command, auth.verdict, unlockCode, askRecorded, voice)
+        return firstCall(result, command, auth.verdict, nil, false, voice)
     }
-}
-
-/// The agent's own prompt for an ask-tier stop (`AskTier.ask`), or nil.
-/// `refuses` (Claude Code `dontAsk`) still gets the ask: the agent turns it
-/// into a refusal, as its person told it to.
-func nativeAskWire(
-    result: EvaluationResult, authorization: HookAuthorization, prompt: AgentPrompt, codec: any HostCodec
-) -> HookWire? {
-    guard authorization == .ask, prompt != .none, AskTier.of(result) == .ask,
-          case .deny(let deny) = result.decision
-    else { return nil }
-    return codec.encodeNativeAsk(reason: "rv: " + deny.reason)
 }
 
 private func hookFileBody(
@@ -150,45 +114,4 @@ func hookFileWire(
         return codec.encodeAllow()
     }
     return codec.encodeDeny(presentation)
-}
-
-private func pendingAction(
-    from result: EvaluationResult,
-    request: HookRequest,
-    command: ShellCommand
-) -> ProposedAction {
-    result.pendingAction(
-        host: request.host,
-        session: request.approvalSession,
-        cwd: request.cwd,
-        command: command
-    )
-}
-
-private func recordHostAskIgnoringFailure(_ body: () async throws -> Void) async -> Bool {
-    do {
-        try await body()
-        return true
-    } catch {
-        return false
-    }
-}
-
-private func mintUnlockCodeIfNeeded(
-    result: EvaluationResult,
-    authorization: HookAuthorization,
-    cwd: WorkingDirectory?,
-    command: ShellCommand,
-    mintOnDeny: @Sendable (EvaluationResult, WorkingDirectory?) async -> AllowOnceUnlockMint?,
-    mintOnDenyWithCommand: (
-        @Sendable (EvaluationResult, WorkingDirectory?, ShellCommand) async -> AllowOnceUnlockMint?
-    )?
-) async -> AllowOnceUnlockMint? {
-    guard authorization.shouldMintUnlock else { return nil }
-    // M-07: prefer the command-carrying port so the daemon binds the
-    // minted row's payload digest; the legacy port mints unbound rows.
-    if let mintOnDenyWithCommand {
-        return await mintOnDenyWithCommand(result, cwd, command)
-    }
-    return await mintOnDeny(result, cwd)
 }

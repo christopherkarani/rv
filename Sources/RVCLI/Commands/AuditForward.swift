@@ -178,7 +178,7 @@ enum AuditForwardRun {
             // A wholly pre-chain (legacy) file has no head to protect and
             // no self-recovery: it anchors at its next append, but the
             // backlog must not deadlock until then.
-            FileHandle.standardError.write(Data("rv audit forward: audit.jsonl predates the hash chain; forwarding without a chain head\n".utf8))
+            FileHandle.standardError.write(Data("\(CommandVocabulary.Glyph.watched.rawValue) audit.jsonl predates the hash chain; forwarding without a chain head\n".utf8))
         case .success(let report) where report.isIntact == false:
             let broken = report.firstBreak
             return .failure(CommandFailure(
@@ -372,46 +372,49 @@ struct AuditForward: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "audit forward", json: false, robot: false, plain: true, noColor: true)
         let home = try ctx.requireHome()
         let configDirectory = RVPolicyPaths.configDirectory(home: home)
-        guard (1...5_000).contains(batchSize) else { try ctx.fail("rv audit forward: --batch-size must be 1-5000\n") }
+        guard (1...5_000).contains(batchSize) else { try ctx.failError("--batch-size must be 1-5000") }
         let managed = ManagedRun.installed(home: home)
         let target: String
         switch AuditForwardRun.target(to: to, managed: managed) {
-        case .failure(let failure): try ctx.fail("rv audit forward: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let resolved): target = resolved
         }
         if case .failure(let failure) = AuditForwardRun.parseHeaders(headers) {
-            try ctx.fail("rv audit forward: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         }
         let url: URL
         switch AuditForwardRun.destination(target) {
-        case .failure(let failure): try ctx.fail("rv audit forward: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let parsed): url = parsed
         }
         var options = AuditForwardRun.Options(url: url, format: format, batchSize: batchSize)
         if install {
-            if fromNow { try ctx.fail("rv audit forward: --install and --from-now cannot be combined; run --from-now once first\n") }
+            if fromNow { try ctx.failError("--install and --from-now cannot be combined; run --from-now once first") }
             guard let userName = AuditForwardInstall.accountName() else {
-                try ctx.fail("rv audit forward: could not read the account name from the passwd entry\n")
+                try ctx.failError("could not read the account name from the passwd entry")
             }
             let plan = AuditForwardInstall.Plan(
                 home: URL(fileURLWithPath: home.rawValue, isDirectory: true), rvExecutable: MCPExecutable.currentPath(),
                 userID: getuid(), userName: userName, forwardArguments: scheduledArguments)
             #if os(macOS)
             switch AuditForwardInstall.install(plan) {
-            case .failure(let failure): try ctx.fail("rv audit forward: \(failure.message)\n")
+            case .failure(let failure): try ctx.failError("\(failure.message)")
             case .success(let text): ctx.writeStdout(text)
             }
             return
             #else
             if let header = AuditForwardInstall.plaintextHeader(plan.forwardArguments) {
-                try ctx.fail("rv audit forward: header \(header) must use ${secret:NAME} in a scheduled command\n")
+                try ctx.failError("header \(header) must use ${secret:NAME} in a scheduled command")
             }
-            try ctx.fail("rv audit forward: " + AuditForwardInstall.cronHint(plan))
+            let cronLine = AuditForwardInstall.cronHint(plan).split(separator: "\n").last.map(String.init) ?? ""
+            try ctx.failError(
+                "launchd is macOS only, so --install cannot schedule this here",
+                label: "Add this line with `crontab -e` instead:", commands: [cronLine])
             #endif
         }
         if fromNow {
             switch AuditForwardRun.startFromNow(options: options, configDirectory: configDirectory) {
-            case .failure(let failure): try ctx.fail("rv audit forward: \(failure.message)\n")
+            case .failure(let failure): try ctx.failError("\(failure.message)")
             case .success(let text): ctx.writeStdout(text)
             }
             return
@@ -423,14 +426,14 @@ struct AuditForward: AsyncParsableCommand {
         {
         case .failure(let failure):
             AuditForwardRun.recordFailure(failure.message, destination: url, configDirectory: configDirectory)
-            try ctx.fail("rv audit forward: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let resolved): options.headers = resolved
         }
         switch AuditForwardRun.forwardRecording(
             options: options, configDirectory: configDirectory, hostName: ProcessInfo.processInfo.hostName,
             transport: .live)
         {
-        case .failure(let failure): try ctx.fail("rv audit forward: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }

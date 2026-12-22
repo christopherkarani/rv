@@ -56,7 +56,7 @@ struct PolicyRollbackCommand: AsyncParsableCommand, CommandUsage {
             },
             awaitLoad: { hash in
                 try await PolicyLoadWait.confirm(
-                    command: "policy rollback", layer: repo ? .repo : .machine, hash: hash,
+                    layer: repo ? .repo : .machine, hash: hash,
                     flags: waitFlags, robot: ctx.explicitRobot)
             }
         )
@@ -171,14 +171,14 @@ enum PolicyRollbackRun {
 
     private static func refuseBlocked(_ preview: PolicyWorkspace.RollbackPreview, robot: Bool) throws -> Never {
         CommandContext.writeStdout(try render(preview, outcome: .blocked, robot: robot))
-        try CommandContext.fail("rv policy rollback: blocked by policy risk findings\n", exitCode: 2)
+        try CommandContext.failError("blocked by policy risk findings", exitCode: 2)
     }
 
     private static func refuseCeiling(
         _ refusal: PolicyCeilingError, _ preview: PolicyWorkspace.RollbackPreview, robot: Bool
     ) throws -> Never {
         CommandContext.writeStdout(try render(preview, outcome: .blocked, robot: robot))
-        try CommandContext.fail("rv policy rollback: refused: \(refusal.refusal); nothing was changed\n")
+        try CommandContext.failError("refused: \(refusal.refusal); nothing was changed")
     }
 
     struct EffectiveDiff: Equatable, Sendable, Codable {
@@ -236,7 +236,7 @@ enum PolicyRollbackRun {
         do {
             return try RobotJSON.encode(robotDocument(preview, outcome: outcome), options: .compactISO8601) + "\n"
         } catch {
-            try CommandContext.fail("rv policy rollback: encode failed\n")
+            try CommandContext.failError("encode failed")
         }
     }
 
@@ -292,36 +292,39 @@ enum PolicyRollbackRun {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// Refusal line for a store error. `policy show` is a read, so its
-    /// lines do not claim "nothing was changed".
+    /// The one look's error for a store error (docs/cli-style.md#errors).
+    /// `policy show` is a read, so its lines do not claim "nothing was
+    /// changed".
     static func failure(
         _ error: Error, revision: Int, repo: Bool, command: String = "policy rollback"
     ) -> String {
-        let prefix = "rv \(command): "
         let writes = command == "policy rollback"
         let unchanged = writes ? "; nothing was changed" : ""
         switch error {
         case TypedRuleStoreError.unknownRevision, TypedRuleStoreError.revisionNotFound:
-            return prefix + "unknown revision r\(revision) (see rv policy list\(repo ? " --repo" : ""))\n"
+            return CLIErrorLine.text(
+                "no revision r\(revision)", label: "See them:", commands: ["rv policy list\(repo ? " --repo" : "")"])
         case TypedRuleStoreError.headChanged:
-            return prefix + "policy changed since preview; nothing was rolled back. Re-run to review the new head.\n"
+            return CLIErrorLine.text(
+                "policy changed since preview; nothing was rolled back", detail: ["re-run to review the new head"])
         case TypedRuleStoreError.logCorrupted:
             // Machine only (the repo log has no seal). A crash between the
             // policy.toml write and the seal also lands here; the next
             // ordinary save reconciles that interrupted write.
-            return prefix + "the policy revision log failed verification\(unchanged). "
-                + "If a policy save was interrupted, the next policy save (for example rv policy apply --save) "
-                + "completes it; otherwise the log was altered.\n"
+            return CLIErrorLine.text(
+                "the policy revision log failed verification\(unchanged)",
+                label: "Finish an interrupted save:", commands: ["rv policy apply --save"],
+                detail: ["if a policy save was interrupted, the next policy save completes it; otherwise the log was altered"])
         case TypedRuleStoreError.logMissing:
-            return prefix + "the policy revision log is missing\(unchanged)\n"
+            return CLIErrorLine.text("the policy revision log is missing\(unchanged)")
         case TypedRuleStoreError.lockFailed:
-            return prefix + "could not lock the policy files\(unchanged)\n"
+            return CLIErrorLine.text("could not lock the policy files\(unchanged)")
         case TypedRuleStoreError.invalidFile:
-            return prefix + "invalid policy file\n"
+            return CLIErrorLine.text("invalid policy file")
         case TypedRuleStoreError.documentTooLarge:
-            return prefix + "refused: \(PolicySaveRefusal.tooLarge)\n"
+            return CLIErrorLine.text("refused: \(PolicySaveRefusal.tooLarge)")
         default:
-            return prefix + "failed\(unchanged)\n"
+            return CLIErrorLine.text("\(command) failed\(unchanged)")
         }
     }
 

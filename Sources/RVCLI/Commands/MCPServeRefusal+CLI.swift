@@ -5,6 +5,7 @@ import Glibc
 #endif
 import ArgumentParser
 import Foundation
+import RVDomain
 import RVIsolation
 import RVMCP
 
@@ -19,7 +20,7 @@ extension MCPServe {
         // Through the gateway's stderr writer, so a closed stderr cannot end
         // serve by SIGPIPE before it says why it stops; a test's captured
         // output still gets the line.
-        let line = "rv mcp serve: \(refusal.log)\n"
+        let line = "\(CommandVocabulary.Glyph.stopped.rawValue) \(CLIErrorLine.sentence(refusal.log))\n"
         guard CLIProcess.context?.output == nil else { try ctx.emit(stdout: "", stderr: line, exitCode: 1) }
         MCPGatewayRuntime.writeStderrLine(line)
         // A person who ran serve at a terminal has read the line above; only

@@ -12,15 +12,84 @@ import RVIPC
 /// the undo; `rv protect <tool> off` always needs the owner.
 @Suite("rv protect")
 struct ProtectCommandTests {
-    @Test func protect_addsWithoutTheOwner_andOffersUndo() async throws {
+    /// rvd stands in: it stops a command only with `pack` on.
+    static func rvdStops(_ pack: String) -> @Sendable (String) -> ProtectProbeAnswer {
+        { _ in .stopped(rule: RuleID(pack: PackID(rawValue: pack), pattern: "test")) }
+    }
+
+    /// The screen's words with every `[0.4s]` timing dropped.
+    static func untimed(_ text: String) -> String {
+        // A time shows only for work of 100 ms or more, so a test cannot
+        // count on one: drop it, with the space before it.
+        plain(text).replacingOccurrences(of: #" ?\[[0-9]+(\.[0-9])?m?s\]"#, with: "", options: .regularExpression)
+    }
+
+    /// Without colour: a terminal context paints in rv ink.
+    static func plain(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+    }
+
+    /// The one look: the steps fold into `✓ Redis is protected  3 steps`
+    /// (without motion they stay, and the summary follows), then the undo,
+    /// the owner's to type.
+    static let redisSteps = """
+
+    ✓ Turned on Redis 13 checks
+      covers Valkey too
+    ✓ rvd is using it
+    ✓ Stopped a test redis-cli FLUSHALL before it ran
+    ✓ Redis is protected  3 steps
+      redis-cli FLUSHALL, redis-cli DEBUG SEGFAULT and redis CONFIG SET dir /tmp now stop
+
+    > Undo it: rv protect redis off · you, with Touch ID
+
+    """
+
+    static let redisOn = "rv protect\n" + redisSteps
+
+    @Test func protect_addsWithoutTheOwner_provesIt_andOffersUndo() async throws {
+        let home = try isolatedHome()
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, protectProbe: Self.rvdStops("database.redis"), output: capture) {
+            try await Protect.parse(["redis"]).run()
+        }
+        #expect(Self.untimed(capture.stdout) == Self.redisOn)
+        #expect(capture.stderr.isEmpty)
+        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")))
+    }
+
+    /// Fail closed: rvd not answering is never ✓ done.
+    @Test func protect_rvdNotAnswering_isNotDone() async throws {
         let home = try isolatedHome()
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) {
             try await Protect.parse(["redis"]).run()
         }
-        #expect(capture.stdout == "  ✓ Redis is protected. 13 rules check its commands.\n  → Undo: rv protect redis off\n")
-        #expect(capture.stderr.isEmpty)
-        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")))
+        #expect(Self.untimed(capture.stdout) == """
+        rv protect
+
+        ✓ Turned on Redis 13 checks
+          covers Valkey too
+        ◐ rvd isn't answering, so nothing is checked yet
+          Redis is saved and starts the moment rvd is back.
+
+        > Find out why: rv doctor
+
+        """)
+        #expect(capture.stdout.contains("is protected") == false)
+    }
+
+    /// Fail closed: rvd answering without the pack's stop is ✕, exit 1.
+    @Test func protect_rvdLetsTheTestThrough_isAStop() async throws {
+        let home = try isolatedHome()
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, protectProbe: { _ in .runs }, output: capture) {
+            let command = try Protect.parse(["redis"])
+            await #expect(throws: ExitCode(1)) { try await command.run() }
+        }
+        #expect(capture.stdout.contains("✕ rvd let a test redis-cli FLUSHALL through"))
+        #expect(capture.stdout.contains("is protected") == false)
+        #expect(capture.stdout.contains("✓ rvd is using it") == false)
     }
 
     /// Two names for one pack (`terraform`, `tofu`): the undo names the
@@ -29,8 +98,10 @@ struct ProtectCommandTests {
         for word in ["terraform", "tofu"] {
             let home = try isolatedHome()
             let capture = CLIOutputCapture()
-            try await withCLIProcess(home: home, output: capture) { try await Protect.parse([word]).run() }
-            #expect(capture.stdout.hasSuffix("  → Undo: rv protect \(word) off\n"), "\(word): \(capture.stdout)")
+            try await withCLIProcess(
+                home: home, protectProbe: Self.rvdStops("infrastructure.terraform"), output: capture
+            ) { try await Protect.parse([word]).run() }
+            #expect(capture.stdout.hasSuffix("> Undo it: rv protect \(word) off · you, with Touch ID\n"), "\(word): \(capture.stdout)")
         }
         let tools = try ProtectTools.bundled()
         guard case .nearest(let near) = tools.resolve("terrafrom") else {
@@ -45,7 +116,9 @@ struct ProtectCommandTests {
         try await withCLIProcess(home: home) { try await Protect.parse(["terraform"]).run() }
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) { try await Protect.parse(["Terraform"]).run() }
-        #expect(capture.stdout == "  ✓ Terraform is already protected.\n")
+        #expect(capture.stdout.hasPrefix("rv protect\n\n✓ Terraform is already protected\n\n  Stops agents from\n  ✕ terraform destroy"), "\(capture.stdout)")
+        #expect(capture.stdout.contains("  + 4 more: rv protect terraform --details\n"))
+        #expect(capture.stdout.hasSuffix("\n> Turn it off: rv protect terraform off · you, with Touch ID\n"))
     }
 
     @Test func protect_off_needsTheOwner_andChangesNothingWithout() async throws {
@@ -71,8 +144,108 @@ struct ProtectCommandTests {
         ) {
             try await Protect.parse(["redis", "off"]).run()
         }
-        #expect(capture.stdout == "  ✓ Redis is no longer protected.\n  → Turn it back on: rv protect redis\n")
+        #if canImport(LocalAuthentication)
+        let approved = "✓ Approved with Touch ID\n"
+        #else
+        let approved = ""
+        #endif
+        #expect(Self.untimed(capture.stdout) == """
+         rv   protect
+
+          Agents will be able to run redis-cli FLUSHALL, redis-cli DEBUG SEGFAULT and 11 more.
+
+        \(approved)✓ rv stopped checking Redis
+
+        ◆ Redis is not protected
+
+        > Turn it back on: rv protect redis
+
+        """, "\(capture.stdout)")
         #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")) == false)
+    }
+
+    /// An agent or a script never takes protection off, and in free rv
+    /// files no request either: a plain stop with the owner's command.
+    @Test func protect_off_fromAnAgent_isAPlainStop() async throws {
+        let home = try isolatedHome()
+        try await withCLIProcess(home: home) { try await Protect.parse(["redis"]).run() }
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: capture) {
+            let off = try Protect.parse(["redis", "off"])
+            await #expect(throws: ExitCode(EX_NOPERM)) { try await off.run() }
+        }
+        #expect(capture.stderr == """
+        ✕ Only you can turn protection off. Nothing changed.
+
+          Type it yourself:
+            rv protect redis off
+
+        """)
+        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")))
+    }
+
+    @Test func bare_showsWhatIsProtected_inToolNames() async throws {
+        let home = try isolatedHome()
+        try await withCLIProcess(home: home) { try await Protect.parse(["redis"]).run() }
+        let bin = URL(fileURLWithPath: home.rawValue).appendingPathComponent("bin")
+        try writeExecutableScript(at: bin.appendingPathComponent("terraform"), source: "#!/bin/sh\n")
+        try writeExecutableScript(at: bin.appendingPathComponent("gh"), source: "#!/bin/sh\n")
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, environment: ["PATH": bin.path], output: capture) {
+            try await Protect.parse([]).run()
+        }
+        #expect(capture.stdout == """
+        rv protect · on · protecting 4 tools
+
+          On from the start
+          ✓ Files    rm -rf, find -delete, unlink, truncate   27 checks
+          ✓ Git      reset --hard, push --force, clean -f     12 checks
+          ✓ Disks    dd, mkfs, diskutil erase, wipefs         55 checks
+
+          You added
+          ✓ Redis    FLUSHALL, FLUSHDB, DEBUG, SHUTDOWN       13 checks
+
+          On this Mac, not protected yet
+          ○ Terraform  ○ GitHub
+
+        > Protect one: rv protect terraform
+
+        """)
+        #expect(capture.stdout.contains("database.") == false)
+    }
+
+    @Test func bare_saysWhichConfigLinesAreSkipped_andAConfigItCantRead() async throws {
+        let home = try isolatedHome()
+        let config = URL(fileURLWithPath: home.rawValue).appendingPathComponent(".config/rv/config.toml")
+        try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "[packs]\nbogus = 3\n".write(to: config, atomically: true, encoding: .utf8)
+        let skipped = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: skipped) { try await Packs.List.parse([]).run() }
+        #expect(skipped.stdout.contains("◐ 1 line in ~/.config/rv/config.toml is skipped\n"))
+        #expect(skipped.stdout.contains("unknown key bogus in [packs]"))
+
+        // A config.toml that is not a file stands in for one rv can't read.
+        try FileManager.default.removeItem(at: config)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let unreadable = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: unreadable) { try await Packs.List.parse([]).run() }
+        #expect(unreadable.stdout.contains(
+            "✕ rv can't read ~/.config/rv/config.toml, so every tool it knows is protected\n"
+            + "  until you fix or remove that file\n"))
+    }
+
+    @Test func all_isOneScreen_byKind_withNoIDs() async throws {
+        let home = try isolatedHome()
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: capture) {
+            try await Protect.parse(["--all"]).run()
+        }
+        let lines = capture.stdout.split(separator: "\n", omittingEmptySubsequences: false)
+        #expect(lines.count < 60, "\(lines.count) lines")
+        #expect(capture.stdout.contains("  Your Mac        ✓ Files  ✓ Git  ✓ Disks"))
+        #expect(capture.stdout.contains("○ PostgreSQL"))
+        #expect(capture.stdout.contains("core.") == false && capture.stdout.contains("Legend") == false)
+        #expect(lines.allSatisfy { $0.count <= 80 })
     }
 
     @Test func protect_off_whenOff_asksNobody() async throws {
@@ -81,7 +254,7 @@ struct ProtectCommandTests {
         try await withCLIProcess(home: home, output: capture) {
             try await Protect.parse(["redis", "off"]).run()
         }
-        #expect(capture.stdout == "  Redis is not protected.\n")
+        #expect(capture.stdout == "\n○ Redis isn't protected. Nothing to do.\n")
     }
 
     @Test func typo_scriptGetsTheNearestName_andNothingChanges() async throws {
@@ -91,17 +264,20 @@ struct ProtectCommandTests {
             let command = try Protect.parse(["reddis"])
             await #expect(throws: ExitCode(1)) { try await command.run() }
         }
-        #expect(capture.stderr == "rv: no tool is named reddis. Did you mean Redis?\n→ rv protect redis\n")
+        #expect(capture.stderr == "✕ rv doesn't have a tool called reddis. Did you mean Redis?\n\n    rv protect redis\n")
         #expect(PacksConfigStore.isAbsent(home: home))
     }
 
     @Test func typo_atATerminal_enterAccepts() async throws {
         let home = try isolatedHome()
         let capture = CLIOutputCapture()
-        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, stdinText: "\n", output: capture) {
+        try await withCLIProcess(
+            home: home, stdinIsTTY: true, stdoutIsTTY: true, stdinText: "\n",
+            protectProbe: Self.rvdStops("database.redis"), output: capture
+        ) {
             try await Protect.parse(["reddis"]).run()
         }
-        #expect(capture.stdout == "  Redis? ⏎   ✓ Redis is protected. 13 rules check its commands.\n  → Undo: rv protect redis off\n")
+        #expect(Self.untimed(capture.stdout) == "? Did you mean Redis? (Y/n)  rv   protect\n" + Self.redisSteps)
     }
 
     @Test func typo_atATerminal_noDeclines() async throws {
@@ -122,7 +298,7 @@ struct ProtectCommandTests {
             let command = try Protect.parse(["reddis"])
             await #expect(throws: ExitCode(1)) { try await command.run() }
         }
-        #expect(capture.stdout == "  Redis? ⏎ \n")
+        #expect(Self.plain(capture.stdout) == "? Did you mean Redis? (Y/n) \n")
         #expect(capture.stderr == "  Nothing changed.\n")
         #expect(PacksConfigStore.isAbsent(home: home))
     }
@@ -135,7 +311,7 @@ struct ProtectCommandTests {
             let command = try Protect.parse(["reddis", "off"])
             await #expect(throws: ExitCode(1)) { try await command.run() }
         }
-        #expect(capture.stderr == "rv: no tool is named reddis. Did you mean Redis?\n→ rv protect redis off\n")
+        #expect(Self.plain(capture.stderr) == "✕ rv doesn't have a tool called reddis. Did you mean Redis?\n\n    rv protect redis off\n")
     }
 
     @Test func unknownAndMissingNames() async throws {
@@ -144,18 +320,20 @@ struct ProtectCommandTests {
         try await withCLIProcess(home: home, output: capture) {
             let unknown = try Protect.parse(["zzzzzzzz"])
             await #expect(throws: ExitCode(1)) { try await unknown.run() }
-            let none = try Protect.parse([])
-            await #expect(throws: ExitCode(1)) { try await none.run() }
             let two = try Protect.parse(["redis", "docker"])
             await #expect(throws: ExitCode(1)) { try await two.run() }
         }
         #expect(capture.stderr == """
-        rv: no tool is named zzzzzzzz.
-        → rv packs --all
-        rv: name a tool to protect, such as redis or terraform, or say a rule.
-        → rv protect TOOL
-        rv: name one tool at a time.
-        → rv protect redis
+        ✕ rv doesn't have a tool called zzzzzzzz
+
+          Or say what to stop:
+            rv protect "never run zzzzzzzz …"
+
+        > Every tool rv knows: rv protect --all
+        ✕ Name one tool at a time
+
+            rv protect redis
+            rv protect docker
 
         """)
     }
@@ -238,5 +416,83 @@ struct ProtectCommandTests {
         let before = Set(try PacksFacade.effectiveIDs(home: home))
         _ = try PacksFacade.enableTightening(home: home, ids: ["database.redis"])
         #expect(Set(try PacksFacade.effectiveIDs(home: home)).isSuperset(of: before))
+    }
+}
+
+/// `rv protect "<sentence>"`: `rv rule` in the same three steps as a tool;
+/// the sentence with off takes it back, the owner's only.
+@Suite("rv protect, a rule")
+struct ProtectRuleTests {
+    static func run(
+        _ home: HomeDirectory, _ args: [String], terminal: Bool = false, owner: UIAuthenticationOutcome? = nil,
+        probe: (@Sendable (String) -> ProtectProbeAnswer)? = nil
+    ) async throws -> (stdout: String, stderr: String, exit: Int32) {
+        let out = CLIOutputCapture()
+        var exit: Int32 = 0
+        try await withCLIProcess(
+            home: home, stdinIsTTY: terminal, stdoutIsTTY: terminal, workspacePath: home.rawValue,
+            ownerAuthOutcome: owner, englishCompiler: FakeEnglishCompiler(), protectProbe: probe, output: out
+        ) {
+            do {
+                try await Protect.parse(args).run()
+            } catch let code as ExitCode {
+                exit = code.rawValue
+            }
+        }
+        return (ProtectCommandTests.untimed(out.stdout), ProtectCommandTests.plain(out.stderr), exit)
+    }
+
+    static let stops: @Sendable (String) -> ProtectProbeAnswer = { _ in
+        .stopped(rule: RuleID(pack: .typedGit, pattern: "force-push-main"))
+    }
+
+    @Test func anAgentsRule_readTestedSaved_endsInAnHour() async throws {
+        let home = try isolatedHome()
+        let result = try await Self.run(home, ["never force-push main"], probe: Self.stops)
+        #expect(result.exit == 0)
+        #expect(result.stdout == """
+        rv protect
+
+        ✓ Understood: stop git push --force → main
+        ✓ Tested on 4 commands
+            ✕ git push --force origin main            stops
+            ✕ git push -f origin HEAD:main            stops
+            ✓ git push --force origin feature/login   runs
+            ✓ git push origin main                    runs
+        ✓ Saved, rvd is using it
+
+        ◆ Your rule is on
+
+        > It ends on its own in an hour. To keep it: rv rule keep typed.git:force-push-main · you, with Touch ID
+        > Undo: rv protect "never force-push main" off
+
+        """)
+        let rule = try #require(try RuleCommandTests.machineRules(home).first)
+        #expect(rule.expiresAt != nil)
+        // Bare rv protect lists it as the owner's rule.
+        let view = try await Self.run(home, [])
+        #expect(view.stdout.contains("rv protect · on · protecting 3 tools and 1 rule of yours"))
+        #expect(view.stdout.contains("✓ \"never force-push main\""), "\(view.stdout)")
+    }
+
+    @Test func off_fromAnAgent_isAPlainStop_andKeepsTheRule() async throws {
+        let home = try isolatedHome()
+        _ = try await Self.run(home, ["never force-push main"])
+        let result = try await Self.run(home, ["never force-push main", "off"])
+        #expect(result.exit == EX_NOPERM)
+        #expect(result.stderr.hasPrefix("✕ Only you can take a rule away. Nothing changed."))
+        #expect(try RuleCommandTests.machineRules(home).count == 1)
+    }
+
+    @Test func off_byTheOwner_takesItBack() async throws {
+        let home = try isolatedHome()
+        _ = try await Self.run(home, ["never force-push main"])
+        let result = try await Self.run(home, ["never force-push main", "off"], terminal: true, owner: .authenticated)
+        #expect(result.exit == 0, "\(result.stderr)")
+        #expect(result.stdout.contains("✓ rv stopped using your rule"))
+        #expect(result.stdout.contains("◆ Your rule is off"))
+        #expect(try RuleCommandTests.machineRules(home).isEmpty)
+        let again = try await Self.run(home, ["never force-push main", "off"], terminal: true, owner: .authenticated)
+        #expect(again.stdout.contains("○ No rule of yours says that. Nothing to do."))
     }
 }

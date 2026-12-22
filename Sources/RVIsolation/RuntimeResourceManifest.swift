@@ -106,7 +106,7 @@ struct RuntimeResourceManifest: Sendable, Equatable {
     func removeReportingFailure() {
         guard case .failure(let error) = remove() else { return }
         FileHandle.standardError.write(Data(
-            "rv: \(error.detail) left credential copies at \(privateHome)\n".utf8
+            "rv could not clean up (\(error.detail)), so credential copies are left at \(privateHome)\n".utf8
         ))
     }
 

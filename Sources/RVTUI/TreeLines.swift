@@ -28,7 +28,7 @@ func renderTree(
     palette: Palette,
     labelWidth: Int = 12
 ) -> [String] {
-    let head = paint(root, slot: slot(for: emphasis, palette: palette), reset: palette.reset)
+    let head = Ink(palette).paint(root, tone(for: emphasis))
     return [head] + renderOutline(children, palette: palette, labelWidth: labelWidth)
 }
 
@@ -58,9 +58,9 @@ private func walkOutline(
                 prefix: head,
                 hang: valueHang,
                 body: value,
-                slot: slot(for: emphasis, palette: palette),
+                tone: tone(for: emphasis),
                 palette: palette,
-                prefixSlot: palette.muted,
+                prefixTone: .detail,
                 prefixPaintCount: prefix.count + labelCol.count
             )
         case .regex(let label, let pattern):
@@ -79,7 +79,7 @@ private func walkOutline(
                 prefix: prefix,
                 hang: hang,
                 body: value,
-                slot: slot(for: emphasis, palette: palette),
+                tone: tone(for: emphasis),
                 palette: palette
             )
         case .group(let label, let emphasis, let children):
@@ -87,7 +87,7 @@ private func walkOutline(
                 prefix: prefix,
                 hang: hang,
                 body: label,
-                slot: slot(for: emphasis, palette: palette),
+                tone: tone(for: emphasis),
                 palette: palette
             )
             walkOutline(
@@ -98,9 +98,9 @@ private func walkOutline(
                 into: &lines
             )
         case .painted(let value):
-            lines.append(paint(prefix, slot: palette.muted, reset: palette.reset) + value)
+            lines.append(Ink(palette).detail(prefix) + value)
         case .spacer:
-            lines.append(paint(hang, slot: palette.muted, reset: palette.reset))
+            lines.append(Ink(palette).detail(hang))
         }
     }
 }
@@ -137,10 +137,10 @@ private func paintedRegexWrap(
         let paintedLead: String
         if index == 0, lead.count >= prefixPaintCount {
             let end = lead.index(lead.startIndex, offsetBy: prefixPaintCount)
-            paintedLead = paint(String(lead[..<end]), slot: palette.muted, reset: palette.reset)
+            paintedLead = Ink(palette).detail(String(lead[..<end]))
                 + String(lead[end...])
         } else {
-            paintedLead = paint(lead, slot: palette.muted, reset: palette.reset)
+            paintedLead = Ink(palette).detail(lead)
         }
         return paintedLead + chunk
     }
@@ -150,44 +150,37 @@ private func paintedWrap(
     prefix: String,
     hang: String,
     body: String,
-    slot: String,
+    tone: Tone,
     palette: Palette,
-    prefixSlot: String? = nil,
+    prefixTone: Tone = .detail,
     prefixPaintCount: Int? = nil
 ) -> [String] {
     let budget = max(16, 80 - prefix.count)
-    let chrome = prefixSlot ?? palette.muted
+    let ink = Ink(palette)
     return wrapLine(body, width: budget).enumerated().map { index, chunk in
         let lead = index == 0 ? prefix : hang
         let paintedLead: String
         if index == 0, let count = prefixPaintCount, lead.count >= count {
             let end = lead.index(lead.startIndex, offsetBy: count)
-            paintedLead = paint(String(lead[..<end]), slot: chrome, reset: palette.reset)
+            paintedLead = ink.paint(String(lead[..<end]), prefixTone)
                 + String(lead[end...])
         } else {
-            paintedLead = paint(lead, slot: chrome, reset: palette.reset)
+            paintedLead = ink.paint(lead, prefixTone)
         }
-        return paintedLead + paint(chunk, slot: slot, reset: palette.reset)
+        return paintedLead + ink.paint(chunk, tone)
     }
 }
 
-private func slot(for emphasis: OutlineEmphasis, palette: Palette) -> String {
+/// The one look's ink for an outline emphasis: `heading` is bold and
+/// `trace` the command blue (both retired slots), `muted` grey.
+private func tone(for emphasis: OutlineEmphasis) -> Tone {
     switch emphasis {
-    case .plain:
-        return ""
-    case .fact:
-        return palette.fact
-    case .muted:
-        return palette.muted
-    case .deny:
-        return palette.deny
-    case .allow:
-        return palette.allow
-    case .heading:
-        return palette.heading
-    case .mark:
-        return palette.mark
-    case .trace:
-        return palette.trace
+    case .plain: .plain
+    case .fact, .heading: .name
+    case .muted: .detail
+    case .deny: .bad
+    case .allow: .good
+    case .mark: .warn
+    case .trace: .command
     }
 }

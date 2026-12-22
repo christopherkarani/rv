@@ -579,7 +579,9 @@ struct UnlockReviewCeremonyTests {
 
     // MARK: From the hook
 
-    @Test func aClaudeStopCarriesItsAgentAndItsOwnDescriptionToTheList() async throws {
+    /// No asks in the free product (Chris, 18 Dec): a Claude stop is the
+    /// plain card and puts nothing on the review list.
+    @Test func aClaudeStopPutsNothingOnTheList() async throws {
         let rig = try await rig()
         defer { try? FileManager.default.removeItem(at: rig.homeURL) }
         let stdin = """
@@ -592,12 +594,9 @@ struct UnlockReviewCeremonyTests {
             Issue.record("the hook must answer")
             return
         }
-        let match = try #require(denied.stdout.firstMatch(of: /rv (?:allow-once|unlock) ([0-9a-f]{6})/))
-        let item = try await bind(String(match.1), rig).item
-        #expect(item.code == String(match.1))
-        #expect(item.host == .claude)
-        #expect(item.command == "git reset --hard")
-        #expect(item.agentSays == "Throw away my scratch edits")
+        #expect(denied.stdout.contains("✕ Stopped · "), "\(denied.stdout)")
+        #expect(denied.stdout.firstMatch(of: /rv (?:allow-once|unlock|wait)/) == nil)
+        #expect(await rig.store.list(now: rig.clock.now).isEmpty)
         // The agent's words never reach the stop text.
         #expect(denied.stdout.contains("scratch edits") == false)
     }

@@ -27,6 +27,10 @@ let package = Package(
         // named here because box disks are formatted with EXT4.Formatter,
         // which takes a SystemPackage.FilePath.
         .package(url: "https://github.com/apple/swift-system.git", from: "1.6.4"),
+        // Already in the graph through Containerization; named here because
+        // `prepare`'s own registry client conforms to its ContentClient,
+        // whose push takes a NIOCore.ByteBuffer.
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.104.0"),
     ],
     targets: [
         .target(name: "RVMicroVMCore"),
@@ -41,6 +45,7 @@ let package = Package(
                 .product(name: "ContainerizationOS", package: "containerization"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "SystemPackage", package: "swift-system"),
+                .product(name: "NIOCore", package: "swift-nio"),
             ]
         ),
         .testTarget(name: "RVMicroVMCoreTests", dependencies: ["RVMicroVMCore"]),

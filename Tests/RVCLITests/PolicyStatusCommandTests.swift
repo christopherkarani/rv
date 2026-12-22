@@ -253,8 +253,8 @@ struct PolicyStatusCommandTests {
             }
 
             #expect(output.stderr.contains(
-                "rv policy apply: saved, but rvd cannot load policy: repo .rv/policy.toml cannot be read or parsed;"
-                    + " every evaluation denies until it is fixed"))
+                "✕ Saved, but rvd cannot load policy: repo .rv/policy.toml cannot be read or parsed.\n\n"
+                    + "  Every evaluation denies until it is fixed.\n"))
             #expect(output.stdout.contains("rvd loaded") == false)
             #expect(try fixture.session.loadMachineDocument().rules.map(\.id) == [denyReset.id])
         }
@@ -273,7 +273,7 @@ struct PolicyStatusCommandTests {
             }
 
             #expect(output.stderr.contains(
-                "rv policy apply: saved, but rvd did not confirm it within 1s (rvd still reports another machine policy)"))
+                "✕ Saved, but rvd did not confirm it within 1s (rvd still reports another machine policy).\n"))
         }
     }
 
@@ -300,7 +300,7 @@ struct PolicyStatusCommandTests {
             }
 
             #expect(output.stderr.contains(
-                "rv policy apply: saved, but rvd did not confirm it within 1s (rvd is not reachable from this context)"))
+                "✕ Saved, but rvd did not confirm it within 1s (rvd is not reachable from this context).\n"))
             #expect(try fixture.session.loadMachineDocument().rules.map(\.id) == [denyReset.id])
         }
     }

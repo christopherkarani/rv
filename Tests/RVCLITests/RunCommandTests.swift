@@ -28,9 +28,9 @@ struct RunCommandTests {
         #expect(throws: (any Error).self) { try Run.parse(["--all", "--secret", "A", "--", "env"]) }
     }
 
-    @Test func refusalsAreOnePrefixedLine() {
+    @Test func refusalsAreOneLineLedByTheStoppedMark() {
         let line = RunCommandRun.refusalLine(.peerBindingUnavailable)
-        #expect(line.hasPrefix("rv run: "))
+        #expect(line.hasPrefix("✕ "))
         #expect(line.contains("\n") == false)
     }
 

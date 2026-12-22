@@ -37,7 +37,7 @@ public enum UndoKeeper {
             manifest = UndoOutside.keep(
                 paths, manifest: manifest, store: store, deadline: deadline, maxBytes: maxBytes,
                 maxEntries: maxEntries, clones: clones, secrets: secrets,
-                repository: repositoryRoot(from: request.cwd))
+                repository: repositoryRoot(from: request.cwd), cwd: request.cwd)
             if manifest.notes != [UndoOutside.nothingReplacedNote] {
                 prune(store, now: now, deadline: min(deadline, ContinuousClock.now + pruneSlice))
             }

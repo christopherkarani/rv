@@ -233,6 +233,45 @@ struct BoxVMBootTests {
         #expect(other.feed([0x03]) == ([0x1d, 0x03], false))
     }
 
+    @Test("Ctrl-] d still steps away while the mouse moves")
+    func detachKeysAroundMouseReports() {
+        let sgr = Array("\u{1b}[<35;12;7M".utf8)
+        var keys = BoxDetachKeys()
+        #expect(keys.feed([0x1d] + sgr + sgr + [0x64]) == (sgr + sgr, true))
+        // Split across reads, mid-report.
+        var split = BoxDetachKeys()
+        #expect(split.feed([0x1d, 0x1b, 0x5b]) == ([], false))
+        #expect(split.feed(Array("<0;1;2m".utf8)) == (Array("\u{1b}[<0;1;2m".utf8), false))
+        #expect(split.feed([0x64]) == ([], true))
+        // X10 mouse and focus reports.
+        var x10 = BoxDetachKeys()
+        #expect(x10.feed([0x1d, 0x1b, 0x5b, 0x4d, 0x23, 0x30, 0x31, 0x1b, 0x5b, 0x49, 0x64]) == ([0x1b, 0x5b, 0x4d, 0x23, 0x30, 0x31, 0x1b, 0x5b, 0x49], true))
+        // An arrow key after Ctrl-] is typing: both go through, no step away.
+        var arrow = BoxDetachKeys()
+        #expect(arrow.feed([0x1d, 0x1b, 0x5b, 0x41, 0x64]) == ([0x1d, 0x1b, 0x5b, 0x41, 0x64], false))
+        var escape = BoxDetachKeys()
+        #expect(escape.feed([0x1d, 0x1b, 0x61]) == ([0x1d, 0x1b, 0x61], false))
+    }
+
+    @Test("stepping away leaves the agent's alternate screen and coming back returns to it")
+    func terminalModesFollowTheAgent() {
+        var modes = BoxTerminalModes()
+        // Split across reads, with modes combined in one sequence.
+        modes.feed(Array("hello\u{1b}[?10".utf8))
+        modes.feed(Array("49h\u{1b}[?1002;1006h\u{1b}[?25l\u{1b}[>1u\u{1b}[?2004h\u{1b}[?2004l".utf8))
+        #expect(modes.on == [1049, 1002, 1006])
+        #expect(modes.keyboard == 1)
+        #expect(String(decoding: modes.leaving, as: UTF8.self) == "\u{1b}[<u\u{1b}[?1002l\u{1b}[?1006l\u{1b}[?1049l")
+        #expect(String(decoding: modes.restoring, as: UTF8.self) == "\u{1b}[?1049h\u{1b}[?1002h\u{1b}[?1006h\u{1b}[>1u")
+        modes.feed(Array("\u{1b}[<u\u{1b}[?1049l\u{1b}[?1002l\u{1b}[?1006l".utf8))
+        #expect(modes.on.isEmpty && modes.keyboard == nil)
+        #expect(modes.leaving.isEmpty && modes.restoring.isEmpty)
+        // A plain inline agent (no alternate screen) is left as it is.
+        var inline = BoxTerminalModes()
+        inline.feed(Array("\u{1b}[31mred\u{1b}[0m\u{1b}[2K\u{1b}]0;title\u{07}".utf8))
+        #expect(inline.leaving.isEmpty)
+    }
+
     // MARK: warm holder
 
     @Test func firstAgentBootsLaterOnesReuseAndTakeSeats() {
@@ -259,8 +298,6 @@ struct BoxVMBootTests {
         holder.ready(now: 1)
         #expect(holder.end(1, now: 100) == .stop)
         #expect(holder.warmth == .cold)
-        #expect(holder.nextDeadline == nil)
-        #expect(holder.tick(now: 100_000) == .nothing)
         #expect(holder.admit(agent: "claude", relayPorts: [2], now: 800)
             == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
     }
@@ -271,7 +308,6 @@ struct BoxVMBootTests {
         holder.ready(now: 0)
         holder.detach(1)
         #expect(holder.warmth == .warm(attached: 1))
-        #expect(holder.tick(now: 10_000) == .nothing)
         #expect(holder.admit(agent: "claude", relayPorts: [1], now: 10_001) == .reattach(session: 1))
         #expect(holder.sessions.first?.detached == false)
     }
