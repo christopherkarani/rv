@@ -155,4 +155,4 @@ notification when a group that took 15 s or more ends. Detected from
 2. The command writes `screen.render(ink, width:)` through
    `CommandContext.writeStdout`; it picks no colours, escapes or exit numbers.
 3. Add `--json` with a `next` object if it reads state.
-4. Run `Scripts/preflight.sh`; the `cli-style` ratchet names any drift.
+4. Run `python3 Scripts/agent-rules.py cli-style`; it names any drift.

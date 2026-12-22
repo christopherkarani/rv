@@ -34,12 +34,8 @@ public enum RebaseRecovery: Sendable {
     /// mid-rebase is still a write of a host MCP config.
     private static func isNeverEligibleRule(_ ruleID: RuleID) -> Bool {
         if ruleID == MCPHostConfigPaths.ruleID { return true }
-        switch ruleID.pattern {
-        case "reset-hard", "reset-merge", "clean-force":
-            return true
-        default:
-            return ruleID.pattern.hasPrefix("push-force-")
-        }
+        let effects = RuleEffect.of(ruleID)
+        return effects.contains(.discardsHistoryOrUntracked) || effects.contains(.forcePush)
     }
 
     private static func isEligibleGitAction(_ action: GitAction) -> Bool {

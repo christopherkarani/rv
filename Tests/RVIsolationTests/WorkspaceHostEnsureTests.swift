@@ -4,6 +4,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// `WorkspaceHosts.ensure` with every process and socket effect injected:
 /// no host binary, no manifest, no real clock.

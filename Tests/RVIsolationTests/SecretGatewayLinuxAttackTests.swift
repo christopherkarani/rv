@@ -3,6 +3,7 @@ import Glibc
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// The Linux peer binding against kernel states built to fool it, on the
 /// real kernel. Each test states what the check concludes. Assertions are on

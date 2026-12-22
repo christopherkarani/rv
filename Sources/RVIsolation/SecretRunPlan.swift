@@ -1,7 +1,10 @@
 import Foundation
 
 /// Why `rv run` did not start the command. The child never ran.
-package enum SecretRunRefusal: Error, Sendable, Equatable {
+package enum SecretRunRefusal: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    package var description: String { message }
+
     case noSecretsSelected
     /// No flag, and the folder is in no project that lists its keys.
     case noList

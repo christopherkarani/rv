@@ -83,10 +83,10 @@ struct ProtectScreen {
     }
 
     /// Whether nothing stops now: `rv observe on` (`guard.observe`), or the
-    /// older whole-Mac watch mode.
+    /// older whole-Mac watch mode, as every screen reads it
+    /// (`ObservingState`: off under a policy that enforces).
     static func observing(home: HomeDirectory) -> Bool {
-        let guardConfig = GuardConfig.read(home: home)
-        return guardConfig.observesAll || guardConfig.machineMode == .observe
+        ObservingState.current(home: home).isMachineWide
     }
 
     /// Whether `command` is an executable file on PATH. Looked up, never run.
@@ -164,9 +164,13 @@ enum ProtectRuleFlow {
 
         // Q4: only the owner, confirmed at a terminal, saves a rule for
         // good. Anything else gets a rule that ends on its own in an hour.
-        steps.begin("Saving")
         let confirmed = LoosenRoute.isOwnerTerminal()
         var authorization: String?
+#if canImport(LocalAuthentication)
+        steps.begin("Saving")
+#endif
+        // Elsewhere the password is typed at this terminal, so no spinner
+        // runs over it: the step starts once it is answered.
         if confirmed {
             do {
                 authorization = try await OwnerConfirmation.check("save the rule: \(sentence)", announce: false)
@@ -176,11 +180,14 @@ enum ProtectRuleFlow {
                 throw ExitCode(OwnerConfirmation.refusalExitCode)
             }
         }
+#if !canImport(LocalAuthentication)
+        steps.begin("Saving")
+#endif
         let session = PolicyWorkspace(home: home, workspace: workspace)
         let result: RuleSaveResult
         do {
             result = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.saveRule(rule, layer: .machine, confirmed: confirmed)
+                try session.saveRule(rule, layer: .machine, confirmed: confirmed, now: Date())
             }
         } catch let error as PolicyCeilingError {
             steps.abandon()
@@ -211,13 +218,26 @@ enum ProtectRuleFlow {
             }
         }
         let test = proof.examples.first { $0.shouldMatch }?.command
+        let observing = ObservingState.current(home: home)
         let waited = test.map { ProtectProof.waitForRvd($0, home: home) } ?? .noAnswer
         switch waited {
         case .using:
             steps.finish { .done("Saved, rvd is using it", detail: Ink.worthTiming($0)) }
-        case .noAnswer, .notUsing:
+        case .noAnswer:
             steps.finish { .done("Saved", detail: Ink.worthTiming($0)) }
             steps.line("\(ink.watched) rvd isn't answering, so it starts the moment rvd is back")
+        case .notUsing where observing.machine:
+            // rvd's own answer while the machine observes is that it runs.
+            steps.finish { .done("Saved", detail: Ink.worthTiming($0)) }
+        case .notUsing:
+            steps.finish { _ in .stopped("rvd let a test \(DisplayedText.field(test ?? "")) through") }
+            steps.detail("Your rule is saved, but rvd isn't using it.")
+            steps.line()
+            steps.line(ink.hint("Fix it:", command: "rv doctor"))
+            throw ExitCode(1)
+        }
+        if observing.isMachineWide {
+            steps.line("\(ink.watched) rv is observing: agents still run it, and rv log lists it")
         }
         steps.line()
         steps.verdict("\(ink.name("◆ Your rule is on"))\(ink.timingIfWorthIt(Date().timeIntervalSince(began)).map { " " + $0 } ?? "")")
@@ -260,8 +280,11 @@ enum ProtectRuleFlow {
         steps.line()
         steps.detail("Agents will be able to \(RuleExamples.covers(rule.predicate)) again.")
         steps.line()
-        steps.begin("Waiting for Touch ID")
         let authorization: String
+#if canImport(LocalAuthentication)
+        steps.begin("Waiting for Touch ID")
+#endif
+        // Elsewhere the password is typed at this terminal: no spinner over it.
         do {
             authorization = try await OwnerConfirmation.check("take back the rule: \(sentence)", announce: false)
         } catch let refused as OwnerConfirmation.Refused {
@@ -274,7 +297,7 @@ enum ProtectRuleFlow {
         let removed: PolicyDocumentRule?
         do {
             removed = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.changeLiveRule(.remove(predicate: rule.predicate, verdict: rule.verdict), layer: .machine)
+                try session.changeLiveRule(.remove(predicate: rule.predicate, verdict: rule.verdict), layer: .machine, now: Date())
             }
         } catch let unrecorded as ConfigChangeUnrecorded {
             steps.abandon()

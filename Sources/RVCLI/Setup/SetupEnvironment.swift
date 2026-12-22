@@ -86,6 +86,9 @@ struct SetupEnvironment {
     /// go of it (it gets two seconds). Default false (tests): a test must
     /// never read the owner's real rvd.
     var rvdStillRunning: () -> Bool = { false }
+    /// Where uninstall's one-key reason goes, read before anything is
+    /// removed. Default nowhere (tests); live: `SetupRun.liveLeaveAnalytics`.
+    var leaveAnalytics: (HomeDirectory) -> AnalyticsCoordinator? = { _ in nil }
     /// `ZDOTDIR` and `XDG_CONFIG_HOME`, where install.sh put its PATH line
     /// (`InstallerPathLine`). Default none: `~/.zshrc`, `~/.config`.
     var shellEnvironment: [String: String] = [:]

@@ -366,7 +366,7 @@ struct UnlockReviewCeremonyTests {
         #expect(await rig.runtime.grants.plant(
             fingerprint: GrantFingerprint(rawValue: pending.fingerprint), cwd: pending.row.cwd,
             codeHash: CodeHash(rawValue: "tty:\(sha256Hex(code))"), now: start,
-            payloadContentDigest: pending.payloadDigest.map(ContentPayloadDigest.init(rawValue:))) == .planted)
+            payloadContentDigest: pending.payloadDigest.map(ContentPayloadDigest.init(unchecked:))) == .planted)
         #expect(try await answer(bundle, rig) == .alreadyAnswered)
         #expect(await evaluate("git push --force origin main", rig))
         #expect(await evaluate("git push --force origin main", rig) == false)

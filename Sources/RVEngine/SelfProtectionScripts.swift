@@ -603,3 +603,9 @@ private func matchesPythonFlags(_ word: String, endingIn last: Character?) -> Bo
     }
     return letters.allSatisfy { "IEsSuBOqbR".contains($0) }
 }
+
+extension EngineRegex {
+    /// `$1`, `$@`, `${10}`: a positional parameter.
+    static let positionalParameter = EngineRegex(#"\$(?:[0-9@*]|\{[0-9@*]+\})"#)
+    static let shiftWord = EngineRegex(#"\bshift\b"#)
+}

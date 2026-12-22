@@ -144,6 +144,7 @@ enum WorkspaceRecovery {
 
 #if os(macOS)
 import Darwin
+import RVIsolationCore
 
 extension WorkspaceRecovery {
     /// Read-only classification. Does not kill, unmount, or create a workspace.

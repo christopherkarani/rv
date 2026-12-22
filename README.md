@@ -173,15 +173,21 @@ audit log. `rv audit verify` proves nothing was edited out, and
 
 ## When rv stops something you meant
 
-Every stop shows a six-character code. Run it from your own terminal:
+Run the command yourself, in your own terminal. rv only stops agents, and
+it doesn't use codes. `rv why` says which rule stopped it:
 
 ```sh
-rv unlock a1b2c3   # lets that one command run once, in that directory
+rv why 'git reset --hard'
 ```
 
-It asks for Touch ID or your password, so an agent can't use it. The
-same check guards every command that loosens rv. For a permanent
-exception, use `rv allowlist add`.
+For a permanent exception, add the rule to your allowlist:
+
+```sh
+rv allowlist add core.git:reset-hard --reason 'I commit first'
+```
+
+That asks for Touch ID or your password, so an agent can't do it. The
+same check guards every command that loosens rv.
 
 If an agent is blocked and you don't know why, `rv doctor` finds what's
 wrong and offers to fix it. The
@@ -192,8 +198,8 @@ message rv can show.
 
 ```text
 agent ──▶ hook ──▶ rvd ──▶ rule packs ──▶ your policy ──▶ runs / stopped
-                   local     89 packs,      allowlist,
-                   daemon    safe first     unlock codes
+                   local     89 packs,      allowlist
+                   daemon    safe first
 ```
 
 Every shell and file-tool call from every agent goes to one local daemon,
@@ -208,8 +214,10 @@ Every shell and file-tool call from every agent goes to one local daemon,
   stop into a yes. Only you can, with your own Touch ID or password.
 - **Nothing leaves your machine.** Commands are decided locally. The audit
   log records the rule and the agent, never your command text.
-- **rv protects itself.** Agents can't turn rv off, edit its rules, or
-  redeem their own codes, in observe mode too.
+- **rv protects itself.** Agents can't turn rv off or edit its rules, also
+  while `rv pause` is on. Only `rv observe on` lets everything run, rv's own
+  files and your secret files included; it takes your Touch ID or password
+  too.
 
 On macOS, an optional on-device model can add a second opinion. It can
 only make a verdict stricter, never looser.
@@ -248,11 +256,11 @@ rv try                # watch rv stop a fake agent in a throwaway repo
 ```
 
 A few more you may want: `rv test '<cmd>'` (would rv stop this?),
-`rv unlock <code>`, `rv auth <app> login` (app sign-ins), `rv scan`
-(what would rv have stopped in past agent sessions?), and
-`rv pause 10m`. `rv help all` lists everything. Every command speaks `--json` for scripts
-and agents. The old names (`rv explain`, `rv allow-once`, `rv host mode`)
-still work.
+`rv auth <app> login` (app sign-ins), `rv scan` (what would rv have
+stopped in past agent sessions?), and `rv observe on` (stop nothing, log
+what rv would have stopped). `rv help all` lists everything. Every command
+speaks `--json` for scripts and agents. The old names (`rv explain`,
+`rv host mode`) still work.
 
 <details>
 <summary><b>Platform support</b></summary>
@@ -277,7 +285,8 @@ rv decides everything on your machine and never sends your commands,
 paths or secrets anywhere. It does send anonymous usage counts: one event
 at install, then at most one a day with the rv and OS version, how many
 calls were allowed and stopped, which packs are on, and which agents are
-wired. Turn them off with `"analytics": {"enabled": false}` in
+wired. If you answer why you are leaving when you uninstall, it sends that
+one digit too. Turn them off with `"analytics": {"enabled": false}` in
 `~/.config/rv/config.json`.
 </details>
 
@@ -303,7 +312,6 @@ What's coming next, in the open:
 | guarding | rv's one posture: it stops what can't be taken back. |
 | rule | One pattern rv checks a command against. |
 | pack | A named set of rules, such as `core.git`. |
-| code | Six characters on a stop; a person runs it once with `rv unlock`. |
 | incomplete | rv could not finish checking, so it stops the command. |
 
 `rv why --help` prints the same list.

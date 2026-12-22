@@ -299,7 +299,7 @@ struct GuardConfigEquivalenceTests {
         let config = try Self.load(document)
         let modes = Self.environments.map { environment in
             String(Self.hosts.map {
-                GuardModeResolution.resolve(config, host: $0, environment: environment) == .enforce ? "E" : "O"
+                GuardModeResolution.resolve(config, host: $0, environment: environment, now: Date()) == .enforce ? "E" : "O"
             })
         }
         #expect(modes == expected.modes)
@@ -367,7 +367,7 @@ struct GuardConfigEquivalenceTests {
         var observed = 0
         for document in Self.corpus {
             let config = try Self.load(document)
-            for host in Self.hosts where GuardModeResolution.resolve(config, host: host, environment: [:]) == .observe {
+            for host in Self.hosts where GuardModeResolution.resolve(config, host: host, environment: [:], now: Date()) == .observe {
                 observed += 1
             }
         }

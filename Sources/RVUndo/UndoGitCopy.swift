@@ -143,6 +143,12 @@ enum UndoGitCopy {
         var stash: String?
         /// Files kept (changed or deleted) and the bytes handed to git.
         var tally = UndoTally()
+        /// The index's and the work's trees.
+        var trees = ""
+        /// Entries the copy does not look into though the disk has
+        /// something there: a checked-out submodule, a `skip-worktree` or
+        /// `intent-to-add` file.
+        var leftAlone: [String] = []
     }
 
     static func keep(
@@ -183,10 +189,17 @@ enum UndoGitCopy {
         var staged: [(mode: String, file: String, path: String)] = []
         var touched = Set<String>()
         var tally = UndoTally()
+        var leftAlone: [String] = []
         let rootFD = try UndoTree.openDirectory(root)
         var cursor = try UndoDirCursor(root: rootFD)
         for (number, entry) in entries.enumerated() {
-            guard entry.isFile || entry.isLink, entry.flags & UndoIndexEntry.leaveAlone == 0 else { continue }
+            guard entry.isFile || entry.isLink, entry.flags & UndoIndexEntry.leaveAlone == 0 else {
+                var info = stat()
+                if lstat(root + "/" + entry.path + (entry.isFile || entry.isLink ? "" : "/.git"), &info) == 0 {
+                    leftAlone.append(entry.path)
+                }
+                continue
+            }
             if number & 0x3F == 0, ContinuousClock.now >= budget.deadline { throw .outOfTime }
             let components = entry.path.split(separator: "/").map(String.init)
             guard let name = components.last, components.allSatisfy({ $0 != "." && $0 != ".." }) else { continue }
@@ -249,9 +262,10 @@ enum UndoGitCopy {
         tally.entries = tally.files
         tally.lines = nil
         guard records.isEmpty == false || staged.isEmpty == false else {
-            guard indexTree != headTree else { return Kept(head: head, stash: nil) }
+            guard indexTree != headTree else { return Kept(head: head, stash: nil, leftAlone: leftAlone) }
             return Kept(
-                head: head, stash: try commitPair(runner, head: head, index: indexTree, work: indexTree), tally: tally)
+                head: head, stash: try commitPair(runner, head: head, index: indexTree, work: indexTree), tally: tally,
+                trees: indexTree + " " + indexTree, leftAlone: leftAlone)
         }
         // The objects land in the copy's folder in the store: the same
         // floor as file copies applies.
@@ -270,8 +284,12 @@ enum UndoGitCopy {
         let info = records.map { $0 + "\0" }.joined()
         _ = try runner.text(["update-index", "-z", "--index-info"], input: Data(info.utf8), indexFile: tempIndex)
         let workTree = try runner.text(["write-tree"], indexFile: tempIndex)
-        guard workTree != headTree || indexTree != headTree else { return Kept(head: head, stash: nil) }
-        return Kept(head: head, stash: try commitPair(runner, head: head, index: indexTree, work: workTree), tally: tally)
+        guard workTree != headTree || indexTree != headTree else {
+            return Kept(head: head, stash: nil, leftAlone: leftAlone)
+        }
+        return Kept(
+            head: head, stash: try commitPair(runner, head: head, index: indexTree, work: workTree), tally: tally,
+            trees: indexTree + " " + workTree, leftAlone: leftAlone)
     }
 
     /// Paths whose index entry differs from HEAD's tree (added, changed or
@@ -400,6 +418,15 @@ enum UndoStat {
         (Int(info.st_mtimespec.tv_sec), Int(info.st_mtimespec.tv_nsec))
         #else
         (Int(info.st_mtim.tv_sec), Int(info.st_mtim.tv_nsec))
+        #endif
+    }
+
+    /// When the file's bytes, name or mode last changed.
+    static func ctime(_ info: stat) -> (seconds: Int, nanoseconds: Int) {
+        #if canImport(Darwin)
+        (Int(info.st_ctimespec.tv_sec), Int(info.st_ctimespec.tv_nsec))
+        #else
+        (Int(info.st_ctim.tv_sec), Int(info.st_ctim.tv_nsec))
         #endif
     }
 }

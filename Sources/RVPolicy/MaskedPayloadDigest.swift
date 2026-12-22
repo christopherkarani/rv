@@ -18,7 +18,7 @@ import RVDomain
 /// Only digests are stored or transmitted. Exact segments stay in-process at
 /// the mint/spend boundary that already holds the exact command text.
 public func maskedPayloadContentDigest(_ segments: [String]) -> ContentPayloadDigest {
-    ContentPayloadDigest(rawValue: RVDigest.sha256Hex(maskedPayloadJoinedBytes(segments)))
+    ContentPayloadDigest(unchecked: RVDigest.sha256Hex(maskedPayloadJoinedBytes(segments)))
 }
 
 /// `salt || NUL-joined segments` digest for one ephemeral table.

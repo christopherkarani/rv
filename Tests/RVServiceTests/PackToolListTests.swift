@@ -126,7 +126,7 @@ struct PackToolListTests {
                 if case .stops = HostStopList.ruling(read(command), command: command, reader: reader) { return true }
                 return false
             }
-            for stop in try PackStops.of(documents.filter { tool.packIDs.contains($0.id) }) {
+            for stop in PackStops.of(documents.filter { tool.packIDs.contains($0.id) }) {
                 #expect(stops(stop.command), "\(tool.name) lists \(stop.command), which runs")
             }
             for command in PackListText.first[tool.id.rawValue] ?? [] {
@@ -186,7 +186,7 @@ struct PackToolListTests {
         for (lead, members) in PackFamilies.members {
             let ids = [lead] + members
             #expect(ids.allSatisfy { id in documents.contains { $0.id.rawValue == id } }, "\(lead)")
-            #expect(members.allSatisfy { PackFamilies.lead(of: PackID(rawValue: $0)).rawValue == lead })
+            #expect(members.allSatisfy { PackFamilies.lead(of: PackID(unchecked: $0)).rawValue == lead })
         }
     }
 }

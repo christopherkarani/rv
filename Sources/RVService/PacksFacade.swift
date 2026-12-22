@@ -132,8 +132,8 @@ public enum PacksFacade {
     }
 
     /// What a `[packs]` line may name without being a mistake:
-    /// `knownSelections` plus the names rv has retired, which read as
-    /// nothing (`PackIndex.retiredSelections`).
+    /// `knownSelections` plus the names rv has retired
+    /// (`PackIndex.retiredSelections`).
     static func configSelections(library: PackLibrary) -> [String] {
         Array(Set(knownSelections(library: library)).union(PackIndex.retiredSelections)).sorted()
     }
@@ -167,7 +167,7 @@ public enum PacksFacade {
     public static func preflight(home: HomeDirectory, ids: [String], enabling: Bool = true) throws {
         let library = try PackLibraries.current(home: home)
         let known = knownSelections(library: library)
-        let knownSet = Set(known)
+        let knownSet = enabling ? Set(known) : Set(known).union(PackIndex.retiredPresets.keys)
         if enabling, let refused = ids.lazy.compactMap({ PackID(validating: $0).flatMap(library.custom.problem(for:)) }).first {
             throw PacksCommandError.customPackRefused(refused)
         }
@@ -242,8 +242,8 @@ public enum PacksFacade {
             return PackSet.order(Set(index.packIDs), index: index)
         }
         return try PackSet.effectiveOrdered(
-            enabled: selectionTokens(config.enabled, index: index),
-            disabled: selectionTokens(config.disabled, index: index),
+            enabled: configTokens(config.enabled, index: index),
+            disabled: configTokens(config.disabled, index: index),
             index: index
         )
     }
@@ -266,7 +266,7 @@ public enum PacksFacade {
         let library = try PackLibraries.current(home: home)
         return try mutate(
             home: home,
-            selections: selectionTokens(ids, index: library.index),
+            selections: enabling ? selectionTokens(ids, index: library.index) : configTokens(ids, index: library.index),
             enabling: enabling,
             library: library
         )
@@ -309,8 +309,8 @@ public enum PacksFacade {
         if problems.isEmpty == false { throw PacksCommandError.configInvalid(problems) }
         let before = Set(
             try PackSet.effectiveOrdered(
-                enabled: selectionTokens(config.enabled, index: index),
-                disabled: selectionTokens(config.disabled, index: index),
+                enabled: configTokens(config.enabled, index: index),
+                disabled: configTokens(config.disabled, index: index),
                 index: index
             )
         )
@@ -331,7 +331,7 @@ public enum PacksFacade {
             config.enabled = mergeUnique(config.enabled, selections.map(\.rawValue))
             config.disabled = config.disabled.filter { token in
                 let tokenExpansion =
-                    (try? PackSet.expand(selectionTokens([token], index: index), index: index))
+                    (try? PackSet.expand(configTokens([token], index: index), index: index))
                     ?? []
                 return tokenExpansion.isDisjoint(with: expansion)
             }
@@ -345,8 +345,8 @@ public enum PacksFacade {
         if requireTightening {
             let planned = Set(
                 try PackSet.effectiveOrdered(
-                    enabled: selectionTokens(config.enabled, index: index),
-                    disabled: selectionTokens(config.disabled, index: index),
+                    enabled: configTokens(config.enabled, index: index),
+                    disabled: configTokens(config.disabled, index: index),
                     index: index
                 )
             )
@@ -364,8 +364,8 @@ public enum PacksFacade {
         }
 
         let after = try PackSet.effectiveOrdered(
-            enabled: selectionTokens(config.enabled, index: index),
-            disabled: selectionTokens(config.disabled, index: index),
+            enabled: configTokens(config.enabled, index: index),
+            disabled: configTokens(config.disabled, index: index),
             index: index
         )
         let afterSet = Set(after)
@@ -391,11 +391,19 @@ public enum PacksFacade {
         let index = try PackLibraries.current(home: home).index
         let expansion: Set<PackID>
         do {
-            expansion = try PackSet.expand(selectionTokens(names, index: index), index: index, rejectUnknown: true)
+            expansion = try PackSet.expand(configTokens(names, index: index), index: index, rejectUnknown: true)
         } catch PackSetError.unknownID(let token) {
             throw PacksCommandError.unknownID(token)
         }
         return PackSet.order(expansion, index: index)
+    }
+
+    /// `[packs]` names, and those `rv packs disable` takes: a retired preset
+    /// reads as the packs it held (`PackIndex.retiredPresets`).
+    private static func configTokens(_ raws: [String], index: PackIndex) -> [SelectionToken] {
+        raws.flatMap { raw in
+            PackIndex.retiredPresets[raw]?.map(SelectionToken.id) ?? SelectionToken.tokens(from: raw, index: index)
+        }
     }
 
     private static func selectionTokens(_ raws: [String], index: PackIndex) -> [SelectionToken] {

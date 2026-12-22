@@ -103,7 +103,7 @@ enum HooksRead {
         let subjects = Set(["hosts", "temporary_blocks", GuardConfig.timedWatchesKey].map { "guard.\($0).\(host.rawValue)" })
         extras.changes = AuditLedger(configDirectory: configDirectory)
             .events(AuditFilter(since: now.addingTimeInterval(-RVHistory.maxAge), kinds: [AuditEventKind.configChanged.rawValue]))
-            .filter { subjects.contains($0.subject ?? "") }
+            .filter { subjects.contains($0.subject) }
             .map { HooksPage.Change(at: $0.time, to: $0.detail["new"] ?? "", owner: $0.detail["authorized_by"].map { $0 != "none" } ?? false) }
         return extras
     }

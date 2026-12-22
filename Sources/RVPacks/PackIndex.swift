@@ -17,8 +17,10 @@ public struct PackIndex: Equatable, Sendable {
 
     /// Names rv once shipped and has since removed: the Windows egress
     /// packs and their preset (rv does not run on Windows). A `[packs]`
-    /// line naming one is read as nothing, never as a mistake that blocks
-    /// every other change; `rv packs enable` with one is still refused.
+    /// line naming one of the packs is read as nothing, never as a mistake
+    /// that blocks every other change, and one naming the preset still
+    /// means the packs it held (`retiredPresets`); `rv packs enable` with
+    /// either is still refused.
     public static let retiredSelections: Set<String> = [
         "careful_company_running_windows",
         "careful_company_running_windows.chat",
@@ -27,6 +29,19 @@ public struct PackIndex: Equatable, Sendable {
         "careful_company_running_windows.transfer",
         "careful_company_running_windows.tunnel",
         "careful_company_running_windows.upload",
+    ]
+
+    /// What a retired preset turned on, none of it about Windows. An owner
+    /// who chose it keeps these stops: `[packs]` lines read them here, and
+    /// `rv packs disable` still takes the name.
+    public static let retiredPresets: [String: [PackID]] = [
+        "careful_company_running_windows": [
+            "backup.borg", "backup.rclone", "backup.restic", "backup.velero", "cloud.aws", "cloud.azure", "cloud.gcp",
+            "database.bigquery", "database.mongodb", "database.mysql", "database.postgresql", "database.redis",
+            "database.snowflake", "database.sqlite", "database.supabase", "remote.rsync", "remote.scp", "remote.ssh",
+            "secrets.aws_secrets", "secrets.doppler", "secrets.onepassword", "secrets.vault", "storage.azure_blob",
+            "storage.gcs", "storage.minio", "storage.s3",
+        ].map(PackID.init(rawValue:)),
     ]
 }
 

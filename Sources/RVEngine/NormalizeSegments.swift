@@ -23,6 +23,13 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
         return (text, [])
     }
     guard let range = heredoc.bodyRange else {
+        // The body stays visible, but a client escape's command sits
+        // after a client word there (`system rm -rf ~`): add it as well.
+        if let escapes = heredocClientEscapeLines(
+            header: heredoc.header, body: heredoc.body, delimiterQuoted: heredoc.delimiterQuoted), escapes.isEmpty == false
+        {
+            return (text + "\n" + escapes.joined(separator: "\n"), [])
+        }
         return (text, [])
     }
     // A script the command writes and then runs (`cat > x.sh <<EOF … EOF
@@ -41,7 +48,14 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     // (`cat <<EOF` with `$(cat ~/.ssh/id_rsa)` inside): each one becomes
     // its own `: $(...)` line, so it splits into segments like any other
     // substitution while the body's data never sits in command position.
-    let blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(body)
+    var blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(body)
+    // A database client's own shell escapes in the body (`system rm -rf ~`)
+    // are commands: each comes back as a line of its own.
+    if let escapes = heredocClientEscapeLines(
+        header: heredoc.header, body: body, delimiterQuoted: heredoc.delimiterQuoted), escapes.isEmpty == false
+    {
+        blanked += "\n" + escapes.joined(separator: "\n")
+    }
     return (text.replacingCharacters(in: range, with: blanked), [body])
 }
 
@@ -191,7 +205,7 @@ func heredocSubstitutionLines(_ body: String) -> String {
 /// Bash drops an unescaped `\<newline>` in an unquoted heredoc body
 /// before it expands (`$\` + newline + `(cmd)` runs `cmd`). An escaped
 /// backslash (`\\`) is text and never starts one.
-private func joiningLineContinuations(_ chars: [Character]) -> [Character] {
+func joiningLineContinuations(_ chars: [Character]) -> [Character] {
     var out: [Character] = []
     out.reserveCapacity(chars.count)
     var index = 0
@@ -788,7 +802,7 @@ private func isEscaped(_ chars: [Character], at index: Int) -> Bool {
 
 /// Matches `$(` at `open` (index of `(`) to its closer, skipping quoted
 /// and backtick regions. Returns the inner text and the index past `)`.
-private func matchDollarParen(
+func matchDollarParen(
     _ chars: [Character],
     open: Int
 ) -> (inner: String, next: Int)? {
@@ -837,7 +851,7 @@ private func matchDollarParen(
 }
 
 /// Matches an opening backtick to the first unescaped backtick.
-private func matchBacktick(
+func matchBacktick(
     _ chars: [Character],
     open: Int
 ) -> (inner: String, next: Int)? {

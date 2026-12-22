@@ -44,7 +44,7 @@ struct PackWeekTests {
     }
 
     @Test func checkFindsWhatATurnedOnPackWouldStop() async throws {
-        let docker = PackID(rawValue: "containers.docker")
+        let docker = PackID(unchecked: "containers.docker")
         let home = try Self.home([
             (1, ["command": "docker system prune -af"]),
             (2, ["command": "docker system prune -af", "host": "codex"]),
@@ -63,7 +63,7 @@ struct PackWeekTests {
     /// Out of time is said, never "nothing".
     @Test func anUnfinishedCheckIsNotComplete() async throws {
         let home = try Self.home([(1, ["command": "docker ps"])])
-        let week = await PackWeekCheck.run(home: home, packs: [PackID(rawValue: "containers.docker")], limit: 0)
+        let week = await PackWeekCheck.run(home: home, packs: [PackID(unchecked: "containers.docker")], limit: 0)
         #expect(week.isComplete == false)
     }
 
@@ -71,7 +71,7 @@ struct PackWeekTests {
     /// `[packs]` never says off.
     @Test func aPausedPackIsBackWhenItsHourEnds() throws {
         let home = try Self.home([])
-        let docker = PackID(rawValue: "containers.docker")
+        let docker = PackID(unchecked: "containers.docker")
         _ = try PacksFacade.enableTightening(home: home, ids: [docker.rawValue])
         let now = Date()
         try ConfigChangeAudit.$authorization.withValue("test owner") {

@@ -1619,6 +1619,7 @@ private func writeSignatureShims(in shim: URL) throws {
 private struct SignedInstallRun {
     let status: Int32
     let stderr: String
+    var stdout = ""
     let toolLog: String
     let home: URL
     var destBin: URL { home.appendingPathComponent(".local/bin") }
@@ -1680,6 +1681,7 @@ private func runSignedDownloadInstall(
     withSpanRuntime: Bool = true,
     withPTYClaim: Bool = true,
     previousInstall: Bool = false,
+    previousRV: String = "#!/bin/sh\n# installed-v1\n",
     withSignatureShims: Bool = true,
     mountSystemCodesign: Bool = true
 ) throws -> SignedInstallRun {
@@ -1691,7 +1693,8 @@ private func runSignedDownloadInstall(
     try FileManager.default.createDirectory(at: destBin, withIntermediateDirectories: true)
     if previousInstall {
         for name in ["rv", "rv-cli", "rvd"] {
-            try writeExecutable(destBin.appendingPathComponent(name), contents: "#!/bin/sh\n# installed-v1\n")
+            try writeExecutable(
+                destBin.appendingPathComponent(name), contents: name == "rv" ? previousRV : "#!/bin/sh\n# installed-v1\n")
         }
     }
     let assets = root.appendingPathComponent("assets", isDirectory: true)
@@ -1733,11 +1736,12 @@ private func runSignedDownloadInstall(
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
     }
     let mounted = (withSignatureShims && mountSystemCodesign) ? shim : nil
-    let (status, err, _) = try runInstallScript(
+    let (status, err, out) = try runInstallScript(
         script: scriptURL, environment: processEnvironment, systemCodesignShim: mounted)
     return SignedInstallRun(
         status: status,
         stderr: err,
+        stdout: out,
         toolLog: (try? String(contentsOf: log, encoding: .utf8)) ?? "",
         home: home
     )
@@ -2629,6 +2633,50 @@ private func corrupt(_ assets: URL, _ name: String) throws {
     let marker = try String(
         contentsOf: run.root.appendingPathComponent("home/.rv-setup-marker"), encoding: .utf8)
     #expect(marker == "from=repair argv=setup\n")
+}
+
+/// What rv 9.9.9 looks like when its first install's box parts never landed.
+private let installedWithoutBoxParts = """
+    #!/bin/sh
+    # installed-v1
+    if [ "$1" = --version ]; then echo 9.9.9; exit 0; fi
+    printf 'from=%s argv=%s\\n' "${RV_FROM_INSTALL-}" "$*" > "$HOME/.rv-setup-marker"
+    exit 0
+    """
+
+/// "Get them: curl ... | sh" is what a first run says when its box parts
+/// didn't land, so the same version again must fetch what is missing.
+@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare"))
+func installSh_aRepairFetchesTheBoxPartsThatNeverLanded() throws {
+    let run = try runSignedDownloadInstall(
+        environment: ["RV_INSTALL_TEAM_ID": "TEAMRV1234"], previousInstall: true, previousRV: installedWithoutBoxParts)
+    defer { removeTemporaryRoot(of: run) }
+    #expect(run.status == 0, "\(run.stderr)")
+    #expect(run.stdout.contains("✓ Got the box parts"), "\(run.stdout)\(run.stderr)")
+    let claim = run.destBin.appendingPathComponent("rv-pty-claim")
+    #expect(FileManager.default.isExecutableFile(atPath: claim.path), "\(run.stdout)\(run.stderr)")
+    #expect(run.toolLog.contains("/rv-pty-claim"))
+    // The guard itself is still not downloaded again.
+    let cli = try String(contentsOf: run.destBin.appendingPathComponent("rv-cli"), encoding: .utf8)
+    #expect(cli.contains("installed-v1"))
+    let marker = try String(contentsOf: run.home.appendingPathComponent(".rv-setup-marker"), encoding: .utf8)
+    #expect(marker == "from=repair argv=setup\n")
+}
+
+/// Parts that can't be checked don't land, and the repair goes on. With no
+/// shims Linux has no codesign and a Mac's own finds the fixtures unsigned,
+/// which only a script that takes signed releases alone refuses.
+@Test func installSh_aRepairWhoseBoxPartsCannotBeCheckedStillRepairs() throws {
+    let script = try flippedSignedReleasesScript()
+    defer { try? FileManager.default.removeItem(at: script) }
+    let run = try runSignedDownloadInstall(
+        script: script, previousInstall: true, previousRV: installedWithoutBoxParts, withSignatureShims: false)
+    defer { removeTemporaryRoot(of: run) }
+    #expect(run.status == 0, "\(run.stderr)")
+    #expect(run.stdout.contains("◐ Couldn't get the box parts"), "\(run.stdout)")
+    #expect(run.stderr.contains("> Get them: curl -fsSL rykanv.com/install | sh"), "\(run.stderr)")
+    #expect(FileManager.default.fileExists(atPath: run.destBin.appendingPathComponent("rv-pty-claim").path) == false)
+    #expect(FileManager.default.fileExists(atPath: run.home.appendingPathComponent(".rv-setup-marker").path))
 }
 
 /// Another version installed: an upgrade, so the header names both.

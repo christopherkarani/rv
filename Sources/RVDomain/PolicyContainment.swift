@@ -98,7 +98,7 @@ public enum PolicyContainment {
             guard let stated = strongest(candidate, action), let bound = strongest(restricting, action) else {
                 continue
             }
-            guard rank(stated.verdict) < rank(bound.verdict) else { continue }
+            guard stated.verdict < bound.verdict else { continue }
             return .exceeds(
                 PolicyContainmentWitness(
                     action: action,
@@ -116,18 +116,10 @@ public enum PolicyContainment {
     static func strongest(_ rules: [TypedRule], _ action: SemanticAction) -> TypedRule? {
         var best: TypedRule?
         for rule in rules where PolicyMatch.matches(rule.predicate, action) {
-            if let current = best, rank(rule.verdict) <= rank(current.verdict) { continue }
+            if let current = best, rule.verdict <= current.verdict { continue }
             best = rule
         }
         return best
-    }
-
-    static func rank(_ verdict: TypedRuleVerdict) -> Int {
-        switch verdict {
-        case .allow: 0
-        case .ask: 1
-        case .deny: 2
-        }
     }
 
     struct Undecidable: Error {

@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVIsolationCore
 import Synchronization
 
 /// What a box VM really holds on the Mac (Lighter rv boxes item 1, approved

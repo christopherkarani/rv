@@ -21,7 +21,7 @@ struct SpendGateTests {
             let log = try #require(BoxStepsLog(".claude/projects/-p/a.jsonl"))
             let file = steps.appendingPathComponent(BoxStepsRecord.fileName(log))
             if FileManager.default.fileExists(atPath: file.path) == false {
-                FileManager.default.createFile(atPath: file.path, contents: nil)
+                #expect(FileManager.default.createFile(atPath: file.path, contents: nil))
             }
             let handle = try FileHandle(forWritingTo: file)
             try handle.seekToEnd()

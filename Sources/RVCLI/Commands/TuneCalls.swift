@@ -19,9 +19,6 @@ struct JudgeNote: Equatable, Sendable {
     var checkpoint: String?
     var call: String?
 
-    /// The judge worried: it would have stopped the command or asked a person.
-    var worried: Bool { action == .block || action == .review }
-
     /// A row of a hook or CLI call. Nil for a peek (`rv why`, `rv check`),
     /// the late answer to a call already logged (`lateOf`), and anything
     /// that does not parse.

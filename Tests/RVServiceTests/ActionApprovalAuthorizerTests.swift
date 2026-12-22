@@ -14,7 +14,7 @@ struct ActionApprovalAuthorizerTests {
     private func principal() -> ActionApprovalPrincipal {
         ActionApprovalPrincipal(
             instanceID: AgentInstanceID(),
-            definitionID: AgentDefinitionID(rawValue: "test-agent"),
+            definitionID: AgentDefinitionID(unchecked: "test-agent"),
             definitionRevision: AgentDefinitionRevision(digestHex: String(repeating: "a", count: 64)),
             runtimeSessionID: RuntimeSessionID(),
             workspaceSessionID: WorkspaceSessionID(),
@@ -182,7 +182,7 @@ struct ActionApprovalAuthorizerTests {
         let reference = try await authorized(authorizer, challenge: challenge, uiConnection: ui)
         let variants: [ActionApprovalPrincipal] = [
             ActionApprovalPrincipal(
-                instanceID: base.instanceID, definitionID: AgentDefinitionID(rawValue: "other"),
+                instanceID: base.instanceID, definitionID: AgentDefinitionID(unchecked: "other"),
                 definitionRevision: base.definitionRevision, runtimeSessionID: base.runtimeSessionID,
                 workspaceSessionID: base.workspaceSessionID, hostID: base.hostID,
                 hostGeneration: base.hostGeneration, owner: base.owner),

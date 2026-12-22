@@ -113,7 +113,7 @@ forwarded events carry `rv_chain_head`, so compare it off the machine.
 | --- | --- | --- | --- |
 | `command.denied` | `denied` | rule id, e.g. `core.git:reset-hard` | `host`, `tool`, `category`, `path` (home shown as `~`), `session` (the agent session id, when the host sent one; OCSF `actor.session.uid`) |
 | `command.observed` | `info` | rule id | as above, plus `would_be` (`deny` or `ask`): observe mode let it run |
-| `command.override` | `allowed` | rule id | `host`, `override` (allow-once, allowlist, rebase recovery, contained delete); `reason` repeats the override |
+| `command.override` | `allowed` | rule id | `host`, `override` (allowlist, rebase recovery, contained delete; `allow-once` in older rows); `reason` repeats the override |
 | `owner.action` | | | every owner-authentication attempt, passed or not |
 | `audit.gap` | `failed` | `hook-local` | `lost`: audit rows the hook-local evaluator could not write or spool; the chain is missing that many rows. `at_least: "true"`: `lost` is a lower bound (a count file was full, spool bytes were dropped unread, or a planted spool file was removed) |
 
@@ -135,7 +135,8 @@ command: `selfProtection` (an rv command that would weaken rv),
 OCSF export codes these rows `rv.command.denied-indeterminate`; one that
 observe mode let run is `rv.command.observed-deny`.
 
-Observe mode keeps refusing the ones that touch rv's own protection, and
+One agent on observe (`rv host mode <host> observe`) and `rv pause` keep
+refusing the ones that touch rv's own protection, and rv
 records them as that same `command.denied`: an rv command that would
 weaken rv, a command naming rv's config, its hook or service files, a host
 settings file or rv's Linux secret store, and one that stops rvd or writes
@@ -145,6 +146,10 @@ run and records it as `command.observed` with `would_be: deny`. Observe
 never records an `inlineProgramNeedsJudge` as `command.observed`: when no
 judge can score such a program, observe counts it as a would-be allow, which
 is not logged.
+
+`rv observe on` refuses none of them: every command `rvd` would have
+stopped runs and is recorded as `command.observed`. A command `rvd` did not
+answer in time runs too, with no audit row; `rv doctor` counts those.
 
 `rv report` counts these rows with the other `command.denied` (and
 `command.observed`) events. They are not rule denies, so `rv blocks` does

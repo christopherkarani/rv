@@ -53,9 +53,33 @@ extension LeanStops {
         return URL(fileURLWithPath: path).standardizedFileURL.path
     }
 
-    /// The unsaved tracked and untracked work of the repository `cwd` is in.
-    static func projectCopies(_ cwd: WorkingDirectory) -> [CopyFirst] {
-        [CopyFirst(cwd: cwd.rawValue, target: .gitWorkingTree), CopyFirst(cwd: cwd.rawValue, target: .gitUntracked)]
+    /// The unsaved tracked and untracked work of the repository `cwd` is
+    /// in, with the ignored files `command` may change (`UnreadWrites`),
+    /// read under each name it may give its program (`readings`) too. The
+    /// copy is best effort (`UndoHookPoint.keepFirst`): what it misses
+    /// never stops the command.
+    static func projectCopies(
+        _ cwd: WorkingDirectory, for command: String, readings: [ShellCommand]
+    ) -> [CopyFirst] {
+        let project = project(cwd)
+        let writes = readings.reduce(UnreadWriteScan.writes(in: command, project: project)) {
+            $0.joined(with: UnreadWriteScan.writes(in: $1.rawValue, project: project))
+        }
+        return [UndoTarget.gitWorkingTree, .gitUntracked].map {
+            CopyFirst(cwd: cwd.rawValue, target: $0, unread: writes)
+        }
+    }
+
+    /// The repository `place` is in, as the write scan reads paths against it.
+    static func project(_ place: WorkingDirectory?) -> UnreadProject? {
+        guard let place, let root = UndoKeeper.repositoryRoot(from: place.rawValue),
+              let real = UndoKeeper.realPath(place.rawValue)
+        else { return nil }
+        let below = real.dropFirst(root.count)
+        let spelled = LexicalPath.normalized(place.rawValue)
+        // The root as the command may spell it (`/tmp/x` for `/private/tmp/x`).
+        let roots = spelled.hasSuffix(below) ? [root, String(spelled.dropLast(below.count))] : [root]
+        return UnreadProject(roots: roots, folder: below.split(separator: "/").map(String.init))
     }
 
     /// `raw` split for its shell parts (`shellPartsView`).

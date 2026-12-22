@@ -226,7 +226,7 @@ enum MCPRemoveServerRun {
             lines += warn("\(names) still \(facts.own.count == 1 ? "starts" : "start") \(facts.shown) without rv. Take it out in \(facts.own.count == 1 ? "its" : "their") settings.")
         }
         for path in removal.left {
-            lines += warn("rv couldn't change \(MCPDisplayedText.field(MCPRun.abbreviate(path, home: home))), which still names it. Take it out there.")
+            lines += warn("rv couldn't change \(MCPDisplayedText.field(MCPReview.abbreviate(path, home: home))), which still names it. Take it out there.")
         }
         return lines
     }

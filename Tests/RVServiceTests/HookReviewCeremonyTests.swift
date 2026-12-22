@@ -457,7 +457,7 @@ struct HookReviewCeremonyTests {
         // the injected snapshots' sqlite pack, so a peek through a stale
         // (pre-enable) door allows and plants nothing; after the disk
         // enable, the same ceremony's next peek heals and plants.
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         let snapshots = EvaluationWorld.resolveSnapshots(nil).map { pack in
             guard pack.id == sqlite else { return pack }
             var probed = pack
@@ -517,7 +517,7 @@ struct HookReviewCeremonyTests {
         // visible to the hook ceremony peek via the compile-set module.
         // The probe rule exists only in the runtime's snapshots, so a
         // peek that re-assembled bundled packs would allow and plant nothing.
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         let snapshots = EvaluationWorld.resolveSnapshots(nil).map { pack in
             guard pack.id == sqlite else { return pack }
             var probed = pack

@@ -216,7 +216,10 @@ struct BoxStartFailureTests {
     /// missed its handshake, and the screen said the helper "did not
     /// understand this start → rv doctor". It is a start to try again.
     @Test func aBoxThatMissedItsHandshakeIsStartedAgainNotDoctored() {
-        let message = "invalid workspace request: apply(RVIsolation.IsolationApplyError.seatbeltNotEstablished)"
+        // What the host sends (`workspaceControlDetail`), and what an older one did.
+        #expect(BoxStartFailure.neverCheckedIn(
+            "invalid workspace request: apply(RVIsolation.IsolationApplyError.seatbeltNotEstablished)"))
+        let message = "invalid workspace request: apply(seatbeltNotEstablished)"
         let refusal = BoxStartFailure.refusal(message)
         #expect(refusal == BoxStartFailure.notReadyInTime)
         Self.expectOneLineOneFix(refusal)

@@ -522,7 +522,7 @@ private struct DenyWireReview {
     /// Owner-side approval of one row, then the supervisor's sweep step.
     func approve(_ id: String, into proxy: EgressProxy) async throws {
         let now = Date()
-        let row = try #require(try await store.load(id: ApprovalID(rawValue: id), now: now))
+        let row = try await store.load(id: ApprovalID(rawValue: id), now: now)
         _ = try await store.resolve(
             id: row.id, decision: .allowOnce, fingerprint: row.fingerprint, identity: row.identity, now: now)
         let update = try #require(await queue.applyResolved(now: now))

@@ -103,7 +103,7 @@ enum SecretsScanHookProbe {
         if case .deny = result.decision, HookAuthorization.isPinned(result) { return result }
         if case .indeterminate(.commandTooLarge) = result.decision { return result }
         guard weakensScan(command, cwd: cwd, home: home) else { return result }
-        return SecretsScanGuard.deny(searchText: result.matchingView.rawValue)
+        return VerdictFloor.hold(result, SecretsScanGuard.deny(searchText: result.matchingView.rawValue))
     }
 
     /// `SecretsScanGuard.weakensScan` with the command's directories and
@@ -136,7 +136,9 @@ enum SecretsScanHookProbe {
         for part in parts {
             current += "/" + part
             var info = stat()
-            guard lstat(current, &info) == 0 else {
+            // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+            // locals (`info`) that outlive the call.
+            guard unsafe lstat(current, &info) == 0 else {
                 guard errno == ENOENT else { return false }
                 break
             }

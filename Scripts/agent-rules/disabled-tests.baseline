@@ -5,5 +5,9 @@ Tests/RVCLITests/HookDispatchTests.swift 1
 Tests/RVCLITests/OpenCodeCommandTests.swift 2
 Tests/RVEngineTests/ApplyFilesystemSemanticsTests.swift 3
 Tests/RVEngineTests/MCPHostSpellingTests.swift 3
+Tests/RVEngineTests/UnreadWriteScanTests.swift 1
 Tests/RVIsolationTests/SecretRewriteFuzzTests.swift 1
+Tests/RVServiceTests/LeanStopsTests.swift 1
+Tests/RVServiceTests/LeanUnreadCopyTests.swift 3
+Tests/RVServiceTests/RealShapesRound5Tests.swift 1
 Tests/RVServiceTests/SecretsPinBehindPackDenyTests.swift 2

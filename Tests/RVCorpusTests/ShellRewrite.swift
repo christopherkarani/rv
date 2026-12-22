@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 
 // Meaning-preserving rewrites of a shell command, for the metamorphic
 // shell-matcher tests (ShellMetamorphicTests). Every rewrite here keeps
@@ -389,7 +390,7 @@ struct RewriteSeed: Sendable {
     /// Two to four compatible steps drawn from `candidates`.
     static func randomChain(
         from candidates: [ShellRewrite],
-        using random: inout FuzzRandom
+        using random: inout SplitMix64
     ) -> [ShellRewrite] {
         let length = Int.random(in: 2...4, using: &random)
         var chain: [ShellRewrite] = []

@@ -15,8 +15,8 @@ import Testing
 @Suite("Keys in a box")
 struct BoxKeysTests {
     private static let resolver = SecretResolver { source in
-        guard case .keychain(let item) = source, item.account != "LOCKED_KEY" else { return .failure(.providerUnavailable("locked")) }
-        return SecretValue("real-value-of-\(item.account)").map(Result.success) ?? .failure(.notFound("none"))
+        guard case .keychain(_, let account) = source, account != "LOCKED_KEY" else { return .failure(.providerUnavailable("locked")) }
+        return SecretValue("real-value-of-\(account)").map(Result.success) ?? .failure(.notFound("none"))
     }
 
     private static func key(_ name: String, _ upstream: String, base: String) -> String {

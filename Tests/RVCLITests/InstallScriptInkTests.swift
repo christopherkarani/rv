@@ -217,6 +217,29 @@ private func processArguments() -> [String] {
         #expect(run.stdout.contains("✓ Got the guard"), "\(run.stdout)")
     }
 
+    /// A copy that stops part-way (a full disk) is no box part: the job says
+    /// it failed, and the short file never takes the part's name.
+    @Test func aBoxPartThatCannotBeCopiedIsNotPlaced() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        try writeExecutableScript(at: box.shim.appendingPathComponent("cp"), source: """
+        #!/bin/sh
+        for last in "$@"; do :; done
+        case "$last" in
+          */.rv-microvm.installing) printf 'short' > "$last"; exit 1 ;;
+        esac
+        exec /bin/cp "$@"
+
+        """)
+        let run = try box.run(try box.stage("0.4.0", extra: ["rv-pty-claim", "rv-microvm", "rv-guest-relay"]))
+        #expect(run.status == 0, "\(run.stderr)")
+        let status = (try? String(contentsOf: box.home.appendingPathComponent("box.status"), encoding: .utf8)) ?? ""
+        #expect(status == "failed\n", "\(status)")
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: box.bin.path)) ?? []
+        #expect(left.contains("rv-microvm") == false, "\(left)")
+        #expect(left.contains(".rv-microvm.installing") == false, "\(left)")
+    }
+
     /// Linux has no box parts to fetch later: nothing waits.
     @Test func linuxFreshInstallHasNoBoxPartsJob() throws {
         let box = try Sandbox(darwin: false)

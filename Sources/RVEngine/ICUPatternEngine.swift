@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 public struct ICUCompiledPattern: @unchecked Sendable {
     let regex: NSRegularExpression
@@ -18,6 +19,23 @@ public struct ICUPatternEngine: PatternEngine, Sendable {
             )
         }
     }
+
+    /// Patterns rv compiles again and again (one command makes hundreds of
+    /// calls with the same ones, some built from a name in the command):
+    /// each compiled once, the cache bounded. A pattern that does not
+    /// compile is never kept: it throws each time.
+    static func cachedCompile(_ pattern: String) throws(PatternCompileError) -> ICUCompiledPattern {
+        if let kept = compiledPatterns.withLock({ $0[pattern] }) { return kept }
+        let made = try ICUPatternEngine().compile(pattern)
+        compiledPatterns.withLock { cache in
+            if cache.count >= compiledPatternLimit { cache.removeAll(keepingCapacity: true) }
+            cache[pattern] = made
+        }
+        return made
+    }
+
+    static let compiledPatternLimit = 512
+    private static let compiledPatterns = Locked<[String: ICUCompiledPattern]>([:])
 
     public func matches(_ compiled: ICUCompiledPattern, in text: String) -> Bool {
         let full = NSRange(text.startIndex..., in: text)

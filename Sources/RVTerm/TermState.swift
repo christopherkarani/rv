@@ -285,9 +285,6 @@ public struct TermState: Equatable, Sendable {
         self.countedDay = calendar.startOfDay(for: now)
     }
 
-    /// `?` shows every key.
-    public var showingKeys: Bool { sheet == .keys }
-
     // MARK: - Reading
 
     /// Folds in new audit events: the tally, plus a ◐ / ✕ for Stream.

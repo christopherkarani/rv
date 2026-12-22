@@ -42,7 +42,7 @@ struct EnabledCompileTests {
 
     @Test func extraCatalogPackCompilesThreeAndDeniesSqliteDrop() throws {
         let all = try PackRegistry.loadAll()
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         let enabled = (dayOnePackIDs + [sqlite]).sorted { $0.rawValue < $1.rawValue }
         let session = EvaluateSession(snapshots: all, enabledPacks: enabled)
         #expect(session.compiledPackIDs == enabled)
@@ -93,7 +93,7 @@ struct EnabledCompileTests {
     @Test func directConfigEditIsPickedUpByWarmRuntimeEvaluate() async throws {
         let home = try temporaryCompileHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         let runtime = ServiceRuntime(
             home: home,
             allowOnceDirectory: try isolatedAllowOnceDirectory()
@@ -137,7 +137,7 @@ struct EnabledCompileTests {
     @Test func directConfigEditIsHealedByListPacksCoverageCheck() async throws {
         let home = try temporaryCompileHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         let runtime = ServiceRuntime(
             home: home,
             allowOnceDirectory: try isolatedAllowOnceDirectory()
@@ -156,7 +156,7 @@ struct EnabledCompileTests {
     @Test func setPackEnabledGrowsAndShrinksCompiledPackIDs() async throws {
         let home = try temporaryCompileHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         let runtime = ServiceRuntime(
             home: home,
             allowOnceDirectory: try isolatedAllowOnceDirectory()

@@ -26,15 +26,17 @@ public struct ManagedPolicy: Sendable, Equatable {
         case ask
         case deny
 
-        var strictness: Int {
+        /// The same three words as a typed rule verdict, so the order is
+        /// `TypedRuleVerdict`'s: allow < ask < deny.
+        var verdict: TypedRuleVerdict {
             switch self {
-            case .allow: 0
-            case .ask: 1
-            case .deny: 2
+            case .allow: .allow
+            case .ask: .ask
+            case .deny: .deny
             }
         }
 
-        public static func < (lhs: Decision, rhs: Decision) -> Bool { lhs.strictness < rhs.strictness }
+        public static func < (lhs: Decision, rhs: Decision) -> Bool { lhs.verdict < rhs.verdict }
     }
 
     public struct MCP: Sendable, Equatable {
@@ -573,8 +575,13 @@ public enum ManagedPolicyVerifier {
         {
             let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty || text.hasPrefix("#") { continue }
-            guard let bytes = Data(base64Encoded: text), let key = try? Curve25519.Signing.PublicKey(rawRepresentation: bytes) else {
-                return .failure(ManagedPolicyError("\(file) line \(number + 1) is not a base64 Ed25519 public key"))
+            let notAKey = ManagedPolicyError("\(file) line \(number + 1) is not a base64 Ed25519 public key")
+            guard let bytes = Data(base64Encoded: text) else { return .failure(notAKey) }
+            let key: Curve25519.Signing.PublicKey
+            do {
+                key = try Curve25519.Signing.PublicKey(rawRepresentation: bytes)
+            } catch {
+                return .failure(notAKey)
             }
             guard keys.count < maximumKeys else {
                 return .failure(ManagedPolicyError("\(file) holds more than \(maximumKeys) keys"))
@@ -591,10 +598,14 @@ public enum ManagedPolicyVerifier {
     }
 
     public static func sign(_ data: Data, privateKey: Data) -> String? {
-        guard let bytes = base64(privateKey), let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: bytes),
-            let signature = try? key.signature(for: data)
-        else { return nil }
-        return signature.base64EncodedString()
+        guard let bytes = base64(privateKey) else { return nil }
+        do {
+            let key = try Curve25519.Signing.PrivateKey(rawRepresentation: bytes)
+            return try key.signature(for: data).base64EncodedString()
+        } catch {
+            // swallow: nil is reported as "could not sign"; nothing is signed
+            return nil
+        }
     }
 
     static func base64(_ data: Data) -> Data? {

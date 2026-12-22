@@ -4,7 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
-import enum RVDomain.PathText
+import RVDomain
 
 /// The rvd state marker, `~/.config/rv/rvd-state` under the passwd home.
 /// Swift twin of `Sources/rv-c/rvd_state.c` (the reader) plus every writer.
@@ -55,8 +55,7 @@ public enum RVDStateMarker {
 
     /// The marker under the passwd home (never `$HOME`), as the hook reads it.
     public static func passwdPath() -> String? {
-        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { return nil }
-        let home = String(cString: dir)
+        guard let home = UserRecord(uid: getuid())?.home else { return nil }
         guard home.hasPrefix("/") else { return nil }
         return path(home: home)
     }
@@ -99,11 +98,13 @@ public enum RVDStateMarker {
     }
 
     public static func read(path: String, now: Int64) -> State {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        // unsafe: `path` passes as a C string that lives for the call; `&info` points at a local; reads go
+        // into the buffer's base address with at most the room left in it (`room <= buffer.count`).
+        let fd = unsafe open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return errno == ENOENT ? .absent : .invalid }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0,
+        guard unsafe fstat(fd, &info) == 0,
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               info.st_uid == getuid(),
               (info.st_mode & mode_t(S_IWGRP | S_IWOTH)) == 0,
@@ -115,7 +116,7 @@ public enum RVDStateMarker {
         var buffer = [UInt8](repeating: 0, count: maxBytes + 1)
         while true {
             let room = buffer.count - bytes.count
-            let n = buffer.withUnsafeMutableBytes { Glue.read(fd, $0.baseAddress, room) }
+            let n = buffer.withUnsafeMutableBytes { unsafe Glue.read(fd, $0.baseAddress, room) }
             if n < 0, errno == EINTR { continue }
             if n < 0 { return .invalid }
             if n == 0 { break }
@@ -152,7 +153,8 @@ public enum RVDStateMarker {
     /// `rv uninstall`: rv is gone, so rvd never having run is true again.
     @discardableResult
     public static func remove(path: String) -> Bool {
-        unlink(path) == 0 || errno == ENOENT
+        // unsafe: unlink gets String arguments as C strings that live for the call.
+        unsafe unlink(path) == 0 || errno == ENOENT
     }
 
     /// Atomic replace: a 0600 temporary beside the marker, then rename (which
@@ -160,7 +162,9 @@ public enum RVDStateMarker {
     /// through it). Creates `~/.config/rv` (0700) if needed.
     private static func write(_ text: String, to path: String) -> Bool {
         let directory = PathText.deletingLastComponent(path)
-        if mkdir(directory, 0o700) != 0, errno != EEXIST {
+        // unsafe: paths pass as C strings that live for the call; mkstemp edits `template`, a mutable
+        // NUL-terminated array ending in XXXXXX, in place inside its closure; write uses the bytes' own count.
+        if unsafe mkdir(directory, 0o700) != 0, errno != EEXIST {
             guard (try? FileManager.default.createDirectory(
                 atPath: directory, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])) != nil
@@ -169,16 +173,16 @@ public enum RVDStateMarker {
         var template = Array((directory + "/.rvd-state.XXXXXX").utf8CString)
         let fd = template.withUnsafeMutableBufferPointer { buffer -> Int32 in
             guard let base = buffer.baseAddress else { return -1 }
-            return mkstemp(base)
+            return unsafe mkstemp(base)
         }
         guard fd >= 0 else { return false }
         let temporary = String(decoding: template.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self)
         let bytes = Array(text.utf8)
-        let written = bytes.withUnsafeBytes { Glue.write(fd, $0.baseAddress, $0.count) }
+        let written = bytes.withUnsafeBytes { unsafe Glue.write(fd, $0.baseAddress, $0.count) }
         let ok = written == bytes.count && fchmod(fd, 0o600) == 0 && fsync(fd) == 0
         close(fd)
-        guard ok, rename(temporary, path) == 0 else {
-            unlink(temporary)
+        guard ok, unsafe rename(temporary, path) == 0 else {
+            unsafe unlink(temporary)
             return false
         }
         return true
@@ -188,17 +192,25 @@ public enum RVDStateMarker {
     private enum Glue {
         static func read(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
             #if canImport(Darwin)
-            Darwin.read(fd, buffer, count)
+            // unsafe: thin read(2) wrapper; callers pass a buffer of at least `count` bytes that lives for
+            // the call.
+            unsafe Darwin.read(fd, buffer, count)
             #else
-            Glibc.read(fd, buffer, count)
+            // unsafe: thin read(2) wrapper; callers pass a buffer of at least `count` bytes that lives for
+            // the call.
+            unsafe Glibc.read(fd, buffer, count)
             #endif
         }
 
         static func write(_ fd: Int32, _ buffer: UnsafeRawPointer?, _ count: Int) -> Int {
             #if canImport(Darwin)
-            Darwin.write(fd, buffer, count)
+            // unsafe: thin write(2) wrapper; callers pass a buffer of at least `count` bytes that lives for
+            // the call.
+            unsafe Darwin.write(fd, buffer, count)
             #else
-            Glibc.write(fd, buffer, count)
+            // unsafe: thin write(2) wrapper; callers pass a buffer of at least `count` bytes that lives for
+            // the call.
+            unsafe Glibc.write(fd, buffer, count)
             #endif
         }
     }

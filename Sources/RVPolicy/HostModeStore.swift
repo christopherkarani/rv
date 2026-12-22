@@ -86,6 +86,7 @@ public struct HostModeStore: Sendable {
         } catch CocoaError.fileReadNoSuchFile {
             return .empty
         } catch {
+            // swallow: nil is `.unreadable`; every writer refuses it and pause/mode stop
             return nil
         }
         return GuardConfig(validatingJSON: data)

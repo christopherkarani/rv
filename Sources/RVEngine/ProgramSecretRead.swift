@@ -57,17 +57,19 @@ public enum ProgramSecretRead {
     /// Whether `text`, a program or a command, names a key or login, or a
     /// file in rv's config folder that is not one of its logs.
     public static func names(_ text: String) -> Bool {
-        guard text.utf8.count <= maxScanned, let secrets = secretPaths, let rvConfig = rvConfigFolder else {
+        guard text.utf8.count <= maxScanned else { return true }
+        // A pattern that does not compile is a hit: nothing is proven.
+        do throws(PatternCompileError) {
+            if try secretPaths.firstMatch(in: text) != nil { return true }
+            let climbs = text.contains("../") || text.contains("/..")
+            for match in try rvConfigFolder.matches(in: text) {
+                guard let found = Range(match.range, in: text) else { return true }
+                if climbs || readableRVConfigNamed(after: found.upperBound, in: text) == false { return true }
+            }
+            return false
+        } catch {
             return true
         }
-        let range = NSRange(text.startIndex..., in: text)
-        if secrets.firstMatch(in: text, range: range) != nil { return true }
-        let climbs = text.contains("../") || text.contains("/..")
-        for match in rvConfig.matches(in: text, range: range) {
-            guard let found = Range(match.range, in: text) else { return true }
-            if climbs || readableRVConfigNamed(after: found.upperBound, in: text) == false { return true }
-        }
-        return false
     }
 
     /// Whether what follows `.config/rv` at `start` names one of its logs:
@@ -96,7 +98,9 @@ public enum ProgramSecretRead {
     private static let pathEnds: Set<Character> = ["'", "\"", "`", ")", "(", ",", ";", "+", "]", "[", "}", "{", "<", ">", "|", "&"]
 
     /// Every catalog path but rv's config folder, plus the Keychain tool.
-    private static let secretPaths: NSRegularExpression? = {
+    static let secretPaths = EngineRegex(secretPathsPattern())
+
+    private static func secretPathsPattern() -> String {
         let names = SecretPathCatalog.dayOne.rules.compactMap { rule -> String? in
             switch rule.kind {
             case .basename(let name):
@@ -114,13 +118,10 @@ public enum ProgramSecretRead {
         }
         let pattern = (names + [#"\bsecurity\s+(?:find|dump)-"#, #"['"]security['"]\s*,\s*['"](?:find|dump)-"#])
             .joined(separator: "|")
-        // swallow: a nil pattern makes `names` report a hit.
-        return try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
-    }()
+        return "(?i:" + pattern + ")"
+    }
 
     private static let rvConfigParts = [".config", "rv"]
 
-    // swallow: a nil pattern makes `names` report a hit.
-    private static let rvConfigFolder = try? NSRegularExpression(
-        pattern: #"(?<![\w.-])\.config/rv(?![\w-])"#, options: [.caseInsensitive])
+    static let rvConfigFolder = EngineRegex(#"(?i)(?<![\w.-])\.config/rv(?![\w-])"#)
 }

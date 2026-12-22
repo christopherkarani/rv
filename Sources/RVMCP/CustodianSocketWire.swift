@@ -120,7 +120,8 @@ public enum MCPCustodianFrame {
             return nil
         }
         var length = UInt32(body.count).bigEndian
-        return withUnsafeBytes(of: &length) { Array($0) } + Array(body)
+        // unsafe: the bytes of the local `length` are copied out inside the closure.
+        return withUnsafeBytes(of: &length) { unsafe Array($0) } + Array(body)
     }
 
     /// The body length a 4-byte header announces; nil when it is over the bound.
@@ -142,7 +143,9 @@ public enum MCPCustodianFrame {
         while sent < frame.count {
             let count = frame.withUnsafeBytes { bytes -> Int in
                 guard let base = bytes.baseAddress else { return -1 }
-                return send(fd, base + sent, frame.count - sent, Int32(MSG_NOSIGNAL))
+                // unsafe: `base + sent` stays inside `frame` (the loop runs while sent < frame.count) and
+                // send gets only what is left; the pointer is used only inside the closure.
+                return unsafe send(fd, base + sent, frame.count - sent, Int32(MSG_NOSIGNAL))
             }
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { return false }
@@ -167,7 +170,9 @@ public enum MCPCustodianFrame {
         while filled < count {
             let got = buffer.withUnsafeMutableBytes { bytes -> Int in
                 guard let base = bytes.baseAddress else { return -1 }
-                return recv(fd, base + filled, count - filled, 0)
+                // unsafe: `base + filled` stays inside `buffer` (the loop runs while filled < count) and recv
+                // gets only what is left; the pointer is used only inside the closure.
+                return unsafe recv(fd, base + filled, count - filled, 0)
             }
             if got < 0, errno == EINTR { continue }
             guard got > 0 else { return nil }

@@ -79,7 +79,7 @@ C-condition	RVIsolation/WorkspaceHostClient.swift:1126	EventBoard
 C-condition	RVMCP/MCPOutbox.swift:14	MCPOutbox
 C-condition	RVMCP/MCPOutbox.swift:167	MCPBacklog
 D-objc-delegate	RVGlanceUI/UnlockBannerRouter.swift:13	UnlockBannerRouter
-D-objc-delegate	RVIsolation/DirectHTTP.swift:69	NoRedirects
+D-objc-delegate	RVIsolationCore/DirectHTTP.swift:69	NoRedirects
 D-objc-delegate	RVIsolation/SecretProviders.swift:503	NoRedirects
 D-objc-delegate	RVIsolation/URLSessionStreamingTransport.swift:476	URLSessionStreamingDelegate
 D-objc-delegate	RVMCP/MCPRemoteUpstream.swift:130	MCPRemoteUpstream

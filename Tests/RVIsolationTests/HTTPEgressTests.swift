@@ -54,9 +54,9 @@ struct HTTPAdmissionTests {
         let first = harness.session.submitLegacy(.success(harness.frame("https://example.com/a")))
         #expect(harness.spy.calls == 1)
         #expect(first.event.executionAttempted)
-        #expect(first.event.httpMethod == "GET")
-        #expect(first.event.httpDestination == "https://example.com:443/a")
-        #expect(first.event.httpAddress == "1.1.1.1")
+        #expect(first.event.http?.method == "GET")
+        #expect(first.event.http?.destination == "https://example.com:443/a")
+        #expect(first.event.http?.address == "1.1.1.1")
         guard case .http(let receipt) = first.response else {
             Issue.record("expected an HTTP receipt, got \(first.response)")
             return
@@ -139,7 +139,7 @@ struct HTTPAdmissionTests {
         }
         #expect(status == 302)
         #expect(location == "http://127.0.0.1/")
-        #expect(decision.event.httpStatus == 302)
+        #expect(decision.event.http?.status == 302)
     }
 
     @Test func cancellationStopsTheExchangeBeforeFinishReturns() throws {
@@ -263,6 +263,7 @@ private final class HTTPSpy: Sendable {
                 destination: action.destination,
                 transfer: script.transfer(),
                 deadline: Date().addingTimeInterval(2),
+                now: { Date() },
                 shouldStop: shouldStop
             )
         case .blockUntilCancel:
@@ -444,7 +445,7 @@ struct BinaryEgressAdmissionTests {
             "/opt/../dropped",
         ])
         #expect(policy.isBinaryScoped)
-        #expect(policy.sortedRules.map(\.path) == ["/opt/rv/bin/a", "/opt/rv/bin/b"])
+        #expect(policy.rules.sorted().map(\.path) == ["/opt/rv/bin/a", "/opt/rv/bin/b"])
         #expect(policy.match(forBinaryPath: "/opt/rv/bin/a")?.path == "/opt/rv/bin/a")
         #expect(policy.match(forBinaryPath: "/opt/rv/bin/other") == nil)
         #expect(policy.match(forBinaryPath: nil) == nil)

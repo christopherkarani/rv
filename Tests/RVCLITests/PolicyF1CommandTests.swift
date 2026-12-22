@@ -240,8 +240,8 @@ struct PolicyF1CommandTests {
         try "schema_version = 1\n[[rule]]\nid = \"typed.git:x\"\nverdict = \"block\"\npredicate = \"gitPush\"\n"
             .write(to: file, atomically: true, encoding: .utf8)
         let out = CLIOutputCapture()
-        try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            await #expect(throws: ExitCode(2)) {
+        try withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
+            #expect(throws: ExitCode(2)) {
                 try Policy.Validate.parse([file.path]).run()
             }
         }
@@ -252,8 +252,8 @@ struct PolicyF1CommandTests {
         let (home, workspace) = try scratch()
         defer { cleanup(home, workspace) }
         let out = CLIOutputCapture()
-        try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            await #expect(throws: ExitCode(2)) {
+        try withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
+            #expect(throws: ExitCode(2)) {
                 try Policy.Validate.parse(["nope.toml"]).run()
             }
         }
@@ -268,8 +268,8 @@ struct PolicyF1CommandTests {
             at: store.machineFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "schema_version = 1\nsafety.level = \"high\"\n".write(to: store.machineFileURL, atomically: true, encoding: .utf8)
         let out = CLIOutputCapture()
-        try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            await #expect(throws: ExitCode(2)) {
+        try withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
+            #expect(throws: ExitCode(2)) {
                 try Policy.Validate.parse([]).run()
             }
         }
@@ -296,7 +296,7 @@ struct PolicyF1CommandTests {
         try "schema_version = 1\n[[rule]]\nverdict = \"deny\"\n".write(to: file, atomically: true, encoding: .utf8)
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            var check = try PolicyCheck.parse(["--ceiling", file.path])
+            let check = try PolicyCheck.parse(["--ceiling", file.path])
             await #expect(throws: ExitCode(2)) { try await check.run() }
         }
         #expect(out.stderr.contains(":2  this [[rule]] has no id"), "\(out.stderr)")

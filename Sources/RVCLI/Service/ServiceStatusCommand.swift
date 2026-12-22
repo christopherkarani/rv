@@ -57,8 +57,8 @@ public enum ServiceStatusCommand {
         report.plainLines.joined(separator: "\n")
     }
 
-    /// An explicit `--json` / `--robot` prints JSON; automatic robot output
-    /// (piped, CI) keeps its key=value lines.
+    /// An explicit `--json` / `--robot` prints JSON; everything else, piped
+    /// and CI included, prints the plain lines (`state running`).
     static func text(_ report: ServiceStatusReport, appearance: CLIAppearance, explicitRobot: Bool = false) throws -> String {
         if explicitRobot { return try jsonText(report) }
         switch appearance {

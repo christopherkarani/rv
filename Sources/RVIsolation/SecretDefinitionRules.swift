@@ -18,7 +18,10 @@ public struct SecretGatewayLimits: Sendable, Equatable {
 
 /// A cross-field rule a secret definition broke. `reason` is the text
 /// `secrets.json is invalid: ` is followed by.
-public enum SecretDefinitionError: Error, Sendable, Equatable {
+public enum SecretDefinitionError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `reason`, never the case name.
+    public var description: String { reason }
+
     case awsProfileNeedsAWSSigV4(String)
     case oauthNeedsGateway(String)
     case awsSigV4NeedsAWSProfile(String)

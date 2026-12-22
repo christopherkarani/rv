@@ -8,17 +8,6 @@ import RVIPC
 import RVPacks
 import RVPolicy
 
-/// One IPC frame plus whether this connection's handshake is now accepted.
-public struct IncomingReply: Sendable, Equatable {
-    public var frame: Data
-    public var handshakeAccepted: Bool
-
-    public init(frame: Data, handshakeAccepted: Bool) {
-        self.frame = frame
-        self.handshakeAccepted = handshakeAccepted
-    }
-}
-
 public actor ServiceRuntime {
     public let corePacksReady: Bool
     public let idleExitSeconds: Int
@@ -1214,14 +1203,4 @@ public actor ServiceRuntime {
             return nil
         }
     }
-}
-
-private func uniqueEphemeralAllowOnceDirectory() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-allow-once-\(UUID().uuidString)", isDirectory: true)
-}
-
-private func uniqueEphemeralPendingDirectory() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-pending-\(UUID().uuidString)", isDirectory: true)
 }

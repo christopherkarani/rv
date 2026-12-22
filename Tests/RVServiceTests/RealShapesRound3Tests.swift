@@ -38,6 +38,7 @@ struct RealShapesRound3Tests {
             "B=~/.local/bin; $B/rv log --all --json 2>/dev/null > /tmp/rv-r3-log.json",
             "~/.local/bin/rv-microvm status > /tmp/rv-r3-vm.txt 2>&1",
             "du -sh HOME/.config/rv/microvm/* 2>/dev/null | head; du -sh HOME/.config/rv/microvm",
+            "du -sh HOME/.config/rv/microvm/* 2>/dev/null |\n  sort |\n  head",
             "pgrep -lf 'rvd|rv-desktop' | cut -c1-120; ls HOME/.config/rv 2>&1 | head -0; rv status 2>&1 | head -8",
             "grep -n \"RVCLI\\\"\\|name: \\\"RVCLI\\\"\" -A6 Package.swift | head -20; grep -rn symlink Scripts/agent-rules/* | head",
             // A path set in a variable beside a quoted heredoc reads as that path.
@@ -196,6 +197,19 @@ struct RealShapesRound3Tests {
             "find ~/.config/rv -type f | while read f; do cat \"$f\"; done",
             "find ~/.config/rv -name config.json > /tmp/rv-r3-l; xargs cat < /tmp/rv-r3-l",
             "du -a ~/.ssh | cut -f2 | xargs cat",
+            // The same with the pipe at a line's end, `|&`, a continued line
+            // or a group around the listing (PR 806 review).
+            "du -a ~/.ssh | cut -f2 |\nxargs cat",
+            "find ~/.config/rv -name seats.json |\nxargs cat",
+            "find ~/.config/rv -name seats.json |& xargs cat",
+            "du -a ~/.ssh |& cut -f2 | xargs cat",
+            "du -a ~/.ssh | cut -f2 \\\n| xargs cat",
+            "du -a ~/.ssh 2>&1 | cut -f2 | xargs cat",
+            "du -a ~/.ssh | cut -f2 2>&1 | xargs cat",
+            "du -a ~/.ssh |\ncut -f2 > /tmp/rv-r3-l; xargs cat < /tmp/rv-r3-l",
+            "{ du -a ~/.ssh; } | cut -f2 | xargs cat",
+            "for d in a; do du -a ~/.ssh; done | cut -f2 | xargs cat",
+            "tail -1 ~/.config/rv/blocks.jsonl |\nxargs cat",
             "cat $(du -a ~/.ssh | cut -f2)",
             "du --files0-from=HOME/.ssh/id_rsa",
             "cat $( (true); find ~/.config/rv -name config.json)",

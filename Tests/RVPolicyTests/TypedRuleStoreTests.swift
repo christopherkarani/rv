@@ -17,7 +17,7 @@ struct TypedRuleStoreTests {
         )
 
         try store.saveMachine([rule])
-        let loaded = try store.loadMachine()
+        let loaded = try store.loadMachine(now: Date())
 
         #expect(loaded == [rule])
         let toml = try String(contentsOf: store.machineFileURL, encoding: .utf8)
@@ -100,10 +100,10 @@ struct TypedRuleStoreTests {
 
         try store.saveMachine([machineDeny])
         try store.saveRepo([repoAllow], workspace: workspace)
-        let merged = try PolicyWorkspace(configDirectory: config, workspace: workspace).loadEffectiveRules()
+        let merged = try PolicyWorkspace(configDirectory: config, workspace: workspace).loadEffectiveRules(now: Date())
 
         #expect(merged == [machineDeny])
-        #expect(try store.loadRepo(workspace: workspace) == [repoAllow])
+        #expect(try store.loadRepo(workspace: workspace, now: Date()) == [repoAllow])
     }
 
     @Test func onDiskJSONOmitsRawArgv() throws {
@@ -134,7 +134,7 @@ struct TypedRuleStoreTests {
         let root = try isolatedTypedRuleDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = TypedRuleStore(baseDirectory: root)
-        #expect(try store.loadMachine() == [])
+        #expect(try store.loadMachine(now: Date()) == [])
     }
 
     @Test func invalidMachineFileFailsClosed() throws {
@@ -143,7 +143,7 @@ struct TypedRuleStoreTests {
         let store = TypedRuleStore(baseDirectory: root)
         try "not-json".write(to: store.machineFileURL, atomically: true, encoding: .utf8)
         #expect(throws: TypedRuleStoreError.invalidFile) {
-            _ = try store.loadMachine()
+            _ = try store.loadMachine(now: Date())
         }
     }
 
@@ -174,7 +174,7 @@ struct TypedRuleStoreTests {
         try """
         {"schemaVersion":1,"rules":[{"id":"core.git:from-json","origin":"machine","predicate":{"gitPush":{"branch":"develop","force":"force"}},"verdict":"deny"}]}
         """.write(to: store.machineLegacyJSONURL, atomically: true, encoding: .utf8)
-        let loaded = try store.loadMachine()
+        let loaded = try store.loadMachine(now: Date())
         #expect(loaded == [tomlRule])
         #expect(loaded.contains(jsonRule) == false)
     }
@@ -186,7 +186,7 @@ struct TypedRuleStoreTests {
         try """
         {"schemaVersion":1,"rules":[{"id":"core.git:force-push-main","origin":"machine","predicate":{"gitPush":{"branch":"main","force":"force"}},"verdict":"deny"}]}
         """.write(to: store.machineLegacyJSONURL, atomically: true, encoding: .utf8)
-        let loaded = try store.loadMachine()
+        let loaded = try store.loadMachine(now: Date())
         #expect(loaded.count == 1)
         #expect(loaded[0].id == RuleID(pack: .coreGit, pattern: "force-push-main"))
         #expect(loaded[0].predicate == .gitPush(force: .exactly(.force), branch: "main"))
@@ -206,7 +206,7 @@ struct TypedRuleStoreTests {
         try store.saveMachine([rule])
         let toml = try String(contentsOf: store.machineFileURL, encoding: .utf8)
         #expect(toml.contains("schema_version = 1"))
-        #expect(try store.loadMachine() == [rule])
+        #expect(try store.loadMachine(now: Date()) == [rule])
 
         try "schema_version = 2\n".write(
             to: store.machineFileURL,
@@ -214,7 +214,7 @@ struct TypedRuleStoreTests {
             encoding: .utf8
         )
         #expect(throws: TypedRuleStoreError.invalidFile) {
-            _ = try store.loadMachine()
+            _ = try store.loadMachine(now: Date())
         }
 
         try "rules = []\n".write(
@@ -223,7 +223,7 @@ struct TypedRuleStoreTests {
             encoding: .utf8
         )
         #expect(throws: TypedRuleStoreError.invalidFile) {
-            _ = try store.loadMachine()
+            _ = try store.loadMachine(now: Date())
         }
     }
 

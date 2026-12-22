@@ -36,52 +36,65 @@ import RVDomain
 /// stay as written.
 public func resolvingLineNumberArithmetic(_ command: ShellCommand) -> ShellCommand {
     let raw = command.rawValue
-    guard raw.contains("$(("), raw.contains("grep"), raw.contains("cut"), let assignment = lineNumberAssignment
-    else { return command }
-    if bannedSetters.contains(where: { raw.hasMatch(ofPattern: $0) }) { return command }
+    guard raw.contains("$(("), raw.contains("grep"), raw.contains("cut") else { return command }
+    if bannedSetters.contains(where: { $0.isMatched(in: raw, whenBroken: true) }) { return command }
+    do {
+        return try writingLineNumbers(command)
+    } catch {
+        return command
+    }
+}
+
+/// The rewrite itself, past the checks on the whole command. A pattern
+/// that does not compile throws, and the command stays as written.
+private func writingLineNumbers(_ command: ShellCommand) throws(PatternCompileError) -> ShellCommand {
+    let raw = command.rawValue
     let ns = raw as NSString
     var names: [String: Int] = [:]
-    for match in assignment.matches(in: raw, range: NSRange(location: 0, length: ns.length)) {
+    for match in try EngineRegex.lineNumberAssignment.matches(in: raw) {
         let name = ns.substring(with: match.range(at: 1))
         // Without `-n`, `cut` keeps the matched line's own text.
-        guard ns.substring(with: match.range(at: 2)).contains("n"), setsOnce(name, in: raw) else { continue }
+        guard ns.substring(with: match.range(at: 2)).contains("n"), try setsOnce(name, in: raw) else { continue }
         names[name] = match.range.location + match.range.length
     }
-    guard names.isEmpty == false, let script = sedRangeScript else { return command }
+    guard names.isEmpty == false else { return command }
     var out = raw
-    for match in script.matches(in: raw, range: NSRange(location: 0, length: ns.length)).reversed() {
+    for match in try EngineRegex.sedRangeScript.matches(in: raw).reversed() {
         let word = match.range(at: 1)
         let text = ns.substring(with: word)
-        guard let rewritten = numbering(text, names: names, at: word.location, in: raw) else { continue }
+        guard let rewritten = try numbering(text, names: names, at: word.location, in: raw) else { continue }
         out = (out as NSString).replacingCharacters(in: word, with: rewritten)
     }
     return out == raw ? command : ShellCommand(rawValue: out)
 }
 
-// swallow: a pattern that fails to compile leaves the command as written
-private let lineNumberAssignment = try? NSRegularExpression(
-    pattern: #"(?:^|(?<=[;\n{])|(?<=\bdo)|(?<=\bthen))[ \t]*([A-Za-z_][A-Za-z0-9_]*)=\$\((?:[^()`;&|\n<>]+\|[ \t]*)?grep((?:[ \t]+-(?:[nEFGiwxvos]+|m[ \t]*[0-9]+))+)[ \t]+(?:'[^'$`\n]*'|"(?:[^"$`\\\n]|\\[^"$`\\\n])*")(?:[ \t]+[A-Za-z0-9_./@%+,:][A-Za-z0-9_./@%+=,:-]*)?[ \t]*(?:\|[ \t]*(?:head|tail)[ \t]+-(?:n[ \t]*)?[0-9]+[ \t]*)?\|[ \t]*cut[ \t]+-d[ \t]*(?::|':'|":")[ \t]+-f[ \t]*1[ \t]*\)(?=[ \t]*[;\n])"#)
+extension EngineRegex {
+    static let lineNumberAssignment = EngineRegex(
+        #"(?:^|(?<=[;\n{])|(?<=\bdo)|(?<=\bthen))[ \t]*([A-Za-z_][A-Za-z0-9_]*)=\$\((?:[^()`;&|\n<>]+\|[ \t]*)?grep((?:[ \t]+-(?:[nEFGiwxvos]+|m[ \t]*[0-9]+))+)[ \t]+(?:'[^'$`\n]*'|"(?:[^"$`\\\n]|\\[^"$`\\\n])*")(?:[ \t]+[A-Za-z0-9_./@%+,:][A-Za-z0-9_./@%+=,:-]*)?[ \t]*(?:\|[ \t]*(?:head|tail)[ \t]+-(?:n[ \t]*)?[0-9]+[ \t]*)?\|[ \t]*cut[ \t]+-d[ \t]*(?::|':'|":")[ \t]+-f[ \t]*1[ \t]*\)(?=[ \t]*[;\n])"#)
 
-// swallow: a pattern that fails to compile leaves the command as written
-private let sedRangeScript = try? NSRegularExpression(
-    pattern: #"(?:^|(?<=[;\n{|&(]))[ \t]*(?:do[ \t]+|then[ \t]+)?g?sed(?:[ \t]+-[nE]+)*[ \t]+("(?:[0-9,;pdq$ ]|\$\(\([A-Za-z0-9_$ +*/-]*\)\))*")"#)
+    static let sedRangeScript = EngineRegex(
+        #"(?:^|(?<=[;\n{|&(]))[ \t]*(?:do[ \t]+|then[ \t]+)?g?sed(?:[ \t]+-[nE]+)*[ \t]+("(?:[0-9,;pdq$ ]|\$\(\([A-Za-z0-9_$ +*/-]*\)\))*")"#)
 
-private let bannedSetters = [
-    #"\b(read|readarray|mapfile|getopts|let|declare|typeset|local|export|eval|source|printf|select)\b"#,
-    #"(^|[^$])\(\("#,
-    #"(^|[;\n&|({]\s*)\.\s"#,
-]
+    static let setterWord = EngineRegex(
+        #"\b(read|readarray|mapfile|getopts|let|declare|typeset|local|export|eval|source|printf|select)\b"#)
+    static let arithmeticCommand = EngineRegex(#"(^|[^$])\(\("#)
+    static let dotCommand = EngineRegex(#"(^|[;\n&|({]\s*)\.\s"#)
+    static let flatArithmetic = EngineRegex(#"\$\(\(([^()]*)\)\)"#)
+}
+
+private let bannedSetters: [EngineRegex] = [.setterWord, .arithmeticCommand, .dotCommand]
 
 /// Whether `name` is assigned exactly once and never a loop variable or array.
-private func setsOnce(_ name: String, in raw: String) -> Bool {
+private func setsOnce(_ name: String, in raw: String) throws(PatternCompileError) -> Bool {
     let assigned = raw.components(separatedBy: name + "=").count - 1
     guard assigned == 1 else { return false }
     let patterns = [
         "(?<![A-Za-z0-9_])" + name + #"(\+=|\[)"#, #"\bfor[ \t]+"# + name + "(?![A-Za-z0-9_])",
     ]
-    let others = patterns.contains { raw.hasMatch(ofPattern: $0) }
+    let others = patterns.contains { EngineRegex($0).isMatched(in: raw, whenBroken: true) }
     // `NAME=`, `NAME+=`, `NAME++` in arithmetic: only the assignment itself.
-    let arithmeticSets = raw.matches(of: "(?<![A-Za-z0-9_$])" + name + #"[ \t]*(\+\+|--|[-+*/%]?=(?!=))"#)
+    let arithmeticSets = try EngineRegex(
+        "(?<![A-Za-z0-9_$])" + name + #"[ \t]*(\+\+|--|[-+*/%]?=(?!=))"#).matches(in: raw).count
     return others == false && arithmeticSets == 1
 }
 
@@ -89,13 +102,13 @@ private func setsOnce(_ name: String, in raw: String) -> Bool {
 /// `$((…))` over known line-number names written as `1`, or nil when one
 /// names anything else or comes before its name's assignment or outside
 /// its block.
-private func numbering(_ word: String, names: [String: Int], at offset: Int, in raw: String) -> String? {
-    // swallow: a pattern that fails to compile leaves the word as written
-    guard let arithmetic = CachedRegex.regex(#"\$\(\(([^()]*)\)\)"#) else { return nil }
+private func numbering(
+    _ word: String, names: [String: Int], at offset: Int, in raw: String
+) throws(PatternCompileError) -> String? {
     let ns = word as NSString
     var out = word
     var changed = false
-    for match in arithmetic.matches(in: word, range: NSRange(location: 0, length: ns.length)).reversed() {
+    for match in try EngineRegex.flatArithmetic.matches(in: word).reversed() {
         let expression = ns.substring(with: match.range(at: 1))
         let used = Set(expression.split(whereSeparator: { ($0.isLetter || $0.isNumber || $0 == "_") == false })
             .map(String.init).filter { $0.first?.isNumber == false })
@@ -151,12 +164,4 @@ private func staysInBlock(_ raw: String, from start: Int, to end: Int) -> Bool {
     if plain.contains("}") || plain.contains(";;") { return false }
     let words = Set(plain.split(whereSeparator: { ($0.isLetter || $0.isNumber || $0 == "_") == false }).map(String.init))
     return ["done", "fi", "esac", "else", "elif"].contains(where: words.contains) == false
-}
-
-private extension String {
-    func matches(of pattern: String) -> Int {
-        // swallow: a pattern that fails to compile counts as many sets (fail closed)
-        guard let regex = CachedRegex.regex(pattern) else { return Int.max }
-        return regex.numberOfMatches(in: self, range: NSRange(location: 0, length: (self as NSString).length))
-    }
 }

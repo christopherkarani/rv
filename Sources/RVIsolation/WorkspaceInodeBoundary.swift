@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import Synchronization
+import RVIsolationCore
 
 /// Identity of one workspace name, captured before the contained process runs.
 struct WorkspaceInodeStamp: Equatable, Sendable {

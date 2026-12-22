@@ -81,6 +81,13 @@ enum LeanStops {
         _ result: EvaluationResult, command: String, cwd: WorkingDirectory?, home: HomePath? = nil
     ) -> Bool {
         guard case .deny(let deny) = result.decision else { return false }
+        // An agent launched with its prompts off is asked about even when
+        // something else stopped the line first: no cut lifts that ask.
+        if NestedAgentLaunch.launchesUnprompted(command) { return false }
+        // A verdict read on a resolved spelling or a `$( )` body is cut,
+        // or not, on that text: the written one may not show what it does.
+        let command = result.judgedText?.rawValue ?? command
+        if NestedAgentLaunch.launchesUnprompted(command) { return false }
         if result.analysis.innermost == .unwrapLimited { return false }
         if movesWithinHomeRules.contains(deny.ruleID) {
             guard let home, case .move(let sources, let destination)? = result.analysis.filesystemAction
@@ -132,7 +139,13 @@ enum LeanStops {
         _ result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?,
         segmentVerdict: ((ShellCommand) -> EvaluationResult)?
     ) -> [CopyFirst]? {
-        guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID) else { return nil }
+        guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID),
+              NestedAgentLaunch.launchesUnprompted(command.rawValue) == false
+        else { return nil }
+        // A verdict read on a resolved spelling or a `$( )` body is cut on
+        // that text, segments and copies included (`isCut`).
+        let command = result.judgedText ?? command
+        guard NestedAgentLaunch.launchesUnprompted(command.rawValue) == false else { return nil }
         var copies: [CopyFirst] = []
         var wholeCut = isCut(result, command: command.rawValue, cwd: cwd, home: home)
         if wholeCut, deny.ruleID == homeRedirectRule {
@@ -494,7 +507,8 @@ enum LeanStops {
     /// in the parent repository, so deleting it is still cleanup.
     private static func holdsGitDirectory(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path + "/.git", isDirectory: &isDirectory) && isDirectory.boolValue
+        // unsafe: `&` passes pointers to locals (`isDirectory`) that outlive the call.
+        return unsafe FileManager.default.fileExists(atPath: path + "/.git", isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     private static let temporaryRoots = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"]

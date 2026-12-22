@@ -14,6 +14,26 @@ import Glibc
 /// picker, or once for a running agent), then closes each one at once,
 /// a live row apiece, folded into one summary.
 enum BoxCloseRun {
+    /// The boxes `--all` closes. Not one another window is starting: nobody
+    /// is in it yet to ask about, and closing it kills that start. A start
+    /// that got stuck still goes; blocked and recovering are rv doctor's.
+    static func closedByAll(_ boxes: [BoxListing], now: Date) -> [BoxListing] {
+        boxes.filter {
+            switch BoxListRender.kind($0, now: now) {
+            case .working, .idle, .unfinished, .stuck, .vmOnly: true
+            case .starting, .recovering, .blocked: false
+            }
+        }
+    }
+
+    /// `◐ ~/app is starting now · it stays on · rv box close ~/app closes it`.
+    static func startingKept(_ boxes: [BoxListing], home: String?, now: Date, ink: Ink) -> [String] {
+        boxes.filter { BoxListRender.kind($0, now: now) == .starting }.map {
+            "\(ink.watched) \(BoxCloseWords.place(.box($0), home: home)) is starting now" + ink.detail(" · it stays on · ")
+                + ink.command("rv box close " + BoxPlan.shellPath($0.project, home: home)) + ink.detail(" closes it")
+        }
+    }
+
     #if os(macOS)
     static func run(_ request: BoxCloseRequest) async throws {
         guard let homeDirectory = BoxRun.passwdHome(), let configDirectory = BoxEnd.configDirectory() else {
@@ -52,9 +72,16 @@ enum BoxCloseRun {
             }
             picked = chosen
         case .all:
-            picked = rows.filter { BoxCloseRender.canClose($0, now: now) }
+            // Not one another window is starting: closing it kills that start.
+            picked = rows.filter { BoxCloseRender.canClose($0, now: now) && BoxRows.kind($0, now: now) != .starting }
+            let listed = rows.compactMap { row -> BoxListing? in
+                if case .box(let box) = row { return box }
+                return nil
+            }
+            let starting = startingKept(listed, home: home, now: now, ink: ink)
+            starting.forEach { BoxEnd.write($0 + "\n") }
             guard picked.isEmpty == false else {
-                BoxEnd.write("\(ink.done) No box is on.\n")
+                if starting.isEmpty { BoxEnd.write("\(ink.done) No box is on.\n") }
                 return
             }
             guard try confirm(picked, now: now, ink: ink, again: "rv box close --all") else { return }

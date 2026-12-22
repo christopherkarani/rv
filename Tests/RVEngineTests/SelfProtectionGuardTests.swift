@@ -335,6 +335,11 @@ struct SelfProtectionGuardTests {
         "rv box default $X",
         "rv-cli box done",
         "bash -c 'rv box default off'",
+        // `close` ends a box and drops the work still in it.
+        "rv box close",
+        "rv box close --all",
+        "rv box close ~/src/app",
+        "bash -c 'rv box close'",
         "rv workspace close",
         "rv workspace --workspace /p close",
         "rv workspace upload ~/.ssh/id_rsa",
@@ -360,6 +365,13 @@ struct SelfProtectionGuardTests {
         "rv auto on $X",
         "bash -c 'rv auto off'",
         "rv-cli auto off",
+        // `rv review off` drops the review of a box's finished code.
+        "rv review off",
+        "rv review $S",
+        "rv review on off",
+        "rv review on $X",
+        "bash -c 'rv review off'",
+        "rv-cli review off",
     ]
 
     static let harmless: [String] = [
@@ -372,6 +384,10 @@ struct SelfProtectionGuardTests {
         "rv auto --json",
         "rv auto on",
         "rv auto on --json",
+        // `rv review on` only adds a review; bare `rv review` reads.
+        "rv review",
+        "rv review on",
+        "rv review --help",
         "rv workspace status",
         "rv workspace leftovers",
         // A box only tightens; the setting itself only shows.
@@ -382,6 +398,7 @@ struct SelfProtectionGuardTests {
         "rv box default",
         "rv box default --help",
         "rv box done --help",
+        "rv box close --help",
         "rv workspace --workspace /p status",
         "rv doctor",
         "rv packs list",

@@ -53,14 +53,15 @@ public enum RuleSaving {
             if coolingDown { return .ownerDecides(.cooldown) }
             return replaced(with: rule, displaced: nil)
         }
-        let stricter = PolicyDiffRisk.restrictionRank(rule.verdict) - PolicyDiffRisk.restrictionRank(current.verdict)
         if confirmed {
             // The owner's rule replaces a softer one, or makes an agent's
             // rule as strict permanent.
-            guard stricter > 0 || (stricter == 0 && current.expiresAt != nil) else { return .alreadyOn }
+            guard rule.verdict > current.verdict || (rule.verdict == current.verdict && current.expiresAt != nil) else {
+                return .alreadyOn
+            }
             return replaced(with: rule, displaced: current)
         }
-        guard stricter > 0 else { return .alreadyOn }
+        guard rule.verdict > current.verdict else { return .alreadyOn }
         // Over an agent's rule that ends: stricter, but never longer.
         guard let end = current.expiresAt else { return .ownerDecides(.ownersSofterRule) }
         rule.expiresAt = end

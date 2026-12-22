@@ -139,15 +139,16 @@ enum PauseRun {
             ])
             return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
         }
+        let standing = env.observing.isMachineWide ? "rv is observing" : "rv is guarding"
         if let ended = config.pause, ended.until <= now, ended.isOpen(at: ended.from, limit: GuardWindow.pauseLimit) {
             let screen = Screen([
-                .header(word, pill: .off, right: "rv is guarding"), .gap,
+                .header(word, pill: .off, right: standing), .gap,
                 .result(.done, "rv is back. It was paused until \(ClockText.hourMinute(ended.until, timeZone: timeZone))."),
             ])
             return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
         }
         let screen = Screen([
-            .header(word, pill: .off, right: "rv is guarding"), .gap,
+            .header(word, pill: .off, right: standing), .gap,
             .next("Pause it for ten minutes", command: pauseCommand, owner: true),
         ])
         return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)

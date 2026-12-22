@@ -1,0 +1,7 @@
+# name tests on rule pattern / pack names outside RuleEffect.swift
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+Sources/RVDomain/RuleWords.swift 5
+Sources/RVEngine/GrepPatterns.swift 1
+Sources/RVGlance/PlainTemplate.swift 1
+Sources/RVPolicy/PolicyCeiling.swift 1
+Sources/RVService/StopVoiceLive.swift 1

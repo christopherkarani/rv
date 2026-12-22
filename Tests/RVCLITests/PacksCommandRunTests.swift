@@ -94,17 +94,17 @@ struct PacksCommandRunTests {
     @Test func enableBody_missingHomeEmptyUnknownAndSuccess() async throws {
         // Body behind the gate: exercised directly until authenticated
         // service mutation routes land and the gate opens.
-        try await withCLIProcess(environment: [:]) {
-            await #expect(throws: ExitCode(1)) {
+        try withCLIProcess(environment: [:]) {
+            #expect(throws: ExitCode(1)) {
                 try applyPackMutation(ids: ["core.git"], enabling: true)
             }
         }
         let isolated = try isolatedHome()
-        try await withCLIProcess(home: isolated) {
-            await #expect(throws: (any Error).self) {
+        try withCLIProcess(home: isolated) {
+            #expect(throws: (any Error).self) {
                 try applyPackMutation(ids: [], enabling: true)
             }
-            await #expect(throws: ExitCode(1)) {
+            #expect(throws: ExitCode(1)) {
                 try applyPackMutation(ids: ["not-a-pack"], enabling: true)
             }
             try applyPackMutation(ids: ["core.git"], enabling: true)
@@ -124,18 +124,18 @@ struct PacksCommandRunTests {
 
     @Test func disableBody_succeedsAndUnwritableConfig() async throws {
         let home = try isolatedHome()
-        try await withCLIProcess(home: home) {
+        try withCLIProcess(home: home) {
             try applyPackMutation(ids: ["core.git"], enabling: false)
         }
         try replacePathWithDirectory(PacksConfigStore.configURL(home: home))
-        try await withCLIProcess(home: home) {
-            await #expect(throws: ExitCode(1)) {
+        try withCLIProcess(home: home) {
+            #expect(throws: ExitCode(1)) {
                 try applyPackMutation(ids: ["core.filesystem"], enabling: false)
             }
         }
         let isolated = try isolatedHome()
-        try await withCLIProcess(home: isolated) {
-            await #expect(throws: ExitCode(1)) {
+        try withCLIProcess(home: isolated) {
+            #expect(throws: ExitCode(1)) {
                 try applyPackMutation(ids: ["not-a-pack"], enabling: false)
             }
         }
@@ -150,8 +150,8 @@ struct PacksCommandRunTests {
         )
         let bytes = Data([0xFF, 0xFE, 0x5B, 0x70])
         try bytes.write(to: url)
-        try await withCLIProcess(home: home) {
-            await #expect(throws: ExitCode(1)) {
+        try withCLIProcess(home: home) {
+            #expect(throws: ExitCode(1)) {
                 try applyPackMutation(ids: ["core.git"], enabling: false)
             }
         }

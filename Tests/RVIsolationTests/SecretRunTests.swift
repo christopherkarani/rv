@@ -7,6 +7,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 private let runSecrets = """
     {"version":1,"secrets":[

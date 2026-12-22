@@ -30,15 +30,18 @@ public struct WiredAgentsRecord: Equatable, Sendable {
 
     /// The agents rv remembers wiring.
     public func read() -> Set<HookHost> {
-        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        // unsafe: open gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call; buffer pointers are used only inside their closure, with the
+        // buffer's own count.
+        let fd = unsafe open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return [] }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid(),
+        guard unsafe fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid(),
               info.st_size > 0, info.st_size <= Self.maxFileBytes
         else { return [] }
         var buffer = [UInt8](repeating: 0, count: Self.maxFileBytes)
-        let count = buffer.withUnsafeMutableBytes { posixRead(fd, $0.baseAddress, Self.maxFileBytes) }
+        let count = buffer.withUnsafeMutableBytes { unsafe posixRead(fd, $0.baseAddress, $0.count) }
         guard count > 0,
               let names = try? JSONDecoder().decode([String].self, from: Data(buffer[0..<count]))
         else { return [] }
@@ -59,7 +62,8 @@ public struct WiredAgentsRecord: Equatable, Sendable {
         guard current.isDisjoint(with: hosts) == false else { return }
         let left = current.subtracting(hosts)
         if left.isEmpty {
-            unlink(file.path)
+            // unsafe: unlink gets String arguments as C strings that live for the call.
+            unsafe unlink(file.path)
         } else {
             try write(left)
         }
@@ -67,7 +71,8 @@ public struct WiredAgentsRecord: Equatable, Sendable {
 
     /// Forgets every agent (`rv uninstall`).
     public func forgetAll() {
-        unlink(file.path)
+        // unsafe: unlink gets String arguments as C strings that live for the call.
+        unsafe unlink(file.path)
     }
 
     private func write(_ hosts: Set<HookHost>) throws {
@@ -75,23 +80,27 @@ public struct WiredAgentsRecord: Equatable, Sendable {
         let names = HookHost.setupSlotOrder.filter(hosts.contains).map(\.rawValue)
         let data = try JSONEncoder().encode(names) + Data("\n".utf8)
         let temporary = configDirectory.appendingPathComponent(".\(Self.fileName).\(getpid())")
-        unlink(temporary.path)
-        let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        // unsafe: open, rename, unlink get String arguments as C strings that live for the call; buffer
+        // pointers are used only inside their closure, with the buffer's own count.
+        unsafe unlink(temporary.path)
+        let fd = unsafe open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
-        let wrote = data.withUnsafeBytes { posixWrite(fd, $0.baseAddress, $0.count) }
+        let wrote = unsafe data.withUnsafeBytes { unsafe posixWrite(fd, $0.baseAddress, $0.count) }
         let mode = fchmod(fd, 0o600)
         close(fd)
-        guard wrote == data.count, mode == 0, rename(temporary.path, file.path) == 0 else {
-            unlink(temporary.path)
+        guard wrote == data.count, mode == 0, unsafe rename(temporary.path, file.path) == 0 else {
+            unsafe unlink(temporary.path)
             throw CocoaError(.fileWriteUnknown)
         }
     }
 }
 
 private func posixRead(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
-    read(fd, buffer, count)
+    // unsafe: thin read(2) wrapper; callers pass a buffer of at least `count` bytes that lives for the call.
+    unsafe read(fd, buffer, count)
 }
 
 private func posixWrite(_ fd: Int32, _ buffer: UnsafeRawPointer?, _ count: Int) -> Int {
-    write(fd, buffer, count)
+    // unsafe: thin write(2) wrapper; callers pass a buffer of at least `count` bytes that lives for the call.
+    unsafe write(fd, buffer, count)
 }

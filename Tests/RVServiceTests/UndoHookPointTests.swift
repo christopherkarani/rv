@@ -14,7 +14,7 @@ struct UndoHookPointTests {
 
     static func result(_ analysis: SemanticAnalysis) -> EvaluationResult {
         EvaluationResult(
-            outcome: .deny(Deny(ruleID: RuleID(pack: PackID(rawValue: "core.git"), pattern: "reset-hard"), reason: "r"),
+            outcome: .deny(Deny(ruleID: RuleID(pack: PackID(unchecked: "core.git"), pattern: "reset-hard"), reason: "r"),
                            matched: nil),
             matchingView: "git reset --hard", analysis: analysis)
     }

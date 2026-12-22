@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// What `RVDHealthLog` says about one window of time: how often rvd was
 /// down, stalled or slow. `rv doctor` prints `line`.
@@ -104,7 +105,7 @@ public struct RVDHealthSummary: Equatable, Sendable {
         if uncleanEnds > 0 { parts.append(Self.count(uncleanEnds, "unexpected exit")) }
         if hangExits > 0 { parts.append(Self.count(hangExits, "hang") + " (restarted itself)") }
         if stalls > 0 {
-            let longest = String(format: "%.1f", Double(longestStallMs) / 1000)
+            let longest = (Double(longestStallMs) / 1000).formatted(c: "%.1f")
             parts.append(Self.count(stalls, "stall") + " (longest \(longest) s)")
         }
         if ownerRestarts > 0 { parts.append(Self.count(ownerRestarts, "restart") + " by you") }

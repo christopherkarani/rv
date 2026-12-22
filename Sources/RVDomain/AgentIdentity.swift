@@ -32,12 +32,19 @@ public struct OwnerPrincipal: Hashable, Sendable, Equatable, Codable {
 public struct AgentDefinitionID: RawRepresentable, Hashable, Sendable, Equatable, Codable {
     public let rawValue: String
 
-    public init(rawValue: String) {
+    /// A name from the wire, a file or a person: nil unless valid.
+    public init?(rawValue: String) {
+        guard AgentTagValidator.isValid(rawValue) else { return nil }
         self.rawValue = rawValue
     }
 
     public init?(validating rawValue: String) {
-        guard AgentTagValidator.isValid(rawValue) else { return nil }
+        self.init(rawValue: rawValue)
+    }
+
+    /// Unvalidated, for names rv itself writes down (tests). Not for
+    /// text that came from outside.
+    package init(unchecked rawValue: String) {
         self.rawValue = rawValue
     }
 

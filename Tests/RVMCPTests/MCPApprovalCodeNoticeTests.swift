@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 import Testing
 @testable import RVMCP
 
@@ -87,7 +88,7 @@ struct MCPApprovalCodeNoticeTests {
             close(master)
             close(terminalEnd)
         }
-        let name = String(cString: path)
+        let name = String(nulTerminated: path)
         #expect(MCPPersonTerminal.post("approval 1 for s tool t: confirmation code ABCDE-FGHJK", path: name))
         var buffer = [UInt8](repeating: 0, count: 512)
         var poll = pollfd(fd: master, events: Int16(POLLIN), revents: 0)

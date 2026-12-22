@@ -128,7 +128,7 @@ struct EgressStatHashWindowTests {
     @Test func boundedHashRefusesHugeFileBeforeReading() throws {
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-egress-huge-\(UUID().uuidString)")
-        FileManager.default.createFile(atPath: file.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: file.path, contents: nil)
         let handle = try FileHandle(forWritingTo: file)
         try handle.seek(toOffset: EgressBinaryPinCache.maxHashBytes)
         try handle.write(contentsOf: Data([0x7f]))

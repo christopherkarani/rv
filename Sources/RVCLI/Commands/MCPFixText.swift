@@ -58,7 +58,7 @@ enum MCPFixText {
     static func each(_ plan: MCPRepair.Plan, home: URL, ink: Ink, width: Int) -> [String] {
         plan.found.flatMap { found -> [String] in
             let source = switch found.origin {
-            case .copy(let path): "from " + MCPRun.abbreviate(path, home: home)
+            case .copy(let path): "from " + MCPReview.abbreviate(path, home: home)
             case .standard: "its standard package"
             }
             let same = found.server == found.entry.name ? "" : " · the same server as \(MCPDisplayedText.field(found.server))"

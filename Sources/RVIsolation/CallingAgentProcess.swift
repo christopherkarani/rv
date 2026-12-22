@@ -3,6 +3,7 @@ import Darwin
 #elseif canImport(Glibc)
 import Glibc
 #endif
+import RVIsolationCore
 
 /// Whether an agent's own program is among the processes above this one.
 /// The environment marks an agent sets (`AgentHostMarkers`) are gone after

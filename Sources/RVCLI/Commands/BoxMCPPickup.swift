@@ -162,7 +162,7 @@ enum BoxMCPPickup {
         case .offer(let names):
             guard environment.hasTerminal() else { return names }
             say("  > \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once in the window that opens\n")
-            switch await importUserServers(names, source: source, agent: agent, base: base, environment: environment, say: say) {
+            switch await importUserServers(names, source: source, agent: agent, base: base, environment: environment, palette: palette, say: say) {
             case .success:
                 say("  ✓ \(names.joined(separator: ", ")) ready for boxes\n")
                 await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
@@ -203,7 +203,7 @@ enum BoxMCPPickup {
 
     private static func importUserServers(
         _ names: [String], source: Source, agent: BoxAgentLogin, base: MCPRun.MCPStoredConfiguration, environment: MCPEnvironment,
-        say: @escaping @Sendable (String) -> Void
+        palette: Palette, say: @escaping @Sendable (String) -> Void
     ) async -> Result<Void, CommandFailure> {
         let secrets: SecretsConfiguration
         switch SecretsConfiguration.load(configDirectory: environment.configDirectory) {
@@ -218,11 +218,30 @@ enum BoxMCPPickup {
         guard plan.servers.isEmpty == false else {
             return .failure(CommandFailure(plan.skipped.first.map { $0.reason } ?? "nothing to import"))
         }
+        for line in importLines(plan) { say(dim(palette, "    " + line) + "\n") }
         return await MCPRun.commitImport(
             plan, base: base, secrets: secrets, environment: environment, toolModeForFreshConfig: nil,
-            // The import's own plan (commands, env names, tool lists) is
-            // `rv mcp import`'s screen; here the one line above says it.
+            // The import's own plan (env names, tool lists) is `rv mcp
+            // import`'s screen; here each server's line above says it.
             show: { _ in })
+    }
+
+    /// `wax  /Users/me/.local/bin/wax-mcp --stdio · every tool allowed`: what
+    /// the one confirmation lets in, a line for each server. The program is
+    /// what a yes runs on this Mac, so a name alone is not enough to say yes
+    /// to. Credentials are masked and control characters shown.
+    static func importLines(_ plan: MCPImportPlan) -> [String] {
+        plan.servers.map { server in
+            let runs: String
+            if let remote = server.remote {
+                runs = MCPRedaction.url(remote.url.absoluteString).display
+            } else {
+                let shown = MCPCommandLine.masked(command: server.command, args: server.args)
+                runs = ([shown.command] + shown.args).joined(separator: " ")
+            }
+            let tools = server.tools.ask.isEmpty && server.tools.allow == ["*"] ? "every tool allowed" : "tools still ask"
+            return "\(MCPReview.reviewField(server.name))  \(MCPReview.reviewField(runs)) · \(tools)"
+        }
     }
 
     /// The user's servers rv's inventory finds, and for Pi its own

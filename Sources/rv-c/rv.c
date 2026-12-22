@@ -1446,8 +1446,8 @@ static int accept_reply(
 static void deliver_reply(const char *host, struct RvHookReply *reply) {
     int32_t code;
     /* `rv observe on`: rvd decides as it would guarding and lets a stop
-     * run itself; an rvd that still stops (an older build, its own
-     * deadline, a full queue) is overruled here, with a note. */
+     * run itself; a stop it still sends (the budget stop, an older build,
+     * its own deadline, a full queue) is overruled here, with a note. */
     if (rv_observe_all && rv_hook_reply_stops(reply->stdout_bytes, reply->stdout_len, reply->exit_code)) {
         rv_hook_reply_free(reply);
         observe_all_run(host, 1, "rv.observe/ran");

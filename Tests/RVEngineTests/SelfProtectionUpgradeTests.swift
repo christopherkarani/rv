@@ -16,6 +16,10 @@ struct SelfProtectionUpgradeTests {
         ("rv upgrade --list $X", true),
         ("rv upgrade --rehearse --", true),
         ("rv up*", true),
+        // A colour word reads nothing by itself: these still switch.
+        ("rv upgrade --plain", true),
+        ("rv upgrade --no-color", true),
+        ("rv upgrade --list --plain", false),
         ("rv upgrade --list", false),
         ("rv upgrade --rehearse", false),
         ("rv upgrade --rehearse --plain", false),

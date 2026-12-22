@@ -52,13 +52,6 @@ final class SingleFlightLoader<Value: AnyObject & Sendable>: Sendable {
         }
     }
 
-    private enum Slot {
-        case empty
-        case loading(key: URL, flight: Flight)
-        case loaded(key: URL, value: Value)
-        case failed(key: URL, stamp: TimeInterval, at: ContinuousClock.Instant, error: any Error)
-    }
-
     private enum Step {
         case done(Outcome)
         case join(Flight)
@@ -68,7 +61,7 @@ final class SingleFlightLoader<Value: AnyObject & Sendable>: Sendable {
     /// A failed load is retried after this long even if the stamp is unchanged.
     static var defaultFailureRetry: Duration { .seconds(60) }
 
-    private let slot = Mutex<Slot>(.empty)
+    private let slot = Mutex<SingleFlightSlot<Value, Flight>>(.empty)
     private let retryFailuresAfter: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
 
@@ -115,21 +108,14 @@ final class SingleFlightLoader<Value: AnyObject & Sendable>: Sendable {
 
     private func step(key: URL, stamp: TimeInterval) -> Step {
         let current = self.now()
-        return slot.withLock { slot -> Step in
-            switch slot {
-            case .loaded(let loadedKey, let value) where loadedKey == key:
-                return .done(.ready(value))
-            case .failed(let failedKey, let failedStamp, let failedAt, let error)
-                where failedKey == key && failedStamp == stamp
-                    && current < failedAt.advanced(by: retryFailuresAfter):
-                return .done(.cachedFailure(error))
-            case .loading(let loadingKey, let flight) where loadingKey == key:
-                return .join(flight)
-            default:
-                let flight = Flight()
-                slot = .loading(key: key, flight: flight)
-                return .launch(flight)
-            }
+        let request = slot.withLock {
+            $0.request(key: key, stamp: stamp, now: current, retryFailuresAfter: retryFailuresAfter, newFlight: Flight.init)
+        }
+        switch request {
+        case .ready(let value): return .done(.ready(value))
+        case .cachedFailure(let error): return .done(.cachedFailure(error))
+        case .join(let flight): return .join(flight)
+        case .launch(let flight): return .launch(flight)
         }
     }
 
@@ -146,14 +132,7 @@ final class SingleFlightLoader<Value: AnyObject & Sendable>: Sendable {
         DispatchQueue(label: "rv.judge-load", qos: DispatchQoS(qosClass: qos, relativePriority: 0)).async { [self] in
             let result = Result { try make() }
             let finishedAt = self.now()
-            slot.withLock { slot in
-                // A newer key replaced this flight: its result is not cached.
-                guard case .loading(_, let current) = slot, current === flight else { return }
-                switch result {
-                case .success(let value): slot = .loaded(key: key, value: value)
-                case .failure(let error): slot = .failed(key: key, stamp: stamp, at: finishedAt, error: error)
-                }
-            }
+            slot.withLock { $0.finish(flight, key: key, stamp: stamp, at: finishedAt, result: result) }
             flight.finish(result)
         }
     }

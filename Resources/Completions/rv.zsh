@@ -14,7 +14,6 @@ _rv() {
     'test:Evaluate a command'
     'try:Watch rv stop a fake agent in a throwaway repo'
     'term:Watch what rv is doing, full screen'
-    'wait:Wait for the answer to a stop'
     'why:Why rv stopped a command, or let it run'
     'undo:Restore what a reset or delete removed'
     'review:Have Opus 5.5 review a box finished code'
@@ -32,8 +31,6 @@ _rv() {
     'policy:Typed rules'
     'rule:Plain English in, a tested rule out'
     'scan:Session forensics'
-    'unlock:Run a stopped command once, with its code'
-    'allow-once:Mint and redeem single-use unlock codes'
     'allowlist:Manage permanent user-layer exceptions'
     'service:Service status'
     'hook:Host hook child'
@@ -78,11 +75,6 @@ _rv() {
           local -a ws
           ws=('start:Start or attach' 'attach:Attach until stdin closes' 'status:Show the live host' 'close:Close the workspace')
           _describe -t commands 'workspace' ws
-          ;;
-        unlock|allow-once)
-          local -a ao
-          ao=('mint:Mint a code' 'list:List rows' 'clear:Clear rows')
-          _describe -t commands 'allow-once' ao
           ;;
         allowlist)
           local -a al

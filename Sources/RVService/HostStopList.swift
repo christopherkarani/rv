@@ -62,8 +62,12 @@ enum HostStopList {
     static func ruling(_ result: EvaluationResult, command: ShellCommand, reader: Reader) -> Ruling {
         if let stop = stopsRV(result, command: command.rawValue, reader: reader) { return .stops(stop) }
         // A download run as code stops whatever the engine read it as: an
-        // allow (`curl … | sudo sh`) too (launch item 5, `DownloadPipeStop`).
-        if DownloadPipeStop.matches(command.rawValue) { return .stops(downloadStop(result)) }
+        // allow (`curl … | sudo sh`) too (launch item 5, `DownloadPipeStop`),
+        // and in a `$( )` body bash runs first (`judgedText`).
+        let body = result.judgedText?.rawValue
+        if DownloadPipeStop.matches(command.rawValue) || body.map(DownloadPipeStop.matches) == true {
+            return .stops(downloadStop(result))
+        }
         // A program that names a key or login stops as `cat` of it does,
         // whatever the engine read it as (`ProgramSecretRead`).
         if let stop = programSecretStop(result, command: command) { return .stops(stop) }
@@ -430,7 +434,8 @@ enum HostStopList {
     /// Whether `path` is a regular file with more than one hard link.
     private static func hasOtherNames(_ path: String) -> Bool {
         var info = stat()
-        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return false }
+        // unsafe: lstat gets the path as a C string that lives for the call; `&` passes a pointer to a local.
+        guard unsafe lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return false }
         return info.st_nlink > 1
     }
 

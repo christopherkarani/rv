@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVIsolationCore
 import RVPolicy
 
 /// The judge's weights as the installer fetches them: one pinned Hugging

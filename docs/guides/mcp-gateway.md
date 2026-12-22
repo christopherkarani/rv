@@ -250,7 +250,7 @@ Any edit to `mcp.json` that rv did not make leaves it untrusted, and
 `rv mcp serve` then starts nothing:
 
 ```text
-rv mcp serve: mcp.json was edited outside rv (no rv signature); review it, then run `rv mcp trust`; not launching MCP servers
+✕ mcp.json was edited outside rv (no rv signature); review it, then run `rv mcp trust`; not launching MCP servers.
 ```
 
 ```bash
@@ -324,7 +324,7 @@ one. Your own `ask` rules run and are logged instead (see "Tool policy").
 shows rv's prompt with the exact arguments:
 
 ```text
-rv: allow MCP server tickets to run tool create_ticket?
+Should rv allow MCP server tickets to run tool create_ticket?
 Arguments: {"title":"Rotate staging keys"}
 ```
 

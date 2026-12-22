@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import RVDomain
+import RVTestLaws
 
 /// Fake keys of every shape rv knows, in every place a command carries one,
 /// must come out of `CommandLineRedaction` hidden. Keys are built at run
@@ -9,16 +10,15 @@ import RVDomain
 struct KeyRedactionCorpusTests {
     /// A small seeded generator: the same keys on every run.
     struct Seeded {
-        var state: UInt64
+        private var generator: SplitMix64
 
-        mutating func next() -> UInt64 {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return state >> 33
+        init(state: UInt64) {
+            generator = SplitMix64(seed: state)
         }
 
         mutating func string(_ count: Int, from alphabet: String) -> String {
             let characters = Array(alphabet)
-            return String((0..<count).map { _ in characters[Int(next() % UInt64(characters.count))] })
+            return String((0..<count).map { _ in characters[generator.below(characters.count)] })
         }
     }
 

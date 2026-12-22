@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// rvd's answer rate over the last week, for `rv doctor`'s rvd row:
 /// `rvd, last 7 days: 99.94% · 2 stalls · 1 self-restart`.
@@ -41,7 +42,8 @@ public struct RVDUptime: Equatable, Sendable {
         let until = Int64(now.timeIntervalSince1970.rounded(.down)) + 60
         return RVDUptime(
             answered: summary.calls,
-            missed: misses.filter { $0.at >= from && $0.at <= until }.count,
+            // A stop rvd sent that `rv observe on` let run was answered.
+            missed: misses.filter { $0.at >= from && $0.at <= until && $0.reason != HookMissNote.observeRan }.count,
             stalls: summary.stalls,
             selfRestarts: summary.hangExits,
             unexpectedExits: summary.uncleanEnds
@@ -61,7 +63,7 @@ public struct RVDUptime: Equatable, Sendable {
         guard let ratio else { return nil }
         if missed == 0 { return "100%" }
         let hundredths = (ratio * 10_000).rounded(.down) / 100
-        return String(format: "%.2f%%", min(hundredths, 99.99))
+        return min(hundredths, 99.99).formatted(c: "%.2f") + "%"
     }
 
     /// One plain line for doctor's rvd row.

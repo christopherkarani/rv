@@ -33,17 +33,20 @@ public enum GlancePosture: Sendable, Equatable {
     }
 
     /// The posture a decoded config asks for (`.empty` is guarding). An
-    /// open `rv pause` outranks the stored modes.
-    public init(config: GuardConfig, now: Date = Date()) {
+    /// open `rv pause` outranks the stored modes. `observing` is the
+    /// caller's `ObservingState` when it can check that `rv observe on` is
+    /// in force; without it, what the config's modes alone say.
+    public init(config: GuardConfig, observing: ObservingState? = nil, now: Date = Date()) {
         if let pause = config.activePause(at: now) {
             self = .paused(until: pause.until)
             return
         }
-        let observing = config.hosts.filter { $0.value == .observe }.map(\.key)
-            .sorted { $0.rawValue < $1.rawValue }
-        if !observing.isEmpty {
-            self = .watching(observing)
-        } else if config.machineMode == .observe {
+        let observing = observing ?? ObservingState(config: config, everything: false)
+        if observing.everything {
+            self = .watching([])
+        } else if observing.hosts.isEmpty == false {
+            self = .watching(observing.hosts)
+        } else if observing.machine {
             self = .watching([])
         } else {
             self = .guarding

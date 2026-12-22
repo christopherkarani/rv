@@ -92,7 +92,7 @@ struct DispositionTests {
             oldGuardMode: .enforce, oldPreviewed: false, oldObserveOnlyStop: false, expected: .enforced),
     ]
 
-    static let rule = RuleID(pack: PackID(rawValue: "core.git"), pattern: "force-push")
+    static let rule = RuleID(pack: PackID(unchecked: "core.git"), pattern: "force-push")
     static let deny = EvaluationResult(outcome: .deny(Deny(ruleID: rule, reason: "no"), matched: nil))
     static let results: [EvaluationResult] = [
         EvaluationResult(outcome: .plain), deny, EvaluationResult(outcome: .indeterminate(.budgetExhausted)),

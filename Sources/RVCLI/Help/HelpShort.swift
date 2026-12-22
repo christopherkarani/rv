@@ -164,8 +164,7 @@ enum HelpStandingProbe {
         let agents = StatusRun.wiredAgents(
             home: home, paths: OwnedPaths(home: home), pathEntries: pathEntries, fileManager: .default)
         // `wiredAgents` shows every agent watched while `rv observe on` holds.
-        let observing = agents.isEmpty == false && ManagedGate.pinsEnforce(home: home) == false
-            && ObserveAllSwitch.isOn(home: home)
+        let observing = agents.isEmpty == false && ObservingState.current(home: home).everything
         return standing(agents: agents.count, observing: observing)
     }
 

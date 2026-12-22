@@ -30,16 +30,16 @@ struct CommandIntent: Sendable {
 ///
 /// Depth: commands receive a context rather than construct the per-command
 /// prologue. The home-missing stanza, the requested-mode derivation
-/// (absorbed from `OutputModeResolver`), the CI-aware appearance algorithm,
+/// (absorbed from `OutputModeResolver`), the appearance algorithm,
 /// and the stdout/stderr/exit convention each live here exactly once; the
 /// leverage is that commands keep only argv shape plus unique run/render
 /// logic, and the locality is that prologue drift has one place to fix.
 ///
 /// Two robot/pretty semantics survive behind this one seam, because they are
-/// contractually different bytes (CON-001): `appearance` is CI/TTY-aware
-/// (CI or a non-TTY stdout renders robot unless `--plain` explicitly
-/// requests human output), while `explicitRobot` honors the
-/// operator's `--json`/`--robot` flags only. Appearance-rendered commands
+/// contractually different bytes (CON-001): `appearance` says how to render
+/// (the same words on a terminal, piped or in CI, without colour where
+/// none belongs; robot only for `--json`/`--robot`), while `explicitRobot`
+/// is just whether the operator passed one of those flags. Appearance-rendered commands
 /// (scan, doctor, service) branch on `appearance`; JSON-or-plain-text
 /// commands (policy, packs, allowlist, allow-once, blocks, policy draft)
 /// branch on `explicitRobot`, exactly as their historical
@@ -49,7 +49,7 @@ struct CommandContext: Sendable {
     let commandName: String
     let probe: ThemeProbe
     let requested: RequestedMode
-    /// CI-aware resolved appearance. Prefer this for rendered output.
+    /// Resolved appearance. Prefer this for rendered output.
     let appearance: CLIAppearance
     /// The operator passed `--json`/`--robot`. CI/TTY-independent.
     let explicitRobot: Bool
@@ -114,26 +114,20 @@ struct CommandContext: Sendable {
         )
     }
 
-    /// CI-aware robot check for appearance-rendered commands.
-    var isRobot: Bool { appearance == .robot }
-
     // MARK: - Output resolution (the single robot/pretty path)
 
     /// Requested-mode derivation, absorbed from `OutputModeResolver`.
-    /// Explicit `--json`/`--robot` wins over `--plain`; explicit `--plain`
-    /// requests human (pretty, color-off) output and beats the piped/CI
-    /// automatic robot fallback.
-    /// `--plain` and `--no-color` both ask for human output: piped, they
-    /// keep the human text (without color) instead of switching to JSON.
+    /// Explicit `--json`/`--robot` wins over `--plain`. `--plain` and
+    /// `--no-color` both ask for human output without color. With no flag,
+    /// a pipe and CI get the human text too, never JSON (`OutputMode`).
     static func requested(json: Bool, robot: Bool, plain: Bool = false, noColor: Bool = false) -> RequestedMode {
         if json || robot { return .robot }
         if plain || noColor { return .pretty }
         return .automatic
     }
 
-    /// The single appearance algorithm: CI forces robot for automatic
-    /// output, but an explicit human request (`--plain` -> `.pretty`)
-    /// still wins. `CLIAppearance.resolve` delegates here.
+    /// The single appearance algorithm: robot only for `--json`/`--robot`,
+    /// in CI and on a pipe too. `CLIAppearance.resolve` delegates here.
     static func resolveAppearance(probe: ThemeProbe, requested: RequestedMode) -> CLIAppearance {
         let mode = OutputMode(probe: probe, requested: requested)
         switch mode {

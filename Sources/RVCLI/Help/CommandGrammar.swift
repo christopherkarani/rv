@@ -40,9 +40,6 @@ struct CommandGrammar: Decodable, Sendable {
             (names ?? []).sorted { $0.kind == "long" && $1.kind != "long" }.map(\.spelling)
         }
 
-        /// ArgumentParser's own `--help` / `-h`.
-        var isHelp: Bool { spellings.contains("--help") }
-
         /// `.captureForPassthrough`: from the first positional or unknown
         /// option on, every input is this argument's, `--help` included.
         var capturesPassthrough: Bool { parsingStrategy == "allRemainingInput" }

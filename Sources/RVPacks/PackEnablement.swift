@@ -41,6 +41,10 @@ public enum PackSet {
                     continue
                 }
                 expanded.formUnion(members)
+            case .unknown:
+                if rejectUnknown {
+                    throw PackSetError.unknownID(token)
+                }
             }
         }
         return expanded

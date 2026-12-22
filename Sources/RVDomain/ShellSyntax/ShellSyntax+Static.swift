@@ -55,6 +55,13 @@ extension ShellSyntax.Word {
     /// another command. A word with only braces and quoting is not dynamic.
     public var isDynamic: Bool { parts.contains { $0.isDynamic } }
 
+    /// For a dynamic word naming a program by path (`"$(npm bin)/eslint"`,
+    /// `$DIR/rm`), the static text after its last slash: the program's
+    /// name. Nil for a static word or when the name itself is dynamic.
+    public var dynamicPathBasename: String? {
+        isDynamic ? ShellSyntax.staticBasename(parts) : nil
+    }
+
     /// The word as a file pattern: its static text with each unquoted glob
     /// kept as written (`*.*`, `db.*`), or nil when any other part depends
     /// on the environment or a brace expands it.

@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import RVDomain
+import RVIsolationCore
 
 /// The host `WorkspaceHosts.ensure` spawned for a project, as the kernel
 /// saw it right after the spawn. The start time is what a reused pid

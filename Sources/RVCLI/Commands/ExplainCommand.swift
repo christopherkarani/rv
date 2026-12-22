@@ -37,7 +37,6 @@ struct Explain: AsyncParsableCommand {
             }
             let outcome = try WhyRun.output(code: code, home: home, json: ctx.explicitRobot, palette: ctx.appearance.palette)
             try ctx.emit(stdout: outcome.stdout, exitCode: outcome.exitCode)
-            return
         }
         if let code = WhyRun.code(commandParts) {
             let ctx = CommandContext.current(command: "explain", format: format)
@@ -46,7 +45,6 @@ struct Explain: AsyncParsableCommand {
                 code: code, home: home, json: ctx.explicitRobot, palette: ctx.appearance.palette
             )
             try ctx.emit(stdout: outcome.stdout, exitCode: outcome.exitCode)
-            return
         }
         // `rv why '<command>' --all` (the full frame: pack text, regex,
         // pipeline) and `--json`: rv's own flags after a quoted command.

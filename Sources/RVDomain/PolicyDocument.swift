@@ -25,7 +25,7 @@ public struct PolicyDocument: Sendable, Equatable {
 
     /// The rules that apply at `now`: a rule past its `expiresAt` is kept
     /// in the file (as the agent's cooldown record) but never matches.
-    public func typedRules(origin: TypedRuleOrigin, at now: Date = Date()) -> [TypedRule] {
+    public func typedRules(origin: TypedRuleOrigin, at now: Date) -> [TypedRule] {
         rules.filter { $0.isLive(at: now) }.map { $0.typedRule(origin: origin) }
     }
 }
@@ -82,5 +82,5 @@ public struct PolicyDocumentRule: Sendable, Equatable, Codable {
 }
 
 extension PackID {
-    public static let typedGit = PackID(rawValue: "typed.git")
+    public static let typedGit = PackID(unchecked: "typed.git")
 }

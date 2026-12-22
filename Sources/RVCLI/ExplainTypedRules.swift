@@ -21,7 +21,7 @@ enum ExplainTypedRules {
     ) -> [ExplainAlsoMatch] {
         let workspace = cwd.map { URL(fileURLWithPath: $0.rawValue, isDirectory: true) }
         let policy = PolicyWorkspace(home: home, workspace: workspace)
-        guard let layers = try? policy.loadLayers() else { return [] }
+        guard let layers = try? policy.loadLayers(now: Date()) else { return [] }
         let ceiling = (try? policy.loadCeiling())?.typedRules ?? []
         let rules = layers.machine.map { ($0, ExplainAlsoMatch.Source.machine) }
             + layers.repo.map { ($0, .repo) }

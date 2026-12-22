@@ -88,7 +88,7 @@ func shellPlumbingIsUnquoted(_ raw: String) -> Bool {
 /// `git checkout --detach X 2>&1` never reads `2>&1` as a path to discard
 /// and `git push origin x 2>&1` is the push it is. Only unquoted operators
 /// go: a quoted `'>x'` stays a word. The writes a redirect makes are read
-/// on their own (`gitClaimRedirectResult`).
+/// on their own (`proposedGitClaimRedirect`).
 func gitWords(_ text: String, dropRedirects: Bool = true) -> [String] {
     let tokens = splitMidWordRedirects(ShellPipeline.tokenize(text))
     guard dropRedirects else { return tokens.map(\.lexeme) }

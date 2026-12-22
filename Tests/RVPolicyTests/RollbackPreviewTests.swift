@@ -151,25 +151,25 @@ struct RollbackPreviewTests {
             try? FileManager.default.removeItem(at: workspace)
         }
         let session = PolicyWorkspace(configDirectory: config, workspace: workspace)
-        try session.upsert(previewDeny, layer: .machine)
-        try session.upsert(previewAllow, layer: .machine)
-        try session.upsert(previewAsk, layer: .repo)
+        try session.upsert(previewDeny, layer: .machine, now: Date())
+        try session.upsert(previewAllow, layer: .machine, now: Date())
+        try session.upsert(previewAsk, layer: .repo, now: Date())
 
-        let preview = try session.previewRollback(layer: .machine, to: 1)
+        let preview = try session.previewRollback(layer: .machine, to: 1, now: Date())
 
         #expect(preview.layer == .machine)
         #expect(preview.target.revision == 1)
         #expect(preview.head.revision == 2)
         let current = try #require(preview.currentEffective)
         let restored = try #require(preview.restoredEffective)
-        #expect(current == (try session.loadEffectiveRules()))
+        #expect(current == (try session.loadEffectiveRules(now: Date())))
         #expect(restored.map(\.predicate) == [previewDeny.predicate, previewAsk.predicate])
         #expect(restored.contains { $0.predicate == previewAllow.predicate } == false)
 
-        let repo = try session.previewRollback(layer: .repo, to: 1)
+        let repo = try session.previewRollback(layer: .repo, to: 1, now: Date())
         #expect(repo.layer == .repo)
         #expect(throws: TypedRuleStoreError.unknownRevision) {
-            _ = try session.previewRollback(layer: .repo, to: 2)
+            _ = try session.previewRollback(layer: .repo, to: 2, now: Date())
         }
     }
 
@@ -201,7 +201,7 @@ struct RollbackPreviewTests {
         let before = try directorySnapshot(config)
         let beforeWorkspace = try directorySnapshot(workspace)
 
-        let preview = try session.previewRollback(layer: layer, to: 1)
+        let preview = try session.previewRollback(layer: layer, to: 1, now: Date())
 
         #expect(preview.risk.hasBlockingFindings == false)
         guard case .exceeds = preview.ceilingRefusal else {
@@ -213,7 +213,7 @@ struct RollbackPreviewTests {
         #expect(preview.currentEffective?.contains { $0.predicate == ceilingDeny.predicate && $0.verdict == .deny } == true)
         #expect(preview.restoredEffective?.contains { $0.predicate == ceilingDeny.predicate && $0.verdict == .deny } == true)
         do {
-            _ = try session.rollback(layer: layer, to: 1, expected: binding(preview))
+            _ = try session.rollback(layer: layer, to: 1, expected: binding(preview), now: Date())
             Issue.record("expected a ceiling refusal")
         } catch let error as PolicyCeilingError {
             #expect(error == preview.ceilingRefusal)
@@ -237,13 +237,13 @@ struct RollbackPreviewTests {
             to: RVPolicyPaths.policyCeilingFile(inConfigDir: config), atomically: true, encoding: .utf8)
         let before = try directorySnapshot(config)
 
-        let preview = try session.previewRollback(layer: .machine, to: 1)
+        let preview = try session.previewRollback(layer: .machine, to: 1, now: Date())
 
         #expect(preview.ceilingRefusal == .invalidFile)
         #expect(preview.currentEffective == nil)
         #expect(preview.restoredEffective == nil)
         #expect(throws: PolicyCeilingError.invalidFile) {
-            _ = try session.rollback(layer: .machine, to: 1, expected: binding(preview))
+            _ = try session.rollback(layer: .machine, to: 1, expected: binding(preview), now: Date())
         }
         #expect(try directorySnapshot(config) == before)
     }
@@ -262,10 +262,10 @@ struct RollbackPreviewTests {
         try ceilingDenyForcePush.write(
             to: RVPolicyPaths.policyCeilingFile(inConfigDir: config), atomically: true, encoding: .utf8)
 
-        let preview = try session.previewRollback(layer: .machine, to: 1)
+        let preview = try session.previewRollback(layer: .machine, to: 1, now: Date())
 
         #expect(preview.ceilingRefusal == nil)
-        let restored = try session.rollback(layer: .machine, to: 1, expected: binding(preview))
+        let restored = try session.rollback(layer: .machine, to: 1, expected: binding(preview), now: Date())
         #expect(restored.revision == 3)
     }
 
@@ -332,18 +332,18 @@ struct RollbackPreviewTests {
             try? FileManager.default.removeItem(at: workspace)
         }
         let session = PolicyWorkspace(configDirectory: config, workspace: workspace)
-        try session.upsert(previewDeny, layer: .machine)
-        try session.upsert(previewAllow, layer: .machine)
-        try session.upsert(previewDeny, layer: .repo)
-        try session.upsert(previewAllow, layer: .repo)
+        try session.upsert(previewDeny, layer: .machine, now: Date())
+        try session.upsert(previewAllow, layer: .machine, now: Date())
+        try session.upsert(previewDeny, layer: .repo, now: Date())
+        try session.upsert(previewAllow, layer: .repo, now: Date())
         for layer in [PolicyDocumentLayer.machine, .repo] {
-            let preview = try session.previewRollback(layer: layer, to: 1)
+            let preview = try session.previewRollback(layer: layer, to: 1, now: Date())
             // Another save lands between the preview and the approved write.
-            try session.upsert(previewAsk, layer: layer)
+            try session.upsert(previewAsk, layer: layer, now: Date())
             let before = try directorySnapshot(config).merging(try directorySnapshot(workspace)) { a, _ in a }
 
             #expect(throws: TypedRuleStoreError.headChanged) {
-                _ = try session.rollback(layer: layer, to: 1, expected: binding(preview))
+                _ = try session.rollback(layer: layer, to: 1, expected: binding(preview), now: Date())
             }
 
             let after = try directorySnapshot(config).merging(try directorySnapshot(workspace)) { a, _ in a }
@@ -361,9 +361,9 @@ struct RollbackPreviewTests {
         }
         let session = PolicyWorkspace(configDirectory: config, workspace: workspace)
         for layer in [PolicyDocumentLayer.machine, .repo] {
-            try session.upsert(previewDeny, layer: layer)
-            try session.upsert(previewAllow, layer: layer)
-            let preview = try session.previewRollback(layer: layer, to: 1)
+            try session.upsert(previewDeny, layer: layer, now: Date())
+            try session.upsert(previewAllow, layer: layer, now: Date())
+            let preview = try session.previewRollback(layer: layer, to: 1, now: Date())
             var wrongHash = binding(preview)
             wrongHash.target.hash = String(repeating: "0", count: 64)
             var wrongRevision = binding(preview)
@@ -372,7 +372,7 @@ struct RollbackPreviewTests {
 
             for stale in [wrongHash, wrongRevision] {
                 #expect(throws: TypedRuleStoreError.headChanged) {
-                    _ = try session.rollback(layer: layer, to: 1, expected: stale)
+                    _ = try session.rollback(layer: layer, to: 1, expected: stale, now: Date())
                 }
             }
 
@@ -433,11 +433,11 @@ struct RollbackPreviewTests {
         let config = try isolatedPreviewDirectory()
         defer { try? FileManager.default.removeItem(at: config) }
         let session = PolicyWorkspace(configDirectory: config, workspace: nil)
-        try session.upsert(previewDeny, layer: .machine)
-        try session.upsert(previewAllow, layer: .machine)
-        let preview = try session.previewRollback(layer: .machine, to: 1)
+        try session.upsert(previewDeny, layer: .machine, now: Date())
+        try session.upsert(previewAllow, layer: .machine, now: Date())
+        let preview = try session.previewRollback(layer: .machine, to: 1, now: Date())
 
-        let head = try session.rollback(layer: .machine, to: 1, expected: binding(preview))
+        let head = try session.rollback(layer: .machine, to: 1, expected: binding(preview), now: Date())
 
         #expect(head.revision == 3)
         #expect(try session.loadMachineDocument().rules == [previewDeny])
@@ -449,7 +449,7 @@ struct RollbackPreviewTests {
         let session = PolicyWorkspace(home: nil, workspace: workspace)
 
         #expect(throws: PolicyWorkspaceError.missingLayer(.machine)) {
-            _ = try session.previewRollback(layer: .repo, to: 1)
+            _ = try session.previewRollback(layer: .repo, to: 1, now: Date())
         }
     }
 }

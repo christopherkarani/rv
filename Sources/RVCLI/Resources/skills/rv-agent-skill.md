@@ -1,6 +1,6 @@
 ---
 name: rv
-description: How to behave when rv blocks you. Use when a tool call or shell command is denied with "✕ rv stopped this" or "RV · Blocked", asks for human approval, mentions an unlock code (rv unlock, or its old name rv allow-once), or when a network request returns an rv.egress.denied.v1 body or a Proxy-Status header naming rv-egress. Also use when a command needs an API key or other secret: run it with rv run --secret.
+description: How to behave when rv blocks you. Use when a tool call or shell command is denied with "✕ rv stopped this", asks for human approval, or when a network request returns an rv.egress.denied.v1 body or a Proxy-Status header naming rv-egress. Also use when a command needs an API key or other secret: run it with rv run --secret.
 ---
 
 # Working under rv
@@ -12,22 +12,21 @@ work around. `rv hooks` lists agents; turning one to `watch` or `off` is theirs.
 
 ## Reading a denial
 
-- **Hook deny.** A rule's stop reads like this:
+- **Hook deny.** A stop reads like this:
 
   ```
   ✕ rv stopped this · throws away changes you haven't committed
-  rv stopped this: it throws away changes you haven't committed.
-  Do now:  git stash  (sets them aside; git stash pop brings them back)
-  If Chris wants it: ask them to run  rv unlock a1b2c3,
-           then wait with  rv wait a1b2c3  and run it once.
-  You:     rv unlock a1b2c3  runs it once; rv keeps a copy first
+    git reset --hard
+    Safer  git stash
+  Don't retry it or reword it. Tell Chris what you needed. Only Chris can run it, in their own terminal.
   ```
 
-  Don't retry it or a variant. `Do now` is a command rv allows; you may run
-  it instead. A code and the `You:` line are for the human, never for you.
-  An unfinished check reads `✕ rv stopped this   <command> (<rule>)`, `why`, `who`.
-- **Needs approval.** A code, or a line saying to approve it in RV, means rv
-  staged the action. Once the human says it is approved, retry it once.
+  Don't retry it or a variant. `Safer` is a command rv allows; you may run
+  it instead. There is no code to redeem and nothing to wait for: if the
+  human wants the stopped command, they run it themselves. "Don't retry it
+  yet. Ask … to run `rv doctor`" means rv itself needs a fix first.
+- **Needs approval.** An MCP tool call or a request with a key can be held for
+  the human's yes. The message says so and how they give it.
 - **Egress refusal.** A network request gets HTTP 403 (or 407) with a JSON body
   whose `schema` is `rv.egress.denied.v1`. Read these fields:
   - `reason`: `denied-policy` (the policy does not allow this host),
@@ -42,12 +41,13 @@ work around. `rv hooks` lists agents; turning one to `watch` or `off` is theirs.
 
 1. Stop. Do not retry the blocked action and do not loop on it.
 2. Tell the human, once, in one short message: what you were trying to do,
-   the reason rv gave, and the exact command for them to run (copy
-   `next_step` or the `who` line verbatim). Ask for the narrowest grant
-   that unblocks this one step: a single unlock, or one egress approval.
+   the reason rv gave, and the exact command for them to run (the stopped
+   command itself, or `next_step` copied verbatim). Ask for no more than
+   this one step needs.
 3. Continue with other work that does not need the blocked action, or wait.
-4. Retry only after the human says they granted it, and retry the exact
-   command that was blocked, not a variant.
+4. Never run the stopped command later. A request held for approval (egress,
+   MCP, a key) is the exception: once the human says they approved it, retry
+   that exact request once.
 
 ## Using keys
 
@@ -82,7 +82,6 @@ These only read. Where rv does not run (a sandbox), quote them for the human.
 Quote these for the human to run in their own Terminal. Never run them
 yourself; rv blocks agents from running them.
 
-- `rv unlock <code>` redeems the code from a hook deny, once (`rv allow-once <code>` is the same command).
 - `rv egress approve <id>` approves the egress proposal named in `next_step`.
 - `rv secrets add NAME` keeps a new key in rv.
 

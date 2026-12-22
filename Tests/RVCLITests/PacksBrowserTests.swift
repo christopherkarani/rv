@@ -230,7 +230,7 @@ struct PacksPlainListTests {
     /// `rv protect aws` turns on and proves all nine; off takes all nine.
     @Test func protectTurnsOnAndOffTheWholeTool() async throws {
         let home = try isolatedHome()
-        let packs = PackFamilies.packs(of: PackID(rawValue: "cloud.aws"))
+        let packs = PackFamilies.packs(of: PackID(unchecked: "cloud.aws"))
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, protectProbe: try Self.eachPacksOwn(packs), output: capture) {
             try await Protect.parse(["aws"]).run()

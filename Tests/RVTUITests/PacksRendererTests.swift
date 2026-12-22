@@ -176,7 +176,7 @@ private func renderGrouped(
     let model = grouped([
         row(id: .coreGit, name: "Core Git", category: "core", enabled: true),
         row(id: .coreFilesystem, category: "core", enabled: false),
-        row(id: PackID(rawValue: "database.sqlite"), category: "database", enabled: false),
+        row(id: PackID(unchecked: "database.sqlite"), category: "database", enabled: false),
     ])
     let lines = renderGrouped(model, collapsed: true)
     #expect(lines.contains("  core:"))
@@ -281,7 +281,7 @@ private func renderGrouped(
 
 @Test func packTestRenderer_allPass_endsWithReadyAndTheTurnOnCommand() {
     let model = PackTestViewModel(
-        packID: PackID(rawValue: "database.redis"),
+        packID: PackID(unchecked: "database.redis"),
         rules: [
             .init(name: "stdin-unverified", stops: 0, allows: 0, failures: []),
             .init(name: "flushall", stops: 1, allows: 2, failures: []),
@@ -298,7 +298,7 @@ private func renderGrouped(
 
 @Test func packTestRenderer_failure_listsEachExampleAndCounts() {
     let model = PackTestViewModel(
-        packID: PackID(rawValue: "database.redis"),
+        packID: PackID(unchecked: "database.redis"),
         rules: [
             .init(name: "flushdb", stops: 1, allows: 1, failures: ["stop: redis-cli FLUSHDB ran"]),
             .init(name: "flushall", stops: 1, allows: 2, failures: []),
@@ -317,7 +317,7 @@ private func renderGrouped(
 
 @Test func packTestRenderer_packOn_readyHasNoCommand() {
     let model = PackTestViewModel(
-        packID: PackID(rawValue: "core.git"),
+        packID: PackID(unchecked: "core.git"),
         rules: [.init(name: "reset-hard", stops: 1, allows: 1, failures: [])],
         turnOn: nil
     )

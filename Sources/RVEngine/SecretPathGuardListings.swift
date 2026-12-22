@@ -83,20 +83,11 @@ extension SecretPathGuard {
     }
 
     /// Whether the pipeline that starts at `text` sends its output only to
-    /// the terminal: no `>` but `2>/dev/null` and `2>&1`, up to the first
-    /// list character or newline.
+    /// the terminal: no `>` but `2>/dev/null` and `2>&1`, to its end
+    /// (`SecretPathGuard.pipeline`).
     static func writesNoOutput(_ text: Substring) -> Bool {
-        let cleaned = Array(text.replacingOccurrences(of: "2>/dev/null", with: "")
-            .replacingOccurrences(of: "2>&1", with: ""))
-        var index = 0
-        while index < cleaned.count {
-            let char = cleaned[index]
-            if ";&\n".contains(char) { return true }
-            if char == "|", index + 1 < cleaned.count, cleaned[index + 1] == "|" { return true }
-            if char == ">" { return false }
-            index += 1
-        }
-        return true
+        pipeline(text).pipeline.replacingOccurrences(of: "2>/dev/null", with: "")
+            .replacingOccurrences(of: "2>&1", with: "").contains(">") == false
     }
 
     /// `words` past a `time` or `timeout [-k T] [-s SIG] DURATION` in
@@ -218,3 +209,9 @@ extension SecretPathGuard {
     }
 }
 
+extension EngineRegex {
+    /// A `}` that closes a group, or a `done`, `fi` or `esac` whose output
+    /// is read on (`SecretPathGuard`'s pipelines).
+    static let groupCloseReadOn = EngineRegex(
+        #"(?:^|[\s;&])(?:\}(?=$|[\s;&|>])|(?:done|fi|esac)\s*(?:[0-9]*>|&>|\|(?!\|)))"#)
+}

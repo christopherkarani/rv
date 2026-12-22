@@ -592,10 +592,16 @@ func boundedRegexMatches(_ pattern: String, subjects: [String]) -> Bool {
         let needle = pattern.lowercased()
         return subjects.contains { $0.lowercased().contains(needle) }
     }
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return true }
-    return subjects.contains { subject in
-        regex.firstMatch(in: subject, range: NSRange(subject.startIndex..., in: subject)) != nil
+    // An agent's pattern that does not compile could still name rvd to
+    // pkill (its regex dialect is not ICU's): it matches.
+    let engine = ICUPatternEngine()
+    let compiled: ICUCompiledPattern
+    do {
+        compiled = try engine.compile("(?i)" + pattern)
+    } catch {
+        return true
     }
+    return subjects.contains { engine.matches(compiled, in: $0) }
 }
 
 private let maxPatternLength = 128

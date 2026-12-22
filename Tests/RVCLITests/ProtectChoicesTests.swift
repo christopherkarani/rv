@@ -51,7 +51,7 @@ struct ProtectChoicesTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
-    private static let docker = PackID(rawValue: "containers.docker")
+    private static let docker = PackID(unchecked: "containers.docker")
 
     // 1
     @Test func theListLeadsWithWhatEachStopped() async throws {
@@ -74,7 +74,7 @@ struct ProtectChoicesTests {
         let home = try isolatedHome()
         try Self.log(["docker system prune -af", "docker ps"], home: home)
         let out = try await Self.run(["docker"], home: home, probe: { command in
-            .stopped(rule: RuleID(pack: command.hasPrefix("docker compose") ? PackID(rawValue: "containers.compose") : Self.docker, pattern: "t"))
+            .stopped(rule: RuleID(pack: command.hasPrefix("docker compose") ? PackID(unchecked: "containers.compose") : Self.docker, pattern: "t"))
         }).out
         #expect(out.contains(" 1\n    docker system prune -af"), "\(out)")
         #expect(out.contains("docker ps") == false)

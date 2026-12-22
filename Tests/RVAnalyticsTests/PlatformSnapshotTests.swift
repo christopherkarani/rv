@@ -24,20 +24,6 @@ struct PlatformSnapshotTests {
     }
 
 #if !canImport(Darwin)
-    @Test func osReleaseMissingFileIsNil() {
-        #expect(
-            PlatformSnapshot.osReleaseField("VERSION_ID", filePath: "/no/such/os-release") == nil
-        )
-    }
-
-    @Test func osReleaseReadsHostFileWhenPresent() {
-        let version = PlatformSnapshot.osReleaseField("VERSION_ID")
-        if FileManager.default.fileExists(atPath: "/etc/os-release") {
-            #expect(version == "24.04" || (version?.isEmpty == false))
-        }
-        #expect(PlatformSnapshot.osReleaseField("RV_NOT_A_FIELD") == nil)
-    }
-
     @Test func linuxKernelBuildPrefersUnameThenOSRelease() {
         #expect(PlatformSnapshot.linuxKernelBuild(unameRelease: "6.12.0", osReleaseText: nil) == "6.12.0")
         #expect(PlatformSnapshot.linuxKernelBuild(unameRelease: "", osReleaseText: nil) == "unknown")
@@ -60,25 +46,18 @@ struct PlatformSnapshotTests {
         )
     }
 
-    @Test func osReleaseParsesQuotedAndBareValues() throws {
-        let root = try temporaryConfigRoot()
-        let file = root.appendingPathComponent("os-release", isDirectory: false)
+    @Test func osReleaseParsesQuotedAndBareValues() {
         let text = """
         NAME="Ubuntu"
         VERSION_ID=24.04
         BUILD_ID="abc def"
         EMPTY=
         """
-        try Data(text.utf8).write(to: file)
-        #expect(
-            PlatformSnapshot.osReleaseField("VERSION_ID", filePath: file.path) == "24.04"
-        )
-        #expect(
-            PlatformSnapshot.osReleaseField("BUILD_ID", filePath: file.path) == "abc def"
-        )
-        #expect(PlatformSnapshot.osReleaseField("NAME", filePath: file.path) == "Ubuntu")
-        #expect(PlatformSnapshot.osReleaseField("EMPTY", filePath: file.path) == "")
-        #expect(PlatformSnapshot.osReleaseField("MISSING", filePath: file.path) == nil)
+        #expect(PlatformSnapshot.osReleaseValue(from: text, key: "VERSION_ID") == "24.04")
+        #expect(PlatformSnapshot.osReleaseValue(from: text, key: "BUILD_ID") == "abc def")
+        #expect(PlatformSnapshot.osReleaseValue(from: text, key: "NAME") == "Ubuntu")
+        #expect(PlatformSnapshot.osReleaseValue(from: text, key: "EMPTY") == "")
+        #expect(PlatformSnapshot.osReleaseValue(from: text, key: "MISSING") == nil)
     }
 #endif
 }

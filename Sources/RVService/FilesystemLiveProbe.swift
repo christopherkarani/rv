@@ -270,7 +270,9 @@ private func follow(
 
 private func lstatKind(_ path: String) -> LstatKind {
     var info = stat()
-    if lstat(path, &info) != 0 {
+    // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to locals
+    // (`info`) that outlive the call.
+    if unsafe lstat(path, &info) != 0 {
         return errno == ENOENT ? .missing : .error
     }
     if (info.st_mode & S_IFMT) == S_IFLNK {
@@ -303,7 +305,8 @@ private func collapseMissing(_ path: String) -> String {
 
 func resolveExistingDirectory(_ path: String) -> String? {
     var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+    // unsafe: `&` passes pointers to locals (`isDirectory`) that outlive the call.
+    guard unsafe FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
         isDirectory.boolValue
     else {
         return nil

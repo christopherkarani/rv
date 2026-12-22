@@ -105,7 +105,7 @@ struct SetupFlow {
     ) async -> SetupOutcome {
         nonisolated(unsafe) let flow = self
         nonisolated(unsafe) let env = env
-        nonisolated(unsafe) let clock = clock
+        let clock = clock
         // A task-local does not cross into a Thread: carry the test seam over.
         let context = CLIProcess.context
         return await withCheckedContinuation { continuation in
@@ -198,6 +198,7 @@ extension SetupEnvironment {
         setup.found = { SetupFound.live(home: home, environment: captured) }
         setup.parked = { UninstallParked.live(home: home) }
         setup.rvdStillRunning = SetupRun.rvdStillRunning
+        setup.leaveAnalytics = SetupRun.liveLeaveAnalytics
         if setup.managesService {
             setup.proof = SetupProof.live(home: home)
             setup.watchesAgents = true

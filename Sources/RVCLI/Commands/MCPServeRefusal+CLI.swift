@@ -46,17 +46,3 @@ extension MCPServe {
         return MCPServeRefusal(servers: servers, cause: cause, log: reasons.joined(separator: "; "))
     }
 }
-
-extension MCPRun {
-    /// Why serve would refuse the server a governed host entry launches;
-    /// nil when it would start it. `secrets` nil: secrets.json is unreadable.
-    static func offRefusal(
-        _ entry: MCPHostEntry, configuration: MCPConfiguration, integrity: MCPIntegrityStatus,
-        secrets: SecretsConfiguration?
-    ) -> MCPServeRefusal? {
-        guard let server = entry.governedServer else { return nil }
-        return MCPServeRefusal.cause(
-            serving: server, configuration: configuration, integrity: integrity, secrets: secrets
-        ).map { MCPServeRefusal(servers: [server], cause: $0, log: "") }
-    }
-}

@@ -3,6 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 import RVIsolation
+import RVIsolationCore
 
 /// The one live call that checks a key. Production sends the probe with
 /// `DirectHTTP` (no redirect is followed, so the key reaches only the

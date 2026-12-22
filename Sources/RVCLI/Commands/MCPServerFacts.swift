@@ -36,12 +36,12 @@ enum MCPServerFacts {
     // MARK: Who has it
 
     /// The apps that hold rv's one entry, and so every server that is on.
-    static func apps(_ rows: [MCPRun.Row]) -> [MCPHost] {
+    static func apps(_ rows: [MCPInventoryReport.Row]) -> [MCPHost] {
         MCPHost.allCases.filter { host in rows.contains { $0.servesAll && $0.host == host.rawValue } }
     }
 
     /// The apps that run this server alone through rv, beside those.
-    static func apps(_ rows: [MCPRun.Row], serving server: String) -> [MCPHost] {
+    static func apps(_ rows: [MCPInventoryReport.Row], serving server: String) -> [MCPHost] {
         let alone = Set(rows.filter { $0.governedServer == server }.map(\.host))
         let all = apps(rows)
         return MCPHost.allCases.filter { all.contains($0) || alone.contains($0.rawValue) }
@@ -61,7 +61,7 @@ enum MCPServerFacts {
     static func boxes(_ folders: [String], home: URL) -> String? {
         switch folders.count {
         case 0: nil
-        case 1: "the box in \(MCPDisplayedText.field(MCPRun.abbreviate(folders[0], home: home)))"
+        case 1: "the box in \(MCPDisplayedText.field(MCPReview.abbreviate(folders[0], home: home)))"
         default: "\(folders.count) boxes"
         }
     }

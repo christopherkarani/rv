@@ -10,7 +10,10 @@ import Testing
 /// The file door runs off the cooperative pool (`runFileOffloaded`), and
 /// the rows rvd writes after a decision wait a bounded time for a lock
 /// another process holds (`GatedEffectLocks`).
-@Suite(.timeLimit(.minutes(1)))
+///
+/// The limit only catches a hang: on a 3-core Mac the async tests here wait
+/// two minutes for a pool thread while the suites beside them keep it busy.
+@Suite(.timeLimit(.minutes(5)))
 struct HookPathOffloadTests {
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -53,8 +56,8 @@ struct HookPathOffloadTests {
         let ledger = DenialLedger(configDirectory: config)
         let row = GatedEffect.DenialRow(
             at: Self.now, host: .hook(.claude), tool: .bash,
-            ruleID: RuleID(pack: PackID(rawValue: "core.git"), pattern: "reset-hard"),
-            category: .pack(PackID(rawValue: "core.git")), path: "")
+            ruleID: RuleID(pack: PackID(unchecked: "core.git"), pattern: "reset-hard"),
+            category: .pack(PackID(unchecked: "core.git")), path: "")
         let lines = Lines()
         let dropLog = AuditDropLog(write: { line in lines.written.withLock { $0.append(line) } })
         // Another process's hold: a second open of the lock file.

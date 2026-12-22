@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import Synchronization
+import RVIsolationCore
 
 /// Seatbelt launch: persist the session, spawn into an RV process group,
 /// read a handshake byte string that only the in-sandbox wrapper can write,
@@ -243,18 +244,6 @@ final class LiveSeatbeltChild: Sendable {
 
     func recordTerminal(_ error: IsolationApplyError?) {
         terminal.withLock { $0 = error }
-    }
-
-    /// Spawn succeeded and then the runtime was not registered. Stop the
-    /// reader, close the master once, and drop the admission pipes. The
-    /// watch thread is not running, so nothing else will do this.
-    func releaseAbandoned() {
-        pty?.finish(status: nil)
-        let fd = takeHandshakeRead()
-        if fd >= 0 {
-            close(fd)
-        }
-        admission.finish()
     }
 
     /// Takes the handshake fd exactly once, so concurrent teardown paths
@@ -1558,23 +1547,6 @@ private func waitForSeatbeltSession(
     }
 }
 
-/// What the watch finds when a runtime's deadline arrives.
-enum SeatbeltDeadlineCheck: Equatable {
-    /// The leader had already exited, with this status; it was reaped here.
-    case exited(Int32)
-    /// The leader is still running: the deadline stops it.
-    case running
-}
-
-/// Reaps the leader if it exited before the deadline check, so a runtime
-/// that ended on its own at the deadline's edge keeps its status instead
-/// of being reported as stopped by the deadline.
-func seatbeltDeadlineCheck(root: pid_t) -> SeatbeltDeadlineCheck {
-    var status: Int32 = 0
-    guard waitpid(root, &status, WNOHANG) == root else { return .running }
-    return .exited(exitStatus(status))
-}
-
 /// Grants stdio and the handshake write end. Admission fds are added by the
 /// caller after this returns, so a `/dev/null` close cannot drop them.
 /// The handshake is installed first so a later `/dev/null` dup cannot overwrite
@@ -2014,17 +1986,6 @@ func usableHelperPath(_ path: String, named name: String, workspacePath: String)
         return nil
     }
     return resolved
-}
-
-private func exitStatus(_ status: Int32) -> Int32 {
-    let waited = status & 0o177
-    if waited == 0 {
-        return (status >> 8) & 0xff
-    }
-    if waited != 0o177 {
-        return waited
-    }
-    return status
 }
 
 #endif

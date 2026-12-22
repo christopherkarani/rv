@@ -39,7 +39,10 @@ public struct LinuxAgentCage: Equatable, Sendable {
     /// The lowest Landlock ABI the cage runs under: TCP rules.
     public static let floorABI = 4
 
-    public enum Refusal: Error, Equatable, Sendable {
+    public enum Refusal: Error, Equatable, Sendable, CustomStringConvertible {
+        /// `"\(error)"` prints `reason`, never the case name.
+        public var description: String { reason }
+
         case notAbsolute(String)
         /// A writable root that is `/`, holds a protected path, is one, or
         /// sits inside one; or a readable root that would expose one.

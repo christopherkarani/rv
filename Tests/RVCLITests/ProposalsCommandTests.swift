@@ -222,7 +222,7 @@ struct ProposalsCommandTests {
     // MARK: pack off (G6's packsOffAuthorization gate)
 
     static func redisIsOn(_ fixture: Fixture) throws -> Bool {
-        try PacksFacade.effectiveIDs(home: fixture.home).contains(PackID(rawValue: "database.redis"))
+        try PacksFacade.effectiveIDs(home: fixture.home).contains(PackID(unchecked: "database.redis"))
     }
 
     @Test func anAgentsPackOffIsAProposal_andTheOwnerApprovesIt() async throws {

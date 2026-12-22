@@ -23,7 +23,8 @@ public struct MCPSigner: Sendable {
         for field in [purpose] + fields {
             let bytes = Array(field.utf8)
             var length = UInt64(bytes.count).bigEndian
-            withUnsafeBytes(of: &length) { message += $0 }
+            // unsafe: the bytes of the local `length` are copied out inside the closure.
+            withUnsafeBytes(of: &length) { unsafe message += $0 }
             message += bytes
         }
         return MCPHex.encode(RVDigest.hmacSHA256(key: key, message: message))
@@ -190,9 +191,10 @@ public struct MCPApprovalSigning: Sendable {
         if client.isInstalled {
             // The directory as resolved, so one configuration has one scope
             // however it is spelled; as given when it does not exist yet.
-            let resolved = realpath(configDirectory.path, nil)
-            defer { free(resolved) }
-            let scope = resolved.map { String(cString: $0) } ?? configDirectory.standardizedFileURL.path
+            // unsafe: realpath mallocs its result; it is copied into a String and freed in the defer.
+            let resolved = unsafe realpath(configDirectory.path, nil)
+            defer { unsafe free(resolved) }
+            let scope = unsafe resolved.map { unsafe String(cString: $0) } ?? configDirectory.standardizedFileURL.path
             return .custodian(transport: client.transport(scope: scope))
         }
         return .file(configDirectory: configDirectory, honorsGrants: false)
@@ -217,15 +219,19 @@ public struct MCPApprovalSigning: Sendable {
     }
 
     static func readKeyFile(_ url: URL) -> MCPSigner? {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        // unsafe: open/fstat get the path as a C string and the local `info`; read writes at most 64 bytes
+        // into the 64-byte `text`, inside its closure.
+        let fd = unsafe open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
+        // unsafe: open/fstat get the path as a C string and the local `info`; read writes at most 64 bytes
+        // into the 64-byte `text`, inside its closure.
+        guard unsafe fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
             (info.st_mode & 0o077) == 0, info.st_size == 64
         else { return nil }
         var text = [UInt8](repeating: 0, count: 64)
-        let count = text.withUnsafeMutableBytes { read(fd, $0.baseAddress, 64) }
+        let count = text.withUnsafeMutableBytes { unsafe read(fd, $0.baseAddress, 64) }
         guard count == 64 else { return nil }
         return MCPHex.decode(text).flatMap(MCPSigner.init(key:))
     }
@@ -235,13 +241,15 @@ public struct MCPApprovalSigning: Sendable {
         try? FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let text = Array(MCPHex.encode(newKey()).utf8)
-        let fd = open(url.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        // unsafe: open/unlink get the path as a C string for the call; write is given `text`'s own pointer
+        // and count, inside its closure.
+        let fd = unsafe open(url.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return readKeyFile(url) }
-        let written = text.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        let written = text.withUnsafeBytes { unsafe write(fd, $0.baseAddress, $0.count) }
         let synced = fsync(fd) == 0
         close(fd)
         guard written == text.count, synced else {
-            unlink(url.path)
+            unsafe unlink(url.path)
             return nil
         }
         return readKeyFile(url)
@@ -271,7 +279,7 @@ public enum MCPConfirmationCode {
 /// holder of key bytes) encodes exactly what the file adapter does.
 public enum MCPHex {
     public static func encode(_ bytes: [UInt8]) -> String {
-        bytes.map { String(format: "%02x", $0) }.joined()
+        bytes.map { $0.paddedDigits(width: 2, radix: 16) }.joined()
     }
 
     public static func decode(_ text: [UInt8]) -> [UInt8]? {

@@ -341,9 +341,12 @@ public enum AnalyticsBootstrap {
     /// Creates a coordinator for setup / rvd using the live filesystem and identity store.
     ///
     /// Returns `nil` when `HOME` is missing or analytics is opted out.
+    /// `createsIdentity` false never writes: with no id on this machine it
+    /// is nil too (`rv uninstall`, which must leave nothing behind).
     public static func makeLive(
         productVersion: String,
         sink: (any AnalyticsSink)? = nil,
+        createsIdentity: Bool = true,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> AnalyticsCoordinator? {
         guard let paths = AnalyticsPaths.makeFromEnvironment(environment: environment) else {
@@ -354,10 +357,15 @@ public enum AnalyticsBootstrap {
             return nil
         }
         let identity: AnalyticsIdentity
-        do {
-            identity = try AnalyticsIdentity.loadOrCreate(in: paths, environment: environment)
-        } catch {
-            return nil
+        if createsIdentity {
+            do {
+                identity = try AnalyticsIdentity.loadOrCreate(in: paths, environment: environment)
+            } catch {
+                return nil
+            }
+        } else {
+            guard let existing = AnalyticsIdentity.load(in: paths) else { return nil }
+            identity = existing
         }
         let resolvedSink: any AnalyticsSink
         if let sink {

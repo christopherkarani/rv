@@ -680,6 +680,14 @@ struct SetupScreen: SetupPhases {
         steps.line("  \(ink.detail(SetupRun.watchModeGoneDetail))")
     }
 
+    /// `rv observe on` outlives a setup: the verdict above says rv is on,
+    /// so this says that nothing stops yet, and the way back.
+    mutating func stillObserving() {
+        steps.line()
+        steps.line("\(ink.watched) rv is observing: every command runs, and rv log lists what it would stop")
+        steps.line(ink.hint("Guard again:", command: ObserveRun.offCommand))
+    }
+
     /// Amber one-time steps (Codex's trust), then the next steps.
     mutating func after(_ findings: SetupFindings) {
         if story == .check, findings.changes.isEmpty == false || findings.partial {

@@ -5,6 +5,7 @@ import RVDomain
 import RVHistory
 import RVHooks
 import RVPolicy
+import RVTheme
 @testable import RVCLI
 
 /// `rv observe on|off` (18 Dec 2026): nothing stops, would-stops are
@@ -196,6 +197,44 @@ struct ObserveCommandTests {
                 > rv doctor
 
                 """)
+        }
+    }
+
+    /// A row an older rv wrote may hold a secret its redactor didn't know:
+    /// `rv observe` and `rv auto` redact again, before they cut the line.
+    @Test func aSecretInAnOlderRowIsRedactedWhenPrinted() throws {
+        let home = try #require(HomeDirectory(validating: "/Users/me"))
+        let deny = DecisionWouldBe(verdict: .denied, rule: "core.judge:laya-block")
+        let secret = DecisionRecord(
+            time: Self.t0, verdict: .allowed, host: .hook(.claude), tool: .bash,
+            command: "curl -H 'Authorization: Bearer sk-live-4f9a8b7c6d5e' https://api.example.com/v1/charges", wouldBe: deny)
+        let path = DecisionRecord(
+            time: Self.t0, verdict: .allowed, host: .hook(.claude), tool: .file(.read), path: "/Users/me/code/app/.env", wouldBe: deny)
+        for record in [secret, path] {
+            let rows = [
+                ObserveRun.row(record, home: home, timeZone: Self.utc),
+                AutoRun.row(record, home: home, ink: Ink(colorOffPalette), timeZone: Self.utc),
+            ]
+            for row in rows {
+                #expect(row.contains("sk-live") == false, "\(row)")
+                #expect(row.contains("/Users/me") == false, "\(row)")
+            }
+        }
+    }
+
+    /// `rv pause` and `rv host list` say what `rv observe` says.
+    @Test(.enabled(if: noPolicyInstalled)) func otherScreensSayRvIsObserving() async throws {
+        try await withHome { _, environment in
+            _ = await ObserveRun.on(
+                env: environment, requester: Self.owner, now: { Self.t0 }, timeZone: Self.utc,
+                authenticate: OwnerProbe(allow: true).check)
+            #expect(environment.observing.everything)
+            #expect(PauseRun.status(environment, json: false).stdout.contains("rv is observing"))
+            #expect(HostModeRun.list(environment, json: false).stdout.contains("rv observe is on"))
+            _ = ObserveRun.off(environment)
+            #expect(environment.observing == .off)
+            #expect(PauseRun.status(environment, json: false).stdout.contains("rv is guarding"))
+            #expect(HostModeRun.list(environment, json: false).stdout.contains("rv observe is on") == false)
         }
     }
 

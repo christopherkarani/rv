@@ -597,19 +597,6 @@ enum SecretsRun {
         }
     }
 
-    /// Human refusal when `rv secrets scan` is pointed at a file, not a directory.
-    static func scanNotADirectory(_ path: String) -> String {
-        "\(DisplayedText.field(path)) is not a directory"
-    }
-
-    static func scanText(_ report: ScanReport) -> String {
-        var lines = report.findings.map { "\(DisplayedText.field($0.path)):\($0.line)  \($0.secret)" }
-        if report.findings.isEmpty { lines.append("No secrets found.") }
-        lines += report.tooLarge.map(notScanned)
-        lines += report.skipped.map { "could not check \($0)" }
-        return lines.joined(separator: "\n") + "\n"
-    }
-
     /// A file the scanner did not read. A warning, not a finding.
     static func notScanned(_ path: String) -> String {
         "not scanned (over \(SecretLeakScanner.maximumFileBytes / 1_048_576) MiB): \(DisplayedText.field(path))"

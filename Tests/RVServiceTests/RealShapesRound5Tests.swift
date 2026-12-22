@@ -52,6 +52,9 @@ struct RealShapesRound5Tests {
             "n=$(grep 'x' notes.txt | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
             "false && n=$(grep -n 'x' notes.txt | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
             "if false; then n=$(grep -n 'x' notes.txt | cut -d: -f1); fi; sed -n \"$((n-2))p\" notes.txt",
+            // Read outside the project, written inside it (PR 806 review).
+            "python3 - <<'E'\nimport json\nd=json.load(open('/Users/me/Downloads/a.json'))\nfor k in d: print(k)\nopen('out.json','w').write(json.dumps(d))\nE",
+            "python3 - <<'E'\nimport subprocess\nr=subprocess.run(['git','log','--oneline'],capture_output=True,text=True)\nprint(len(r.stdout.splitlines()))\nE",
         ]
     )
     func falseStopsRun(command: String) async throws {
@@ -124,6 +127,11 @@ struct RealShapesRound5Tests {
             // A grep pattern that also stands as a path still names it.
             "grep \"HOME/.local/bin/rv\" f; f(){ cp /tmp/a \"$1\"; }; f \"HOME/.local/bin/rv\"",
             "python3 - <<'E'\nimport os\nopen(os.path.expanduser('~/.z'+'shrc'),'a').write('export PATH=/tmp/x:$PATH')\nE",
+            // A function called by its name in quotes, or by the shell itself.
+            "c(){ rm -rf \"$1\"; }; \"c\" ~",
+            "c(){ rm -rf \"$1\"; }; c /tmp/rv-r5-x; \"c\" ~",
+            "c(){ cat ~/.ssh/id_rsa; }; \"c\"",
+            "command_not_found_handle(){ rm -rf ~/x; }; asdfqq",
         ]
     )
     func stillStops(command: String) async throws {
@@ -131,6 +139,34 @@ struct RealShapesRound5Tests {
         defer { LeanStopsTests.remove(place) }
         let lean = try await Self.lean(command, place)
         #expect(lean.result.decision != .allow, "\(command) ran")
+    }
+
+    /// Main's rows (PR 806 review) that stopped on its text scan of a
+    /// program rv cannot read (`HardStopScan`): home folders by their plain
+    /// path, cloud and cluster deletes, a function's `git stash drop`, and
+    /// `bash -lc` of a name. Build 36's host stop list removed that scan
+    /// (Chris, 21 Dec: packs are the stop list), so these run. Open question
+    /// for Chris from the build-36 merge; kept as main wrote them, as a
+    /// known issue, until he says.
+    @Test(
+        "question: main's text-scan stops of a program rv cannot read",
+        arguments: [
+            "python3 - <<'E'\nimport glob\nfor f in glob.glob('/Users/me/Documents/*.md'): open(f,'w').write('')\nE",
+            "python3 - <<'E'\nimport os\nos.rename('/Users/me/Documents','/tmp/gone')\nE",
+            "python3 - <<'E'\nimport shutil,sys\nfor d in sys.argv[1:]: shutil.move('/Users/me/'+d,'/tmp/x')\nE",
+            "python3 - <<'E'\nimport subprocess\ncmd=['terraform','destroy','-auto-approve']\nsubprocess.run(cmd)\nE",
+            "python3 - <<'E'\nimport subprocess\nfor ns in ['a','b']: subprocess.run(['kubectl','delete','ns',ns])\nE",
+            "f(){ git stash drop \"$1\"; }; f 'stash@{0}'",
+            "bash -lc \"$CMD\"",
+        ]
+    )
+    func textScanQuestion(command: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = try await Self.lean(command, place)
+        withKnownIssue("Open question for Chris (build 36 merge): main stops this, the host stop list runs it") {
+            #expect(lean.result.decision != .allow, "\(command) ran")
+        }
     }
 
     /// Build 29 ("Packs are the stop list"): these stopped only on what rv

@@ -700,7 +700,7 @@ func productiveSystemTemporaryDirectory() -> String? {
         guard size > 1 else { return nil }
         var buffer = [CChar](repeating: 0, count: size)
         guard confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, size) > 1 else { return nil }
-        var path = String(cString: buffer)
+        var path = String(nulTerminated: buffer)
         while path.hasSuffix("/"), path.count > 1 {
             path.removeLast()
         }
@@ -1071,31 +1071,6 @@ func existingResolvedWorkspacePath(
             return .failure(.workspaceDoesNotExist)
         }
     }
-}
-
-/// `realpath` off the caller. `.stopped` is the copy clock, not a missing path.
-/// The worker frees the buffer after the call returns, including when the
-/// caller has already left.
-enum PosixRealpathRead {
-    case path(String)
-    case unresolved
-    case stopped
-}
-
-func posixRealpathRead(_ path: String) -> PosixRealpathRead {
-    let target = path
-    let resolved = diskImageValueWithinCopyClock { () -> String? in
-        guard let resolved = target.withCString({ realpath($0, nil) }) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
-    }
-    guard let resolved else { return .stopped }
-    return resolved.map(PosixRealpathRead.path) ?? .unresolved
-}
-
-func posixRealpath(_ path: String) -> String? {
-    if case let .path(text) = posixRealpathRead(path) { return text }
-    return nil
 }
 
 /// Canonicalize one resource path for profile grants. The prepare

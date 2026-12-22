@@ -23,6 +23,8 @@ public enum RiskLevel: String, Sendable, Equatable, Codable {
     case critical
 }
 
+/// A reviewer's advice, not a verdict: `abstain` is a case, and advice only
+/// counts in the `reviewEligible` zone of `HardPolicyDecision`.
 public enum ReviewDecision: String, Sendable, Equatable, Codable {
     case allow
     case deny
@@ -205,15 +207,6 @@ public struct ActionReview: Sendable, Equatable, Codable {
             rationale: rationale,
             body: classifiedBody(decision: decision, rationaleCategory: rationaleCategory)
         )
-    }
-
-    public var hasConflictingRationale: Bool {
-        switch body {
-        case .conflicting:
-            return true
-        case .aligned:
-            return false
-        }
     }
 
     public init(from decoder: Decoder) throws {

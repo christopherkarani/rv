@@ -28,12 +28,12 @@ public enum PackFamilies {
 
     /// Every pack of the tool `lead` names, the lead first.
     public static func packs(of lead: PackID) -> [PackID] {
-        [lead] + (members[lead.rawValue] ?? []).map { PackID(rawValue: $0) }
+        [lead] + (members[lead.rawValue] ?? []).map { PackID(unchecked: $0) }
     }
 
     /// The lead pack of the tool `pack` belongs to: itself when it is a
     /// tool of its own.
     public static func lead(of pack: PackID) -> PackID {
-        leads[pack.rawValue].map { PackID(rawValue: $0) } ?? pack
+        leads[pack.rawValue].map { PackID(unchecked: $0) } ?? pack
     }
 }

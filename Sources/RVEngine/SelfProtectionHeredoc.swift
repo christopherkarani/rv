@@ -17,7 +17,8 @@ import RVDomain
 /// (`ssh`, `su`, `at`, …, `readsProgramFromStdin`'s list), `xargs`, a
 /// dynamic head, or input the parser stopped following; also when
 /// `sudo -s`-style flags start a shell on stdin, or the body's position is
-/// ambiguous (`locateHeredoc`). An interpreter reading the body (`python3 -
+/// ambiguous (`locateHeredoc`). A database client's escape that cannot be
+/// read keeps it too, after the blanked line. An interpreter reading the body (`python3 -
 /// <<EOF`) is not a shell: its body is still scanned as opaque text for rv
 /// (`carriesWeakeningRV` reads the whole raw line), but not parsed as shell
 /// commands. An unquoted delimiter runs the body's `$(…)` and backticks:
@@ -27,12 +28,22 @@ public func selfProtectionLaunchView(_ raw: String) -> String {
           let range = heredoc.bodyRange
     else { return raw }
     let body = raw[range]
-    let blanked = heredoc.delimiterQuoted
+    var blanked = heredoc.delimiterQuoted
         ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(String(body))
+    // A database client's shell escapes (`system rv disable`) launch commands.
+    let escapes = heredocClientEscapeLines(
+        header: heredoc.header, body: String(body), delimiterQuoted: heredoc.delimiterQuoted) ?? []
+    let readable = escapes.filter { $0 != unscannableSegment }
+    if readable.isEmpty == false {
+        blanked += "\n" + readable.joined(separator: "\n")
+    }
     let view = raw.replacingCharacters(in: range, with: blanked)
     if startsShellOnStdin(raw) { return raw }
     let launched = followingFindExec(launchedCommandHeads(view))
-    return launched.contains(where: mayHandStdinToShell) ? raw : view
+    guard readable.count < escapes.count || launched.contains(where: mayHandStdinToShell) else { return view }
+    // The body holds client escapes: an open quote in one would hide the
+    // commands after the heredoc in `raw`, so the blanked view goes first.
+    return escapes.isEmpty ? raw : view + "\n" + raw
 }
 
 private func mayHandStdinToShell(_ launched: LaunchedCommand) -> Bool {

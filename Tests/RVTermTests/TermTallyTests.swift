@@ -66,22 +66,6 @@ private func event(
     #expect(TermMark(event(.mcpCall, at: noon)) == nil)
 }
 
-@Test func tally_weekByRuleOrdersByCountThenRecency() {
-    var tally = TermTally(now: noon, calendar: utc)
-    tally.absorb([
-        event(.commandObserved, at: noon.addingTimeInterval(-300), rule: "push"),
-        event(.commandObserved, at: noon.addingTimeInterval(-200), rule: "push"),
-        event(.commandObserved, at: noon.addingTimeInterval(-100), rule: "reset"),
-        event(.commandObserved, at: noon.addingTimeInterval(-50), rule: "curl"),
-        event(.commandDenied, at: noon.addingTimeInterval(-10), rule: "push"),
-    ], now: noon, calendar: utc)
-    let watched = tally.weekByRule()
-    #expect(watched.map(\.rule) == ["push", "curl", "reset"])
-    #expect(watched.first?.count == 2)
-    #expect(watched.first?.last == noon.addingTimeInterval(-200))
-    #expect(tally.weekByRule(.stopped).map(\.rule) == ["push"])
-}
-
 @Test func tally_midnightStartsANewToday() {
     var tally = TermTally(now: noon, calendar: utc)
     tally.absorb([event(.commandObserved, at: noon), event(.secretMisuse, at: noon)], now: noon, calendar: utc)
@@ -92,22 +76,6 @@ private func event(
     #expect(tally.watchedToday == 0)
     #expect(tally.secretMisuseToday == 0)
     #expect(tally.week.count == 1)
-}
-
-@Test func tally_weekByDayHasSevenDaysEndingToday() {
-    var tally = TermTally(now: noon, calendar: utc)
-    tally.absorb([
-        event(.commandObserved, at: noon),
-        event(.commandDenied, at: noon),
-        event(.commandObserved, at: noon.addingTimeInterval(-2 * 86_400)),
-    ], now: noon, calendar: utc)
-    let days = tally.weekByDay(now: noon, calendar: utc)
-    #expect(days.count == 7)
-    #expect(days.last?.day == utc.startOfDay(for: noon))
-    #expect(days.last?.watched == 1)
-    #expect(days.last?.stopped == 1)
-    #expect(days[4].watched == 1)
-    #expect(days.map(\.watched).reduce(0, +) == 2)
 }
 
 @Test func tally_acceptsEventsOutOfOrder() {

@@ -168,7 +168,7 @@ enum HostLifecycle {
     }
 
     private static func observing(_ env: SetupEnvironment) -> Bool {
-        GuardConfig.read(home: env.home).machineMode == .observe
+        env.observing.isMachineWide
     }
 
     /// Installs and starts the service, then waits (bounded) for rvd to

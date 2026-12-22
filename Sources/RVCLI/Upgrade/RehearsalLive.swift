@@ -19,11 +19,15 @@ enum RehearsalLive {
 
     /// Stops (true), runs (false). An indeterminate answer is a refusal,
     /// so it counts as a stop, as the hook treats it.
-    static func ask(home: HomeDirectory?, now: Date) -> Rehearsal.Ask {
+    /// `exceptions` false sets the owner's allowlist aside, everything
+    /// else as it is.
+    static func ask(home: HomeDirectory?, now: Date, exceptions: Bool = true) -> Rehearsal.Ask {
+        let none: @Sendable (WorkingDirectory?, Date) -> AllowlistSnapshot = { _, _ in .empty }
         let world = LiveEvaluateWorld(
             home: home,
             gated: EvaluationWorld.assemble(home: home, snapshots: nil, catalog: nil).withoutJudge(),
-            clock: { now }
+            clock: { now },
+            allowlist: exceptions ? nil : none
         )
         return { command, cwd, host in
             let verdict = await world.peekVerdict(

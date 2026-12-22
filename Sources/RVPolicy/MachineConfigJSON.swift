@@ -11,6 +11,7 @@ enum MachineConfigJSON {
     static func load(from file: URL) -> [String: JSONValue] {
         // Never `Data(contentsOf:)`: a FIFO planted at the path would block the read.
         guard let data = readRegularFile(file) else { return [:] }
+        // swallow: the lenient read Chris kept on purpose (J2); writers go through `rewritableObject`
         return (try? JSONDecoder().decode(JSONValue.self, from: data))?.asObject ?? [:]
     }
 
@@ -32,12 +33,14 @@ enum MachineConfigJSON {
 
     private static func rewritableObject(_ data: Data) -> [String: JSONValue]? {
         guard JSONDuplicateKeys.allObjectKeysDistinct(data) else { return nil }
+        // swallow: nil makes OwnerConfigFile refuse the write
         return (try? JSONDecoder().decode(JSONValue.self, from: data))?.asObject
     }
 
     private static func render(_ root: [String: JSONValue]) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        // swallow: nil makes OwnerConfigFile refuse the write
         return try? encoder.encode(JSONValue.object(root))
     }
 

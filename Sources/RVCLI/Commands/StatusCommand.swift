@@ -107,7 +107,7 @@ enum StatusRun {
             secrets: secrets,
             consoleConnected: console,
             weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory),
-            observingAll: ManagedGate.pinsEnforce(home: home) == false && ObserveAllSwitch.isOn(home: home),
+            observingAll: ObservingState.current(home: home).everything,
             auto: auto(home: home, paths: paths, fileManager: fileManager, now: now),
             spent: BudgetRun.statusSpent(BudgetRun.read(.live(home: home)).spend)
         )
@@ -150,7 +150,7 @@ enum StatusRun {
         let pinned = ManagedGate.pinsEnforce(home: home)
         // `rv observe on`: every agent is watched, whatever its host mode,
         // read the way rvd and the hook read it.
-        let observingAll = pinned == false && ObserveAllSwitch.isOn(home: home)
+        let observingAll = ObservingState.current(home: home).everything
         var agents: [HookHost: GuardMode] = [:]
         for host in HookHost.setupSlotOrder where snapshot.installation(for: host).state == .wired {
             agents[host] = mode(config, host: host, pinnedByOrganization: pinned, observingAll: observingAll)
@@ -166,7 +166,7 @@ enum StatusRun {
     ) -> GuardMode {
         if pinnedByOrganization { return .enforce }
         if observingAll { return .observe }
-        return GuardModeResolution.resolve(config, host: host, environment: [:])
+        return GuardModeResolution.resolve(config, host: host, environment: [:], now: Date())
     }
 
     /// A ledger row as status shows it: the rule, or the tool and its

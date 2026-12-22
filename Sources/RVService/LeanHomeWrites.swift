@@ -71,7 +71,9 @@ extension LeanStops {
         // A data heredoc's lines (`<?xml …?>`) are no commands.
         let read = ShellCommand(rawValue: maskNonExecutingHeredocBodies(command))
         let actions = directoryTrackedFilesystemActions(read, context: context)
-        let heads = dynamicSegmentHeads(read)
+        // A `$( )` body's dynamic heads count too: a body that may be
+        // missing leaves the write uncut.
+        guard let heads = dynamicHeadsWithBodies(read) else { return nil }
         var written: [String] = []
         for action in actions {
             guard action.targets.contains(where: { heads.contains($0.apparent) }) == false else { return nil }

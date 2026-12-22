@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVIPC
 import Synchronization
+import RVIsolationCore
 
 /// Plan piece 4.5 at the proxy: what a project's boxes send to hosts rv
 /// hasn't seen, counted as the egress proxy relays it toward the host (TLS

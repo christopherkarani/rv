@@ -80,8 +80,7 @@ package enum LocalHookCommand {
 
     /// The passwd entry's home for this uid. Never `$HOME`.
     package static func passwdHome() -> HomeDirectory? {
-        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { return nil }
-        let path = String(cString: dir)
+        guard let path = UserRecord(uid: getuid())?.home else { return nil }
         guard path.hasPrefix("/") else { return nil }
         return HomeDirectory(validating: path)
     }

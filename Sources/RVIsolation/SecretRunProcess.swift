@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Dispatch
 import Foundation
+import RVIsolationCore
 
 /// Whether this host can run `rv run`: a no-window spawn exists, and the
 /// gateway's peer check really binds a placeholder to a spawned group. Both

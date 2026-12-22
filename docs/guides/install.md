@@ -1,12 +1,14 @@
 # Install and first run
 
 This guide puts rv on one machine, wires it into the agents already there,
-and takes you from watching (observe mode) to enforcing. It ends with how
-to remove rv again.
+and shows how to try it without stops (`rv observe`). It ends with how to
+remove rv again.
 
 How this was checked: every command and flag below was run with `--help`
 on a Linux build of this branch, and the Linux outputs shown were captured
-from that build. The installer was read, not run against a release (see
+from that build, except the outputs of `rv test` and of the refusal with
+`rvd` down, and the `rv observe` and `rv pause` text, which were copied
+from the source. The installer was read, not run against a release (see
 "Release status"). macOS-only parts (Keychain, RVApprovals.app, Touch ID,
 the judge weights) were taken from the source and have not been run.
 
@@ -37,7 +39,7 @@ the judge weights) were taken from the source and have not been run.
 | `rv run` | as shipped | kernel 5.9 or later, and `rv-isolation-exec` beside `rv` (the installer puts it there) |
 | Caged MCP servers (`sandbox`) | Seatbelt, as shipped | **kernel 6.7 or later with Landlock** (ABI 4) and seccomp filters; tested on x86-64 only |
 | MCP trust and approvals | RVApprovals.app, installed by the installer | systemd, PAM, and `sudo rv mcp custodian install` (see below) |
-| Owner checks (`rv host mode … off`, `rv uninstall`, `rv unlock`) | Touch ID or your password | your login password; the account needs a local password |
+| Owner checks (`rv host mode … off`, `rv uninstall`, `rv observe on`) | Touch ID or your password | your login password; the account needs a local password |
 
 To check a Linux machine before you start:
 
@@ -63,11 +65,8 @@ macOS `~/Applications` and `~/.config/rv/models`), then runs `rv setup`.
 curl -fsSL https://rykanv.com/install | sh
 ```
 
-To start in observe mode (recommended for the first days):
-
-```bash
-curl -fsSL https://rykanv.com/install | RV_INSTALL_MODE=observe sh
-```
+rv guards from the start. To run your first days without stops, turn
+observe on afterwards: see [Try rv without stops](#try-rv-without-stops).
 
 The URL above is the one the README gives; it is expected to serve the
 repository's `install.sh`. You can also download `install.sh` from the
@@ -77,7 +76,7 @@ Installer settings, all environment variables:
 
 | Variable | Effect |
 | --- | --- |
-| `RV_INSTALL_MODE` | `observe` runs `rv setup --observe`; `enforce` or unset runs `rv setup`. Any other value is refused before anything is downloaded. |
+| `RV_INSTALL_MODE` | Only for old scripts. `observe` and `enforce` are both accepted and both install rv guarding; `observe` prints that watch mode is gone. Any other value is refused before anything is downloaded. |
 | `RV_INSTALL_VERSION` | Pin a release tag instead of the latest. |
 | `RV_INSTALL_NO_MODELS=1` | macOS: skip the on-device judge weights (about 649 MB). |
 | `RV_INSTALL_SKIP_LINUX_CHECKS=1` | Skip the glibc and library probes. Use only if you know the machine qualifies. |
@@ -101,7 +100,7 @@ What it does, in order:
    `~/Applications/RVApprovals.app` when the release has it, and the judge
    weights. Files are staged first, so a failed copy leaves the previous
    install intact.
-5. Runs `rv setup` (or `rv setup --observe`).
+5. Runs `rv setup`.
 
 The judge is off by default. Its weights are installed, but nothing loads
 or scores them until you opt in with `"judge": {"mode": "shadow"}` (log
@@ -123,7 +122,7 @@ Make sure `~/.local/bin` is on your `PATH`.
 ## What `rv setup` does and asks
 
 ```text
-rv setup [--force] [--observe] [--json] [--robot] [--plain] [--no-color]
+rv setup [--force] [--json] [--robot] [--plain] [--no-color]
 ```
 
 Plain `rv setup` asks you nothing. It:
@@ -146,10 +145,11 @@ Plain `rv setup` asks you nothing. It:
 - **macOS only:** registers RVApprovals.app as the LaunchAgent
   `dev.rv.mcp-custodian` when the app is in `~/Applications`.
 
-`rv setup --observe` stores `guard.mode: observe` before it wires any
-hook. If rv is already enforcing on a wired host, that is a loosening, so
-it asks for owner authentication first. Under an organization policy that
-pins enforcement it refuses.
+Older versions had a watch mode (`rv setup --observe`, `rv watch`). It is
+gone. `rv setup --observe` is still accepted, but it installs rv guarding
+and says so, and `rv watch` changes nothing. `rv setup` also moves a stored
+`guard.mode: observe`, or an agent's stored `observe`, back to guarding,
+unless an organization policy pins guarding.
 
 ### Key custody: where rv keeps what an agent must not reach
 
@@ -190,9 +190,9 @@ Releases before v0.2.2 do not ship `rv-mcp-custodian`.
 ### Owner authentication
 
 Commands that weaken rv ask for proof that you, not the agent, are at the
-keyboard: `rv host mode <host> observe|off`, `rv uninstall`,
-`rv unlock`, `rv packs enable|disable`, `rv safety`, `rv allowlist`,
-and others. On macOS that is Touch ID or your password; on Linux it is
+keyboard: `rv observe on`, `rv pause`, `rv host mode <host> observe|off`,
+`rv uninstall`, `rv packs disable`, `rv safety`, `rv allowlist add`, and
+others. On macOS that is Touch ID or your password; on Linux it is
 your login password, checked by `rvd` with the system's `unix_chkpwd`.
 Five wrong passwords in ten minutes lock checks for ten minutes. Every
 attempt is an `owner.action` record in the audit log.
@@ -202,9 +202,9 @@ when stdin and stdout are both a terminal. From a script or an agent's
 shell you get, for example:
 
 ```text
-rv: rvd is not running, so your password cannot be checked by rvd. Confirming locally instead.
-rv: set rv to observe for claude needs you at an interactive terminal while rvd is down (stdin and stdout must both be a terminal). Run it yourself in a terminal, or repair rvd with `rv setup`.
-rv host mode failed: device-owner authentication required
+rvd is not running, so your password cannot be checked by rvd. Confirming locally instead.
+To set rv to observe for claude, rv needs you at an interactive terminal while rvd is down (stdin and stdout must both be a terminal). Run it yourself in a terminal, or repair rvd with `rv setup`.
+✕ Device-owner authentication required.
 ```
 
 ## Check that it works
@@ -212,15 +212,16 @@ rv host mode failed: device-owner authentication required
 Run these yourself, in your own terminal, not through the agent.
 
 ```bash
-rv test 'git reset --hard'
+rv test --json 'git reset --hard'
 ```
 
 ```text
-{"decision":"deny","pack_id":"core.git","reason":"git reset --hard destroys uncommitted changes","rule_id":"core.git:reset-hard","schema":"rv.test.v1"}
+{"decision":"deny","harm":"throws away changes you haven't committed","pack_id":"core.git","reason":"git reset --hard destroys uncommitted changes","rule_id":"core.git:reset-hard","schema":"rv.test.v1"}
 ```
 
 `rv test` exits 1 for a deny and 0 for an allow. It evaluates the command;
-it never runs it.
+it never runs it. Without `--json` it prints a card for people, piped or
+not, so pass `--json` in scripts.
 
 ```bash
 rv doctor
@@ -269,68 +270,111 @@ codex  block  missing
 
 Each line is a host, its effective mode (`block`, `observe` or `off`) and
 its hook wiring. `rv service status` says whether `rvd` is running
-(`state=down` when it is not).
+(`state running` or `state down`).
 
-## Observe first, then enforce
+## Try rv without stops
 
-Observe mode lets every call run and records what rv would have blocked.
-It is the safe way to learn what rv will refuse in your team's workflow.
+`rv observe on` lets every command run and logs what rv would have
+stopped. Use it to learn what rv will stop in your team's workflow.
 
-1. Install with `RV_INSTALL_MODE=observe`, or run `rv setup --observe`.
-2. Use your agents normally for a few days.
-3. Review what would have been blocked:
+**While it is on, rv protects nothing.** Commands that read your secret
+files or change rv's own files run too, and when `rvd` is down or too slow
+to answer, the command runs unchecked. To loosen rv and keep those
+protected, use `rv pause` (below).
+
+1. Turn it on, in your own terminal:
 
    ```bash
-   rv blocks
+   rv observe on
    ```
 
-   Observed rows carry `"observed": true` and `"would_be": "deny"` or
-   `"ask"` in `rv blocks --json` (an `observed` column in text), and
-   `"session"`, the agent session id, when the host sent one (a
-   `session=` column in text). In the audit log they are
-   `command.observed` records.
-4. Ask why any one of them would block:
+   ```text
+   ◐ Observing. rv stops nothing until you turn it off.
+     every command   checked as usual, then run
+     would-stops     rv log, with the rule and why
+     rvd down        commands run unchecked, noted in rv doctor
+   > rv observe off
+   ```
+
+   It asks for Touch ID or your password, so an agent cannot turn it on.
+   An organization policy refuses it, and turns it off if it was on.
+2. Use your agents normally for a few days.
+3. Review what would have been stopped:
+
+   ```bash
+   rv observe
+   ```
+
+   It shows the latest ones; `rv log` has them all. `rv blocks --json` is
+   the same record for scripts: observed rows carry `"observed": true` and
+   `"would_be": "deny"` or `"ask"`, and `"session"`, the agent session id,
+   when the host sent one. In the audit log they are `command.observed`
+   records.
+4. Ask why any one of them would stop:
 
    ```bash
    rv why 'terraform destroy'
    ```
 
-5. Enforce, one host at a time. A stored `block` outranks the global
-   observe mode, and tightening needs no owner check:
+5. Guard again. This needs no owner check:
 
    ```bash
-   rv guard claude
+   rv observe off
    ```
 
-   Or, to enforce everywhere at once, edit `~/.config/rv/config.json`
-   yourself and change `"guard": {"mode": "observe"}` (what `rv setup
-   --observe` wrote) to `"guard": {"mode": "enforce"}`. Any host you set
-   with `rv host mode` keeps its own mode.
+It stays on until you turn it off. The switch is `"guard": {"observe":
+"all"}` in `~/.config/rv/config.json`. rv ignores it when that file is a
+symlink, is not owned by you, or can be written by your group or others.
 
-What observe never relaxes: while `rvd` runs, rv's own protection stays
-enforced (an agent's attempts to weaken rv, and access to rv's config
-directory). When `rvd` is absent, an observe host lets calls run
-unchecked and unlogged, with a notice on stderr; an enforcing host blocks
-them. An organization gate pins enforce and `rv setup --observe` refuses
-under one.
+### Loosen rv for a while
 
-### Observe and a stopped `rvd`
+```bash
+rv pause 10m
+```
 
-`"guard.mode": "observe"` logs would-be verdicts without
-blocking, so you can measure before you enforce. `rv host mode
-<host> observe` does the same for one host (`off` unwires it); `rv
-blocks` marks what observe would have blocked with `"observed": true`.
-`rv setup --observe` (or `RV_INSTALL_MODE=observe` for the installer)
-starts there. Observe never relaxes rv's own protection (rv admin
-commands, rv's config) while `rvd` is running. Because an idle observe
-host lets a call through when `rvd` is absent, observe also raises the
-bar on the common ways to stop or replace `rvd`: `launchctl`/`systemctl`
-stops of rv's job, `pkill`/`killall` of `rvd`, `kill` of a pid looked up
+`rv pause` takes 1 minute to 1 hour, asks for the owner check, and rv comes
+back on its own (`rv pause --end` brings it back now). Commands run and
+are logged, but rv's own protection, its config directory, your secret
+files and the worst deletes (your home folder, `/`) still stop.
+
+### One agent at a time
+
+```bash
+rv host mode cursor observe
+```
+
+```bash
+rv host mode cursor off
+```
+
+```bash
+rv guard cursor
+```
+
+`observe` lets that one agent's commands run and logs them, with rv's own
+files, your secret files and the worst deletes still protected, until you
+change it or run `rv setup`. `off` removes that agent's rv hooks, and
+`rv setup` then skips it. Both loosen, so both ask for the owner check. A
+host set `off` before an organization gate arrived stays unwired until you
+run `rv setup`.
+
+`rv guard cursor` is `rv host mode cursor block`. Going back to `block`
+from `observe` or `off` is yours to make permanent: at your terminal it
+asks for the owner check. An agent can block another agent for an hour at
+most; anything else it asks for waits for you as a proposal.
+
+### One agent on observe and a stopped `rvd`
+
+This part is about `rv host mode <host> observe`, not `rv observe on`,
+which stops nothing. A host on observe lets a call through when `rvd` is
+absent, so observe also raises the bar on the common ways to stop or
+replace `rvd`: `launchctl`/`systemctl` stops of rv's job, `pkill`/`killall` of `rvd`, `kill` of a pid looked up
 from `rvd`, launching a second `rvd`, Linux D-Bus stops, and writes to
 rv's binaries, LaunchAgent, systemd unit or socket dir become "run it in
 Terminal". This check is **lexical, not a boundary** — it reads the
 command text, so it raises the bar but a determined agent can still get
-past it. It is observe-only; enforce already fails such a call closed.
+past it. It applies to observe only; a guarding host already stops every
+call while `rvd` is absent.
 Residual (not caught): `kill` by a numeric pid, or a pid or path held in
 a variable or file; interpreter or script forms (a `python`/`node`
 subprocess, `bash -c "$(… | base64 -d)"`, a script file, a make/npm
@@ -350,23 +394,9 @@ platform-specific: on **macOS**, rv's launchd service is not registered
 (discovery XPC returns INVALID) — the job stays registered while launchd
 restarts `rvd`, so a restarting `rvd` is *not* absent; on **Linux**, the connect to
 `/run/user/<uid>/rv/evaluate.sock` fails with `ENOENT`/`ECONNREFUSED` and
-`XDG_RUNTIME_DIR` is unset or equals `/run/user/<uid>`. An organization gate pins enforce, and `rv setup
---observe` refuses under one. A host set `off` before an organization
-gate arrived stays unwired until you run `rv setup`.
-
-Per host, at any time:
-
-```bash
-rv watch cursor
-```
-
-```bash
-rv host mode cursor off
-```
-
-`off` removes that host's rv hooks and `rv setup` then skips it. Both
-loosen, so both ask for owner authentication; an agent that runs them is
-told to run them in Terminal.
+`XDG_RUNTIME_DIR` is unset or equals `/run/user/<uid>`. An organization
+gate that pins enforcement overrides a stored observe. `rv pause` has no
+such step-aside: while `rvd` is absent, calls stop as usual.
 
 ## Uninstall
 

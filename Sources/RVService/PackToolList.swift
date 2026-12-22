@@ -71,7 +71,7 @@ public struct PackToolList: Equatable, Sendable {
         let rows = Dictionary(snapshot.packs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let names = try ProtectTools.current(home: home)
         let here = Set(PackDisplay.commands.filter { $0.commands.contains(where: onPath) }
-            .map { PackFamilies.lead(of: PackID(rawValue: $0.pack)) })
+            .compactMap { PackID(rawValue: $0.pack).map(PackFamilies.lead(of:)) })
         let tools = snapshot.packs.filter { PackFamilies.lead(of: $0.id) == $0.id }.map { row in
             let packs = PackFamilies.packs(of: row.id).filter { rows[$0] != nil }
             let on = packs.filter { rows[$0]?.enabled == true }.count

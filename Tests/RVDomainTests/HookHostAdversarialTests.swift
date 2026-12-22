@@ -7,7 +7,7 @@ import RVDomain
 @Suite("Step 8 F1 HookHost adversarial")
 struct HookHostAdversarialTests {
     private let askDeny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
 

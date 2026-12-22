@@ -199,6 +199,7 @@ public actor PendingApprovalStore: PendingApprovalCoordinating {
                 reasons.load().filter { $0.schemaVersion == 1 }
             }
         } catch {
+            // swallow: display only, never authority
             return nil
         }
         return loaded.first(where: { $0.id == id.rawValue })?.reason

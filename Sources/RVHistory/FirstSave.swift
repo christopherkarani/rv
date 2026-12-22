@@ -71,8 +71,7 @@ public struct FirstSaveRecord: Sendable, Equatable, Codable {
         guard record.verdict == .denied, record.id != nil, let rule = record.rule,
               let id = RuleID(rawValue: rule)
         else { return false }
-        let pack = id.pack.rawValue
-        return id.pack != .coreJudge && pack.hasPrefix("rv.") == false && pack != "observe.floor"
+        return id.pack != .coreJudge && id.pack.isRVOwned == false && id.pack.rawValue != "observe.floor"
             && id.pattern != "home-rv-config"
     }
 

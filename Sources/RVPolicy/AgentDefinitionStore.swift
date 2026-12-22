@@ -65,7 +65,7 @@ public struct AdHocAgentSnapshot: Sendable, Equatable {
     public static func make(expectedContentDigestSHA256 digest: String) -> AdHocAgentSnapshot? {
         guard isSHA256HexDigest(digest) else { return nil }
         let definition = AgentDefinition(
-            id: AgentDefinitionID(rawValue: AgentDefinitionStore.reservedSnapshotID),
+            id: AgentDefinitionID(unchecked: AgentDefinitionStore.reservedSnapshotID),
             displayName: "Ad-hoc custom executable",
             blurb: "Operator-selected custom executable. Carries no named identity and no credential grants.",
             executableRequirement: ExecutableRequirement(expectedContentDigestSHA256: digest),
@@ -106,28 +106,6 @@ public enum AgentDefinitionStore {
     /// (`BoxRuntimeIdentity`, plan piece 4.4). Operator config cannot
     /// define it, so a box runtime is never mistaken for a named agent.
     public static let reservedBoxRuntimeID = "rv-box"
-
-    /// Default trusted file, or nil when the host process configuration
-    /// root is unavailable. Derived from `HomeDirectory.process()` only.
-    public static func defaultConfigFile() -> URL? {
-        guard let home = HomeDirectory.process() else { return nil }
-        return RVPolicyPaths.agentDefinitionsFile(
-            inConfigDir: RVPolicyPaths.configDirectory(home: home)
-        )
-    }
-
-    /// Loads from the default trusted location. Fails closed when no host
-    /// process HOME establishes a trusted root. `resourcePolicy` must be the
-    /// already-loaded trusted resource policy; definition profile names
-    /// resolve against it.
-    public static func loadFromOperatorConfig(
-        resourcePolicy: RuntimeResourcePolicy
-    ) -> Result<AgentDefinitionSet, AgentDefinitionStoreError> {
-        guard let home = HomeDirectory.process() else { return .failure(.unsafeLocation) }
-        return load(
-            from: RVPolicyPaths.configDirectory(home: home), resourcePolicy: resourcePolicy
-        )
-    }
 
     public static func load(
         from configDirectory: URL, resourcePolicy: RuntimeResourcePolicy
@@ -185,7 +163,10 @@ public enum AgentDefinitionStore {
         _ data: Data, resourcePolicy: RuntimeResourcePolicy
     ) -> Result<AgentDefinitionSet, AgentDefinitionStoreError> {
         guard data.count <= maximumBytes else { return .failure(.oversized) }
-        guard let document = try? JSONDecoder().decode(AgentDefinitionDocument.self, from: data) else {
+        let document: AgentDefinitionDocument
+        do {
+            document = try JSONDecoder().decode(AgentDefinitionDocument.self, from: data)
+        } catch {
             return .failure(.invalidDocument)
         }
         guard document.version == 1 else { return .failure(.unsupportedVersion) }

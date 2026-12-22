@@ -37,8 +37,8 @@ extension JudgeRuntime {
         let deny = Deny(
             ruleID: JudgeRule.notReadRuleID,
             reason: "Laya judge did not read this command (\(unreadWhy(run))); rv let it run and logged it.")
-        return EvaluationResult(
-            outcome: .deny(deny, matched: nil), matchingView: result.matchingView, analysis: result.analysis)
+        return VerdictFloor.hold(result, EvaluationResult(
+            outcome: .deny(deny, matched: nil), matchingView: result.matchingView, analysis: result.analysis))
     }
 
     /// Whether `result` is a call the judge did not read (`notRead`).

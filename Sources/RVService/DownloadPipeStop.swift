@@ -189,7 +189,7 @@ enum DownloadPipeStop {
                 } else {
                     endStage()
                 }
-            case "{", "}" where word.isEmpty == false:
+            case "{" where word.isEmpty == false, "}" where word.isEmpty == false:
                 word.append(char)
             case ";", "&", "\n", "(", ")", "{", "}":
                 endPipeline()

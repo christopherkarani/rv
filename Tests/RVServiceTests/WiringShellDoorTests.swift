@@ -102,7 +102,7 @@ struct WiringShellDoorTests {
     /// core.filesystem's either way.)
     @Test("~/Library/Caches itself is a protected ancestor; its other entries are not")
     func cachesAncestorIsProtected() throws {
-        let mutation = RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "protected-path-mutation")
+        let mutation = RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "protected-path-mutation")
         try Self.withRepo { _, home, cwd in
             let ancestor = Self.decide("chmod 777 ~/Library/Caches", home: home, cwd: cwd, mode: .observe).decision
             guard case .deny(let deny) = ancestor else {

@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import RVDomain
 
-/// `trimmed(_:)` and `CachedRegex` are faster spellings of Foundation calls
-/// the decision core reads commands with: every answer must be Foundation's.
+/// `trimmed(_:)` is a faster spelling of a Foundation call the decision
+/// core reads commands with: every answer must be Foundation's.
 @Suite struct TextTrimTests {
     @Test(arguments: TrimSet.allCases)
     func trimsAsFoundationForEveryASCIIEdge(_ set: TrimSet) {
@@ -27,32 +27,5 @@ import Testing
             #expect(Array(("x" + text)[...].dropFirst().trimmed(set).utf8)
                 == Array(String(("x" + text).dropFirst()).trimmingCharacters(in: set.characterSet).utf8))
         }
-    }
-
-    @Test func searchesAsFoundation() {
-        let patterns = ["e", #"a\r"#, #"\n"#, #"\bshift\b"#, #"^\s*cd\s+(\S+)"#, "é", #"(a)(b)?"#, "(", ""]
-        let texts = ["", "shift a", "  cd /tmp && ls", "café au lait", "ab a", "🙂 shift 🙂", "e\u{301}é", "a\r\nb"]
-        for _ in 0..<2 {
-            for pattern in patterns {
-                for text in texts {
-                    let found = text.range(of: pattern, options: .regularExpression)
-                    #expect(text.firstRange(ofPattern: pattern) == found, "\(pattern) in \(text)")
-                    #expect(text.hasMatch(ofPattern: pattern) == (found != nil))
-                    // Linux Foundation empties the text for a pattern that does
-                    // not compile; ours leaves it to be judged.
-                    guard found != nil else {
-                        #expect(text.replacingMatches(ofPattern: pattern, with: "<$0>") == text)
-                        continue
-                    }
-                    #expect(text.replacingMatches(ofPattern: pattern, with: "<$0>")
-                        == text.replacingOccurrences(of: pattern, with: "<$0>", options: .regularExpression))
-                }
-            }
-        }
-    }
-
-    @Test func theCacheStaysBounded() {
-        for index in 0..<(CachedRegex.limit + 10) { _ = CachedRegex.regex("name\(index)") }
-        #expect("name3".hasMatch(ofPattern: "name3"))
     }
 }

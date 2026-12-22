@@ -85,7 +85,7 @@ public struct ProtectTools: Sendable {
             target.tool = word
             return .found(target)
         }
-        if let id = documents[PackID(rawValue: word)]?.id, var target = target(id) {
+        if let typed = PackID(rawValue: word), let id = documents[typed]?.id, var target = target(id) {
             // A pack id is that pack alone, not the whole tool.
             target.packIDs = [id]
             return .found(target)

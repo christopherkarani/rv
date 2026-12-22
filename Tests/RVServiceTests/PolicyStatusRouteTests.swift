@@ -135,7 +135,7 @@ struct PolicyStatusRouteTests {
     func blockedLoads_neverBlockTheActor_andPastTheCapAnswerBusy() async throws {
         let gate = DispatchSemaphore(value: 0)
         let (started, startedContinuation) = AsyncStream<Void>.makeStream()
-        let loaded = PolicyLoadStatus(state: .loaded)
+        let loaded = PolicyLoadStatus.loaded(.init())
         let service = PolicyStatusService(limit: 2) { _, _ in
             startedContinuation.yield()
             gate.wait()

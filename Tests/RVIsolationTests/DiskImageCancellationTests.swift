@@ -704,7 +704,7 @@ struct DiskImageCancellationTests {
         let destURL = root.appendingPathComponent("dest")
         let payload = Data(repeating: 7, count: 256 * 1024)
         try payload.write(to: sourceURL)
-        FileManager.default.createFile(atPath: destURL.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: destURL.path, contents: nil)
         let source = try FileHandle(forReadingFrom: sourceURL)
         let destination = try FileHandle(forWritingTo: destURL)
         defer {
@@ -1245,7 +1245,7 @@ struct DiskImageCancellationTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let present = root.appendingPathComponent("rv-inode-TOKEN.sparseimage")
-        FileManager.default.createFile(atPath: present.path, contents: Data("x".utf8))
+        _ = FileManager.default.createFile(atPath: present.path, contents: Data("x".utf8))
         #expect(diskImageSparseFileIsDefinitivelyGone(present.path) == false)
         #expect(diskImageSparseFileIsDefinitivelyGone(root.appendingPathComponent("missing").path))
         #expect(diskImageMountPointIsGone(root.path) == false)
@@ -1465,7 +1465,7 @@ struct DiskImageCancellationTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let present = root.appendingPathComponent("rv-inode-TOKEN.sparseimage")
-        FileManager.default.createFile(atPath: present.path, contents: Data("x".utf8))
+        _ = FileManager.default.createFile(atPath: present.path, contents: Data("x".utf8))
         let missing = root.appendingPathComponent("rv-inode-MISSING.sparseimage").path
         #expect(diskImageDetachFollowUpFileIsGone(
             identity: present.path,
@@ -1596,7 +1596,7 @@ struct DiskImageCancellationTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         for index in 0..<8 {
-            FileManager.default.createFile(
+            _ = FileManager.default.createFile(
                 atPath: root.appendingPathComponent("file-\(index)").path,
                 contents: Data("x".utf8)
             )
@@ -1701,7 +1701,7 @@ struct DiskImageCancellationTests {
         let destURL = root.appendingPathComponent("dest")
         let payload = Data(repeating: 9, count: 96 * 1024)
         try payload.write(to: sourceURL)
-        FileManager.default.createFile(atPath: destURL.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: destURL.path, contents: nil)
         let source = try FileHandle(forReadingFrom: sourceURL)
         let destination = try FileHandle(forWritingTo: destURL)
         defer {
@@ -1836,7 +1836,7 @@ struct DiskImageCancellationTests {
         try Data(repeating: 0x41, count: 128).write(to: url)
         let handle = try FileHandle(forUpdating: url)
         defer { try? handle.close() }
-        try withSpentCopyClock {
+        withSpentCopyClock {
             #expect(diskImageFtruncateWithinCopyClock(handle.fileDescriptor, 0) == nil)
         }
         #expect(try Data(contentsOf: url).count == 128)
@@ -1853,8 +1853,8 @@ struct DiskImageCancellationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let sourceURL = root.appendingPathComponent("source")
         let destURL = root.appendingPathComponent("dest")
-        FileManager.default.createFile(atPath: sourceURL.path, contents: Data("src".utf8))
-        FileManager.default.createFile(atPath: destURL.path, contents: Data("dst".utf8))
+        _ = FileManager.default.createFile(atPath: sourceURL.path, contents: Data("src".utf8))
+        _ = FileManager.default.createFile(atPath: destURL.path, contents: Data("dst".utf8))
         let source = try FileHandle(forUpdating: sourceURL)
         let destination = try FileHandle(forUpdating: destURL)
         defer {
@@ -1890,7 +1890,7 @@ struct DiskImageCancellationTests {
         let sourceURL = root.appendingPathComponent("source")
         let destURL = root.appendingPathComponent("dest")
         try Data("payload".utf8).write(to: sourceURL)
-        FileManager.default.createFile(atPath: destURL.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: destURL.path, contents: nil)
         let source = try FileHandle(forReadingFrom: sourceURL)
         let destination = try FileHandle(forWritingTo: destURL)
         defer {
@@ -2026,8 +2026,8 @@ struct DiskImageCancellationTests {
 
         let sourceURL = root.appendingPathComponent("xsrc")
         let destURL = root.appendingPathComponent("xdst")
-        FileManager.default.createFile(atPath: sourceURL.path, contents: Data("src".utf8))
-        FileManager.default.createFile(atPath: destURL.path, contents: Data("dst".utf8))
+        _ = FileManager.default.createFile(atPath: sourceURL.path, contents: Data("src".utf8))
+        _ = FileManager.default.createFile(atPath: destURL.path, contents: Data("dst".utf8))
         let source = try FileHandle(forUpdating: sourceURL)
         let destination = try FileHandle(forUpdating: destURL)
         defer {
@@ -2215,7 +2215,7 @@ struct DiskImageCancellationTests {
         let held = root.appendingPathComponent("held")
         try Data("held".utf8).write(to: held)
         let heldIdentity = try #require(lstatIdentity(held.path))
-        try withSpentCopyClock {
+        withSpentCopyClock {
             #expect(diskImageRemoveOwnedRegular(
                 path: held.path,
                 device: heldIdentity.device,
@@ -2251,7 +2251,7 @@ struct DiskImageCancellationTests {
             if pair[0] >= 0 { close(pair[0]) }
             if pair[1] >= 0 { close(pair[1]) }
         }
-        try withCopyBudget(0.25) {
+        withCopyBudget(0.25) {
             let allowance = diskImageTreeSyscallAllowance(
                 deadline: CooperativeLaunchStop.cancelClock?.deadline
             )
@@ -2312,7 +2312,7 @@ struct DiskImageCancellationTests {
             release.signal()
         }
         defer { release.wait() }
-        try withCopyBudget(0.25) {
+        withCopyBudget(0.25) {
             let allowance = diskImageTreeSyscallAllowance(
                 deadline: CooperativeLaunchStop.cancelClock?.deadline
             )
@@ -2419,8 +2419,8 @@ private func assertXattrCopyStopsBeforeDetachReserve() throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let sourceURL = root.appendingPathComponent("source")
     let destURL = root.appendingPathComponent("dest")
-    FileManager.default.createFile(atPath: sourceURL.path, contents: Data("src".utf8))
-    FileManager.default.createFile(atPath: destURL.path, contents: Data("dst".utf8))
+    _ = FileManager.default.createFile(atPath: sourceURL.path, contents: Data("src".utf8))
+    _ = FileManager.default.createFile(atPath: destURL.path, contents: Data("dst".utf8))
     let source = try FileHandle(forUpdating: sourceURL)
     let destination = try FileHandle(forUpdating: destURL)
     defer {

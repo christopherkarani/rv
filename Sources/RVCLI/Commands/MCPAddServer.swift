@@ -546,7 +546,7 @@ enum MCPAddServerText {
         var lines = parts.isEmpty ? [] : ["    " + ink.detail(parts.joined(separator: " · "))]
         for (path, reason) in preview.unwritable.sorted(by: { $0.key < $1.key }) {
             lines += Ink.wrapped(
-                "\(MCPDisplayedText.field(MCPRun.abbreviate(path, home: home))): \(MCPDisplayedText.field(reason))",
+                "\(MCPDisplayedText.field(MCPReview.abbreviate(path, home: home))): \(MCPDisplayedText.field(reason))",
                 width: max(20, width - 6), maxLines: 3
             ).enumerated().map { "  \($0.offset == 0 ? ink.warn(MCPFixText.triangle) : " ") \(ink.detail($0.element))" }
         }

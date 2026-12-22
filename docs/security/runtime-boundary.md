@@ -259,8 +259,7 @@ proxy instance, not the connection. No PID lookup was invented.
 - `EgressBinaryPolicy`: the OpenShell `binary_allowed` half of
   `network_policy_for_request = endpoint_allowed + binary_allowed`. Empty
   means host-level rules only; the legacy shared per-workspace-host
-  instance behaves exactly as before. `sortedRules` keeps audit order
-  deterministic (matched rule is the minimum).
+  instance behaves exactly as before.
 - `EgressBinaryPinCache`: trust-on-first-use SHA-256 pin a la OpenShell
   `BinaryIdentityCache`, over the project-approved `RVDigest` core.
   First use pins the golden hash; a changed fingerprint rehashes; a

@@ -111,8 +111,11 @@ extension ShellSyntax {
                 // `x=() {` reads as an array assignment, `x?()` as a glob
                 // and `while() {` as a loop; the keyword form keeps any
                 // other name a name.
+                // A name ending in `$` or an extglob mark would join the
+                // `()` into `$( )` or `@( )`; a blank keeps them apart.
                 let plain = ShellSyntax.quoted(name) == name && Parser.reservedWords.contains(name) == false
-                let head = (plain ? "" : "function ") + name + "() "
+                let joins = name.last.map { "$@?*+!".contains($0) } ?? false
+                let head = (plain ? "" : "function ") + name + (joins ? " () " : "() ")
                 return head + self.script(script).text + redirects(bounds.redirects)
             case .compound(let keyword, let words, let parts, let bounds):
                 return compound(keyword, words, parts) + redirects(bounds.redirects)
@@ -185,8 +188,7 @@ extension ShellSyntax {
                 pieces.append(text)
             }
             if pieces.isEmpty, simple.redirects.isEmpty == false, let head = simple.words.first,
-               head.parts.count == 1, case .literal(let text) = head.parts[0],
-               Parser.reservedWords.contains(text)
+               startsWithReservedWord(head)
             {
                 // `>f }` runs a command named `}`; written first, it would
                 // be read as the reserved word.
@@ -196,6 +198,15 @@ extension ShellSyntax {
             pieces.append(words(simple.words))
             let joined = pieces.filter { $0.isEmpty == false }.joined(separator: " ")
             return joined + redirects(simple.redirects)
+        }
+
+        /// The word would be read as a reserved word in command position:
+        /// it is one, or it is one glued to a `<(…)`, whose `<` ends it.
+        func startsWithReservedWord(_ word: Word) -> Bool {
+            guard case .literal(let text)? = word.parts.first, Parser.reservedWords.contains(text) else { return false }
+            guard word.parts.count > 1 else { return true }
+            if case .processSubstitution = word.parts[1] { return true }
+            return false
         }
 
         mutating func redirects(_ redirects: [Redirect]) -> String {
@@ -288,5 +299,21 @@ extension ShellSyntax {
             pending = outer
             return rendered.text + (rendered.endsWithBody ? "\n" : " ")
         }
+    }
+}
+
+extension ShellSyntax {
+    /// Merges adjacent literal parts.
+    static func coalesced(_ parts: [WordPart]) -> [WordPart] {
+        var out: [WordPart] = []
+        out.reserveCapacity(parts.count)
+        for part in parts {
+            if case .literal(let next) = part, case .literal(let previous)? = out.last {
+                out[out.count - 1] = .literal(previous + next)
+            } else {
+                out.append(part)
+            }
+        }
+        return out
     }
 }

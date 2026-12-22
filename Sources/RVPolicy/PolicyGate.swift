@@ -10,6 +10,8 @@ public enum PolicyOverride: Equatable, Sendable {
     case containedReversible
 }
 
+/// An evaluate result plus the override (allowlist, allow-once, ...) that
+/// applied to it. Not a verdict of its own: `result.decision` is the verdict.
 public struct PolicyDecision: Equatable, Sendable {
     public var result: EvaluationResult
     public var override: PolicyOverride
@@ -223,7 +225,7 @@ public enum PolicyGate {
             Deny(ruleID: deny.ruleID, reason: deny.reason + " " + denylistRecoveryText),
             matched: matched
         )
-        return held
+        return VerdictFloor.hold(result, held)
     }
 
     private static func allowDecision(

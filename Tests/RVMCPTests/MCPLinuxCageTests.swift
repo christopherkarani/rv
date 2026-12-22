@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 @testable import RVMCP
 
@@ -187,7 +188,7 @@ struct MCPLinuxCageTests {
     /// Random trees: no granted path is a protected one, holds one, or is
     /// inside one, and every unprotected regular entry is reachable.
     @Test func noGrantEverCoversAProtectedPath() throws {
-        var random = FuzzRandom(seed: 0x1A7D_10C4)
+        var random = SplitMix64(seed: 0x1A7D_10C4)
         for _ in 0..<300 {
             var directories: [String: [(String, MCPLinuxCage.EntryKind)]] = [:]
             var all: [(path: String, kind: MCPLinuxCage.EntryKind)] = []

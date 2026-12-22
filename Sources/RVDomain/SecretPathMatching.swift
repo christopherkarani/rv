@@ -43,35 +43,9 @@ public func expandTildeUser(_ path: String) -> TildeUserExpansion {
     let body = path.dropFirst()
     let name = String(body.prefix { $0 != "/" })
     let rest = body.dropFirst(name.count)
-    guard let home = homeDirectory(ofUser: name) else { return .unknownUser }
+    guard let home = UserRecord(named: name)?.home else { return .unknownUser }
     if rest.isEmpty || rest == "/" { return .expanded(home) }
     return .expanded((home.hasSuffix("/") ? String(home.dropLast()) : home) + rest)
-}
-
-/// `name`'s home directory from the user database, nil when there is no such
-/// user or the lookup fails. getpwnam_r, not getpwnam: rvd expands paths on
-/// concurrent requests, and getpwnam's one static record would let one lookup
-/// read another's home.
-private func homeDirectory(ofUser name: String) -> String? {
-    var size = 4_096
-    while size <= 1 << 20 {
-        // unsafe: getpwnam_r fills the local `entry`, whose strings point into
-        // `buffer`; pw_dir is copied into a String inside the closure, while
-        // `buffer` is still alive, and nothing else escapes it.
-        var entry = unsafe passwd()
-        var found: UnsafeMutablePointer<passwd>?
-        var buffer = [CChar](repeating: 0, count: size)
-        let home: String?? = buffer.withUnsafeMutableBufferPointer { storage in
-            guard let base = storage.baseAddress else { return .some(nil) }
-            let code = unsafe getpwnam_r(name, &entry, base, storage.count, &found)
-            if code == ERANGE { return .none }
-            guard code == 0, unsafe found != nil, let dir = unsafe entry.pw_dir else { return .some(nil) }
-            return .some(unsafe String(cString: dir))
-        }
-        if let home { return home }
-        size *= 2
-    }
-    return nil
 }
 
 // MARK: - Kind matching (Sendable pure)

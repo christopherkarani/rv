@@ -196,7 +196,7 @@ struct LocalHookRecordFailureTests {
         let home = fixture.home
         let total = 300
         let drainer = HookLocalSpoolDrainer(home: home, deliver: { _ in })
-        let finished = UnfairLock(false)
+        let finished = Locked(false)
         Thread {
             DispatchQueue.concurrentPerform(iterations: total) { _ in
                 HookLocalSpool.write(.init(decision: .allow, drops: []), home: home)
@@ -225,7 +225,7 @@ struct LocalHookRecordFailureTests {
         #expect(HookLocalSpool.write(
             .init(decision: nil, drops: [.judgeLog], audits: [Self.validAudit()]), home: fixture.home))
         try Data("aax".utf8).write(to: HookLocalSpool.uncountedURL(home: fixture.home))
-        let lines = UnfairLock([String]())
+        let lines = Locked([String]())
         let drainer = HookLocalSpoolDrainer(
             home: fixture.home, deliver: { _ in }, write: { line in lines.withLock { $0.append(line) } })
 
@@ -337,7 +337,7 @@ struct LocalHookRecordFailureTests {
         let audit = AuditLog.fileURL(configDirectory: Self.config(fixture))
         let holder = try FileLockHolder(path: audit.path)
         defer { holder.release() }
-        let lines = UnfairLock([String]())
+        let lines = Locked([String]())
         let drainer = HookLocalSpoolDrainer(
             home: fixture.home, deliver: { _ in }, write: { line in lines.withLock { $0.append(line) } })
         let draining = HookLocalSpool.drainingURL(home: fixture.home).path
@@ -432,7 +432,7 @@ struct LocalHookRecordFailureTests {
     @Test func timerDrainsWithoutAnEvaluation() async throws {
         let fixture = try LocalHookFixture()
         #expect(HookLocalSpool.write(.init(decision: .deny, drops: []), home: fixture.home))
-        let delivered = UnfairLock([AnalyticsDecisionKind: Int]())
+        let delivered = Locked([AnalyticsDecisionKind: Int]())
         let drainer = HookLocalSpoolDrainer(home: fixture.home, deliver: { drained in
             delivered.withLock { $0.merge(drained.decisions, uniquingKeysWith: +) }
         })

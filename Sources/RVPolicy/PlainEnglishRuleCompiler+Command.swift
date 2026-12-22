@@ -5,7 +5,7 @@ import RVDomain
 /// with those subcommands, whatever flags and arguments go with them.
 extension PlainEnglishRuleCompiler {
     /// Pack of the rules this drafts.
-    public static let commandPack = PackID(rawValue: "typed.command")
+    public static let commandPack = PackID(unchecked: "typed.command")
 
     /// Words that say "run", so the next word is a program.
     private static let runWords: Set<String> = ["run", "use", "execute", "call", "launch"]

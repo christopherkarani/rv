@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 import Synchronization
 
 /// What a workspace host this process spawned wrote to stderr, so a host
@@ -24,6 +25,24 @@ package enum WorkspaceHostSaid {
     private struct Held {
         var order: [pid_t] = []
         var files: [pid_t: Int32] = [:]
+
+        /// Keeps `fd` for `pid`; returns the descriptors to close: an
+        /// earlier host's with the same pid, and the oldest past `kept`.
+        mutating func keep(_ fd: Int32, for pid: pid_t) -> [Int32] {
+            var dropped: [Int32] = []
+            // A pid used again: the earlier host's file goes.
+            if let earlier = files.removeValue(forKey: pid) {
+                order.removeAll { $0 == pid }
+                dropped.append(earlier)
+            }
+            order.append(pid)
+            files[pid] = fd
+            while order.count > WorkspaceHostSaid.kept {
+                let oldest = order.removeFirst()
+                if let file = files.removeValue(forKey: oldest) { dropped.append(file) }
+            }
+            return dropped
+        }
     }
 
     private static let held = Mutex(Held())
@@ -34,28 +53,14 @@ package enum WorkspaceHostSaid {
         var template = Array((NSTemporaryDirectory() + "/rv-host-said-XXXXXX").utf8CString)
         let fd = mkstemp(&template)
         guard fd >= 0 else { return nil }
-        let path = String(cString: template)
+        let path = String(nulTerminated: template)
         unlink(path)
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         return fd
     }
 
     static func keep(_ fd: Int32, for pid: pid_t) {
-        let dropped = held.withLock { state -> [Int32] in
-            var dropped: [Int32] = []
-            // A pid used again: the earlier host's file goes.
-            if let earlier = state.files.removeValue(forKey: pid) {
-                state.order.removeAll { $0 == pid }
-                dropped.append(earlier)
-            }
-            state.order.append(pid)
-            state.files[pid] = fd
-            while state.order.count > kept {
-                let oldest = state.order.removeFirst()
-                if let file = state.files.removeValue(forKey: oldest) { dropped.append(file) }
-            }
-            return dropped
-        }
+        let dropped = held.withLock { $0.keep(fd, for: pid) }
         dropped.forEach { _ = close($0) }
     }
 

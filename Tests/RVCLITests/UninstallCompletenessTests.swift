@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import Testing
+import RVAnalytics
 import RVDomain
 import RVIsolation
 import RVPolicy
@@ -583,6 +584,46 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
         }
     }
 
+    /// The one-key reason goes out as the person who was here, or not at
+    /// all: analytics is read before a purge takes the opt-out and the id
+    /// away, and nothing is written back into the folder it deleted.
+    @Test(arguments: [true, false])
+    func theLeaveReasonAfterAPurgeRespectsTheOptOutAndLeavesNothing(enabled: Bool) async throws {
+        let sink = LeaveSink()
+        try withTempHome { home, layout, launchctl in
+            try writeUserData(layout)
+            let config = URL(fileURLWithPath: layout.configDirectory, isDirectory: true)
+            try Data(#"{"analytics":{"enabled":\#(enabled)}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+            let paths = AnalyticsPaths(configDirectory: config)
+            try Data("the-id\n".utf8).write(to: paths.identityFile)
+            var environment = env(home: home, launchctl: launchctl)
+            environment.secretKeychain = RecordingSecretStore().writer
+            environment.leaveAnalytics = { home in
+                AnalyticsBootstrap.makeLive(
+                    productVersion: "0", sink: sink, createsIdentity: false, environment: ["HOME": home.rawValue])
+            }
+
+            let outcome = SetupRun.uninstall(
+                environment, purge: true, appearance: .pretty(colorOffPalette), askReason: { 2 })
+
+            #expect(outcome.exitCode == 0, "\(outcome.stdout)")
+            #expect(exists(layout.configDirectory) == false)
+        }
+        // Uninstall waits 5 s for the send; a busy test pool may need more.
+        for _ in 0..<300 where enabled && sink.ids.value.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(sink.ids.value == (enabled ? ["the-id"] : []))
+    }
+
+    /// No id on this machine: none is made to say goodbye with.
+    @Test func leavingNeverMakesAnAnalyticsID() throws {
+        try withTempHome { home, layout, _ in
+            let made = AnalyticsBootstrap.makeLive(
+                productVersion: "0", sink: LeaveSink(), createsIdentity: false, environment: ["HOME": home.path])
+            #expect(made == nil)
+            #expect(exists(layout.configDirectory) == false)
+        }
+    }
+
     /// Outside HOME (the runtime socket dir) the parent must resolve to itself.
     @Test func purgeRefusalOutsideHomeAcceptsARealPathAndRefusesALinkedOne() throws {
         try withTempHome { home, _, _ in
@@ -848,5 +889,14 @@ private func writeUserData(configDirectory: String) throws {
         #expect(script.contains("RVApprovals.app"))
         #expect(script.contains("_RVPacks.bundle"))
         #expect(script.contains("$HOME/.config/rv/models"))
+    }
+}
+
+/// The ids a leave reason was sent as.
+private struct LeaveSink: AnalyticsSink {
+    let ids = Locked<[String]>([])
+    func capture(_ payload: AnalyticsPayload) async -> AnalyticsDelivery {
+        ids.withLock { $0.append(payload.distinctID) }
+        return .accepted
     }
 }

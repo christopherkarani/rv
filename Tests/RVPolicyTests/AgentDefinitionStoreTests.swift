@@ -398,52 +398,10 @@ struct AgentDefinitionStoreTests {
             resourcePolicy: Self.resources()
         ).get()
         let named = try #require(
-            set.definition(id: AgentDefinitionID(rawValue: "claude"))
+            set.definition(id: AgentDefinitionID(unchecked: "claude"))
         )
         #expect(snapshot.definition.id != named.id)
         #expect(named.credentialBindings.isEmpty == false)
-    }
-
-    @Test func trustedRootIgnoresRequestProvidedHome() throws {
-        // The default file derives from the trusted host RV process
-        // configuration root only: the process environment's HOME under
-        // the owning-user threat model, not a kernel-derived account
-        // lookup. There is no overload accepting a HOME string, so
-        // contained agent request data cannot redirect it; this test pins
-        // the derivation.
-        if let home = HomeDirectory.process() {
-            #expect(
-                AgentDefinitionStore.defaultConfigFile()
-                    == RVPolicyPaths.agentDefinitionsFile(
-                        inConfigDir: RVPolicyPaths.configDirectory(home: home)
-                    )
-            )
-            #expect(
-                AgentDefinitionStore.defaultConfigFile()?.path.hasPrefix(home.rawValue) == true
-            )
-        } else {
-            #expect(AgentDefinitionStore.defaultConfigFile() == nil)
-            #expect(
-                AgentDefinitionStore.loadFromOperatorConfig(resourcePolicy: Self.resources())
-                    == .failure(.unsafeLocation)
-            )
-        }
-        // A fabricated HOME builds a different path that the store never
-        // consults on its own.
-        let evil = try #require(HomeDirectory(validating: "/tmp/rv-evil-home"))
-        #expect(
-            RVPolicyPaths.agentDefinitionsFile(
-                inConfigDir: RVPolicyPaths.configDirectory(home: evil)
-            ).path.hasPrefix("/tmp/rv-evil-home")
-        )
-        if HomeDirectory.process() != nil {
-            #expect(
-                AgentDefinitionStore.defaultConfigFile()
-                    != RVPolicyPaths.agentDefinitionsFile(
-                        inConfigDir: RVPolicyPaths.configDirectory(home: evil)
-                    )
-            )
-        }
     }
 
     @Test func uninstallArtifactsIncludeAgentDefinitions() {

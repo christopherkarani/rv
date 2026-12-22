@@ -281,7 +281,7 @@ struct AllowOnceLedgerTests {
     @Test func rowsProjectDenyRuleID() throws {
         var denied = Self.record(
             kind: .pending, hash: "p", expiresAt: Self.epoch.addingTimeInterval(60))
-        denied.ruleID = RuleID(pack: PackID(rawValue: "core.git"), pattern: "reset-hard")
+        denied.ruleID = RuleID(pack: PackID(unchecked: "core.git"), pattern: "reset-hard")
         let rows = AllowOnceLedger.rows(records: [denied], now: Self.epoch)
         #expect(rows.map(\.ruleID) == [denied.ruleID])
     }
@@ -408,7 +408,7 @@ private extension AllowOnceLedgerTests {
             ruleID: nil,
             createdAt: createdAt,
             expiresAt: expiresAt,
-            payloadDigest: payloadDigest.map(ContentPayloadDigest.init(rawValue:))
+            payloadDigest: payloadDigest.map(ContentPayloadDigest.init(unchecked:))
         )
     }
 }

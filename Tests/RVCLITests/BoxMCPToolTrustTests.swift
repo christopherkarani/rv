@@ -6,7 +6,7 @@ import Testing
 @Suite("Box MCP tool trust")
 struct BoxMCPToolTrustTests {
     private func configuration() throws -> MCPConfiguration {
-        try MCPConfiguration(servers: [
+        MCPConfiguration(servers: [
             MCPServerDefinition(name: "wax", command: "/Users/me/.local/bin/wax-mcp", tools: MCPToolPolicy(ask: ["*"])),
             MCPServerDefinition(name: "done", command: "/Users/me/bin/done", tools: MCPToolPolicy(allow: ["*"])),
             MCPServerDefinition(name: "fetch", command: "npx", tools: MCPToolPolicy(ask: ["*"])),

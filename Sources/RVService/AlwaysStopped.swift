@@ -34,17 +34,17 @@ package enum AlwaysStopped {
               ObserveCatastrophe.isCatastrophic(result, command: request.command.rawValue, home: home) == false
         else { return result }
         guard let parts = ObserveFloor.catastropheSegments(request.command, inTime: { HookCutoff.passed == false }) else {
-            return HookCutoff.result
+            return VerdictFloor.hold(result, HookCutoff.result)
         }
         for part in [request.command.rawValue] + parts where part.isEmpty == false {
-            guard HookCutoff.passed == false else { return HookCutoff.result }
+            guard HookCutoff.passed == false else { return VerdictFloor.hold(result, HookCutoff.result) }
             var inner = request
             inner.command = ShellCommand(rawValue: part)
             inner.enabledPacks += off
             let verdict = read(inner)
             guard ObserveCatastrophe.isCatastrophic(verdict, command: part, home: home) else { continue }
-            return EvaluationResult(
-                outcome: verdict.outcome, matchingView: result.matchingView, analysis: verdict.analysis)
+            return VerdictFloor.hold(result, EvaluationResult(
+                outcome: verdict.outcome, matchingView: result.matchingView, analysis: verdict.analysis))
         }
         return result
     }

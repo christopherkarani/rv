@@ -223,7 +223,10 @@ struct RuntimeResourceManifest: Sendable, Equatable {
 
 /// Which policy grant broke staging. The detail names the
 /// operator-authored item only, never host paths or errno text.
-enum ResourceStagingError: Error, Sendable, Equatable {
+enum ResourceStagingError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `detail`, never the case name.
+    var description: String { detail }
+
     case privateHome
     case executableLink(name: String)
     case credential(destination: String)

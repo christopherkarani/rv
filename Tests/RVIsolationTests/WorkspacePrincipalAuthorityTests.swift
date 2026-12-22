@@ -20,7 +20,7 @@ private struct PrincipalAuthorityHarness {
         let runtime = RuntimeSessionID()
         instance = AgentInstance(
             id: AgentInstanceID(), owner: OwnerPrincipal.current(),
-            definitionID: AgentDefinitionID(rawValue: "test"),
+            definitionID: AgentDefinitionID(unchecked: "test"),
             definitionRevision: AgentDefinitionRevision(digestHex: String(repeating: "a", count: 64)),
             workspaceSessionID: workspace, runtimeSessionID: runtime,
             executableEvidence: .none, assurance: .launchObserved,

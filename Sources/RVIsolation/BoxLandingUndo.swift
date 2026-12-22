@@ -6,9 +6,9 @@ import Glibc
 import Foundation
 
 /// `rv undo` for a landing: the project goes back to how it was before the
-/// box's work landed. What the box added moves to a new trash entry (so an
-/// edit you made since is not lost either), and the project's own copies
-/// kept in `before/` go back in place.
+/// box's work landed. What the box added or changed goes to a new trash
+/// entry as it is now (so an edit you made since is not lost either), and
+/// the project's own copies kept in `before/` go back in place.
 ///
 /// Every write goes through folder descriptors opened `O_NOFOLLOW`
 /// (``BoxFolder``), so a link the box landed can't steer a restore outside
@@ -34,25 +34,27 @@ public enum BoxLandingUndo {
         let project = record.project
         let before = entry + "/" + BoxLandingManifest.beforeFolder
         var after: BoxTrashEntry?
+        // `relative` as it is now, copied to the trash before it goes.
+        func keepAfter(_ relative: String) -> Bool {
+            if after == nil, case .success(let made) = trash.makeEntry(from: project, now: now) { after = made }
+            guard let after else { return false }
+            return BoxHomecomingApply.copy(
+                relative, from: project, to: after.path + "/" + BoxTrash.copiesFolder, as: relative,
+                folders: .private, replacing: false)
+        }
         // What the box added: copied to the trash, then removed.
         for relative in manifest.added {
             guard BoxHomecomingScan.entry(at: project + "/" + relative) != nil else { continue }
-            if after == nil {
-                guard case .success(let made) = trash.makeEntry(from: project, now: now) else {
-                    return .failed(path: relative)
-                }
-                after = made
-            }
-            guard let after,
-                BoxHomecomingApply.copy(
-                    relative, from: project, to: after.path + "/" + BoxTrash.copiesFolder, as: relative,
-                    folders: .private, replacing: false),
-                BoxHomecomingApply.removeName(relative, boxRoot: project)
+            guard keepAfter(relative), BoxHomecomingApply.removeName(relative, boxRoot: project)
             else { return .failed(path: relative) }
         }
-        // Your copies back in place; missing folders made 0755.
+        // Your copies back in place, over what is there once the trash has
+        // it; missing folders made 0755.
         let made = BoxFolder.Made()
         for relative in manifest.restored {
+            if BoxHomecomingScan.entry(at: project + "/" + relative) != nil, keepAfter(relative) == false {
+                return .failed(path: relative)
+            }
             guard BoxHomecomingApply.copy(
                 relative, from: before, to: project, as: relative, folders: .like(before), replacing: true, made: made)
             else { return .failed(path: relative) }

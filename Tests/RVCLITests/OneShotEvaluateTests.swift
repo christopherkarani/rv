@@ -413,6 +413,7 @@ struct OneShotEvaluateClientTests {
 /// Runs `body` with `RV_HOOK_WHEN_DOWN=deny`, whatever the developer's own
 /// environment says (SPEC build 29: unset runs a call rvd never answered).
 private func whenDownDeny<T>(_ body: () async throws -> T) async rethrows -> T {
-    try await CLIProcess.$context.withValue(
-        CLIProcess.Context(environment: [HookWhenDown.environmentKey: "deny"]), operation: body)
+    try await CLIProcess.$context.withValue(CLIProcess.Context(environment: [HookWhenDown.environmentKey: "deny"])) {
+        try await body()
+    }
 }

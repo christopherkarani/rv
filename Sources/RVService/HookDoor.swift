@@ -354,6 +354,17 @@ final class FirstAnswer<Value: Sendable>: Sendable {
     private enum Slot {
         case open(CheckedContinuation<Value, Never>?)
         case answered(Value)
+
+        /// The answer when there is one; otherwise `waiter` waits for it.
+        mutating func wait(_ waiter: CheckedContinuation<Value, Never>) -> Value? {
+            switch self {
+            case .answered(let value):
+                return value
+            case .open:
+                self = .open(waiter)
+                return nil
+            }
+        }
     }
 
     private let slot = Mutex(Slot.open(nil))
@@ -369,15 +380,7 @@ final class FirstAnswer<Value: Sendable>: Sendable {
 
     func value() async -> Value {
         await withCheckedContinuation { continuation in
-            let ready: Value? = slot.withLock { slot in
-                switch slot {
-                case .answered(let value):
-                    return value
-                case .open:
-                    slot = .open(continuation)
-                    return nil
-                }
-            }
+            let ready: Value? = slot.withLock { $0.wait(continuation) }
             if let ready { continuation.resume(returning: ready) }
         }
     }

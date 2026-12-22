@@ -67,7 +67,7 @@ extension GatedEvaluate {
         if HostStopList.cantRead(result) || judged.result.decision != .allow,
            let cwd, let place = LeanStops.unreadPlace(command, cwd: cwd, home: home)
         {
-            kept += LeanStops.projectCopies(place)
+            kept += LeanStops.projectCopies(place, for: command, readings: judged.result.headReadings)
         }
         _ = UndoHookPoint.keepFirst(kept, command: request.command, host: host, home: home, isPeek: isPeek)
         let wouldBe = result.decision == .allow ? judged.result : result

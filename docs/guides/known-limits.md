@@ -281,6 +281,11 @@ characters where it may run, such as a long JSON body given to `curl
 - **Search tools:** a search with no explicit path (Claude `Grep`/`Glob`,
   Cursor `Grep`) scans the working directory and can match inside
   non-ignored secret files there; rv does not read file contents.
+- **`rv observe on` protects nothing.** While it is on every command runs,
+  including ones that read your secret files, change rv's own files or stop
+  `rvd`, and commands run unchecked when `rvd` does not answer in time. Only
+  you can turn it on (Touch ID or password). The next items are about one
+  agent on observe (`rv host mode <host> observe`), which keeps a floor.
 - **Observe mode's protection of `rvd` is lexical.** It raises the bar on
   stopping or replacing `rvd` but does not catch `kill` by a numeric pid,
   interpreter or script forms, or a renamed `launchctl`. A command whose
@@ -414,8 +419,8 @@ characters where it may run, such as a long JSON body given to `curl
   `Rscript`, `tclsh`, `pwsh`).
   Once `rvd` is absent, an observe host lets calls run unchecked, rv's
   config and wiring included. Running `rvd` in the system domain, where a
-  process running as you cannot stop it, is future work; use enforce
-  where that matters.
+  process running as you cannot stop it, is future work; keep the host on
+  `block` where that matters.
 - **Observe sends some everyday commands to Terminal.** The floor above
   cannot tell a tool's generated setup code from an attacker's, so
   `eval "$(tool …)"` always goes to Terminal, and so does any other

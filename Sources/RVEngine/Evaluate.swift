@@ -24,12 +24,9 @@ public func evaluate<E: PatternEngine>(
             compiled: compiled, patternBudget: &budget, floorUnresolved: true, memo: &memo
         )
     }
-    // `pu\sh` is judged as `push` too; only a deny of that reading counts.
-    return resolvingSpellings(gated(request), command: request.command) { resolved in
-        var inner = request
-        inner.command = resolved
-        return gated(inner)
-    }
+    // `pu\sh` is judged as `push` too, and what runs inside `$( )` and
+    // backticks is judged as a command of its own; each only tightens.
+    return judgingHiddenCommands(request, door: gated)
 }
 
 extension EvaluationRequest {
@@ -168,56 +165,36 @@ private func scanPacks<E: PatternEngine>(
         return .quickRejected(matchingView)
     }
 
-    var attempts = 0
-    let budget = request.budget?.maxPatternAttempts
     // A search the pattern budget cut short never decides alone: every other
     // rule still runs, any deny wins, and only an otherwise-allow verdict
     // becomes indeterminate.
-    var exhausted = false
+    var state = PackScanState(attemptCap: request.budget?.maxPatternAttempts, patternBudget: patternBudget)
+    defer { patternBudget = state.patternBudget }
 
     let segments = memo.segments(of: matchingView.rawValue)
     var judged: [JudgedSegment] = []
     if segments.count > 1 {
         for segment in segments {
-            var ranPacks = Set<PackID>()
-            let result = evaluateSingle(
-                segment,
-                compiled: compiled,
-                enabledIDs: request.enabledPacks,
-                engine: engine,
-                attempts: &attempts,
-                budget: budget,
-                patternBudget: &patternBudget,
-                exhausted: &exhausted,
-                ranPacks: &ranPacks
-            )
-            if let result, isTerminal(result.outcome) {
-                return .terminal(withMatchingView(result, matchingView), singleSegment: false, exhausted: exhausted)
+            let scan = evaluateSingle(
+                segment, compiled: compiled, enabledIDs: request.enabledPacks, engine: engine, state: &state)
+            if let result = scan.result, isTerminal(result.outcome) {
+                return .terminal(withMatchingView(result, matchingView), singleSegment: false, exhausted: state.exhausted)
             }
-            judged.append(JudgedSegment(text: segment, ranPacks: ranPacks))
+            judged.append(JudgedSegment(text: segment, ranPacks: scan.ranPacks))
         }
     }
 
-    var fullViewRanPacks = Set<PackID>()
-    if let result = evaluateSingle(
-        matchingView.rawValue,
-        compiled: compiled,
-        enabledIDs: request.enabledPacks,
-        engine: engine,
-        attempts: &attempts,
-        budget: budget,
-        patternBudget: &patternBudget,
-        exhausted: &exhausted,
-        ranPacks: &fullViewRanPacks,
-        segments: judged
-    ) {
-        let viewed = withMatchingView(result, matchingView)
-        if isTerminal(result.outcome) {
-            return .terminal(viewed, singleSegment: segments.count <= 1, exhausted: exhausted)
-        }
-        return .open(viewed, exhausted: exhausted)
+    let whole = evaluateSingle(
+        matchingView.rawValue, compiled: compiled, enabledIDs: request.enabledPacks, engine: engine,
+        state: &state, segments: judged)
+    guard let result = whole.result else {
+        return .open(EvaluationResult(outcome: .plain, matchingView: matchingView), exhausted: state.exhausted)
     }
-    return .open(EvaluationResult(outcome: .plain, matchingView: matchingView), exhausted: exhausted)
+    let viewed = withMatchingView(result, matchingView)
+    if isTerminal(result.outcome) {
+        return .terminal(viewed, singleSegment: segments.count <= 1, exhausted: state.exhausted)
+    }
+    return .open(viewed, exhausted: state.exhausted)
 }
 
 /// A pack deny ends the scan, but the same command may also read a secret
@@ -235,6 +212,19 @@ private func scanPacks<E: PatternEngine>(
 /// a hit only the secret-scan view or a pager assignment reveals, or rv's
 /// own config folder pins.
 private func pinBehindPackDeny(
+    _ result: EvaluationResult,
+    command: ShellCommand,
+    singleSegment: Bool,
+    secretPaths: SecretPathDecider,
+    memo: inout EvaluationMemo
+) -> EvaluationResult {
+    VerdictFloor.hold(
+        result,
+        proposedPinBehindPackDeny(
+            result, command: command, singleSegment: singleSegment, secretPaths: secretPaths, memo: &memo))
+}
+
+private func proposedPinBehindPackDeny(
     _ result: EvaluationResult,
     command: ShellCommand,
     singleSegment: Bool,
@@ -298,14 +288,13 @@ private func secretBehind(
 /// archives first, `dd if=` reads, `mv` moves the secret somewhere
 /// readable) gives way to the `core.secrets` pin.
 private func destroysWithoutCopying(_ ruleID: RuleID, command: ShellCommand) -> Bool {
-    guard ruleID.pack == PackID(rawValue: "core.filesystem") else { return false }
-    let name = ruleID.pattern
-    if name.hasPrefix("find-delete-") {
+    let effects = RuleEffect.of(ruleID)
+    guard effects.contains(.destroysOperandOnly) else { return false }
+    if effects.contains(.findSelectsOperand) {
         // `-exec`/`-ok` run another command on what find selects.
         return ["-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls"].allSatisfy { command.rawValue.contains($0) == false }
     }
-    return name.hasPrefix("rm-") || name.hasPrefix("unlink-") || name.hasPrefix("shred-")
-        || name.hasPrefix("truncate-zero-")
+    return true
 }
 
 /// rv's own config folder: deleting or writing it behind a pack deny is
@@ -340,7 +329,7 @@ extension SecretPathDecider {
     /// unquoted option value or a redirect that hits never qualifies. The
     /// caller adds the single-segment condition.
     fileprivate func isGlobOnlyQueryOperand(_ command: ShellCommand, deniedBy ruleID: RuleID) -> Bool {
-        guard ruleID.pack.rawValue.hasPrefix("database.") else { return false }
+        guard ruleID.pack.isIn(namespace: "database") else { return false }
         guard let shellWords = queryWords(command.rawValue) else { return false }
         let words = shellWords[...]
         guard let head = words.first, head.redirect == false,
@@ -522,7 +511,8 @@ private func isShellAssignment(_ word: String) -> Bool {
 /// indeterminate already stands on its own.
 private func floorExhaustion(_ exhausted: Bool, _ result: EvaluationResult) -> EvaluationResult {
     guard exhausted, result.decision == .allow else { return result }
-    return EvaluationResult(outcome: .indeterminate(.budgetExhausted), matchingView: result.matchingView)
+    return VerdictFloor.hold(
+        result, EvaluationResult(outcome: .indeterminate(.budgetExhausted), matchingView: result.matchingView))
 }
 
 /// An allowed `rv` invocation that weakens rv is indeterminate: the owner
@@ -534,18 +524,19 @@ private func floorSelfProtection(
     // An `rv` command that weakens rv keeps its floor (`$'env' rv
     // uninstall` also reads as `pkill rv`); stopping rvd by hand is a deny.
     guard memo.weakensPolicy(command) else {
-        return RVDStopGuard.deny(command, matchingView: result.matchingView) ?? result
+        return RVDStopGuard.deny(command, matchingView: result.matchingView).map { VerdictFloor.hold(result, $0) }
+            ?? result
     }
-    return EvaluationResult(
+    return VerdictFloor.hold(result, EvaluationResult(
         outcome: .indeterminate(.selfProtection),
         matchingView: result.matchingView
-    ).causedBy(SelfProtectionGuard.cause(command))
+    ).causedBy(SelfProtectionGuard.cause(command)))
 }
 
 private func withMatchingView(_ result: EvaluationResult, _ matchingView: MatchingView) -> EvaluationResult {
     var copy = result
     copy.matchingView = matchingView
-    return copy
+    return VerdictFloor.hold(result, copy)
 }
 
 /// Returns whether `core.git` and `core.filesystem` snapshots are present and whether each required compiled rule is present in `compiled` when that rule exists on a snapshot.
@@ -614,21 +605,55 @@ private struct JudgedSegment {
     var ranPacks: Set<PackID>
 }
 
+/// What one pack scan carries from view to view: attempts against the
+/// optional attempt cap, the pattern work budget, and whether any search ran
+/// out of it. One value instead of four `inout` counters, so the segment
+/// pass and the full-view pass visibly share the same spend.
+private struct PackScanState {
+    let attemptCap: Int?
+    var patternBudget: PatternBudget
+    var attempts = 0
+    var exhausted = false
+
+    init(attemptCap: Int?, patternBudget: PatternBudget) {
+        self.attemptCap = attemptCap
+        self.patternBudget = patternBudget
+    }
+
+    /// Spends one pattern attempt; false once the cap is passed.
+    mutating func spendAttempt() -> Bool {
+        attempts += 1
+        guard let attemptCap else { return true }
+        return attempts <= attemptCap
+    }
+
+    mutating func search<E: PatternEngine>(_ engine: E, _ compiled: E.Compiled, in view: String) -> PatternSearch {
+        let found = engine.search(compiled, in: view, budget: &patternBudget)
+        if case .exhausted = found { exhausted = true }
+        return found
+    }
+}
+
+/// One view's verdict (nil: nothing matched) and the packs whose
+/// destructive rules ran on it (keyword hit, not skipped by a safe match).
+private struct SingleScan {
+    var result: EvaluationResult?
+    var ranPacks: Set<PackID> = []
+}
+
 private func evaluateSingle<E: PatternEngine>(
     _ view: String,
     compiled: CompiledPacks<E.Compiled>,
     enabledIDs: [PackID],
     engine: E,
-    attempts: inout Int,
-    budget: Int?,
-    patternBudget: inout PatternBudget,
-    exhausted: inout Bool,
-    ranPacks: inout Set<PackID>,
+    state: inout PackScanState,
     segments: [JudgedSegment] = []
-) -> EvaluationResult? {
+) -> SingleScan {
     if isDocumentationQuery(view) {
-        return nil
+        return SingleScan(result: nil)
     }
+    var ranPacks = Set<PackID>()
+    func ended(_ result: EvaluationResult?) -> SingleScan { SingleScan(result: result, ranPacks: ranPacks) }
 
     var remembered: RuleMatch?
     var lastSafe: SafeMatch?
@@ -645,14 +670,12 @@ private func evaluateSingle<E: PatternEngine>(
 
         var skippedBySafe = false
         for named in pack.safe {
-            attempts += 1
-            if let budget, attempts > budget {
-                return EvaluationResult(outcome: .indeterminate(.budgetExhausted))
+            guard state.spendAttempt() else {
+                return ended(EvaluationResult(outcome: .indeterminate(.budgetExhausted)))
             }
-            switch engine.search(named.compiled, in: view, budget: &patternBudget) {
+            switch state.search(engine, named.compiled, in: view) {
             case .exhausted:
                 // Never vouches: the pack's destructive rules still run.
-                exhausted = true
                 continue
             case .noMatch:
                 continue
@@ -679,15 +702,13 @@ private func evaluateSingle<E: PatternEngine>(
             if spanningOnly && !rule.spansSegments {
                 continue
             }
-            attempts += 1
-            if let budget, attempts > budget {
-                return EvaluationResult(outcome: .indeterminate(.budgetExhausted))
+            guard state.spendAttempt() else {
+                return ended(EvaluationResult(outcome: .indeterminate(.budgetExhausted)))
             }
             // firstMatch is the sole destructive hit test so span/matchedText cannot disagree with the hit.
             let range: Range<String.Index>
-            switch engine.search(rule.compiled, in: view, budget: &patternBudget) {
+            switch state.search(engine, rule.compiled, in: view) {
             case .exhausted:
-                exhausted = true
                 continue
             case .noMatch:
                 continue
@@ -717,12 +738,12 @@ private func evaluateSingle<E: PatternEngine>(
                 searchText: view
             )
             if rule.rule.severity.blocksByDefault {
-                return EvaluationResult(
+                return ended(EvaluationResult(
                     outcome: .deny(
                         Deny(ruleID: match.ruleID, reason: match.reason),
                         matched: match
                     )
-                )
+                ))
             }
             if remembered == nil {
                 remembered = match
@@ -731,10 +752,10 @@ private func evaluateSingle<E: PatternEngine>(
     }
 
     if let remembered {
-        return EvaluationResult(outcome: .hit(remembered, safe: lastSafe))
+        return ended(EvaluationResult(outcome: .hit(remembered, safe: lastSafe)))
     }
     if let lastSafe {
-        return EvaluationResult(outcome: .safeOnly(lastSafe))
+        return ended(EvaluationResult(outcome: .safeOnly(lastSafe)))
     }
-    return nil
+    return ended(nil)
 }

@@ -32,6 +32,9 @@ public func evaluateWithSemantics<E: PatternEngine>(
 /// door more than once for one call (the shell door's typed and
 /// alias-resolution passes) shares one memo so the parses and scans both
 /// passes need run once. Same packs and compiled packs on every pass.
+/// `judgesHiddenCommands: false` returns the written command's verdict
+/// alone, for a caller that tightens it further and then folds in the
+/// hidden commands itself (`judgingHiddenCommands`).
 public func evaluateWithSemantics<E: PatternEngine>(
     _ request: EvaluationRequest,
     packs: [PackSnapshot],
@@ -43,6 +46,7 @@ public func evaluateWithSemantics<E: PatternEngine>(
     filesystemProbe: (UnwrapOutcome) -> FilesystemAnalysisWorld = { _ in .unprobed },
     policy: EffectiveActionPolicy = .empty,
     patternBudget: PatternBudget = PatternBudget(),
+    judgesHiddenCommands: Bool = true,
     memo: inout EvaluationMemo
 ) -> EvaluationResult {
     var budget = patternBudget
@@ -74,12 +78,10 @@ public func evaluateWithSemantics<E: PatternEngine>(
             return judge(inner)
         }
     }
-    // `pu\sh` is judged as `push` too; only a deny of that reading counts.
-    return resolvingSpellings(door(request), command: request.command) { resolved in
-        var inner = request
-        inner.command = resolved
-        return door(inner)
-    }
+    guard judgesHiddenCommands else { return door(request) }
+    // `pu\sh` is judged as `push` too, and what runs inside `$( )` and
+    // backticks is judged as a command of its own; each only tightens.
+    return judgingHiddenCommands(request, door: door)
 }
 
 private func evaluateSemanticsOnce<E: PatternEngine>(

@@ -163,7 +163,8 @@ enum MCPFileLock {
         } catch {
             return nil
         }
-        let lock = open(
+        // unsafe: open gets the lock path as a C string that lives for the call.
+        let lock = unsafe open(
             configDirectory.appendingPathComponent(name).path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard lock >= 0 else { return nil }
         defer { close(lock) }

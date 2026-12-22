@@ -1,4 +1,5 @@
 import Foundation
+import RVIsolationCore
 
 extension SecretGateway.Entry {
     /// How the gateway spends an entry's value. The two modes share nothing,

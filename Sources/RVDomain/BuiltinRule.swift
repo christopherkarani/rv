@@ -27,7 +27,7 @@ public enum BuiltinRule: String, CaseIterable, Sendable {
     /// and prompts stop until the owner raises it or the day ends.
     case budgetSpent = "budget-spent"
 
-    static let pack = PackID(rawValue: "builtin.action")
+    static let pack = PackID(unchecked: "builtin.action")
 
     public var ruleID: RuleID { RuleID(pack: Self.pack, pattern: rawValue) }
 

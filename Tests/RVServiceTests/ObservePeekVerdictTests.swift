@@ -236,7 +236,7 @@ struct ObservePeekVerdictTests {
     func plainPeekSkipsPreview() async throws {
         let home = try guardHome(mode: "observe")
         defer { remove(home) }
-        let calls = UnfairLock(0)
+        let calls = Locked(0)
         let counting: @Sendable () -> AllowlistSnapshot = {
             calls.withLock { $0 += 1 }
             return AllowlistSnapshot(entries: [])

@@ -38,14 +38,16 @@ public enum MCPPersonTerminal {
         // O_NOCTTY: opening a tty here must never make it serve's
         // controlling terminal. O_NONBLOCK: a stopped or flow-controlled
         // terminal never holds up the gateway.
-        let fd = open(path, O_WRONLY | O_NOCTTY | O_CLOEXEC | O_NONBLOCK)
+        // unsafe: open gets the path as a C string; write is given the slice's own pointer and count, inside
+        // its closure.
+        let fd = unsafe open(path, O_WRONLY | O_NOCTTY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         guard isatty(fd) == 1 else { return false }
         let bytes = framed(line)
         var offset = 0
         while offset < bytes.count {
-            let wrote = bytes[offset...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+            let wrote = bytes[offset...].withUnsafeBytes { unsafe write(fd, $0.baseAddress, $0.count) }
             if wrote > 0 {
                 offset += wrote
             } else if wrote < 0, errno == EINTR {

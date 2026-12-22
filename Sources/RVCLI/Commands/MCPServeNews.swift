@@ -29,7 +29,7 @@ struct MCPServeNews: Sendable {
     static let firstRetry: TimeInterval = 60
     static let longestRetry: TimeInterval = 600
 
-    private struct State: Sendable {
+    fileprivate struct State: Sendable {
         var current: Current
         var stamp: [String]
         var switches: MCPSwitches
@@ -145,26 +145,7 @@ struct MCPServeNews: Sendable {
             return []
         }
         let swapped = KeySwaps.load(configDirectory: environment.configDirectory)
-        return state.withLock { state in
-            let old = state.current
-            let next = bound.configuration
-            var touched = Set<String>()
-            for server in next.servers {
-                let keys = server.keyNames
-                let rekeyed = keys.contains { name in
-                    state.swapped[name] != swapped[name] || old.secrets.secret(named: name) != secrets.secret(named: name)
-                }
-                if old.configuration.server(named: server.name) != server || rekeyed { touched.insert(server.name) }
-                if rekeyed { news.renewed.append(server.name) }
-            }
-            news.gone = state.known.filter { next.server(named: $0) == nil }.sorted()
-            state.known.subtract(news.gone)
-            state.waiting.subtract(news.gone)
-            if MCPRun.sameStoredConfiguration(old.configuration, next) == false { news.configuration = next }
-            state.current = Current(configuration: next, secrets: secrets)
-            state.swapped = swapped
-            return touched
-        }
+        return state.withLock { $0.take(bound.configuration, secrets: secrets, swapped: swapped, news: &news) }
     }
 
     /// Whether a server that is down is tried again now. One that runs
@@ -173,16 +154,7 @@ struct MCPServeNews: Sendable {
         if server.remote == nil, PathText.lastComponent(server.command) == "docker" {
             guard dockerIsUp() else { return false }
         }
-        return state.withLock { state in
-            guard let retry = state.retries[server.name] else {
-                state.retries[server.name] = (now.addingTimeInterval(Self.firstRetry), Self.firstRetry)
-                return false
-            }
-            guard now >= retry.at else { return false }
-            let wait = min(retry.wait * 2, Self.longestRetry)
-            state.retries[server.name] = (now.addingTimeInterval(wait), wait)
-            return true
-        }
+        return state.withLock { $0.due(server.name, now: now) }
     }
 
     private func postpone(_ name: String, now: Date) {
@@ -222,5 +194,43 @@ enum MCPDocker {
     static let isUp: @Sendable () -> Bool = {
         let own = CLIProcess.home().map { ["\($0.rawValue)/.docker/run/docker.sock"] } ?? []
         return (own + ["/var/run/docker.sock"]).contains { if case .serving = RvdInstanceProbe.probeSocket($0) { true } else { false } }
+    }
+}
+
+extension MCPServeNews.State {
+    /// Takes the configuration just read: the servers whose setup or key
+    /// changed, with the renewed and gone ones added to `news`.
+    mutating func take(
+        _ next: MCPConfiguration, secrets: SecretsConfiguration, swapped: [String: String],
+        news: inout MCPGatewayRuntime.News
+    ) -> Set<String> {
+        let old = current
+        var touched = Set<String>()
+        for server in next.servers {
+            let rekeyed = server.keyNames.contains { name in
+                self.swapped[name] != swapped[name] || old.secrets.secret(named: name) != secrets.secret(named: name)
+            }
+            if old.configuration.server(named: server.name) != server || rekeyed { touched.insert(server.name) }
+            if rekeyed { news.renewed.append(server.name) }
+        }
+        news.gone = known.filter { next.server(named: $0) == nil }.sorted()
+        known.subtract(news.gone)
+        waiting.subtract(news.gone)
+        if MCPRun.sameStoredConfiguration(old.configuration, next) == false { news.configuration = next }
+        current = MCPServeNews.Current(configuration: next, secrets: secrets)
+        self.swapped = swapped
+        return touched
+    }
+
+    /// Whether a down server is tried again now; the wait doubles each time.
+    mutating func due(_ name: String, now: Date) -> Bool {
+        guard let retry = retries[name] else {
+            retries[name] = (now.addingTimeInterval(MCPServeNews.firstRetry), MCPServeNews.firstRetry)
+            return false
+        }
+        guard now >= retry.at else { return false }
+        let wait = min(retry.wait * 2, MCPServeNews.longestRetry)
+        retries[name] = (now.addingTimeInterval(wait), wait)
+        return true
     }
 }

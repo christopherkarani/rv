@@ -622,7 +622,7 @@ actor WorkspaceOperatorCeremonyService {
         switch description.target {
         case .named:
             guard let rawID = description.definitionID,
-                AgentDefinitionID(validating: rawID) != nil,
+                let definitionID = AgentDefinitionID(rawValue: rawID),
                 let revisionHex = description.revisionDigest,
                 isLowerHex64(revisionHex),
                 description.expectedDigest == nil
@@ -637,7 +637,7 @@ actor WorkspaceOperatorCeremonyService {
                 intentDigestHex: description.intentDigestHex,
                 kind: .launchAgent,
                 definition: WorkspaceOperationDefinitionBinding(
-                    definitionID: AgentDefinitionID(rawValue: rawID),
+                    definitionID: definitionID,
                     revision: AgentDefinitionRevision(digestHex: revisionHex)))
         case .custom:
             guard description.definitionID == nil,

@@ -632,7 +632,6 @@ func hookWithoutServiceTransport_stopsByDefault(host: HookHost) async throws {
 }
 
 @Test func hookOpenClawResetHard_encodesAskDeny() async throws {
-    let command = ShellCommand(rawValue: "git reset --hard")
     let wire = try await runHook(
         stdin: try hostFixture("openclaw", "deny-git-reset-hard.json"),
         host: .openclaw
@@ -680,7 +679,6 @@ func hookWithoutServiceTransport_stopsByDefault(host: HookHost) async throws {
 }
 
 @Test func hookHermesResetHard_encodesAskDeny() async throws {
-    let command = ShellCommand(rawValue: "git reset --hard")
     let wire = try await runHook(
         stdin: try hostFixture("hermes", "deny-git-reset-hard.json"),
         host: .hermes

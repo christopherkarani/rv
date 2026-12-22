@@ -25,7 +25,7 @@ enum SafetyRun {
         } else {
             authorization = try await OwnerConfirmation.require(summary)
         }
-        try await ConfigChangeAudit.$authorization.withValue(authorization) {
+        try ConfigChangeAudit.$authorization.withValue(authorization) {
             try SafetyStore(
                 configDirectory: RVPolicyPaths.configDirectory(home: home)
             ).saveMachine(level)

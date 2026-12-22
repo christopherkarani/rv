@@ -43,9 +43,11 @@ enum DarwinFrameIO {
         var data = Data(count: count)
         var offset = 0
         while offset < count {
-            let n = data.withUnsafeMutableBytes { buf -> Int in
+            // unsafe: `base + offset` stays inside the buffer because the loop runs only while offset <
+            // count, and the closure's buffer outlives the syscall.
+            let n = unsafe data.withUnsafeMutableBytes { buf -> Int in
                 guard let base = buf.baseAddress else { return -1 }
-                return Darwin.recv(fd, base + offset, count - offset, 0)
+                return unsafe Darwin.recv(fd, base + offset, count - offset, 0)
             }
             if n < 0 {
                 if errno == EINTR { continue }
@@ -67,10 +69,12 @@ enum DarwinFrameIO {
 
     static func sendAll(fd: Int32, data: Data) throws {
         var offset = 0
-        try data.withUnsafeBytes { buf in
+        // unsafe: `base + offset` stays inside the buffer because the loop runs only while offset < count,
+        // and the closure's buffer outlives the syscall.
+        unsafe try data.withUnsafeBytes { buf in
             guard let base = buf.baseAddress else { throw DarwinFrameError.eof }
             while offset < data.count {
-                let n = Darwin.send(fd, base + offset, data.count - offset, sendFlags)
+                let n = unsafe Darwin.send(fd, base + offset, data.count - offset, sendFlags)
                 if n < 0 {
                     if errno == EINTR { continue }
                     throw DarwinFrameError.eof
@@ -90,8 +94,10 @@ enum DarwinFrameIO {
         }
         path.withCString { cString in
             withUnsafeMutablePointer(to: &addr.sun_path) { sunPath in
-                let dest = UnsafeMutableRawPointer(sunPath).assumingMemoryBound(to: CChar.self)
-                _ = Darwin.strncpy(dest, cString, maxPath - 1)
+                // unsafe: the guard above ensures path bytes + NUL fit in sun_path, and strncpy copies at
+                // most maxPath - 1 bytes into the zeroed sun_path, so it stays in bounds and NUL-terminated.
+                let dest = unsafe UnsafeMutableRawPointer(sunPath).assumingMemoryBound(to: CChar.self)
+                _ = unsafe Darwin.strncpy(dest, cString, maxPath - 1)
             }
         }
         return addr
@@ -101,13 +107,15 @@ enum DarwinFrameIO {
     static func peerUID(fd: Int32) -> uid_t? {
         var uid: uid_t = 0
         var gid: gid_t = 0
-        guard Darwin.getpeereid(fd, &uid, &gid) == 0 else { return nil }
+        // unsafe: `&` passes pointers to locals (`gid`, `uid`) that outlive the call.
+        guard unsafe Darwin.getpeereid(fd, &uid, &gid) == 0 else { return nil }
         return uid
     }
 
     static func ignorePipe(_ fd: Int32) {
         var one: Int32 = 1
-        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        // unsafe: `&` passes pointers to locals (`one`) that outlive the call.
+        _ = unsafe Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
     }
 }
 
@@ -201,8 +209,10 @@ public final class UnixSocketListener: Sendable {
         let fd = try DarwinFrameIO.openStream()
         var addr = try DarwinFrameIO.sockaddr(path: socketURL.path)
         let bindOK = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            // unsafe: sockaddr_un is layout-compatible with sockaddr for bind(2); the rebound pointer is used
+            // only inside the closure with the true struct size.
+            unsafe ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                unsafe Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         guard bindOK == 0 else {
@@ -357,8 +367,10 @@ final class DarwinEvaluateClient {
         let sock = try DarwinFrameIO.openStream()
         var addr = try DarwinFrameIO.sockaddr(path: path)
         let ok = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(sock, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            // unsafe: sockaddr_un is layout-compatible with sockaddr for connect(2); the rebound pointer is
+            // used only inside the closure with the true struct size.
+            unsafe ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                unsafe Darwin.connect(sock, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         guard ok == 0 else {

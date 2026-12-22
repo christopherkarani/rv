@@ -154,6 +154,8 @@ public enum AllowlistParseError: Error, Sendable, Equatable {
     case invalidDate(String)
     /// A `repo` that is not an absolute folder below `/`, or on a rule entry.
     case invalidRepo(String)
+    /// A masked-payload or invocation digest that is not 64 lowercase hex.
+    case invalidDigest(String)
 }
 
 /// Accepts T1 colon form or display slash form; stores canonical `RuleID`.
@@ -237,6 +239,11 @@ public enum AllowlistTOML {
         return blocks.filter { $0.contains("[[allow]]") }
     }
 
+    private static func digest(_ text: String) throws(AllowlistParseError) -> ContentPayloadDigest {
+        guard let digest = ContentPayloadDigest(rawValue: text) else { throw AllowlistParseError.invalidDigest(text) }
+        return digest
+    }
+
     private static func parseBlock(_ block: String) throws -> AllowlistEntry {
         var rule: String?
         var exact: String?
@@ -308,8 +315,8 @@ public enum AllowlistTOML {
             reason: trimmedReason,
             addedAt: addedAt,
             expiresAt: expiresAt,
-            maskedPayloadDigest: payloadDigest.map(ContentPayloadDigest.init(rawValue:)),
-            invocationDigest: invocationDigest.map(ContentPayloadDigest.init(rawValue:)),
+            maskedPayloadDigest: try payloadDigest.map(Self.digest),
+            invocationDigest: try invocationDigest.map(Self.digest),
             repo: repo
         )
     }

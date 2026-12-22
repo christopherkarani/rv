@@ -12,7 +12,10 @@ produced by a run on Linux.
 
 When rv cannot decide, the hook blocks the call or, in one Claude Code
 case below, asks you through Claude Code's own prompt. It never quietly
-allows it (unless the host is in observe mode, see below).
+allows it, unless you loosened rv yourself: under `rv observe on`, a call
+`rvd` cannot answer in time runs unchecked, and so does a call from an
+agent set to observe (`rv host mode <host> observe`) while `rvd` is
+absent. See [Try rv without stops](install.md#try-rv-without-stops).
 
 In Claude Code, when rv could not check a call at all (rvd not reachable,
 slow, or dropped the connection, or the rv process ran past 15 s), you
@@ -47,9 +50,10 @@ without the key or with `"hookAskWhenDown": true`, keeps the prompt.
 Any other value (`"false"`, `0`, `null` and so on) blocks, and so does a
 file rv cannot use (a symlink, unreadable, not a regular file, over
 1 MiB, `NaN` or `Infinity`, or not one valid JSON object without
-duplicate keys). `"hookAskWhenDown"` affects only this Claude Code prompt. In
-observe mode it does not stop an unreachable `rvd` from letting calls
-run unchecked; only `RV_HOOK_WHEN_DOWN=deny` does that.
+duplicate keys). `"hookAskWhenDown"` affects only this Claude Code prompt.
+For an agent set to observe it does not stop an unreachable `rvd` from
+letting calls run unchecked; only `RV_HOOK_WHEN_DOWN=deny` does that.
+Neither changes `rv observe on`; turn that off with `rv observe off`.
 
 The call is blocked instead, with the daemon message, when any of these
 holds:
@@ -101,6 +105,13 @@ so it answered with a stop rather than let the hook's own wait run out.
 A very long command (thousands of chained parts) can do this. Split it
 into shorter commands.
 
+**`rv is observing: rvd did not answer, so this ran unchecked. rv doctor shows why.`**
+**`RV observe mode: daemon unavailable, so this call was allowed without being checked or logged. Run `rv doctor`.`**
+The same `rvd` problem while you observe: the call ran instead of
+stopping. The first is `rv observe on`, the second one agent set to
+observe. Fix `rvd` as above, or guard again with `rv observe off` or
+`rv guard <host>`.
+
 **`✕ rv stopped this · rv was too slow to answer, so nothing ran`**
 **`rv did not answer within 15s; the daemon may be busy or stopped. Run `rv doctor`.`**
 `rvd` is busy or hung. The command was stopped (whatever
@@ -118,21 +129,27 @@ rv service restart
 An old `rvd` is still running after an upgrade. `rv service restart`;
 if that does not fix it, `rv setup`.
 
+**`✕ Stopped · rv's background service stopped or crashed`**
+**`✕ Stopped · rv lost its connection before it answered`**
+`rvd` went away while it was being asked. `rv service restart`; if it
+happens again, `rv doctor`.
+
 **`rv is not installed at <path>. Reinstall rv or run `rv setup`.`**
 **`rv at <path> could not be started: … Run `rv doctor`.`**
 **`rv exited with code N without a usable decision. Run `rv doctor`.`**
 The hook points at a binary that is gone or broken. Reinstall, then
 `rv setup`.
 
-**A deny with a six-character code**
-That is rv working. If you meant it, redeem the code once from your
-terminal: `rv unlock a1b2c3`. `rv why '<command>'` shows which
-pack and rule fired.
+**Any other `✕ Stopped · …`**
+That is rv working. If you meant the command, run it yourself in your own
+terminal; rv doesn't use codes. `rv why '<command>'` shows which rule
+stopped it and a safer way. `rv unlock` and `rv allow-once` do nothing but
+say this.
 
 ## `rv` commands refuse
 
-**`device-owner authentication required`** (seen) with
-**`… needs you at an interactive terminal while rvd is down (stdin and stdout must both be a terminal)`**
+**`Device-owner authentication required.`** with
+**`To …, rv needs you at an interactive terminal while rvd is down (stdin and stdout must both be a terminal)`**
 You ran a loosening command (`rv host mode … off`, `rv uninstall`, …)
 from a script or an agent's shell while `rvd` was down. Run it yourself
 in a terminal, or `rv setup` first.
@@ -142,7 +159,7 @@ SSH-key-only users and root in containers often have a locked password
 (`passwd -S` shows `L` or `NP`). rv says so instead of prompting. Set a
 password with `sudo passwd $USER`.
 
-**`rv secrets set: could not store NAME (no secret store: …install libsecret-tools and a keyring such as gnome-keyring)`** (seen)
+**`✕ Could not store NAME (no secret store: …install libsecret-tools and a keyring such as gnome-keyring)`**
 Linux needs `secret-tool`, a D-Bus session bus and an unlocked keyring.
 Over SSH with no desktop session there is usually no unlocked keyring;
 use a source that does not need one (1Password, Vault, a cloud secret
@@ -150,11 +167,11 @@ manager) in `secrets.json`. A first `set` has already saved the
 definition: once a keyring is available, run the same command again, or
 `rv secrets add NAME`, to store the value.
 
-**`rv run: rv-isolation-exec is not installed beside rv, so the command cannot be started suspended until its placeholders are bound; reinstall rv`**
+**`✕ Rv-isolation-exec is not installed beside rv, so the command cannot be started suspended until its placeholders are bound; reinstall rv.`**
 Linux `rv run` needs the helper next to `rv` in `~/.local/bin`.
 Reinstall. A kernel older than 5.9 also cannot run it.
 
-**`rv run: the secrets gateway's peer check could not tell which process held a test connection here, …; refusing to launch`**
+**`✕ The secrets gateway's peer check could not tell which process held a test connection here, …; refusing to launch`**
 rv could not tell which process owns a connection, so it cannot bind
 placeholders to your command. On Linux this happens with `/proc`
 mounted `hidepid`, or in a different pid namespace. Run outside such a
@@ -162,7 +179,7 @@ container, or remount `/proc` without `hidepid`.
 
 ## The MCP gateway
 
-**`rv mcp serve: mcp.json was edited outside rv (no rv signature); review it, then run `rv mcp trust`; not launching MCP servers`**
+**`✕ mcp.json was edited outside rv (no rv signature); review it, then run `rv mcp trust`; not launching MCP servers`**
 Serve refuses to start anything because `mcp.json` changed outside rv
 (or was never signed). Read it, then `rv mcp trust`, then restart your
 MCP host.
@@ -173,7 +190,7 @@ On macOS, RVApprovals.app is missing from `~/Applications`: reinstall
 and run `rv setup`.
 
 **Serve refuses to start for other reasons** (each line begins
-`rv mcp serve:`):
+with `✕`):
 
 | Message | Fix |
 | --- | --- |
@@ -187,7 +204,7 @@ and run `rv setup`.
 | `mcp.json changed while it was being checked; not launching MCP servers` | Start the host again |
 | `rv cannot catch SIGINT, SIGTERM and SIGHUP here, so a signal would leave every MCP server running; not serving` | Linux only: rv could not set up how it hears signals (it needs one pipe, so usually rv is out of file descriptors). Close what holds them or raise the limit, then start the host again. Signals the parent left blocked are not the cause: serve unblocks the ones it handles |
 
-**`rv mcp: not starting MCP server <name>: sandbox: <name> needs a sandbox; add "sandbox" to its mcp.json entry`**
+**`[rv mcp] not starting MCP server <name>: sandbox: <name> needs a sandbox; add "sandbox" to its mcp.json entry`**
 (or `… stays off the network; list the hosts it needs in sandbox.hosts`)
 This host cages servers, and that server's entry has no `sandbox`, or
 `"sandbox": {}` (which defaults to network on). rv does not start that

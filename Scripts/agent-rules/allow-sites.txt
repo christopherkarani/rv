@@ -22,11 +22,13 @@ Sources/RVLaya/LayaJudge.swift 1 | advisory judge action below both risk thresho
 Sources/RVMCP/MCPConfiguration.swift 3 | owner allow globs for MCP tools; the strictest match wins; two are list enumerations
 Sources/RVMCP/MCPGatewayCore+Restart.swift 1 | audit record label for a call that ran without an ask; not the gate itself
 Sources/RVMCP/MCPGatewayCore+AskRoute.swift 1 | audit record label (`Call.policy`): a call that ran with no approval and no unasked ask; not the gate itself
-Sources/RVMCP/MCPGatewayCore.swift 4 | audit record labels: a call that ran with no approval needed, and rv's own tool search
+Sources/RVMCP/MCPGatewayCore+Client.swift 3 | audit record labels for a call that ran with no approval needed
+Sources/RVMCP/MCPGatewayCore+Upstream.swift 1 | audit record labels: a call that ran with no approval needed, and rv's own tool search
 Sources/RVMCP/MCPRemoteUpstream.swift 2 | URLSession response disposition; not a policy verdict
 Sources/RVPacks/PackJSON.swift 1 | coding key for a pack's allow examples; not a verdict
 Sources/RVPolicy/ManagedPolicy.swift 3 | managed MCP default with no rule (unknown is allow), owner allow globs (strictest wins), and an enumeration
-Sources/RVPolicy/PlainEnglishRuleCompiler.swift 2 | compiles the owner's own allow rule; the second checks a model's verdict against allow cue words
+Sources/RVPolicy/PlainEnglishRuleCompiler+Preview.swift 1 | checks a model's verdict against allow cue words; not a verdict
+Sources/RVPolicy/PlainEnglishRuleCompiler.swift 1 | compiles the owner's own allow rule
 Sources/RVPolicy/PolicyWorkspace.swift 1 | changeLiveRule refuses to remove an owner allow rule (returns nil, writes nothing); matches a verdict, never produces one
 Sources/RVPolicy/RulePinStore.swift 1 | the polarity of a rule the owner pinned
 Sources/RVPolicy/ShadowReviewRunner.swift 1 | hardAllow stays allow live; shadow review output cannot change it

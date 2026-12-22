@@ -3,6 +3,7 @@ import Foundation
 import Synchronization
 import Testing
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVTheme
 @testable import RVCLI
@@ -78,15 +79,15 @@ struct BudgetCommandTests {
     }
 
     /// `rv usage $20 a day` unquoted in zsh or bash arrives as `0 a day`.
-    /// A new daily line is weighed against today's raised line: $25 under
-    /// a $20 line raised by $10 today makes today $35, so it asks.
+    /// A new daily line is weighed against the saved line, not today's
+    /// raised one: $25 over a $20 line raised by $10 makes today $35, so it asks.
     @Test func aNewLineUnderTodaysRaiseStillAsksWhenItLiftsToday() {
         let day = SpendDay(year: 2026, month: 12, day: 21)
         let raised = SpendBudget(daily: .dollars(20), raise: SpendRaise(day: day, amount: .dollars(10)))
-        #expect(BudgetRun.needsOwner(.daily(.dollars(25)), current: raised, problem: nil, on: day))
-        #expect(BudgetRun.needsOwner(.daily(.dollars(15)), current: raised, problem: nil, on: day) == false)
-        #expect(BudgetRun.needsOwner(.daily(.dollars(25)), current: SpendBudget(daily: .dollars(20)), problem: nil, on: day))
-        #expect(BudgetRun.needsOwner(.daily(.dollars(25)), current: .none, problem: nil, on: day) == false)
+        #expect(BudgetRun.needsOwner(.daily(.dollars(25)), current: raised, problem: nil))
+        #expect(BudgetRun.needsOwner(.daily(.dollars(15)), current: raised, problem: nil) == false)
+        #expect(BudgetRun.needsOwner(.daily(.dollars(25)), current: SpendBudget(daily: .dollars(20)), problem: nil))
+        #expect(BudgetRun.needsOwner(.daily(.dollars(25)), current: .none, problem: nil) == false)
     }
 
     @Test func anAmountTheShellAteSaysTypeItWithoutDollar() {
@@ -160,6 +161,54 @@ struct BudgetCommandTests {
         let budget = world.budgetFile.load().budget
         #expect(budget.limit(on: SpendDay(year: 2026, month: 12, day: 20)) == .dollars(15))
         #expect(budget.limit(on: SpendDay(year: 2026, month: 12, day: 21)) == .dollars(5))
+    }
+
+    /// Today's raise ends at midnight, a daily line does not: a line above
+    /// the old one is the owner's, however high today's raise reaches.
+    @Test func aHigherLineUnderTodaysRaiseStillAsksTheOwner() async throws {
+        let scratch = try Scratch()
+        let world = Self.world(scratch)
+        let raised = SpendBudget(
+            daily: .dollars(20), raise: SpendRaise(day: SpendDay(year: 2026, month: 12, day: 20), amount: .dollars(30)))
+        #expect(world.budgetFile.save(raised))
+        let no = OwnerProbe(allow: false)
+        let out = await BudgetRun.change(.daily(.dollars(45)), world: world, requester: Self.owner, ink: Self.ink,
+                                         json: false, authenticate: no.check)
+        #expect(out.exitCode != 0)
+        #expect(no.summaries == ["raise your daily budget to $45"])
+        #expect(world.budgetFile.load().budget == raised)
+    }
+
+    /// The new line is what stops from tomorrow; today's raise still counts.
+    @Test func aLowerLineUnderTodaysRaiseSaysWhereTodayStops() async throws {
+        let scratch = try Scratch()
+        let world = Self.world(scratch)
+        #expect(world.budgetFile.save(SpendBudget(
+            daily: .dollars(20), raise: SpendRaise(day: SpendDay(year: 2026, month: 12, day: 20), amount: .dollars(30)))))
+        let out = await BudgetRun.change(.daily(.dollars(10)), world: world, requester: .unattended, ink: Self.ink,
+                                         json: false, authenticate: OwnerProbe(allow: false).check)
+        #expect(out.exitCode == 0)
+        #expect(out.stdout.contains("At $40  new commands, edits and prompts stop"), "\(out.stdout)")
+        #expect(out.stdout.contains("Today's raise ends at midnight. Then $10 a day."), "\(out.stdout)")
+    }
+
+    /// Every budget change is in the audit log, with who approved it.
+    @Test func budgetChangesAreAudited() async throws {
+        let scratch = try Scratch()
+        let world = Self.world(scratch)
+        #expect(world.budgetFile.save(SpendBudget(daily: .dollars(5))))
+        for change in [BudgetRun.Change.raise(.dollars(10)), .daily(.dollars(30)), .daily(.dollars(3)), .off] {
+            let out = await BudgetRun.change(change, world: world, requester: Self.owner, ink: Self.ink,
+                                             json: false, authenticate: OwnerProbe(allow: true).check)
+            #expect(out.exitCode == 0)
+        }
+        let events = AuditLedger(configDirectory: scratch.config).events().filter { $0.subject == "budget" }
+        #expect(events.map { $0.detail["direction"] } == ["loosening", "loosening", "tightening", "loosening"])
+        #expect(events.map { $0.detail["authorized_by"] } == ["test", "test", "none", "test"])
+        #expect(events.map { $0.detail["new"] } == [
+            "$5 a day, raised by $10 on 2026-12-20", "$30 a day, raised by $10 on 2026-12-20",
+            "$3 a day, raised by $10 on 2026-12-20", "off",
+        ])
     }
 
     @Test func aTeamBudgetDoesNotChangeHere() async throws {

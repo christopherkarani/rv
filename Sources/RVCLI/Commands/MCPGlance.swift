@@ -13,7 +13,7 @@ import RVTheme
 enum MCPGlance {
     struct Input: Sendable {
         /// Every host entry, as `rv mcp list` judged it.
-        var rows: [MCPRun.Row]
+        var rows: [MCPInventoryReport.Row]
         /// mcp.json's servers, in its order.
         var servers: [MCPServerDefinition]
         var blocked: Set<String> = []
@@ -29,7 +29,7 @@ enum MCPGlance {
         /// Tool calls waiting for the person (an organization's rule).
         var waiting: [String: Int] = [:]
         /// Host config files rv could not read.
-        var problems: [MCPRun.Problem] = []
+        var problems: [MCPInventoryReport.Problem] = []
     }
 
     /// Something for the person to do.
@@ -145,7 +145,7 @@ enum MCPGlance {
         }
         glance.needs += input.problems.map { problem in
             Need(
-                what: MCPDisplayedText.field(MCPRun.abbreviate(problem.path, home: home)),
+                what: MCPDisplayedText.field(MCPReview.abbreviate(problem.path, home: home)),
                 why: "rv couldn't read it: " + MCPDisplayedText.field(problem.message))
         }
         return glance
@@ -310,7 +310,7 @@ enum MCPGlance {
     }
 }
 
-extension MCPRun.Row {
+extension MCPInventoryReport.Row {
     /// rv's one entry for an app (`rv mcp serve`, no server named): the
     /// only governed entry that names no server.
     var servesAll: Bool { status == MCPEntryStatus.governed.rawValue && governedServer == nil }
@@ -321,7 +321,7 @@ extension MCPGlance {
     /// around it. rv's one entry stands for every server rv keeps, less
     /// the ones switched off for `app`.
     static func reached(
-        _ rows: [MCPRun.Row], configuration: MCPConfiguration, switches: MCPSwitches, app: String?
+        _ rows: [MCPInventoryReport.Row], configuration: MCPConfiguration, switches: MCPSwitches, app: String?
     ) -> (throughRV: [String], direct: [String]) {
         var through: Set<String> = [], direct: Set<String> = []
         for row in rows {

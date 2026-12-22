@@ -4,6 +4,7 @@ import Glibc
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// `rv run`'s Linux spawn: the launcher (`rv-isolation-exec --stopped`), a
 /// real child of it, and the `/proc` reading of rv's process group. Part of
@@ -429,7 +430,7 @@ extension SecretRunLaunchTests {
         let directory = try scratchDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let errors = directory.appendingPathComponent("stderr")
-        FileManager.default.createFile(atPath: errors.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: errors.path, contents: nil)
         let sink = open(errors.path, O_WRONLY | O_CLOEXEC)
         try #require(sink >= 0)
         defer { close(sink) }

@@ -194,10 +194,6 @@ public struct EgressBinaryPolicy: Sendable, Equatable {
 
     public var isBinaryScoped: Bool { rules.isEmpty == false }
 
-    /// Deterministic audit order: the matched rule is the minimum, so
-    /// logs never depend on set iteration order.
-    public var sortedRules: [EgressBinaryRule] { rules.sorted() }
-
     /// The single matching rule for an observed binary path, if any.
     /// Nil (unattributed peer) never matches.
     public func match(forBinaryPath path: String?) -> EgressBinaryRule? {

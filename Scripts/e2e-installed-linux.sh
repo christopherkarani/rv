@@ -11,9 +11,9 @@
 #   1. install   release stage -> release assets -> the real install.sh,
 #                with the GitHub release URL redirected to a loopback HTTP
 #                server; rv setup, doctor, host list, service control,
-#                observe versus enforce
-#   2. gate      allow / ask / deny through the hook entry point, allow-once,
-#                rvd down, the hash-chained audit log
+#   2. gate      allow / stop through the hook entry point, an exception only
+#                the owner can add, one agent on observe, rvd down, the
+#                hash-chained audit log
 #   3. secrets   a fake secret in the Secret Service (gnome-keyring in a
 #                private D-Bus session), rv run --secret against a local
 #                HTTPS upstream (throwaway CA trusted in a mount namespace)
@@ -589,7 +589,7 @@ PY
 chmod 0755 "$TOOLS" "$TOOLS"/*.py "$TOOLS"/*.sh
 
 # ================================================================ 1. install
-log "1. install, setup, doctor, service, observe/enforce"
+log "1. install, setup, doctor, service"
 if [[ ! -x "$STAGE/rv" ]]; then
   note "no stage at $STAGE: building it with Scripts/release.sh"
   if ! "$ROOT/Scripts/release.sh" > "$WORK/release.log" 2>&1; then
@@ -706,12 +706,12 @@ grep -Eq '^claude +block +wired' "$WORK/hosts.txt"
 check install "rv host list: claude block wired" $? "$(head -3 "$WORK/hosts.txt" | tr '\n' ' ')"
 
 as_owner rv service restart > "$WORK/svc.log" 2>&1
-r1=$?; out=$(as_owner rv service status); [[ $out == *state=running* ]]
+r1=$?; out=$(as_owner rv service status); [[ $out == *"state running"* ]]
 check install "rv service restart restarts rvd" $(( r1 | $? ))
 pkill -TERM -u "$OWNER" -x rvd; for _ in $(seq 30); do pgrep -u "$OWNER" -x rvd >/dev/null || break; sleep 0.2; done
 # rv service status exits 1 while rvd is down; read its text, not its status.
-out=$(as_owner rv service status || true); [[ $out == *state=down* ]]
-check install "stopping rvd (no 'rv service stop' exists: kill it) shows state=down" $?
+out=$(as_owner rv service status || true); [[ $out == *"state down"* ]]
+check install "stopping rvd (no 'rv service stop' exists: kill it) shows state down" $?
 
 # ================================================================ 2. gate
 log "2. the gate through the hook entry point"
@@ -723,8 +723,10 @@ guard() { hookjson Bash command "$1" | as_owner sh -c "$GUARD_CMD"; }           
 decision() { python3 -c 'import json,sys
 t=sys.stdin.read().strip()
 if not t: print("allow"); sys.exit()
-d=json.loads(t)["hookSpecificOutput"]; r=d.get("permissionDecisionReason","")
-print(d["permissionDecision"] + ("+code" if "rv unlock" in r else ""))'; }
+d=json.loads(t)["hookSpecificOutput"]
+# "+code": the reply still offers a way past the stop. rv has none, so no
+# step wants it.
+print(d["permissionDecision"] + ("+code" if any(w in t for w in ("rv unlock", "allow-once", "--always")) else ""))'; }
 
 # rvd down first (it was stopped above)
 out="$(hook 'git status')"; [[ "$(printf '%s' "$out" | decision)" == "allow" ]]
@@ -739,11 +741,11 @@ out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{
 [[ "$st" == "2" && "$out" == *'"decision":"block"'* ]]
 check gate "rvd down, RV_HOOK_WHEN_DOWN=deny, Codex host: block and exit 2" $? "exit $st $out"
 as_owner rv service start > "$WORK/svc-start.log" 2>&1
-out=$(as_owner rv service status); [[ $out == *state=running* ]]
+out=$(as_owner rv service status); [[ $out == *"state running"* ]]
 check gate "rv service start brings rvd back" $?
 
 audit_lines_before=0; [[ -f "$OWNER_HOME/.config/rv/audit.jsonl" ]] && audit_lines_before=$(wc -l < "$OWNER_HOME/.config/rv/audit.jsonl")
-for entry in "allow|git status|allow" "ask (approval-required deny with allow-once code)|git reset --hard|deny+code" "deny (hard)|cat .env|deny"; do
+for entry in "allow|git status|allow" "stop|git reset --hard|deny" "stop (pinned)|cat .env|deny"; do
   IFS='|' read -r label cmd want <<<"$entry"
   got1="$(hook "$cmd" | decision)"; got2="$(guard "$cmd" | decision)"
   [[ "$got1" == "$want" && "$got2" == "$want" ]]
@@ -756,18 +758,29 @@ got="$(hook 'rv host mode claude off' | decision)"
 lines_b=$(cat "$OWNER_HOME/.config/rv/audit.jsonl" 2>/dev/null | wc -l)
 [[ "$got" == "deny" ]]; check gate "rv's self-protection: 'rv host mode claude off' from the agent is refused" $? "$got"
 
-# allow-once: the 'ask' approved by the owner
-out="$(hook 'git clean -fd')"; code="$(printf '%s' "$out" | grep -oE '(unlock|allow-once) [0-9a-f]{6}' | head -1 | cut -d' ' -f2)"
-as_agent rv allow-once "$code" > "$WORK/ao-agent.log" 2>&1; [[ $? != 0 ]]
-check gate "allow-once from the agent (no TTY) is refused" $? "$(cat "$WORK/ao-agent.log")"
-as_owner "$TOOLS/pty_run.py" 60 assword wrong-password -- rv allow-once "$code" > "$WORK/ao-wrong.log" 2>&1; [[ $? != 0 ]]
-check gate "allow-once with a wrong password is refused" $?
-out="$(hook 'git clean -fd')"; code="$(printf '%s' "$out" | grep -oE '(unlock|allow-once) [0-9a-f]{6}' | head -1 | cut -d' ' -f2)"
-as_owner "$TOOLS/pty_run.py" 60 assword "$PASSWORD" -- rv allow-once "$code" > "$WORK/ao.log" 2>&1
-check gate "the owner redeems the allow-once code with the login password" $? "$(tail -2 "$WORK/ao.log")"
-g1="$(hook 'git clean -fd' | decision)"; g2="$(hook 'git clean -fd' | decision)"
-[[ "$g1" == "allow" && "$g2" == "deny+code" ]]
-check gate "the redeemed command runs once, then is denied again" $? "first=$g1 second=$g2"
+# No codes: the retired words lift nothing, even for the owner.
+got="$(hook 'git clean -fd' | decision)"; [[ "$got" == "deny" ]]
+check gate "'git clean -fd' is stopped, with no unlock code" $? "$got"
+for word in unlock allow-once; do
+  as_owner "$TOOLS/pty_run.py" 60 -- rv "$word" a1b2c3 > "$WORK/$word.log" 2>&1; st=$?
+  [[ "$st" == "1" ]] && grep -q "rv doesn't use codes" "$WORK/$word.log"
+  check gate "rv $word a1b2c3 says rv uses no codes (exit 1)" $? "exit $st $(cat "$WORK/$word.log")"
+done
+
+# An exception: the agent can only propose it, the owner adds it.
+as_agent rv allowlist add core.git:clean-force --reason e2e > "$WORK/al-agent.log" 2>&1
+grep -q "as proposal " "$WORK/al-agent.log" && [[ "$(hook 'git clean -fd' | decision)" == "deny" ]]
+check gate "rv allowlist add from the agent (no TTY) only files a proposal" $? "$(cat "$WORK/al-agent.log")"
+as_owner "$TOOLS/pty_run.py" 60 assword wrong-password -- rv allowlist add core.git:clean-force --reason e2e > "$WORK/al-wrong.log" 2>&1; st=$?
+[[ "$st" == "77" ]] && grep -q "Wrong password" "$WORK/al-wrong.log" && [[ "$(hook 'git clean -fd' | decision)" == "deny" ]]
+check gate "rv allowlist add with a wrong password is refused (exit 77)" $? "exit $st $(tail -2 "$WORK/al-wrong.log")"
+as_owner "$TOOLS/pty_run.py" 60 assword "$PASSWORD" -- rv allowlist add core.git:clean-force --reason e2e > "$WORK/al.log" 2>&1
+check gate "the owner adds the exception with the login password" $? "$(tail -2 "$WORK/al.log")"
+g1="$(hook 'git clean -fd' | decision)"
+as_owner "$TOOLS/pty_run.py" 60 -- rv allowlist remove core.git:clean-force > "$WORK/al-remove.log" 2>&1; st=$?
+g2="$(hook 'git clean -fd' | decision)"
+[[ "$g1" == "allow" && "$st" == "0" && "$g2" == "deny" ]]
+check gate "the excepted command runs, then is stopped again once the exception is removed" $? "with=$g1 remove=$st without=$g2"
 
 # the audit log
 python3 - "$OWNER_HOME/.config/rv/audit.jsonl" "$audit_lines_before" > "$WORK/audit-kinds.txt" <<'PY'
@@ -796,31 +809,32 @@ as_owner rv audit verify > "$WORK/verify-tamper.log" 2>&1; [[ $? != 0 ]]
 check gate "rv audit verify catches an edited record" $? "$(cat "$WORK/verify-tamper.log")"
 cp -p "$WORK/audit.bak" "$AUDIT"
 
-# observe versus enforce
-as_agent rv setup --observe > "$WORK/obs-agent.log" 2>&1; st=$?
-[[ "$st" == "77" ]]; check gate "observe: rv setup --observe from the agent (no TTY) is refused (exit 77)" $? "exit $st $(tail -1 "$WORK/obs-agent.log")"
-as_owner "$TOOLS/pty_run.py" 90 assword "$PASSWORD" -- rv setup --observe > "$WORK/obs.log" 2>&1
-check gate "observe: the owner switches to observe with the password" $? "$(tail -3 "$WORK/obs.log")"
+# One agent on observe. (`rv setup --observe` only installs guarding now, and
+# `rv observe on` has no floor at all, so neither is this check.)
+as_agent rv host mode claude observe > "$WORK/obs-agent.log" 2>&1; st=$?
+[[ "$st" == "77" ]]; check gate "observe: rv host mode claude observe from the agent (no TTY) is refused (exit 77)" $? "exit $st $(tail -1 "$WORK/obs-agent.log")"
+as_owner "$TOOLS/pty_run.py" 90 assword "$PASSWORD" -- rv host mode claude observe > "$WORK/obs.log" 2>&1
+check gate "observe: the owner sets claude to observe with the password" $? "$(tail -3 "$WORK/obs.log")"
 as_owner rv host list | grep -Eq '^claude +observe'
 check gate "observe: rv host list shows claude observe" $?
 g1="$(hook 'git reset --hard' | decision)"; g2="$(hook 'cat .env' | decision)"; g3="$(hook 'pkill rvd' | decision)"
-[[ "$g1" == "allow" && "$g2" == "allow" ]]; check gate "observe: would-be denies run" $? "reset=$g1 env=$g2"
-[[ "$g3" == "deny" ]]; check gate "observe: rv's self-protection (pkill rvd) still blocks" $? "$g3"
+[[ "$g1" == "allow" ]]; check gate "observe: a would-be stop runs" $? "reset=$g1"
+[[ "$g2" == "deny" && "$g3" == "deny" ]]
+check gate "observe: secret files (cat .env) and rv's self-protection (pkill rvd) still block" $? "env=$g2 pkill=$g3"
 as_owner rv blocks | grep -q '◐ Would stop'
-check gate "observe: rv blocks marks what guard mode would have done (◐ Would stop)" $?
+check gate "observe: rv blocks marks what guarding would have stopped (◐ Would stop)" $?
 pkill -TERM -u "$OWNER" -x rvd; for _ in $(seq 30); do pgrep -u "$OWNER" -x rvd >/dev/null || break; sleep 0.2; done
 out="$(hook 'git reset --hard' 2>&1)"
-[[ "$out" == *"allowed without being checked"* ]]
-check gate "observe + rvd down: the call runs unchecked, with a notice" $? "$out"
+[[ "$out" == *"rv's background service stopped or crashed"* && "$out" != *"allowed without being checked"* ]]
+check gate "observe + rvd killed: the call is stopped, so killing rvd is no way around rv" $? "$out"
 as_owner rv service start > /dev/null 2>&1
-as_agent rv host mode claude block > "$WORK/block.log" 2>&1
-check gate "enforce again: rv host mode claude block (tightening) needs no password" $? "$(cat "$WORK/block.log")"
-[[ "$(hook 'git reset --hard' | decision)" == "deny+code" ]]
-check gate "enforce again: claude denies with the global guard.mode still observe" $?
-as_agent rv host mode claude observe > "$WORK/loosen.log" 2>&1; [[ $? == 77 ]]
-check gate "loosening a host from the agent (no TTY) is refused" $?
-as_owner rv setup --help 2>&1 | grep -q -- '--enforce'
-record gate "$([[ $? == 0 ]] && echo PASS || echo INFO)" "a command to put guard.mode back to enforce exists" "none: only per-host 'rv host mode <host> block'"
+as_agent rv host mode claude block > "$WORK/block-agent.log" 2>&1; st=$?
+[[ "$st" == "77" ]] && as_owner rv host list | grep -Eq '^claude +observe'
+check gate "block again: from a caller rv cannot place it only waits for the owner (exit 77)" $? "exit $st $(cat "$WORK/block-agent.log")"
+as_owner "$TOOLS/pty_run.py" 90 assword "$PASSWORD" -- rv host mode claude block > "$WORK/block.log" 2>&1
+check gate "block again: the owner sets claude to block with the password" $? "$(tail -3 "$WORK/block.log")"
+[[ "$(hook 'git reset --hard' | decision)" == "deny" ]]
+check gate "block again: claude's calls are stopped" $?
 
 # ================================================================ 3. secrets
 log "3. secrets: rv run --secret against a local HTTPS upstream"
@@ -975,8 +989,17 @@ if [[ "$SECRETS_OK" == "1" ]]; then
 fi
 as_agent rv uninstall > "$WORK/un-agent.log" 2>&1; [[ $? != 0 ]]
 check uninstall "rv uninstall from the agent (no TTY) is refused" $? "$(tail -1 "$WORK/un-agent.log")"
-as_owner "$TOOLS/pty_run.py" 120 assword "$PASSWORD" -- rv uninstall > "$WORK/uninstall.log" 2>&1
-check uninstall "rv uninstall with the owner's password completes" $? "$(tail -3 "$WORK/uninstall.log")"
+# --json: a terminal is otherwise asked what to delete and why you leave.
+# rv uninstall keeps your data; --purge deletes it, stored values included,
+# which needs the keyring they are in.
+if [[ "$SECRETS_OK" == "1" ]]; then
+  UNINSTALL="rv uninstall --purge"
+  as_owner "${KEYRING[@]}" "$TOOLS/pty_run.py" 120 assword "$PASSWORD" -- rv uninstall --purge --json > "$WORK/uninstall.log" 2>&1
+else
+  UNINSTALL="rv uninstall"
+  as_owner "$TOOLS/pty_run.py" 120 assword "$PASSWORD" -- rv uninstall --json > "$WORK/uninstall.log" 2>&1
+fi
+check uninstall "$UNINSTALL with the owner's password completes" $? "$(tail -3 "$WORK/uninstall.log")"
 ! pgrep -u "$OWNER" -x rvd >/dev/null
 check uninstall "rvd is stopped" $?
 left_bin="$(ls -A "$BIN" 2>/dev/null | tr '\n' ' ')"
@@ -988,11 +1011,14 @@ for p in .config/rv .local/state/rv .cache/rv-mcp .claude/hooks .config/systemd/
   [[ -e "$OWNER_HOME/$p" ]] && leftovers="$leftovers ~/$p($(ls -A "$OWNER_HOME/$p" 2>/dev/null | wc -l) entries)"
 done
 [[ -e "/run/user/$OWNER_UID/rv" ]] && leftovers="$leftovers /run/user/$OWNER_UID/rv"
-note "left in the account after rv uninstall:${leftovers:- nothing}"
+note "left in the account after $UNINSTALL:${leftovers:- nothing}"
 [[ -n "$(ls -A "$OWNER_HOME/.config/rv" 2>/dev/null)" ]] && note "\$HOME/.config/rv keeps: $(ls -A "$OWNER_HOME/.config/rv" | tr '\n' ' ')"
-[[ ! -e "$OWNER_HOME/.config/rv/secrets.json" && ! -e "$OWNER_HOME/.config/rv/mcp.json" ]]
-check uninstall "rv's config (secrets.json, mcp.json, pins) is removed, as the README says" $? "$leftovers"
-if [[ "$SECRETS_OK" == "1" ]]; then
+if [[ "$SECRETS_OK" == "0" ]]; then
+  [[ -e "$OWNER_HOME/.config/rv/secrets.json" ]]
+  check uninstall "rv uninstall keeps your data (secrets.json), as the install guide says" $? "$leftovers"
+else
+  [[ ! -e "$OWNER_HOME/.config/rv/secrets.json" && ! -e "$OWNER_HOME/.config/rv/mcp.json" ]]
+  check uninstall "rv uninstall --purge deletes rv's data (secrets.json, mcp.json, pins)" $? "$leftovers"
   as_owner "${KEYRING[@]}" secret-tool lookup service rv.secrets account E2E_API_KEY > "$WORK/keyring-after.txt" 2>/dev/null
   ! grep -q "$FAKE_SECRET" "$WORK/keyring-after.txt"
   check uninstall "the stored secret value is removed from the Secret Service keyring" $? "still readable with secret-tool lookup service rv.secrets account E2E_API_KEY"

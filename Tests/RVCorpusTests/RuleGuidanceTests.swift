@@ -36,7 +36,7 @@ import RVPacks
 /// Run: `tools/gate.sh --quiet RVCorpusTests --filter RuleGuidance`
 @Suite("Rule guidance")
 struct RuleGuidanceTests {
-    static let strictGit = PackID(rawValue: "strict_git")
+    static let strictGit = PackID(unchecked: "strict_git")
     static let unreachablePlaceholderCount = 52
     /// The 89 keywordless rules were the Windows egress packs, which rv no
     /// longer ships (it does not run on Windows).

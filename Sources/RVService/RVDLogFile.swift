@@ -98,11 +98,13 @@ public enum RVDLogFile {
     @discardableResult
     public static func rotateIfFull(fd: Int32 = STDERR_FILENO, path: String, maxBytes: Int = maxBytes) -> Bool {
         var current = stat()
-        guard fstat(fd, &current) == 0, isRegularFile(current), Int(current.st_size) >= maxBytes else {
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`current`, `onDisk`) that outlive the call.
+        guard unsafe fstat(fd, &current) == 0, isRegularFile(current), Int(current.st_size) >= maxBytes else {
             return false
         }
         var onDisk = stat()
-        guard lstat(path, &onDisk) == 0, onDisk.st_dev == current.st_dev, onDisk.st_ino == current.st_ino,
+        guard unsafe lstat(path, &onDisk) == 0, onDisk.st_dev == current.st_dev, onDisk.st_ino == current.st_ino,
             let fresh = try? open(path: path, maxBytes: maxBytes)
         else { return false }
         defer { close(fresh) }
@@ -112,9 +114,11 @@ public enum RVDLogFile {
     /// True when `fd` is closed or is /dev/null.
     static func isDiscarded(_ fd: Int32) -> Bool {
         var current = stat()
-        guard fstat(fd, &current) == 0 else { return true }
+        // unsafe: stat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`current`, `null`) that outlive the call.
+        guard unsafe fstat(fd, &current) == 0 else { return true }
         var null = stat()
-        guard stat("/dev/null", &null) == 0 else { return false }
+        guard unsafe stat("/dev/null", &null) == 0 else { return false }
         return current.st_dev == null.st_dev && current.st_ino == null.st_ino
     }
 
@@ -125,18 +129,20 @@ public enum RVDLogFile {
         let directory = PathText.deletingLastComponent(path)
         try prepareDirectory(directory)
         var existing = stat()
-        if lstat(path, &existing) == 0 {
+        // unsafe: lstat, rename get String arguments as C strings that live for the call; `&` passes pointers
+        // to locals (`existing`, `opened`) that outlive the call.
+        if unsafe lstat(path, &existing) == 0 {
             guard isRegularFile(existing), existing.st_uid == geteuid() else {
                 throw .fileUnusable(path)
             }
-            if Int(existing.st_size) >= maxBytes, rename(path, path + ".1") != 0 {
+            if Int(existing.st_size) >= maxBytes, unsafe rename(path, path + ".1") != 0 {
                 throw .fileUnusable(path)
             }
         }
         let fd = systemOpen(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw .fileUnusable(path) }
         var opened = stat()
-        guard fstat(fd, &opened) == 0, isRegularFile(opened), opened.st_uid == geteuid(),
+        guard unsafe fstat(fd, &opened) == 0, isRegularFile(opened), opened.st_uid == geteuid(),
             fchmod(fd, 0o600) == 0
         else {
             close(fd)
@@ -155,8 +161,10 @@ public enum RVDLogFile {
             throw .directoryUnusable(directory)
         }
         var info = stat()
-        guard lstat(directory, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
-            info.st_uid == geteuid(), chmod(directory, 0o700) == 0
+        // unsafe: chmod, lstat get String arguments as C strings that live for the call; `&` passes pointers
+        // to locals (`info`) that outlive the call.
+        guard unsafe lstat(directory, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
+            info.st_uid == geteuid(), unsafe chmod(directory, 0o700) == 0
         else {
             throw .directoryUnusable(directory)
         }
@@ -169,5 +177,6 @@ public enum RVDLogFile {
 
 /// `open(2)` under a name that cannot collide with `RVDLogFile.open`.
 private func systemOpen(_ path: String, _ flags: Int32, _ mode: mode_t) -> Int32 {
-    open(path, flags, mode)
+    // unsafe: open gets String arguments as C strings that live for the call.
+    unsafe open(path, flags, mode)
 }

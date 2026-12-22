@@ -112,6 +112,14 @@ public enum BoxLanding {
         let running = machine.stillRunning()
         if running > 0 { return .stillRunning(running) }
         guard machine.source.rootsMatch(boxRoot: machine.boxRoot) else { return .notTheBox }
+        // An agent counts as gone before the host has its work in the box
+        // volume: the scan waits for that, and takes an archive nobody came
+        // for (an agent that ended after its run stepped away, a host that
+        // died). Work that came in behind the scan would land with no
+        // question about what runs on the Mac, and no way back.
+        guard BoxVMHomecoming.finish(
+            configDirectory: machine.log.directory, project: machine.source.project, boxRoot: machine.boxRoot)
+        else { return .busy }
         let review: BoxReview
         switch scan(machine) {
         case .stop(let outcome): return outcome
@@ -119,7 +127,7 @@ public enum BoxLanding {
         }
         if review.blocked.isEmpty == false { return .blocked(review.blocked) }
         if review.replaced.isEmpty == false { return .replaced(review.replaced) }
-        let split = BoxRunOnMac.separate(review, boxRoot: machine.boxRoot)
+        let split = BoxRunOnMac.separate(review, savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot)
         let letIn = split.holds.isEmpty ? [] : machine.letIn(split.holds)
         let held = split.holds.map(\.relative).filter { letIn.contains($0) == false }
         let choice: BoxHomeChoice = held.isEmpty
@@ -163,15 +171,20 @@ public enum BoxLanding {
         machine.step(.closing)
         if let refused = machine.close() { return .closeRefused(refused, trash: trash) }
         // The Mac now holds what the box ends with: its next boot starts
-        // from the Mac's side for every name (BoxLandedSettle).
+        // from the Mac's side for every name (BoxLandedSettle). Not when an
+        // agent's work never left the VM: its next start must keep that.
         BoxVMHomecoming.markLanded(configDirectory: machine.log.directory, project: machine.source.project)
-        let record = BoxLandingRecord(
+        let leftInBox = BoxVMHomecoming.isOutstanding(
+            configDirectory: machine.log.directory, project: machine.source.project)
+        var record = BoxLandingRecord(
             project: machine.source.project, agent: machine.agent, startedAt: review.startedAt,
             landedAt: machine.now(), files: landing.files, linesAdded: landing.lines.added,
             linesRemoved: landing.lines.removed, by: machine.by, undo: undo?.path,
             held: held.sorted(), heldIn: held.isEmpty ? nil : trash?.path,
             yours: split.review.yours.filter { $0.kind == .bothKept }.map(\.relative).sorted(),
             seen: machine.by == .you)
+        if leftInBox { record.leftInBox = true }
+        if review.checkouts.isEmpty == false { record.checkouts = review.checkouts }
         machine.log.append(record)
         return .landed(record, review: split.review)
     }
@@ -324,6 +337,13 @@ public struct BoxLandingRecord: Codable, Equatable, Sendable {
     /// Set when rv could not end the box on its own: why. The box is still
     /// open and nothing landed.
     public var stuck: String? = nil
+    /// True when the last agents' edits did not all leave the VM (a failed
+    /// or missing export): `files` counts what came home, the rest is still
+    /// in the box and its next start keeps it.
+    public var leftInBox: Bool? = nil
+    /// Git worktrees the agent made inside the project: their commits land
+    /// with `.git`, their uncommitted files stay in the box.
+    public var checkouts: [String]? = nil
 
     public init(
         project: String, agent: String?, startedAt: Date, landedAt: Date, files: Int, linesAdded: Int,
@@ -410,9 +430,14 @@ public struct BoxLandingLog: Sendable {
         }
     }
 
-    /// Read, change, write back through a new file renamed over the old,
-    /// under the landing lock's folder. Old records past ``keepDays`` go.
+    /// Read, change, write back through a new file renamed over the old.
+    /// Old records past ``keepDays`` go. Under a lock of its own: bare `rv`
+    /// and `rv undo` write here with no landing lock, and a landing holds
+    /// that one while it appends. It is held for this file alone, so a wait
+    /// that runs out means it can't be opened, and the record still counts.
     private func rewrite(_ change: (inout [BoxLandingRecord]) -> Void) {
+        let lock = BoxLandingLock.acquire(in: directory, named: "box-landings.lock", waiting: BoxLanding.lockWait)
+        defer { lock?.release() }
         var all = records()
         change(&all)
         let cutoff = Date().addingTimeInterval(-Double(Self.keepDays) * 86_400)
@@ -433,14 +458,17 @@ public struct BoxLandingLog: Sendable {
 }
 
 /// One landing at a time on this Mac: an exclusive `flock` on
-/// `<rv config>/box-landing.lock`, waited for with a deadline.
+/// `<rv config>/box-landing.lock`, waited for with a deadline. The landing
+/// log and each box's way home take one of their own (`named`).
 struct BoxLandingLock {
     private let descriptor: Int32
 
-    static func acquire(in directory: URL, waiting: TimeInterval) -> BoxLandingLock? {
+    static func acquire(
+        in directory: URL, named name: String = "box-landing.lock", waiting: TimeInterval
+    ) -> BoxLandingLock? {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
-        let path = directory.appendingPathComponent("box-landing.lock").path
+        let path = directory.appendingPathComponent(name).path
         let descriptor = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { return nil }
         let deadline = Date().addingTimeInterval(waiting)

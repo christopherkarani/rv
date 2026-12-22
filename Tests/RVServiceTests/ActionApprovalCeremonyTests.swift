@@ -49,7 +49,7 @@ struct ActionApprovalCeremonyTests {
             action: action ?? self.action(),
             reason: reason,
             policyContext: policyContext,
-            definitionID: AgentDefinitionID(rawValue: "test-agent"),
+            definitionID: AgentDefinitionID(unchecked: "test-agent"),
             definitionRevision: AgentDefinitionRevision(digestHex: String(repeating: "c", count: 64)))
     }
 
@@ -131,7 +131,7 @@ struct ActionApprovalCeremonyTests {
         let host = peer()
         let state = ValidityState()
         try await register(hosts, ref, host, state: state)
-        await state.revoke()
+        state.revoke()
         await #expect(throws: ActionApprovalCeremonyError.unknownPrincipal) {
             try await ceremonies.requestApproval(createDTO(reference: ref), hostPeer: host)
         }
@@ -139,7 +139,7 @@ struct ActionApprovalCeremonyTests {
     }
 
     @Test func unregisteredHostCannotCreate() async throws {
-        let (hosts, ceremonies) = world()
+        let (_, ceremonies) = world()
         await #expect(throws: ActionApprovalCeremonyError.unknownPrincipal) {
             try await ceremonies.requestApproval(createDTO(reference: reference()), hostPeer: peer())
         }
@@ -494,7 +494,7 @@ struct ActionApprovalCeremonyTests {
         let ui = AuthenticatedOperatorUIConnectionID()
         let (challenge, _) = try await ceremonies.bindActionReview(
             approvalID: created.approvalID, uiConnection: ui)
-        await state.revoke()
+        state.revoke()
         // Human tries AllowOnce: no grant, approval invalidated.
         await #expect(throws: ActionApprovalCeremonyError.unknownPrincipal) {
             try await ceremonies.completeActionCeremony(
@@ -523,7 +523,7 @@ struct ActionApprovalCeremonyTests {
                 challengeID: challenge.challengeID, approvalID: created.approvalID,
                 outcome: .authenticated),
             uiConnection: ui)
-        await state.revoke()
+        state.revoke()
         let decision = await ceremonies.consumeApproval(
             HostActionApprovalConsumeDTO(
                 approvalID: created.approvalID, reference: ref,

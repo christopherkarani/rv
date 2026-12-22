@@ -9,37 +9,7 @@ import RVHistory
 import RVIsolation
 import Synchronization
 import RVPolicy
-
-/// Whether the leases for this plan's placeholder servers can be bound
-/// here, asked once and only when a server lists placeholders.
-enum MCPPlaceholderCapability {
-    case unprobed
-    case available
-    case unavailable(String)
-}
-
-public enum MCPLaunchError: Error, Sendable, Equatable {
-    case unknownServer(String)
-    case blocked(String)
-    case secretUndefined(server: String, secret: String)
-    case secretUnavailable(server: String, secret: String, reason: String)
-    case sandbox(String)
-    /// mcp.json was not written by rv. A remote entry would send stored
-    /// tokens and header secrets to whatever URL the file now names.
-    case untrustedRemote(String)
-
-    public var message: String {
-        switch self {
-        case .unknownServer(let name): "mcp.json has no server named \(MCPDisplayedText.field(name))"
-        case .blocked(let name): "\(MCPDisplayedText.field(name)) is blocked by mcp.json or organization policy"
-        case .secretUndefined(let server, let secret): "\(server) uses secret \(secret), which secrets.json does not define"
-        case .secretUnavailable(let server, let secret, let reason): "\(server) could not read secret \(secret): \(reason)"
-        case .sandbox(let reason): "sandbox: \(reason)"
-        case .untrustedRemote(let name):
-            "\(name) is in an untrusted mcp.json, so rv will not start it, resolve its secrets, or send its tokens"
-        }
-    }
-}
+import RVIsolationCore
 
 /// Turns `mcp.json` definitions into processes the runtime can start.
 public enum MCPLaunchPlanner {
@@ -1254,12 +1224,12 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         while written < bytes.count {
             let n = bytes.withUnsafeBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return write(fd, base + written, min(raw.count - written, writeChunkBytes))
+                return unsafe write(fd, base + written, min(raw.count - written, writeChunkBytes))  // unsafe: `base + written` stays inside `bytes` (the loop runs while written < bytes.count) and write gets at most what is left; poll reads the local `poller`.
             }
             if n < 0, errno == EINTR { continue }
             if n < 0, errno == EAGAIN || errno == EWOULDBLOCK {
                 var poller = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-                _ = poll(&poller, 1, -1)
+                _ = unsafe poll(&poller, 1, -1)
                 continue
             }
             guard n > 0 else { return }
@@ -1277,7 +1247,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         while true {
             let n = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return read(fd, base, raw.count)
+                return unsafe read(fd, base, raw.count)  // unsafe: read fills at most raw.count bytes of `buffer`, inside the closure.
             }
             if n < 0, errno == EINTR { continue }
             guard n > 0 else { break }
@@ -1351,7 +1321,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         while true {
             let count = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return read(fd, base, raw.count)
+                return unsafe read(fd, base, raw.count)  // unsafe: read fills at most raw.count bytes of `buffer`, through a pointer used only inside the closure.
             }
             if count < 0 {
                 if errno == EINTR { continue }

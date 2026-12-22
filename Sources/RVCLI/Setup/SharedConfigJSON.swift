@@ -12,12 +12,12 @@ typealias LayoutJSON = RVMCP.JSONValue
 /// Round-trip for shared user configs (Claude/Codex/Cursor/Antigravity
 /// hooks, OpenCode, Muse). Merges keep operating on RVDomain values; this
 /// type parses the user's bytes so exact integers beyond 2^53 survive (as
-/// RVPolicy's marked digits), and encodes against the original document so
+/// RVDomain's marked digits), and encodes against the original document so
 /// untouched members keep their key order and number spelling. Keys rv adds
 /// are appended in sorted order.
 enum SharedConfigJSON {
     /// The top-level object, or nil when `data` is not strict JSON with an
-    /// object root (duplicate keys and strings carrying RVPolicy's number marker included).
+    /// object root (duplicate keys and strings carrying RVDomain's number marker included).
     static func parseObject(_ data: Data) -> [String: DomainJSON]? {
         guard let layout = try? LayoutJSON.parse(data),
               case .object = layout,

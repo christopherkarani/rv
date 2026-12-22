@@ -12,7 +12,10 @@ Every step is in [`Scripts/e2e-installed-linux.sh`](../../Scripts/e2e-installed-
 (run as root on a throwaway machine; it creates and removes its own
 account, temp dirs and system files, exits 1 on a failed step, and reports
 what the host cannot do as SKIP). Final run: **115 pass, 8 fail, 1 skip**.
-The failures are the findings below.
+The failures are the findings below. This is a record of that run: the
+script has changed with rv since (stops carry no unlock codes, a loosen
+without a terminal is a proposal), so its steps no longer match the tables
+one for one.
 
 ## Environment
 
