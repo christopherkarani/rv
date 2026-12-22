@@ -19,6 +19,7 @@ _rv() {
     'review:Have Opus 5.5 review a box finished code'
     'pause:Pause rv for a while (owner only)'
     'observe:Let everything run, log would-stops (owner only)'
+    'analytics:Turn anonymized usage counts off or on'
     'auto:On-device model also stops risky commands'
     'usage:What agents spent today; a daily line'
     'explain:Explain a decision'

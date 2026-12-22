@@ -78,6 +78,14 @@ public actor AnalyticsCoordinator {
 
     public var isEnabled: Bool { preferences.isEnabled }
 
+    /// Whether a send may go now: rvd's start-up choice (environment and
+    /// config) and the config file as it is now, so `rv analytics off`
+    /// takes effect without restarting rvd. Read only where an event
+    /// would go out, never per decision.
+    private var sendsNow: Bool {
+        preferences.isEnabled && AnalyticsPreferences.load(from: paths).isEnabled
+    }
+
     public func recordDecision(_ kind: AnalyticsDecisionKind) {
         guard preferences.isEnabled else { return }
         switch kind {
@@ -123,7 +131,7 @@ public actor AnalyticsCoordinator {
     }
 
     public func captureInstall(hosts: [String: String]) async {
-        guard preferences.isEnabled else { return }
+        guard sendsNow else { return }
         guard installSent == false else {
             noteHosts(hosts)
             return
@@ -141,7 +149,7 @@ public actor AnalyticsCoordinator {
     /// off or the send did not land.
     @discardableResult
     public func capture(_ event: AnalyticsEvent) async -> Bool {
-        guard preferences.isEnabled else { return false }
+        guard sendsNow else { return false }
         let delivery = await sink.capture(makePayload(event: event.name, extra: event.properties))
         return delivery == .accepted
     }
@@ -150,7 +158,7 @@ public actor AnalyticsCoordinator {
     /// proof. `rule` is a built-in rule id or `custom`. Marked sent only when
     /// the send lands, so a failed send tries again on the next stop.
     public func captureFirstStopIfNeeded(rule: String, now: Date = Date()) async {
-        guard preferences.isEnabled, firstStopSent == false else { return }
+        guard firstStopSent == false, sendsNow else { return }
         firstStopSent = true
         let minutes = installedAt.map { Int(now.timeIntervalSince($0) / 60) }
         let landed = await capture(.firstStop(rule: rule, minutesSinceInstall: minutes))
@@ -172,7 +180,7 @@ public actor AnalyticsCoordinator {
     /// nothing else of the person's. False when analytics is off or the
     /// send did not land, so the screen never claims it was sent.
     public func captureLeaveReason(_ digit: Int) async -> Bool {
-        guard preferences.isEnabled, (1...4).contains(digit) else { return false }
+        guard (1...4).contains(digit), sendsNow else { return false }
         let delivery = await sink.capture(
             makePayload(event: AnalyticsPayload.leaveEvent, extra: ["reason": .int(digit)]))
         return delivery == .accepted
@@ -185,6 +193,18 @@ public actor AnalyticsCoordinator {
         guard preferences.isEnabled else { return }
         let day = Self.dayString(now)
         guard state.lastFlushDay != day else { return }
+        guard sendsNow else {
+            // Turned off since rvd started: today's counts are dropped,
+            // never kept to go out later.
+            _ = AnalyticsCommandCounts.drain(paths: paths)
+            state.allowCount = 0
+            state.denyCount = 0
+            state.indeterminateCount = 0
+            state.commands = nil
+            state.lastFlushDay = day
+            persistState()
+            return
+        }
         var extra: [String: AnalyticsPropertyValue] = [
             "allow_count": .int(state.allowCount),
             "deny_count": .int(state.denyCount),

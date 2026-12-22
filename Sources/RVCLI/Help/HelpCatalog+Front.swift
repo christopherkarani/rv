@@ -86,7 +86,7 @@ extension HelpCatalog {
             ]),
             HelpSection(heading: "Set the rules", rows: [
                 HelpRow(name: "protect, rule, packs, allowlist", description: "A tool, a rule, the catalog, exceptions"),
-                HelpRow(name: "hooks, host, safety", description: "Turn an agent on, watch or off"),
+                HelpRow(name: "hooks, host, safety, analytics", description: "Turn an agent on, watch or off; usage counts"),
                 HelpRow(name: "policy, tune", description: "Rules as files; teach the judge (off)"),
             ]),
             HelpSection(heading: "Keys and MCP", rows: [

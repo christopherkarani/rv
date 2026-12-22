@@ -157,7 +157,6 @@ DiskImageXattrCopy.copyXattrsWithFcopyfile  # fcopyfile path proven by tests
 
 # ── Intentional: reserved or system-invoked ─────────────────────────────────
 
-AnalyticsNotice.setupLine  # reserved: returns nil until disclosure is product-approved
 RVFocusFilter.init  # SetFocusFilterIntent requirement; the system instantiates the filter
 OwnedPaths.piPackageManifest  # Test view of the Pi package layout; HostArtifacts builds the same path from PiPackage.manifestFileName (WiringPathsDriftTests checks they agree)
 OwnedPaths.piPackageContext  # Test view of the Pi package layout; HostArtifacts builds the same path from PiPackage.contextFileName (WiringPathsDriftTests checks they agree)

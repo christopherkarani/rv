@@ -15,6 +15,7 @@ complete -c rv -n "__fish_use_subcommand" -a "undo" -d "Restore what a reset or 
 complete -c rv -n "__fish_use_subcommand" -a "review" -d "Have Opus 5.5 review a box finished code"
 complete -c rv -n "__fish_use_subcommand" -a "pause" -d "Pause rv for a while (owner only)"
 complete -c rv -n "__fish_use_subcommand" -a "observe" -d "Let everything run, log would-stops (owner only)"
+complete -c rv -n "__fish_use_subcommand" -a "analytics" -d "Turn rv's anonymized usage counts off or on"
 complete -c rv -n "__fish_use_subcommand" -a "auto" -d "On-device model also stops risky commands"
 complete -c rv -n "__fish_use_subcommand" -a "usage" -d "What agents spent today; a daily line"
 complete -c rv -n "__fish_use_subcommand" -a "explain" -d "Explain a decision"

@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVAnalytics
 import RVDomain
 import RVHistory
 import RVIsolation
@@ -124,6 +125,9 @@ extension SetupRun {
                 proven = screen.testStop(
                     observing: env.observing.isMachineWide, proof)
             }
+            let analyticsPaths = AnalyticsPaths(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true))
+            screen.analyticsNote = (story == .fresh || screen.fromInstaller)
+                && AnalyticsNotice.setupNoteDue(paths: analyticsPaths, environment: CLIProcess.environment())
             if proven, story == .fresh {
                 // Fresh install (bold pass): the proof folds into the
                 // verdict, then what was found, the promise, one next step.
@@ -144,6 +148,7 @@ extension SetupRun {
                 // into one verdict; the one next step is the way back.
                 screen.upgradeVerdict(findings, summary: summary)
                 if watchModeGone { screen.watchModeGone() }
+                screen.analyticsNoteLine()
                 screen.after(findings)
             } else if proven {
                 screen.verdict(findings, seconds: Date().timeIntervalSince(startedAt ?? began))
@@ -153,6 +158,7 @@ extension SetupRun {
             } else {
                 exitCode = EX_SOFTWARE
             }
+            if screen.analyticsNoteShown { AnalyticsNotice.markShown(paths: analyticsPaths) }
         }
         GuardedAgents.write(Set(findings.guarded), layout: layout, files: files)
 

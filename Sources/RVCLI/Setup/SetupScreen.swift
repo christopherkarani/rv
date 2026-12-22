@@ -48,6 +48,8 @@ enum SetupScreenWords {
     static let checkingMac = "Checking rv on this Mac"
     static let checkingMachine = "Checking rv on this machine"
     static let testingStop = "Testing a stop"
+    static let analyticsNote = "Anonymized analytics on · opt out: "
+    static let analyticsOptOut = "rv analytics off"
 
     /// Least time each spinner shows (the mockup's own pacing), so a fast
     /// step still reads as a step and never flashes past.
@@ -312,6 +314,12 @@ struct SetupScreen: SetupPhases {
     /// A plain uninstall left a note and kept the data: this install is a
     /// coming back (bold pass B12).
     var returning: LeftNote? = nil
+    /// Show the one-line analytics note before the next step
+    /// (`AnalyticsNotice.setupNoteDue`): a fresh install, or the upgrade
+    /// that first sends anything.
+    var analyticsNote = false
+    /// Whether this run printed it, so setup marks it shown.
+    private(set) var analyticsNoteShown = false
     /// rv's version, for an upgrade's lines.
     let version: String
     /// The test stop rvd runs, or nil when this run has no rvd to ask.
@@ -645,8 +653,18 @@ struct SetupScreen: SetupPhases {
             steps.line()
             steps.line(steps.margin + ink.detail("rv put \(things == 1 ? "1 thing" : "\(things) things") on \(SetupScreenWords.machine) and can take every one back."))
         }
+        analyticsNoteLine()
         steps.line()
         steps.line(ink.hint(newTab ? "Open a new tab, then:" : "Start an agent in its own box:", command: "rv claude"))
+    }
+
+    /// `Anonymized analytics on · opt out: rv analytics off`, dim, once
+    /// per install (Chris approved the one-line mockup, 2026-12-22).
+    mutating func analyticsNoteLine() {
+        guard analyticsNote, analyticsNoteShown == false else { return }
+        analyticsNoteShown = true
+        steps.line()
+        steps.line(steps.margin + ink.detail(SetupScreenWords.analyticsNote) + ink.command(SetupScreenWords.analyticsOptOut))
     }
 
     /// Step words sit in one column so their grey details line up.

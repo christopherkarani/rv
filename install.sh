@@ -458,7 +458,7 @@ ana_send() {
   ana_wait="$2"
   shift 2
   ana_props="\"distinct_id\":\"$ana_id\",\"os\":\"$(ana_word "$os")\",\"arch\":\"$(ana_word "$arch")\""
-  ana_props="$ana_props,\"os_version\":\"$(ana_word "${ver:-$(uname -r)}")\",\"\$process_person_profile\":false"
+  ana_props="$ana_props,\"os_version\":\"$(ana_word "${ver:-$(uname -r)}")\",\"\$process_person_profile\":false,\"\$geoip_disable\":true"
   ana_props="$ana_props,\"rv_version\":\"$(ana_word "${new_version:-unknown}")\",\"install_kind\":\"$(ana_word "${install_kind:-fresh}")\""
   while [ $# -ge 2 ]; do
     ana_props="$ana_props,\"$(ana_word "$1")\":\"$(ana_word "$2")\""
