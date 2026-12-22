@@ -84,6 +84,12 @@ enum HelpShort {
                 ("See the would-stops", "rv observe"),
                 ("Guard again", "rv observe off"),
             ])
+        case .analytics:
+            Spec(word: "analytics", blurb: "Turn rv's anonymized usage counts off or on", jobs: [
+                ("See if it's on", "rv analytics"),
+                ("Opt out", "rv analytics off"),
+                ("Turn it back on", "rv analytics on"),
+            ])
         case .hooks:
             Spec(word: "hooks", blurb: "See each agent's hook, and turn stopping on or off", jobs: [
                 ("Every agent", "rv hooks"),

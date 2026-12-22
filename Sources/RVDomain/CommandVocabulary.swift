@@ -72,6 +72,8 @@ public enum CommandVocabulary {
         case pause
         /// `rv observe on|off`: every command runs; would-stops are logged.
         case observe
+        /// `rv analytics on|off`: rv's anonymized usage counts (opt-out).
+        case analytics
         /// `rv auto on|off`: the on-device judge (Laya) also stops risky commands.
         case auto
         /// `rv usage`: today's spend across agents, and a daily line.

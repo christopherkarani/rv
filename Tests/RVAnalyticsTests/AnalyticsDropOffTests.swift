@@ -107,4 +107,25 @@ struct AnalyticsDropOffTests {
             in: AnalyticsPaths(configDirectory: other), environment: ["RV_ANALYTICS_ID": "/etc/passwd"])
         #expect(UUID(uuidString: fresh.distinctID) != nil)
     }
+
+    @Test func turningItOffInConfigStopsSendsWithoutARestart() async throws {
+        let root = try temporaryConfigRoot()
+        let sink = RecordingAnalyticsSink()
+        let running = coordinator(root, sink: sink)
+        await running.recordDecision(.allow)
+        try Data(#"{"analytics":{"enabled":false}}"#.utf8)
+            .write(to: AnalyticsPaths(configDirectory: root).configFile)
+        await running.captureFirstStopIfNeeded(rule: "core.git:reset-hard")
+        await running.flushDailyIfNeeded(now: day(2026, 12, 22))
+        #expect(await running.capture(.uninstall(daysSinceInstall: 1)) == false)
+        #expect(await sink.events.isEmpty)
+    }
+
+    @Test func eventsAreSentAsAnonymous() throws {
+        let body = try PostHogSink.encodeBatch(
+            apiKey: "phc_x", payload: AnalyticsPayload(event: "first_stop", distinctID: "id", properties: [:]))
+        let text = String(decoding: body, as: UTF8.self)
+        #expect(text.contains(#""$process_person_profile":false"#))
+        #expect(text.contains(#""$geoip_disable":true"#))
+    }
 }

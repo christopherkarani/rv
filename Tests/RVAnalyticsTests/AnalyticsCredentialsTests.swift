@@ -98,6 +98,7 @@ struct AnalyticsPathsTests {
             paths.hostsFile,
             paths.firstStopSentFile,
             paths.commandCountsFile,
+            paths.noticeShownFile,
         ])
     }
 

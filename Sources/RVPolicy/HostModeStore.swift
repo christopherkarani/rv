@@ -209,6 +209,31 @@ public struct HostModeStore: Sendable {
                    (Self.judgeSinceKeyPath, snapshot.since, .loosening)])
     }
 
+    /// `rv analytics off|on`: `analytics.enabled` in config.json. On also
+    /// removes the flat `analytics.enabled: false` an owner may have
+    /// written by hand, since an off in either form wins.
+    public func setAnalytics(enabled: Bool) throws(ObserveConfigWriteError) {
+        let describe: @Sendable (JSONValue?) -> String = { value in
+            value?.bool.map { $0 ? "on" : "off" } ?? ConfigChangeAudit.unset
+        }
+        let direction: ConfigChangeAudit.Direction = enabled ? .loosening : .tightening
+        var writes: [(keyPath: [String], value: JSONValue?)] = [(["analytics", "enabled"], .bool(enabled))]
+        if enabled { writes.append((["analytics.enabled"], nil)) }
+        for write in writes {
+            let setting = MachineConfigJSON.Setting(
+                keyPath: write.keyPath, describe: describe, direction: { _, _ in direction })
+            do {
+                try MachineConfigJSON.set(write.value, for: setting, in: configFile)
+            } catch OwnerConfigWriteError.unreadable {
+                throw .unreadable
+            } catch let unrecorded as ConfigChangeUnrecorded {
+                throw .unrecorded(unrecorded)
+            } catch {
+                throw .unwritable
+            }
+        }
+    }
+
     private func write(
         _ writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)]
     ) throws(ObserveConfigWriteError) {
