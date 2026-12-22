@@ -147,7 +147,7 @@ struct PacksBrowser {
         guard state.typed.isEmpty == false else {
             return ink.command("›") + " " + ink.command("▏") + ink.detail("a tool, or a command you're worried about")
         }
-        let found = count == 0 ? "no packs" : count == 1 ? "1 pack" : "\(count) packs"
+        let found = count == 0 ? "no tools" : count == 1 ? "1 tool" : "\(count) tools"
         // A long paste keeps its end, where the typing is.
         let room = width - 4 - found.count - 2
         let shown = DisplayedText.field(state.typed)
