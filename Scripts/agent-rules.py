@@ -1216,8 +1216,8 @@ def check_comparable_law(_: bool) -> list[str]:
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
-    "core-imports": check_core_imports,
     "module-layers": check_module_layers,
+    "core-imports": check_core_imports,
     "core-purity": check_core_purity,
     "hook-wire": check_hook_wire,
     "corpus-landmines-full": check_corpus_landmines,

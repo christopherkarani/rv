@@ -68,8 +68,8 @@ Available checks:
   isolation-test-modules RVIsolationTests may depend on RVIsolation, rv-isolation-exec, and rv-pty-claim only
   file-lines            No Sources Swift file over 1000 lines (ratchet: Scripts/agent-rules/)
   unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
-  core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
   module-layers         Every Sources module imports only modules on a lower layer (Scripts/agent-rules.py MODULE_LAYERS)
+  core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
   core-purity           No Date()/FileManager/ProcessInfo in RVDomain/RVPacks (ratchet)
   hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
@@ -705,8 +705,8 @@ ALL_CHECKS=(
   isolation-test-modules
   file-lines
   unsafe-concurrency
-  core-imports
   module-layers
+  core-imports
   core-purity
   hook-wire
   corpus-landmines-full
@@ -755,8 +755,8 @@ run_check() {
     isolation-test-modules) check_isolation_test_modules ;;
     file-lines) check_agent_rule file-lines ;;
     unsafe-concurrency) check_agent_rule unsafe-concurrency ;;
-    core-imports) check_agent_rule core-imports ;;
     module-layers) check_agent_rule module-layers ;;
+    core-imports) check_agent_rule core-imports ;;
     core-purity) check_agent_rule core-purity ;;
     hook-wire) check_agent_rule hook-wire ;;
     corpus-landmines-full) check_agent_rule corpus-landmines-full ;;
