@@ -6,7 +6,7 @@
 /// body when the line cannot be followed: an unbalanced `)`, a heredoc line
 /// that ends inside quotes or with a continuation, or a body without its
 /// delimiter.
-struct DataHeredocs {
+package struct DataHeredocs {
     let text: String
     /// A blanked body holding `rv-secrets:allow` that its command writes to
     /// a file (`cat >> src/a.ts <<'EOF'`).
@@ -35,9 +35,27 @@ struct DataHeredocs {
         let stripsTabs: Bool
         var isData: Bool
         var writes: Bool
+        /// A quoted body an interpreter reads as its program (`python3 -
+        /// <<'E'`): its lines are that language, not shell.
+        var isProgram = false
+    }
+
+    /// `raw` with every data body and every quoted body an interpreter
+    /// reads as its program (`python3 - <<'E'`, `node - <<'E'`) blanked to
+    /// empty lines, and those programs' text; nil when the line cannot be
+    /// followed (the same cases that keep every body in `init`).
+    package static func interpreterPrograms(_ raw: String) -> (shell: String, programs: [String])? {
+        guard raw.contains("<<"), let scanned = scan(raw, programs: true) else { return nil }
+        return (scanned.text, scanned.programs)
     }
 
     private static func scan(_ raw: String) -> (text: String, writesMarker: Bool)? {
+        scan(raw, programs: false).map { ($0.text, $0.writesMarker) }
+    }
+
+    private static func scan(
+        _ raw: String, programs blanksPrograms: Bool
+    ) -> (text: String, writesMarker: Bool, programs: [String])? {
         let lines = raw.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var output: [String] = []
         var stack: [Context] = []
@@ -46,6 +64,7 @@ struct DataHeredocs {
         var commands = [""]
         var writesMarker = false
         var blanked = false
+        var programs: [String] = []
         var lineIndex = 0
         while lineIndex < lines.count {
             let line = Array(lines[lineIndex])
@@ -241,6 +260,8 @@ struct DataHeredocs {
             else { return nil }
             for heredoc in operators {
                 var closed = false
+                let program = blanksPrograms && heredoc.isProgram && heredoc.isData == false
+                var programLines: [String] = []
                 while lineIndex < lines.count {
                     let body = lines[lineIndex]
                     lineIndex += 1
@@ -250,7 +271,11 @@ struct DataHeredocs {
                         closed = true
                         break
                     }
-                    if heredoc.isData {
+                    if program {
+                        programLines.append(body)
+                        output.append("")
+                        blanked = true
+                    } else if heredoc.isData {
                         if heredoc.writes, SecretsScanGuard.plainText(body).contains(SecretsScanGuard.allowMarker) {
                             writesMarker = true
                         }
@@ -261,10 +286,11 @@ struct DataHeredocs {
                     }
                 }
                 guard closed else { return nil }
+                if program { programs.append(programLines.joined(separator: "\n")) }
             }
             commands[commands.count - 1] = ""
         }
-        return (blanked ? output.joined(separator: "\n") : raw, writesMarker)
+        return (blanked ? output.joined(separator: "\n") : raw, writesMarker, programs)
     }
 
     /// The heredoc after a `<<` at `index`: its delimiter, and whether its
@@ -281,8 +307,10 @@ struct DataHeredocs {
         }
         while index < line.count, line[index] == " " || line[index] == "\t" { index += 1 }
         var delimiter = ""
+        var quoted = false
         while index < line.count {
             let character = line[index]
+            if character == "'" || character == "\"" || character == "\\" { quoted = true }
             if character == "'" || character == "\"" {
                 guard let close = line[(index + 1)...].firstIndex(of: character) else { return nil }
                 delimiter += String(line[(index + 1)..<close])
@@ -312,7 +340,26 @@ struct DataHeredocs {
         } else {
             isData = false
         }
-        return Operator(delimiter: delimiter, stripsTabs: stripsTabs, isData: isData, writes: head == "tee" || current.contains(">"))
+        // Only a quoted body is the program's text alone: bash expands
+        // nothing in it, so no `$(…)` there runs as shell.
+        let isProgram = quoted && current.contains("#") == false && isInterpreter(programHead(current))
+        return Operator(
+            delimiter: delimiter, stripsTabs: stripsTabs, isData: isData, writes: head == "tee" || current.contains(">"),
+            isProgram: isProgram)
+    }
+
+    /// The command a heredoc feeds, past the words that open a group or
+    /// a clause (`{ python3 - <<'E'`, `then node - <<'E'`).
+    private static func programHead(_ text: String) -> String? {
+        text.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            .map(String.init)
+            .first { isAssignmentWord($0) == false && ["{", "!", "do", "then", "else", "time"].contains($0) == false }
+            .map(commandName)
+    }
+
+    private static func isInterpreter(_ head: String?) -> Bool {
+        guard let head else { return false }
+        return ["python", "pypy", "node", "ruby", "perl"].contains(where: { head.hasPrefix($0) })
     }
 
     private static func commandHead(_ text: String) -> String? {

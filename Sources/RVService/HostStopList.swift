@@ -66,6 +66,10 @@ enum HostStopList {
         // A program that names a key or login stops as `cat` of it does,
         // whatever the engine read it as (`ProgramSecretRead`).
         if let stop = programSecretStop(result, command: command) { return .stops(stop) }
+        // A program that names only rv's logs runs: its shell parts decide.
+        if let shell = programLogsShellVerdict(result, command: command, reader: reader) {
+            return ruling(shell.verdict, command: shell.command, reader: reader)
+        }
         if case .allow = result.decision { return .runs(copies: []) }
         if case .deny = result.decision, let copies = LeanStops.demotion(
             result, command: command, cwd: reader.cwd, home: reader.home, segmentVerdict: reader.segmentVerdict)
@@ -154,6 +158,35 @@ enum HostStopList {
             stop = named
         }
         return ProgramSecretRead.reads(command, unread: unread) ? stop : nil
+    }
+
+    // MARK: Programs that read rv's logs
+
+    private static let rvConfigRule = RuleID(pack: .coreSecrets, pattern: "home-rv-config")
+
+    /// The verdict for `command`'s shell parts alone, when its stop is rv's
+    /// config folder named only inside the programs interpreters read from
+    /// quoted heredocs (`python3 - <<'E'` … `open('~/.config/rv/decisions/
+    /// 2026-12-21.jsonl')`), and those programs name nothing but rv's logs
+    /// (`ProgramSecretRead.names`). Chris, 22 Dec 2026 ("Run them"): such a
+    /// program runs on the lean route, though rv cannot prove it only
+    /// reads; `config.json`, `mcp.json`, a file holding a key, the folder
+    /// itself, a name built at run time or `..` still stop. Nil when the
+    /// shell parts alone still hit a secret (`echo x >
+    /// ~/.config/rv/decisions/x.jsonl` in the same command), or rv cannot
+    /// follow the heredocs.
+    private static func programLogsShellVerdict(
+        _ result: EvaluationResult, command: ShellCommand, reader: Reader
+    ) -> (verdict: EvaluationResult, command: ShellCommand)? {
+        guard case .deny(let deny) = result.decision, deny.ruleID == rvConfigRule,
+              let read = reader.segmentVerdict,
+              let split = DataHeredocs.interpreterPrograms(command.rawValue), split.programs.isEmpty == false,
+              split.programs.allSatisfy({ ProgramSecretRead.names($0) == false })
+        else { return nil }
+        let shell = ShellCommand(rawValue: split.shell)
+        let verdict = read(shell)
+        if case .deny(let again) = verdict.decision, again.ruleID.pack == .coreSecrets { return nil }
+        return (verdict, shell)
     }
 
     // MARK: Parts

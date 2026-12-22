@@ -14,9 +14,12 @@ import RVDomain
 /// (everything `cat` stops on) or calls `security find-…`/`dump-…`.
 /// Environment reads (`process.env`, `os.environ`) are not the `.env` file,
 /// and `.env.example`, `.env.sample` and `.env.template` stay quiet. In rv's
-/// config folder only the files that hold a key, token or login count: its
-/// logs, decisions and `config.json` are readable (pack fix 1,
-/// `SecretPathGuard.isReadableRVConfigName`).
+/// config folder a program may name only its logs: the decisions folder and
+/// the `.jsonl`/`.log` files that hold no key (`isRVLogName`). Chris, 22 Dec
+/// 2026 ("Run them"): a program that names rv's logs runs on the lean route,
+/// though rv cannot prove it only reads them; one that names `config.json`,
+/// `mcp.json` or a file holding a key, token or login stops, since a program
+/// may write what it names.
 ///
 /// The scan reads text, so it is broad on purpose: a path in a string
 /// counts as much as a call. Text past `maxScanned`, or a pattern that does
@@ -51,8 +54,9 @@ public enum ProgramSecretRead {
             outcome: .deny(Deny(ruleID: ruleID, reason: reason), matched: matched), matchingView: matchingView)
     }
 
-    /// Whether `text`, a program or a command, names a key or login.
-    static func names(_ text: String) -> Bool {
+    /// Whether `text`, a program or a command, names a key or login, or a
+    /// file in rv's config folder that is not one of its logs.
+    public static func names(_ text: String) -> Bool {
         guard text.utf8.count <= maxScanned, let secrets = secretPaths, let rvConfig = rvConfigFolder else {
             return true
         }
@@ -66,14 +70,27 @@ public enum ProgramSecretRead {
         return false
     }
 
-    /// Whether what follows `.config/rv` at `start` names one of its files
-    /// that holds no key: `/decisions/2026-12-21.jsonl` up to the string's
-    /// end. The folder itself (`os.listdir(home + '/.config/rv')`) or a name
-    /// built at run time (`'/.config/rv/' + name`) may reach any of them.
+    /// Whether what follows `.config/rv` at `start` names one of its logs:
+    /// `/decisions/2026-12-21.jsonl` up to the string's end. The folder
+    /// itself (`os.listdir(home + '/.config/rv')`) or a name built at run
+    /// time (`'/.config/rv/' + name`) may reach any of its files.
     private static func readableRVConfigNamed(after start: String.Index, in text: String) -> Bool {
         guard start < text.endIndex, text[start] == "/" else { return false }
         let rest = text[text.index(after: start)...].prefix { pathEnds.contains($0) == false && $0.isWhitespace == false }
-        return SecretPathGuard.isReadableRVConfigName(String(rest))
+        return isRVLogName(String(rest))
+    }
+
+    /// Whether `rest`, a path inside rv's config folder as written, names
+    /// one of its logs: a readable name (`SecretPathGuard
+    /// .isReadableRVConfigName`, so no key, token or login, no `..`, no
+    /// glob outside a log folder) that is the decisions folder, a path in
+    /// it, or a `.jsonl` or `.log` file. `config.json` and the kernel images
+    /// are readable to `cat` but are no log: a program could rewrite them.
+    static func isRVLogName(_ rest: String) -> Bool {
+        guard SecretPathGuard.isReadableRVConfigName(rest) else { return false }
+        if rest == "decisions" || rest.hasPrefix("decisions/") { return true }
+        let last = rest.split(separator: "/").last.map { $0.lowercased() } ?? ""
+        return last.hasSuffix(".jsonl") || last.hasSuffix(".log")
     }
 
     private static let pathEnds: Set<Character> = ["'", "\"", "`", ")", "(", ",", ";", "+", "]", "[", "}", "{", "<", ">", "|", "&"]
