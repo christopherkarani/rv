@@ -79,7 +79,7 @@ enum HooksRead {
         let configDirectory = RVPolicyPaths.configDirectory(home: env.home)
         var extras = HooksPage.Extras(settingsPath: settingsPath(host, env: env))
         if let protected = try? ProtectView.overview(home: env.home, onPath: { _ in false }) {
-            extras.stops = (protected.fromTheStart + protected.added).map(\.name)
+            extras.stops = protected.tools.map(\.name)
             extras.rules = protected.rules.count
         }
         if let mcpHost = mcpHost(host) {

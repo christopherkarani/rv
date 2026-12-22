@@ -27,6 +27,9 @@ struct RuleProofTests {
         .filesystemDelete(recursive: nil, force: true),
         .filesystemDelete(recursive: nil, force: nil),
         .filesystemMove,
+        .command(words: ["vercel", "remove"]),
+        .command(words: ["npm", "publish"]),
+        .command(words: ["stripe"]),
     ]
 
     @Test(arguments: forms)

@@ -29,23 +29,18 @@ struct ProtectCommandTests {
         text.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
     }
 
-    /// The one look: the steps fold into `✓ Redis is protected  3 steps`
-    /// (without motion they stay, and the summary follows), then the undo,
-    /// the owner's to type.
+    /// The page (mockup N6jDhJVBEWzJvKYcPjGEQx): on, a proof, and the undo.
     static let redisSteps = """
 
-    ✓ Turned on Redis 12 checks
+    ✓ Redis is on, for every agent
+    ✓ It stopped a test redis-cli FLUSHALL
       covers Valkey too
-    ✓ rvd is using it
-    ✓ Stopped a test redis-cli FLUSHALL before it ran
-    ✓ Redis is protected  3 steps
-      redis-cli FLUSHALL, redis-cli DEBUG SEGFAULT and redis CONFIG SET dir /tmp now stop
 
-    > Undo it: rv protect redis off · you, with Touch ID
+      > rv protect redis off   undo, with Touch ID
 
     """
 
-    static let redisOn = "◆ rv protect\n" + redisSteps
+    static let redisOn = "◆ rv protect · redis · on\n" + redisSteps
 
     @Test func protect_addsWithoutTheOwner_provesIt_andOffersUndo() async throws {
         let home = try isolatedHome()
@@ -66,17 +61,16 @@ struct ProtectCommandTests {
             try await Protect.parse(["redis"]).run()
         }
         #expect(Self.untimed(capture.stdout) == """
-        ◆ rv protect
+        ◆ rv protect · redis · on
 
-        ✓ Turned on Redis 12 checks
-          covers Valkey too
+        ✓ Redis is on, for every agent
         ◐ rvd isn't answering, so nothing is checked yet
           Redis is saved and starts the moment rvd is back.
 
-        > Find out why: rv doctor
+          > rv doctor   find out why
 
         """)
-        #expect(capture.stdout.contains("is protected") == false)
+        #expect(capture.stdout.contains("It stopped a test") == false)
     }
 
     /// Fail closed: rvd answering without the pack's stop is ✕, exit 1.
@@ -88,8 +82,7 @@ struct ProtectCommandTests {
             await #expect(throws: ExitCode(1)) { try await command.run() }
         }
         #expect(capture.stdout.contains("✕ rvd let a test redis-cli FLUSHALL through"))
-        #expect(capture.stdout.contains("is protected") == false)
-        #expect(capture.stdout.contains("✓ rvd is using it") == false)
+        #expect(capture.stdout.contains("It stopped a test") == false)
     }
 
     /// Two names for one pack (`terraform`, `tofu`): the undo names the
@@ -101,7 +94,7 @@ struct ProtectCommandTests {
             try await withCLIProcess(
                 home: home, protectProbe: Self.rvdStops("infrastructure.terraform"), output: capture
             ) { try await Protect.parse([word]).run() }
-            #expect(capture.stdout.hasSuffix("> Undo it: rv protect \(word) off · you, with Touch ID\n"), "\(word): \(capture.stdout)")
+            #expect(capture.stdout.hasSuffix("  > rv protect \(word) off   undo, with Touch ID\n"), "\(word): \(capture.stdout)")
         }
         let tools = try ProtectTools.bundled()
         guard case .nearest(let near) = tools.resolve("terrafrom") else {
@@ -116,9 +109,20 @@ struct ProtectCommandTests {
         try await withCLIProcess(home: home) { try await Protect.parse(["terraform"]).run() }
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) { try await Protect.parse(["Terraform"]).run() }
-        #expect(capture.stdout.hasPrefix("◆ rv protect\n\n✓ Terraform is already protected\n\n  Stops agents from\n  ✕ terraform destroy"), "\(capture.stdout)")
-        #expect(capture.stdout.contains("  + 2 more: rv protect terraform --details\n"))
-        #expect(capture.stdout.hasSuffix("\n> Turn it off: rv protect terraform off · you, with Touch ID\n"))
+        #expect(capture.stdout == """
+        ◆ rv protect · terraform · on
+
+          Stops
+            ✕ terraform destroy              removes ALL managed infrastructure
+            ✕ terraform apply -auto-approve  skips confirmation
+            ✕ terraform taint                marks a resource to be destroyed and…
+            + 3 more
+
+          > rv protect terraform allow "terraform destroy"   one command, one project
+          > rv protect terraform --details   all 6
+          > rv protect terraform off   for an hour, today or longer
+
+        """, "\(capture.stdout)")
     }
 
     @Test func protect_off_needsTheOwner_andChangesNothingWithout() async throws {
@@ -150,15 +154,14 @@ struct ProtectCommandTests {
         let approved = ""
         #endif
         #expect(Self.untimed(capture.stdout) == """
-        ◆ rv protect
+        ◆ rv protect · redis                               turning off
 
-          Agents will be able to run redis-cli FLUSHALL, redis-cli DEBUG SEGFAULT and 10 more.
+          Agents could go back to wiping keys, crashing the server.
+          It stopped nothing this week.
 
-        \(approved)✓ rv stopped checking Redis
+        \(approved)▲ Redis is off until you turn it on
 
-        ◆ Redis is not protected
-
-        > Turn it back on: rv protect redis
+          > rv protect redis on   turn it on
 
         """, "\(capture.stdout)")
         #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")) == false)
@@ -195,21 +198,18 @@ struct ProtectCommandTests {
             try await Protect.parse([]).run()
         }
         #expect(capture.stdout == """
-        ◆ rv protect · on · protecting 4 tools
+        ◆ rv protect · every agent on this Mac
 
-          On from the start
-          ✓ Files    rm -rf, find -delete, unlink, truncate   17 checks
-          ✓ Git      reset --hard, push --force, clean -f     7 checks
-          ✓ Disks    dd, mkfs, diskutil erase, wipefs         44 checks
+                                                           this week
+          ● Files      rm -rf outside a project               quiet
+          ● Git        reset --hard, push --force             quiet
+          ● Disks      erase, format, dd                      quiet
+          ● Redis      FLUSHALL, FLUSHDB                      quiet
 
-          You added
-          ✓ Redis    FLUSHALL, FLUSHDB, DEBUG, SHUTDOWN       12 checks
+          Always on  your keys and logins, rv itself, curl | sh
 
-          On this Mac, not protected yet
-          ○ Terraform  ○ GitHub
-
-        > Protect one: rv protect terraform
-        > All 71 tools rv knows: rv packs
+          > rv protect found   2 more tools on this Mac
+          > rv packs   all 71 tools rv knows
 
         """)
         #expect(capture.stdout.contains("database.") == false)
@@ -284,7 +284,8 @@ struct ProtectCommandTests {
         ) {
             try await Protect.parse(["reddis"]).run()
         }
-        #expect(Self.untimed(capture.stdout) == "? Did you mean Redis? (Y/n) ◆ rv protect\n" + Self.redisSteps)
+        #expect(Self.untimed(capture.stdout) == "? Did you mean Redis? (Y/n) ◆ rv protect · redis"
+            + String(repeating: " ", count: 40) + "on\n" + Self.redisSteps)
     }
 
     @Test func typo_atATerminal_noDeclines() async throws {
@@ -327,7 +328,7 @@ struct ProtectCommandTests {
         try await withCLIProcess(home: home, output: capture) {
             let unknown = try Protect.parse(["zzzzzzzz"])
             await #expect(throws: ExitCode(1)) { try await unknown.run() }
-            let two = try Protect.parse(["redis", "docker"])
+            let two = try Protect.parse(["redis", "docker", "off"])
             await #expect(throws: ExitCode(1)) { try await two.run() }
         }
         #expect(capture.stderr == """
@@ -339,8 +340,8 @@ struct ProtectCommandTests {
         > Every tool rv knows: rv packs
         ✕ Name one tool at a time
 
-            rv protect redis
-            rv protect docker
+            rv protect redis off
+            rv protect docker off
 
         """)
     }
@@ -478,8 +479,7 @@ struct ProtectRuleTests {
         #expect(rule.expiresAt != nil)
         // Bare rv protect lists it as the owner's rule.
         let view = try await Self.run(home, [])
-        #expect(view.stdout.contains("◆ rv protect · on · protecting 3 tools and 1 rule of yours"))
-        #expect(view.stdout.contains("✓ \"never force-push main\""), "\(view.stdout)")
+        #expect(view.stdout.contains("  Yours\n  ● \"never force-push main\""))
     }
 
     @Test func off_fromAnAgent_isAPlainStop_andKeepsTheRule() async throws {

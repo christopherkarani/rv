@@ -84,6 +84,7 @@ public struct PlainEnglishRuleCompiler: ReasonedEnglishCompiler {
                 reason: "no never, ask or allow at the start; start with never, ask before, or allow, "
                     + "like \"never force-push to main\"")
         }
+        if let command = Self.command(rest, verdict: verdict, english: trimmed) { return command }
         return Self.action(rest, verdict: verdict, english: trimmed)
     }
 
@@ -714,6 +715,8 @@ public struct PlainEnglishRuleCompiler: ReasonedEnglishCompiler {
             }
         case .filesystemMove:
             return "moving files"
+        case .command(let words):
+            return DisplayedText.field(words.joined(separator: " "))
         }
     }
 
@@ -810,7 +813,7 @@ public struct PlainEnglishRuleCompiler: ReasonedEnglishCompiler {
         }
     }
 
-    private static func sentence(_ verdict: TypedRuleVerdict, _ thing: String) -> String {
+    static func sentence(_ verdict: TypedRuleVerdict, _ thing: String) -> String {
         switch verdict {
         case .deny: return "Always block \(thing)"
         case .ask: return "Ask before \(thing)"

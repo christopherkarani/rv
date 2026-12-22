@@ -31,19 +31,24 @@ extension HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv protect", description: "What rv is protecting, and tools on this Mac it could"),
+                HelpRow(name: "rv protect", description: "What rv protects, and what each tool's rules stopped this week"),
                 HelpRow(name: "rv packs", description: "Every tool rv can protect, searchable"),
                 HelpRow(name: "rv protect <tool>", description: "Protect a tool; asks nobody, then proves it with a test stop"),
+                HelpRow(name: "rv protect found", description: "Every tool on this Mac that rv could protect, turned on with one yes"),
                 HelpRow(name: "rv protect <tool> --details", description: "Every command a tool's protection stops"),
-                HelpRow(name: "rv protect <tool> off", description: "Stop protecting it; you only, with Touch ID or your password"),
-                HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words; only ever stricter (was rv rule)"),
+                HelpRow(name: "rv protect <tool> off [1h|today|forever]", description: "Off for a while, then back by itself; you only, with Touch ID"),
+                HelpRow(name: "rv protect <tool> allow \"<command>\"", description: "Let one command run, in this project; add --everywhere for all"),
+                HelpRow(name: "rv protect <tool> stop \"<command>\"", description: "Take that back"),
+                HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words, for any command; only ever stricter"),
                 HelpRow(name: "rv protect \"<sentence>\" off", description: "Take your rule back; you only, with Touch ID"),
             ]),
         ],
         examples: [
             "rv protect",
             "rv protect terraform",
-            "rv protect \"never force-push to main\"",
+            "rv protect docker off 1h",
+            "rv protect git allow \"git push --force\"",
+            "rv protect \"never run vercel remove\"",
         ]
     )
 }

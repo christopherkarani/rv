@@ -1,123 +1,152 @@
+import Foundation
 import RVPresentation
 import RVTheme
 
 /// `rv protect`'s screens in rv ink (mockup
-/// https://claude.ai/artifact/SWuCunYJVTBKNGmwj42E8V, approved 18 Dec 2026).
+/// https://claude.ai/artifact/N6jDhJVBEWzJvKYcPjGEQx, approved 22 Dec 2026).
 /// Pure: the command decides the motion, this decides the words.
 public enum ProtectRenderer {
-    /// Bare `rv protect`, in three parts so the command can show the
-    /// "On this Mac" look-up as its own step: `head`, then `macHeading`
-    /// (the step's line) and `mac`, then `tail`. `mac` is empty when rv
-    /// found nothing to suggest.
-    public struct Overview: Equatable, Sendable {
-        public var head: [String]
-        public var macHeading: String?
-        public var mac: [String]
-        public var tail: [String]
+    /// Where the counts stand, and the width the page is laid out in.
+    static let countColumn = 54, pageWidth = 62
 
-        public var lines: [String] { head + (macHeading.map { [$0] } ?? []) + mac + tail }
-    }
-
-    public static func overview(_ model: ProtectOverview, ink: Ink, width: Int = 80) -> Overview {
-        var head: [String] = []
-        let tools = model.toolCount == 1 ? "1 tool" : "\(model.toolCount) tools"
-        let rules = model.rules.count == 1 ? "1 rule of yours" : "\(model.rules.count) rules of yours"
-        // `◆ rv protect  ON        12 tools and 1 rule of yours`.
-        let pill: Verdict = model.observing ? .watching : (model.toolCount == 0 && model.rules.isEmpty ? .off : .on)
-        head.append(ink.header(
-            "protect", pill: pill, right: "protecting \(tools)" + (model.rules.isEmpty ? "" : " and \(rules)"),
-            width: min(width, 80)))
-        if model.observing {
-            head.append("\(ink.watched) Observe mode: nothing stops; would-stops go to \(ink.command("rv log"))")
-        }
+    /// Bare `rv protect`.
+    public static func overview(_ model: ProtectOverview, ink: Ink, width: Int = 80) -> [String] {
+        let page = min(width, pageWidth)
+        var lines = [ink.header(
+            "protect", state: model.observing ? .watching : model.tools.isEmpty && model.rules.isEmpty ? .off : .on,
+            right: model.observing ? "watching, nothing stops" : "every agent on this Mac", width: page)]
         if model.configUnreadable {
-            head.append("\(ink.stopped) rv can't read \(model.configFile), so every tool it knows is protected")
-            head.append("  " + ink.detail("until you fix or remove that file"))
+            lines.append("\(ink.stopped) rv can't read \(model.configFile), so every tool it knows is protected")
+            lines.append("  " + ink.detail("until you fix or remove that file"))
         } else if model.skippedLines.isEmpty == false {
             let count = max(1, model.skippedCount)
-            head.append("\(ink.watched) \(count == 1 ? "1 line" : "\(count) lines") in \(model.configFile) \(count == 1 ? "is" : "are") skipped")
-            head += model.skippedLines.map { "  " + ink.detail($0) }
+            lines.append("\(ink.watched) \(count == 1 ? "1 line" : "\(count) lines") in \(model.configFile) \(count == 1 ? "is" : "are") skipped")
+            lines += model.skippedLines.map { "  " + ink.detail($0) }
         }
 
-        let all = model.fromTheStart + model.added
-        let nameWidth = max(9, (all.map(\.name.count).max() ?? 0) + 2)
-        let stopsWidth = (all.compactMap(\.stops).map(\.count).max() ?? 0) + 3
-        func row(_ tool: ProtectOverview.Tool) -> String {
-            let name = pad(tool.name, nameWidth)
-            let stops = ink.detail(pad(tool.stops ?? "", stopsWidth))
-            var checks = tool.checks == 1 ? "1 check" : "\(tool.checks) checks"
-            if tool.requiredByTeam { checks += " · your team" }
-            if let part = tool.part { return "  \(ink.watched) \(name)\(stops)\(ink.warn(part))" }
-            return "  \(ink.done) \(name)\(stops)\(ink.detail(checks))"
+        let names = max(11, (model.tools.map(\.name.count).max() ?? 0) + 2)
+        // The counts stay in one column, and a narrow terminal cuts the
+        // grey words before it cuts a count.
+        let column = max(4 + names + 12, min(countColumn, page - 8))
+        let counts = model.tools.contains { $0.stopped != nil } || model.rules.contains { $0.stopped != nil }
+        lines.append("")
+        if counts, model.tools.isEmpty == false || model.rules.isEmpty == false {
+            let title = model.observing ? "would stop this week" : "this week"
+            lines.append(String(repeating: " ", count: max(0, column - (model.observing ? 12 : 3))) + ink.detail(title))
         }
-        if model.fromTheStart.isEmpty == false {
-            head += ["", "  " + ink.detail("On from the start")] + model.fromTheStart.map(row)
+        let mark = model.observing ? ink.watched : ink.good("●")
+        func count(_ stopped: Int?) -> String {
+            guard let stopped else { return "" }
+            return stopped == 0 ? ink.detail("quiet") : "\(stopped)"
         }
-        if model.added.isEmpty == false || model.rules.isEmpty == false || model.broken.isEmpty == false {
-            head += ["", "  " + ink.detail("You added")] + model.added.map(row)
+        for tool in model.tools {
+            let words = fit([tool.part, tool.stops, tool.requiredByTeam ? "your team" : nil].compactMap { $0 }.joined(separator: " · "),
+                            column - 6 - names)
+            lines.append("  \(tool.part == nil ? mark : ink.watched) \(pad(tool.name, names))"
+                + ink.detail(pad(words, column - 4 - names)) + count(tool.stopped))
+        }
+        if model.tools.isEmpty && model.rules.isEmpty {
+            lines.append("  " + ink.detail("Nothing is protected."))
+        }
+        if model.rules.isEmpty == false {
+            lines += ["", "  " + ink.detail("Yours")]
             for rule in model.rules {
-                let quoted = "\"\(rule.words)\""
-                let gap = max(2, nameWidth + stopsWidth - quoted.count)
-                let tag = rule.minutesLeft.map { "your rule · ends in \($0)m" } ?? "your rule"
-                head.append("  \(ink.done) \(ink.name(quoted))\(String(repeating: " ", count: gap))\(ink.detail(tag))")
+                let ends = rule.minutesLeft.map { "  ends in \($0)m" } ?? ""
+                let quoted = "\"" + fit(rule.words, column - 8 - ends.count) + "\""
+                lines.append("  \(mark) \(quoted)\(ink.detail(pad(ends, max(1, column - 4 - quoted.count))))\(count(rule.stopped))")
             }
+        }
+        if model.broken.isEmpty == false {
+            lines.append("")
             for broken in model.broken {
-                head.append("  \(ink.stopped) \(pad(broken.name, nameWidth))\(ink.detail("didn't load: \(broken.why)"))")
+                lines.append("  \(ink.stopped) \(broken.name)  \(ink.detail("didn't load: \(broken.why)"))")
+                lines.append("      " + ink.command(broken.command))
             }
         }
-        if all.isEmpty && model.rules.isEmpty {
-            head += ["", "  " + ink.detail("Nothing is protected.")]
+        if model.off.isEmpty == false {
+            lines.append("")
+            for off in model.off {
+                lines.append("\(ink.warn("▌")) \(ink.warn("▲")) " + (off.until.map {
+                    "\(off.name) is off until \($0)  \(ink.detail("then back on by itself"))"
+                } ?? "\(off.name) is off  \(ink.command(off.command))"))
+            }
         }
-
-        var macHeading: String?
-        var mac: [String] = []
-        if model.notYet.isEmpty == false {
-            head.append("")
-            macHeading = "  " + ink.detail("On this Mac, not protected yet")
-            mac = wrap(model.notYet.map { "\(ink.detail("○")) \($0)" }, plain: model.notYet.map { "○ \($0)" }, indent: "  ")
+        if model.observing == false {
+            lines += ["", "  " + ink.detail("Always on  your keys and logins, rv itself, curl | sh")]
         }
-
-        var tail = [""]
-        // What's wrong, else what to protect; then always where the rest is.
-        if let broken = model.broken.first {
-            tail.append(ink.hint("See what's wrong:", command: broken.command))
-        } else if let next = model.notYetCommand {
-            tail.append(ink.hint("Protect one:", command: "rv protect \(next)"))
-        } else if all.isEmpty {
-            tail.append(ink.hint("Protect a tool:", command: "rv protect redis"))
+        lines.append("")
+        if model.observing { lines.append(next("rv hooks all on", "start stopping these", ink)) }
+        if model.found > 0 {
+            lines.append(next("rv protect found", "\(model.found) more tool\(model.found == 1 ? "" : "s") on this Mac", ink))
         }
-        tail.append(ink.hint("All \(model.known) tools rv knows:", command: "rv packs"))
-        return Overview(head: head, macHeading: macHeading, mac: mac, tail: tail)
+        lines.append(next("rv packs", "all \(model.known) tools rv knows", ink))
+        return lines
     }
 
-    /// `rv protect redis` when Redis is already on (`limit` 4), and
-    /// `rv protect redis --details` (every check).
-    public static func details(_ model: ProtectDetails, ink: Ink, limit: Int?) -> [String] {
-        var lines: [String] = []
-        if model.on {
-            lines.append(limit == nil
-                ? "\(ink.done) \(model.name) is protected \(ink.detail("· \(model.checks.count) checks"))"
-                : "\(ink.done) \(model.name) is already protected")
-        } else {
-            lines.append("\(ink.detail("○")) \(model.name) isn't protected \(ink.detail("· \(model.checks.count) checks when on"))")
+    /// `rv protect git`: what it stops, what runs with a way back, and what
+    /// the owner lets run. `limit`: how many quiet stops to fill up to.
+    public static func details(_ model: ProtectDetails, ink: Ink, limit: Int?, width: Int = 80) -> [String] {
+        let on = model.state == .on
+        let word = switch model.state {
+        case .on: model.observing ? "watching, nothing stops" : "on"
+        case .off: "off"
+        case .offUntil(let time): "off until \(time)"
         }
-        let shown = limit.map { Array(model.checks.prefix($0)) } ?? model.checks
+        var lines = [ink.header(
+            "protect · \(model.tool)", state: on ? (model.observing ? .watching : .on) : model.state == .off ? .off : .watching,
+            right: word, width: min(width, pageWidth))]
+        let hit = model.checks.count { $0.stopped > 0 }
+        let shown = limit.map { Array(model.checks.prefix(max($0, min(hit, 8)))) } ?? model.checks
         if shown.isEmpty == false {
-            lines += ["", "  " + ink.detail(model.on ? "Stops agents from" : "Would stop agents from")]
-            let width = (shown.map(\.command.count).max() ?? 0) + 3
-            for check in shown {
-                lines.append("  \(ink.stopped) \(pad(check.command, width))\(ink.detail(check.harm))")
+            lines += ["", "  " + ink.detail(on && model.observing == false ? "Stops" : "Would stop")]
+            let widest = min(max(26, (shown.map(\.command.count).max() ?? 0) + 2), 46)
+            let harms = shown.map { fit($0.harm, max(12, width - 6 - max(widest, $0.command.count + 1) - 5)) }
+            // The counts of the ones that stopped something, in one column.
+            let harmWidth = (zip(shown, harms).filter { $0.0.stopped > 0 }.map(\.1.count).max() ?? 0) + 2
+            for (check, harm) in zip(shown, harms) {
+                let words = check.stopped == 0 ? ink.detail(harm) : ink.detail(pad(harm, harmWidth)) + "\(check.stopped)"
+                lines.append("    \(ink.stopped) \(pad(check.command, widest))\(words)")
             }
             let more = model.checks.count - shown.count
             if more > 0 {
-                lines.append("  " + ink.detail("+ \(more) more:") + " " + ink.command("rv protect \(model.tool) --details"))
+                let quiet = model.checks.dropFirst(shown.count).allSatisfy { $0.stopped == 0 } && hit > 0
+                lines.append("    " + ink.detail("+ \(more) more\(quiet ? ", quiet this week" : "")"))
             }
         }
+        if model.undoable.isEmpty == false {
+            lines += ["", "  " + ink.detail("Runs, and rv undo brings it back")]
+            lines += (limit == nil ? model.undoable : Array(model.undoable.prefix(3))).map { "    \(ink.warn("↺")) \($0)" }
+        }
+        if model.allowed.isEmpty == false {
+            lines += ["", "  " + ink.detail("Allowed by you")]
+            let widest = (model.allowed.map(\.command.count).max() ?? 0) + 3
+            lines += model.allowed.map { "    \(ink.detail("○")) \(pad($0.command, max(26, widest)))\(ink.detail($0.note))" }
+        }
         lines.append("")
-        lines.append(model.on
-            ? ink.hint("Turn it off:", command: "rv protect \(model.tool) off") + ink.detail(Screen.ownerTail)
-            : ink.hint("Protect it:", command: "rv protect \(model.tool)"))
+        if on {
+            if let example = model.allowExample, model.allowed.isEmpty {
+                lines.append(next("rv protect \(model.tool) allow \"\(example)\"", "one command, one project", ink, width: width))
+            }
+            if shown.count < model.checks.count {
+                lines.append(next("rv protect \(model.tool) --details", "all \(model.checks.count)", ink, width: width))
+            }
+            lines.append(next("rv protect \(model.tool) off", "for an hour, today or longer", ink, width: width))
+        } else {
+            lines.append(next("rv protect \(model.tool) on", model.state == .off ? "turn it on" : "back on now", ink, width: width))
+        }
         return lines
+    }
+
+    /// `  > rv packs   all 71 tools`: a command, and what it does in grey.
+    /// Narrower than both, only the command.
+    public static func next(_ command: String, _ what: String, _ ink: Ink, width: Int = 80) -> String {
+        "  \(ink.hintMark) \(ink.command(command))"
+            + (what.isEmpty || command.count + what.count + 7 > width ? "" : "   " + ink.detail(what))
+    }
+
+    /// `text` in `width` visible characters, cut with `…`.
+    static func fit(_ text: String, _ width: Int) -> String {
+        text.count <= width ? text : String(text.prefix(max(0, width - 1))).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     /// `rv protect atlas`: no such tool.
@@ -135,27 +164,9 @@ public enum ProtectRenderer {
 
     // MARK: Layout
 
+    public static func padded(_ text: String, _ width: Int) -> String { pad(text, width) }
+
     static func pad(_ text: String, _ width: Int) -> String {
         text.count >= width ? text + " " : text + String(repeating: " ", count: width - text.count)
-    }
-
-    /// Cells two spaces apart, wrapped at `width` visible characters.
-    /// `plain` is each cell without ink, for measuring.
-    static func wrap(_ cells: [String], plain: [String], indent: String, width: Int = 70) -> [String] {
-        var rows: [String] = []
-        var row = ""
-        var used = 0
-        for (cell, bare) in zip(cells, plain) {
-            let add = (used == 0 ? 0 : 2) + bare.count
-            if used > 0, used + add > width {
-                rows.append(indent + row)
-                row = ""
-                used = 0
-            }
-            row += (used == 0 ? "" : "  ") + cell
-            used += used == 0 ? bare.count : add
-        }
-        if used > 0 { rows.append(indent + row) }
-        return rows
     }
 }

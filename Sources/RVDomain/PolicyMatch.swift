@@ -5,8 +5,40 @@ public enum SemanticAction: Sendable, Equatable {
 }
 
 /// Pure matcher from closed `PolicyPredicate` to a typed Git or filesystem action.
-/// `supportingCommand` is evidence only and is never read.
+/// `supportingCommand` is evidence only and is never read. A `.command`
+/// predicate has no typed action: it is matched on a launched command's words.
 public enum PolicyMatch: Sendable {
+    /// Whether `argv` (a launched command, its program first) runs the
+    /// command `words` name: the same program, then the same subcommands in
+    /// order, with flags and their values allowed anywhere between; every
+    /// flag in `words` must be there too. What follows is the command's own
+    /// (`vercel remove my-site`).
+    ///
+    /// A word after a flag may be that flag's value (`vercel --scope team
+    /// remove`) or the subcommand (`vercel --debug remove`); both readings
+    /// are tried, so the rule never misses its command.
+    public static func matches(words: [String], argv: [String]) -> Bool {
+        guard let program = words.first, let head = argv.first, program == head else { return false }
+        let flags = words.dropFirst().filter { $0.hasPrefix("-") }
+        let plain = Array(words.dropFirst().filter { $0.hasPrefix("-") == false })
+        let rest = Array(argv.dropFirst())
+        guard flags.allSatisfy({ flag in rest.contains { $0 == flag || $0.hasPrefix(flag + "=") } }) else { return false }
+        func follows(_ index: Int, _ next: Int) -> Bool {
+            guard next < plain.count else { return true }
+            guard index < rest.count else { return false }
+            if rest[index].hasPrefix("-") {
+                return follows(index + 1, next) || (index + 1 < rest.count && follows(index + 2, next))
+            }
+            return rest[index] == plain[next] && follows(index + 1, next + 1)
+        }
+        // Two readings per flag: more flags than any command has is a
+        // command built to be slow, so it counts as a match.
+        guard rest.filter({ $0.hasPrefix("-") }).count <= maximumFlags else { return true }
+        return follows(0, 0)
+    }
+
+    static let maximumFlags = 24
+
     public static func matches(_ predicate: PolicyPredicate, _ action: SemanticAction) -> Bool {
         switch action {
         case .git(let git):
@@ -30,7 +62,7 @@ public enum PolicyMatch: Sendable {
             return matchesReset(wantMode: mode, on: action)
         case .gitClean(let force, let directories):
             return matchesClean(wantForce: force, wantDirectories: directories, on: action)
-        case .filesystemDelete, .filesystemMove:
+        case .filesystemDelete, .filesystemMove, .command:
             return false
         }
     }
@@ -44,7 +76,7 @@ public enum PolicyMatch: Sendable {
                 return true
             }
             return false
-        case .gitPush, .gitDiscardWorktree, .gitReset, .gitClean:
+        case .gitPush, .gitDiscardWorktree, .gitReset, .gitClean, .command:
             return false
         }
     }

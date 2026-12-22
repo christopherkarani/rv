@@ -89,12 +89,12 @@ struct PolicyF1CommandTests {
         let (home, workspace) = try scratch()
         defer { cleanup(home, workspace) }
         let result = try await PolicyDraftRun.execute(
-            english: "never npm publish", save: false, robot: false, home: home, workspace: workspace,
+            english: "never delete branches", save: false, robot: false, home: home, workspace: workspace,
             compiler: PlainEnglishRuleCompiler())
         #expect(result.outcome == .refuse(.unsupportedPredicate))
         #expect(result.text == """
-              ✕ a rule can't cover npm yet
-              > drafts cover git push, reset, clean and restore, and deleting or moving files
+              ✕ a rule can't cover deleting branches yet
+              > try: rv policy draft "never force-push to main"
             """)
     }
 
@@ -129,7 +129,7 @@ struct PolicyF1CommandTests {
 
     /// Every refusal ends with a > line, and the ✕ is red in colour.
     @Test(arguments: [
-        "never npm publish", "never force push to main on fridays", "never push and reset", "never push tags",
+        "ask before npm publish", "never force push to main on fridays", "never push and reset", "never push tags",
         "never push except to feature", "never force push to", "never push to release/*", "never delete the project",
         "allow rm -rf outside the repo", "never delete outside of node_modules", "never git clean -n",
         "never push --force --force-with-lease to main", "never be careful", "",
@@ -163,13 +163,13 @@ struct PolicyF1CommandTests {
         let (home, workspace) = try scratch()
         defer { cleanup(home, workspace) }
         let result = try await PolicyDraftRun.execute(
-            english: "never npm publish", save: false, robot: true, home: home, workspace: workspace,
+            english: "never delete branches", save: false, robot: true, home: home, workspace: workspace,
             compiler: EnglishCompileChain(
                 primary: FakeEnglishCompiler(), fallback: FakeEnglishCompiler(), phrases: PlainEnglishRuleCompiler()))
         let object = try #require(
             try JSONSerialization.jsonObject(with: Data(result.text.utf8)) as? [String: String], "\(result.text)")
         #expect(object["refuse"] == "unsupportedPredicate")
-        #expect(object["reason"]?.hasPrefix("a rule can't cover npm yet") == true, "\(result.text)")
+        #expect(object["reason"]?.hasPrefix("a rule can't cover deleting branches yet") == true, "\(result.text)")
     }
 
     @Test func draft_modelRuleThatDisagrees_saysWhy() async throws {

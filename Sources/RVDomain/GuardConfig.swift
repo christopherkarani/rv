@@ -103,6 +103,11 @@ public struct GuardConfig: Sendable, Equatable {
     /// `hosts[host]` is back with nothing to restore. Never longer than
     /// `GuardWindow.pauseLimit`.
     public var timedWatches: [HookHost: GuardWindow] = [:]
+    /// `guard.packs_off.<pack id>`: the owner's `rv protect <tool> off 1h`.
+    /// While open that pack is off; when it closes the pack is back with
+    /// nothing to restore, because `[packs]` was never changed. Never longer
+    /// than `GuardWindow.packOffLimit`.
+    public var packsOff: [PackID: GuardWindow] = [:]
     /// `guard.observe` set to `all`: the owner's `rv observe on`. rvd
     /// decides every hook call as it would guarding, then lets it run and
     /// logs the stop as a would-stop (`ObserveAll`). Nothing is floored:
@@ -156,6 +161,11 @@ public struct GuardConfig: Sendable, Equatable {
         return window
     }
 
+    /// The packs the owner turned off for now, with when each comes back.
+    public func packsOff(at now: Date) -> [PackID: GuardWindow] {
+        packsOff.filter { $0.value.isOpen(at: now, limit: GuardWindow.packOffLimit) }
+    }
+
     /// The owner's pause in force at `now`, if any.
     public func activePause(at now: Date) -> GuardWindow? {
         guard let pause, pause.isOpen(at: now, limit: GuardWindow.pauseLimit) else { return nil }
@@ -203,6 +213,7 @@ public struct GuardConfig: Sendable, Equatable {
             observesAll: root["guard"]?["observe"]?.string == Self.observeAllValue
         )
         timedWatches = Self.windows(root, key: Self.timedWatchesKey)
+        packsOff = Self.packWindows(root)
         observeSince = root["guard"]?[Self.observeSinceKey]?.string.flatMap { ISO8601DateFormatter().date(from: $0) }
         judgeSince = root["judge"]?[Self.judgeSinceKey]?.string.flatMap { ISO8601DateFormatter().date(from: $0) }
     }
@@ -236,6 +247,19 @@ public struct GuardConfig: Sendable, Equatable {
 
     /// The key under `guard` that holds the owner's timed watches.
     public static let timedWatchesKey = "timed_watches"
+
+    /// The key under `guard` that holds the packs off for now.
+    public static let packsOffKey = "packs_off"
+
+    private static func packWindows(_ root: JSONValue) -> [PackID: GuardWindow] {
+        guard let entries = root["guard"]?[packsOffKey]?.asObject else { return [:] }
+        var windows: [PackID: GuardWindow] = [:]
+        for (key, value) in entries {
+            guard let pack = PackID(validating: key), let window = GuardWindow(json: value) else { continue }
+            windows[pack] = window
+        }
+        return windows
+    }
 
     private static func temporaryBlocks(_ root: JSONValue) -> [HookHost: GuardWindow] {
         windows(root, key: "temporary_blocks")

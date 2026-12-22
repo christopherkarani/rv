@@ -120,9 +120,8 @@ struct PacksBrowserTests {
         var state = PacksBrowser.State(typed: "vercel remove")
         let frame = browser.render(state, columns: 80, rows: 24)
         #expect(frame.contains("rv has no vercel pack."))
-        #expect(frame.contains("  rv packs new vercel"))
-        #expect(frame.last == "esc clear")
-        #expect(browser.apply(.enter, to: &state) == nil)
+        #expect(frame.last == "↵ add this rule   esc clear")
+        #expect(browser.apply(.enter, to: &state) == .rule("never run vercel remove"))
     }
 
     @Test func watching_neverReadsAsStopping() throws {
@@ -185,7 +184,7 @@ struct PacksPlainListTests {
     @Test func searchFlagAndWordsAreTheSame() async throws {
         let home = try isolatedHome()
         #expect(try await run(["--search", "drop table"], home: home) == run(["drop", "table"], home: home))
-        #expect(try await run(["vercel"], home: home) == "✕ rv has no pack for vercel\n\n  Start one of your own:\n    rv packs new vercel\n")
+        #expect(try await run(["vercel"], home: home) == "✕ rv has no pack for vercel\n\n  Stop it with a rule:\n    rv protect \"never run vercel\"\n")
     }
 
     @Test func json_isTheSameDocument_ofWhatWasFound() async throws {
@@ -222,10 +221,10 @@ struct PacksPlainListTests {
         let postgres = RuleID(pack: .init(rawValue: "database.postgresql"), pattern: "t")
         let own = RuleID(pack: .init(rawValue: "database.sqlite"), pattern: "t")
         let proven = try await sqlite { $0.contains("<") ? .stopped(rule: own) : .stopped(rule: postgres) }
-        #expect(proven.contains("✓ Stopped a test sqlite3 db.sqlite < wipe.sql before it ran"), "\(proven)")
+        #expect(proven.contains("✓ It stopped a test sqlite3 db.sqlite < wipe.sql"), "\(proven)")
         let hidden = try await sqlite { _ in .stopped(rule: postgres) }
         #expect(hidden.contains("◐ Another pack stops sqlite3 app.db \"DROP TABLE users\" first, so SQLite isn't tested by itself"), "\(hidden)")
-        #expect(hidden.contains("is protected") == false)
+        #expect(hidden.contains("It stopped a test") == false)
     }
 
     /// `rv protect aws` turns on and proves all nine; off takes all nine.
@@ -236,7 +235,7 @@ struct PacksPlainListTests {
         try await withCLIProcess(home: home, protectProbe: try Self.eachPacksOwn(packs), output: capture) {
             try await Protect.parse(["aws"]).run()
         }
-        #expect(capture.stdout.contains("✓ Stopped 9 test commands, one from each pack"), "\(capture.stdout)")
+        #expect(capture.stdout.contains("✓ It stopped a test aws "), "\(capture.stdout)")
         #expect(Set(try PacksFacade.effectiveIDs(home: home)).isSuperset(of: packs))
         try await withCLIProcess(
             home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated
@@ -255,7 +254,7 @@ struct PacksPlainListTests {
             await #expect(throws: ExitCode(1)) { try await command.run() }
         }
         #expect(capture.stdout.contains("✕ rvd let a test docker compose down -v through"))
-        #expect(capture.stdout.contains("is protected") == false)
+        #expect(capture.stdout.contains("It stopped a test") == false)
     }
 
     @Test func severalAtOnce_eachProven_andAFailureIsAnExit() async throws {
@@ -269,7 +268,7 @@ struct PacksPlainListTests {
         let out = ProtectCommandTests.untimed(capture.stdout)
         #expect(out.contains("✓ Docker  stopped a test docker"), "\(out)")
         #expect(out.contains("✓ Redis   stopped a test redis-cli FLUSHALL"))
-        #expect(out.hasSuffix("  On for every agent, from their next command.\n\n> See what they stop: rv protect\n"))
+        #expect(out.hasSuffix("  On for every agent, from their next command.\n\n  > rv protect   everything rv stops\n"))
 
         let failing = CLIOutputCapture()
         try await withCLIProcess(home: try isolatedHome(), protectProbe: { _ in .runs }, output: failing) {

@@ -168,6 +168,8 @@ public enum RulePinning: Sendable {
             return "filesystemDelete|\(boolSeed(recursive))|\(boolSeed(force))"
         case .filesystemMove:
             return "filesystemMove"
+        case .command(let words):
+            return "command|\(words.joined(separator: " "))"
         }
     }
 
@@ -283,7 +285,7 @@ public enum RulePinning: Sendable {
             case .block:
                 return "Always block \(target)."
             }
-        case .gitDiscardWorktree, .gitReset, .gitClean, .filesystemDelete, .filesystemMove:
+        case .gitDiscardWorktree, .gitReset, .gitClean, .filesystemDelete, .filesystemMove, .command:
             switch polarity {
             case .allow:
                 return "Always allow this typed action. Future matches in this scope will not wait."

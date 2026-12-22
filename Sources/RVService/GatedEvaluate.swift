@@ -320,7 +320,8 @@ public struct GatedEvaluate: Sendable {
     }
 
     /// `peek(command:)` plus, under observe, the verdict enforce would show.
-    /// TTY `test` / `explain`.
+    /// TTY `test` / `explain`. `adding`: packs that are off, answered as if
+    /// they were on (`PackWeekCheck`).
     package func peekVerdict(
         command: ShellCommand,
         cwd: WorkingDirectory?,
@@ -329,11 +330,12 @@ public struct GatedEvaluate: Sendable {
         now: Date,
         allowlist: @escaping @Sendable () -> AllowlistSnapshot,
         host: LedgerHost = .tty,
-        tool: LedgerTool = .bash
+        tool: LedgerTool = .bash,
+        adding packs: [PackID] = []
     ) async -> GatedVerdict {
         await gatedVerdict(
             .peek,
-            Self.makeRequest(command: command, home: home),
+            Self.makeRequest(command: command, home: home, adding: packs),
             cwd: cwd,
             home: home,
             grants: grants,
@@ -372,11 +374,13 @@ public struct GatedEvaluate: Sendable {
     /// Walk set for peek/apply and the XPC wire request. Nil home is day-one walk.
     public static func makeRequest(
         command: ShellCommand,
-        home: HomeDirectory? = nil
+        home: HomeDirectory? = nil,
+        adding packs: [PackID] = []
     ) -> EvaluationRequest {
-        EvaluationRequest(
+        let walked = EvaluationWorld.walkedPackIDs(home: home).ids
+        return EvaluationRequest(
             command: command,
-            enabledPacks: EvaluationWorld.walkedPackIDs(home: home).ids
+            enabledPacks: walked + packs.filter { walked.contains($0) == false }
         )
     }
 
@@ -674,10 +678,11 @@ public struct GatedEvaluate: Sendable {
             let wouldBe = basis == .packsOnly && !verb.recordsDenial
                 ? JudgeRuntime.packsOnlyFloor(unfloored, command: request.command)
                 : floored
-            let previewed = await Self.policyFinish(
-                .peek, candidate: wouldBe, request: request, cwd: cwd, grants: grants,
-                now: now, allowlist: allowlist, safety: safety
-            )
+            let previewed = holdingTheRest(
+                await Self.policyFinish(
+                    .peek, candidate: wouldBe, request: request, cwd: cwd, grants: grants,
+                    now: now, allowlist: allowlist, safety: safety),
+                candidate: wouldBe, request: request, cwd: cwd, home: home, now: now, allowlist: allowlist, inputs: { inputs() })
             let authorization = HookAuthorization.project(result: previewed.result, cwd: cwd)
             if recordsDenial, let row = Self.denialRow(
                 for: previewed.result, path: nil, host: host, tool: tool, now: now, observed: true,
@@ -694,10 +699,11 @@ public struct GatedEvaluate: Sendable {
             floor = raised
         }
         let decision = await HookTiming.measure(.gate) {
-            await Self.policyFinish(
-                verb, candidate: candidate, request: request, cwd: cwd, grants: grants,
-                now: now, allowlist: allowlist, safety: safety
-            )
+            holdingTheRest(
+                await Self.policyFinish(
+                    verb, candidate: candidate, request: request, cwd: cwd, grants: grants,
+                    now: now, allowlist: allowlist, safety: safety),
+                candidate: candidate, request: request, cwd: cwd, home: home, now: now, allowlist: allowlist, inputs: { inputs() })
         }
         let finished = decision.result
         let override = decision.override
@@ -1233,7 +1239,7 @@ public struct GatedEvaluate: Sendable {
         let session = resolvedSession()
         var memo = EvaluationMemoCache.checkOut(request, cwd: cwd, packs: session.memoVersion)
         defer { EvaluationMemoCache.checkIn(memo, request, cwd: cwd, packs: session.memoVersion) }
-        func run(_ secretPaths: SecretPathDecider) -> EvaluationResult {
+        func run(_ secretPaths: SecretPathDecider, _ request: EvaluationRequest, _ memo: inout EvaluationMemo) -> EvaluationResult {
             session.evaluateWithSemantics(
                 request,
                 secretPaths: secretPaths,
@@ -1267,14 +1273,19 @@ public struct GatedEvaluate: Sendable {
         // would allow does the alias-resolution seam run, escalating allows
         // whose candidates really land on secret paths (F-2: symlinks
         // disarming path rules must not buy an allow).
-        let stance = run(secretPaths)
+        let stance = run(secretPaths, request, &memo)
         let resolved = secretPaths.escalatesToAliasPass(stance)
-            ? run(secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
+            ? run(secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)), request, &memo)
             : stance
         // `git commit --no-verify` or moving core.hooksPath skips rv's
         // commit check, but only in a repository that has it.
         let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
-        return NestedAgentLaunch.tighten(scanned, command: request.command)
+        let nested = NestedAgentLaunch.tighten(scanned, command: request.command)
+        let own = OwnCommandRules.tighten(nested, command: request.command, rules: policy.rules)
+        return AlwaysStopped.tighten(own, request: request, home: home) { inner in
+            var fresh = EvaluationMemo()
+            return run(secretPaths, inner, &fresh)
+        }
     }
 
     /// After apply stayed deny. Not peek. Not Ask. Nil when the deny is not unlockable.

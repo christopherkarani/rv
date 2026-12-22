@@ -74,6 +74,8 @@ public enum RuleSaving {
         case (.gitPush, .gitPush), (.gitDiscardWorktree, .gitDiscardWorktree), (.gitReset, .gitReset),
              (.gitClean, .gitClean), (.filesystemDelete, .filesystemDelete), (.filesystemMove, .filesystemMove):
             true
+        case (.command(let left), .command(let right)):
+            left.first == right.first
         default:
             false
         }
