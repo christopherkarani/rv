@@ -927,7 +927,7 @@ public struct TypedRuleStore: Sendable {
         do {
             return try load()
         } catch TypedRuleStoreError.invalidFile {
-            return nil
+            return nil // swallow: documented above; the gate then judges by the head alone
         }
     }
 

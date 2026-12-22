@@ -388,9 +388,9 @@ public struct PolicyWorkspace: Sendable {
         do {
             return try load()
         } catch TypedRuleStoreError.invalidFile {
-            return nil
+            return nil // swallow: the preview reports nil as unavailable, never as no rules
         } catch PolicyCeilingError.invalidFile {
-            return nil
+            return nil // swallow: as above
         }
     }
 
@@ -519,7 +519,7 @@ public struct PolicyWorkspace: Sendable {
                 return next
             }
         } catch is RuleSaveStop {
-            return nil
+            return nil // swallow: thrown above when no live rule matched; nothing was written
         }
         return kept
     }

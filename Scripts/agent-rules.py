@@ -763,9 +763,10 @@ def check_typed_throws(rebaseline: bool) -> list[str]:
 # `try?` whose line (or the line above) says `// swallow: <why nil is safe>`
 # is on record and not counted.
 TRY_OPTIONAL = re.compile(r"\btry\?")
-# Only a bare `catch` (or `catch let e`): one that names the error it handles
-# (`catch TypedRuleStoreError.invalidFile`, `catch is Stop`) is typed handling.
-EMPTY_CATCH = re.compile(r"\bcatch(?:\s+let\s+\w+)?\s*\{\s*(?:return\s+nil\s*)?\}")
+# Every form of catch, one that names its error included: `catch is any Error`
+# takes everything, and `catch TypedRuleStoreError.invalidFile { return nil }`
+# around a load reads an unreadable policy as no policy.
+EMPTY_CATCH = re.compile(r"\bcatch\b[^{]*\{\s*(?:return\s+nil\s*)?\}")
 
 
 def swallowed_lines(path: Path, lines: list[str]) -> list[int]:
@@ -779,8 +780,11 @@ def swallowed_lines(path: Path, lines: list[str]) -> list[int]:
     text = "\n".join(lines)
     for m in EMPTY_CATCH.finditer(text):
         first, last = _line_of(text, m.start()), _line_of(text, m.end())
-        # A catch whose body (or the line above it) says `// swallow:` is on record too.
-        if any("// swallow:" in raw[n - 1] for n in range(max(1, first - 1), last + 1)):
+        # A catch with `// swallow:` inside it (or on a line of its own above it)
+        # is on record too; the note of the statement before it is not its own.
+        if any("// swallow:" in raw[n - 1] for n in range(first, last + 1)):
+            continue
+        if first > 1 and raw[first - 2].strip().startswith("// swallow:"):
             continue
         out.append(first)
     return sorted(out)

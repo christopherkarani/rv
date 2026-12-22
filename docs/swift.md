@@ -43,10 +43,9 @@ must match the protocol.
 
 ## no-swallowed-errors
 
-**Checked** (`swallowed-errors`: `try?`, a bare `catch { }` and
-`catch { return nil }` in the same five modules; a catch that names the
-error it handles, `catch TypedRuleStoreError.invalidFile`, is typed
-handling and not counted).
+**Checked** (`swallowed-errors`: `try?`, `catch { }` and
+`catch { return nil }` in the same five modules, a catch that names its
+error included).
 
 `try?` turns a failure into `nil`. In the decision core, `nil` must never
 reach allow (CLAUDE.md: fail closed). Catch the typed error and end in deny
