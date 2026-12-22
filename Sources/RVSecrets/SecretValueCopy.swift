@@ -16,8 +16,8 @@ import Foundation
 /// Not found: a value split across variables or arguments, base64 broken
 /// across lines, and any other encoding, cipher or transformation.
 /// Compared in memory; nothing is printed.
-enum SecretValueCopy {
-    static func found(in text: String, realValues: [SecretValue]) -> Bool {
+package enum SecretValueCopy {
+    package static func found(in text: String, realValues: [SecretValue]) -> Bool {
         let whole = Array(text.utf8)
         let trimmed = Array(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
         let real = realValues.map { $0.revealed() }

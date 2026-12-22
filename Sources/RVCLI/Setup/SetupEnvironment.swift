@@ -10,6 +10,7 @@ import RVHooks
 import RVIsolation
 import RVPolicy
 import RVPresentation
+import RVSecrets
 import RVService
 
 struct SetupOutcome: Equatable, Sendable {

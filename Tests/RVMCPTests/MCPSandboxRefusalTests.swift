@@ -4,6 +4,7 @@ import RVIsolation
 import Synchronization
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 /// Where the host cages servers, a local server whose entry has no
 /// `sandbox`, or that asks for open network without listing hosts, is

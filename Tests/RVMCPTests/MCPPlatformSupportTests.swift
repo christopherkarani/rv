@@ -3,6 +3,7 @@ import RVIsolation
 import RVPolicy
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 /// What the gateway refuses where rv cannot protect its key from other
 /// processes running as the user or cannot cage a server (Linux today).

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// A fake `op`: `read` prints `value-<field>`, `inject` replaces each
 /// `{{ op://v/i/<field> }}` the same way. A reference whose item is

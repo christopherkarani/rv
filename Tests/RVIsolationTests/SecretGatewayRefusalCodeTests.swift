@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 import RVHistory
 
 /// Pins the audit/OCSF spelling of every gateway refusal. Audit detail, OCSF

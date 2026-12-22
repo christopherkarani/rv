@@ -3,6 +3,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// A clock tests move by hand.
 final class TestClock: Sendable {

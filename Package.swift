@@ -47,16 +47,16 @@ let isolationExecTargets: [Target] = [
         ]
     ),
 ]
-let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "rv-isolation-exec", "RVTestLaws"]
+let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "RVSecrets", "rv-isolation-exec", "RVTestLaws"]
 // The products these suites run: the cage's helper, the custodian binary.
 let mcpTestHelperDependencies: [Target.Dependency] = ["rv-isolation-exec"]
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "rv-mcp-custodian", "RVTestLaws"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVSecrets", "rv-mcp-custodian", "RVTestLaws"]
 #else
 let isolationExecProducts: [Product] = []
 let isolationExecTargets: [Target] = []
-let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "rv-pty-claim", "RVTestLaws"]
+let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "RVIsolationCore", "RVSecrets", "rv-pty-claim", "RVTestLaws"]
 let mcpTestHelperDependencies: [Target.Dependency] = []
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVTestLaws"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVIsolationCore", "RVSecrets", "RVTestLaws"]
 #endif
 
 #if os(macOS)
@@ -78,12 +78,12 @@ let terminalProbeTargets: [Target] = [
     .executableTarget(name: "rv-run-probe", dependencies: ["RVIsolation"]),
     // RVMCPTests' child: signal dispositions out of the test process, and
     // what a caged server can read of its parent.
-    .executableTarget(name: "rv-mcp-probe", dependencies: ["RVMCP", "RVIsolation"]),
+    .executableTarget(name: "rv-mcp-probe", dependencies: ["RVMCP", "RVIsolation", "RVSecrets"]),
     // RVMCPTests' child for serve's real signals, on macOS and Linux.
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
 let mcpTestDependencies: [Target.Dependency] =
-    ["RVMCP", "RVIsolation", "rv-mcp-probe", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
+    ["RVMCP", "RVIsolation", "RVSecrets", "rv-mcp-probe", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #else
 let terminalProbeProducts: [Product] = [
     .executable(name: "rv-mcp-signal-probe", targets: ["rv-mcp-signal-probe"]),
@@ -92,7 +92,7 @@ let terminalProbeTargets: [Target] = [
     // RVMCPTests' child for serve's real signals, on macOS and Linux.
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
-let mcpTestDependencies: [Target.Dependency] = ["RVMCP", "RVIsolation", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
+let mcpTestDependencies: [Target.Dependency] = ["RVMCP", "RVIsolation", "RVSecrets", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #endif
 
 // Test owner presence (docs/security/test-owner-presence.md): rvd checks
@@ -126,10 +126,18 @@ let coreLibraryTargets: [Target] = [
     // tables, spawn and socket helpers, the approval-ask port. Nothing here
     // imports another RVIsolation* module.
     .target(name: "RVIsolationCore", dependencies: ["RVDomain", "RVIPC"]),
+    // Secrets: the store and its providers, the leases a launch gets, and
+    // the loopback gateway that swaps a placeholder for the real value. It
+    // knows nothing about cages, boxes or workspaces.
+    .target(
+        name: "RVSecrets",
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVIsolationCore"],
+        resources: [.embedInCode("Resources/providers")]
+    ),
     .target(
         name: "RVIsolation",
         // RVHooks: the OpenCode plugin a box of OpenCode gets (`BoxOpenCodeHome`).
-        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks", "RVIsolationCore"],
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks", "RVIsolationCore", "RVSecrets"],
         // SwiftPM rejects mixed-language targets. The C shim is compiled
         // only into Linux `rv-isolation-exec`.
         exclude: [
@@ -139,8 +147,7 @@ let coreLibraryTargets: [Target] = [
             "proxy_connector.c",
             "include",
             "README.md",
-        ],
-        resources: [.embedInCode("Resources/providers")]
+        ]
     ),
     .target(name: "RVTheme"),
     .target(name: "RVEngine", dependencies: ["RVDomain"], swiftSettings: memorySafe),
@@ -185,7 +192,7 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
     .target(
         name: "RVMCP",
-        dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVIsolationCore", "RVPolicy"],
+        dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVIsolationCore", "RVPolicy", "RVSecrets"],
         swiftSettings: memorySafe
     ),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
@@ -211,6 +218,7 @@ let coreProducts: [Product] = [
     .library(name: "RVFileStore", targets: ["RVFileStore"]),
     .library(name: "RVUndo", targets: ["RVUndo"]),
     .library(name: "RVIsolationCore", targets: ["RVIsolationCore"]),
+    .library(name: "RVSecrets", targets: ["RVSecrets"]),
     .library(name: "RVIsolation", targets: ["RVIsolation"]),
     .library(name: "RVEngine", targets: ["RVEngine"]),
     .library(name: "RVPacks", targets: ["RVPacks"]),
@@ -343,7 +351,7 @@ let serviceLibraryAndDaemon: [Target] = [
         name: "RVService",
         dependencies: [
             "RVDomain", "RVEngine", "RVPacks", "RVPolicy", "RVHooks", "RVIPC", "RVHistory",
-            "RVAnalytics", "RVIsolation", "RVFileStore", "RVLaya", "RVXPC", "RVJudgePool", "RVUndo",
+            "RVAnalytics", "RVIsolation", "RVSecrets", "RVFileStore", "RVLaya", "RVXPC", "RVJudgePool", "RVUndo",
             // K2: rvd words the unlock sheet's plain line (PlainTemplate)
             // from its own raw copy of the command. Display only.
             "RVGlance",
@@ -380,7 +388,7 @@ let cliTargets: [Target] = [
         dependencies: [
             "RVDomain", "RVEngine", "RVPolicy", "RVHooks", "RVIPC",
             "RVPresentation", "RVScan", "RVTheme", "RVTUI", "RVWorkspaceTUI", "RVService", "RVHistory", "RVTerm",
-            "RVAnalytics", "RVIsolation", "RVIsolationCore", "RVMCP", "RVFileStore", "RVXPC", "RVUndo", "RVPacks",
+            "RVAnalytics", "RVIsolation", "RVIsolationCore", "RVSecrets", "RVMCP", "RVFileStore", "RVXPC", "RVUndo", "RVPacks",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ],
         resources: [
@@ -449,7 +457,7 @@ let cliTestTargets: [Target] = [
 let fuzzHarness: [SwiftSetting] = [.unsafeFlags(["-parse-as-library"])]
 let fuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
     .executableTarget(
-        name: "rv-fuzz-gateway-request", dependencies: ["RVIsolation"], path: "Fuzz/GatewayRequest",
+        name: "rv-fuzz-gateway-request", dependencies: ["RVSecrets"], path: "Fuzz/GatewayRequest",
         exclude: ["http.dict", "seeds"], swiftSettings: fuzzHarness),
     .executableTarget(
         name: "rv-fuzz-tls-client-hello", dependencies: ["RVIsolation"], path: "Fuzz/TLSClientHello",
@@ -464,7 +472,7 @@ let fuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
         name: "rv-fuzz-mcp-json", dependencies: ["RVMCP"], path: "Fuzz/MCPJSON",
         exclude: ["json.dict", "seeds"], swiftSettings: fuzzHarness),
     .executableTarget(
-        name: "rv-fuzz-secret-rewrite", dependencies: ["RVIsolation"], path: "Fuzz/SecretRewrite",
+        name: "rv-fuzz-secret-rewrite", dependencies: ["RVSecrets"], path: "Fuzz/SecretRewrite",
         exclude: ["rewrite.dict", "seeds"], swiftSettings: fuzzHarness),
     .executableTarget(
         name: "rv-fuzz-procfs", dependencies: ["RVIsolationCore"], path: "Fuzz/ProcFS",

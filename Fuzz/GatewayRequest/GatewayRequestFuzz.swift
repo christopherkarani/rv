@@ -6,7 +6,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
-@testable import RVIsolation
+@testable import RVSecrets
 
 @_cdecl("LLVMFuzzerTestOneInput")
 public func rvFuzzGatewayRequest(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {

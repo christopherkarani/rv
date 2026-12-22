@@ -4,6 +4,7 @@ import RVIsolation
 import RVTheme
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// `rv keys` (v6b "Every key, at a glance"): health from the calls the
 /// gateway logged, never from a separate check, and never a value.

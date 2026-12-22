@@ -4,6 +4,7 @@ import RVHooks
 import RVIsolation
 import RVPolicy
 import RVHistory
+import RVSecrets
 
 extension HouseRules {
     /// B4: the facts rv tells an agent at session start, read the way the

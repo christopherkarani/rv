@@ -4,7 +4,7 @@ Status: design only. No product code. Needs the owner's security review.
 
 On Linux rv keeps secret values (`rv secrets set`, `rv auth login`,
 `rv mcp import`, `keychain` sources) in the freedesktop Secret Service
-through `secret-tool` (`Sources/RVIsolation/SecretServiceStore.swift`).
+through `secret-tool` (`Sources/RVSecrets/SecretServiceStore.swift`).
 That needs a D-Bus session bus and an unlocked keyring. Cloud containers,
 CI runners and most servers have neither: no `/run/user/<uid>/bus`, no
 login that unlocks a keyring. There rv refuses to store or read a value,

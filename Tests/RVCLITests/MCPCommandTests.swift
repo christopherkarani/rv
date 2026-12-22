@@ -16,6 +16,7 @@ import RVPolicy
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 @Suite("rv mcp commands")
 struct MCPCommandTests {

@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVSecrets
 
 /// Whether this Linux account has a password that a login-password owner
 /// check could ever accept.

@@ -11,6 +11,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import Synchronization
 
 /// `rv mcp add [<host>]`: find the MCP servers every agent host already

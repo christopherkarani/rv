@@ -9,6 +9,7 @@ import RVIsolation
 import RVPolicy
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 import ArgumentParser
 
 @Suite("rv init")

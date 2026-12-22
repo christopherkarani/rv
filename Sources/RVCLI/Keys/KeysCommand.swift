@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVPolicy
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// `rv keys`: every key rv keeps, at a glance (`KeysGlance`).

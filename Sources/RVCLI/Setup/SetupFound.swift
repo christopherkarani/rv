@@ -3,6 +3,7 @@ import RVDomain
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// What a fresh install found on the Mac that rv could do more with (bold

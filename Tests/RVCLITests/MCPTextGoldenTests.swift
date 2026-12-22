@@ -3,6 +3,7 @@ import RVIsolation
 import RVMCP
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// Byte-for-byte pins on the text `rv mcp list`, `check`, `pending` and
 /// `trust` print. They were recorded before the text moved out of RVCLI, so

@@ -5,6 +5,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 /// Whether the real suspended spawn and kernel peer check work here.
 private let hostBindsPlaceholders = SecretRunCapability.check(.runtime) == nil

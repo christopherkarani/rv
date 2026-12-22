@@ -5,6 +5,7 @@ import RVIsolation
 import RVPolicy
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 import Synchronization
 
 /// `rv keys forget NAME` (v6b "Forget, with a safety net", Q1 name) and

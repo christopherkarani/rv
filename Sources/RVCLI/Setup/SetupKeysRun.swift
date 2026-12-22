@@ -10,6 +10,7 @@ import RVFileStore
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `rv setup keys`: the keys step of `rv setup` on its own, to run again

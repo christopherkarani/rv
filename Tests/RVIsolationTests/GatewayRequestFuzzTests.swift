@@ -2,6 +2,7 @@ import Foundation
 import RVTestLaws
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Seeded mutation fuzz over the secret gateway's request front end: the
 /// socket head/chunk reader, `GatewayRequestHead.parse`, `GatewayRoute`,
