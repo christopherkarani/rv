@@ -73,7 +73,7 @@ struct TuneSelectionTests {
         #expect(JudgeNote.parse(Data(#"{"action":"block"}"#.utf8)) == nil)
         // A malformed id or an out-of-range risk is not trusted.
         let odd = try #require(JudgeNote.parse(Data(#"{"ts":"2027-01-15T08:00:00Z","call":"../x","risk":7}"#.utf8)))
-        #expect(odd.call == nil && odd.risk == 1 && odd.action == nil && odd.worried == false)
+        #expect(odd.call == nil && odd.risk == 1 && odd.action == nil && TuneWorry(odd.action) == nil)
         let tail = Data((line + "\nnot json\n" + line + "\n").utf8)
         #expect(JudgeNote.parseAll(tail).count == 2)
     }

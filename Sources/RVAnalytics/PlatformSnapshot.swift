@@ -79,17 +79,5 @@ public struct PlatformSnapshot: Sendable, Equatable {
         }
         return nil
     }
-
-    /// Reads one `KEY=value` field from an os-release file. Live snapshot uses
-    /// `/etc/os-release` when `uname` does not yield a release string.
-    package static func osReleaseField(
-        _ key: String,
-        filePath: String = "/etc/os-release"
-    ) -> String? {
-        guard let text = try? String(contentsOfFile: filePath, encoding: .utf8) else {
-            return nil
-        }
-        return osReleaseValue(from: text, key: key)
-    }
 #endif
 }

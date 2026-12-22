@@ -107,28 +107,6 @@ public enum AgentDefinitionStore {
     /// define it, so a box runtime is never mistaken for a named agent.
     public static let reservedBoxRuntimeID = "rv-box"
 
-    /// Default trusted file, or nil when the host process configuration
-    /// root is unavailable. Derived from `HomeDirectory.process()` only.
-    public static func defaultConfigFile() -> URL? {
-        guard let home = HomeDirectory.process() else { return nil }
-        return RVPolicyPaths.agentDefinitionsFile(
-            inConfigDir: RVPolicyPaths.configDirectory(home: home)
-        )
-    }
-
-    /// Loads from the default trusted location. Fails closed when no host
-    /// process HOME establishes a trusted root. `resourcePolicy` must be the
-    /// already-loaded trusted resource policy; definition profile names
-    /// resolve against it.
-    public static func loadFromOperatorConfig(
-        resourcePolicy: RuntimeResourcePolicy
-    ) -> Result<AgentDefinitionSet, AgentDefinitionStoreError> {
-        guard let home = HomeDirectory.process() else { return .failure(.unsafeLocation) }
-        return load(
-            from: RVPolicyPaths.configDirectory(home: home), resourcePolicy: resourcePolicy
-        )
-    }
-
     public static func load(
         from configDirectory: URL, resourcePolicy: RuntimeResourcePolicy
     ) -> Result<AgentDefinitionSet, AgentDefinitionStoreError> {

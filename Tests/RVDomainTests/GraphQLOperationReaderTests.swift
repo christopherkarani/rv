@@ -154,3 +154,10 @@ enum EgressJSON {
         String(decoding: try! JSONEncoder().encode(text), as: UTF8.self)
     }
 }
+
+extension GraphQLRequestSummary {
+    /// Root fields of every mutation in the request: what these tests check.
+    var mutationFields: [String] {
+        operations.filter { $0.type == .mutation }.flatMap(\.rootFields)
+    }
+}

@@ -245,18 +245,6 @@ final class LiveSeatbeltChild: Sendable {
         terminal.withLock { $0 = error }
     }
 
-    /// Spawn succeeded and then the runtime was not registered. Stop the
-    /// reader, close the master once, and drop the admission pipes. The
-    /// watch thread is not running, so nothing else will do this.
-    func releaseAbandoned() {
-        pty?.finish(status: nil)
-        let fd = takeHandshakeRead()
-        if fd >= 0 {
-            close(fd)
-        }
-        admission.finish()
-    }
-
     /// Takes the handshake fd exactly once, so concurrent teardown paths
     /// cannot close the same descriptor twice.
     func takeHandshakeRead() -> Int32 {
