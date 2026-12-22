@@ -97,7 +97,7 @@ public enum JSONParseError: Error, Sendable, Equatable {
 extension JSONValue {
     /// Strict RFC 8259 by default. `lenient` accepts `//` and `/* */`
     /// comments and trailing commas (JSONC: VS Code, OpenCode). Parsing is
-    /// the `JSONSpellingParser` module in RVPolicy; this adapter keeps the
+    /// `RVDomain.JSONSpellingParser`; this adapter keeps the
     /// ordered-enum interface and maps its typed errors.
     public static func parse(_ data: Data, maximumDepth: Int = 64, lenient: Bool = false) throws(JSONParseError) -> JSONValue {
         do throws(JSONSpellingParseError) {

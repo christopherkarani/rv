@@ -1,5 +1,4 @@
 import Foundation
-import RVDomain
 
 /// JSON number spellings that mean an integer, kept as digits when `Double`
 /// would round them. Call arguments and organization policy both use this.
