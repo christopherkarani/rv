@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVPolicy
 
 /// What rv shows a person about MCP configuration: one escaping for every
 /// name, value and path a server's definition carries, so a hostile name
@@ -69,7 +70,7 @@ public enum MCPReview {
                 case 0x09: output += "\\t"
                 case 0x0D: output += "\\r"
                 case 0x1B: output += "\\u{001B}"
-                default: output += String(format: "\\u{%04X}", scalar.value)
+                default: output += "\\u{" + scalar.value.paddedDigits(width: 4, radix: 16, uppercase: true) + "}"
                 }
             } else {
                 output.unicodeScalars.append(scalar)

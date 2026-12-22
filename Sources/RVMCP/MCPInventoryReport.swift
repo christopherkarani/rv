@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVPolicy
 
 /// What `rv mcp list` and `check` report: every MCP server entry in the
 /// hosts' configuration files, judged against mcp.json, and the problems

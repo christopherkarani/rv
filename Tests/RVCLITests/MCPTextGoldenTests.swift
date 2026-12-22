@@ -311,6 +311,7 @@ struct MCPTextGoldenTests {
 
     @Test func goldenVisible() throws {
         #expect(MCPReview.visible("a\tb\rc\u{1B}d\u{202E}e\u{200B}f\ng") == "a\\tb\\rc\\u{001B}d\\u{202E}e\\u{200B}f\\ng")
+        #expect(MCPReview.visible("a\u{85}b\u{E0001}c") == "a\\u{0085}b\\u{E0001}c")
     }
 
     @Test func goldenDenied() throws {
