@@ -32,7 +32,7 @@ extension ProjectUploadMeter {
     /// The production log for `workspace`'s meter: stderr as before, and
     /// the audit trail, each row tagged with the workspace. A row that
     /// cannot be written changes nothing: the meter decides alone.
-    static func stderrAndAudit(workspace: String) -> @Sendable (Line) -> Void {
+    package static func stderrAndAudit(workspace: String) -> @Sendable (Line) -> Void {
         { line in
             StderrWriter.write(Data((line.text + "\n").utf8))
             guard let home = HomeDirectory.processValidatedHome(),

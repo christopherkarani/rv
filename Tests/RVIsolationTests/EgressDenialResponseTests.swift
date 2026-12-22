@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// Body construction and oracle rules for the egress refusal response.

@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// T5 (Item 3): broker construction + dialer injection.

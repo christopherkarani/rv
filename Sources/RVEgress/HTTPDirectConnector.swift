@@ -10,8 +10,8 @@ import Synchronization
 /// an argument (return-value correlated, no request-ID lookup); its value
 /// becomes the request's single `Authorization` header, or nothing is
 /// added when nil.
-enum HTTPDirectExecutor {
-    static func perform(
+package enum HTTPDirectExecutor {
+    package static func perform(
         _ action: HTTPAction,
         credential: BrokeredCredentialInjection? = nil,
         cancellation: HTTPCancellation,

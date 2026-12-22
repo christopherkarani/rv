@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import RVDomain
+@testable import RVEgress
 @testable import RVIsolation
 
 /// T1: admission-time pins and policy-authored expected hashes (Item 1).
