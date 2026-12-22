@@ -76,23 +76,37 @@ def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int,
 # ─── file-lines: thermo-nuclear rule "no Swift file over 1000 lines" ─────────
 
 FILE_LINES_CAP = 800
+# The cap was 1000 until this rule tightened. A listed file that was under it
+# may still move by this many lines, but never past the old cap, so a small edit
+# written before the row existed does not fail once both are merged.
+FILE_LINES_OLD_CAP = 1000
+FILE_LINES_SLACK = 25
 
 
 def check_file_lines(rebaseline: bool) -> list[str]:
     counts = {rel(p): sum(1 for _ in p.open(encoding="utf-8", errors="replace")) for p in swift_files(SOURCES)}
     header = f"Sources/**/*.swift over {FILE_LINES_CAP} lines"
-    errs = ratchet("file-lines", header, counts, FILE_LINES_CAP, rebaseline, admit_new=False)
-    errs = [e + " — split the file by responsibility; do not grow a listed file" for e in errs]
     if rebaseline:
-        return errs
-    # Ratchet down: a listed file that shrank, fell under the cap, or is gone
-    # must leave the baseline, so the headroom can't be spent again later.
-    for path, allowed in sorted(read_baseline("file-lines").items()):
+        return ratchet("file-lines", header, counts, FILE_LINES_CAP, True, admit_new=False)
+    base = read_baseline("file-lines")
+    lower = "python3 Scripts/agent-rules.py file-lines --rebaseline"
+    errs = []
+    for path, n in sorted(counts.items()):
+        row = base.get(path)
+        # The row stays put when a file uses its slack (a rebaseline only
+        # lowers it), so the slack cannot add up.
+        allowed = FILE_LINES_CAP if row is None else max(row, min(row + FILE_LINES_SLACK, FILE_LINES_OLD_CAP))
+        if n > allowed:
+            errs.append(f"{path}: {n} (allowed {allowed}) — split the file by responsibility; do not grow a listed file")
+    # Ratchet down: a listed file that shrank by more than the slack, fell
+    # under the cap, or is gone must lower or leave its row, so the headroom
+    # can't be spent again later.
+    for path, row in sorted(base.items()):
         n = counts.get(path)
         if n is None:
-            errs.append(f"{path}: listed in file-lines.baseline but no longer exists — run: python3 Scripts/agent-rules.py file-lines --rebaseline")
-        elif n < allowed:
-            errs.append(f"{path}: {n} lines, baseline says {allowed} — lower it: python3 Scripts/agent-rules.py file-lines --rebaseline")
+            errs.append(f"{path}: listed in file-lines.baseline but no longer exists — run: {lower}")
+        elif n <= FILE_LINES_CAP or n < row - FILE_LINES_SLACK:
+            errs.append(f"{path}: {n} lines, baseline says {row} — lower it: {lower}")
     return errs
 
 
