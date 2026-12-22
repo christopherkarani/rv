@@ -57,7 +57,7 @@ struct WhyCommandTests {
         // The one look, colour off: the header carries the pill's word
         // and when, who and where; the bar is two spaces.
         #expect(outcome.stdout == """
-            rv why · stopped · \(Self.dayTime(record.time)) · claude · in ~/code/app
+            ◆ rv why · stopped · \(Self.dayTime(record.time)) · claude · in ~/code/app
 
                 ✕ git reset --hard origin/main
                 git reset --hard destroys uncommitted changes
@@ -73,7 +73,7 @@ struct WhyCommandTests {
             palette: Palette(for: ColorCapability(colorsEnabled: true)),
             now: Self.now, calendar: Self.utc, facts: { _ in facts }).stdout
         let ink = Ink(Palette(for: ColorCapability(colorsEnabled: true)))
-        #expect(colour.hasPrefix(ink.badge + "  " + ink.name("why") + "  " + ink.pill(.stopped)))
+        #expect(colour.hasPrefix(ink.title("why", state: .stopped) + "  " + ink.pill(.stopped)))
         #expect(colour.contains("  " + ink.bad("▌") + " " + ink.bad("✕") + " " + ink.name("git reset --hard origin/main")))
     }
 
@@ -88,7 +88,7 @@ struct WhyCommandTests {
             code: try #require(record.code), home: home, json: false, palette: colorOffPalette,
             now: Self.now, calendar: Self.utc, facts: Self.noFacts)
 
-        #expect(outcome.stdout.hasPrefix("rv why · stopped · "))
+        #expect(outcome.stdout.hasPrefix("◆ rv why · stopped · "))
         #expect(outcome.stdout.contains("✕ rv host mode codex off"))
         #expect(outcome.stdout.contains("rv protects itself: an agent can't loosen rv"))
         #expect(outcome.stdout.contains("  Holds   in every mode, watching too"))
@@ -107,7 +107,7 @@ struct WhyCommandTests {
             code: try #require(row.code), home: home, json: false, palette: colorOffPalette,
             now: Self.now, calendar: Self.utc, facts: Self.noFacts)
 
-        #expect(outcome.stdout.hasPrefix("rv why · watching · "))
+        #expect(outcome.stdout.hasPrefix("◆ rv why · watching · "))
         #expect(outcome.stdout.contains("◐ Read ~/.ssh/id_ed25519"))
         #expect(outcome.stdout.contains("  Ran     watch mode let it run; guarding would stop it"))
         #expect(outcome.stdout.contains("✕") == false)

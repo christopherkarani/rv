@@ -42,7 +42,7 @@ func establishWorkspaceInodeBoundary(
     }
     close(rootFD)
 
-    let parent = (workspacePath as NSString).deletingLastPathComponent
+    let parent = PathText.deletingLastComponent(workspacePath)
     let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)
     let savedPath = (parent as NSString).appendingPathComponent(".rv-saved-\(token)")
     let quarantinePath = (parent as NSString).appendingPathComponent(".rv-quarantine-\(token)")

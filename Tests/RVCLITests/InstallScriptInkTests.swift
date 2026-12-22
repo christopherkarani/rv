@@ -63,10 +63,12 @@ private func processArguments() -> [String] {
                 if [ "$1" = --version ]; then echo "\(version)"; exit 0; fi
                 if [ "$1" = upgrade ]; then
                   printf 'v=\(version) from=%s lead=[%s] argv=%s\\n' "${RV_INSTALL_FROM_VERSION-}" "${RV_INSTALL_LEAD-}" "$*" >> "$HOME/rehearse.log"
+                  printf '%s✓ Rehearsed\\n%s  1 answer changed\\n' "${RV_INSTALL_LEAD-}" "${RV_INSTALL_LEAD-}"
+                  [ -z "${RV_INSTALL_ROWS_FILE-}" ] || printf '2 1\\n' > "$RV_INSTALL_ROWS_FILE"
                   exit \(rehearseExit)
                 fi
                 printf 'v=\(version) from=%s fromver=%s started=%s argv=%s\\n' "${RV_FROM_INSTALL-}" "${RV_INSTALL_FROM_VERSION-}" "${RV_INSTALL_STARTED_AT-}" "$*" >> "$HOME/setup.log"
-                env | grep -E '^RV_INSTALL_(PAINTED|NEW_VERSION|PLATFORM|PATH_ADDED|BOX_PARTS)=' | sort > "$HOME/setup.env"
+                env | grep -E '^RV_INSTALL_(PAINTED|NEW_VERSION|PLATFORM|PATH_ADDED|BOX_PARTS|CHANGED)=' | sort > "$HOME/setup.env"
                 if [ -n "${RV_INSTALL_BOX_PARTS-}" ]; then
                   while [ ! -f "$RV_INSTALL_BOX_PARTS/status" ]; do sleep 0.05; done
                   cat "$RV_INSTALL_BOX_PARTS/status" > "$HOME/box.status"
@@ -124,7 +126,7 @@ private func processArguments() -> [String] {
         let run = try box.run(try box.stage("0.4.0"), ["TERM": "xterm-256color"])
         #expect(run.status == 0, "\(run.stderr)")
         let lines = run.stdout.split(separator: "\n", omittingEmptySubsequences: false)
-        #expect(lines.first == "rv install · 0.4.0 · macOS 26 · Apple Silicon", "\(run.stdout)")
+        #expect(lines.first == "◆ rv install · 0.4.0 · macOS 26 · Apple Silicon", "\(run.stdout)")
         #expect(run.stdout.contains("\n  ✓ Got the guard           0.0 MB · local build ["), "\(run.stdout)")
         for text in [run.stdout, run.stderr] {
             #expect(text.contains("\u{1B}") == false, "\(text)")
@@ -149,10 +151,10 @@ private func processArguments() -> [String] {
         let grey = try #require(run.stdout.range(of: "  \u{1B}[38;5;244m✓\u{1B}[0m Got the guard"))
         let green = try #require(run.stdout.range(of: "  \u{1B}[1;32m✓\u{1B}[0m Got the guard"))
         #expect(grey.upperBound < green.lowerBound)
-        // The bold header: the badge, the word, the version, the machine
-        // pushed right, 66 wide.
+        // The bold header: a plain bold ◆ (nothing proven yet), `rv install`
+        // in one bold run, the version, the machine pushed right, 66 wide.
         let header = try #require(run.stdout.split(separator: "\n").first.map(String.init))
-        #expect(header.hasPrefix("\u{1B}[1;7m rv \u{1B}[0m  \u{1B}[1minstall\u{1B}[0m  \u{1B}[38;5;244m0.4.0\u{1B}[0m "), "\(header.debugDescription)")
+        #expect(header.hasPrefix("\u{1B}[1m◆\u{1B}[0m \u{1B}[1mrv install\u{1B}[0m  \u{1B}[38;5;244m0.4.0\u{1B}[0m "), "\(header.debugDescription)")
         #expect(header.hasSuffix("\u{1B}[38;5;244mmacOS 26 · Apple Silicon\u{1B}[0m"), "\(header.debugDescription)")
         #expect(InkSteps.stripEscapes(header).count == 66, "\(header.debugDescription)")
     }
@@ -182,9 +184,15 @@ private func processArguments() -> [String] {
         #expect(contract.contains("RV_INSTALL_PAINTED=3,1\n"), "\(contract)")
         #expect(contract.contains("RV_INSTALL_NEW_VERSION=0.4.0\n"), "\(contract)")
         #expect(contract.contains("RV_INSTALL_PLATFORM=macOS 26 · Apple Silicon\n"), "\(contract)")
-        // An upgrade keeps its own look and gets none of it.
-        #expect(try box.run(try box.stage("0.4.1")).status == 0)
-        #expect(box.setupEnvironment.isEmpty, "\(box.setupEnvironment)")
+        // An upgrade paints the bold look too: header, blank line, then the
+        // guard's step, the rehearsal's two rows and the switch, three steps
+        // rv folds into its verdict.
+        #expect(try box.run(try box.stage("0.4.1"), ["SHELL": "/bin/zsh"]).status == 0)
+        let upgrade = box.setupEnvironment
+        #expect(upgrade.contains("RV_INSTALL_PAINTED=6,4,3\n"), "\(upgrade)")
+        #expect(upgrade.contains("RV_INSTALL_CHANGED=1\n"), "\(upgrade)")
+        #expect(upgrade.contains("RV_INSTALL_NEW_VERSION=0.4.1\n"), "\(upgrade)")
+        #expect(upgrade.contains("RV_INSTALL_BOX_PARTS=") == false, "\(upgrade)")
     }
 
     /// Box parts come after the guard (B2): they land in the background
@@ -228,8 +236,8 @@ private func processArguments() -> [String] {
         #expect(try box.run(try box.stage("0.3.0")).status == 0)
         let run = try box.run(try box.stage("0.4.0"))
         #expect(run.status == 0, "\(run.stderr)")
-        #expect(run.stdout.hasPrefix("rv 0.3.0 → 0.4.0 · macOS 26 · Apple Silicon\n"), "\(run.stdout)")
-        #expect(run.stdout.contains("✓ Swapped in 0.4.0, kept 0.3.0 aside ["), "\(run.stdout)")
+        #expect(run.stdout.hasPrefix("◆ rv upgrade · 0.3.0 → 0.4.0 · macOS 26 · Apple Silicon\n  ✓ Got the guard"), "\(run.stdout)")
+        #expect(run.stdout.contains("  ✓ Rehearsed\n    1 answer changed\n  ✓ Switched                kept 0.3.0 to go back to ["), "\(run.stdout)")
         #expect(box.body("rvd").contains("rvd 0.4.0"))
         #expect(FileManager.default.fileExists(atPath: box.bin.appendingPathComponent(".rv-previous").path) == false)
         let log = box.setupLog.split(separator: "\n")
@@ -238,6 +246,19 @@ private func processArguments() -> [String] {
         let started = log.last.flatMap { $0.split(separator: " ").first { $0.hasPrefix("started=") } }
         let seconds = started.flatMap { Double($0.dropFirst("started=".count)) }
         #expect((seconds ?? 0) > 1_700_000_000, "\(box.setupLog)")
+    }
+
+    /// RV_INSTALL_PLAIN=1 keeps the old upgrade look: one grey line, then
+    /// the swap with the old version kept aside.
+    @Test func plainUpgradeKeepsTheOldLook() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        #expect(try box.run(try box.stage("0.3.0")).status == 0)
+        let run = try box.run(try box.stage("0.4.0"), ["RV_INSTALL_PLAIN": "1"])
+        #expect(run.status == 0, "\(run.stderr)")
+        #expect(run.stdout.hasPrefix("rv 0.3.0 → 0.4.0 · macOS 26 · Apple Silicon\n"), "\(run.stdout)")
+        #expect(run.stdout.contains("✓ Swapped in 0.4.0, kept 0.3.0 aside ["), "\(run.stdout)")
+        #expect(box.setupEnvironment.contains("RV_INSTALL_PAINTED") == false, "\(box.setupEnvironment)")
     }
 
     /// Setup exits 75 when the new rvd does not answer: the old binaries go
@@ -290,7 +311,7 @@ private func processArguments() -> [String] {
             #expect(box.body(name).contains("\(name) 0.3.0"), "\(name): \(box.body(name))")
         }
         let rehearsed = (try? String(contentsOf: box.home.appendingPathComponent("rehearse.log"), encoding: .utf8)) ?? ""
-        #expect(rehearsed == "v=0.4.0 from=0.3.0 lead=[] argv=upgrade --rehearse\n", "\(rehearsed)")
+        #expect(rehearsed == "v=0.4.0 from=0.3.0 lead=[  ] argv=upgrade --rehearse\n", "\(rehearsed)")
         #expect(box.setupLog.contains("v=0.4.0") == false, "\(box.setupLog)")
     }
 
@@ -407,7 +428,7 @@ private func processArguments() -> [String] {
         try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/usr/bin/bash", "XDG_RUNTIME_DIR": runtime.path])
         #expect(run.status == 0, "\(run.stderr)")
-        #expect(run.stdout.hasPrefix("rv install · 0.4.0 · Linux · x86_64\n"), "\(run.stdout)")
+        #expect(run.stdout.hasPrefix("◆ rv install · 0.4.0 · Linux · x86_64\n"), "\(run.stdout)")
         #expect(box.setupEnvironment.contains("RV_INSTALL_PATH_ADDED=1\n"), "\(box.setupEnvironment)")
         #expect(try String(contentsOf: bashrc, encoding: .utf8)
             == "alias ll='ls -l'\nexport PATH=\"$HOME/.local/bin:$PATH\" # added by rv installer\n")

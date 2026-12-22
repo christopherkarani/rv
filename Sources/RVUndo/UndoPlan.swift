@@ -141,7 +141,7 @@ public enum UndoPlan {
             guard isOutside(destination), let into = path(for: destination, cwd: cwd) else { return nil }
             paths = [into]
             for source in sources {
-                let name = (UndoPlan.lexicallyNormalized(source.apparent) as NSString).lastPathComponent
+                let name = PathText.lastComponent(UndoPlan.lexicallyNormalized(source.apparent))
                 guard name.isEmpty == false, name != "/", name.contains("$") == false else { continue }
                 paths.append(UndoPath(path: into.path == "/" ? "/" + name : into.path + "/" + name, isSecret: into.isSecret))
             }

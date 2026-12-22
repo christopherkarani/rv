@@ -85,7 +85,7 @@ private func cannedDenyResult(command: String, ruleID: RuleID, reason: String) -
         // anywhere.
         let text = try #require(hostDenyText(from: result, command: shell), Comment(rawValue: row.id))
         let stopLines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        #expect(stopLines.first?.hasPrefix("✕ Stopped · ") == true, Comment(rawValue: row.id))
+        #expect(stopLines.first?.hasPrefix("✕ rv stopped this · ") == true, Comment(rawValue: row.id))
         #expect(stopLines.filter { $0.hasPrefix("Don't retry it") }.count == 1, Comment(rawValue: row.id))
         #expect(stopLines.last?.hasPrefix("Don't retry it") == true, Comment(rawValue: row.id))
         #expect(text.contains("═") == false, Comment(rawValue: row.id))

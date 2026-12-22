@@ -1,5 +1,6 @@
 import Foundation
 import RVHistory
+import enum RVDomain.PathText
 
 /// One agent session in the box, as rv term shows it: a run, laid out the
 /// way a deploy is (status, clock, turns as steps, one quiet line for each
@@ -140,7 +141,7 @@ public struct TermTurn: Equatable, Sendable {
     }
 
     static func lastName(_ path: String) -> String {
-        let name = (path as NSString).lastPathComponent
+        let name = PathText.lastComponent(path)
         return name.isEmpty ? path : name
     }
 }

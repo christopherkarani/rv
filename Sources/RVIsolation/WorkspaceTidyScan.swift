@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import enum RVDomain.PathText
 
 extension WorkspaceHosts {
     /// What `rv box tidy` decides on (`BoxTidy.plan`), read from the
@@ -60,7 +61,7 @@ extension WorkspaceHosts {
             let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
             let images = root["images"] as? [[String: Any]]
         else { return nil }
-        return Set(images.compactMap { $0["image-path"] as? String }.map { ($0 as NSString).lastPathComponent })
+        return Set(images.compactMap { $0["image-path"] as? String }.map { PathText.lastComponent($0) })
     }
 
     /// Image paths each unclosed workspace's records name.

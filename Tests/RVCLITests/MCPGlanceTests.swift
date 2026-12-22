@@ -13,8 +13,8 @@ import Testing
 import ArgumentParser
 import RVPresentation
 
-/// Bare `rv mcp` on a terminal: one line per server, a health dot, the fix
-/// on the row (v2 Reimagined scene 09, the W3 `mcp` frame).
+/// Bare `rv mcp` on a terminal, as the page Chris approved on 21 Dec 2026
+/// draws it.
 @Suite("rv mcp glance")
 struct MCPGlanceTests {
     static let home = URL(fileURLWithPath: "/Users/chris", isDirectory: true)
@@ -30,181 +30,138 @@ struct MCPGlanceTests {
             governedServer: [.governed, .off, .dangling].contains(status) ? (governed ?? name) : nil)
     }
 
-    /// The four servers of the frame.
-    static var frameInput: MCPGlance.Input {
-        MCPGlance.Input(
-            rows: [
-                row("github", .governed, host: .claudeCode),
-                row("context7", .governed, host: .claudeCode),
-                row("wax", .off),
-                row("sequential-thinking", .unreviewed),
-            ],
-            servers: [
-                .init(name: "github", kind: .sealed, usesKey: false),
-                .init(name: "context7", kind: .remote, usesKey: true),
-                .init(name: "wax", kind: .remote, usesKey: false),
-            ],
-            refusals: ["wax": .untrusted],
-            pinnedTools: ["github": 12, "context7": 2],
-            keyStore: "Keychain")
+    static func server(_ name: String, sandboxed: Bool = true) -> MCPServerDefinition {
+        MCPServerDefinition(
+            name: name, command: "npx", args: ["-y", name], sandbox: sandboxed ? MCPSandboxPolicy() : nil)
     }
+
+    static func activity(_ days: [Int], _ agents: [(name: String, calls: Int)]) -> MCPActivity.Server {
+        MCPActivity.Server(days: days, agentsToday: agents, agentsThisWeek: agents.map(\.name))
+    }
+
+    /// The approved page's `rv mcp` screen.
+    static var frameInput: MCPGlance.Input {
+        let quiet = ["agentify-desktop", "chrome-devtools", "huggingface", "memory", "perplexity-ask"]
+        return MCPGlance.Input(
+            rows: [],
+            servers: (["wax", "playwright", "context7", "vercel", "hackerone", "computer-use", "stripe"] + quiet)
+                .map { server($0) },
+            health: ["hackerone": .signedOut],
+            activity: MCPActivity(servers: [
+                "playwright": activity([1, 2, 1, 5, 8, 3, 41], [("claude", 33), ("codex", 8)]),
+                "wax": activity([3, 5, 2, 6, 7, 5, 31], [("claude", 20), ("cursor", 11)]),
+                "context7": activity([1, 1, 2, 1, 3, 1, 12], [("codex", 12)]),
+                "vercel": activity([0, 0, 0, 0, 1, 0, 4], [("claude", 4)]),
+            ]),
+            switches: MCPSwitches(everyone: ["computer-use", "stripe"], apps: [:]))
+    }
+
+    static func text(_ input: MCPGlance.Input) -> String { MCPGlance.text(MCPGlance.glance(input, home: home)) }
 
     // MARK: The frame
 
-    @Test func theGlanceMatchesTheFrame() {
-        let text = MCPGlance.text(MCPGlance.glance(Self.frameInput, home: Self.home))
+    @Test func theScreenIsTheApprovedOne() {
+        let text = Self.text(Self.frameInput)
         #expect(text == """
-            rv mcp · 3 of 4 servers through rv
+            ◆ rv mcp · 9 on · every agent and box
 
-              ● github               12 tools   sandboxed
-              ● context7              2 tools   remote · key in Keychain
-              ◐ wax                  paused     edited outside rv > rv mcp trust
-              ○ sequential-thinking  not routed > rv mcp add cursor
+                                today
+              playwright        41   claude, codex · drives browser
+              wax               31   claude, cursor
+              context7          12   codex
+              vercel            4    claude
+              5 more, quiet today
+
+              ▲ hackerone  its sign-in ran out
+                > rv mcp fix
+
+              Off  computer-use · stripe
+
+              > rv mcp add linear   add one by name, or copy it first
 
             """)
         for line in text.split(separator: "\n") { #expect(line.count <= 80) }
     }
 
-    @Test func everyServerRoutedSaysSoInTheHeading() {
-        var input = Self.frameInput
-        input.rows.removeLast()
-        let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
-        #expect(text.hasPrefix("rv mcp · 3 servers through rv\n"))
-        #expect(MCPGlance.heading(.init(rows: [.init(health: .ready, name: "a", state: "ready")], routed: 1, unreadable: []))
-            == "1 server through rv")
+    /// Colour adds the week and moves nothing else.
+    @Test func colourAddsTheWeek() {
+        let palette = Palette(for: ColorCapability(colorsEnabled: true))
+        let lines = MCPGlance.lines(MCPGlance.glance(Self.frameInput, home: Self.home), ink: Ink(palette))
+        let row = lines.first { $0.contains("playwright") }
+        #expect(row?.contains("█") == true)
+        for line in lines { #expect(Ink.visibleWidth(line) <= 80, "\(line)") }
     }
 
-    /// rv's one entry for an app serves every server: the glance shows the
-    /// servers, routed, and never a server called "rv".
-    @Test func oneRvEntryRoutesEveryServer() {
+    /// Servers that can't start are never counted as on: his Mac said "8
+    /// of 19 through rv" over eight that were dead (21 Dec).
+    @Test func deadEntriesAreCountedAsBroken() {
+        var input = Self.frameInput
+        input.health = [:]
+        input.rows = ["wax-old", "memory-old", "puppeteer", "perplexity", "sequential-thinking"].map { Self.row($0, .dangling) }
+        let glance = MCPGlance.glance(input, home: Self.home)
+        #expect(glance.on == 10)
+        #expect(glance.needs.first == .init(
+            what: "5 can't start", why: "wax-old · memory-old · puppeteer +2", next: "rv mcp fix"))
+        input.rows = [Self.row("wax-old", .dangling), Self.row("wax-old", .dangling, host: .codex)]
+        #expect(MCPGlance.glance(input, home: Self.home).needs.first == .init(
+            what: "wax-old can't start", why: "its setup is missing", next: "rv mcp fix"))
+    }
+
+    /// rv's one entry for an app is not a server, and does not say one is
+    /// missing.
+    @Test func rvsOwnEntryIsNotAServer() {
         var entry = Self.row("rv", .governed)
         entry.governedServer = nil
-        let input = MCPGlance.Input(
-            rows: [entry],
-            servers: [.init(name: "github", kind: .sealed, usesKey: false), .init(name: "wax", kind: .remote, usesKey: false)],
-            keyStore: "Keychain")
-        let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
-        #expect(text.hasPrefix("rv mcp · 2 servers through rv\n"))
-        #expect(text.contains("● github") && text.contains("● wax"))
-        #expect(text.contains(" rv ") == false)
+        let glance = MCPGlance.glance(.init(rows: [entry], servers: [Self.server("github"), Self.server("wax")]), home: Self.home)
+        #expect(glance == .init(quiet: ["github", "wax"], on: 2))
     }
 
     @Test func nothingYetPointsAtAdd() {
-        let text = MCPGlance.text(MCPGlance.glance(.init(rows: [], servers: [], keyStore: "Keychain"), home: Self.home))
-        #expect(text == "rv mcp\n\n> Nothing here yet. Add one: rv mcp add\n")
-    }
+        #expect(Self.text(.init(rows: [], servers: [])) == """
+            ◆ rv mcp · none yet
 
-    // MARK: Health
-
-    @Test func eachStateHasItsDotWordsAndFix() {
-        let input = MCPGlance.Input(
-            rows: [
-                Self.row("ready", .governed),
-                Self.row("waits", .governed),
-                Self.row("half", .governed, host: .claudeCode),
-                Self.row("half", .unreviewed, host: .cursor),
-                Self.row("gone", .dangling, host: .codex),
-                Self.row("nokey", .governed),
-                Self.row("outside", .bypass, host: .claudeCode),
-                Self.row("outside", .unreviewed, host: .cursor),
-                Self.row("allowed", .direct),
-                Self.row("nope", .blocked),
-                Self.row("quiet", .disabled),
-            ],
-            servers: [
-                .init(name: "ready", kind: .auditing, usesKey: false),
-                .init(name: "waits", kind: .sealed, usesKey: true),
-                .init(name: "half", kind: .unsealed, usesKey: false),
-                .init(name: "nokey", kind: .remote, usesKey: true),
-                .init(name: "spare", kind: .remote, usesKey: false),
-            ],
-            refusals: ["nokey": .secretUndefined(server: "nokey", secret: "NOKEY_TOKEN")],
-            pinnedTools: nil,
-            waiting: ["waits": 2],
-            keyStore: "Keychain")
-        let rows = MCPGlance.glance(input, home: Self.home).rows
-        func find(_ name: String) -> MCPGlance.Row? { rows.first { $0.name == name } }
-        #expect(find("ready") == .init(health: .ready, name: "ready", state: "ready", detail: "sandbox in audit mode"))
-        #expect(find("waits") == .init(
-            health: .needsYou, name: "waits", state: "waiting", detail: "2 calls wait for you", next: "rv mcp pending"))
-        #expect(find("half") == .init(
-            health: .needsYou, name: "half", state: "not routed", detail: "in Cursor", next: "rv mcp add cursor"))
-        #expect(find("gone")?.health == .needsYou)
-        #expect(find("gone")?.next == #"rv mcp setup --host codex --server "gone" --undo"#)
-        #expect(find("nokey") == .init(
-            health: .needsYou, name: "nokey", state: "off", detail: "secret NOKEY_TOKEN is not set up",
-            next: "rv secrets add NOKEY_TOKEN"))
-        #expect(find("outside") == .init(health: .notRouted, name: "outside", state: "not routed", next: "rv mcp add"))
-        #expect(find("allowed") == .init(
-            health: .notRouted, name: "allowed", state: "direct", detail: "runs outside rv, as mcp.json allows"))
-        #expect(find("nope") == .init(health: .notRouted, name: "nope", state: "blocked", detail: "in mcp.json"))
-        #expect(find("quiet") == .init(health: .notRouted, name: "quiet", state: "turned off", detail: "in Cursor"))
-        #expect(find("spare") == .init(health: .notRouted, name: "spare", state: "not routed", detail: "no agent uses it yet"))
-        // Ready first, then needs you, then not routed; each in found order.
-        #expect(rows.map(\.health) == rows.map(\.health).sorted())
-    }
-
-    @Test func claudeCodeIsTypedAsClaude() {
-        #expect(MCPGlance.addCommand([Self.row("x", .unreviewed, host: .claudeCode)]) == "rv mcp add claude")
-    }
-
-    @Test func withoutAKeyCustodianEveryRoutedServerIsPausedWithTheInstall() {
-        let row = MCPGlance.refused("wax", .trustUnavailable)
-        #expect(row == .init(
-            health: .needsYou, name: "wax", state: "paused", detail: "no key custodian here",
-            next: "sudo rv mcp custodian install"))
-    }
-
-    // MARK: Rendering
-
-    /// A fix too long for the row goes whole on the next line.
-    @Test func aLongFixWrapsUnderTheRowAt80Columns() {
-        let input = MCPGlance.Input(
-            rows: [Self.row("filesystem", .governed), Self.row("github", .governed)],
-            servers: [
-                .init(name: "filesystem", kind: .unsealed, usesKey: false),
-                .init(name: "github", kind: .sealed, usesKey: false),
-            ],
-            refusals: ["filesystem": .noSandbox("filesystem")],
-            pinnedTools: ["github": 9],
-            keyStore: "Keychain")
-        let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
-        #expect(text == """
-            rv mcp · 2 servers through rv
-
-              ● github      9 tools sandboxed
-              ◐ filesystem  off     not sealed: it has no sandbox
-                            > add "sandbox": {"network": false} to filesystem in mcp.json, then rv mcp trust
+              > rv mcp add linear   add one by name, or copy its setup first
 
             """)
-        let wrapped = text.split(separator: "\n").map(String.init).filter { $0.count > 80 }
-        #expect(wrapped.allSatisfy { $0.hasPrefix(String(repeating: " ", count: 16) + "> ") })
+    }
+
+    @Test func eachTroubleSaysWhatToType() {
+        let names = ["waits", "nokey", "down", "blocked", "worded"]
+        let input = MCPGlance.Input(
+            rows: [
+                Self.row("outside", .unreviewed), Self.row("outside", .unreviewed, host: .claudeCode),
+                Self.row("resting", .disabled),
+            ],
+            servers: names.map { Self.server($0) },
+            blocked: ["blocked"],
+            refusals: ["nokey": .secretUndefined(server: "nokey", secret: "NOKEY_TOKEN")],
+            health: ["down": .down],
+            changedTools: ["worded": 2],
+            waiting: ["waits": 2])
+        let glance = MCPGlance.glance(input, home: Self.home)
+        #expect(glance.needs == [
+            .init(what: "waits", why: "2 calls wait for you", next: "rv mcp pending"),
+            .init(what: "nokey", why: "it needs a key, NOKEY_TOKEN", next: "rv keys add NOKEY_TOKEN"),
+            .init(what: "down", why: "it doesn't answer", next: "rv mcp fix"),
+            .init(what: "worded", why: "reworded 2 tools, agents keep the old wording", next: "rv mcp worded changes"),
+        ])
+        #expect(glance.off == ["blocked", "resting"])
+        #expect(glance.unshared == ["outside"])
+        #expect(glance.on == 2)
+        #expect(MCPGlance.heading(glance) == "2 on")
     }
 
     @Test func aHostileNameCannotRedrawTheTerminal() {
-        let input = MCPGlance.Input(
-            rows: [Self.row("evil\u{1B}[2Jname", .unreviewed)], servers: [], keyStore: "Keychain")
-        let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
+        let text = Self.text(.init(rows: [Self.row("evil\u{1B}[2Jname", .unreviewed)], servers: []))
         #expect(text.contains("\u{1B}") == false)
         #expect(text.contains("evil\\u001b[2Jname"))
     }
 
     @Test func unreadableHostFilesAreNamed() {
-        let input = MCPGlance.Input(
-            rows: [Self.row("github", .unreviewed)], servers: [],
-            problems: [.init(path: "/Users/chris/.codex/config.toml", message: "could not parse TOML (line 3)")],
-            keyStore: "Keychain")
-        let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
-        #expect(text.hasSuffix("  ◐ rv could not read ~/.codex/config.toml (could not parse TOML (line 3))\n"))
-    }
-
-    @Test func coloursOnlyTheGlyphs() {
-        let palette = Palette(for: ColorCapability(colorsEnabled: true))
-        let text = MCPGlance.text(MCPGlance.glance(Self.frameInput, home: Self.home), palette: palette)
-        #expect(text.contains(palette.allow + "●" + palette.reset + " github"))
-        #expect(text.contains(palette.mark + "◐" + palette.reset + " wax"))
-        #expect(text.contains(palette.silver + ">" + palette.reset + " " + palette.command + "rv mcp trust" + palette.reset))
-        #expect(text.hasPrefix(Ink(palette).header("mcp", right: "3 of 4 servers through rv") + "\n\n"))
+        let text = Self.text(.init(
+            rows: [], servers: [Self.server("github")],
+            problems: [.init(path: "/Users/chris/.codex/config.toml", message: "could not parse TOML (line 3)")]))
+        #expect(text.contains("  ▲ ~/.codex/config.toml  rv couldn't read it: could not parse TOML (line 3)\n"))
     }
 
     // MARK: Who gets it
@@ -229,7 +186,7 @@ struct MCPGlanceTests {
         #expect(try RV.parseAsRoot(["mcp"]) is MCPList)
         let json = try #require(try RV.parseAsRoot(["mcp", "--json", "--project", "/tmp"]) as? MCPList)
         #expect(json.format.json && json.project == "/tmp")
-        for words in [["mcp", "lsit"], ["mcp", "--bogus"], ["mcp", "--project"]] {
+        for words in [["mcp", "--bogus"], ["mcp", "--project"]] {
             var message = ""
             do {
                 _ = try RV.parseAsRoot(words)
@@ -258,8 +215,10 @@ struct MCPGlanceTests {
     @Test func theHelpPageNamesTheGlance() {
         let usage = HelpCatalog.mcp.sections.first { $0.heading == "Usage" }
         #expect(usage?.rows.first?.name == "rv mcp")
-        let glance = HelpCatalog.mcp.sections.first { $0.heading == "At a glance" }
-        #expect(glance?.rows.map(\.name) == ["●", "◐", "○"])
+        let names = usage?.rows.map(\.name) ?? []
+        for name in ["rv mcp add [<name>|<host>] [--server <name>...] [--preview]", "rv mcp fix", "rv mcp <server> [off|on [<app>]]", "rv mcp <server> changes"] {
+            #expect(names.contains(name), "\(name)")
+        }
     }
 
     // MARK: From real files
@@ -317,10 +276,9 @@ struct MCPGlanceTests {
     @Test func untrustedMCPJSONPausesEveryRoutedServer() throws {
         let fixture = try Fixture()
         let text = try fixture.text()
-        #expect(text.hasPrefix("rv mcp · 2 of 3 servers through rv\n"))
-        #expect(text.contains("◐ wax                  paused     edited outside rv > rv mcp trust"))
-        #expect(text.contains("◐ context7             paused     edited outside rv > rv mcp trust"))
-        #expect(text.contains("○ sequential-thinking  not routed > rv mcp add cursor"))
+        #expect(text.hasPrefix("◆ rv mcp · 0 on\n"))
+        #expect(text.contains("  ▲ 2 servers wait  rv's list was changed outside rv\n    > rv mcp fix\n"))
+        #expect(text.contains("  In one app only  sequential-thinking\n"))
     }
 
     @Test func trustedServersAreReadyAndAOneStringCommandStaysMasked() throws {
@@ -328,18 +286,14 @@ struct MCPGlanceTests {
         #expect(MCPIntegrity.signCurrent(configDirectory: fixture.config, signing: fixture.signing))
         let input = try MCPGlanceRun.gather(fixture.environment, project: nil, rvExecutable: fixture.rv.path).get()
         let text = MCPGlance.text(MCPGlance.glance(input, home: fixture.home))
-        #expect(text.contains("● wax                  ready      remote\n"))
-        #expect(text.contains("○ sequential-thinking  not routed > rv mcp add cursor"))
+        #expect(text.contains("Nothing used one today\n  wax\n"))
+        #expect(text.contains("  In one app only  sequential-thinking\n"))
         // The command reaches the glance only as MCPInventoryRow's masked display.
         let sequential = try #require(input.rows.first { $0.name == "sequential-thinking" })
         #expect(sequential.command.contains("sk-live-0123456789abcdef") == false)
         #expect(text.contains("sk-live") == false)
         // Its key is named in mcp.json but not set up: serve would refuse it.
-        // At 85 columns the fix wraps, whole, under the row.
-        #expect(text.contains("""
-              ◐ context7             off        secret CTX_TOKEN is not set up
-                                     > rv secrets add CTX_TOKEN
-            """))
+        #expect(text.contains("  ▲ context7  it needs a key, CTX_TOKEN\n    > rv keys add CTX_TOKEN\n"))
     }
 
     /// Every file and directory under `root`, with its bytes.
@@ -362,7 +316,7 @@ struct MCPGlanceTests {
             configDirectory: config, home: home, processEnvironment: [:], keychain: FakeKeychain().writer,
             approvalSigning: .file(configDirectory: config, honorsGrants: true), oauthTokens: .file(configDirectory: config))
         let input = try MCPGlanceRun.gather(environment, project: home, rvExecutable: "/usr/local/bin/rv").get()
-        #expect(MCPGlance.text(MCPGlance.glance(input, home: home)) == "rv mcp\n\n> Nothing here yet. Add one: rv mcp add\n")
+        #expect(MCPGlance.glance(input, home: home) == MCPGlance.Glance())
         #expect(Self.snapshot(home).isEmpty)
     }
 
@@ -385,7 +339,30 @@ struct MCPGlanceTests {
         let input = try MCPGlanceRun.gather(fixture.environment, project: nil, rvExecutable: fixture.rv.path).get()
         #expect(input.waiting == ["wax": 1])
         #expect(MCPGlance.text(MCPGlance.glance(input, home: fixture.home))
-            .contains("◐ wax                  waiting    1 call waits for you > rv mcp pending"))
+            .contains("  ▲ wax  1 call waits for you\n    > rv mcp pending\n"))
         #expect(Self.snapshot(fixture.home) == before)
+    }
+
+    // MARK: One app's servers, for `rv hooks <agent>`
+
+    @Test func oneEntryReachesEveryServerThatIsOnForTheApp() {
+        var one = Self.row("rv", .governed)
+        one.governedServer = nil
+        var configuration = MCPConfiguration(servers: ["wax", "stripe", "github", "figma"].map { Self.server($0) })
+        configuration.blocked = ["figma"]
+        let switches = MCPSwitches(everyone: ["stripe"], apps: ["codex": ["github"]])
+        let rows = [one, Self.row("linear", .unreviewed), Self.row("old", .disabled)]
+        let cursor = MCPGlance.reached(rows, configuration: configuration, switches: switches, app: "cursor")
+        #expect(cursor.throughRV == ["github", "wax"])
+        #expect(cursor.direct == ["linear"])
+        #expect(MCPGlance.reached(rows, configuration: configuration, switches: switches, app: "codex").throughRV == ["wax"])
+    }
+
+    @Test func anOlderEntryPerServerCountsThatServerOnly() {
+        let configuration = MCPConfiguration(servers: ["wax", "github"].map { Self.server($0) })
+        let reached = MCPGlance.reached(
+            [Self.row("wax", .governed), Self.row("figma", .direct)], configuration: configuration, switches: MCPSwitches(), app: "claude")
+        #expect(reached.throughRV == ["wax"])
+        #expect(reached.direct == ["figma"])
     }
 }

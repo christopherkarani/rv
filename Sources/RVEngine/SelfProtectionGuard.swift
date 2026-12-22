@@ -276,6 +276,11 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "keep",
 ])
 
+/// What only the owner says to `rv keys`: drop or swap a key, gather the
+/// ones lying around this Mac, widen what one may do, or hand a project
+/// the live one. The screens and `rv keys stripe test` stay open.
+private let keysOwnerWords: Set<String> = ["add", "forget", "rotate", "find", "allow", "live"]
+
 /// Past this many words or characters, the uncertain scan (quadratic in
 /// the worst case) is not attempted: fail closed.
 private let maxUncertainXargsWords = 256
@@ -431,7 +436,7 @@ let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 let upgradeReadOnlyWords: Set<String> = ["--rehearse", "--list", "--plain", "--no-color"]
 
 let subcommandVerbs: Set<String> = [
-    "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
+    "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host", "hooks", CommandVocabulary.Alias.agents.rawValue,
     "workspace", "proposals", "protect", "pause", "observe", "auto", "rule", "box",
 ]
 
@@ -519,9 +524,9 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     }
     // `keys forget NAME` removes a key from rv: owner only, like `secrets
     // remove`. `forget` may sit after an option; a variable may carry it.
-    // `rv keys` and `rv keys --json` only read.
+    // `rv keys`, `rv keys stripe` and `rv keys --json` only read.
     if verb == "keys" {
-        return args[(verbIndex + 1)...].contains { $0 == "forget" || isUnmodelledWord($0) }
+        return args[(verbIndex + 1)...].contains { keysOwnerWords.contains($0) || isUnmodelledWord($0) }
     }
     // `rv term` answers proposals from the keyboard at the owner's
     // terminal: an agent holding a pseudo-terminal must not drive it.
@@ -676,7 +681,7 @@ private func isWeakeningSub(
         // is also an agent host CLI's own spelling, which the MCP host
         // config guard denies outright, and rv's add and remove refuse a
         // process with no terminal before reading anything.
-        case "add", "remove": return literalRV && onlyReads(tail, flag: "--preview") == false
+        case "add", "remove", "fix": return literalRV && onlyReads(tail, flag: "--preview") == false
         // `setup` and `onboard` rewrite host configs too, and `--rv-path`
         // picks the binary every routed server launches: an agent's own
         // program would see each tool call and its keys. Only onboard's
@@ -686,7 +691,8 @@ private func isWeakeningSub(
                 return true
             }
             return literalRV && (sub == "setup" || onlyReads(tail, flag: "--dry-run") == false)
-        default: return false
+        // `rv mcp playwright on`: which servers an agent has is the person's.
+        default: return literalRV && tail.contains { $0 == "on" || $0 == "off" }
         }
     case "secrets":
         // Every secrets.json or Keychain write: an agent that defines or
@@ -729,6 +735,19 @@ private func isWeakeningSub(
         // `rv auto on` only adds the judge's stops; bare `rv auto` reads.
         // `off`, or any other or unmodelled word, is the owner's.
         return sub != "on" || tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
+    case "hooks", CommandVocabulary.Alias.agents.rawValue:
+        // `rv hooks` and `rv hooks <agent>` read, `fix` writes rv's own
+        // hook back, `<agent> on` tightens. Every other word (watch, off, a
+        // time) or an unmodelled one is the owner's, and so is all of `all`,
+        // as every form of `rv pause` and `rv observe` is.
+        if tail.contains(where: isUnmodelledWord) { return true }
+        let words = ([sub] + tail).filter { $0.hasPrefix("-") == false }.map { $0.lowercased() }
+        switch words.count {
+        case 0: return false
+        case 1: return ["watch", "off"].contains(words[0])
+        case 2: return words[0] == "all" || words[1] != "on"
+        default: return true
+        }
     case "host":
         // `mode <host> block` is the one tightening form; a missing, extra,
         // unknown or unmodelled word fails closed. `--json`/`--robot` take

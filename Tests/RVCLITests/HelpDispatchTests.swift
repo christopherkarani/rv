@@ -66,7 +66,7 @@ import RVPresentation
     #expect(text.hasPrefix("rv \(ProductVersion.semver)\n\n◆ rv  Your agent gets its own computer. You keep yours.\n"))
     #expect(text.contains("\nStart an agent:\n  claude  codex  agy  pi  opencode  each in its own box"))
     #expect(text.contains("\nEvery day:\n"))
-    #expect(text.contains("\nAlso:  log  why  protect  mcp  doctor  connect  pause  uninstall  try\n"))
+    #expect(text.contains("\nAlso:  log  why  protect  hooks  mcp  doctor  connect  uninstall  try\n"))
     #expect(text.contains("\nExamples:\n  Start Claude in this folder    rv claude\n"))
     #expect(text.hasSuffix("\n> Ask by job: rv help \"undo a delete\"  · every command: rv help all\n"))
     #expect(text.contains("not pushes, API calls or uploads"))
@@ -86,7 +86,7 @@ import RVPresentation
     let words = page.sections.map { $0.rows.flatMap(HelpCatalog.commands(in:)) }
     #expect(words[0] == ["claude", "codex", "agy", "pi", "opencode"])
     #expect(words[1] == ["rv", "undo", "keys"])
-    #expect(Set(words[2]) == ["log", "why", "protect", "mcp", "doctor", "connect", "pause", "uninstall", "try"])
+    #expect(Set(words[2]) == ["log", "why", "protect", "mcp", "hooks", "doctor", "connect", "uninstall", "try"])
     for topic in [HelpTopic.root, .all] {
         let lines = HelpDispatch.text(topic, palette: colorOffPalette).split(separator: "\n", omittingEmptySubsequences: false).dropLast()
         #expect(lines.count < 40, "rv help \(topic) is \(lines.count) lines")

@@ -362,7 +362,7 @@ enum TermLoop {
         TermTerminal.handingOver.withLock { $0 = true }
         let status = TermBox.runAgent(request)
         TermTerminal.handingOver.withLock { $0 = false }
-        let folder = (request.project as NSString).lastPathComponent
+        let folder = PathText.lastComponent(request.project)
         let ok = status != nil
         let line = ok ? "Back from \(request.agent) in \(folder)" : "Could not start rv \(request.agent) in \(request.project)"
         if !ok {

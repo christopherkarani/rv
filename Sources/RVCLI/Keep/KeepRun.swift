@@ -26,6 +26,13 @@ struct Keep: AsyncParsableCommand {
         let environment = CLIProcess.environment()
         let palette = BoxInk.palette(isTerminal: CLIProcess.stdoutIsTTY(), environment: environment)
         let stdinIsTTY = CLIProcess.context?.stdinIsTTY ?? (isatty(STDIN_FILENO) == 1)
+        if CLIProcess.context == nil, stdinIsTTY, KeysTerminal.current().isInteractive(),
+            AgentHostMarkers.callingHosts(in: environment).isEmpty
+        {
+            let code = await KeyAddRun.live(KeyAddRun.Request(word: name), home: home)
+            if code != 0 { throw ExitCode(code) }
+            return
+        }
         let outcome = await KeepRun.run(
             name: name, secrets: .live(home: home), environment: environment,
             interactive: CLIProcess.context.map { $0.stdoutIsTTY == true } ?? KeysTerminal.current().isInteractive(),

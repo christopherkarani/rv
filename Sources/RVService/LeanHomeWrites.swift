@@ -289,11 +289,11 @@ extension LeanStops {
     static func homeRedirectPath(_ word: String, cwd: String, home: String) -> String? {
         guard let path = lexicalHomeRedirectPath(word, cwd: cwd, home: home) else { return nil }
         if path.hasPrefix("/dev/") { return path }
-        var parent = (path as NSString).deletingLastPathComponent
-        var rest = [(path as NSString).lastPathComponent]
+        var parent = PathText.deletingLastComponent(path)
+        var rest = [PathText.lastComponent(path)]
         while parent != "/", FileManager.default.fileExists(atPath: parent) == false {
-            rest.insert((parent as NSString).lastPathComponent, at: 0)
-            parent = (parent as NSString).deletingLastPathComponent
+            rest.insert(PathText.lastComponent(parent), at: 0)
+            parent = PathText.deletingLastComponent(parent)
         }
         guard let real = UndoKeeper.realPath(parent) else { return nil }
         let reached = LexicalPath.normalized(real + "/" + rest.joined(separator: "/"))

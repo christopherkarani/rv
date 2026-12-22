@@ -1315,7 +1315,7 @@ public struct GatedEvaluate: Sendable {
     /// `core.hooksPath` puts it (`.husky/pre-commit`): an edit could cut
     /// the block out. Only a path named `pre-commit` is probed.
     static func writesRVHook(_ typed: String, home: HomeDirectory?, cwd: WorkingDirectory?) -> Bool {
-        guard (typed as NSString).lastPathComponent.lowercased() == "pre-commit",
+        guard PathText.lastComponent(typed).lowercased() == "pre-commit",
               let hook = SecretsScanHookProbe.installedHook(cwd: cwd, home: home)
         else { return false }
         let homePath = home?.rawValue ?? FileManager.default.homeDirectoryForCurrentUser.path

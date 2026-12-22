@@ -498,7 +498,7 @@ if obj.get("decision") != "deny":
 reason = str(obj.get("reason") or "")
 # Plain stop card: harm headline, the command, a safer way, no ask.
 def is_reset_hard_stop(text):
-    return (text.startswith("\u2715 Stopped \u00b7 ") and "changes you haven't committed" in text
+    return (text.startswith("\u2715 rv stopped this \u00b7 ") and "changes you haven't committed" in text
             and "\n  git reset --hard" in text and "Safer  git stash" in text and "rv unlock" not in text)
 if not is_reset_hard_stop(reason) or obj.get("rule", "core.git/reset-hard") != "core.git/reset-hard":
     raise SystemExit("reason=%r" % reason)
@@ -535,10 +535,10 @@ if obj.get("decision") != "block":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 # Plain stop card: harm headline, the command, a safer way, no ask.
 def is_reset_hard_stop(text):
-    return ("\u2715 Stopped \u00b7 " in text and "changes you haven't committed" in text
+    return ("\u2715 rv stopped this \u00b7 " in text and "changes you haven't committed" in text
             and "\n  git reset --hard" in text and "Safer  git stash" in text and "rv unlock" not in text)
 reason = str(obj.get("reason") or "")
-if not reason.startswith("\u2715 Stopped \u00b7 ") or not is_reset_hard_stop(reason):
+if not reason.startswith("\u2715 rv stopped this \u00b7 ") or not is_reset_hard_stop(reason):
     raise SystemExit("reason=%r" % obj.get("reason"))
 if not is_reset_hard_stop(stderr):
     raise SystemExit("stderr missing the stop: %r" % stderr)

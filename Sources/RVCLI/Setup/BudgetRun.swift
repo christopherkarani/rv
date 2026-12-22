@@ -380,9 +380,12 @@ enum BudgetRun {
         switch change {
         case .raise: return true
         case .off: return current.daily != nil
-        case .daily(let amount):
-            guard let line = current.limit(on: day) else { return false }
-            return amount > line
+        case .daily:
+            // Today's line after the change, raise included: a new base
+            // under today's raised line can still lift it.
+            guard let line = current.limit(on: day),
+                  let after = applied(change, to: current, on: day).limit(on: day) else { return false }
+            return after > line
         }
     }
 

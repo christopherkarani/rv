@@ -38,6 +38,10 @@ struct BoxStartSummary: Equatable, Sendable {
     /// Keys in the project's own files (`.env`...) the box gets as
     /// placeholders; nil while still being counted.
     var maskedKeys: BoxKeyCount?
+    /// Keys rv keeps that this project gets as stand-ins (``BoxProjectKeys``).
+    var projectKeys = 0
+    /// Services whose key the project lists and rv does not keep (`Resend`).
+    var missingKeys: [String] = []
     /// When the front door started, for the timing.
     var started: ContinuousClock.Instant = ContinuousClock.now
     /// The boxed project as shown (`~/code/app`), for the step header.
@@ -49,6 +53,8 @@ struct BoxStartSummary: Equatable, Sendable {
     var sharing: String? = nil
     /// Add-ons attached to the box (`swift 6.4`, ``BoxAddons/readyWord(_:)``).
     var addons: [String] = []
+    /// What the box starts without, named under Ready.
+    var leftOut: [BoxLeftOut] = []
 }
 
 enum BoxStartLine {
@@ -131,7 +137,7 @@ enum BoxStartLine {
     /// `◆ rv claude ~/code/app`: the steps' header. Said before the image
     /// download's ✓ when there is one, so the steps stay under it.
     static func header(_ summary: BoxStartSummary, ink: Ink) -> String {
-        ink.header(summary.agent, right: summary.folder.map { DisplayedText.field($0) })
+        ink.header(summary.agent, note: summary.folder.map { DisplayedText.field($0) })
     }
 
     /// `Box       `: a step's name, padded so the details line up.
@@ -141,9 +147,21 @@ enum BoxStartLine {
 
     // MARK: v2 (mockup 2mRemSYPnLNsKg8ezDsR95)
 
-    /// The keys the box got as stand-ins: `OPENAI_API_KEY as a stand-in ·
-    /// the real one stays here`, or `none needed`.
+    /// `Resend missing`, `Resend, Exa and 2 more missing`; nil when none is.
+    static func missingWords(_ summary: BoxStartSummary) -> String? {
+        let names = summary.missingKeys.map { DisplayedText.field($0) }
+        guard names.isEmpty == false else { return nil }
+        let more = names.count > 2 ? " and \(names.count - 2) more" : ""
+        return names.prefix(2).joined(separator: ", ") + more + " missing"
+    }
+
+    /// The keys the box got as stand-ins: `4 ready · Resend missing` with
+    /// the keys rv keeps, else `OPENAI_API_KEY as a stand-in · the real one
+    /// stays here`, or `none needed`.
     static func keysDetail(_ summary: BoxStartSummary, keys: Int, short: Bool = false) -> String {
+        if summary.projectKeys > 0 || summary.missingKeys.isEmpty == false {
+            return ([keys > 0 ? "\(keys) ready" : nil, missingWords(summary)].compactMap(\.self)).joined(separator: " · ")
+        }
         let names = summary.loginNames.map { DisplayedText.field($0) }
         let masked = max(0, keys - names.count)
         if short {
@@ -157,9 +175,13 @@ enum BoxStartLine {
             + (one ? " as a stand-in · the real one stays here" : " as stand-ins · the real ones stay here")
     }
 
-    /// `wax, gh · through rv`; nil when the box reaches no servers.
+    /// More servers than this are counted, not named.
+    static let namedServers = 4
+
+    /// `wax, gh · through rv`, or `16 servers`; nil when the box reaches none.
     static func serversDetail(_ summary: BoxStartSummary, wall: BoxWall) -> String? {
         let servers = (wall == .linux ? summary.servers : []).map { DisplayedText.field($0) } + (summary.github ? ["gh"] : [])
+        guard servers.count <= namedServers else { return "\(servers.count) servers" }
         return servers.isEmpty ? nil : servers.joined(separator: ", ") + " · through rv"
     }
 
@@ -179,7 +201,8 @@ enum BoxStartLine {
     ///       Ctrl-] d steps away · rv undo rewinds a turn
     ///
     /// `folder` names the boxed folder (a start that showed its steps);
-    /// `next` is one more step when the box still needs one.
+    /// `next` is one more step when the box still needs one. What the box
+    /// starts without comes last (``BoxLeftOut``).
     /// `with claude, same files`, or `with claude · own branch rv/codex-1`.
     static func sharing(others: [String], branch: String?) -> String? {
         guard others.isEmpty == false else { return nil }
@@ -195,16 +218,19 @@ enum BoxStartLine {
         var parts = [wallWord(wall)]
         if let sharing = summary.sharing { parts.append(DisplayedText.field(sharing)) }
         if folder, let shown = summary.folder ?? summary.place {
-            parts.append(DisplayedText.field((shown as NSString).lastPathComponent))
+            parts.append(DisplayedText.field(PathText.lastComponent(shown)))
         }
         parts += summary.addons
         if keys > 0 { parts.append(keys == 1 ? "1 key" : "\(keys) keys") }
         let servers = (wall == .linux ? summary.servers : []).map { DisplayedText.field($0) } + (summary.github ? ["gh"] : [])
-        if servers.isEmpty == false { parts.append(servers.joined(separator: ", ")) }
+        if servers.isEmpty == false {
+            parts.append(servers.count > namedServers ? "\(servers.count) servers" : servers.joined(separator: ", "))
+        }
         var lines = [InkLanded("Ready", parts.joined(separator: " · "), seconds: seconds).text(columns: columns, ink: ink)]
         let away = wall == .linux ? "Ctrl-] d steps away · " : ""
         lines.append("  " + ink.detail(away + "rv undo rewinds a turn"))
         if let next { lines.append("  \(ink.hintMark) \(next)") }
+        lines += BoxLeftOut.lines(summary.leftOut, columns: columns, ink: ink)
         return lines.joined(separator: "\r\n") + "\r\n"
     }
 }

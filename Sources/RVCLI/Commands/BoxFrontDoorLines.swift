@@ -8,10 +8,10 @@ import RVTheme
 enum BoxFrontDoorLines {
     private typealias Glyph = CommandVocabulary.Glyph
 
-    /// ` rv  claude            ~/rv_test` (colour off: `rv claude · ~/rv_test`).
+    /// `◆ rv claude  ~/rv_test` (colour off: `◆ rv claude · ~/rv_test`).
     static func header(agent: String, project: String, home: String?, palette: Palette) -> String {
         let place = DisplayedText.field(BoxPlan.displayPath(project, home: home))
-        return Ink(palette).header(agent, right: place) + "\n"
+        return Ink(palette).header(agent, note: place) + "\n"
     }
 
     /// What the wall is called on the ready line.

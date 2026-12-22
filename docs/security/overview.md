@@ -217,7 +217,8 @@ stopping or asking.
   `packs disable`, `allowlist add`, allow-once, `policy apply`,
   `mcp approve`, secrets writes, `host mode` other than block, …) becomes
   indeterminate **[C37]**. Observe mode keeps self-protection, the
-  rv-config and Secret Service rules and the wiring guard enforced; other
+  rv-config, Secret Service and secret-store rules and the wiring guard
+  enforced; other
   secret-path denies are only recorded there **[C53]**.
 - Then the package-script gate, the judge, and the policy gate run in that
   order **[C38]**.

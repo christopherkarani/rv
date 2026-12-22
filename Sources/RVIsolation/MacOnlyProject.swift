@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 
 /// Box-first plan 7.7: is this a project only a Mac can build? Then the
 /// Linux micro-VM can't run it (no Xcode, no Apple SDKs, no simulators)
@@ -97,7 +98,7 @@ public enum MacOnlyProject {
     /// keep inside every Swift package (workspace settings): a playground
     /// bundle has a name before its extension.
     private static func isBundle(_ path: String, _ suffix: String) -> Bool {
-        let last = (path as NSString).lastPathComponent
+        let last = PathText.lastComponent(path)
         return hasSuffix(last, suffix) && last.utf8.count > suffix.utf8.count
     }
 

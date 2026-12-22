@@ -1711,14 +1711,14 @@ final class WorkspaceSessionSupervisor: Sendable {
                 keychain += leased.environment
             }
         }
-        // Plan 5.3: the cage and the box VM run on the masked box copy, so
-        // its masked keys are swapped back at the gateway (never over a
-        // variable already set). The VM's own copy keeps the placeholders
-        // of an earlier session; they are stable per project, so they match.
+        // A box's keys: the project's own, masked in its copy, and its
+        // user's (``BoxLaunchKeys``).
+        var boxKeys: BoxLaunchKeys?
         if keychainReader.allowsSecrets, let secretBroker {
-            let masked = secretBroker.leaseMasked(boxCopyMask.withLock { $0 }, taken: Set(keychain.map { $0.name }))
-            lease = lease.merging(masked)
-            keychain += masked.environment
+            boxKeys = secretBroker.boxKeys(
+                request, project: original.rawValue, held: lease, set: keychain, masked: boxCopyMask.withLock { $0 }, port: warm?.gateway)
+            lease = lease.merging(boxKeys?.lease ?? .empty)
+            keychain += boxKeys?.lease.environment ?? []
         }
         // Per-runtime egress, minted before the commit lock: the port must
         // be known to freeze into the child's environment, and a socket bind
@@ -1828,8 +1828,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 // omits proxy variables entirely (fail closed).
                 egressProxyCredential: runtimeEgress.credential,
                 // A micro-VM guest reaches gateway placeholders only through
-                // a relayed port; without placeholders nothing is relayed.
-                secretGatewayPort: lease.placeholders.isEmpty ? nil : secretBroker?.gatewayPort,
+                // a relayed port; without one or a box nothing is relayed.
+                secretGatewayPort: lease.placeholders.isEmpty ? boxKeys?.port : secretBroker?.gatewayPort, boxKeys: boxKeys?.desk,
                 host: host,
                 stagingAgent: stagingAgent,
                 keychain: keychain,
@@ -1854,6 +1854,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         switch result {
         case .failure(let error):
+            boxKeys?.desk?.close()
             secretBroker?.revoke(lease)
             // Commit failed: the proxy never attached to a child, so stop it
             // here. Attached children retire through retireUnrecorded, which
@@ -1875,7 +1876,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                     return .failure(.apply(.sessionRecordFailed))
                 }
             }
-            switch recordProcessGroup(child, lease: lease, request: request) {
+            switch recordProcessGroup(child, lease: lease, boxKeys: boxKeys, request: request) {
             case .failure(let error):
                 retireUnrecorded(child)
                 return .failure(error)
@@ -1937,7 +1938,7 @@ final class WorkspaceSessionSupervisor: Sendable {
 
     private func recordProcessGroup(
         _ child: WorkspaceChild,
-        lease: SecretLease,
+        lease: SecretLease, boxKeys: BoxLaunchKeys?,
         request: IsolatedLaunchRequest
     ) -> Result<Void, WorkspaceSessionError> {
         // Request-scoped: a global flag here would fail parallel sibling
@@ -1949,16 +1950,14 @@ final class WorkspaceSessionSupervisor: Sendable {
             return .failure(.apply(.lifetimeBoundaryFailed))
         }
         child.provenGroup = fact
-        // Before resume: only this runtime (or the box holder it joins) spends the lease.
-        secretBroker?.bind(lease, processGroup: fact, joining: request)
-        // `approve` rules ask through this runtime's admission channel.
-        if let approver = child.live.admission.secretRequestApprover() {
-            secretBroker?.bind(lease, approver: approver)
-            // Upload asks (4.5) go to the same surface.
-            child.egressProxy.bindUploadApprover(approver)
-        }
-        // Box edge rules (GitHub, publish, AWS) read what leaves on rv's keys.
-        secretBroker?.guardEdge(lease, projectRoot: original.rawValue)
+        // Before resume: only this runtime (or the box holder it joins)
+        // spends the lease; `approve` rules and upload asks (4.5) go through
+        // its admission channel.
+        let approver = child.live.admission.secretRequestApprover()
+        if let approver { child.egressProxy.bindUploadApprover(approver) }
+        secretBroker?.start(
+            lease, desk: boxKeys, project: original.rawValue, runtime: child.live.session.id.rawValue.uuidString,
+            processGroup: fact, joining: request, approver: approver)
         let recorded = lifecycleLog.append(
             WorkspaceLifecycleRecord(
                 kind: .runtimeStarted,

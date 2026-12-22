@@ -6,7 +6,7 @@ import Foundation
 // A command that would weaken rv (`rv uninstall`, `rv secrets set`, `rv
 // host mode claude observe`, ...) is rv protecting itself:
 //
-//     ✕ Stopped · agents can't change rv's settings
+//     ✕ rv stopped this · agents can't change rv's settings
 //       rv secrets set STRIPE_KEY
 //
 //       You    run it yourself:  rv secrets set STRIPE_KEY
@@ -112,6 +112,11 @@ private func isHelpWord(_ word: String) -> Bool {
 public func builtinStopAdvice(_ rule: RuleID) -> StopAdvice? {
     if rule.rawValue == "core.secrets:home-rv-config" {
         return StopAdvice(saferCommand: CommandVocabulary.Command.secrets.invocation + " list")
+    }
+    if rule.rawValue == "core.secrets:secret-store-read" {
+        return StopAdvice(
+            saferCommand: CommandVocabulary.program + " run <command>",
+            harm: "shows the agent a key from your Keychain or password manager")
     }
     if rule.rawValue == "core.secrets:rvd-stop" {
         return StopAdvice(whoActs: "you, in your own terminal", harm: "stops rv's service, so nothing checks the agent")

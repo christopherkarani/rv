@@ -45,7 +45,7 @@ struct ProtectCommandTests {
 
     """
 
-    static let redisOn = "rv protect\n" + redisSteps
+    static let redisOn = "◆ rv protect\n" + redisSteps
 
     @Test func protect_addsWithoutTheOwner_provesIt_andOffersUndo() async throws {
         let home = try isolatedHome()
@@ -66,7 +66,7 @@ struct ProtectCommandTests {
             try await Protect.parse(["redis"]).run()
         }
         #expect(Self.untimed(capture.stdout) == """
-        rv protect
+        ◆ rv protect
 
         ✓ Turned on Redis 13 checks
           covers Valkey too
@@ -116,7 +116,7 @@ struct ProtectCommandTests {
         try await withCLIProcess(home: home) { try await Protect.parse(["terraform"]).run() }
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) { try await Protect.parse(["Terraform"]).run() }
-        #expect(capture.stdout.hasPrefix("rv protect\n\n✓ Terraform is already protected\n\n  Stops agents from\n  ✕ terraform destroy"), "\(capture.stdout)")
+        #expect(capture.stdout.hasPrefix("◆ rv protect\n\n✓ Terraform is already protected\n\n  Stops agents from\n  ✕ terraform destroy"), "\(capture.stdout)")
         #expect(capture.stdout.contains("  + 4 more: rv protect terraform --details\n"))
         #expect(capture.stdout.hasSuffix("\n> Turn it off: rv protect terraform off · you, with Touch ID\n"))
     }
@@ -150,7 +150,7 @@ struct ProtectCommandTests {
         let approved = ""
         #endif
         #expect(Self.untimed(capture.stdout) == """
-         rv   protect
+        ◆ rv protect
 
           Agents will be able to run redis-cli FLUSHALL, redis-cli DEBUG SEGFAULT and 11 more.
 
@@ -195,7 +195,7 @@ struct ProtectCommandTests {
             try await Protect.parse([]).run()
         }
         #expect(capture.stdout == """
-        rv protect · on · protecting 4 tools
+        ◆ rv protect · on · protecting 4 tools
 
           On from the start
           ✓ Files    rm -rf, find -delete, unlink, truncate   26 checks
@@ -277,7 +277,7 @@ struct ProtectCommandTests {
         ) {
             try await Protect.parse(["reddis"]).run()
         }
-        #expect(Self.untimed(capture.stdout) == "? Did you mean Redis? (Y/n)  rv   protect\n" + Self.redisSteps)
+        #expect(Self.untimed(capture.stdout) == "? Did you mean Redis? (Y/n) ◆ rv protect\n" + Self.redisSteps)
     }
 
     @Test func typo_atATerminal_noDeclines() async throws {
@@ -451,7 +451,7 @@ struct ProtectRuleTests {
         let result = try await Self.run(home, ["never force-push main"], probe: Self.stops)
         #expect(result.exit == 0)
         #expect(result.stdout == """
-        rv protect
+        ◆ rv protect
 
         ✓ Understood: stop git push --force → main
         ✓ Tested on 4 commands
@@ -471,7 +471,7 @@ struct ProtectRuleTests {
         #expect(rule.expiresAt != nil)
         // Bare rv protect lists it as the owner's rule.
         let view = try await Self.run(home, [])
-        #expect(view.stdout.contains("rv protect · on · protecting 3 tools and 1 rule of yours"))
+        #expect(view.stdout.contains("◆ rv protect · on · protecting 3 tools and 1 rule of yours"))
         #expect(view.stdout.contains("✓ \"never force-push main\""), "\(view.stdout)")
     }
 

@@ -1006,8 +1006,12 @@ struct SecretsList: AsyncParsableCommand {
 
     @OptionGroup var format: FormatFlags
 
-    func run() throws {
+    func run() async throws {
         let ctx = CommandContext.current(command: "secrets list", format: format)
+        // At a terminal this is `rv keys`; a pipe or --json keeps the list.
+        if MCPGlanceRun.showsGlance(tty: ctx.tty, explicitRobot: ctx.explicitRobot) {
+            return try await KeysWordsRun.run([], format: format)
+        }
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
         case .failure(let failure):

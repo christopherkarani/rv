@@ -44,6 +44,8 @@ struct KeepClipboard: Sendable {
     var read: @Sendable () -> ClipboardReading
     /// True when the clipboard held `value` and is now empty.
     var wipe: @Sendable (_ value: FoundKeyValue) -> Bool
+    /// Changes when something is copied; the text itself is not read.
+    var stamp: @Sendable () -> Int = { 0 }
 
     static func current(environment: [String: String]) -> KeepClipboard {
         #if canImport(AppKit)
@@ -119,7 +121,9 @@ enum LinuxClipboard {
                 // window of one process launch.
                 let (program, arguments) = tool.clearArguments
                 return BoundedProcess.run(program, arguments, environment: child, timeout: 5)?.status == 0
-            })
+            },
+            // No change count here, so the text says it changed.
+            stamp: { readNow()?.hashValue ?? 0 })
     }
 
     /// Only what the tools need to find the display.

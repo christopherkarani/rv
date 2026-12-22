@@ -8,14 +8,14 @@ are counted by `Scripts/agent-rules.py` (`cli-style`) and only go down
 (`Scripts/agent-rules/cli-style.baseline`); a failure links back here.
 
 The API lives in `Sources/RVTheme`: `Ink` (colours, marks, lines),
-`InkBold.swift` (badge, pill, bar, spark, meter, change, link), `Screen`
+`InkBold.swift` (title, pill, bar, spark, meter, change, link), `Screen`
 (a screen as data) and `TerminalPowers`. Motion lives in
 `Sources/RVCLI/Ink` (`InkSteps`, `InkPicker`).
 
 ## The shape of a screen
 
 ```
- rv   why   STOPPED                              claude · 4m ago     header
+◆ rv why   STOPPED                               claude · 4m ago     header
                                                                      gap
   ▌ git push --force origin main                                     card (the one thing that matters)
   ▌ Rewrites main on the remote.
@@ -27,12 +27,15 @@ The API lives in `Sources/RVTheme`: `Ink` (colours, marks, lines),
 ```
 
 - **Header.** Every screen a person reads opens with `Ink.header` (or
-  `Screen.Block.header`): the white ` rv ` badge, the command's word in
-  bold, at most one verdict pill (`STOPPED`, `ON`, `WATCHING`, `OFF`),
-  grey context on the right. In a pipe it reads `rv why · stopped · claude`.
+  `Screen.Block.header`): `◆ rv` and the command's word in bold
+  (Chris, 21 Dec 2026, in place of the white badge), lowercase, the ◆ red
+  with `STOPPED`, green when on, amber while watching or observing. At most one verdict pill
+  (`STOPPED`, `ON`, `WATCHING`, `OFF`), then grey context. In a pipe it
+  reads `◆ rv why · stopped · claude`.
 - **Results** lead with a mark: `✓` done, `✕` stopped or failed, `◐`
   needs a look or watching, `○` off or not set up, `●` on and live,
-  `↶` kept so it can come back. `◆` only appears in a pipe's header.
+  `↶` kept so it can come back. `◆` is rv's own mark and only ever sits before `rv`
+  or a line rv speaks. A solid block is always a verdict.
 - **Rows**: two-space indent, a Title-case label column, details grey,
   numbers with thousands separators.
 - **A card** (`Ink.bar`, `▌`) holds the one thing that matters: the command
@@ -131,7 +134,7 @@ notification when a group that took 15 s or more ends. Detected from
 
 ## Agents and pipes
 
-- A pipe gets the same words a person sees: no colour, badge, bars, charts
+- A pipe gets the same words a person sees: no colour, bars, charts
   or motion. Nothing switches to JSON because stdout is a pipe.
 - `--json` gives JSON on every read command. JSON uses the screen's plain
   words (harm, undo), never a pack file's raw text, and a `next` object

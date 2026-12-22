@@ -26,9 +26,7 @@ public struct Palette: Equatable, Sendable {
     public var regex: RegexInk
     /// rv ink's blue for a command the person can type (`Ink.command`).
     public var command: String
-    /// The bold look (Chris, 2026-12-20): the white ` rv ` badge (reverse
-    /// video, so a light terminal gets a dark badge) and the verdict pills.
-    public var badge: String
+    /// The bold look (Chris, 2026-12-20): the verdict pills.
     public var pillBad: String
     public var pillGood: String
     public var pillWarn: String
@@ -50,7 +48,6 @@ public struct Palette: Equatable, Sendable {
         silver: String,
         regex: RegexInk,
         command: String = "",
-        badge: String = "",
         pillBad: String = "",
         pillGood: String = "",
         pillWarn: String = "",
@@ -69,7 +66,6 @@ public struct Palette: Equatable, Sendable {
         self.silver = silver
         self.regex = regex
         self.command = command
-        self.badge = badge
         self.pillBad = pillBad
         self.pillGood = pillGood
         self.pillWarn = pillWarn
@@ -125,7 +121,6 @@ extension Palette {
                 name: "\u{001B}[35m"
             ),
             command: "\u{001B}[" + hues.blue + "m",
-            badge: "\u{001B}[1;7m",
             pillBad: "\u{001B}[1;" + hues.onPill + ";" + hues.redBack + "m",
             pillGood: "\u{001B}[1;" + hues.onPill + ";" + hues.greenBack + "m",
             pillWarn: "\u{001B}[1;" + hues.onPill + ";" + hues.amberBack + "m",

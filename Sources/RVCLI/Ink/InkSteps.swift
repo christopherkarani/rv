@@ -398,11 +398,12 @@ struct InkSteps {
     /// where the terminal has one.
     /// `secondsAgo`: the group began before this process did (install.sh
     /// got the guard first), so its time counts from then.
-    mutating func beginGroup(steps: Int, title: String? = nil, extraRows: Int = 0, secondsAgo: Double = 0) {
+    /// `priorSteps`: how many of `steps` the earlier writer already finished.
+    mutating func beginGroup(steps: Int, title: String? = nil, extraRows: Int = 0, secondsAgo: Double = 0, priorSteps: Int = 1) {
         let now = clock.nowNs()
         let ago = UInt64(max(0, min(secondsAgo, 600)) * 1_000_000_000)
         group = OpenGroup(
-            transcriptStart: transcript.endIndex, total: max(1, steps), finished: extraRows > 0 ? 1 : 0,
+            transcriptStart: transcript.endIndex, total: max(1, steps), finished: extraRows > 0 ? max(0, min(priorSteps, steps)) : 0,
             started: now > ago ? now - ago : 0, extraRows: extraRows)
         if animate {
             if let title { emit(powers.titleSequence(title)) }

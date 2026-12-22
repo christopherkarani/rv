@@ -27,6 +27,9 @@ package struct SecretRunContext: Sendable {
     var environment: [String: String]
     var directory: String
     var manageTerminal: Bool
+    /// The project whose list picked the keys. Its caller has said what
+    /// the command gets, so the two notices below stay quiet.
+    package var project: String?
     /// One stderr line, already prefixed.
     var notice: @Sendable (String) -> Void
     /// Opens the signal guard for the probe and for the launch. Tests open
@@ -98,7 +101,7 @@ package enum SecretRun {
         let lease: SecretLease
         switch broker.lease(
             names: selection.names, agent: nil, placeholdersOnly: true, runtime: runtime,
-            command: SecretRunCommand.label(request.command))
+            command: SecretRunCommand.label(request.command), project: context.project)
         {
         case .failure(let error): return .failure(.lease(error.message))
         case .success(let leased): lease = leased
@@ -120,9 +123,9 @@ package enum SecretRun {
             context.notice("rv removed \(copies.joined(separator: ", ")) from the command's environment: "
                 + "each held or contained a selected secret's real value")
         }
-        context.notice(
+        if context.project == nil { context.notice(
             "rv staged \(selection.names.joined(separator: ", ")) as placeholders for this command only. "
-                + "Not a sandbox: see `rv help run`.")
+                + "Not a sandbox: see `rv help run`.") }
         let launched = SecretRunProcess.launch(
             executable: executable, arguments: request.command, environment: SecretRunEnvironment.entries(environment),
             manageTerminal: context.manageTerminal, signals: context.signals(), notice: context.notice

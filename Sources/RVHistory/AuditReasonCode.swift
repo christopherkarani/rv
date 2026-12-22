@@ -71,6 +71,8 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
     case mcpHidingUntracked = "rv.mcp.hiding-untracked"
     /// The server has not listed the tool since rv restarted it.
     case mcpNotListedSinceRestart = "rv.mcp.not-listed-since-restart"
+    /// The person turned the server off, for everyone or for that app.
+    case mcpServerOff = "rv.mcp.server-off"
     /// An `ask` call the user declined, or that rv did not run after asking.
     case mcpNotApproved = "rv.mcp.not-approved"
     case mcpCallDeniedOther = "rv.mcp.call-denied-other"
@@ -271,6 +273,7 @@ public enum MCPAuditVocabulary {
     public static let hidingUntracked = "the server listed more tools than rv tracks, one of them with schema property "
         + "names that hide text, so rv does not serve its tools it does not track"
     public static let notListedSinceRestart = "the server has not listed this tool since rv restarted it"
+    public static let switchedOff = "the person turned this server off"
 }
 
 /// Why the MCP gateway refused a call on its own. The record says policy
@@ -278,7 +281,7 @@ public enum MCPAuditVocabulary {
 /// refusals only through this type, so each has a reason code: a new case
 /// does not compile until `code` names one.
 public enum MCPGatewayDenial: CaseIterable, Sendable {
-    case policy, inexactNumber, unservedToolName, hidingSchema, hidingUntracked, notListedSinceRestart
+    case policy, inexactNumber, unservedToolName, hidingSchema, hidingUntracked, notListedSinceRestart, switchedOff
 
     /// The recorded reason. Only `policy` names the server and the tool.
     public func reason(server: String, tool: String) -> String {
@@ -289,6 +292,7 @@ public enum MCPGatewayDenial: CaseIterable, Sendable {
         case .hidingSchema: MCPAuditVocabulary.hidingSchema
         case .hidingUntracked: MCPAuditVocabulary.hidingUntracked
         case .notListedSinceRestart: MCPAuditVocabulary.notListedSinceRestart
+        case .switchedOff: MCPAuditVocabulary.switchedOff
         }
     }
 
@@ -300,6 +304,7 @@ public enum MCPGatewayDenial: CaseIterable, Sendable {
         case .hidingSchema: .mcpHidingSchema
         case .hidingUntracked: .mcpHidingUntracked
         case .notListedSinceRestart: .mcpNotListedSinceRestart
+        case .switchedOff: .mcpServerOff
         }
     }
 

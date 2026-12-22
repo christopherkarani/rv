@@ -222,6 +222,7 @@ enum KeeperRun {
             return .failed("rv couldn't read it back")
         }
         let proofs = await DoctorHookEntrypoints.prove(after, paths: layout, fileManager: env.fileManager)
+        HookProofTimes(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true)).record(proofs)
         guard proofs.first(where: { $0.host == host })?.isProved == true else {
             return .failed("put back, but it didn't pass the proof")
         }

@@ -91,6 +91,7 @@ extension PlatformPeerEvidence {
 #if os(macOS)
 import Darwin
 import Security
+import enum RVDomain.PathText
 
 /// No environment variable or user-owned file can add a component role.
 /// An administrator installs this manifest and its artifacts under protected paths.
@@ -358,7 +359,7 @@ public struct ProtectedPeerTrustConfiguration: Sendable {
             guard lstat(current, &info) == 0, safe(info), hasNoAllowACL(path: current),
                   (info.st_mode & S_IFMT) == (first && file ? S_IFREG : S_IFDIR) else { return false }
             if current == "/" { return true }
-            current = (current as NSString).deletingLastPathComponent
+            current = PathText.deletingLastComponent(current)
             first = false
         }
     }

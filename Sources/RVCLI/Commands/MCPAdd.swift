@@ -291,7 +291,7 @@ enum MCPAdoptRun {
                 : MCPAdoptText.success(apps: reach.apps, servers: reach.servers, took: took()))
             var undoLine = "  undo  \(undo)"
             if let backup = result.backups.first {
-                let folder = MCPRun.abbreviate((backup as NSString).deletingLastPathComponent, home: environment.home)
+                let folder = MCPRun.abbreviate(PathText.deletingLastComponent(backup), home: environment.home)
                 undoLine += " · backups in " + MCPDisplayedText.field(folder)
             }
             lines.append(undoLine)
@@ -402,9 +402,11 @@ enum MCPAdoptRun {
 struct MCPAdd: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "add",
-        abstract: "Bring the MCP servers your agents already have under rv: sealed, keys moved, hosts pointed at rv.")
+        abstract: "Give every agent an MCP server: one rv knows by name, the setup you copied, or the ones your apps already have.")
 
-    @Argument(help: "Only this host: claude, cursor, codex, and the rest rv knows. Default: every host.") var host: String?
+    @Argument(help: ArgumentHelp(
+        "A server (linear, notion, playwright…), or an app to take servers from (claude, cursor, codex…). Default: what you copied, else every app.",
+        valueName: "name")) var host: String?
     @Option(name: .customLong("server"), help: "Only this server (repeatable).") var servers: [String] = []
     @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
     @Option(help: "rv path the hosts should launch. Default: this rv.") var rvPath: String?
@@ -413,9 +415,8 @@ struct MCPAdd: AsyncParsableCommand {
     @Flag(help: "Keep each app's own server list (one rv entry per server) instead of one rv entry that serves them all.")
     var keepLists = false
 
-    func validate() throws { _ = try MCPAdoptRun.host(host) }
-
     func run() async throws {
+        if try await addsServer() { return }
         let ctx = CommandContext.current(command: "mcp add", json: false, robot: false, plain: true, noColor: true)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         let request = MCPAdoptRun.Request(
@@ -429,6 +430,67 @@ struct MCPAdd: AsyncParsableCommand {
         {
         case .failure(let failure): try ctx.fail(MCPAdoptRun.paint(failure.message + "\n", fd: STDERR_FILENO), exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(MCPAdoptRun.paint(text))
+        }
+    }
+}
+
+extension MCPAdd {
+    /// `rv mcp add linear`, or a setup on the clipboard. False when this is
+    /// the other `rv mcp add`: taking in what the apps already have.
+    private func addsServer() async throws -> Bool {
+        let ctx = CommandContext.current(command: "mcp add", json: false, robot: false, plain: false, noColor: false)
+        let screen = ProtectScreen(ctx: ctx)
+        let clipboard = KeepClipboard.current(environment: ProcessInfo.processInfo.environment)
+        var copied: FoundKeyValue?
+        let ask: MCPAddServerRun.Ask
+        if let host {
+            guard let typed = MCPAddServerRun.ask(typed: host) else {
+                guard MCPHost(word: host) == nil else { return false }
+                try ctx.fail(MCPAddServerText.unknown(host, ink: screen.ink, width: screen.width))
+            }
+            switch typed {
+            case .failure(let refusal):
+                try ctx.fail(MCPAddServerText.stop(MCPAddServerText.refusal(refusal), "Nothing changed.", ink: screen.ink).message + "\n")
+            case .success(let found): ask = found
+            }
+        } else {
+            // Only a person's bare `rv mcp add` looks at the clipboard.
+            guard servers.isEmpty, keepLists == false, details == false, CLIProcess.stdoutIsTTY(), MCPRun.controllingTerminalExists(),
+                case .value(let value) = clipboard.read(), let text = String(data: value.bytes, encoding: .utf8)
+            else { return false }
+            switch MCPAddServerRun.ask(clipboard: text) {
+            case .failure(.noServer): return false
+            case .failure(let refusal):
+                try ctx.fail(MCPAddServerText.stop(
+                    "The setup you copied: " + MCPAddServerText.refusal(refusal), "Nothing changed.", ink: screen.ink).message + "\n")
+            case .success(let found):
+                ask = found
+                copied = value
+            }
+        }
+        let home = try ctx.requireHome()
+        let environment = MCPEnvironment.live(home: home)
+        let executable = MCPExecutable.currentPath()
+        let check = MCPAnswerCheck(executable: executable)
+        let held = copied
+        let seams = MCPAddServerRun.Seams(
+            signIn: { name, configuration, secrets in
+                await MCPAddServerRun.signIn(name, configuration: configuration, secrets: secrets, home: home)
+            },
+            check: { await check.run($0) },
+            wipe: { held.map(clipboard.wipe) ?? false },
+            boxes: { MCPAddServerRun.openBoxes(home) })
+        var steps = screen.steps()
+        let result = await MCPAddServerRun.run(
+            MCPAddServerRun.Request(
+                ask: ask, project: MCPRun.projectURL(project),
+                rvPath: rvPath ?? MCPRun.rvExecutablePath(environment: environment.processEnvironment),
+                rvExecutable: executable, preview: preview),
+            environment: environment, steps: &steps, width: screen.width, seams: seams)
+        switch result {
+        case .failure(let failure): try ctx.fail(failure.message + "\n", exitCode: failure.exitCode)
+        case .success(false): throw ExitCode(1)
+        case .success(true): return true
         }
     }
 }

@@ -242,6 +242,18 @@ struct MicroVMLaunchTests {
         #expect(built.environment.contains { $0.contains("PROXY=") } == false)
     }
 
+    @Test("a box goes straight to the sites it answers for, trusts its own certificate and reads late keys")
+    func boxAnswersSites() {
+        let built = microVMRuntimeEnvironment(
+            hostEnvironment: ["HOME": "/h"], resources: nil, egressProxyPort: 41000,
+            egressProxyCredential: EgressProxyCredential(rawValue: "cafe01"), keychain: [], answersSites: true
+        ).adding(BoxKeyDesk.shellEnvironment(token: "ab"))
+        #expect(built.environment.contains("RV_GUEST_NO_PROXY=localhost,127.0.0.1,::1,api.stripe.com,api.twilio.com"))
+        #expect(built.environment.contains("RV_GUEST_NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt"))
+        #expect(built.environment.contains("RV_GUEST_BASH_ENV=/run/rv/home-stage/ab/keys.sh"))
+        #expect(built.forwardedNames.contains("BASH_ENV"))
+    }
+
     #endif
 
     @Test("state root lives under the rv config directory")

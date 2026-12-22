@@ -13,7 +13,7 @@ import Testing
 struct AdapterObserveAllTests {
     static let stdinHosts: [HookHost] = [.claude, .codex, .cursor, .antigravity]
     static let observing = #"{"guard":{"observe":"all","observe_since":"2026-12-18T20:40:00Z"}}"#
-    static let stop = #"{"decision":"deny","reason":"✕ Stopped · rm -rf ~"}"#
+    static let stop = #"{"decision":"deny","reason":"✕ rv stopped this · rm -rf ~"}"#
 
     static let failures: [(String, AdapterStub, String?, String?)] = [
         ("rv missing", .missing, nil, nil),

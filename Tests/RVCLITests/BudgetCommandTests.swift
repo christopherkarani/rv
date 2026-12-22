@@ -78,6 +78,17 @@ struct BudgetCommandTests {
     }
 
     /// `rv usage $20 a day` unquoted in zsh or bash arrives as `0 a day`.
+    /// A new daily line is weighed against today's raised line: $25 under
+    /// a $20 line raised by $10 today makes today $35, so it asks.
+    @Test func aNewLineUnderTodaysRaiseStillAsksWhenItLiftsToday() {
+        let day = SpendDay(year: 2026, month: 12, day: 21)
+        let raised = SpendBudget(daily: .dollars(20), raise: SpendRaise(day: day, amount: .dollars(10)))
+        #expect(BudgetRun.needsOwner(.daily(.dollars(25)), current: raised, problem: nil, on: day))
+        #expect(BudgetRun.needsOwner(.daily(.dollars(15)), current: raised, problem: nil, on: day) == false)
+        #expect(BudgetRun.needsOwner(.daily(.dollars(25)), current: SpendBudget(daily: .dollars(20)), problem: nil, on: day))
+        #expect(BudgetRun.needsOwner(.daily(.dollars(25)), current: .none, problem: nil, on: day) == false)
+    }
+
     @Test func anAmountTheShellAteSaysTypeItWithoutDollar() {
         #expect(BudgetRun.parse(["0", "a", "day"]) == .failure(.zero))
         #expect(BudgetRun.parse(["+0", "today"]) == .failure(.zero))
@@ -87,7 +98,7 @@ struct BudgetCommandTests {
     @Test func todayShowsEachAgentWithWhoPays() throws {
         let scratch = try Scratch()
         let out = BudgetRun.view(Self.world(scratch), ink: Self.ink, json: false, width: 100).stdout
-        #expect(out.contains("rv usage · Today · Sun 20 Dec · resets in 14h 0m"))
+        #expect(out.contains("◆ rv usage · Today · Sun 20 Dec · resets in 14h 0m"))
         #expect(out.contains("$7.50 today"))
         #expect(out.contains("rv-app"))
         #expect(out.contains("≈ $6.00  your Claude plan"))

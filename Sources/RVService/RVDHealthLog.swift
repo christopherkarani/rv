@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// rvd's uptime record: one JSON line per lifecycle event, so how often rvd
 /// is down, stalled or slow can be measured instead of guessed.
@@ -33,11 +34,11 @@ public struct RVDHealthLog: Sendable {
     }
 
     public static func live(home: String) -> RVDHealthLog {
-        let logs = (RVDLogFile.path(home: home) as NSString).deletingLastPathComponent
+        let logs = PathText.deletingLastComponent(RVDLogFile.path(home: home))
         return RVDHealthLog(path: logs + "/" + directoryName + "/" + fileName)
     }
 
-    var directory: String { (path as NSString).deletingLastPathComponent }
+    var directory: String { PathText.deletingLastComponent(path) }
     public var alivePath: String { directory + "/" + Self.aliveFileName }
 
     /// Appends one event. Owner-only, no symlinks, one `write` of a line

@@ -1,5 +1,6 @@
 import Foundation
 import RVMCP
+import enum RVDomain.PathText
 
 enum FileOpsError: Error, Equatable, Sendable {
     case symbolicLink
@@ -23,7 +24,7 @@ struct FileOps {
     }
 
     func write(_ contents: String, to path: String) throws {
-        try createDirectory(atPath: (path as NSString).deletingLastPathComponent)
+        try createDirectory(atPath: PathText.deletingLastComponent(path))
         try contents.write(toFile: path, atomically: true, encoding: .utf8)
     }
 
@@ -32,7 +33,7 @@ struct FileOps {
     /// path, or nil when nothing was replaced.
     @discardableResult
     func writeData(_ data: Data, to path: String) throws -> String? {
-        try createDirectory(atPath: (path as NSString).deletingLastPathComponent)
+        try createDirectory(atPath: PathText.deletingLastComponent(path))
         if isSymbolicLink(path) {
             throw FileOpsError.symbolicLink
         }
@@ -46,8 +47,8 @@ struct FileOps {
     /// renames it over `path`: a 0600 config holding keys is never readable
     /// by others, not even between the write and a later chmod.
     static func replace(_ path: String, with data: Data, mode: Int) throws {
-        let directory = (path as NSString).deletingLastPathComponent
-        let name = (path as NSString).lastPathComponent
+        let directory = PathText.deletingLastComponent(path)
+        let name = PathText.lastComponent(path)
         let temporary = (directory as NSString).appendingPathComponent(".\(name).rv-\(UUID().uuidString)")
         let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(mode))
         guard descriptor >= 0 else { throw FileOpsError.writeFailed }

@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import enum RVDomain.PathText
 
 /// `<parent>/.rv-saved-<token>.rv-orphan` names the workspace a hidden
 /// saved tree belongs to. Establish writes it before the project is
@@ -50,7 +51,7 @@ func recoverOrphanedSavedTree(
     at workspacePath: String,
     detachMarkedMount: (_ workspacePath: String, _ token: String) -> Bool = detachMarkedWorkspaceMount
 ) -> OrphanedSavedRecovery {
-    let parent = (workspacePath as NSString).deletingLastPathComponent
+    let parent = PathText.deletingLastComponent(workspacePath)
     guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent) else {
         return .blocked
     }
@@ -78,7 +79,7 @@ func recoverOrphanedSavedTree(
     if FileManager.default.fileExists(atPath: workspacePath, isDirectory: &occupied) {
         guard occupied.boolValue else { return .blocked }
         if directoryIsEmpty(workspacePath) == false {
-            let token = String((savedPath as NSString).lastPathComponent.dropFirst(".rv-saved-".count))
+            let token = String(PathText.lastComponent(savedPath).dropFirst(".rv-saved-".count))
             guard detachMarkedMount(workspacePath, token), directoryIsEmpty(workspacePath) else {
                 return .blocked
             }
@@ -111,7 +112,7 @@ func detachMarkedWorkspaceMount(_ workspacePath: String, token: String) -> Bool 
 /// The token establish shares between `.rv-saved-<token>` and its image.
 func workspaceImageToken(_ imagePath: String) -> String? {
     guard AttachedWorkspaceImage.isWorkspaceImage(imagePath) else { return nil }
-    let name = (imagePath as NSString).lastPathComponent
+    let name = PathText.lastComponent(imagePath)
     return String(name.dropFirst("rv-inode-".count).dropLast(".sparseimage".count))
 }
 
@@ -119,7 +120,7 @@ func workspaceImageToken(_ imagePath: String) -> String? {
 /// the next establish will detach it and put the project back.
 func orphanMarkerClaims(imagePath: String, workspacePath: String) -> Bool {
     guard let token = workspaceImageToken(imagePath) else { return false }
-    let parent = (workspacePath as NSString).deletingLastPathComponent
+    let parent = PathText.deletingLastComponent(workspacePath)
     let saved = (parent as NSString).appendingPathComponent(".rv-saved-\(token)")
     guard let text = try? String(contentsOfFile: orphanMarkerPath(forSaved: saved), encoding: .utf8) else {
         return false
@@ -134,8 +135,8 @@ func orphanMarkerClaims(imagePath: String, workspacePath: String) -> Bool {
 func sameWorkspacePath(_ lhs: String, _ rhs: String) -> Bool {
     func canonical(_ path: String) -> String {
         let standard = (path as NSString).standardizingPath
-        let parent = resolvedMountPath((standard as NSString).deletingLastPathComponent)
-        return (parent as NSString).appendingPathComponent((standard as NSString).lastPathComponent)
+        let parent = resolvedMountPath(PathText.deletingLastComponent(standard))
+        return (parent as NSString).appendingPathComponent(PathText.lastComponent(standard))
     }
     return lhs == rhs || canonical(lhs) == canonical(rhs)
 }

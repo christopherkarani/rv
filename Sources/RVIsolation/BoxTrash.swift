@@ -4,6 +4,7 @@ import Darwin
 #elseif canImport(Glibc)
 import Glibc
 #endif
+import enum RVDomain.PathText
 
 /// `rv box tidy`'s trash: leftovers wait here for `BoxTidy.trashDays`
 /// before they are emptied, so anything tidy moved can be put back.
@@ -62,7 +63,7 @@ public struct BoxTrash: Sendable {
             try? manager.removeItem(at: entry)
             return .failure(.trashUnavailable)
         }
-        let target = entry.appendingPathComponent((path as NSString).lastPathComponent).path
+        let target = entry.appendingPathComponent(PathText.lastComponent(path)).path
         guard rename(path, target) == 0 else {
             let reason = String(cString: strerror(errno))
             try? manager.removeItem(at: entry)

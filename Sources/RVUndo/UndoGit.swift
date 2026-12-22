@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// Runs git for `rv undo`, hardened against the repository it runs in.
 ///
@@ -117,7 +118,7 @@ public struct UndoGit: Sendable {
     static func pinned(_ env: inout [String: String], root: String) {
         env["GIT_DIR"] = root + "/.git"
         env["GIT_WORK_TREE"] = root
-        env["GIT_CEILING_DIRECTORIES"] = (root as NSString).deletingLastPathComponent
+        env["GIT_CEILING_DIRECTORIES"] = PathText.deletingLastComponent(root)
     }
 
     static func environment(

@@ -3,6 +3,8 @@ import Foundation
 /// Why `rv run` did not start the command. The child never ran.
 package enum SecretRunRefusal: Error, Sendable, Equatable {
     case noSecretsSelected
+    /// No flag, and the folder is in no project that lists its keys.
+    case noList
     case nothingStageable(skipped: [SecretRunSkip])
     case unknownSecret(String)
     case realValueDelivery(String)
@@ -22,6 +24,8 @@ package enum SecretRunRefusal: Error, Sendable, Equatable {
         switch self {
         case .noSecretsSelected:
             "no secrets selected; pass --secret NAME (repeatable) or --all"
+        case .noList:
+            "no project here lists its keys in .env.schema, so say which: rv run --secret NAME -- COMMAND, or rv run --all -- COMMAND"
         case .nothingStageable(let skipped):
             "no secret in secrets.json can be staged as a placeholder ("
                 + skipped.map { "\($0.name): \($0.reason.text)" }.joined(separator: "; ") + ")"
@@ -214,6 +218,10 @@ package enum SecretRunCommand {
     /// A name with a slash is a path (relative to `directory`); a bare name
     /// is searched in `PATH`'s absolute entries. Relative `PATH` entries are
     /// skipped: they would resolve against whatever directory rv runs in.
+    package static func resolve(_ name: String, path: String?, directory: String) -> String? {
+        resolve(name, path: path, directory: directory, isExecutable: isExecutableFile)
+    }
+
     static func resolve(
         _ name: String, path: String?, directory: String, isExecutable: (String) -> Bool
     ) -> String? {

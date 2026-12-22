@@ -117,9 +117,9 @@ struct UndoCommandTests {
             "  ↶ src/legacy/f4.swift", "  ↶ src/legacy/f5.swift", "  ↶ src/legacy/f6.swift", "  + 2 more",
         ])
         #expect(items[1].preview == ["  Too big to keep a copy."])
-        #expect(screen.pickerHeader(width: 80) == "rv undo · pick a moment · ↑↓ move  ⏎ rewind  esc")
+        #expect(screen.pickerHeader(width: 80) == "◆ rv undo · pick a moment · ↑↓ move  ⏎ rewind  esc")
         let colour = UndoScreen(palette: Palette(for: ColorCapability(colorsEnabled: true)), home: "/Users/chris")
-        #expect(colour.pickerHeader(width: 80).contains(" rv "))
+        #expect(colour.pickerHeader(width: 80).contains(colour.ink.title("undo")))
     }
 
     /// No picker (a pipe, an agent): never a question, the list and the

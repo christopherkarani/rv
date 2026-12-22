@@ -185,11 +185,11 @@ enum DoctorMoreChecks {
     static func pathOrder(_ facts: DoctorMoreFacts.PathOrder) -> DoctorMoreCheck {
         var body = ["Your shell runs \(facts.first), not \(facts.installed)."]
         if let rc = facts.rcLine { body.append("\(rc) puts it first.") }
-        let installedDir = (facts.installed as NSString).deletingLastPathComponent
+        let installedDir = PathText.deletingLastComponent(facts.installed)
         return DoctorMoreCheck(
             id: "path-order", row: .agents, severity: .warn, what: "Another rv comes first on PATH", body: body,
             detail: "the first rv on PATH is \(facts.first)", rowNote: "another rv first on PATH",
-            fix: "put \(installedDir) before \((facts.first as NSString).deletingLastPathComponent) in PATH, "
+            fix: "put \(installedDir) before \(PathText.deletingLastComponent(facts.first)) in PATH, "
                 + "or remove \(facts.first)",
             tier: .you)
     }

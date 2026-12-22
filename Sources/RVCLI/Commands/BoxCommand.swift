@@ -303,6 +303,7 @@ enum BoxRun {
         }
         defer { interrupt.end() }
         let opensNewBox = WorkspaceHosts.inspect(project: launch.project) == .absent
+        let launchBegan = Date()
         let again = BoxImageAgain.command(agent: launch.agentName, presentation: presentation)
         if case .frontDoor = presentation { steps.showHeader() }
         #if os(macOS)
@@ -457,6 +458,8 @@ enum BoxRun {
             guard case .frontDoor(let firstStart, var summary) = presentation else { return }
             summary?.sharing = BoxStartLine.sharing(others: alreadyIn, branch: joinedBranch.value)
             summary?.addons = attachedAddons.map(BoxAddons.readyWord)
+            let leftOut = summary?.leftOut ?? []
+            defer { leftOut.forEach { $0.remember() } }
             var next: String?
             if case .none(let command) = launch.keys { next = command }
             guard let summary, verbose == false else {
@@ -469,7 +472,9 @@ enum BoxRun {
                 line.stop()
                 writeTerminal(BoxFrontDoorLines.readyLines(
                     wall: launch.wall, seconds: launchedSeconds ?? elapsed(), firstStart: firstStart, next: next,
-                    palette: stderrPalette), painted: true)
+                    palette: stderrPalette)
+                    + BoxLeftOut.lines(leftOut, columns: InkLiveLine.window().columns, ink: Ink(stderrPalette))
+                    .map { $0 + "\n" }.joined(), painted: true)
                 return
             }
             // Ready comes from the agent's first output; the holds that
@@ -478,10 +483,10 @@ enum BoxRun {
             steps.done("Box", BoxStartLine.boxDetail(wall: launch.wall, cpus: microVM?.cpus, memoryMiB: boxMemoryMiB),
                        seconds: Self.seconds(since: boxStarted), short: boxWord, wait: wait)
             if let began = copyBegan.value {
-                steps.done("Folder", DisplayedText.field((launch.project as NSString).lastPathComponent),
+                steps.done("Folder", DisplayedText.field(PathText.lastComponent(launch.project)),
                            seconds: Self.seconds(since: began), wait: wait)
             }
-            let keys = summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            let keys = summary.logins + summary.projectKeys + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
             steps.fold(BoxStartLine.ready(
                 summary, wall: launch.wall, keys: keys, seconds: total,
                 folder: steps.isExpanded, next: next, columns: InkLiveLine.window().columns, ink: Ink(stderrPalette)),
@@ -502,9 +507,9 @@ enum BoxRun {
         // Who works in which box, for the lines that name the agents still there.
         let runNotes = passwdHome().map { BoxRunNotes(configDirectory: RVPolicyPaths.configDirectory(home: $0)) }
         runNotes?.write(BoxRunNote(
-            project: launch.project, agent: launch.agentName ?? (launch.executable as NSString).lastPathComponent,
+            project: launch.project, agent: launch.agentName ?? PathText.lastComponent(launch.executable),
             pid: getpid(),
-            tty: ttyname(STDIN_FILENO).map { (String(cString: $0) as NSString).lastPathComponent }, startedAt: launchedAt))
+            tty: ttyname(STDIN_FILENO).map { PathText.lastComponent(String(cString: $0)) }, startedAt: launchedAt))
         defer { runNotes?.remove(pid: getpid()) }
         do {
             // The ✓ lines wait for the host's launch, so a refused launch
@@ -542,7 +547,7 @@ enum BoxRun {
                     case .spinner:
                         steps.expand()
                         copyBegan.set(ContinuousClock.now)
-                        let name = DisplayedText.field((launch.project as NSString).lastPathComponent)
+                        let name = DisplayedText.field(PathText.lastComponent(launch.project))
                         steps.begin("Folder", InkLiveRow("copying \(name) into its box", right: "only the first time"))
                     case .line(let text):
                         line.say(BoxInk.paint(
@@ -598,6 +603,14 @@ enum BoxRun {
             // The project's own host from before the last update (main's
             // check) still names its pid when the scan found nothing.
             let stalePID = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.staleHostPID(project: launch.project) : nil
+            // A box that stopped while starting says why in its own note.
+            if BoxStartFailure.neverCheckedIn(error.message), let home,
+               let reason = BoxStartFailureNote.read(home: home, project: launch.project, since: launchBegan) {
+                let stopped = BoxStartFailure.stoppedWhileStarting(reason)
+                try refuse(BoxStartFailure.said(stopped.refusal, again: again, agentStarted: finished.value,
+                                                agent: launch.agentName.map(BoxStartSteps.agentLabel)),
+                           detail: stopped.detail + (verbose ? BoxStartFailure.detail(error.message) : ""))
+            }
             let refusal = stale.isEmpty
                 ? BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stalePID)
                 : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count)

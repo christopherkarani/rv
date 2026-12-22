@@ -125,9 +125,9 @@ enum UndoOutside {
                 continue
             }
             let normalized = UndoPlan.lexicallyNormalized(path.path)
-            let name = (normalized as NSString).lastPathComponent
+            let name = PathText.lastComponent(normalized)
             guard name.isEmpty == false, name != "/", name != ".", name != "..",
-                let parent = UndoKeeper.realPath((normalized as NSString).deletingLastPathComponent)
+                let parent = UndoKeeper.realPath(PathText.deletingLastComponent(normalized))
             else { continue }
             let full = parent == "/" ? "/" + name : parent + "/" + name
             if let realRepository, full == realRepository || full.hasPrefix(realRepository + "/") { continue }
@@ -263,9 +263,9 @@ enum UndoOutside {
         do throws(UndoSkip) {
             let data = try UndoTree.openDirectory(store.dataDirectory(of: manifest).path)
             for (number, path) in manifest.paths.enumerated() {
-                let name = (path as NSString).lastPathComponent
-                guard let parent = UndoKeeper.realPath((path as NSString).deletingLastPathComponent) else {
-                    throw UndoSkip.missing((path as NSString).deletingLastPathComponent)
+                let name = PathText.lastComponent(path)
+                guard let parent = UndoKeeper.realPath(PathText.deletingLastComponent(path)) else {
+                    throw UndoSkip.missing(PathText.deletingLastComponent(path))
                 }
                 // The folder may be a link now: where it leads is checked too.
                 let full = parent == "/" ? "/" + name : parent + "/" + name

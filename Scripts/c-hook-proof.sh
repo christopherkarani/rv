@@ -102,18 +102,19 @@ linux_c_hook_proof() {
   fi
   printf 'linux-no-daemon-deny ok exit=%s\n' "$st"
 
-  # The default: no daemon runs the call (empty stdout, exit 0) with the
-  # down notice on stderr (SPEC build 29, "rvd down or hung").
+  # The default setting stops here too: under an explicit XDG_RUNTIME_DIR the
+  # miss is connection-failed, never proof that rvd is absent (the build 29
+  # review), and only an absent or stopped rvd lets the call run.
   set +e
   HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" "$out/rv" hook --host grok \
     <"$FIXTURES/deny-git-reset-hard.json" \
-    >"$out/allow.out" 2>"$out/allow.err"
+    >"$out/default.out" 2>"$out/default.err"
   st=$?
   set -e
-  if [[ "$st" -ne 0 || -s "$out/allow.out" ]] || ! grep -q 'rv did not check this' "$out/allow.err"; then
-    fail "no-daemon default must run the call with the down notice (exit $st)"
+  if [[ "$st" -ne 0 ]] || ! grep -q '"decision":"deny"' "$out/default.out"; then
+    fail "no-daemon default under a set XDG_RUNTIME_DIR must deny (exit $st)"
   fi
-  printf 'linux-no-daemon-allow ok exit=%s\n' "$st"
+  printf 'linux-no-daemon-default-deny ok exit=%s\n' "$st"
 
   cp "$out/rv" "$bin/rv"
   chmod 755 "$bin/rv"
@@ -447,7 +448,7 @@ reason = obj.get("reason") or ""
 # Stop card (shared text): harm headline, the command, then one
 # sentence for the agent. No unlock code, no ask, no --always.
 lines = reason.split("\n")
-if not lines[0].startswith("\u2715 Stopped \u00b7 ") or "changes you haven't committed" not in lines[0]:
+if not lines[0].startswith("\u2715 rv stopped this \u00b7 ") or "changes you haven't committed" not in lines[0]:
     raise SystemExit("headline=%r" % (lines[0],))
 if not lines[-1].startswith("Don't retry it"):
     raise SystemExit("last line=%r" % (lines[-1],))
@@ -475,7 +476,7 @@ obj = json.loads(text)
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = obj.get("reason") or ""
-if not reason.startswith("\u2715 Stopped \u00b7 "):
+if not reason.startswith("\u2715 rv stopped this \u00b7 "):
     raise SystemExit("reason=%r" % (reason,))
 if "git reset --hard" in reason:
     raise SystemExit("reason echoes command")

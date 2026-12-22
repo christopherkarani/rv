@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVIsolation
 import Testing
 @testable import RVCLI
 
@@ -225,6 +226,36 @@ struct BoxStartFailureTests {
         // Any other apply failure is still the helper's.
         #expect(BoxStartFailure.refusal("invalid workspace request: apply(RVIsolation.IsolationApplyError.backendMismatch)")
             .why == "The box helper did not understand this start.")
+    }
+
+    /// 21 Dec: the Swift box booted and stopped 6 s later, and the screen
+    /// guessed "your Mac was busy". With the box's own note, rv says the
+    /// box stopped and shows the box's words; a holder that never answered
+    /// is still a start to try again.
+    @Test func aBoxThatStoppedWhileStartingSaysWhatTheBoxSaid() {
+        let stopped = BoxStartFailure.stoppedWhileStarting("cannot mount /opt/rv/swift: invalid argument")
+        Self.expectOneLineOneFix(stopped.refusal)
+        #expect(stopped.refusal.why == "The box stopped while it was starting.")
+        #expect(stopped.detail == "  box said: cannot mount /opt/rv/swift: invalid argument\n")
+        let said = BoxStartFailure.said(stopped.refusal, again: "rv claude", agentStarted: false, agent: "Claude")
+        #expect(said.fix == "start it again: rv claude")
+        let slow = BoxStartFailure.stoppedWhileStarting("the box holder for /p did not answer on /tmp/rvbox-501/x.sock")
+        #expect(slow.refusal == BoxStartFailure.notReadyInTime && slow.detail.isEmpty)
+        #expect(BoxStartFailure.notReadyInTime.why.contains("busy") == false)
+    }
+
+    @Test func aStartFailureNoteKeepsItsLastLinesAndOnlyThisStartsOne() throws {
+        #expect(BoxStartFailureNote.text([]) == nil)
+        #expect(BoxStartFailureNote.text(["a", " ", "b\u{1b}[31m", "c", "d"]) == "b[31m · c · d")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let before = Date()
+        BoxStartFailureNote.write(["vm stopped: boot failed"], directory: directory)
+        #expect(BoxStartFailureNote.read(directory: directory, since: before) == "vm stopped: boot failed")
+        #expect(BoxStartFailureNote.read(directory: directory, since: before.addingTimeInterval(60)) == nil)
+        BoxStartFailureNote.remove(directory: directory)
+        #expect(BoxStartFailureNote.read(directory: directory, since: before) == nil)
     }
 
     /// Every refusal the box front door itself can give, too.

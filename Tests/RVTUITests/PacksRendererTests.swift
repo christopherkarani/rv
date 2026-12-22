@@ -259,7 +259,7 @@ private func renderGrouped(
     #expect(frame.collapsed == false)
     let lines = PacksRenderer().render(frame, palette: colorOffPalette)
     // The one look: the header, a gap, then the tree.
-    #expect(lines.first == "rv packs · 1 of 1 on")
+    #expect(lines.first == "◆ rv packs · 1 of 1 on")
     #expect(lines[2] == "Available Packs")
     #expect(lines.last == "> Protect a tool: rv protect <tool> (turn it off: rv protect <tool> off)")
 }
@@ -274,7 +274,7 @@ private func renderGrouped(
     #expect(lines.contains { $0.contains(palette.allow) && $0.contains("●") })
     #expect(lines.contains { $0.contains(palette.silver) && $0.contains("○") })
     #expect(lines.contains { $0.contains(palette.silver) && $0.contains("Legend") })
-    #expect(lines.first?.contains(palette.badge + " rv ") == true)
+    #expect(lines.first?.hasPrefix(Ink(palette).title("packs")) == true)
 }
 
 // G4: `rv packs test` frame.

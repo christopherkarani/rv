@@ -1021,11 +1021,11 @@ extension WorkspaceRecovery {
         original: String,
         identity: WorkspaceDurableIdentity
     ) -> Bool {
-        let parent = (original as NSString).deletingLastPathComponent
-        let savedParent = (identity.savedPath as NSString).deletingLastPathComponent
-        let savedName = (identity.savedPath as NSString).lastPathComponent
-        let quarantineParent = (identity.quarantinePath as NSString).deletingLastPathComponent
-        let quarantineName = (identity.quarantinePath as NSString).lastPathComponent
+        let parent = PathText.deletingLastComponent(original)
+        let savedParent = PathText.deletingLastComponent(identity.savedPath)
+        let savedName = PathText.lastComponent(identity.savedPath)
+        let quarantineParent = PathText.deletingLastComponent(identity.quarantinePath)
+        let quarantineName = PathText.lastComponent(identity.quarantinePath)
         return parent == savedParent
             && parent == quarantineParent
             && savedName.hasPrefix(".rv-saved-")

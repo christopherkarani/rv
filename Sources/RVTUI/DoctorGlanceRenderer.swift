@@ -53,7 +53,7 @@ public struct DoctorGlanceRenderer: Sendable {
     public func render(_ model: DoctorViewModel, palette: Palette) -> [String] {
         let ink = Ink(palette)
         let findings = Self.findings(model)
-        // ` rv  doctor  ON                 rv 0.4.0 · this Mac`: the pill only
+        // `◆ rv doctor  ON                 rv 0.4.0 · this Mac`: the pill only
         // when it truly fits (healthy, or every agent observed).
         let pill: Verdict? = model.isHealthy ? (model.observingAll ? .watching : .on) : nil
         let right = ([version, machine].compactMap { $0 }).joined(separator: " · ")
@@ -245,10 +245,12 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append(String(repeating: " ", count: 12) + ink.detail("last day: " + health))
         }
         let wired = Self.ordered(model.hosts.filter { $0.state == .wired }.map(\.host))
+        // One line here; `rv hooks` has the row per agent.
+        let hooks = "  " + ink.detail(CommandVocabulary.Command.hooks.invocation)
         if let proofs = model.proofs, proofs.isEmpty == false, model.watchedHosts.isEmpty == false {
-            lines.append(row("Agents", Self.watchingRow(proofs, watched: model.watchedHosts)))
+            lines.append(row("Agents", Self.watchingRow(proofs, watched: model.watchedHosts) + hooks))
         } else if let proofs = model.proofs, proofs.isEmpty == false {
-            lines.append(row("Agents", Self.provedRow(proofs)))
+            lines.append(row("Agents", Self.provedRow(proofs) + hooks))
         } else if model.observingAll, wired.isEmpty == false {
             // Observing skips the live proof: the wired hooks are watching.
             let names = wired.prefix(3).map(\.displayName).joined(separator: ", ")

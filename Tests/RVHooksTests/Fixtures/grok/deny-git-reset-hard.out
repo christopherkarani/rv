@@ -1,1 +1,1 @@
-{"decision":"deny","reason":"✕ Stopped · destroys uncommitted changes\n  git reset --hard\nDon't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal."}
+{"decision":"deny","reason":"✕ rv stopped this · destroys uncommitted changes\n  git reset --hard\nDon't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal."}

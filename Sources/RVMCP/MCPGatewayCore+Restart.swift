@@ -178,7 +178,9 @@ extension MCPGatewayCore {
                 .stopUpstream(server: server),
             ]
         }
-        return [.log("MCP server \(shown) is back")] + setPhase(server, .ready)
+        everReady.insert(server)
+        signedOut.remove(server)
+        return [.log("MCP server \(shown) \(reason == Self.joining ? "joined" : "is back")")] + setPhase(server, .ready)
     }
 
     /// After a call to `server` timed out: one `ping` at a time, so a server

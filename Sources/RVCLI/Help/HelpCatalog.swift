@@ -49,6 +49,7 @@ enum HelpCatalog {
         case .blocks: blocks
         case .log: log
         case .host: host
+        case .hooks: hooks
         case .pause: pause
         case .observe: observe
         case .auto: auto
@@ -95,6 +96,7 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv run -- <command> [args...]", description: "In a project with a .env.schema: the keys it lists. You get the real values; an agent gets stand-ins"),
                 HelpRow(name: "rv run --secret <name> [--secret <name>]... -- <command> [args...]"),
                 HelpRow(name: "rv run --all -- <command> [args...]"),
             ]),
@@ -104,7 +106,7 @@ enum HelpCatalog {
                 HelpRow(name: "--", description: "Everything after it is the command, including --help"),
             ]),
             HelpSection(heading: "Protects", rows: [
-                HelpRow(name: "values", description: "The command's environment holds per-launch placeholders, never the real values: the parent's copies of those variables, a hostEnvironment source's variable, and any variable holding one of those values (or containing one 12 bytes or longer) are removed (named on stderr), so it cannot print, log, or paste into a transcript a value it was never given"),
+                HelpRow(name: "values", description: "With --secret or --all, and whenever an agent runs it, the command's environment holds per-launch placeholders, never the real values: the parent's copies of those variables, a hostEnvironment source's variable, and any variable holding one of those values (or containing one 12 bytes or longer) are removed (named on stderr), so it cannot print, log, or paste into a transcript a value it was never given"),
                 HelpRow(name: "use", description: "The loopback gateway swaps a placeholder for the real value only on a connection from the command or a process it started, and only for requests the secret's allow rules permit. Requests an approve rule matches are refused: there is no approver outside a workspace"),
                 HelpRow(name: "lifetime", description: "When the command exits, its placeholders are revoked, the gateway stops, and what is left of its process group is killed"),
             ]),
@@ -122,6 +124,7 @@ enum HelpCatalog {
             ]),
         ],
         examples: [
+            "rv run -- npm run dev",
             "rv run --secret OPENAI_API_KEY -- codex",
             "rv run --all -- claude",
             "rv run --secret GITHUB_TOKEN -- gh pr list",
@@ -670,6 +673,39 @@ enum HelpCatalog {
         ]
     )
 
+    static let hooks = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv hooks [--json]"),
+                HelpRow(name: "rv hooks <agent> [--json]"),
+                HelpRow(name: "rv hooks <agent> <on|watch|off>"),
+                HelpRow(name: "rv hooks <agent> watch 30m"),
+                HelpRow(name: "rv hooks all <on|watch>"),
+                HelpRow(name: "rv hooks fix"),
+            ]),
+            HelpSection(heading: "Settings", rows: [
+                HelpRow(name: "on", description: "rv stops what your stop list stops"),
+                HelpRow(name: "watch", description: "Its commands run, and rv logs what it would stop; a time of up to 1h ends by itself"),
+                HelpRow(name: "off", description: "Takes rv's hook out of this agent; rv setup leaves it out"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "owner", description: "Watch and off ask for Touch ID or your password at your terminal; on asks nobody"),
+                HelpRow(name: "agents", description: "An agent can read this and turn an agent on, for an hour; it can never turn one down"),
+                HelpRow(name: "all", description: "Every agent at once: the same as rv observe, or rv pause with a time"),
+                HelpRow(name: "fix", description: "Puts back hooks that are gone or old, and tests each one"),
+                HelpRow(name: "team", description: "A team policy that keeps rv stopping can't be turned down"),
+                HelpRow(name: "stops", description: "What rv stops is rv protect; which agents it stops is rv hooks"),
+            ]),
+        ],
+        examples: [
+            "rv hooks",
+            "rv hooks codex watch 30m",
+            "rv hooks codex on",
+        ]
+    )
+
     static let auto = HelpViewModel(
         title: "",
         blurb: "",
@@ -931,8 +967,13 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv mcp", description: "On a terminal: every server at a glance, the fix on its row"),
-                HelpRow(name: "rv mcp add [<host>] [--server <name>...] [--preview]"),
+                HelpRow(name: "rv mcp", description: "On a terminal: what your agents used today, and what needs you"),
+                HelpRow(
+                    name: "rv mcp add [<name>|<host>] [--server <name>...] [--preview]",
+                    description: "One by name, one you copied, or everything your apps have"),
+                HelpRow(name: "rv mcp fix", description: "Put back every server that can't start"),
+                HelpRow(name: "rv mcp <server> [off|on [<app>]]", description: "One server: what it reaches, who used it; for one app or everyone"),
+                HelpRow(name: "rv mcp <server> changes", description: "What its tools say now, against the wording your agents read"),
                 HelpRow(name: "rv mcp remove [<host>] [--preview]"),
                 HelpRow(name: "rv mcp [list] [--project <dir>] [--json]"),
                 HelpRow(name: "rv mcp check [--project <dir>] [--json]"),
@@ -976,11 +1017,6 @@ enum HelpCatalog {
                 HelpRow(name: "toolMode", description: "\"search\" lists only rv_search_tools and rv_call_tool; same policy per call"),
                 HelpRow(name: "remote", description: "\"url\": https://… (\"transport\": http|sse, \"headers\" with ${secret:NAME}); no sandbox"),
                 HelpRow(name: "oauth", description: "`rv mcp connect <server>` signs in once; rv stores, sends and refreshes the token"),
-            ]),
-            HelpSection(heading: "At a glance", rows: [
-                HelpRow(name: "●", description: "Ready: runs through rv"),
-                HelpRow(name: "◐", description: "Needs you: routed through rv, but paused, off or waiting; the fix is on the row"),
-                HelpRow(name: "○", description: "Not routed: runs outside rv, turned off, or blocked"),
             ]),
             HelpSection(heading: "Statuses", rows: [
                 HelpRow(name: "governed", description: "Host runs it through `rv mcp serve`"),

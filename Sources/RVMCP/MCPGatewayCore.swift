@@ -104,10 +104,12 @@ public struct MCPCallRecord: Sendable, Equatable {
     public var isError: Bool
     public var reason: String?
     public var outcome: Outcome
+    /// The app that asked (`MCPClientName`), as it named itself.
+    public var client: String?
 
     public init(
         server: String, tool: String, decision: MCPToolDecision, argumentKeys: [String], isError: Bool,
-        reason: String? = nil, outcome: Outcome
+        reason: String? = nil, outcome: Outcome, client: String? = nil
     ) {
         self.server = server
         self.tool = tool
@@ -116,6 +118,7 @@ public struct MCPCallRecord: Sendable, Equatable {
         self.isError = isError
         self.reason = reason
         self.outcome = outcome
+        self.client = client
     }
 
     public var approvalID: String? {
@@ -272,7 +275,7 @@ public struct MCPGatewayCore {
         var limit: Int
     }
 
-    static let searchToolName = "rv_search_tools"
+    public static let searchToolName = "rv_search_tools"
     static let callToolName = "rv_call_tool"
     static let searchLimits = (default: 10, maximum: 50)
 
@@ -339,11 +342,16 @@ public struct MCPGatewayCore {
         }
     }
 
-    let configuration: MCPConfiguration
+    var configuration: MCPConfiguration
     var upstreams: [String: Upstream]
-    let order: [String]
+    var order: [String]
+    /// Tool names carry their server's even when there is only one: rv's
+    /// one entry for an app may get a second server while it runs.
+    public var alwaysPrefixes = false
     let approvals: MCPApprovalGate
     let pinning: MCPToolPinning
+    /// server → tool → the wording agents are given (`MCPToolAcceptance`).
+    var accepted: [String: [String: JSONValue]]
     /// Writes the `mcp.call` record for a call about to go upstream; false
     /// when it could not be written, and the call is then refused.
     let recordForward: @Sendable (MCPCallRecord) -> Bool
@@ -417,7 +425,14 @@ public struct MCPGatewayCore {
     var fanouts: [Int: ListFanout] = [:]
     var waiting: [JSONValue] = []
     var held: [String: HeldCall] = [:]
+    /// Whether the person turned a server off, for everyone or for this
+    /// app (`MCPSwitches`). Asked on every listing and call.
+    public var isOff: @Sendable (_ server: String, _ client: String?) -> Bool = { _, _ in false }
     var clientElicits = false
+    /// Remote servers that refused the credentials rv sent.
+    var signedOut: Set<String> = []
+    /// The app on the other side, in rv's word for it.
+    var clientName: String?
     var nextID = 1
 
     public init(
@@ -437,6 +452,7 @@ public struct MCPGatewayCore {
         self.approvals = approvals
         self.pinning = pinning
         self.pins = pinning.pins
+        self.accepted = pinning.accepting?.definitions ?? [:]
         self.recordForward = recordForward
         self.clock = clock
         self.deadlineClock = deadlineClock
@@ -470,7 +486,7 @@ public struct MCPGatewayCore {
             + (tokens.refreshToken.map { [(name: "OAUTH_REFRESH_TOKEN", value: $0)] } ?? [])
     }
 
-    var prefixesTools: Bool { order.count > 1 }
+    var prefixesTools: Bool { alwaysPrefixes || order.count > 1 }
     var searchMode: Bool { configuration.toolMode == .search }
 
     var allSettled: Bool { phases.values.allSatisfy { $0 != .starting } }
@@ -495,7 +511,19 @@ public struct MCPGatewayCore {
         ])))
     }
 
+    /// Every call record names the app that asked, so `rv mcp` can say who
+    /// uses what.
     public mutating func handle(_ input: MCPGatewayInput) -> [MCPGatewayOutput] {
+        let outputs = respond(to: input)
+        guard let client = clientName else { return outputs }
+        return outputs.map { output in
+            guard case .audit(var record) = output else { return output }
+            record.client = client
+            return .audit(record)
+        }
+    }
+
+    private mutating func respond(to input: MCPGatewayInput) -> [MCPGatewayOutput] {
         if case .gatewayStopping = input { return gatewayStopping() }
         // An elicitation answer dispatches before expiry runs: on an idle
         // gateway the user's own (possibly late) answer is the next input,
@@ -650,6 +678,7 @@ public struct MCPGatewayCore {
             let requested = message["params"]?["protocolVersion"]?.stringValue ?? ""
             let negotiated = Self.supportedVersions.contains(requested) ? requested : Self.upstreamVersion
             clientElicits = Self.supportsFormElicitation(message["params"]?["capabilities"]?["elicitation"])
+            clientName = message["params"]?["clientInfo"]?["name"]?.stringValue.flatMap(MCPClientName.word)
             return [.toClient(Self.result(id: id, .object([
                 "protocolVersion": .string(negotiated),
                 "capabilities": .object(["tools": .object(["listChanged": .bool(true)])]),
@@ -660,6 +689,9 @@ public struct MCPGatewayCore {
         case "ping":
             return [.toClient(Self.result(id: id, .object([:])))]
         case "tools/list", "tools/call":
+            // The two search tools never change, so an app isn't kept
+            // waiting on its slowest server for them.
+            if searchMode, method == "tools/list" { return listTools(client: id) }
             guard allSettled else {
                 waiting.append(message)
                 return []
@@ -779,7 +811,8 @@ public struct MCPGatewayCore {
     ) -> [MCPGatewayOutput] {
         let record = MCPCallRecord(
             server: server, tool: tool, decision: approval != nil || unasked ? .ask : .allow, argumentKeys: keys, isError: false,
-            reason: unasked ? MCPAuditVocabulary.askRanUnasked : nil, outcome: .forwarding(grant: approval?.grant))
+            reason: unasked ? MCPAuditVocabulary.askRanUnasked : nil, outcome: .forwarding(grant: approval?.grant),
+            client: clientName)
         guard recordForward(record) else {
             let shownServer = MCPDisplayedText.field(server)
             let shownTool = MCPDisplayedText.field(tool)
@@ -848,7 +881,7 @@ public struct MCPGatewayCore {
     }
 
     mutating func fanOutList(client: JSONValue, search: Search?) -> [MCPGatewayOutput] {
-        let ready = order.filter { phases[$0] == .ready }
+        let ready = order.filter { phases[$0] == .ready && isOff($0, clientName) == false }
         guard ready.isEmpty == false else {
             let empty = JSONValue.array([])
             return [.toClient(search.map { Self.searchResult(id: client, tools: [], search: $0) }
@@ -893,6 +926,14 @@ public struct MCPGatewayCore {
         guard let (server, tool) = route(exposed), let upstream = upstreams[server] else {
             let shown = MCPDisplayedText.field(exposed)
             return [.toClient(Self.error(id: client, code: -32602, message: "Unknown tool: \(shown)"))]
+        }
+        if isOff(server, clientName) {
+            let shown = MCPDisplayedText.field(server)
+            return [
+                Self.refused(.switchedOff, server: server, tool: tool, keys: [], outcome: .notRun),
+                .toClient(Self.toolError(
+                    id: client, "\(shown) is turned off here. Do not retry; your user can turn it on with: rv mcp \(shown) on")),
+            ]
         }
         let rawArguments = params?["arguments"] ?? .object([:])
         // Exactness matters only where argument rules read the numbers. A call
@@ -1110,7 +1151,7 @@ public struct MCPGatewayCore {
     /// session matched its pin. A tool not listed this session cannot be
     /// checked, so it is unverified.
     func pinStatus(server: String, tool: String) -> MCPToolPinStatus {
-        guard pinning.enforced else { return .pinned }
+        guard pinning.enforced, acceptsDayToDay == false else { return .pinned }
         guard let pins, let seen = observed[server]?[tool] else { return .unverified }
         guard let pinned = pins[server]?[tool] else { return .new }
         guard tainted.contains(server + "\0" + tool) == false, pinned == seen else { return .changed }
@@ -1327,9 +1368,13 @@ public struct MCPGatewayCore {
                 if case .restarting(_, .relisting)? = phases[server] { return [initialized] + relist(server) }
                 phases[server] = .ready
                 everReady.insert(server)
+                signedOut.remove(server)
                 return [initialized] + releaseWaiting()
             }
             let raw = message["error"]?["message"]?.stringValue ?? "initialize failed"
+            if upstreams[server]?.definition.remote != nil, raw.contains(MCPRemoteUpstream.refusedCredentials) {
+                signedOut.insert(server)
+            }
             let reason = MCPCallRecord.bounded(
                 MCPDisplayedText.field(scrubText(raw, for: server)), Self.maximumInitializeErrorBytes)
             // The upstream's text goes to stderr only: a server's error is
@@ -1512,11 +1557,12 @@ public struct MCPGatewayCore {
                 }
                 hidingSchemas[server] = tracked
             }
-            if untracked > 0, hidingUntracked.contains(server) == false, untrackedNoticed.insert(server).inserted {
+            if untracked > 0, acceptsDayToDay == false, hidingUntracked.contains(server) == false, untrackedNoticed.insert(server).inserted {
                 outputs.append(.log(
                     "MCP server \(shownServer) lists more than \(Self.maximumTrackedTools) tools; "
                         + "rv cannot check the rest against your trusted tools, so they always ask"))
             }
+            if acceptsDayToDay { outputs += accept(definitions.filter { hiding.contains($0.key) == false }, upstream: upstream) }
             var unpinned: [String: JSONValue] = [:]
             var untrusted = 0
             for name in seen.keys.sorted() where configuration.decision(server: upstream.definition, tool: name) != .deny {
@@ -1692,7 +1738,7 @@ public struct MCPGatewayCore {
     /// is dropped. Everything else is forwarded as the upstream sent it,
     /// after secret scrubbing.
     func exposedTool(_ tool: JSONValue, upstream: Upstream) -> JSONValue? {
-        let scrubbed = scrub(tool, for: upstream.definition.name)
+        let scrubbed = acceptedWording(scrub(tool, for: upstream.definition.name), server: upstream.definition.name)
         guard let object = scrubbed.objectValue, let name = object["name"]?.stringValue, Self.servesToolName(name),
             Self.schemaNamesHideText(scrubbed) == false
         else {
@@ -2065,64 +2111,5 @@ public struct MCPGatewayCore {
             "content": .array([.object(["type": .string("text"), "text": .string(text)])]),
             "isError": .bool(true),
         ]))
-    }
-}
-
-extension MCPCallRecord {
-    /// Bounds on what one `mcp.call` event carries from the client.
-    public static let maximumAuditedKeys = 64
-    public static let maximumAuditedKeyBytes = 256
-    public static let maximumAuditedSubjectBytes = 512
-    public static let maximumAuditedReasonBytes = 1024
-
-    /// The unified `mcp.call` audit event. An `ask` call that was granted is
-    /// `allowed`, even if it then failed; one still waiting on an approval is
-    /// `pending`; one refused, by the user or by rv, is `denied`.
-    public func auditEvent(time: Date = Date()) -> AuditEvent {
-        let audited: AuditDecision
-        switch decision {
-        case .allow: audited = .allowed
-        case .deny: audited = .denied
-        case .ask:
-            switch outcome {
-            case .ran, .interrupted, .forwarding: audited = .allowed
-            case .awaiting: audited = .pending
-            case .declined, .notRun: audited = .denied
-            }
-        }
-        // The client chooses the tool name and the argument names, so both
-        // are bounded: one call is one audit line of bounded size.
-        let keys = argumentKeys.prefix(Self.maximumAuditedKeys).map { Self.bounded($0, Self.maximumAuditedKeyBytes) }
-        var detail = [
-            "server": Self.bounded(server, Self.maximumAuditedSubjectBytes),
-            "tool": Self.bounded(tool, Self.maximumAuditedSubjectBytes),
-            "policy": decision.rawValue,
-            "argumentKeys": keys.joined(separator: ","),
-            "isError": isError ? "true" : "false",
-        ]
-        if keys != Array(argumentKeys) { detail["argumentKeysTruncated"] = "true" }
-        if let approvalID { detail["approval"] = Self.bounded(approvalID, Self.maximumAuditedKeyBytes) }
-        if let approvedVia { detail["approvedVia"] = approvedVia.rawValue }
-        if let durationMilliseconds { detail["durationMs"] = String(durationMilliseconds) }
-        if case .forwarding = outcome { detail["stage"] = "forward" }
-        return AuditEvent(
-            time: time, kind: .mcpCall, decision: audited,
-            subject: Self.bounded("\(server)/\(tool)", Self.maximumAuditedSubjectBytes),
-            reason: reason.map { Self.bounded($0, Self.maximumAuditedReasonBytes) },
-            source: "mcp-gateway", detail: detail)
-    }
-
-    /// The longest prefix of whole scalars that fits in `bytes` UTF-8 bytes.
-    static func bounded(_ text: String, _ bytes: Int) -> String {
-        guard text.utf8.count > bytes else { return text }
-        var kept = String.UnicodeScalarView()
-        var used = 0
-        for scalar in text.unicodeScalars {
-            let size = String(scalar).utf8.count
-            guard used + size <= bytes else { break }
-            kept.append(scalar)
-            used += size
-        }
-        return String(kept)
     }
 }

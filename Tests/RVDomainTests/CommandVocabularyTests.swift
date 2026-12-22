@@ -73,6 +73,7 @@ struct CommandVocabularyTests {
             "rv auth logout = rv login logout",
             "rv auth status = rv login check",
             "rv auth = rv login",
+            "rv agents = rv hooks",
         ])
     }
 
@@ -120,5 +121,20 @@ struct CommandVocabularyTests {
         #expect(CommandVocabulary.appFirst(["auth", "login", "logout"]) == ["auth", "login", "logout"])
         #expect(CommandVocabulary.appFirst(["auth", "list", "status"]) == ["auth", "list", "status"])
         #expect(CommandVocabulary.appFirst(["auth", "codex"]) == ["auth", "codex"])
+    }
+
+    /// `rv codex auth login` signs in, as `rv auth codex login` does,
+    /// instead of starting a box that runs `codex auth login` inside it.
+    @Test func agentFirstAuthIsTheSameSignIn() {
+        #expect(CommandVocabulary.expand(["codex", "auth", "login"]) == CommandVocabulary.expand(["auth", "codex", "login"]))
+        #expect(CommandVocabulary.expand(["agy", "auth", "logout"]) == .expanded(["login", "logout", "agy"]))
+        #expect(CommandVocabulary.expand(["claude", "auth", "status"]) == .expanded(["login", "check", "claude"]))
+        #expect(CommandVocabulary.expand(["codex", "auth", "login", "--device-code"])
+            == .expanded(["login", "connect", "codex", "--device-code"]))
+        // Anything else after the agent still goes to the agent in its box.
+        #expect(CommandVocabulary.expand(["codex", "exec", "auth", "login"]) == .unchanged)
+        #expect(CommandVocabulary.expand(["codex", "login"]) == .expanded(["login", "connect", "codex"]))
+        #expect(CommandVocabulary.expand(["codex", "fix the login page"]) == .unchanged)
+        #expect(CommandVocabulary.expand(["pi", "auth", "login"]) == .unchanged)
     }
 }

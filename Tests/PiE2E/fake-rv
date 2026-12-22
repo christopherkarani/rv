@@ -30,13 +30,13 @@ if (log) appendFileSync(log, JSON.stringify({ args, payload }) + "\n");
 
 if (payload?.toolName !== "bash") process.exit(0);
 if (typeof command !== "string" || command.length === 0) {
-  process.stdout.write(JSON.stringify({ decision: "deny", reason: "✕ Stopped   (rv.malformed)\nwhy     missing command" }) + "\n");
+  process.stdout.write(JSON.stringify({ decision: "deny", reason: "✕ rv stopped this   (rv.malformed)\nwhy     missing command" }) + "\n");
   process.exit(1);
 }
 if (/\.config\/rv\b/.test(command)) {
   const rule = "core.rv/config-dir";
   const next = "ask your user to run it in their own terminal";
-  const reason = `✕ Stopped   ${command} (${rule})\nwhy     rv's own config dir is off limits to agents\nwho     ${next}`;
+  const reason = `✕ rv stopped this   ${command} (${rule})\nwhy     rv's own config dir is off limits to agents\nwho     ${next}`;
   process.stdout.write(JSON.stringify({ decision: "deny", reason, rule, next }) + "\n");
   process.exit(1);
 }

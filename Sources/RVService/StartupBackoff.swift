@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// rvd's own crash-loop brake.
 ///
@@ -111,7 +112,7 @@ public struct StartupBackoffStore: Sendable {
     }
 
     public static func live(home: String) -> StartupBackoffStore {
-        let logs = (RVDLogFile.path(home: home) as NSString).deletingLastPathComponent
+        let logs = PathText.deletingLastComponent(RVDLogFile.path(home: home))
         return StartupBackoffStore(path: logs + "/" + directoryName + "/" + fileName)
     }
 
@@ -144,7 +145,7 @@ public struct StartupBackoffStore: Sendable {
     /// and renamed, so a crash never leaves half a record. The directory is
     /// created owner-only like the log's.
     public func save(_ record: StartupBackoff.Record) {
-        let directory = (path as NSString).deletingLastPathComponent
+        let directory = PathText.deletingLastComponent(path)
         guard (try? FileManager.default.createDirectory(
             atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
             let data = try? JSONEncoder().encode(record)

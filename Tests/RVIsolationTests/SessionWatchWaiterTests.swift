@@ -17,11 +17,19 @@ struct SessionWatchWaiterTests {
         var start = ContinuousClock.now
         waiter.wait()
         #expect(ContinuousClock.now - start >= .milliseconds(40))
-        var byte: UInt8 = 1
-        _ = write(ends[1], &byte, 1)
-        start = ContinuousClock.now
-        waiter.wait()
-        #expect(ContinuousClock.now - start < .milliseconds(40))
+        // A byte wakes it before the cap. On a loaded CI Mac one wake can
+        // be scheduled late, so take the quickest of a few: a waiter that
+        // ignored the pipe would sleep the cap every time.
+        var quickest = Duration.seconds(1)
+        for _ in 0..<5 {
+            var byte: UInt8 = 1
+            _ = write(ends[1], &byte, 1)
+            start = ContinuousClock.now
+            waiter.wait()
+            quickest = min(quickest, ContinuousClock.now - start)
+            _ = read(ends[0], &byte, 1)
+        }
+        #expect(quickest < .milliseconds(40))
     }
 
     @Test("a watched process exiting wakes it and asks for a walk")

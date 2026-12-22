@@ -120,7 +120,7 @@ enum BoxAgentFrontDoor {
             let binary = BoxAgentImage.current.agents.first(where: { BoxAgentLogin(agentName: $0.command) == agent })
         else { return unchanged }
         // `/usr/bin/env claude …` becomes `/usr/local/bin/claude …`.
-        let rest = (executable as NSString).lastPathComponent == "env" ? Array(arguments.dropFirst()) : arguments
+        let rest = PathText.lastComponent(executable) == "env" ? Array(arguments.dropFirst()) : arguments
         return VMLaunch(options: options, executable: binary.guestPath, arguments: rest)
     }
 
@@ -261,6 +261,9 @@ enum BoxAgentFrontDoor {
             let stepLines = BoxStartSteps(
                 line: live, ink: ink, header: BoxStartSteps.header(agent: word, shownPath: shownProject, ink: ink))
             steps = stepLines
+            // The header is the first line of every start; what is said
+            // or asked next goes under it.
+            stepLines.showHeader()
             stepLines.begin("Mac", InkLiveRow(BoxStartSteps.checkingMac))
             let macBegan = ContinuousClock.now
             // Counted while the rest starts; the line takes it when ready.
@@ -309,31 +312,40 @@ enum BoxAgentFrontDoor {
             if agent == .opencode, let text = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
                 FileHandle.standardError.write(Data(text.utf8))
             }
-            if choice.wall == .linux, let agent, let text = BoxSkillsLine.once(
+            // What the box starts without is named under Ready.
+            var leftOut: [BoxLeftOut] = []
+            if choice.wall == .linux, let agent, let note = BoxSkillsLine.once(
                 agent: agent, hostHome: home.rawValue,
-                configDirectory: SecretsEnvironment.live(home: home).configDirectory, palette: palette)
+                configDirectory: SecretsEnvironment.live(home: home).configDirectory)
             {
-                FileHandle.standardError.write(Data(text.utf8))
+                leftOut.append(note)
             }
             let keysSeconds = BoxRun.seconds(since: wiringBegan)
+            let own = choice.wall != .mac
+                ? agent.map { projectKeys(agent: $0, project: project, held: wired.held, home: home) } : nil
             func facts(servers: [String]) -> BoxStartSummary {
-                startSummary(
+                var summary = startSummary(
                     agent: word, wall: choice.wall, held: wired.held, servers: servers, keys: keys,
                     started: started, project: project, directory: directory, home: BoxRun.canonical(home.rawValue))
+                summary.projectKeys = own?.ready ?? 0
+                summary.missingKeys = own?.missing ?? []
+                return summary
             }
-            // Any question has been asked: the header, then what is done.
+            // Any question has been asked: from here the steps can fold.
             live.resume()
-            stepLines.showHeader()
+            live.mark()
             if choice.wall == .linux {
                 stepLines.done("Mac", BoxStartSteps.macDetail, seconds: macSeconds, short: "ready for boxes")
             } else {
                 stepLines.drop("Mac")
             }
             let keyFacts = facts(servers: [])
-            let keyCount = keyFacts.logins + (keyFacts.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            let keyCount = keyFacts.logins + keyFacts.projectKeys + (keyFacts.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            let missing = BoxStartLine.missingWords(keyFacts)
             stepLines.done(
                 "Keys", BoxStartLine.keysDetail(keyFacts, keys: keyCount), seconds: keysSeconds,
-                short: BoxStartLine.keysDetail(keyFacts, keys: keyCount, short: true))
+                short: BoxStartLine.keysDetail(keyFacts, keys: keyCount, short: true),
+                note: missing.map { _ in "\(word) starts either way" }, amber: missing)
             // The pickup only asks in a window of its own: its spinner stays,
             // and a line it says lands above the rows.
             let mcpBegan = ContinuousClock.now
@@ -345,12 +357,14 @@ enum BoxAgentFrontDoor {
                     say: { text in
                         live.say(text.replacingOccurrences(of: "\n", with: "\r\n"))
                         live.resume()
-                    })
+                    },
+                    leftOut: { leftOut.append($0) })
             }
             let mcpSeconds = BoxRun.seconds(since: mcpBegan)
             let bridged = choice.wall == .linux
                 ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : []
-            let final = facts(servers: bridged.filter { off.contains($0) == false })
+            var final = facts(servers: bridged.filter { off.contains($0) == false })
+            final.leftOut = leftOut
             summary = final
             if let servers = BoxStartLine.serversDetail(final, wall: choice.wall) {
                 stepLines.done("MCP", servers, seconds: mcpSeconds)
