@@ -192,6 +192,23 @@ struct BoxLandingTests {
         #expect(world.read("a.txt") == "two\n")
     }
 
+    @Test("landings written while others are marked are all kept")
+    func logWritersDoNotOverwriteEachOther() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-landing-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = BoxLandingLog(configDirectory: directory)
+        DispatchQueue.concurrentPerform(iterations: 60) { index in
+            if index.isMultiple(of: 2) {
+                log.append(BoxLandingRecord(
+                    project: "/p\(index)", agent: nil, startedAt: Date(), landedAt: Date(), files: 1, linesAdded: 0,
+                    linesRemoved: 0, by: .rv, undo: "/t\(index)", held: [], heldIn: nil, yours: [], seen: false))
+            } else {
+                log.markSeen(log.records())
+            }
+        }
+        #expect(Set(log.records().map(\.project)) == Set((0..<60).filter { $0.isMultiple(of: 2) }.map { "/p\($0)" }))
+    }
+
     @Test("files that run code on the Mac, and when")
     func runOnMac() {
         #expect(BoxRunOnMac.when(".git/hooks/pre-commit") { nil } == "at every commit")

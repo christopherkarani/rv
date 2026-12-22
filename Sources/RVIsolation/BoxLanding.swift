@@ -410,9 +410,14 @@ public struct BoxLandingLog: Sendable {
         }
     }
 
-    /// Read, change, write back through a new file renamed over the old,
-    /// under the landing lock's folder. Old records past ``keepDays`` go.
+    /// Read, change, write back through a new file renamed over the old.
+    /// Old records past ``keepDays`` go. Under a lock of its own: bare `rv`
+    /// and `rv undo` write here with no landing lock, and a landing holds
+    /// that one while it appends. It is held for this file alone, so a wait
+    /// that runs out means it can't be opened, and the record still counts.
     private func rewrite(_ change: (inout [BoxLandingRecord]) -> Void) {
+        let lock = BoxLandingLock.acquire(in: directory, named: "box-landings.lock", waiting: BoxLanding.lockWait)
+        defer { lock?.release() }
         var all = records()
         change(&all)
         let cutoff = Date().addingTimeInterval(-Double(Self.keepDays) * 86_400)
@@ -433,14 +438,17 @@ public struct BoxLandingLog: Sendable {
 }
 
 /// One landing at a time on this Mac: an exclusive `flock` on
-/// `<rv config>/box-landing.lock`, waited for with a deadline.
+/// `<rv config>/box-landing.lock`, waited for with a deadline. The landing
+/// log and each box's way home take one of their own (`named`).
 struct BoxLandingLock {
     private let descriptor: Int32
 
-    static func acquire(in directory: URL, waiting: TimeInterval) -> BoxLandingLock? {
+    static func acquire(
+        in directory: URL, named name: String = "box-landing.lock", waiting: TimeInterval
+    ) -> BoxLandingLock? {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
-        let path = directory.appendingPathComponent("box-landing.lock").path
+        let path = directory.appendingPathComponent(name).path
         let descriptor = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { return nil }
         let deadline = Date().addingTimeInterval(waiting)
