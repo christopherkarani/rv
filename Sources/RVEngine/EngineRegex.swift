@@ -8,8 +8,9 @@ import Foundation
 /// rv, and `EngineRegexTests` compiles every static one in `catalog`. At
 /// run time each query either throws the typed compile error or takes the
 /// answer a broken pattern gives (`whenBroken:`), so a broken pattern can
-/// never read as "nothing found". `try? NSRegularExpression(...)` read it
-/// that way: `callArguments` reported no file write at all.
+/// never read as "nothing found". `range(of:options: .regularExpression)`
+/// reads it that way: `matches(_:pattern:)`, the interpreter scans' test for
+/// a suspect program, would have called every program clean.
 struct EngineRegex: Sendable {
     let pattern: String
     private let compiled: Result<ICUCompiledPattern, PatternCompileError>
@@ -69,7 +70,7 @@ struct EngineRegex: Sendable {
 
 extension EngineRegex {
     /// Every static pattern, so `EngineRegexTests` compiles them all. A new
-    /// `static let … = EngineRegex(…)` goes here too: preflight's
+    /// static or file-level `EngineRegex` goes here too: preflight's
     /// `engine-regex` check fails until it does.
     static var catalog: [(name: String, regex: EngineRegex)] {
         [

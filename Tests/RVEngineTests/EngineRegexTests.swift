@@ -3,7 +3,7 @@ import Testing
 @testable import RVEngine
 
 /// rv's own regexes compile, and one that does not can't read as "nothing
-/// found" (`try? NSRegularExpression` made `callArguments` report no write).
+/// found", as `range(of:options: .regularExpression)` did in `matches`.
 @Suite struct EngineRegexTests {
     @Test(arguments: EngineRegex.catalog.map(\.name))
     func everyStaticPatternCompiles(_ name: String) throws {
@@ -41,7 +41,7 @@ import Testing
         #expect(EngineRegex.perlBlockEval.replacingOrKeeping(in: "eval { 1 }", with: "{") == "{ 1 }")
     }
 
-    /// The write scan behind the confirmed fail-open still finds writes.
+    /// The write scan, moved onto `EngineRegex`, still finds writes.
     @Test func interpreterWriteScanStillFindsLiteralWrites() {
         #expect(pythonFileWrites(#"open("/tmp/out", "w").write("x")"#).paths == ["/tmp/out"])
         #expect(nodeFileWrites(#"require("fs").writeFileSync("/tmp/out", "x")"#).paths == ["/tmp/out"])

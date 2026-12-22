@@ -77,15 +77,16 @@ When you touch one, check where its `nil` goes; a new site is not admitted.
 
 **Checked** (`engine-regex`: `NSRegularExpression(`, `.regularExpression`
 and `try? Regex(` anywhere in the five modules, outside
-`ICUPatternEngine.swift`; and every `static let … = EngineRegex(` listed
-in `EngineRegex.catalog`).
+`ICUPatternEngine.swift`; and every static or file-level `EngineRegex`
+constant listed in `EngineRegex.catalog`).
 
-A regex that does not compile read as "no match" twice over: `try?
-NSRegularExpression(...)` gave `nil`, and `range(of:options:
-.regularExpression)` gives `nil` for a bad pattern too. `callArguments`
-once reported "no file write" that way. Build rv's own patterns with
-`EngineRegex`: its queries throw `PatternCompileError` or take the answer
-a broken pattern gives, and `EngineRegexTests` compiles the catalog.
+`range(of:options: .regularExpression)` gives `nil` for a pattern that does
+not compile, the same as for no match: with a typo in its pattern, the
+interpreter scans' `matches(_:pattern:)` would have called a suspect program
+clean. `try? NSRegularExpression(...)` leaves that reading to each caller.
+Build rv's own patterns with `EngineRegex`: its queries throw
+`PatternCompileError` or take the answer a broken pattern gives, and
+`EngineRegexTests` compiles the catalog.
 
 ```swift
 // Good: the caller names the closed answer. Sources/RVEngine/ShellPipeline/InterpreterMarkers.swift
