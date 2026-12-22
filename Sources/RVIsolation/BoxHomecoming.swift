@@ -94,6 +94,11 @@ public struct BoxPathChange: Equatable, Sendable {
 
     var isFolder: Bool { (box ?? saved)?.isDirectory == true }
 
+    /// The box's version is a link.
+    var isLink: Bool {
+        if case .symlink? = box?.kind { true } else { false }
+    }
+
     /// A change you choose to keep or drop; the rest are always applied.
     var isChoosable: Bool {
         switch kind {
@@ -162,6 +167,10 @@ public struct BoxReview: Equatable, Sendable {
     /// Build folders the box made (`node_modules`, a Rust `target`...):
     /// no copy holds them, so they never come home and stay in the box.
     public var buildOutput: [String] = []
+    /// Git worktrees the agent made inside the project. Every walk reads
+    /// one as an empty folder, so their files stay in the box; their
+    /// commits come home with `.git`.
+    public var checkouts: [String] = []
 
     public var isEmpty: Bool {
         items.isEmpty && yours.isEmpty && refused.isEmpty && blocked.isEmpty && replaced.isEmpty

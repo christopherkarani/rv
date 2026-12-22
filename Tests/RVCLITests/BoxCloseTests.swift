@@ -37,6 +37,20 @@ struct BoxCloseTests {
         #expect(BoxPlan.target(["close"]) == .success(.close(.pick)))
     }
 
+    @Test("--all leaves a box another window is starting; a stuck start goes")
+    func allLeavesAStart() {
+        let starting = BoxListing(project: "/Users/chris/new", workspace: UUID(), state: .starting,
+                                  lastActive: Self.now.addingTimeInterval(-20))
+        let boxes = Self.boxes + [starting]
+        #expect(BoxCloseRun.closedByAll(boxes, now: Self.now).map(\.project) == [
+            "/Users/chris/rv_test", "/Users/chris/qa-pi-4", "/Users/chris/qa-pi-3",
+            "/private/tmp/rv-containment-0F2D/repo/ws",
+        ])
+        #expect(BoxCloseRun.startingKept(boxes, home: "/Users/chris", now: Self.now, ink: Ink(colorOffPalette)) == [
+            "◐ ~/new is starting now · it stays on · rv box close ~/new closes it",
+        ])
+    }
+
     @Test("the picker: the ones that didn't end and test boxes ticked, a working agent not, rv doctor's left out")
     func picker() {
         let choices = BoxCloseRender.choices(Self.boxes, home: "/Users/chris", now: Self.now)
