@@ -8,7 +8,7 @@ import Testing
 /// A program rv cannot read runs only once everything it may change in the
 /// project is kept: tracked, untracked and ignored files. These go through
 /// an agent's hook, where the copy is really made (a peek keeps nothing).
-@Suite("Unread programs: what is kept first", .timeLimit(.minutes(4)))
+@Suite("Unread programs: what is kept first", .copyBudget(.seconds(30)), .timeLimit(.minutes(4)))
 struct LeanUnreadCopyTests {
     typealias Place = LeanStopsTests.Place
 

@@ -15,8 +15,9 @@ import RVUndo
 /// write that replaces a file outside the repository). The copy itself runs with the gated effects
 /// (`GatedEffect.keepCopy`), before the reply, inside `budget`.
 enum UndoHookPoint {
-    /// The longest a copy may take on the hook path.
-    static let budget = UndoLimits.defaultBudget
+    /// The longest a copy may take on the hook path. Only tests set it, so
+    /// that a busy machine does not decide what they check.
+    @TaskLocal static var budget = UndoLimits.defaultBudget
     /// Hook budget left over for everything after the copy (effects,
     /// reply). Less than this left: no copy, the reply matters more.
     static let replyMargin: Duration = .milliseconds(2_500)

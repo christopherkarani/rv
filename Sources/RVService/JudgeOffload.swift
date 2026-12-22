@@ -58,6 +58,8 @@ enum JudgeOffload {
         // rebind, a gather on the queue thread reads the installed bundle
         // instead of the state a test bound (nil in production).
         let managed = ManagedGate.override
+        // And the copy budget a test set.
+        let copyBudget = UndoHookPoint.budget
         let enqueued = ContinuousClock.now
         return await withCheckedContinuation { continuation in
             queue.async {
@@ -68,7 +70,9 @@ enum JudgeOffload {
                         ManagedGate.$override.withValue(managed) {
                             $hookDeadline.withValue(hook) {
                                 $hookCall.withValue(serving) {
-                                    JudgeAdmission.$deadline.withValue(judge) { body() }
+                                    UndoHookPoint.$budget.withValue(copyBudget) {
+                                        JudgeAdmission.$deadline.withValue(judge) { body() }
+                                    }
                                 }
                             }
                         }
