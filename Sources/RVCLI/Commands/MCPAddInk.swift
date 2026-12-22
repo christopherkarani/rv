@@ -1,5 +1,6 @@
 import RVDomain
 import RVTheme
+import Foundation
 
 /// rv ink for `rv mcp add` and `rv mcp remove`, the approved "rv mcp add,
 /// reimagined" page: the `◆` heading bold with its time grey in brackets;

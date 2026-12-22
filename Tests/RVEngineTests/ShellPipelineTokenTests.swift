@@ -1,5 +1,6 @@
 import Testing
 @testable import RVEngine
+import Foundation
 
 // MARK: - Parity with the legacy byte-loop tokenizer
 

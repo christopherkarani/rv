@@ -3,6 +3,7 @@ import RVDomain
 import RVPolicy
 import Testing
 @testable import RVService
+import RVHistory
 
 /// Found by replaying 1,179 agent commands from the owner's Mac log
 /// (11-12 Dec 2026) through the gate: `rv pause` stopped commands guarding

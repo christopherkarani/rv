@@ -1,5 +1,6 @@
 import RVDomain
 import RVPresentation
+import Foundation
 
 /// rv help, round two (Chris, 2026-12-11): each front-door word's own page
 /// is short. `◆ rv keys` and one sentence, its Usage rows (format flags

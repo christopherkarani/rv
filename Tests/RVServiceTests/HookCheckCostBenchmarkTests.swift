@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVService
+import Synchronization
 
 /// Per-call cost of the hook check's policy and screen phases
 /// (`decideAgent`: evaluate with semantics, then posture) on realistic

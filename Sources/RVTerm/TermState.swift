@@ -1,5 +1,6 @@
 import Foundation
 import RVHistory
+import RVDomain
 
 /// rv's mode, in the words rv term shows.
 public enum TermMode: Equatable, Sendable {

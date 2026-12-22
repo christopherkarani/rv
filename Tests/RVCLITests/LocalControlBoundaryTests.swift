@@ -8,6 +8,7 @@ import RVPolicy
 import RVService
 import RVXPC
 @testable import RVCLI
+import RVPresentation
 
 struct LocalControlBoundaryTests {
     @Test func missingServiceDeniesEveryHostWithoutEvaluatingInput() async throws {

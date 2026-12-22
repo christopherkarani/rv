@@ -9,6 +9,7 @@ import RVPresentation
 import RVService
 import RVTheme
 import ArgumentParser
+import RVIPC
 
 /// `rv doctor --report`: a redacted bundle to send rv's makers. Versions,
 /// rvd's timings, the hook miss counts and the latest rvd sample (macOS).

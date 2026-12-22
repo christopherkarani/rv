@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import RVDomain
+import Foundation
 
 /// Normalizes one admitted action against the runtime RV launched.
 ///

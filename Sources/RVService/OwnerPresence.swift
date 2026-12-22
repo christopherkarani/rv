@@ -8,6 +8,7 @@ import RVDomain
 import RVHistory
 import RVIPC
 import RVPolicy
+import RVIsolation
 import Synchronization
 
 /// Checks the owner's login password. Only rvd calls this, so a CLI cannot

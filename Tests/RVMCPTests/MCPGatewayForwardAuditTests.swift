@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVMCP
+import RVHistory
 
 /// A call is audited before it goes upstream; when that record cannot be
 /// written the call is refused, never forwarded unrecorded.

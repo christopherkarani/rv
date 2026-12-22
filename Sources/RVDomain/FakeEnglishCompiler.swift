@@ -1,3 +1,4 @@
+import Foundation
 /// Deterministic English → gitPush form. Empty, npm, mcp, and unknown refuse.
 /// Not a model. Tests and CLI inject this; AFM stays in RVPolicy.
 public struct FakeEnglishCompiler: EnglishCompiler {

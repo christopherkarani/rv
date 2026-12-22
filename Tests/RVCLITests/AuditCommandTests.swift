@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVPolicy
 @testable import RVCLI
+import ArgumentParser
 
 struct AuditCommandTests {
     @Test func registeredWithHelpAndDefaultTail() throws {
