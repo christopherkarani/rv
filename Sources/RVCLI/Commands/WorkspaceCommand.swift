@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPresentation
+import RVTheme
 #if os(macOS)
 import Darwin
 #endif
@@ -272,7 +273,7 @@ enum WorkspaceCommandRun {
     /// keyless runs (local models, `--help`) keep working. The remedy names
     /// the flag, the file that defines the IDs, and `rv init`, which writes one.
     static let missingProfileWarning =
-        "rv workspace run: no --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
+        "No --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
 
     /// Failed connect after `WorkspaceHosts.ensure` (`start`, `run`, and the
     /// workspace shell's first connect). Ensure may already have published
@@ -558,14 +559,22 @@ enum WorkspaceCommandRun {
             )
             throw ValidationError(closeUnreachableText(stop))
         }
+        let began = ContinuousClock.now
         switch client.closeWorkspace() {
-        case .success(let description):
-            emit("closed")
-            emit(lines(description))
+        case .success:
+            let palette = BoxInk.palette(isTerminal: isatty(STDOUT_FILENO) == 1, environment: CLIProcess.environment())
+            emit(closedLine(
+                project: project, home: BoxRun.passwdHome().flatMap { BoxRun.canonical($0.rawValue) },
+                seconds: BoxRun.seconds(since: began), ink: Ink(palette)))
         case .failure(let error):
             throw ValidationError(text(error))
         }
         #endif
+    }
+
+    /// `✓ Closed ~/app's box [0.3s]`: one line, never the host's ids.
+    static func closedLine(project: String, home: String?, seconds: Double, ink: Ink) -> String {
+        ink.doneLine("Closed \(DisplayedText.field(BoxPlan.displayPath(project, home: home)))'s box", seconds: seconds)
     }
 
     #if os(macOS)
@@ -605,8 +614,10 @@ enum WorkspaceCommandRun {
     #endif
 
     static func abandon(_ raw: String?) async throws {
+        let folder = raw ?? CLIProcess.workspacePath()
         try await OwnerConfirmation.require(
-            "abandon the blocked workspace for \(raw ?? CLIProcess.workspacePath()), restoring the saved tree; its unpublished changes leave the project and are kept only in a detached disk image")
+            "abandon the blocked workspace for \(folder), restoring the saved tree; its unpublished changes leave the project and are kept only in a detached disk image",
+            sheet: "restore \(DisplayedText.field(URL(fileURLWithPath: folder).lastPathComponent)) from its saved copy")
         try abandonBlockedWorkspace(raw)
     }
 

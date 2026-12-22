@@ -205,7 +205,7 @@ if NO_CUSTODIAN:
          r.returncode != 0 and "without a key custodian" in r.stderr and "trusted mcp.json" not in r.stdout, r.stderr.strip())
 else:
     step("trust without a terminal fails fast with one fix (setsid)",
-         r.returncode != 0 and "has no terminal" in r.stderr and "→ rv mcp trust" in r.stderr
+         r.returncode != 0 and "has no terminal" in r.stderr and "> rv mcp trust" in r.stderr and "✕ ✕" not in r.stderr
          and "trusted mcp.json" not in r.stdout, r.stderr.strip())
 code, out = pty_run(["mcp", "trust"], lambda o: "not-the-password" if "assword" in o else None)
 refused = "without a key custodian" if NO_CUSTODIAN else "authentication failed" if sys.platform != "darwin" else "device owner"

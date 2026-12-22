@@ -16,9 +16,9 @@ struct MCPServeRefusalTests {
         log: "mcp.json was edited outside rv (no rv signature); review it, then run `rv mcp trust`; not launching MCP servers")
 
     @Test func agentHearsWhatIsOffThatNothingRanAndTheFix() {
-        #expect(untrusted.agentMessage == "✕ wax is off · mcp.json is untrusted · nothing ran\n→ ask your user: rv mcp trust")
+        #expect(untrusted.agentMessage == "✕ wax is off · mcp.json is untrusted · nothing ran\n> Ask your user: rv mcp trust")
         let gateway = MCPServeRefusal(servers: [], cause: .configurationUnusable, log: "x")
-        #expect(gateway.agentMessage == "✕ rv's MCP gateway is off · rv can't use its MCP setup · nothing ran\n→ ask your user: rv mcp check")
+        #expect(gateway.agentMessage == "✕ rv's MCP gateway is off · rv can't use its MCP setup · nothing ran\n> Ask your user: rv mcp check")
         let many = MCPServeRefusal(servers: ["a", "b", "c", "d", "e"], cause: .trustUnavailable, log: "x")
         #expect(many.agentMessage.hasPrefix("✕ a, b, c +2 more are off · "))
         #expect(many.next == "sudo rv mcp custodian install")

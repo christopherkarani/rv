@@ -275,7 +275,7 @@ struct TuneScreenTests {
               ✓ Thanks. Saved 5 answers on this Mac for the judge's next retrain.
 
             """)
-        #expect(transcript.contains("→") == false && transcript.contains("41") == false)
+        #expect(transcript.contains(">") == false && transcript.contains("41") == false)
         #expect(transcript.lowercased().contains("shadow") == false)
     }
 
@@ -465,7 +465,7 @@ struct TuneCommandRunTests {
             }
         }
         #expect(output.stderr.contains("rv tune asks you at a terminal"))
-        #expect(output.stderr.contains("→ rv tune --json"))
+        #expect(output.stderr.contains("> rv tune --json"))
         #expect(output.stdout.isEmpty)
         #expect(try EverydayFiles.snapshot(home) == before)
     }

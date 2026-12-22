@@ -363,7 +363,7 @@ import RVIsolation
         #expect(found == [.init(name: "Your Gemini key", provider: "agy")])
         let check = DoctorMoreChecks.login(.init(name: "Codex's sign-in", provider: "codex"))
         #expect(check.what == "Codex's sign-in expired")
-        #expect(check.fix == "rv auth login codex")
+        #expect(check.fix == "rv auth codex login")
         #expect(check.tier == .you && check.action == nil)
     }
 

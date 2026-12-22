@@ -12,12 +12,15 @@ import Synchronization
 /// socket (``BoxHolderPaths``). Every agent in the project runs in this one
 /// VM. The VM boots on the first agent and is shared by the agents that
 /// join while it runs; when the last session ends the project tree is left
-/// for rv to bring home and the VM stays warm with its relays to the Mac
-/// shut (``BoxWarmHolder/lingers``), so the next run with the same rv ports
-/// (``BoxWarmPorts``) starts with no boot. It sleeps when idle, and stops
-/// (the holder exits with it) after a day asleep. A run that brings other
-/// ports joins a busy VM on a spare relay lane (``BoxSeatLanes``); an idle
-/// one boots again on that run's relays. The disks persist either way.
+/// for rv to bring home and the VM stops, and the holder exits with it
+/// (19 Dec 2026: nothing of a box stays on after its last agent; it used to
+/// linger warm, then asleep for a day, holding its memory). While every
+/// agent waits on the person and the guest is quiet the VM rests (paused,
+/// ``BoxRest``) and the first key wakes it. A run that
+/// brings other ports joins a busy VM on a spare relay lane
+/// (``BoxSeatLanes``). The disks persist. SIGTERM (`rv box done` ending a
+/// box with an agent stepped away) ends every agent the normal way, its
+/// work exported first, then stops.
 ///
 /// The run keeps the owner's terminal: input, output, size and signals
 /// travel as ``BoxAttachFrame``s, so this process never holds a descriptor
@@ -25,7 +28,7 @@ import Synchronization
 /// detach keys leave one running.
 actor BoxHolder {
     private let options: BoxHoldOptions
-    private var core = BoxWarmHolder(lingers: true)
+    private var core = BoxWarmHolder()
     private var machine: BoxMachine?
     private var booting: Task<BoxMachine, Error>?
     private var sessions: [Int: BoxSession] = [:]
@@ -33,13 +36,49 @@ actor BoxHolder {
     /// Joining sessions' seats: worktree, branch, home, and the guest relay
     /// of the lane they took.
     private var seats: [Int: Seat] = [:]
-    private var timer: Task<Void, Never>?
+    /// The last agent's VM stopping; a run admitted meanwhile boots only
+    /// after it (never two VMs on one box's disks). `true` when it stopped.
+    private var stopping: Task<Bool, Never>?
     private let origin = ContinuousClock.now
     private let done: OneShot
+    /// What the agents did, kept on the Mac for rv term (``BoxStepsMirror``).
+    private let steps: BoxStepsMirror
+    private var stepsLoop: Task<Void, Never>?
+    /// When the steps were last read (``BoxActivity/now``).
+    private var stepsPulledAt: Double = 0
+
+    // MARK: Resting (``BoxRest``)
+
+    /// Keys, output and port bytes; the first touch wakes a resting VM.
+    nonisolated let activity = BoxActivity()
+
+    private enum Rest: Equatable {
+        case awake
+        /// The pause is under way; a wake asked meanwhile runs after it.
+        case pausing
+        /// Paused since this time (seconds since 1970).
+        case resting(since: Double)
+        case waking
+    }
+
+    private var rest: Rest = .awake
+    private var wakeAsked = false
+    /// The VM could not pause once: it is never asked again.
+    private var restUnavailable = false
+    /// The guest's CPU and memory, read every ``BoxRest/readingSeconds``.
+    private var reader: Task<Void, Never>?
+    private var readings: [BoxRest.CPUReading] = []
+    private var bootedAt: Double = 0
+    private var peakAnon: UInt64 = 0
+    /// rv term's reads, answered while the box rests (``BoxRest/answersFromCache(_:)``).
+    private var answers: [String: (at: Double, run: BoxMachine.TurnRun)] = [:]
+    /// Turns running in the guest now: no rest pauses one midway.
+    private var turnsRunning = 0
 
     init(options: BoxHoldOptions, done: OneShot) {
         self.options = options
         self.done = done
+        steps = BoxStepsMirror(layout: options.boxLayout, folder: options.project)
     }
 
     private var now: Double {
@@ -54,6 +93,7 @@ actor BoxHolder {
             await turn(request, from: connection)
             return
         }
+        await awake()
         guard request.schema == 1, request.project == options.project, BoxAgentSeat.isAgentName(request.agent),
             let executable = request.command.first, executable.hasPrefix("/"),
             request.command.allSatisfy({ !$0.contains("\0") }),
@@ -100,12 +140,18 @@ actor BoxHolder {
             if !ending.isEmpty {
                 connection.note("the detached agent here ran behind rv services that ended with its run; it stopped, and this one starts on a fresh box")
             }
-            let session = BoxSession(id: id, terminal: request.terminal)
+            let session = BoxSession(id: id, terminal: request.terminal, activity: activity)
             sessions[id] = session
             owners[ObjectIdentifier(connection)] = id
+            // The seat is on the list from admission, before the VM boots:
+            // a box starting now is never read as empty.
+            writeRoster()
             session.attach(connection)
             await connection.bind(session)
             do {
+                if let stopping, await stopping.value == false {
+                    throw SetupError("the box's last VM did not stop in time; run the command again")
+                }
                 if stopFirst, let old = machine {
                     machine = nil
                     await old.stop()
@@ -117,7 +163,12 @@ actor BoxHolder {
                 {
                     throw SetupError(line)
                 }
-                guard sessions[id] != nil else { return }
+                // The run left while the VM booted: with nobody else in
+                // the box, the VM it booted stops now.
+                guard sessions[id] != nil else {
+                    if sessions.isEmpty { await stopIdleMachine() }
+                    return
+                }
                 // A run with other rv services: its own ports on a spare lane.
                 if let lane {
                     guard let relay = await booted.openLane(lane, ports: lanePorts) else {
@@ -154,6 +205,7 @@ actor BoxHolder {
                 }
                 await session.started(process)
                 Task { await self.watch(id, process) }
+                startStepsLoop()
                 // The run vanished while the command started: it ends too.
                 guard sessions[id] != nil else {
                     try? await process.kill(Signal(rawValue: SIGKILL))
@@ -174,7 +226,6 @@ actor BoxHolder {
                 await stopIfUnused()
             }
             writeRoster()
-            reschedule()
         }
     }
 
@@ -188,14 +239,42 @@ actor BoxHolder {
             connection.refuse("the request does not match this project's box")
             return
         }
+        let key = target.call.guestArguments(seat: target.seat).joined(separator: "\u{0}")
+        let reads = BoxRest.answersFromCache(target.call.verb)
+        if rest != .awake {
+            // Nothing in a paused guest changed since an answer given
+            // after its last activity: rv term's reads leave it resting.
+            if reads, let cached = answers[key], cached.at >= activity.last {
+                Self.reply(cached.run, to: connection)
+                return
+            }
+            await awake()
+        }
         guard case .warm(_) = core.warmth, let machine else {
             connection.refuse("no agent runs in this box now")
             return
         }
-        guard let run = await machine.turn(target.call, seat: target.seat) else {
+        turnsRunning += 1
+        let answer = await machine.turn(target.call, seat: target.seat)
+        turnsRunning -= 1
+        guard let run = answer else {
             connection.refuse("this box's image has no turn record yet; a newer rv agent image brings rv undo")
             return
         }
+        if reads {
+            if answers[key] == nil, answers.count >= BoxRest.cachedAnswers,
+                let oldest = answers.min(by: { $0.value.at < $1.value.at })?.key
+            {
+                answers[oldest] = nil
+            }
+            answers[key] = (activity.now, run)
+        } else {
+            answers = [:]
+        }
+        Self.reply(run, to: connection)
+    }
+
+    private static func reply(_ run: BoxMachine.TurnRun, to connection: BoxConnection) {
         for frame in BoxAttachFrame.chunked(Array(run.stdout.utf8), BoxAttachFrame.stdout) { _ = connection.send(frame) }
         for frame in BoxAttachFrame.chunked(Array(run.stderr.utf8), BoxAttachFrame.stderr) { _ = connection.send(frame) }
         _ = connection.send(.exit(run.status))
@@ -206,6 +285,7 @@ actor BoxHolder {
         guard [SIGINT, SIGTERM, SIGHUP, SIGQUIT].contains(number),
             let id = owners[ObjectIdentifier(connection)], let process = sessions[id]?.process
         else { return }
+        await awake()
         let signal = Signal(rawValue: number)
         try? await process.kill(signal.linuxSignal() ?? signal)
     }
@@ -219,15 +299,22 @@ actor BoxHolder {
         owners[ObjectIdentifier(connection)] = nil
         session.detach()
         connection.unbind()
-        core.detach(id)
+        // The run stays up, parked: its rv runtime (proxy, gateway) is the
+        // agent's while nobody watches, and it hears the agent's exit.
+        session.park(connection)
+        core.detach(id, parked: true)
         writeRoster()
         _ = connection.send(.detached)
-        connection.shutdown()
     }
 
     /// The run's connection ended. Without a detach first, its guest
     /// command ends too: SIGHUP, then SIGKILL three seconds later.
     func connectionClosed(_ connection: BoxConnection) async {
+        // A parked run that went: the agent's rv services went with it.
+        for (id, session) in sessions where session.unpark(connection) {
+            if session.isParked == false { core.unpark(id) }
+            return
+        }
         guard let id = owners.removeValue(forKey: ObjectIdentifier(connection)), let session = sessions[id] else { return }
         session.detach()
         session.finishInput()
@@ -235,9 +322,9 @@ actor BoxHolder {
             // Still booting or seating: the admission sees it gone.
             sessions[id] = nil
             if await endSession(id) == .stop { await stopIdleMachine() }
-            reschedule()
             return
         }
+        await awake()
         try? await process.kill(Signal(rawValue: SIGHUP))
         Task {
             try? await Task.sleep(for: .seconds(3))
@@ -245,10 +332,36 @@ actor BoxHolder {
         }
     }
 
+    /// Ends every agent as a closed terminal would (SIGHUP, then SIGKILL
+    /// after three seconds): each exits the normal way, its tree exported
+    /// for rv to bring home, and the last one stops the VM. Stops anyway
+    /// after twenty seconds.
+    func endAll() async {
+        await awake()
+        let processes = sessions.values.compactMap(\.process)
+        guard processes.isEmpty == false else {
+            await shutdown()
+            return
+        }
+        for process in processes {
+            try? await process.kill(Signal(rawValue: SIGHUP))
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            for process in processes { try? await process.kill(Signal(rawValue: SIGKILL)) }
+            try? await Task.sleep(for: .seconds(17))
+            await self.shutdown()
+        }
+    }
+
     /// Stops everything and lets the holder exit.
     func shutdown() async {
-        timer?.cancel()
-        timer = nil
+        // A paused guest cannot write its disks out before the stop.
+        await awake()
+        reader?.cancel()
+        reader = nil
+        stepsLoop?.cancel()
+        stepsLoop = nil
         for session in sessions.values { session.finishInput() }
         sessions = [:]
         owners = [:]
@@ -257,10 +370,85 @@ actor BoxHolder {
         booting?.cancel()
         if let machine {
             self.machine = nil
-            await machine.stop()
+            await Self.stopWithin(machine, seconds: Self.stopLimit)
         }
         core.lost()
         done.signal(true)
+    }
+
+    /// While any agent runs: its new steps every two seconds (rv term's
+    /// live run page). Ends by itself when no session is left. A resting
+    /// box (``BoxRest``) is left alone: its paused guest answers nothing
+    /// and has no new steps.
+    private func startStepsLoop() {
+        guard stepsLoop == nil else { return }
+        stepsLoop = Task {
+            while Task.isCancelled == false {
+                try? await Task.sleep(for: .seconds(2))
+                switch self.stepsTick() {
+                case .end: return
+                case .wait: continue
+                case .pull(let machine):
+                    await steps.pull(machine, final: false)
+                    self.stepsPulled()
+                }
+            }
+        }
+    }
+
+    private enum StepsTick {
+        case end
+        case wait
+        case pull(BoxMachine)
+    }
+
+    /// Whether to read the agents' logs now. No session left (or no warm
+    /// VM) ends the loop, in the same step so a session that starts next
+    /// gets a new one. A resting box is never woken for it, and an idle
+    /// one is not kept busy (``BoxRest``): a pull follows something the
+    /// agent did, or ``stepsQuietSeconds`` without one. A pull counts as a
+    /// turn, so no rest pauses the VM midway.
+    private func stepsTick() -> StepsTick {
+        guard sessions.isEmpty == false, case .warm(_) = core.warmth, let machine else {
+            stepsLoop = nil
+            return .end
+        }
+        guard rest == .awake, booting == nil else { return .wait }
+        let now = activity.now
+        guard activity.last > stepsPulledAt || now - stepsPulledAt >= Self.stepsQuietSeconds else { return .wait }
+        stepsPulledAt = now
+        turnsRunning += 1
+        return .pull(machine)
+    }
+
+    private func stepsPulled() { turnsRunning -= 1 }
+
+    /// A pull while the agent shows nothing (a quiet build): this often.
+    static let stepsQuietSeconds: Double = 30
+
+    /// How long a stop may take before the holder exits anyway: a VM that
+    /// hangs in `container.stop()` (19 Dec: three older holders hung there
+    /// for good after `rv box close`) must not keep its memory forever.
+    /// The holder's exit ends the VM with it; its disks are repaired at
+    /// the next start.
+    static let stopLimit: Duration = .seconds(30)
+    /// How long a joining run waits for the boot another run was told to
+    /// start (50 ms polls: 30 s).
+    static let joinBootPolls = 600
+
+    /// Whether the VM stopped within `limit`.
+    @discardableResult
+    static func stopWithin(_ machine: BoxMachine, seconds limit: Duration) async -> Bool {
+        let finished = Mutex(false)
+        Task {
+            await machine.stop()
+            finished.withLock { $0 = true }
+        }
+        let deadline = ContinuousClock.now + limit
+        while finished.withLock({ $0 }) == false, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return finished.withLock { $0 }
     }
 
     /// A line for every attached session (box ports opened on the Mac).
@@ -277,7 +465,7 @@ actor BoxHolder {
         case .boot:
             let options = self.options
             let task = Task {
-                try await BoxMachine.boot(options, request: request, note: { connection.note($0) })
+                try await BoxMachine.boot(options, request: request, activity: activity, note: { connection.note($0) })
             }
             booting = task
             do {
@@ -291,32 +479,31 @@ actor BoxHolder {
                 _ = rename(layout.homecomingNextBaseline, layout.homecomingBaseline)
                 booted.ports.onNote { [weak self] line in Task { await self?.noteAll(line) } }
                 core.ready(now: now)
+                bootedAt = activity.now
+                peakAnon = 0
+                readings = []
+                answers = [:]
+                scheduleReading()
                 return booted
             } catch {
                 booting = nil
                 core.lost()
                 throw error
             }
-        case .wake:
-            guard let machine else { throw SetupError("the box VM is gone") }
-            do {
-                try await machine.resume()
-            } catch {
-                self.machine = nil
-                await machine.stop()
-                core.lost()
-                throw SetupError("the box VM did not wake: \(error)")
-            }
-            core.ready(now: now)
-            return machine
         case .reattach:
             guard let machine else { throw SetupError("the box VM is gone") }
             return machine
         case .nothing:
-            if let booting { return try await booting.value }
-            if let machine { return machine }
+            // Another run was told to boot and may not have started it yet
+            // (both waited on the same stop): wait for its boot a while.
+            for _ in 0..<Self.joinBootPolls {
+                if let booting { return try await booting.value }
+                if let machine { return machine }
+                if stopping == nil, core.sessions.count <= 1 { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
             throw SetupError("the box VM is not running")
-        case .sleep, .stop:
+        case .stop:
             throw SetupError("the box VM is stopping")
         }
     }
@@ -334,10 +521,8 @@ actor BoxHolder {
         let home = BoxAgentSeat.homeDirectory(home: machine.plan.home, seat: name)
         // Its own home either way: the staged files name its own rv services.
         seats[id, default: Seat()].home = home
-        guard await machine.prepareSeat(directory, branch: branch, home: home) else {
-            connection.note(BoxSeatLines.sharedTree)
-            return options.project
-        }
+        // No git: it shares the project's files; rv's Ready row says so.
+        guard await machine.prepareSeat(directory, branch: branch, home: home) else { return options.project }
         seats[id, default: Seat()].worktree = (directory: directory, name: name, branch: branch)
         connection.note(BoxSeatLines.joined(branch: branch))
         return directory
@@ -349,15 +534,16 @@ actor BoxHolder {
         if let lane = seat.lane { await machine?.closeLane(lane.number, relay: lane.relay) }
     }
 
-    /// The seats as `rv box list` reads them (``BoxSeatRoster``).
+    /// The seats as `rv box list` reads them (``BoxSeatRoster``). An
+    /// empty list stays written while the holder runs: it is how doctor
+    /// and `rv box close` prove nobody is in a VM before turning it off
+    /// (only `shutdown` removes the file).
     private func writeRoster() {
         let layout = options.boxLayout
-        guard !core.sessions.isEmpty else {
-            unlink(layout.seatRoster)
-            return
-        }
+        var since: Double?
+        if case .resting(let at) = rest { since = at }
         let roster = BoxSeatRoster.of(
-            core, branches: seats.compactMapValues { $0.worktree?.branch }, holderPID: getpid())
+            core, branches: seats.compactMapValues { $0.worktree?.branch }, holderPID: getpid(), restingSince: since)
         guard let data = try? JSONEncoder().encode(roster) else { return }
         try? writeAtomically(String(decoding: data, as: UTF8.self), to: layout.seatRoster)
     }
@@ -375,6 +561,13 @@ actor BoxHolder {
         // agent's worktree goes as a bundle of its branch instead: the
         // tree is still the other agents' to finish.
         if sessions[id] != nil, let machine {
+            // What the agent did up to its exit, before the VM may stop. A
+            // resting VM is not woken for it: its logs come at the next start.
+            if rest == .awake {
+                turnsRunning += 1
+                await steps.pull(machine, final: true)
+                turnsRunning -= 1
+            }
             if let worktree = seats[id]?.worktree {
                 if await machine.exportSeat(worktree: worktree.directory, seat: worktree.name, to: options.boxLayout) == false {
                     sessions[id]?.note("\(worktree.branch) could not be left for rv to bring home; it stays in the box")
@@ -386,11 +579,7 @@ actor BoxHolder {
         sessions[id]?.finish(status: status)
         sessions[id] = nil
         owners = owners.filter { $0.value != id }
-        if await endSession(id) == .stop {
-            await stopIdleMachine()
-            return
-        }
-        reschedule()
+        if await endSession(id) == .stop { await stopIdleMachine() }
     }
 
     /// Ends `id` everywhere: its lane closes and its seat goes, the
@@ -407,46 +596,142 @@ actor BoxHolder {
     }
 
     /// The last session ended: the VM stops, its guest processes and its
-    /// relays to Mac ports with it, and the holder exits.
+    /// relays to Mac ports with it, and the holder exits. The run that
+    /// started this holder no longer kills it when it ends (rv spares the
+    /// box holder so joined agents keep their VM), so this stop is the one
+    /// that frees the VM: bounded like ``shutdown()``.
     private func stopIdleMachine() async {
-        timer?.cancel()
-        timer = nil
+        await awake()
+        reader?.cancel()
+        reader = nil
         if let machine {
             self.machine = nil
-            await machine.stop()
+            let stop = Task { await Self.stopWithin(machine, seconds: Self.stopLimit) }
+            stopping = stop
+            let stopped = await stop.value
+            stopping = nil
+            // A VM that would not stop: the holder exits (the VM ends with
+            // it), and a run that came meanwhile was told to start again.
+            if stopped == false {
+                await shutdown()
+                return
+            }
         }
         await stopIfUnused()
     }
 
-    private func reschedule() {
-        timer?.cancel()
-        timer = nil
-        guard let deadline = core.nextDeadline else { return }
-        let delay = max(0, deadline - now)
-        timer = Task {
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
-            await self.tick()
+    // MARK: Resting
+
+    /// Wakes a resting VM and waits until it runs (ten seconds at most):
+    /// every path that reaches into the guest calls this first.
+    private func awake() async {
+        for _ in 0..<200 {
+            switch rest {
+            case .awake: return
+            case .resting: await wake()
+            case .pausing, .waking: try? await Task.sleep(for: .milliseconds(50))
+            }
         }
     }
 
-    private func tick() async {
-        switch core.tick(now: now) {
-        case .sleep:
+    /// The first key, paste, resize, signal or port byte after a rest.
+    /// Silent: the agent's tab just answers.
+    func wake() async {
+        switch rest {
+        case .awake, .waking:
+            return
+        case .pausing:
+            wakeAsked = true
+            return
+        case .resting:
+            break
+        }
+        rest = .waking
+        activity.disarm()
+        if let machine {
             do {
-                try await machine?.pause()
+                try await machine.wake()
             } catch {
-                report("cannot pause the idle box VM (\(error)); stopping it")
+                // A VM that will not resume is gone: end it as a crash would.
+                report("the resting box VM did not wake (\(error)); stopping it")
+                rest = .awake
                 await shutdown()
                 return
             }
-        case .stop:
-            await shutdown()
-            return
-        default:
-            break
         }
-        reschedule()
+        rest = .awake
+        readings = []
+        writeRoster()
+        scheduleReading()
+    }
+
+    private func scheduleReading() {
+        reader?.cancel()
+        reader = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(BoxRest.readingSeconds))
+            guard !Task.isCancelled else { return }
+            await self?.read()
+        }
+    }
+
+    /// One reading of the guest's programs: a line of the memory log
+    /// (``BoxMemoryLog``), and the CPU that decides a rest.
+    private func read() async {
+        reader = nil
+        guard rest == .awake, let machine, booting == nil, !sessions.isEmpty else { return }
+        guard let usage = await machine.usage() else {
+            scheduleReading()
+            return
+        }
+        guard rest == .awake, self.machine === machine else { return }
+        let now = activity.now
+        if turnsRunning > 0 {
+            scheduleReading()
+            return
+        }
+        peakAnon = max(peakAnon, usage.anonBytes)
+        logMemory(usage, upSeconds: now - bootedAt)
+        readings = BoxRest.kept(readings + [BoxRest.CPUReading(at: now, usedMicros: usage.cpuMicros)], now: now)
+        let look = BoxRest.Look(
+            agents: sessions.count, awake: !restUnavailable, lastActivity: activity.last, readings: readings)
+        guard BoxRest.shouldRest(look, now: now) else {
+            scheduleReading()
+            return
+        }
+        await restNow(machine)
+    }
+
+    /// Pauses the VM. A touch from here on wakes it: armed before the
+    /// pause, and checked again after it for one that came meanwhile.
+    private func restNow(_ machine: BoxMachine) async {
+        let decidedAt = activity.last
+        rest = .pausing
+        wakeAsked = false
+        activity.arm()
+        do {
+            try await machine.rest()
+        } catch {
+            activity.disarm()
+            rest = .awake
+            restUnavailable = true
+            report("the box VM cannot rest (\(error)); it stays awake")
+            scheduleReading()
+            return
+        }
+        rest = .resting(since: Date().timeIntervalSince1970)
+        writeRoster()
+        if wakeAsked || activity.last > decidedAt { await wake() }
+    }
+
+    /// Appends one reading to the memory log beside the boxes' disks.
+    private func logMemory(_ usage: BoxGuestUsage, upSeconds: Double) {
+        let row = BoxMemoryLog.row(
+            usage, at: Date().timeIntervalSince1970, project: options.project,
+            agents: core.sessions.map(\.agent), vmMiB: options.memoryMiB, upSeconds: upSeconds,
+            peakAnonBytes: peakAnon)
+        guard var line = try? JSONEncoder().encode(row) else { return }
+        line.append(0x0a)
+        BoxMemoryLogFile.append(line, to: options.layout.root.appendingPathComponent(BoxMemoryLog.fileName).path)
     }
 
     /// A failed first boot leaves nothing to hold: exit, and the next run
@@ -472,6 +757,8 @@ final class BoxSession: Sendable {
     let id: Int
     let terminal: Bool
     let input: AsyncStream<Data>
+    /// The agent's output counts as the box being busy (``BoxRest``).
+    private let activity: BoxActivity?
     private let inputContinuation: AsyncStream<Data>.Continuation
 
     private struct State {
@@ -479,13 +766,20 @@ final class BoxSession: Sendable {
         var backlog = BoxOutputBacklog()
         var process: LinuxProcess?
         var size: (columns: UInt16, rows: UInt16)?
+        /// The agent's terminal modes as its output sets them, and as they
+        /// were when its run stepped away (the run turned them off then).
+        var modes = BoxTerminalModes()
+        var modesAtDetach: BoxTerminalModes?
+        /// Runs that stepped away from this session and stay up for it.
+        var parked: [BoxConnection] = []
     }
 
     private let state = Mutex(State())
 
-    init(id: Int, terminal: Bool) {
+    init(id: Int, terminal: Bool, activity: BoxActivity? = nil) {
         self.id = id
         self.terminal = terminal
+        self.activity = activity
         let (stream, continuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .unbounded)
         input = stream
         inputContinuation = continuation
@@ -496,7 +790,9 @@ final class BoxSession: Sendable {
     /// Guest output: to the attached run, else into the backlog. Sent
     /// under the lock, so a reattach's backlog always precedes new output.
     func emit(_ data: Data, stderr: Bool) {
+        activity?.touch()
         state.withLock { state in
+            if terminal, stderr == false { state.modes.feed(Array(data)) }
             guard let connection = state.connection else {
                 state.backlog.append(Array(data))
                 return
@@ -510,7 +806,11 @@ final class BoxSession: Sendable {
     func attach(_ connection: BoxConnection) {
         state.withLock { state in
             state.connection = connection
-            let replay = state.backlog.drain()
+            // Coming back: the agent's modes as it left them, before
+            // what it drew meanwhile and its repaint.
+            let restoring = state.modesAtDetach.map(\.restoring) ?? []
+            state.modesAtDetach = nil
+            let replay = restoring + state.backlog.drain()
             for frame in BoxAttachFrame.chunked(replay, BoxAttachFrame.stdout) {
                 guard connection.send(frame) else { break }
             }
@@ -518,7 +818,10 @@ final class BoxSession: Sendable {
     }
 
     func detach() {
-        state.withLock { $0.connection = nil }
+        state.withLock { state in
+            state.connection = nil
+            state.modesAtDetach = state.modes
+        }
     }
 
     /// One line to the attached run, if any.
@@ -559,15 +862,34 @@ final class BoxSession: Sendable {
     }
 
     func finish(status: Int32) {
-        let connection = state.withLock { state -> BoxConnection? in
-            defer { state.connection = nil }
-            return state.connection
+        let connections = state.withLock { state -> [BoxConnection] in
+            defer {
+                state.connection = nil
+                state.parked = []
+            }
+            return (state.connection.map { [$0] } ?? []) + state.parked
         }
         inputContinuation.finish()
-        guard let connection else { return }
-        _ = connection.send(.exit(status))
-        connection.shutdown()
+        for connection in connections {
+            _ = connection.send(.exit(status))
+            connection.shutdown()
+        }
     }
+
+    func park(_ connection: BoxConnection) {
+        state.withLock { $0.parked.append(connection) }
+    }
+
+    /// False when `connection` was not one of this session's parked runs.
+    func unpark(_ connection: BoxConnection) -> Bool {
+        state.withLock { state in
+            let before = state.parked.count
+            state.parked.removeAll { $0 === connection }
+            return state.parked.count != before
+        }
+    }
+
+    var isParked: Bool { state.withLock { $0.parked.isEmpty == false } }
 }
 
 struct BoxSessionInput: ReaderStream {
@@ -640,6 +962,10 @@ final class BoxConnection: Sendable {
     func note(_ line: String) { _ = send(.note(Array(line.utf8))) }
 
     func refuse(_ line: String) {
+        // Also into holder.log (this holder's stderr), with the time: the
+        // run's own copy of the reason reaches no screen when rv's host
+        // gives up first (21 Dec 2026).
+        report("\(ISO8601DateFormatter().string(from: Date())) refused a start: \(line)")
         _ = send(.refused(Array(line.utf8)))
         shutdown()
     }
@@ -776,14 +1102,22 @@ final class BoxConnection: Sendable {
                         let request = try? JSONDecoder().decode(BoxAttachRequest.self, from: Data(bytes))
                     else { break reading }
                     requested = true
+                    // rv term's reads (turns) never count as the person
+                    // being back; an agent starting or joining does.
+                    if request.schema != BoxAttachRequest.turnSchema { holder.activity.touch() }
                     Task { await holder.admit(request, from: self) }
                 case .stdin(let bytes):
+                    // The first key wakes a resting box (``BoxActivity``).
+                    holder.activity.touch()
                     deliverInput(Data(bytes))
                 case .stdinClosed:
+                    holder.activity.touch()
                     deliverInputClosed()
                 case .resize(let columns, let rows):
+                    holder.activity.touch()
                     resize(columns: columns, rows: rows)
                 case .signal(let number):
+                    holder.activity.touch()
                     Task { await holder.signal(number, from: self) }
                 case .detach:
                     Task { await holder.detach(self) }
@@ -797,12 +1131,6 @@ final class BoxConnection: Sendable {
         close()
         Task { await holder.connectionClosed(self) }
     }
-}
-
-final class StopFlag: Sendable {
-    private let value = Atomic<Bool>(false)
-    var isSet: Bool { value.load(ordering: .acquiring) }
-    func set() { value.store(true, ordering: .releasing) }
 }
 
 /// A value set once, awaited by any number of tasks.
@@ -897,22 +1225,23 @@ struct BoxHolderMain {
 
         let done = OneShot()
         let holder = BoxHolder(options: options, done: done)
+        holder.activity.onWake { Task { await holder.wake() } }
         let signals = AsyncSignalHandler.create(notify: [SIGTERM, SIGINT, SIGHUP])
         let stream = signals.signals
         let watcher = Task {
-            for await _ in stream {
-                await holder.shutdown()
+            for await number in stream {
+                if number == SIGTERM { await holder.endAll() } else { await holder.shutdown() }
                 return
             }
         }
         defer { watcher.cancel() }
-        let stopped = StopFlag()
+        let stopped = ListenerStop()
         Thread.detachNewThread {
             Self.acceptLoop(listener: listener, uid: uid, holder: holder, stopped: stopped)
         }
         tellStarter("ready")
         _ = await done.wait()
-        stopped.set()
+        stopped.fire()
         return 0
     }
 
@@ -925,10 +1254,8 @@ struct BoxHolderMain {
         close(readyDescriptor)
     }
 
-    private static func acceptLoop(listener: Int32, uid: uid_t, holder: BoxHolder, stopped: StopFlag) {
-        while !stopped.isSet {
-            var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            if poll(&descriptor, 1, 250) <= 0 { continue }
+    private static func acceptLoop(listener: Int32, uid: uid_t, holder: BoxHolder, stopped: ListenerStop) {
+        while stopped.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             _ = fcntl(client, F_SETFD, FD_CLOEXEC)
@@ -982,5 +1309,26 @@ struct BoxHolderMain {
             return nil
         }
         return fd
+    }
+}
+
+/// The memory log's file (``BoxMemoryLog``): owner-only, appended a line
+/// at a time, its newer half kept once it passes ``BoxMemoryLog/maxBytes``.
+enum BoxMemoryLogFile {
+    static func append(_ line: Data, to path: String) {
+        var info = stat()
+        if stat(path, &info) == 0, Int(info.st_size) > BoxMemoryLog.maxBytes { trim(path) }
+        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        _ = writeAll(fd, Array(line))
+    }
+
+    private static func trim(_ path: String) {
+        guard let data = FileManager.default.contents(atPath: path) else { return }
+        let half = data.suffix(BoxMemoryLog.maxBytes / 2)
+        // From the first whole line on.
+        guard let newline = half.firstIndex(of: 0x0a) else { return }
+        try? writeAtomically(String(decoding: half[half.index(after: newline)...], as: UTF8.self), to: path)
     }
 }

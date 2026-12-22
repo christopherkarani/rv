@@ -46,7 +46,7 @@ enum MCPGlanceRun {
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch gather(environment, project: MCPRun.projectURL(project), rvExecutable: MCPExecutable.currentPath()) {
         case .failure(let failure):
-            try ctx.fail("rv mcp: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let input):
             let palette = ctx.appearance == .robot ? colorOffPalette : ctx.appearance.palette
             ctx.writeStdout(MCPGlance.text(MCPGlance.glance(input, home: environment.home), palette: palette))

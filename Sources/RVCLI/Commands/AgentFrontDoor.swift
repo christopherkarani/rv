@@ -147,6 +147,52 @@ enum BoxAgentFrontDoor {
         }
     }
 
+    /// Codex starts a detached app-server from its home, which the cage
+    /// never lets run ("failed to spawn detached app-server process");
+    /// in the cage it runs without one.
+    /// Codex before the daemon (0.142) refuses the flag, so it is added
+    /// only when `knowsNoDaemon` says this Codex lists it.
+    static func cageArguments(
+        agent: String, wall: BoxWall, arguments: [String], knowsNoDaemon: () -> Bool = codexKnowsNoDaemon
+    ) -> [String] {
+        guard agent == "codex", wall == .cage, arguments.contains("--no-daemon") == false, knowsNoDaemon()
+        else { return arguments }
+        return ["--no-daemon"] + arguments
+    }
+
+    /// Whether the Codex on PATH lists `--no-daemon` in its help (at most
+    /// two seconds; no answer is no).
+    static func codexKnowsNoDaemon() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["codex", "--help"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        do { try process.run() } catch { return false }
+        let finished = DispatchSemaphore(value: 0)
+        let text = Locked(Data())
+        DispatchQueue.global().async {
+            text.set(output.fileHandleForReading.readDataToEndOfFile().prefix(256 * 1024))
+            finished.signal()
+        }
+        guard finished.wait(timeout: .now() + 2) == .success else {
+            process.terminate()
+            return false
+        }
+        process.waitUntilExit()
+        return String(decoding: text.value, as: UTF8.self).contains("--no-daemon")
+    }
+
+    /// This window's folder is gone and its shell names none: rv cannot
+    /// tell which project is meant.
+    static func folderGone(agent: String) -> BoxRefusal {
+        BoxRefusal(
+            why: "This window's folder no longer exists, so rv can't tell which project to box.",
+            fix: "cd into the project folder, then run rv \(agent) again")
+    }
+
     /// `rv claude …` as the `rv box` words it stands for.
     static func boxWords(agent: String, arguments: [String]) -> [String] {
         [agent, "--"] + arguments
@@ -162,13 +208,37 @@ enum BoxAgentFrontDoor {
         try BoxRun.refuse(BoxPlan.linuxHostRefusal)
         #else
         let started = ContinuousClock.now
+        // `rv claude --linux` (and --mac, --verbose, --profile) are rv's own
+        // words, never the agent's: rv's own lines have named them.
+        var arguments = arguments
         var linux = linux
+        var mac = mac
+        var verbose = verbose
+        var profile = profile
+        let own = BoxAgentFlags.take(arguments)
+        arguments = own.rest
+        linux = linux || own.linux
+        mac = mac || own.mac
+        verbose = verbose || own.verbose
+        profile = profile ?? own.profile
+        var line: InkLiveLine?
+        var steps: BoxStartSteps?
+        defer { line?.stop() }
         var signedIn = false
         var firstStart = false
         var summary: BoxStartSummary?
-        if mac == false, let directory = BoxRun.canonical(FileManager.default.currentDirectoryPath),
-            let home = BoxRun.passwdHome()
-        {
+        // A window whose folder rv replaced (an older box's mount over the
+        // project, since taken down) has no current folder; the shell's
+        // PWD still names the project. rv works there, as `rv box` does,
+        // instead of skipping the micro-VM check and landing in the cage.
+        let directory = BoxRun.workingDirectory(
+            current: FileManager.default.currentDirectoryPath, shellPWD: CLIProcess.environment()["PWD"],
+            resolve: BoxRun.canonical)
+        if mac == false, directory == nil { try BoxRun.refuse(folderGone(agent: word)) }
+        if let directory, BoxRun.canonical(FileManager.default.currentDirectoryPath) != directory {
+            FileManager.default.changeCurrentDirectoryPath(directory)
+        }
+        if mac == false, let directory, let home = BoxRun.passwdHome() {
             let found = projectRoot(
                 agent: word, directory: directory, home: BoxRun.canonical(home.rawValue),
                 hasGitEntry: { FileManager.default.fileExists(atPath: $0 + "/.git") })
@@ -181,12 +251,18 @@ enum BoxAgentFrontDoor {
                 isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
             // Never set up on this machine: setup runs itself first.
             await AgentFirstSetup.runIfNeeded(home: home, palette: palette)
-            // One line once the box is up (`BoxStartLine`); `--verbose`
-            // keeps the header and every step.
-            if verbose {
-                FileHandle.standardError.write(Data(BoxFrontDoorLines.header(
-                    agent: word, project: project, home: BoxRun.canonical(home.rawValue), palette: palette).utf8))
-            }
+            // From here until the agent draws, the live region is always on
+            // screen; anything said or asked steps it aside first.
+            let live = InkLiveLine.start(
+                BoxStartSteps.checkingMac, palette: palette, isTerminal: isatty(STDERR_FILENO) == 1)
+            line = live
+            let ink = Ink(palette)
+            let shownProject = DisplayedText.field(BoxPlan.displayPath(project, home: BoxRun.canonical(home.rawValue)))
+            let stepLines = BoxStartSteps(
+                line: live, ink: ink, header: BoxStartSteps.header(agent: word, shownPath: shownProject, ink: ink))
+            steps = stepLines
+            stepLines.begin("Mac", InkLiveRow(BoxStartSteps.checkingMac))
+            let macBegan = ContinuousClock.now
             // Counted while the rest starts; the line takes it when ready.
             let keys = BoxKeyCount.start(project: project)
             let requested: BoxWall? = linux ? .linux : nil
@@ -198,34 +274,94 @@ enum BoxAgentFrontDoor {
             let choice = wall(
                 requested: requested, preflight: preflight,
                 macOnly: MacOnlyProject.scan(project: URL(fileURLWithPath: project, isDirectory: true)))
-            for line in frontDoorLines(choice: choice, preflight: preflight, verbose: verbose, palette: palette) {
-                FileHandle.standardError.write(Data(line.utf8))
+            let macSeconds = BoxRun.seconds(since: macBegan)
+            for text in frontDoorLines(choice: choice, preflight: preflight, verbose: verbose, palette: palette) {
+                live.say(text)
             }
             linux = choice.wall == .linux
-            try confirmLargeCopy(project: project, agent: word, home: home)
+            arguments = cageArguments(agent: word, wall: choice.wall, arguments: arguments)
+            // These can ask a question (a large copy, a first sign-in, an
+            // MCP confirmation): the spinner steps aside while they run.
+            live.pause()
+            do {
+                try confirmLargeCopy(project: project, agent: word, home: home)
+            } catch {
+                live.stop()
+                throw error
+            }
+            let wiringBegan = ContinuousClock.now
             let wired = wireLogins(
                 agent: word, wall: choice.wall, project: project, profile: profile, home: home, verbose: verbose)
             firstStart = wired.signedIn
             signedIn = true
+            if BoxAgentLogin(agentName: word) == .codex {
+                let environment = SecretsEnvironment.live(home: home)
+                var refused = false
+                if case .success(let configuration) = SecretsRun.configuration(environment) {
+                    refused = LoginCodexChatGPT.refused(configuration: configuration, environment: environment)
+                }
+                if let refusal = LoginCodexChatGPT.codexRefusal(held: wired.held, refused: refused) {
+                    live.stop()
+                    try BoxRun.refuse(refusal)
+                }
+            }
             let agent = BoxAgentLogin(agentName: word)
-            if agent == .opencode, let line = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
-                FileHandle.standardError.write(Data(line.utf8))
+            if agent == .opencode, let text = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
+                FileHandle.standardError.write(Data(text.utf8))
             }
+            if choice.wall == .linux, let agent, let text = BoxSkillsLine.once(
+                agent: agent, hostHome: home.rawValue,
+                configDirectory: SecretsEnvironment.live(home: home).configDirectory, palette: palette)
+            {
+                FileHandle.standardError.write(Data(text.utf8))
+            }
+            let keysSeconds = BoxRun.seconds(since: wiringBegan)
+            func facts(servers: [String]) -> BoxStartSummary {
+                startSummary(
+                    agent: word, wall: choice.wall, held: wired.held, servers: servers, keys: keys,
+                    started: started, project: project, directory: directory, home: BoxRun.canonical(home.rawValue))
+            }
+            // Any question has been asked: the header, then what is done.
+            live.resume()
+            stepLines.showHeader()
+            if choice.wall == .linux {
+                stepLines.done("Mac", BoxStartSteps.macDetail, seconds: macSeconds, short: "ready for boxes")
+            } else {
+                stepLines.drop("Mac")
+            }
+            let keyFacts = facts(servers: [])
+            let keyCount = keyFacts.logins + (keyFacts.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            stepLines.done(
+                "Keys", BoxStartLine.keysDetail(keyFacts, keys: keyCount), seconds: keysSeconds,
+                short: BoxStartLine.keysDetail(keyFacts, keys: keyCount, short: true))
+            // The pickup only asks in a window of its own: its spinner stays,
+            // and a line it says lands above the rows.
+            let mcpBegan = ContinuousClock.now
+            var off: [String] = []
             if choice.wall == .linux, let agent {
-                await BoxMCPPickup.run(
+                stepLines.begin("MCP", InkLiveRow("picking up your MCP servers"))
+                off = await BoxMCPPickup.run(
                     environment: MCPEnvironment.live(home: home), agent: agent, palette: palette,
-                    say: { FileHandle.standardError.write(Data($0.utf8)) })
+                    say: { text in
+                        live.say(text.replacingOccurrences(of: "\n", with: "\r\n"))
+                        live.resume()
+                    })
             }
-            summary = startSummary(
-                agent: word, wall: choice.wall, held: wired.held,
-                servers: choice.wall == .linux ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : [],
-                keys: keys, started: started, project: project, directory: directory,
-                home: BoxRun.canonical(home.rawValue))
+            let mcpSeconds = BoxRun.seconds(since: mcpBegan)
+            let bridged = choice.wall == .linux
+                ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : []
+            let final = facts(servers: bridged.filter { off.contains($0) == false })
+            summary = final
+            if let servers = BoxStartLine.serversDetail(final, wall: choice.wall) {
+                stepLines.done("MCP", servers, seconds: mcpSeconds)
+            } else {
+                stepLines.drop("MCP")
+            }
         }
         try await BoxRun.run(
             linux: linux, mac: mac, profile: profile, captured: boxWords(agent: word, arguments: arguments),
             verbose: verbose, presentation: signedIn ? .frontDoor(firstStart: firstStart, summary: summary) : .asked,
-            offerSignIn: signedIn == false)
+            offerSignIn: signedIn == false, line: line, steps: steps)
         #endif
     }
 }
@@ -257,12 +393,12 @@ extension BoxAgentFrontDoor {
         switch BoxClaudeLoginHost.forgetHeldToken(environment: SecretsEnvironment.live(home: home)) {
         case .success(true):
             let detail = "Claude now signs in inside the box"
-            say("\(palette.allow)\(CommandVocabulary.Glyph.done.rawValue)\(palette.reset) Removed the Claude token rv kept  "
-                + (palette.colorsEnabled ? "\(palette.muted)\(detail)\(palette.reset)" : detail) + "\n")
+            let ink = Ink(palette)
+            say("\(ink.done) Removed the Claude token rv kept  " + ink.detail(detail) + "\n")
         case .success(false):
             break
         case .failure(let failure):
-            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv auth logout claude\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) rv could not remove the Claude token an earlier rv kept: \(failure.message). Remove it: rv auth claude logout\n")
         }
     }
 
@@ -280,14 +416,19 @@ extension BoxAgentFrontDoor {
         case .success(let ensured):
             configuration = ensured
         case .failure(let failure):
-            say("rv: git in the box has no token: \(failure.message)\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) Git in the box has no token: \(failure.message)\n")
             guard case .success(let loaded) = SecretsRun.configuration(environment) else { return [] }
             configuration = loaded
         }
         guard case .success(let policy) = RuntimeResourcePolicyStore.load(from: environment.configDirectory) else {
             return []
         }
-        let account = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory)
+        // Codex itself stops at a refused sign-in (`codexRefusal`): no
+        // "starts without it" line first.
+        let account = agent == .codex || agent == .opencode
+            ? LoginCodexChatGPT.account(
+                configuration: configuration, environment: environment, sayRefused: agent != .codex, say: say)
+            : nil
         // Pi: every key rv holds that Pi can use, each its own secret.
         let piKeys = agent == .pi
             ? ((try? ProviderCatalog.shipped.get()).map { PiProviders.heldSecrets(configuration: configuration, catalog: $0) } ?? [])
@@ -301,12 +442,55 @@ extension BoxAgentFrontDoor {
             if verbose, let line = wiring.line { say("  " + line + "\n") }
             return held
         case .failure(let failure):
-            say("rv: the box starts without your logins: \(failure.message)\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) The box starts without your logins: \(failure.message)\n")
             return []
         }
     }
 }
 #endif
+
+/// rv's own flags at the front of `rv claude …`: `--linux`, `--mac`,
+/// `--verbose` and `--profile <id>` are taken by rv (in any order, before
+/// the agent's own words); everything from the first other word, or after
+/// `--`, goes to the agent unchanged. `rv claude -- --linux` hands the agent
+/// a literal `--linux`.
+enum BoxAgentFlags {
+    struct Taken: Equatable {
+        var linux = false
+        var mac = false
+        var verbose = false
+        var profile: String?
+        var rest: [String] = []
+    }
+
+    static func take(_ words: [String]) -> Taken {
+        var taken = Taken()
+        var index = 0
+        while index < words.count {
+            let word = words[index]
+            switch word {
+            case "--linux": taken.linux = true
+            case "--mac": taken.mac = true
+            case "--verbose": taken.verbose = true
+            case "--profile" where index + 1 < words.count:
+                taken.profile = words[index + 1]
+                index += 1
+            case "--":
+                taken.rest = Array(words[(index + 1)...])
+                return taken
+            default:
+                if word.hasPrefix("--profile="), word.count > "--profile=".count {
+                    taken.profile = String(word.dropFirst("--profile=".count))
+                } else {
+                    taken.rest = Array(words[index...])
+                    return taken
+                }
+            }
+            index += 1
+        }
+        return taken
+    }
+}
 
 /// One agent's front door command. They differ only in their name.
 protocol BoxAgentCommand: AsyncParsableCommand {
@@ -317,8 +501,17 @@ protocol BoxAgentCommand: AsyncParsableCommand {
 extension BoxAgentCommand {
     func run() async throws {
         guard Task.isCancelled == false else { throw ExitCode(130) }
-        let arguments = agentArguments.first == "--" ? Array(agentArguments.dropFirst()) : agentArguments
-        try await BoxAgentFrontDoor.run(agent: Self.agent, arguments: arguments)
+        // `--` stays: `BoxAgentFlags` reads it as "the rest is the agent's".
+        do {
+            try await BoxAgentFrontDoor.run(agent: Self.agent, arguments: agentArguments)
+        } catch let error as ValidationError {
+            // A refusal from below says its words in rv ink; the parser's
+            // usage block ("Usage: rv <subcommand>") never follows it.
+            guard error.message.isEmpty == false else { throw ExitCode.failure }
+            let refusal = BoxStartFailure.refusal(error.message)
+            BoxRun.writeRefusal(refusal)
+            throw ExitCode(refusal.exitCode)
+        }
     }
 }
 
@@ -375,7 +568,7 @@ extension HelpCatalog {
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
                 HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions, which Claude in the micro-VM gets from its settings instead; Codex: --dangerously-bypass-approvals-and-sandbox; OpenCode: --auto). Pi has no prompts; it starts with --offline, so it never calls pi.dev. rv's box is the wall. A mode you pass yourself wins"),
                 HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
-                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth login codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth logout claude signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv auth login pi). Pi's /login signs in inside the box"),
+                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth codex|agy login). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth claude logout signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv auth pi login). Pi's /login signs in inside the box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),
                 HelpRow(name: "platform", description: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
             ]),

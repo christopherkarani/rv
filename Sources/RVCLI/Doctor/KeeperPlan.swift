@@ -21,6 +21,9 @@ enum KeeperHeal: Equatable, Sendable {
     /// A box volume mounted over a folder with no box: `hdiutil detach`,
     /// never forced, nothing deleted.
     case detachVolume(device: String)
+    /// Box VMs an earlier rv left on with no helper: SIGTERM each hold,
+    /// read again first; nothing is attached and the disks stay.
+    case stopVMs([DoctorVMOn])
 
     /// The healed line: `Put Claude Code's hook back · proved`.
     var healedWords: String {
@@ -33,6 +36,7 @@ enum KeeperHeal: Equatable, Sendable {
             helpers.count == 1 ? "Stopped 1 old box helper" : "Stopped \(helpers.count) old box helpers"
         case .restartJudge: "Restarted the judge pool"
         case .detachVolume: "Detached the box volume · nothing deleted"
+        case .stopVMs(let vms): vms.count == 1 ? "Turned off 1 box VM · files kept" : "Turned off \(vms.count) box VMs · files kept"
         }
     }
 }
@@ -140,6 +144,14 @@ enum KeeperPlan {
                 needs.append(KeeperItem(
                     check: "box-helper-open", words: "A box helper from an older rv has a box open", heal: nil))
             }
+        }
+        // 19 Dec (box-ending design, choice 8): box VMs an earlier rv left
+        // on are rv's to tidy, with one history line.
+        if model.vmsLeftOn.isEmpty == false {
+            let count = model.vmsLeftOn.count == 1 ? "A box VM" : "\(model.vmsLeftOn.count) box VMs"
+            heals.append(KeeperItem(
+                check: "box-vm-left-on", words: "\(count) from an earlier rv stayed on with nobody in it",
+                heal: .stopVMs(model.vmsLeftOn)))
         }
         for check in model.checks {
             if let action = check.action, mayHeal(action, tier: check.tier) {

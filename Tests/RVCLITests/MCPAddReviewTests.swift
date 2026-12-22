@@ -147,7 +147,7 @@ struct MCPAddReviewTests {
             ✕ ~/.cursor/mcp.json changed since you confirmed; no host was rewritten
               already in mcp.json: github
               already in \(SecretKeychain.storeName): GITHUB_PERSONAL_ACCESS_TOKEN
-            → rv mcp add cursor
+            > rv mcp add cursor
             """)
         #expect(fixture.text(".cursor/mcp.json") == later)
     }
@@ -173,7 +173,7 @@ struct MCPAddReviewTests {
             Issue.record("add rewrote a file that changed after the owner confirmed it")
             return
         }
-        #expect(failure.message == "✕ ~/.cursor/mcp.json changed since you confirmed; nothing rewritten\n→ rv mcp add cursor")
+        #expect(failure.message == "✕ ~/.cursor/mcp.json changed since you confirmed; nothing rewritten\n> rv mcp add cursor")
         #expect(fixture.text(".cursor/mcp.json") == replacement)
         // Stopped before the import wrote anything.
         #expect(FileManager.default.fileExists(atPath: MCPAddTests.mcpJSON(fixture).path) == false)

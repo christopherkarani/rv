@@ -42,6 +42,25 @@ public struct UndoManifest: Sendable, Equatable, Codable {
     public var paths: [String]
     public var tally: UndoTally
     public var notes: [String]
+    /// For `outside`: where the agent worked when the write ran, its
+    /// repository root or else its folder. `rv undo` offers the copy
+    /// there, not everywhere. Nil in copies made before it was kept.
+    public var scope: String? = nil
+}
+
+extension UndoManifest {
+    /// Whether `rv undo` run in `cwd` (inside `repository`, if any) offers
+    /// this copy: a repository's copies there, and a copy of files outside
+    /// any repository where the agent worked when it was made (or below
+    /// that folder, outside a repository). An older outside copy that
+    /// recorded no scope is offered only outside a repository.
+    public func isOffered(repository: String?, cwd: String) -> Bool {
+        if repoRoot.isEmpty == false { return repository != nil && repoRoot == repository }
+        guard let scope else { return repository == nil }
+        let here = UndoKeeper.realPath(repository ?? cwd) ?? (repository ?? cwd)
+        if here == scope { return true }
+        return repository == nil && here.hasPrefix(scope.hasSuffix("/") ? scope : scope + "/")
+    }
 }
 
 /// The owner-only store of kept copies: `<root>/<id>/manifest.json`, and

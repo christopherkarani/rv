@@ -19,7 +19,7 @@ enum SafetyRun {
         if level == .normal {
             // Normal is looser than strict: from an agent, a proposal.
             let route = try await LoosenRoute.ownerOrProposal(
-                .safetyNormal, summary: summary, command: "safety", propose: propose)
+                .safetyNormal, summary: summary, propose: propose)
             guard case .owner(let checked) = route else { return false }
             authorization = checked
         } else {
@@ -50,7 +50,7 @@ struct Safety: AsyncParsableCommand {
         let home = try CommandContext.requireHome(command: "safety")
         if let raw = level {
             guard let parsed = SafetyLevel(rawValue: raw) else {
-                try CommandContext.fail("rv safety: expected normal or strict\n")
+                try CommandContext.failError("expected normal or strict")
             }
             do {
                 guard try await SafetyRun.set(parsed, home: home, propose: propose) else { return }
@@ -62,9 +62,9 @@ struct Safety: AsyncParsableCommand {
                 try ConfigChangeRefusal.fail(command: "safety", unrecorded)
             } catch OwnerConfigWriteError.unreadable {
                 try CommandContext.fail(
-                    ConfigUnreadableRefusal.message(prefix: "rv safety"), exitCode: ConfigUnreadableRefusal.exitCode)
+                    ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
             } catch {
-                try CommandContext.fail("rv safety: could not write config\n")
+                try CommandContext.failError("could not write config")
             }
             CommandContext.writeStdout(parsed.rawValue + "\n")
             return

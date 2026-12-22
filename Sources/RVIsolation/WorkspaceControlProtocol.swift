@@ -154,9 +154,9 @@ struct WorkspaceRuntimeFact: Sendable, Equatable {
     var hookHost: String?
     var running: Bool
     var terminal: Bool
-    var rows: Int?
-    var columns: Int?
+    var rows: Int?, columns: Int?
     var inputOwner: Bool
+    var backend: RuntimeIsolationBackend? = nil, subscribed = false  // WorkspaceHostSelfEnd reads these
 }
 
 struct WorkspaceOwnerCredential: Sendable, Equatable {

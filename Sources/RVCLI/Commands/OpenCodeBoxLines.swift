@@ -23,7 +23,7 @@ enum OpenCodeBoxLines {
         let files = pluginOff(project: project, read: read)
         guard files.isEmpty == false else { return nil }
         let text = "rv's plugin is off in this project (\(files.joined(separator: ", "))) · the box still holds"
-        return "  " + (palette.colorsEnabled ? "\(palette.silver)\(text)\(palette.reset)" : text) + "\n"
+        return "  " + Ink(palette).detail(text) + "\n"
     }
 
     /// A regular file's bytes, at most 1 MiB, no link followed: a project

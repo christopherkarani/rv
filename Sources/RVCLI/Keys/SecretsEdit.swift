@@ -103,7 +103,7 @@ enum SecretsEditRun {
                 "\(CommandVocabulary.Glyph.stopped.rawValue) That would leave \(DisplayedText.field(name)) with no rules, "
                     + "which allows any method and path. Nothing changed.\n", 1)
         case .invalid(let reason):
-            return ("rv secrets edit: \(reason)\n", 1)
+            return (CLIErrorLine.text(reason), 1)
         }
     }
 
@@ -208,7 +208,7 @@ enum SecretsEditRun {
         case .success(let value): fresh = value
         }
         guard fresh.before == planned.before else {
-            CommandContext.writeStderr("rv secrets edit: \(DisplayedText.field(name))'s rules changed while you were asked; nothing was saved. Run it again.\n")
+            CommandContext.writeStderr(CLIErrorLine.text("\(DisplayedText.field(name))'s rules changed while you were asked; nothing was saved. Run it again"))
             return 1
         }
         let written = ConfigChangeAudit.$authorization.withValue(authorization) {
@@ -216,7 +216,7 @@ enum SecretsEditRun {
         }
         if case .failure(let error) = written {
             let failure = SecretsRun.failure(error)
-            CommandContext.writeStderr("rv secrets edit: \(failure.message)\n")
+            CommandContext.writeStderr(CLIErrorLine.text(failure.message))
             return failure.exitCode
         }
         guard let saved = fresh.updated.secret(named: name) else { return 1 }
@@ -225,7 +225,7 @@ enum SecretsEditRun {
     }
 
     private static func load(_ secrets: SecretsEnvironment) -> Result<SecretsConfiguration, CommandFailure> {
-        SecretsRun.configuration(secrets).mapError { CommandFailure("rv secrets edit: \($0.message)\n", exitCode: $0.exitCode) }
+        SecretsRun.configuration(secrets).mapError { CommandFailure(CLIErrorLine.text($0.message), exitCode: $0.exitCode) }
     }
 
     /// `rv secrets set NAME --allow …` on a key rv already keeps, other than
@@ -242,8 +242,9 @@ enum SecretsEditRun {
             return nil
         }
         let rules = allow.map { "--allow \(quoted($0))" }.joined(separator: " ")
-        return "rv secrets set: \(DisplayedText.field(name)) is already defined. Change its rules with:\n"
-            + "\(CommandVocabulary.Glyph.next.rawValue) \(CommandVocabulary.Command.secrets.invocation) edit \(DisplayedText.field(name)) \(rules)\n"
+        return CLIErrorLine.text(
+            "\(DisplayedText.field(name)) is already defined", label: "Change its rules with:",
+            commands: ["\(CommandVocabulary.Command.secrets.invocation) edit \(DisplayedText.field(name)) \(rules)"])
     }
 
     /// `"POST /graphql"` as v6 writes it; anything a shell reads inside

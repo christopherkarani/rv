@@ -98,6 +98,98 @@ struct BoxVMHomeStagingTests {
         #expect(FileManager.default.fileExists(atPath: "\(fixture.host)/\(Self.token)") == false)
     }
 
+    /// A box stopped before its disks were flushed left homes with copied
+    /// skills, rv's manifest and OpenCode's service.json as zero bytes;
+    /// OpenCode then refused every later start. The repair takes those
+    /// out (so the copy writes them again) and nothing the agent wrote.
+    @Test func repairDropsZeroFilledCopiesAndLeavesTheAgentsFiles() throws {
+        let made = FileManager.default.temporaryDirectory.appendingPathComponent("rv-home-repair-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: made) }
+        // The script leaves alone anything reached through a link, and
+        // macOS's /var is one: the real path, as pwd -P gives it.
+        let real = try #require(realpath(made.path, nil))
+        let root = URL(fileURLWithPath: String(cString: real), isDirectory: true)
+        free(real)
+        let stage = root.appendingPathComponent("stage")
+        let home = root.appendingPathComponent("home")
+        let outside = root.appendingPathComponent("outside")
+        func put(_ base: URL, _ path: String, _ data: Data) throws {
+            let file = base.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file)
+        }
+        let zeros = Data(repeating: 0, count: 64)
+        let skill = Data("# rv skill\n".utf8)
+        for path in ["copied/skills/rv/SKILL.md", "copied/notes.md", "copied/empty.md", "copied/link/x.md", "copied/blank.md"] {
+            try put(stage, path, path.hasSuffix("empty.md") ? Data() : skill)
+        }
+        try put(home, "skills/rv/SKILL.md", zeros)
+        try put(home, "notes.md", Data("the agent's own\n".utf8))
+        try put(home, "empty.md", Data())
+        try put(home, "blank.md", Data())
+        try put(home, "mine.bin", zeros)
+        try put(home, ".cache/rv/home-manifest", zeros)
+        try put(home, ".config/opencode/service.json", zeros)
+        try put(outside, "x.md", zeros)
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("link"), withDestinationURL: outside)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", BoxHomeStage.repairScript, "rv-home-repair", stage.path, home.path]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+
+        func exists(_ base: URL, _ path: String) -> Bool {
+            FileManager.default.fileExists(atPath: base.appendingPathComponent(path).path)
+        }
+        #expect(exists(home, "skills/rv/SKILL.md") == false)
+        #expect(exists(home, "blank.md") == false)
+        #expect(exists(home, ".cache/rv/home-manifest") == false)
+        #expect(exists(home, ".config/opencode/service.json") == false)
+        #expect(exists(home, "notes.md"))
+        #expect(exists(home, "empty.md"))
+        #expect(exists(home, "mine.bin"))
+        #expect(exists(outside, "x.md"))
+        let token = String(repeating: "a", count: 32)
+        #expect(BoxHomeStage.repairArguments(token: token, home: "/home/rv")?.suffix(2)
+            == ["\(BoxHomeStage.guestDirectory)/\(token)", "/home/rv"])
+        #expect(BoxHomeStage.repairArguments(token: "short", home: "/home/rv") == nil)
+    }
+
+    /// rv's stand-in Codex login from an earlier launch goes when this
+    /// launch stages none; a login Codex made itself, or one this launch
+    /// stages, stays (20 Dec: a refused sign-in made Codex send the stale
+    /// stand-in to ChatGPT and say "log out and sign in again").
+    @Test func repairDropsAStaleCodexStandInOnly() throws {
+        let made = FileManager.default.temporaryDirectory.appendingPathComponent("rv-home-repair-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: made) }
+        let real = try #require(realpath(made.path, nil))
+        let root = URL(fileURLWithPath: String(cString: real), isDirectory: true)
+        free(real)
+        let standIn = Data(#"{"tokens":{"access_token":"e30.e30.\#(CodexChatGPTLogin.placeholderSignature)"}}"#.utf8)
+        func run(staged: Bool, home contents: Data) throws -> Bool {
+            let stage = root.appendingPathComponent("stage-\(UUID().uuidString)")
+            let home = root.appendingPathComponent("home-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: home.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+            try contents.write(to: home.appendingPathComponent(".codex/auth.json"))
+            try FileManager.default.createDirectory(at: stage.appendingPathComponent("owned/.codex"), withIntermediateDirectories: true)
+            if staged { try standIn.write(to: stage.appendingPathComponent("owned/.codex/auth.json")) }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", BoxHomeStage.repairScript, "rv-home-repair", stage.path, home.path]
+            try process.run()
+            process.waitUntilExit()
+            #expect(process.terminationStatus == 0)
+            return FileManager.default.fileExists(atPath: home.appendingPathComponent(".codex/auth.json").path)
+        }
+        #expect(try run(staged: false, home: standIn) == false)
+        #expect(try run(staged: true, home: standIn))
+        #expect(try run(staged: false, home: Data(#"{"tokens":{"access_token":"eyJreal.body.sig"}}"#.utf8)))
+    }
+
     @Test func tokensAndPathsTheGuestCopyReads() {
         #expect(BoxHomeStage.isToken(BoxHomeStage.newToken()))
         #expect(BoxHomeStage.newToken() != BoxHomeStage.newToken())

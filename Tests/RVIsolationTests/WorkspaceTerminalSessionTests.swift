@@ -272,6 +272,142 @@ struct WorkspaceTerminalSessionTests {
         )
     }
 
+    // MARK: Held first screen and the output pump
+
+    /// Everything written to a pipe, read on a thread of its own.
+    private final class Collected: Sendable {
+        private let data = Mutex(Data())
+
+        init(_ fd: Int32) {
+            Thread { [self] in
+                var chunk = [UInt8](repeating: 0, count: 16 * 1024)
+                while true {
+                    let count = read(fd, &chunk, chunk.count)
+                    if count <= 0 { break }
+                    self.data.withLock { $0.append(contentsOf: chunk[0..<count]) }
+                }
+            }.start()
+        }
+
+        func withLock<T>(_ body: (Data) -> T) -> T { data.withLock { body($0) } }
+    }
+
+    private static func collect(_ fd: Int32) -> Collected { Collected(fd) }
+
+    /// `rv pi` drew its first screen at ~150 KB/s while rv showed Ready.
+    /// The session used to sleep through that pause, the 64 KB stream
+    /// queue filled and the window was dropped as "fell behind". Now the
+    /// hold keeps reading: 800 KB arrive, nothing is lost, nothing reaches
+    /// the terminal until the pause ends, and then all of it in order.
+    @Test func holdKeepsReadingPastTheStreamQueueAndReleasesInOrder() throws {
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        let received = Self.collect(ends[0])
+        let pump = TerminalOutputPump(fd: ends[1])
+        pump.pause()
+        let chunks = (0..<200).map { index in Data(repeating: UInt8(index % 251), count: 4_096) }
+        var reads = chunks.enumerated().map { index, bytes in
+            Self.event(.output(sequence: Int64(index + 1), bytes: bytes))
+        }
+        let ended = WorkspaceTerminalSession.hold(
+            seconds: 0.3,
+            next: { _ in
+                guard reads.isEmpty == false else {
+                    usleep(5_000)
+                    return .success(.waiting)
+                }
+                return reads.removeFirst()
+            },
+            runtime: Self.runtime, shown: { $0 }, pump: pump)
+
+        #expect(ended == nil)
+        #expect(reads.isEmpty)
+        #expect(pump.waiting == 200 * 4_096)
+        #expect(received.withLock { $0.isEmpty })
+        pump.resume()
+        #expect(pump.finish() == .written)
+        close(ends[1])
+        #expect(waitUntil(seconds: 5) { received.withLock { $0.count } == 200 * 4_096 })
+        #expect(received.withLock { $0 } == chunks.reduce(Data(), +))
+        close(ends[0])
+    }
+
+    /// An agent that quits while Ready shows: the exit ends the hold and
+    /// goes back to the session, after its last bytes.
+    @Test func holdReturnsAnExitThatCameMeanwhile() throws {
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        let received = Self.collect(ends[0])
+        let pump = TerminalOutputPump(fd: ends[1])
+        pump.pause()
+        var reads = [
+            Self.event(.output(sequence: 1, bytes: Data("bye".utf8))),
+            Self.event(.exited(3)),
+            Self.event(.output(sequence: 2, bytes: Data("never".utf8))),
+        ]
+        let ended = WorkspaceTerminalSession.hold(
+            seconds: 5, next: { _ in reads.removeFirst() }, runtime: Self.runtime, shown: { $0 }, pump: pump)
+        #expect(ended == .exited(3))
+        #expect(reads.count == 1)
+        #expect(pump.finish() == .written)
+        close(ends[1])
+        #expect(waitUntil(seconds: 5) { received.withLock { $0 } == Data("bye".utf8) })
+        close(ends[0])
+    }
+
+    /// The hold passes bytes through the same filter as the session (start
+    /// notes, Claude's resume lines) and stops at the stream's own
+    /// overflow notice.
+    @Test func holdFiltersAndStopsAtAnOverflowNotice() throws {
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        let received = Self.collect(ends[0])
+        let pump = TerminalOutputPump(fd: ends[1])
+        var reads = [
+            Self.event(.output(sequence: 1, bytes: Data("abc".utf8))),
+            Self.event(.overflow),
+        ]
+        let ended = WorkspaceTerminalSession.hold(
+            seconds: 5, next: { _ in reads.removeFirst() }, runtime: Self.runtime,
+            shown: { Data($0.reversed()) }, pump: pump)
+        #expect(ended == .failed(.fellBehind))
+        #expect(pump.finish() == .written)
+        close(ends[1])
+        #expect(waitUntil(seconds: 5) { received.withLock { $0 } == Data("cba".utf8) })
+        close(ends[0])
+    }
+
+    /// Past its limit the pump says the window is behind instead of
+    /// growing without bound.
+    @Test func pumpSaysFullPastItsLimit() throws {
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        let received = Self.collect(ends[0])
+        let pump = TerminalOutputPump(fd: ends[1], limit: 10)
+        pump.pause()
+        #expect(pump.send(Data(repeating: 1, count: 8)) == .queued)
+        #expect(pump.send(Data(repeating: 2, count: 8)) == .full)
+        #expect(pump.send(Data()) == .queued)
+        #expect(pump.finish() == .written)
+        close(ends[1])
+        #expect(waitUntil(seconds: 5) { received.withLock { $0 } == Data(repeating: 1, count: 8) })
+        close(ends[0])
+    }
+
+    /// `rv workspace run -- yes | head -1`: once a write fails, the next
+    /// send says the output is closed.
+    @Test func pumpReportsAClosedReader() throws {
+        var ends: [Int32] = [-1, -1]
+        try #require(pipe(&ends) == 0)
+        close(ends[0])
+        try #require(fcntl(ends[1], F_SETNOSIGPIPE, 1) == 0)
+        let pump = TerminalOutputPump(fd: ends[1])
+        #expect(pump.send(Data("y\n".utf8)) == .queued)
+        #expect(waitUntil(seconds: 5) { pump.send(Data("y".utf8)) == .closed })
+        #expect(pump.finish() == .failed(errno: EPIPE))
+        close(ends[1])
+    }
+
     private func waitUntil(seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {

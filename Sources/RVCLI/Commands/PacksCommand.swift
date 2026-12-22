@@ -51,6 +51,13 @@ struct Packs: AsyncParsableCommand {
         func run() async throws {
             let ctx = CommandContext.current(command: "packs", format: format)
             let home = try ctx.requireHome()
+            // Bare `rv packs` is `rv protect`'s view (choice 10 of the
+            // approved protect mockup); flags keep the catalog tree.
+            if ctx.explicitRobot == false, all == false, verbose == false, enabledOnly == false,
+               category == nil, search == nil {
+                try await ProtectScreen(ctx: CommandContext.current(command: "protect", format: format)).overview(home: home)
+                return
+            }
             // Always load the full snapshot; filtering is local so JSON and pretty share the same view.
             let full = try PacksFacade.list(home: home, enabledOnly: false)
             if (try? PacksConfigStore.load(home: home)) == nil {
@@ -238,7 +245,7 @@ extension Packs {
             do {
                 probe = try PackProbe.current(home: ctx.home)
             } catch {
-                try ctx.fail("rv: the bundled packs cannot be read. Run rv doctor.\n")
+                try ctx.failError("the bundled packs cannot be read. Run rv doctor.")
             }
             if let refused = CustomPacksFacade.refusal(for: id, home: ctx.home) {
                 try emitRefused(refused, ctx: ctx)
@@ -246,9 +253,9 @@ extension Packs {
             }
             guard let packID = PackID(validating: id), let runs = probe.runExamples(of: packID) else {
                 let ids = probe.packIDs.map(\.rawValue)
-                var text = "rv: no pack is named \(DisplayedText.field(id))."
+                var text = "No pack is named \(DisplayedText.field(id))."
                 if let near = PacksConfigStore.nearestSelection(to: id, in: ids) { text += " Did you mean \(near)?" }
-                try ctx.fail(text + " rv packs --all lists every pack.\n")
+                try ctx.failError(text, label: "Every pack:", commands: ["rv packs --all"])
             }
             let enabled = ctx.home.map { EvaluationWorld.walkedPackIDs(home: $0).ids } ?? dayOnePackIDs
             let turnOn = enabled.contains(packID) ? nil : ProtectTurnOn.command(packID, home: ctx.home)
@@ -264,7 +271,7 @@ extension Packs {
             do {
                 trial = try CustomPacksFacade.tryFile(path: id, home: ctx.home)
             } catch {
-                try ctx.fail("rv: the bundled packs cannot be read. Run rv doctor.\n")
+                try ctx.failError("the bundled packs cannot be read. Run rv doctor.")
             }
             switch trial {
             case .failure(let problem):
@@ -417,7 +424,9 @@ private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async 
         return
     }
     guard let authorization = try await packsOffAuthorization(
-        "disable packs \(ids.joined(separator: ", "))", packs: ids, command: "packs disable", propose: propose)
+        "disable packs \(ids.joined(separator: ", "))",
+        sheet: ids.count == 1 ? "turn off the \(ids[0]) protection" : "turn off \(ids.count) protections",
+        packs: ids, command: "packs disable", propose: propose)
     else {
         return
     }
@@ -437,10 +446,10 @@ private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async 
 /// check; nothing changes
 /// here and no prompt is raised.
 func packsOffAuthorization(
-    _ summary: String, packs: [String], command: String, propose: Bool = false
+    _ summary: String, sheet: String? = nil, packs: [String], command: String, propose: Bool = false
 ) async throws -> String? {
     if propose == false, LoosenRoute.isOwnerTerminal() {
-        return try await OwnerConfirmation.require(summary)
+        return try await OwnerConfirmation.require(summary, sheet: sheet)
     }
     // A category or preset is expanded now and filed as one proposal that
     // names every pack in it by exact id: the owner approves exactly those
@@ -451,13 +460,13 @@ func packsOffAuthorization(
     } catch PacksCommandError.unknownID(let token) {
         try CommandContext.fail("unknown pack id: \(DisplayedText.field(token.rawValue))\n")
     } catch {
-        try CommandContext.fail("rv \(command): the bundled packs cannot be read. Run rv doctor.\n")
+        try CommandContext.failError("the bundled packs cannot be read", label: "See why:", commands: ["rv doctor"])
     }
     guard ids.isEmpty == false else { return nil }
     let change: PolicyLoosen = ids.count == 1
         ? .packOff(pack: ids[0].rawValue)
         : .packsOff(packs: ids.map(\.rawValue))
-    _ = try await LoosenRoute.propose(change, command: command)
+    _ = try await LoosenRoute.propose(change)
     return nil
 }
 
@@ -480,12 +489,12 @@ func preflightPackMutation(ids: [String], enabling: Bool = true) throws {
 func failPackMutation(_ error: PacksCommandError, home: HomeDirectory) throws -> Never {
     switch error {
     case .unknownSelection(let name, let suggestion):
-        var text = "rv: no pack, category or preset is named \(DisplayedText.field(name))."
+        var text = "No pack, category or preset is named \(DisplayedText.field(name))."
         if let suggestion { text += " Did you mean \(suggestion)?" }
-        try CommandContext.fail(text + " rv packs --all lists every pack.\n")
+        try CommandContext.failError(text, label: "Every pack:", commands: ["rv packs --all"])
     case .configInvalid(let problems):
         let file = DisplayedText.field(PacksConfigStore.configURL(home: home).path)
-        let lines = ["rv: [packs] has lines rv does not read, so nothing was changed:"]
+        let lines = ["\(CommandVocabulary.Glyph.stopped.rawValue) [packs] has lines rv does not read, so nothing was changed:"]
             + problems.flatMap { $0.lines(file: file) }
         try CommandContext.fail(lines.joined(separator: "\n") + "\n")
     case .unknownID(let token):
@@ -496,7 +505,7 @@ func failPackMutation(_ error: PacksCommandError, home: HomeDirectory) throws ->
         try CommandContext.fail(
             "\(PacksConfigStore.configURL(home: home).path) cannot be read; every bundled pack is enforced until you fix or remove it\n")
     case .wouldLoosen:
-        try CommandContext.fail("rv: that change would turn a pack off, which needs the owner; nothing changed.\n")
+        try CommandContext.failError("that change would turn a pack off, which needs the owner; nothing changed.")
     case .customPackRefused(let problem):
         try CommandContext.fail(CustomPackText.refusedChange(problem))
     case .packNotFound, .configUnwritable:

@@ -90,6 +90,12 @@ public enum DoctorCheckAction: Equatable, Sendable {
     case prepareAgentImage(reference: String, version: String)
     /// Restart the judge pool through launchd.
     case restartJudge
+    /// Rename folders rv set aside for a box that is gone back to their old
+    /// names, each only while nothing is there (never deletes).
+    case putBackFolders([DoctorPutBack])
+    /// Turn off box micro-VMs an earlier rv left on with no box helper
+    /// (SIGTERM to each `rv-microvm hold`, read again first; disks stay).
+    case stopVMs([DoctorVMOn])
 
     /// The tier its yes belongs to.
     public var tier: DoctorFixTier {
@@ -106,6 +112,10 @@ public enum DoctorCheckAction: Equatable, Sendable {
             count == 1 ? "Clear 1 old box image file" : "Clear \(count) old box image files"
         case .prepareAgentImage(_, let version): "Download the agent image \(version)"
         case .restartJudge: "Restart the judge pool"
+        case .putBackFolders(let folders):
+            folders.count == 1 ? "Put 1 folder back where it was" : "Put \(folders.count) folders back where they were"
+        case .stopVMs(let vms):
+            vms.count == 1 ? "Turn off 1 box VM left on" : "Turn off \(vms.count) box VMs left on"
         }
     }
 }

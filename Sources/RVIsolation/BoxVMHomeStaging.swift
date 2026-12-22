@@ -58,8 +58,8 @@ extension BoxAgentLaunchStaging {
         } else {
             BoxVMHomecoming.recordNextBaseline(layout: layout, boxRoot: workspace)
         }
-        // Every agent's Mac-only servers: Claude's stand-ins go on its
-        // command line, Codex's, Antigravity's and OpenCode's into the staged home.
+        // Every agent's Mac-only servers: their stand-ins go into the
+        // staged home (Claude's in a file its command line names).
         let bridge = BoxMCPBridge.ensure(
             project: workspace, hostHome: hostHome, agent: agent, preferredPort: BoxWarmPorts.read(layout: layout)?.mcp)
         let token = BoxHomeStage.newToken()

@@ -2,9 +2,27 @@ import Testing
 import RVTheme
 @testable import RVCLI
 
-@Test func cliAppearance_ciForcesRobot_evenWhenTTYWouldBePretty() {
+/// The one look (2026-12-20): CI gets the words a person sees, without
+/// colour. JSON comes only from --json / --robot.
+@Test func cliAppearance_ciGetsWordsWithoutColour() {
     let appearance = CLIAppearance.resolve(
         probe: operatorProbe(ci: true, stdoutIsTTY: true),
+        requested: .automatic
+    )
+    #expect(appearance == .pretty(colorOffPalette))
+}
+
+@Test func cliAppearance_aPipeGetsWordsWithoutColour() {
+    let appearance = CLIAppearance.resolve(
+        probe: operatorProbe(stdoutIsTTY: false),
+        requested: .automatic
+    )
+    #expect(appearance == .pretty(colorOffPalette))
+}
+
+@Test func cliAppearance_jsonFlagIsRobotEvenOnATerminal() {
+    let appearance = CLIAppearance.resolve(
+        probe: operatorProbe(json: true, stdoutIsTTY: true),
         requested: .automatic
     )
     #expect(appearance == .robot)

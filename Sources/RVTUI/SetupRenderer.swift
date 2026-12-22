@@ -19,7 +19,7 @@ public struct SetupRenderer: FrameRenderer {
         }
         if let status = model.statusLine, status.isEmpty == false {
             let tick = status.hasPrefix("✓")
-                ? paint("✓", slot: palette.allow.isEmpty ? palette.heading : palette.allow, reset: palette.reset)
+                ? Ink(palette).good("✓")
                   + String(status.dropFirst())
                 : status
             lines.append(tick)
@@ -47,7 +47,7 @@ public struct SetupRenderer: FrameRenderer {
         if let index = model.spinnerIndex {
             let frames = setupCeremonySpinnerFrames
             let glyph = frames[index % frames.count]
-            spin = paint(glyph, slot: palette.heading, reset: palette.reset) + " "
+            spin = Ink(palette).name(glyph) + " "
         } else {
             spin = ""
         }
@@ -61,16 +61,15 @@ public struct SetupRenderer: FrameRenderer {
         // Horizontal rules read thinner than full block █ / ░.
         let fill = String(repeating: "━", count: filled)
         let track = String(repeating: "─", count: empty)
-        let paintedFill = paint(fill, slot: palette.heading, reset: palette.reset)
-        let paintedTrack = paint(track, slot: palette.muted, reset: palette.reset)
+        let paintedFill = Ink(palette).name(fill)
+        let paintedTrack = Ink(palette).detail(track)
         return paintedFill + paintedTrack
     }
 
     private func row(_ slot: SetupSlotView, palette: Palette) -> String {
         let filled = slot.kind == .wired
         let mark = filled ? "•" : "◦"
-        let ink = filled ? palette.heading : palette.muted
-        let painted = paint(mark, slot: ink, reset: palette.reset)
+        let painted = filled ? Ink(palette).name(mark) : Ink(palette).detail(mark)
         var line = "\(painted)  \(slot.host.displayName)"
         if let clause = slot.clause, clause.isEmpty == false {
             line += "  \(clause)"

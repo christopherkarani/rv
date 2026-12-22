@@ -33,7 +33,7 @@ struct PolicyDocumentTOMLErrorTests {
         #expect(found.fix == "use one of: deny, ask, allow")
         #expect(found.lines(file: "c.toml") == [
             #"✕ c.toml:5  verdict "block" is not a verdict"#,
-            "→ use one of: deny, ask, allow",
+            "> use one of: deny, ask, allow",
         ])
     }
 
@@ -74,7 +74,7 @@ struct PolicyDocumentTOMLErrorTests {
         #expect(found.line == nil)
         #expect(found.key == "schema_version")
         #expect(found.fix == "add schema_version = 1 as the first line")
-        #expect(found.lines(file: "p.toml") == ["✕ p.toml  schema_version is missing", "→ add schema_version = 1 as the first line"])
+        #expect(found.lines(file: "p.toml") == ["✕ p.toml  schema_version is missing", "> add schema_version = 1 as the first line"])
     }
 
     @Test func missingVerdict_pointsAtTheRuleHeader() throws {

@@ -10,6 +10,7 @@ import Testing
 @testable import RVCLI
 import ArgumentParser
 import RVHooks
+import RVIsolation
 
 private func withDoctorHome(
     _ body: (URL, OwnedPaths, DoctorEnvironment) throws -> Void
@@ -71,7 +72,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(outcome.stdout.contains("Pi") && outcome.stdout.contains("missing"))
         #expect(outcome.stdout.contains("OpenCode") && outcome.stdout.contains("missing"))
         #expect(outcome.stdout.contains("Claude") && outcome.stdout.contains("missing"))
-        #expect(outcome.stdout.contains("→  rv setup"))
+        #expect(outcome.stdout.contains(">  rv setup"))
         #expect(outcome.stdout.contains("safety normal"))
         #expect(outcome.stdout.contains("block ledger on"))
         #expect(outcome.stdout.contains("judge  off · opt in with judge.mode"))
@@ -104,7 +105,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("wired"))
         #expect(outcome.stdout.contains("file-tool"))
-        #expect(outcome.stdout.contains("→  rv setup    Wire Grok") == false)
+        #expect(outcome.stdout.contains(">  rv setup    Wire Grok") == false)
     }
 }
 
@@ -444,7 +445,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("occupied"))
         #expect(outcome.stdout.contains("rv setup --force"))
-        #expect(outcome.stdout.contains("→  rv setup    Wire Grok") == false)
+        #expect(outcome.stdout.contains(">  rv setup    Wire Grok") == false)
         #expect(try String(contentsOfFile: paths.grokHook, encoding: .utf8) == foreign)
     }
 }
@@ -466,7 +467,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("broken"))
-        #expect(outcome.stdout.contains("→  rv setup"))
+        #expect(outcome.stdout.contains(">  rv setup"))
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("wired") == false)
     }
 }
@@ -601,7 +602,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("absent-file"))
-        #expect(outcome.stdout.contains("→  rv setup"))
+        #expect(outcome.stdout.contains(">  rv setup"))
         #expect(FileManager.default.fileExists(atPath: paths.grokHook) == false)
     }
 }
@@ -623,7 +624,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 
         #expect(outcome.exitCode == 1)
         #expect(outcome.stdout.contains("disabled core.git"))
-        #expect(outcome.stdout.contains("→  rv packs enable core.git"))
+        #expect(outcome.stdout.contains(">  rv packs enable core.git"))
         #expect(outcome.stdout.contains("missing core.git") == false)
     }
 }
@@ -1078,20 +1079,62 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(quiet.stdout.contains("Workspaces") == false)
         #expect(found.exitCode == quiet.exitCode)
         #expect(found.stdout.contains("1 unfinished session · 0 stranded images · 2 unattached image files"))
-        #expect(found.stdout.contains("→  rv workspace leftovers"))
+        #expect(found.stdout.contains(">  rv workspace leftovers"))
         #expect(robot.stdout.contains(#""leftovers":{"applicable":true,"sessions":1,"stranded_images":0,"unattached_image_files":2}"#))
     }
 }
 
 @Test func doctor_liveLeftoversProbeMatchesThePlatform() {
 #if os(macOS)
-    guard case .summary = DoctorEnvironment.liveLeftovers(probe: .init(sessions: { 0 }, disk: { (0, 0, []) })) else {
+    guard case .summary = DoctorEnvironment.liveLeftovers(
+        probe: .init(sessions: { [] }, disk: { (0, 0, []) }, parked: { [] })) else {
         Issue.record("macOS doctor summarizes leftovers")
         return
     }
 #else
     #expect(DoctorEnvironment.liveLeftovers() == .notApplicable)
 #endif
+}
+
+/// A parked folder reads as a command takes it, with its day when not today.
+@Test func doctor_parkedFoldersReadFromHome() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = Date(timeIntervalSince1970: 1_797_000_000)
+    let july = Date(timeIntervalSince1970: 1_783_987_200)
+    let shown = DoctorEnvironment.parked(
+        [
+            ParkedSavedFolder(path: "/Users/c/.rv-saved-2E52", modified: july),
+            ParkedSavedFolder(path: "/Volumes/w/.rv-saved-AB", modified: now),
+            ParkedSavedFolder(path: "/Users/c/code/.rv-saved-CD", modified: nil),
+        ], home: "/Users/c", now: now, calendar: calendar)
+    #expect(shown == [
+        DoctorParkedFolder(path: "~/.rv-saved-2E52", since: "14 Jul"),
+        DoctorParkedFolder(path: "/Volumes/w/.rv-saved-AB"),
+        DoctorParkedFolder(path: "~/code/.rv-saved-CD"),
+    ])
+}
+
+/// 19 Dec: a folder whose old name rv knows and is free carries the
+/// put-back; a taken one shows its old name but stays the person's.
+@Test func doctor_parkedFoldersKnowWhereTheyWere() {
+    let now = Date(timeIntervalSince1970: 1_797_000_000)
+    let shown = DoctorEnvironment.parked(
+        [
+            ParkedSavedFolder(path: "/Users/c/.rv-saved-2E52", modified: nil, original: "/Users/c/rv_test", originalFree: true),
+            ParkedSavedFolder(path: "/Users/c/.rv-saved-AB", modified: nil, original: "/Users/c/site", originalFree: false),
+        ], home: "/Users/c", now: now)
+    #expect(shown == [
+        DoctorParkedFolder(
+            path: "~/.rv-saved-2E52", was: "~/rv_test",
+            putBack: DoctorPutBack(saved: "/Users/c/.rv-saved-2E52", original: "/Users/c/rv_test")),
+        DoctorParkedFolder(path: "~/.rv-saved-AB", was: "~/site"),
+    ])
+    var model = KeeperPlanTests.model()
+    model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0, parked: shown))
+    let plan = DoctorRepairPlan.plan(model)
+    #expect(plan?.oneYes == [.putBackFolders([DoctorPutBack(saved: "/Users/c/.rv-saved-2E52", original: "/Users/c/rv_test")])])
+    #expect(plan?.items.last == "Put 1 folder back where it was")
 }
 
 @Test func doctor_modeWordUsesTheVocabulary() {

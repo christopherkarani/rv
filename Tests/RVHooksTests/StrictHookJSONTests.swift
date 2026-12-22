@@ -110,7 +110,7 @@ struct StrictHookJSONTests {
         })
         let wire = await hookWire(host: .claude, stdin: payload, world: world)
         #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))
-        #expect(wire.stdout.contains("could not read"))
+        #expect(wire.stdout.contains("couldn't read this request"))
     }
 
     /// A missing event no longer reads as foreign on the event-gated hosts:

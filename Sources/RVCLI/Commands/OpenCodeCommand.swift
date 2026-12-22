@@ -8,13 +8,13 @@ enum OpenCodeRun {
     /// persistent workspace host for the project, and streams one
     /// host-owned terminal until the runtime exits.
     static let isolationNotice =
-        "rv opencode: runs on the persistent workspace host. Writes stay in the workspace. Reads include that workspace and the system locations needed to start programs. Public HTTPS goes through the RV proxy; direct public and LAN connections are denied. Signals to processes outside the sandbox are denied. On Linux this launch is refused until the kernel backend enforces those limits. Limits: \(AcceptedRuntimeLimits.line)\n"
+        "OpenCode runs on the persistent workspace host. Writes stay in the workspace. Reads include that workspace and the system locations needed to start programs. Public HTTPS goes through the RV proxy; direct public and LAN connections are denied. Signals to processes outside the sandbox are denied. On Linux this launch is refused until the kernel backend enforces those limits. Limits: \(AcceptedRuntimeLimits.line)\n"
 
     /// No profile is implicit: without one the host stages no credentials
     /// and provider auth fails inside the cage. Warn instead of failing so
     /// keyless runs (local models, `--help`) keep working.
     static let missingProfileWarning =
-        "rv opencode: no --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
+        "No --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
 
     static func resolveExecutable(
         _ explicit: String?,
@@ -35,10 +35,12 @@ enum OpenCodeRun {
         return .failure(.executableUnavailable)
     }
 
-    /// Boxed by default takes `rv opencode` through `rv box opencode`. An
-    /// explicit `--executable` or `--workspace` keeps the launch as typed.
+    /// `rv opencode` is a front door like `rv claude`: it starts in a box
+    /// whatever `rv box default` says (that setting only decides the review
+    /// on the way out). Only an explicit `--executable` or `--workspace`
+    /// keeps the old workspace launch as typed (B11-B13).
     static func startsBoxed(executable: String?, workspace: String?, home: HomePath?) -> Bool {
-        executable == nil && workspace == nil && BoxDefaultSetting.isOn(home: home)
+        executable == nil && workspace == nil
     }
 
     private static func usableExecutable(_ path: String) -> String? {
@@ -76,14 +78,22 @@ struct OpenCode: AsyncParsableCommand {
         // Linux neither applies, and a missing opencode is not the reason.
         throw ValidationError(ContainedRuntimeRefusal.message)
         #else
-        let arguments = agentArguments.first == "--" ? Array(agentArguments.dropFirst()) : agentArguments
         if OpenCodeRun.startsBoxed(executable: executable, workspace: workspace, home: CLIProcess.home()) {
-            // Boxed by default: the agent front door, like `rv claude`. The
-            // wall choice, the keys rv holds as stand-ins, rv's plugin in the
-            // box and the review on the way home are the box's.
-            try await BoxAgentFrontDoor.run(agent: "opencode", arguments: arguments, profile: resourceProfile)
+            // The agent front door, like `rv claude`. The wall choice, the
+            // keys rv holds as stand-ins, rv's plugin in the box and the
+            // review on the way home are the box's. `--` stays for
+            // `BoxAgentFlags`.
+            do {
+                try await BoxAgentFrontDoor.run(agent: "opencode", arguments: agentArguments, profile: resourceProfile)
+            } catch let error as ValidationError {
+                guard error.message.isEmpty == false else { throw ExitCode.failure }
+                let refusal = BoxStartFailure.refusal(error.message)
+                BoxRun.writeRefusal(refusal)
+                throw ExitCode(refusal.exitCode)
+            }
             return
         }
+        let arguments = agentArguments.first == "--" ? Array(agentArguments.dropFirst()) : agentArguments
         FileHandle.standardError.write(Data(OpenCodeRun.isolationNotice.utf8))
         let project = workspace ?? CLIProcess.workspacePath()
         let command: OpenCodePreparedCommand

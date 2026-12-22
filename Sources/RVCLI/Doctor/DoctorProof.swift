@@ -49,8 +49,11 @@ enum DoctorHookEntrypoints {
                 hook["command"]?.string?.hasSuffix(" hook --host \(host.rawValue)") == true
             }
         case .pi, .opencode, .openclaw, .hermes:
+            // An earlier rv's adapter (setup reads it as wired while its rv
+            // runs) is proved through the rv it names, as the agent runs it.
             guard let text = String(data: adapter, encoding: .utf8),
-                  let rv = (try? HostAdapterResources.load(for: host))?.bakedRvPath(in: text),
+                  let resource = try? HostAdapterResources.load(for: host),
+                  let rv = resource.bakedRvPath(in: text) ?? resource.earlierRvPath(in: text),
                   rv.hasPrefix("/"), rv.contains("\\") == false, rv.contains("\"") == false
             else { return nil }
             return HookEntrypoint(host: host, invocation: .argv([rv, "hook", "--host", host.rawValue]))

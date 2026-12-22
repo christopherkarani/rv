@@ -55,6 +55,7 @@ import Testing
             "host-antigravity-auth",
             "home-rv-config",
             "org-key-private",
+            "host-opencode-mcp-auth",
         ]
     )
     let reason = "Access to a sensitive path is not allowed."
@@ -84,6 +85,7 @@ import Testing
     #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/rv-keys/org-key.private")?.pattern == "org-key-private")
     #expect(SecretPathCatalog.dayOne.firstMatch(of: "/Volumes/usb/org-key.private")?.category == .credentials)
     #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/rv-keys/org-key.pub") == nil)
+    #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/.local/share/opencode/mcp-auth.json")?.pattern == "host-opencode-mcp-auth")
 }
 
 @Test func secretPathCatalog_matchesHomeAliasesAndNewHostSecrets() {

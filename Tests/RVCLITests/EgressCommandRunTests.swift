@@ -24,9 +24,9 @@ struct EgressCommandRunTests {
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: out) {
             var command = try EgressApprove.parse([id])
-            await #expect(throws: ExitCode(2)) { try await command.run() }
+            await #expect(throws: ExitCode(77)) { try await command.run() }
         }
-        #expect(out.stderr == "rv egress approve: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
+        #expect(out.stderr == "✕ Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal.\n")
     }
 
     @Test func approve_robotRefused() async throws {
@@ -37,7 +37,7 @@ struct EgressCommandRunTests {
             var command = try EgressApprove.parse(["--robot", id])
             await #expect(throws: ExitCode(2)) { try await command.run() }
         }
-        #expect(out.stderr == "rv egress approve: --json/--robot refused\n")
+        #expect(out.stderr == "✕ --json/--robot refused.\n")
     }
 
     @Test func approve_authFailed() async throws {
@@ -50,7 +50,7 @@ struct EgressCommandRunTests {
             var command = try EgressApprove.parse([id])
             await #expect(throws: ExitCode(EX_NOPERM)) { try await command.run() }
         }
-        #expect(out.stderr == "rv egress approve: device-owner authentication required\n")
+        #expect(out.stderr == "✕ Device-owner authentication required.\n")
     }
 
     @Test func deny_requiresTTY() async throws {
@@ -59,9 +59,9 @@ struct EgressCommandRunTests {
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: out) {
             var command = try EgressDeny.parse([id, "--reason", "tracker"])
-            await #expect(throws: ExitCode(2)) { try await command.run() }
+            await #expect(throws: ExitCode(77)) { try await command.run() }
         }
-        #expect(out.stderr == "rv egress deny: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
+        #expect(out.stderr == "✕ Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal.\n")
     }
 
     @Test func deny_robotRefused() async throws {
@@ -72,7 +72,7 @@ struct EgressCommandRunTests {
             var command = try EgressDeny.parse(["--json", id, "--reason", "tracker"])
             await #expect(throws: ExitCode(2)) { try await command.run() }
         }
-        #expect(out.stderr == "rv egress deny: --json/--robot refused\n")
+        #expect(out.stderr == "✕ --json/--robot refused.\n")
     }
 
     @Test func deny_authFailed() async throws {
@@ -85,7 +85,7 @@ struct EgressCommandRunTests {
             var command = try EgressDeny.parse([id, "--reason", "tracker"])
             await #expect(throws: ExitCode(EX_NOPERM)) { try await command.run() }
         }
-        #expect(out.stderr == "rv egress deny: device-owner authentication required\n")
+        #expect(out.stderr == "✕ Device-owner authentication required.\n")
     }
 
     @Test func approve_missingHomeStillExit1() async throws {
@@ -94,6 +94,6 @@ struct EgressCommandRunTests {
             var command = try EgressApprove.parse(["abc"])
             await #expect(throws: ExitCode(1)) { try await command.run() }
         }
-        #expect(out.stderr == "rv egress approve: HOME is not set\n")
+        #expect(out.stderr == "✕ HOME is not set, so rv cannot find its folder.\n")
     }
 }

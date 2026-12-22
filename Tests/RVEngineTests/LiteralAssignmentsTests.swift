@@ -109,6 +109,48 @@ struct LiteralAssignmentsTests {
         #expect(resolved("X=/tmp/a; echo \"$(echo '$X')\" $Xy") == "X=/tmp/a; echo \"$(echo '$X')\" $Xy")
     }
 
+    /// A quoted-delimiter heredoc is data bash never expands: the names
+    /// around it resolve, its body and terminator come back unchanged.
+    @Test(
+        "resolves around a quoted heredoc",
+        arguments: [
+            ("B=~/.local/bin; $B/rv log > /tmp/x.json; python3 -I - <<'EOF'\nimport json\nprint(1)\nEOF",
+             "B=~/.local/bin; /home/u/.local/bin/rv log > /tmp/x.json; python3 -I - <<'EOF'\nimport json\nprint(1)\nEOF"),
+            ("M=~/.claude/p/memory; cat > $M/a.md <<'E'\n# x = $M\nit's\nE\nls $M",
+             "M=~/.claude/p/memory; cat > /home/u/.claude/p/memory/a.md <<'E'\n# x = $M\nit's\nE\nls /home/u/.claude/p/memory"),
+            ("O=/tmp/o; python3 - <<\"PY\" > $O/r.txt\nX=1\n\nPY\nwc -l $O/r.txt",
+             "O=/tmp/o; python3 - <<\"PY\" > /tmp/o/r.txt\nX=1\n\nPY\nwc -l /tmp/o/r.txt"),
+            ("O=/tmp/o\ncat <<-'E' > $O/t\n\tline\n\tE\nrm -f $O/t",
+             "O=/tmp/o\ncat <<-'E' > /tmp/o/t\n\tline\n\tE\nrm -f /tmp/o/t"),
+        ]
+    )
+    func resolvesAroundQuotedHeredoc(raw: String, expected: String) {
+        #expect(resolved(raw) == expected)
+    }
+
+    @Test(
+        "a heredoc that can assign keeps the names",
+        arguments: [
+            // The shell expands an unquoted body: `${X:=v}` assigns.
+            "X=/tmp/a; cat <<E\n${X:=/}\nE\nrm -rf $X",
+            "X=/tmp/a; read X <<'E'\n/\nE\nrm -rf $X",
+            "X=/tmp/a; mapfile -t X <<'E'\n/\nE\nrm -rf $X",
+            "X=/tmp/a; source /dev/stdin <<'E'\nX=/\nE\nrm -rf $X",
+            "X=/tmp/a; . /dev/stdin <<'E'\nX=/\nE\nrm -rf $X",
+            "X=/tmp/a; eval \"$(cat)\" <<'E'\nX=/\nE\nrm -rf $X",
+            "f() { read X; }; X=/tmp/a; f <<'E'\n/\nE\nrm -rf $X",
+            "X=/tmp/a; while read X; do :; done <<'E'\n/\nE\nrm -rf $X",
+            // A second heredoc stays unread.
+            "X=/tmp/a; cat <<'E'\nx\nE\nread X <<'F'\n/\nF\nrm -rf $X",
+            // No terminator: bash reads to the end.
+            "X=/tmp/a; cat <<'E'\nrm -rf $X",
+        ]
+    )
+    func heredocThatCanAssign(raw: String) {
+        let out = resolved(raw)
+        #expect(out.contains("rm -rf /tmp/a") == false, "\(raw) -> \(out)")
+    }
+
     @Test("a tilde value needs a home")
     func tildeNeedsHome() {
         #expect(resolved("X=~/a; cat $X", home: nil) == "X=~/a; cat $X")

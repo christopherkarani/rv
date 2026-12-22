@@ -1,45 +1,44 @@
 import RVDomain
 import Foundation
 
-// MARK: - The stop card (launch, two voices)
+// MARK: - The stop card (one plain stop, no asks)
 //
-// A rule's stop speaks twice. The person reads a short card:
+// Every stop rv sends reads the same on every surface, like other command guards:
 //
 //     ✕ Stopped · throws away changes you haven't committed
+//       git reset --hard origin/main
 //
 //       Safer  git stash
 //              sets them aside; git stash pop brings them back
-//       You    rv unlock 7f3a2c  runs it once; rv keeps a copy first
+//       You    meant it? run it yourself, in your terminal
 //
-// The agent reads instructions: don't retry a variant, a safe move it can
-// run now, and how to ask the owner:
+// The agent reads the same card, with the safer command on one line, and
+// one sentence after it: don't retry or reword it, run the safer command,
+// or tell the owner.
 //
-//     rv stopped this: it throws away changes you haven't committed.
-//     Do now:  git stash  (sets them aside; git stash pop brings them back)
-//     If Chris wants it: ask them to run  rv unlock 7f3a2c,
-//              then wait with  rv wait 7f3a2c  and run it once.
+//     ✕ Stopped · throws away changes you haven't committed
+//       git reset --hard origin/main
+//       Safer  git stash  (sets them aside; git stash pop brings them back)
+//     Don't retry it or reword it. Run the safer command, or tell Chris
+//     what you needed. Only Chris can run the original, in their own terminal.
 //
-// Claude Code and Cursor show each its own text. Every other host shows
-// one text to both, so it gets the agent's text with the person's `You`
-// line last (`StopCard.sharedText`). The headline says the harm in plain
-// words (pack `harm`, or a fact rv reads off the command itself); the rule
-// id moves behind `rv why`. Facts come only from the command rv already
-// holds, redacted: never a network call, never a disk read.
+// There is no ask, no unlock code and no `--always` in the free product:
+// a person who meant it runs it in their own terminal. Claude Code and
+// Cursor show each voice to its reader; every other host shows the
+// agent's text to both (`StopCard.sharedText`). The headline says the harm
+// in plain words (pack `harm`, or a fact rv reads off the command itself);
+// the rule id never shows on a stop, only on `rv why`. Facts come only from
+// the command rv already holds, redacted: never a network call, never a
+// disk read.
 
 /// What the person may do about one stop.
 public enum StopCardStep: Sendable, Equatable {
-    /// An unlock code: run it once.
-    case unlock(AllowOnceUnlockCode)
-    /// An earlier code for the same command is still waiting.
-    case earlierCode
-    /// The ask is waiting in the RV app (macOS).
-    case approveInRV
+    /// They run it themselves, in their own terminal.
+    case runYourself
     /// One rv repair command the owner runs (`rv doctor`).
     case ownerRuns(String)
-    /// No code was minted for this ask: the owner runs it themselves.
-    case runYourself
-    /// A pinned stop: no unlock exists. `personLine` is the person's
-    /// step ("trust it? run it yourself, in your terminal").
+    /// The rule's own words for the person and the agent ("meant it? git
+    /// fetch, check, then push it yourself").
     case pinned(personLine: String, agentLine: String)
     /// Nothing anyone should do (`rm -rf ~`). `provedAtInstall`: rv's
     /// setup proved this exact stop.
@@ -54,6 +53,8 @@ public struct StopCard: Sendable, Equatable {
     public var headline: String
     /// Whether `headline` is a harm (`it <harm>` reads as a sentence).
     public var headlineIsHarm: Bool
+    /// The command (redacted first line) or the file path, or nil.
+    public var subject: String?
     /// One fact rv read off the command, or nil.
     public var fact: String?
     /// A command the agent may run now, vetted to pass rv, or nil.
@@ -71,242 +72,189 @@ public struct StopCard: Sendable, Equatable {
     public var step: StopCardStep
     /// How far the rule may be taken past rv.
     public var reach: StopReach
-    /// The rule that stopped it (`--always` is offered by rule).
+    /// The rule that stopped it (for logs and `rv why`, never shown here).
     public var rule: RuleID
-    /// Whether an unlocked run keeps an undo copy first.
-    public var keepsCopy: Bool
     /// The third-try note, or nil.
     public var again: String?
     public var owner: OwnerName
-
-    /// The person's card.
-    public var personText: String {
-        var lines = [headlineLine]
-        if let fact { lines.append("  " + fact) }
-        lines.append("")
-        if let safer {
-            lines.append("  " + cardLabel("Safer") + safer)
-            if let saferNote { lines.append("  " + cardLabel("") + saferNote) }
-        }
-        let you = youLines
-        lines.append("  " + cardLabel("You") + you[0])
-        for line in you.dropFirst() { lines.append("  " + cardLabel("") + line) }
-        return lines.joined(separator: "\n")
-    }
 
     /// `✕ Stopped · <harm>`.
     public var headlineLine: String {
         "\(CommandVocabulary.Glyph.stopped.rawValue) \(verdict) · \(headline)"
     }
 
-    /// The agent's instructions.
+    /// The head of the card: headline, command, fact.
+    var headLines: [String] {
+        var lines = [headlineLine]
+        if let subject, subject.isEmpty == false { lines.append("  " + subject) }
+        if let fact { lines.append("  " + fact) }
+        return lines
+    }
+
+    /// The person's card.
+    public var personText: String {
+        var lines = headLines
+        lines.append("")
+        if let safer {
+            lines.append("  " + cardLabel("Safer") + safer)
+            if let saferNote { lines.append("  " + cardLabel("") + saferNote) }
+        }
+        lines.append("  " + cardLabel("You") + youLine)
+        return lines.joined(separator: "\n")
+    }
+
+    /// The agent's text: the same card, the safer command on one line, and
+    /// one sentence.
     public var agentText: String {
         agentLines.joined(separator: "\n")
     }
 
-    /// For a host that shows one text to both: the card's headline and fact
-    /// (so the person reads what happened, and the agent why), the agent's text,
-    /// then the person's step last so they still find it.
-    public var sharedText: String {
-        let you = youLines
-        var lines = [headlineLine]
-        if let fact { lines.append("  " + fact) }
-        lines += agentLines
-        lines.append(agentLabel("You:") + you[0])
-        for line in you.dropFirst() { lines.append(agentLabel("") + line) }
-        return lines.joined(separator: "\n")
-    }
+    /// For a host that shows one text to both: exactly the agent's text,
+    /// whose last sentence also tells the person what they can do.
+    public var sharedText: String { agentText }
 
-    /// The person's `You` lines, first line first.
-    public var youLines: [String] {
-        let unlock = CommandVocabulary.Alias.unlock.invocation
+    /// The person's `You` line.
+    public var youLine: String {
         switch step {
-        case .unlock(let code):
-            let once = keepsCopy ? "runs it once; rv keeps a copy first" : "runs it once"
-            let first = "\(unlock) \(code.rawValue)\(commandGap)\(once)"
-            // `--always` only where `rv unlock CODE --always` saves one
-            // (`AlwaysAllowRefusal`, through the same `StopReach`).
-            switch AlwaysAllowRefusal.refusal(for: rule) {
-            case nil:
-                return [first, "\(unlock) \(code.rawValue) --always\(commandGap)always, in this repo"]
-            case .losesWork?:
-                return [first, "no always for this one: it loses work"]
-            case .rewritesShared?:
-                return [first, "no always for this one: it rewrites a shared branch"]
-            case .some:
-                return [first]
-            }
-        case .earlierCode:
-            return ["the earlier code still works:\(commandGap)\(unlock) list"]
-        case .approveInRV:
-            return ["approve it in RV"]
-        case .ownerRuns(let command):
-            return ["run\(commandGap)\(command)"]
         case .runYourself:
-            return ["run it yourself, in your terminal"]
+            return meantItLine
+        case .ownerRuns(let command):
+            return "\(command)\(commandGap)finds and fixes it"
         case .pinned(let personLine, _):
-            return [personLine, "no unlock for this one · \(CommandVocabulary.Alias.why.invocation)"]
-        case .nothingToDo(let proved):
-            return [proved ? "nothing to do. rv tested this exact stop when it installed." : "nothing to do."]
+            return personLine
+        case .nothingToDo:
+            return "nothing to do"
         }
     }
 
     var agentLines: [String] {
-        let unlock = CommandVocabulary.Alias.unlock.invocation
-        let wait = CommandVocabulary.Command.wait.invocation
-        let name = owner.spoken
-        var lines: [String] = []
-        switch step {
-        case .pinned, .nothingToDo, .runYourself:
-            lines.append("rv stopped this. \(dontRetry)")
-        default:
-            lines.append(headlineIsHarm ? "rv stopped this: it \(headline)." : "rv stopped this: \(headline).")
-        }
-        if let again { lines.append(agentLabel("Again:") + again) }
+        var lines = headLines
         if let safer {
             if let agentFollowUp {
                 // The note speaks to the person ("Claude saves it"); the
                 // agent reads its own next step instead.
-                lines.append(agentLabel("Do now:") + safer)
-                lines.append(agentLabel("") + agentFollowUp)
+                lines.append("  " + cardLabel("Safer") + safer)
+                lines.append("  " + cardLabel("") + agentFollowUp)
             } else {
-                lines.append(agentLabel("Do now:") + safer + (saferNote.map { "\(commandGap)(\($0))" } ?? ""))
+                lines.append("  " + cardLabel("Safer") + safer + (saferNote.map { "\(commandGap)(\($0))" } ?? ""))
             }
         }
-        let tail = agentLabel("")
-        switch step {
-        case .unlock(let code):
-            if AlwaysAllowRefusal.refusal(for: rule) == nil {
-                lines.append("If you need it: ask \(name) to run\(commandGap)\(unlock) \(code.rawValue)")
-                lines.append(tail + "(once) or\(commandGap)\(unlock) \(code.rawValue) --always\(commandGap)(this repo), then")
-                lines.append(tail + "\(wait) \(code.rawValue)\(commandGap)and run it again. Don't reword it.")
-            } else {
-                lines.append("If \(name) wants it: ask them to run\(commandGap)\(unlock) \(code.rawValue),")
-                lines.append(tail + "then wait with\(commandGap)\(wait) \(code.rawValue)\(commandGap)and run it once.")
-                lines.append("Never ask for --always on this one.")
-            }
-        case .earlierCode:
-            lines.append("If you need it: \(earlierPendingUnlockLine(owner: owner)). Don't reword it.")
-        case .approveInRV:
-            lines.append("If you need it: \(approveInRVLine(owner: owner)). Don't reword it.")
-        case .ownerRuns(let command):
-            lines.append("If you need it: \(ownerRunsLine(command, owner: owner)).")
-        case .runYourself:
-            lines.append(agentLabel("\(ownerLabel):") + "only \(name) can run it, in their own terminal.")
-        case .pinned(_, let agentLine):
-            lines.append(agentLabel("\(ownerLabel):") + agentLine)
-        case .nothingToDo:
-            if let agentHint { lines.append(agentHint) }
-            lines.append("Don't ask \(name) to run this.")
-        }
+        if let again { lines.append("Again: " + again) }
+        lines.append(agentSentence)
         return lines
     }
 
-    private var ownerLabel: String { owner.firstName ?? "Owner" }
+    /// What the agent does next, in one sentence (two at most).
+    var agentSentence: String {
+        let name = owner.spoken
+        switch step {
+        case .nothingToDo:
+            let hint = agentHint.map { " " + $0 } ?? ""
+            return "\(dontRetry)\(hint) Don't ask \(name) to run this."
+        case .ownerRuns(let command):
+            return "Don't retry it yet. Ask \(name) to run\(commandGap)\(command)."
+        case .pinned(_, let agentLine):
+            return "\(dontRetry) \(capitalized(agentLine))"
+        case .runYourself:
+            if safer != nil {
+                return "\(dontRetry) Run the safer command, or tell \(name) what you needed. "
+                    + "Only \(name) can run the original, in their own terminal."
+            }
+            return "\(dontRetry) Tell \(name) what you needed. Only \(name) can run it, in their own terminal."
+        }
+    }
 }
 
-/// `Safer  `, `You    ` (7 wide, as the launch card sets it).
+/// A budget stop's headline, also the prompt refusal's words.
+public let budgetSpentHeadline = "today's budget is spent"
+
+/// What the owner types to raise today's budget.
+public let budgetRaiseCommand = "rv usage +10 today"
+
+/// The person's step when they meant it.
+public let meantItLine = "meant it? run it yourself, in your terminal"
+
+/// The agent's default "don't retry" sentence.
+public let dontRetrySentence = "Don't retry it or reword it."
+
+private func capitalized(_ text: String) -> String {
+    guard let first = text.first else { return text }
+    return first.uppercased() + text.dropFirst()
+}
+
+/// `Safer  `, `You    ` (7 wide, as the card sets it).
 func cardLabel(_ label: String) -> String {
     label + String(repeating: " ", count: max(1, 7 - label.count))
 }
 
-/// `Do now:  `, `Chris:   ` (9 wide): the agent text's label column.
-func agentLabel(_ label: String) -> String {
-    label + String(repeating: " ", count: max(1, 9 - label.count))
-}
-
 // MARK: - Composing a card
 
-/// The card for an evaluated deny of `command` (`subject` is its redacted
-/// first line; nil for a file tool's stop, which has no command).
+/// The card for an evaluated deny of `command` (nil for a file tool's
+/// stop, which has no command; the caller sets the path as its subject).
 public func stopCard(
     command: ShellCommand?,
     deny: Deny,
-    kind: StopKind,
-    unlock: AllowOnceUnlockMint?,
     voice: StopVoice,
     host: HookHost? = nil
 ) -> StopCard {
     let advice = voice.advice(deny.ruleID)
     let preview = command.map(hookDenyCommandPreview)
-    let facts = preview.flatMap { StopFacts.read(rule: deny.ruleID, preview: $0, host: host) } ?? StopFacts()
+    let facts = BuiltinRule(deny.ruleID) == .budgetSpent
+        ? StopFacts.budget(reason: deny.reason)
+        : preview.flatMap { StopFacts.read(rule: deny.ruleID, preview: $0, host: host) } ?? StopFacts()
     let reach = StopReach(rule: deny.ruleID)
     let harm = facts.harm ?? advice?.harm.map(singleLine)
     let saferRaw = voice.saferCommand(for: deny.ruleID, command: command, host: host)
     let safer = saferRaw.map(singleLine).flatMap { $0.isEmpty || namesAWayPast($0) ? nil : $0 }
     let saferNote = safer == nil ? nil : (facts.saferCommand != nil ? facts.saferNote : advice?.saferNote.map(singleLine))
-    let step = cardStep(
-        kind: kind, unlock: unlock, deny: deny, facts: facts, advice: advice, owner: voice.owner)
     return StopCard(
         verdict: CommandVocabulary.Glyph.stopped.word,
         headline: harm ?? stopWhy(deny.reason, command: command),
         headlineIsHarm: harm != nil,
+        subject: preview,
         fact: facts.fact,
         safer: safer,
         saferNote: saferNote,
         agentFollowUp: safer == nil ? nil : facts.agentFollowUp.map { $0.replacingOccurrences(of: "OWNER", with: voice.owner.spoken) },
-        dontRetry: facts.dontRetry ?? "Don't retry it or a variant of it.",
+        dontRetry: facts.dontRetry ?? dontRetrySentence,
         agentHint: facts.agentHint,
-        step: step,
+        step: cardStep(deny: deny, facts: facts, advice: advice, owner: voice.owner),
         reach: reach,
         rule: deny.ruleID,
-        keepsCopy: reach == .losesWork && deny.ruleID.pattern != "stash-clear",
         again: stopStreakNote(voice.streak),
         owner: voice.owner
     )
 }
 
-private func cardStep(
-    kind: StopKind, unlock: AllowOnceUnlockMint?, deny: Deny, facts: StopFacts, advice: StopAdvice?,
-    owner: OwnerName
-) -> StopCardStep {
+private func cardStep(deny: Deny, facts: StopFacts, advice: StopAdvice?, owner: OwnerName) -> StopCardStep {
     if let nothing = facts.nothingToDo {
         return .nothingToDo(provedAtInstall: nothing)
     }
-    switch unlock {
-    case .code(let code):
-        return .unlock(code)
-    case .earlierPending:
-        return .earlierCode
-    case nil:
-        break
-    }
-    if case .ask(let recorded) = kind {
-        #if os(macOS)
-        if recorded { return .approveInRV }
-        #else
-        _ = recorded
-        #endif
-        if let step = ownerRepairStep(in: deny.reason) { return .ownerRuns(step) }
-        return .runYourself
-    }
     if let step = ownerRepairStep(in: deny.reason) { return .ownerRuns(step) }
     let name = owner.spoken
+    let personLine = facts.pinnedPersonLine ?? pinnedPersonLine(advice?.whoActs)
     let agentLine = facts.pinnedAgentLine?.replacingOccurrences(of: "OWNER", with: name)
         ?? pinnedAgentLine(advice?.whoActs, owner: owner)
-    let personLine = facts.pinnedPersonLine ?? pinnedPersonLine(advice?.whoActs)
+    guard let personLine, let agentLine else { return .runYourself }
     return .pinned(personLine: personLine, agentLine: agentLine)
 }
 
 /// The pack's `who_acts`, which speaks to the person ("you, in your own
-/// terminal, after checking no one else pushed"), as the person's line.
-private func pinnedPersonLine(_ whoActs: String?) -> String {
-    guard let whoActs, whoActs.trimmingCharacters(in: .whitespaces).isEmpty == false else {
-        return "run it yourself, in your terminal"
-    }
+/// terminal, after checking no one else pushed"), as the person's line;
+/// nil when it adds nothing to `meantItLine`.
+private func pinnedPersonLine(_ whoActs: String?) -> String? {
+    guard let whoActs, whoActs.trimmingCharacters(in: .whitespaces).isEmpty == false else { return nil }
     let text = singleLine(whoActs)
     let lower = text.lowercased()
     guard lower == "you" || lower.hasPrefix("you,") || lower.hasPrefix("you ") else { return text }
-    let rest = String(text.dropFirst(3)).replacingOccurrences(of: "your own", with: "your")
-    return "run it yourself" + rest
+    let rest = String(text.dropFirst(3)).replacingOccurrences(of: "in your own terminal", with: "in your terminal")
+    if rest.isEmpty || rest == ", in your terminal" { return nil }
+    return "meant it? run it yourself" + rest
 }
 
 /// The same, as the agent reads it: only the owner can run it.
-private func pinnedAgentLine(_ whoActs: String?, owner: OwnerName) -> String {
-    let base = "only \(owner.spoken) can run it"
-    guard let whoActs, whoActs.trimmingCharacters(in: .whitespaces).isEmpty == false else {
-        return base + ", in their own terminal."
-    }
+private func pinnedAgentLine(_ whoActs: String?, owner: OwnerName) -> String? {
+    guard let whoActs, whoActs.trimmingCharacters(in: .whitespaces).isEmpty == false else { return nil }
     let text = singleLine(whoActs)
     let lower = text.lowercased()
     guard lower == "you" || lower.hasPrefix("you,") || lower.hasPrefix("you ") else {
@@ -314,7 +262,8 @@ private func pinnedAgentLine(_ whoActs: String?, owner: OwnerName) -> String {
     }
     let rest = String(text.dropFirst(3)).replacingOccurrences(of: "your own", with: "their own")
         .replacingOccurrences(of: "your ", with: "their ")
-    return base + rest + "."
+    if rest.isEmpty || rest == ", in their terminal" { return nil }
+    return "only \(owner.spoken) can run it" + rest + "."
 }
 
 // MARK: - Facts rv reads off the command
@@ -333,6 +282,19 @@ struct StopFacts: Sendable, Equatable {
     var pinnedAgentLine: String?
     /// Non-nil: nothing to do; true when setup proved this exact stop.
     var nothingToDo: Bool?
+
+    /// Today's budget is spent (`rv usage`). The reason carries the
+    /// amounts rvd read: `today's budget is spent · $20.03 of $20 today`.
+    /// Only the owner raises it, in their own terminal.
+    static func budget(reason: String) -> StopFacts {
+        let parts = singleLine(reason).components(separatedBy: " · ")
+        let amounts = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : nil
+        return StopFacts(
+            harm: budgetSpentHeadline,
+            fact: amounts,
+            pinnedPersonLine: "raise it yourself, in your terminal: \(budgetRaiseCommand)",
+            pinnedAgentLine: "tell OWNER today's budget is spent and where you got to, then stop. Only OWNER can raise it.")
+    }
 
     static func read(rule: RuleID, preview: String, host: HookHost?) -> StopFacts? {
         if let download = DownloadPipe(preview), rule == BuiltinRule.unwrapLimited.ruleID {
@@ -362,15 +324,24 @@ struct StopFacts: Sendable, Equatable {
         if wholeHomeTargets.contains(target) || wholeDiskTargets.contains(target) {
             return StopFacts(
                 harm: wholeHomeTargets.contains(target) ? "deletes your home folder" : "deletes everything on this computer",
-                fact: "nothing brings it back, so there's no unlock",
-                agentHint: "If you meant a folder in the project, name it: rm -rf ./build",
+                fact: "nothing brings it back",
+                agentHint: "If you meant a folder in the project, name it, like  rm -rf ./build.",
                 nothingToDo: preview == HookProof.command)
         }
         let outside = target.hasPrefix("/") || target.hasPrefix("~") || target.hasPrefix("$HOME")
             || target.hasPrefix("${HOME}") || target.hasPrefix("..")
         guard target.count <= 80, target.contains("[redacted]") == false else { return nil }
-        return StopFacts(harm: outside ? "deletes a folder outside this project" : nil, fact: target)
+        // The pack's safer command is `ls -la PATH`; name the real folder
+        // when it is plain enough to paste as it is.
+        let plain = target.unicodeScalars.allSatisfy { safeOperand.contains($0) }
+        return StopFacts(
+            harm: outside ? "deletes a folder outside this project" : nil,
+            saferCommand: plain && target.hasPrefix("-") == false ? "ls -la " + target : nil,
+            saferNote: plain ? "shows what is in it first" : nil)
     }
+
+    /// Letters a target may hold to be pasted into `ls -la` unquoted.
+    private static let safeOperand = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._/~-+@"))
 
     private static let wholeHomeTargets: Set<String> = [
         "~", "~/", "~/*", "$HOME", "$HOME/", "$HOME/*", "${HOME}", "${HOME}/", "${HOME}/*",
@@ -440,7 +411,7 @@ struct DownloadPipe: Sendable, Equatable {
             saferCommand: saveCommand,
             saferNote: "\(agentName(host)) saves it and tells you what it does",
             agentFollowUp: "then tell OWNER in 3 lines what the script does.",
-            pinnedPersonLine: "trust it? run it yourself, in your terminal",
+            pinnedPersonLine: "trust it? read it, then run it yourself",
             pinnedAgentLine: "only OWNER can run it, in their own terminal."
         )
     }

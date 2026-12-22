@@ -17,6 +17,10 @@ on:
         description: "Push to ghcr.io (off: build both platforms only)"
         type: boolean
         default: true
+      addon:
+        description: "Build an add-on from agent-image.json's addons (swift) instead of the agent image"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -28,7 +32,7 @@ concurrency:
 
 jobs:
   build:
-    name: build and push rv-agent
+    name: build and push rv-agent${{ inputs.addon && format('-{0}', inputs.addon) || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -42,12 +46,22 @@ jobs:
 
       - name: Read the manifest
         id: manifest
+        env:
+          ADDON: ${{ inputs.addon }}
         run: |
           set -euo pipefail
           manifest=Packages/rv-microvm/image/agent-image.json
-          echo "repository=$(jq -r .repository "$manifest")" >> "$GITHUB_OUTPUT"
-          echo "version=$(jq -r .version "$manifest")" >> "$GITHUB_OUTPUT"
-          Packages/rv-microvm/image/build.sh --print-args
+          if [ -n "$ADDON" ]; then
+            case "$ADDON" in *[!a-z0-9-]*) echo "bad add-on name: $ADDON" >&2; exit 1 ;; esac
+            echo "repository=$(jq -r --arg n "$ADDON" '.addons[] | select(.name == $n) | .repository' "$manifest")" >> "$GITHUB_OUTPUT"
+            echo "version=$(jq -r --arg n "$ADDON" '.addons[] | select(.name == $n) | .version' "$manifest")" >> "$GITHUB_OUTPUT"
+            echo "args=--addon $ADDON" >> "$GITHUB_OUTPUT"
+          else
+            echo "repository=$(jq -r .repository "$manifest")" >> "$GITHUB_OUTPUT"
+            echo "version=$(jq -r .version "$manifest")" >> "$GITHUB_OUTPUT"
+            echo "args=" >> "$GITHUB_OUTPUT"
+          fi
+          Packages/rv-microvm/image/build.sh ${ADDON:+--addon "$ADDON"} --print-args
 
       - name: Set up QEMU (arm64 on an x86-64 runner)
         uses: docker/setup-qemu-action@v3
@@ -67,14 +81,14 @@ jobs:
 
       - name: Build both platforms (no push)
         if: ${{ !inputs.push }}
-        run: Packages/rv-microvm/image/build.sh
+        run: Packages/rv-microvm/image/build.sh ${{ steps.manifest.outputs.args }}
 
       - name: Build and push both platforms
         id: push
         if: ${{ inputs.push }}
         run: |
           set -euo pipefail
-          out=$(Packages/rv-microvm/image/build.sh --push | tee /dev/stderr | tail -n 1)
+          out=$(Packages/rv-microvm/image/build.sh ${{ steps.manifest.outputs.args }} --push | tee /dev/stderr | tail -n 1)
           digest=$(printf '%s' "$out" | tr -d '"[:space:]')
           case "$digest" in
             sha256:[0-9a-f]*) ;;
@@ -91,7 +105,7 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           {
-            echo "### rv-agent ${VERSION}"
+            echo "### ${REPOSITORY##*/} ${VERSION}"
             echo
             echo "Pushed \`${REPOSITORY}:${VERSION}\` for linux/arm64 and linux/amd64."
             echo

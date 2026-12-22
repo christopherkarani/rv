@@ -104,7 +104,7 @@ struct SecretGatewayEdgeTests {
         #expect(held.status == 200)
         #expect(held.headers["content-type"] == "application/x-git-receive-pack-result")
         #expect(held.body.contains("rv: waiting for your OK: push to main in chris/rv"))
-        #expect(held.body.contains("ng refs/heads/main rv: waiting for your OK"))
+        #expect(held.body.contains("ng refs/heads/main waiting for your OK in rv"))
         #expect(h.upstream.requests.isEmpty)
         let asked = try #require(edgeAsks(h).first)
         #expect(asked.operationHeaders.first?.name == "x-rv-edge")
@@ -135,7 +135,8 @@ struct SecretGatewayEdgeTests {
         h.park.backend.setConsumable(approval.approvalID)
         let other = String(repeating: "c", count: 40)
         // A new approval is filed for it; the first one cannot be spent on it.
-        #expect(try push(h, "\(Self.a) \(other) refs/heads/main").body.contains("ng refs/heads/main rv:"))
+        let refused = try push(h, "\(Self.a) \(other) refs/heads/main")
+        #expect(refused.body.contains("ng refs/heads/main ") && (refused.body.contains(" by rv") || refused.body.contains(" in rv")))
         #expect(h.park.backend.snapshot.consumeCalls.allSatisfy { $0 != approval.approvalID })
         #expect(h.upstream.requests.isEmpty)
         #expect(edgeAsks(h).count == 2)
@@ -146,8 +147,8 @@ struct SecretGatewayEdgeTests {
         defer { h.tearDown() }
         let stopped = try push(h, "\(Self.a) \(Self.zero) refs/heads/main", pack: "")
         #expect(stopped.status == 200)
-        #expect(stopped.body.contains("rv stops this: the push deletes main in chris/rv"))
-        #expect(stopped.body.contains("ng refs/heads/main rv: stopped"))
+        #expect(stopped.body.contains("rv: stopped: the push deletes main in chris/rv"))
+        #expect(stopped.body.contains("ng refs/heads/main stopped by rv"))
         #expect(edgeAsks(h).isEmpty)
         #expect(h.upstream.requests.isEmpty)
         #expect(refusals(h.fixture) == ["edgeStopped"])
@@ -172,7 +173,7 @@ struct SecretGatewayEdgeTests {
         #expect(try push(h, "\(Self.a) \(Self.b) refs/heads/feature").status == 200)
         #expect(h.upstream.requests.count == 1)
         let held = try push(h, "\(Self.a) \(Self.b) refs/heads/main")
-        #expect(held.body.contains("ng refs/heads/main rv: waiting for your OK"))
+        #expect(held.body.contains("ng refs/heads/main waiting for your OK in rv"))
         #expect(h.upstream.requests.count == 1)
         // A non-release tag passes and is logged; a release tag asks.
         #expect(try push(h, "\(Self.zero) \(Self.b) refs/tags/nightly").body.contains("ng ") == false)

@@ -129,8 +129,8 @@ import RVPolicy
         let pending = FakePendingApprovals()
         let reply = try await env.run(Self.codexStdin([:]), host: .codex, pending: pending)
         #expect(await pending.createCalls.isEmpty)
-        #expect(reply.stderr.contains("\nYou:     "))
-        #expect(reply.stderr.contains(approveInRVLine()) == false)
+        #expect(reply.stderr.contains("✕ Stopped"))
+        #expect(reply.stderr.contains("unlock") == false)
     }
 
     /// rvd without a pending store records nothing either: the agent is
@@ -139,20 +139,19 @@ import RVPolicy
         let env = try Env()
         defer { env.tearDown() }
         let reply = try await env.run(Self.codexStdin(["session_id": Self.session]), host: .codex, pending: nil)
-        #expect(reply.stderr.contains("\nYou:     "))
-        #expect(reply.stderr.contains(approveInRVLine()) == false)
+        #expect(reply.stderr.contains("✕ Stopped"))
+        #expect(reply.stderr.contains("unlock") == false)
     }
 
-    /// A Codex turn id keys the pending approval when there is no session
-    /// id, but the block row carries no session.
-    @Test func turnIDKeysTheApprovalButNotTheBlockRow() async throws {
+    /// Asks are gone: even with a turn id to key one by, no approval is
+    /// recorded and the block row carries no session.
+    @Test func turnIDRecordsNoApprovalAndNoBlockSession() async throws {
         let env = try Env()
         defer { env.tearDown() }
         let pending = FakePendingApprovals()
         let reply = try await env.run(Self.codexStdin(["turn_id": "turn_main"]), host: .codex, pending: pending)
-        let created = try #require(await pending.createCalls.first)
-        #expect(created.identity.session == SessionID(validating: "turn_main"))
-        #expect(reply.stderr.contains("\nYou:     "))
+        #expect(await pending.createCalls.isEmpty)
+        #expect(reply.stderr.contains("✕ Stopped"))
         let block = try #require(env.blocks().last)
         #expect(block.session == nil)
     }
