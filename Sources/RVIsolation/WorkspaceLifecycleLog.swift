@@ -198,6 +198,7 @@ extension RecordJournal<WorkspaceLifecycleRecord> {
         if endsWithNewline, kept.isEmpty == false {
             output.append("\n")
         }
+        OwnerOnlyFile.removeLeftovers(of: url)
         guard OwnerOnlyFile.replace(Data(output.utf8), at: url) != .notReplaced else {
             return .refusedUnreadable
         }

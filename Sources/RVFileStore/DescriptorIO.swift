@@ -4,9 +4,10 @@ import Darwin
 import Glibc
 #endif
 
-/// The one loop that writes every byte to a descriptor: retries `EINTR`,
+/// The shared loop that writes every byte to a descriptor: retries `EINTR`,
 /// continues a short write, and reports any other failure. `errno` is the
-/// failing write's.
+/// failing write's. `JSONLAppendLog` keeps its own, because it ends a line
+/// it could not finish.
 package func writeAll(_ fd: Int32, _ bytes: RawSpan) -> Bool {
     var rest = bytes
     while rest.isEmpty == false {

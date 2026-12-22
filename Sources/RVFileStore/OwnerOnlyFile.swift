@@ -80,7 +80,7 @@ public enum OwnerOnlyFile {
         } catch {
             return .notReplaced
         }
-        let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")
+        let temporary = directory.appendingPathComponent(temporaryPrefix(url) + UUID().uuidString)
         let fd = open(temporary.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return .notReplaced }
         let written = writeAll(fd, data)
@@ -94,6 +94,24 @@ public enum OwnerOnlyFile {
         // without it a crash can resurrect the previous file (for the serial
         // watermark, that re-opens the rollback window).
         return syncDirectory(directory) ? .replaced : .replacedDirectoryNotSynced
+    }
+
+    /// Removes the temp files that `replace` calls for `url` left behind when
+    /// their process died before the rename. The caller must hold the lock
+    /// that every writer of `url` takes: without it, this would remove the
+    /// temp file of a write still under way.
+    package static func removeLeftovers(of url: URL) {
+        let directory = url.deletingLastPathComponent()
+        let prefix = temporaryPrefix(url)
+        // A folder that can't be listed keeps its leftovers until next time.
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix(prefix) && UUID(uuidString: String(name.dropFirst(prefix.count))) != nil {
+            unlink(directory.appendingPathComponent(name).path)
+        }
+    }
+
+    private static func temporaryPrefix(_ url: URL) -> String {
+        ".\(url.lastPathComponent)."
     }
 
     private static func syncDirectory(_ directory: URL) -> Bool {

@@ -35,9 +35,10 @@ struct AgentInstanceJournalRecord: Codable, Equatable, Sendable {
     var detail: String?
 }
 
-typealias AgentInstanceJournalStore = RecordJournalStore<AgentInstanceJournalRecord>
 /// Append-only Agent Instance history. Not the denial ledger.
 typealias AgentInstanceJournal = RecordJournal<AgentInstanceJournalRecord>
+/// Where the Agent Instance history is appended and read.
+typealias AgentInstanceJournalStore = RecordJournalStore<AgentInstanceJournalRecord>
 
 extension RecordJournalStore<AgentInstanceJournalRecord> {
     static let production = file(AgentInstanceJournal.productionURL())
