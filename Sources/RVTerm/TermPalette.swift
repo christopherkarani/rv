@@ -46,7 +46,7 @@ public enum TermPalette {
     public static let shownLimit = 10
 
     /// The actions that do something now: the selected run's first, then
-    /// any request waiting, then the views.
+    /// the views.
     public static func items(_ state: TermState) -> [TermPaletteItem] {
         var items: [TermPaletteItem] = []
         let onRun = state.shownRun
@@ -75,7 +75,7 @@ public enum TermPalette {
                 items.append(TermPaletteItem(key: "h", title: "Bring \(folder) home", detail: "rv box done",
                                              input: .bringHome, words: "home review keep"))
                 if onRun == nil {
-                    items.append(TermPaletteItem(key: "x", title: "Close run \(run.id)", detail: "hides it",
+                    items.append(TermPaletteItem(key: "x", title: "Close the box run in \(folder)", detail: "hides it",
                                                  input: .close, words: "hide remove"))
                 }
             }
@@ -87,19 +87,10 @@ public enum TermPalette {
                                              detail: "in its own box", input: .newAgent(agent), words: "new start agent box"))
             }
         }
-        if let ask = state.waiting.first {
-            let more = state.waiting.count > 1 ? "\(state.waiting.count) waiting" : nil
-            items.append(TermPaletteItem(key: "a", title: "Allow: \(ask.summary)", detail: more ?? ask.agent,
-                                         input: .allow, words: "ask request approve yes"))
-            items.append(TermPaletteItem(key: "d", title: "Deny: \(ask.summary)", detail: ask.agent,
-                                         input: .deny, words: "ask request refuse no"))
-        }
         items += [
             TermPaletteItem(key: "1", title: "Glance", input: .navigation(.digit(1)), words: "home view"),
             TermPaletteItem(key: "2", title: "Stream", detail: "every command", input: .navigation(.digit(2)), words: "log view"),
-            TermPaletteItem(key: "3", title: "Needs you", detail: state.waiting.isEmpty ? nil : "\(state.waiting.count) waiting",
-                            input: .navigation(.digit(3)), words: "asks requests view"),
-            TermPaletteItem(key: "f", title: state.wouldStopsOnly ? "Show everything" : "Only stops and would-stops",
+            TermPaletteItem(key: "f", title: state.stopsOnly ? "Show everything" : "Only stops",
                             input: .filter, words: "filter stream"),
             TermPaletteItem(key: "b", title: state.boxOnly ? "Every agent" : "Only box lines", input: .boxOnly,
                             words: "filter stream wall"),
@@ -156,14 +147,12 @@ extension TermInput {
     /// What a typed key does outside the palette; nil when nothing.
     public static func command(for character: Character) -> TermInput? {
         switch character {
-        case "1", "2", "3": .navigation(.digit(character.wholeNumberValue ?? 1))
+        case "1", "2": .navigation(.digit(character.wholeNumberValue ?? 1))
         case "j": .down
         case "k": .up
         case "l": .right
         case "f": .filter
         case "?": .keys
-        case "a": .allow
-        case "d": .deny
         case "q": .quit
         case "u": .undo
         case "b": .boxOnly

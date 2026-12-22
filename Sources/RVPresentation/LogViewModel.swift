@@ -413,13 +413,13 @@ public struct LogViewModel: Equatable, Sendable {
     private static let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-    static func timeLabel(_ time: Date, calendar: Calendar) -> String {
+    public static func timeLabel(_ time: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.hour, .minute], from: time)
         return (parts.hour ?? 0).paddedDigits(width: 2) + ":" + (parts.minute ?? 0).paddedDigits(width: 2)
     }
 
     /// `Sat 21 Nov`, in English whatever the locale, like the rest of rv.
-    static func dayLabel(_ time: Date, calendar: Calendar) -> String {
+    public static func dayLabel(_ time: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.weekday, .day, .month], from: time)
         let weekday = parts.weekday.map { weekdays[($0 - 1) % 7] } ?? ""
         let month = parts.month.map { months[($0 - 1) % 12] } ?? ""

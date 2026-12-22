@@ -169,7 +169,7 @@ struct AuditVerify: AsyncParsableCommand {
         let url = AuditLog.fileURL(configDirectory: RVPolicyPaths.configDirectory(home: home))
         let report: AuditChainReport
         switch AuditVerifyRun.check(url) {
-        case .failure(let failure): try ctx.fail("rv audit verify: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let checked): report = checked
         }
         ctx.writeStdout(

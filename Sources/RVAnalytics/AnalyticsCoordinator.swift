@@ -131,6 +131,16 @@ public actor AnalyticsCoordinator {
         try? Data("1".utf8).write(to: paths.installSentFile, options: .atomic)
     }
 
+    /// `rv uninstall`'s one-key reason (bold pass B7): the digit only,
+    /// nothing else of the person's. False when analytics is off or the
+    /// send did not land, so the screen never claims it was sent.
+    public func captureLeaveReason(_ digit: Int) async -> Bool {
+        guard preferences.isEnabled, (1...4).contains(digit) else { return false }
+        let delivery = await sink.capture(
+            makePayload(event: AnalyticsPayload.leaveEvent, extra: ["reason": .int(digit)]))
+        return delivery == .accepted
+    }
+
     /// Emits `daily_active` at most once per calendar day (local), then resets counters.
     /// On transport failure, counters are kept and the day is still stamped so rvd does
     /// not retry on every evaluate; residual counts ride the next successful flush day.

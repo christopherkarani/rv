@@ -36,21 +36,23 @@ import RVDomain
     #expect(raw.filter { $0.hasPrefix("database.") }.count == 7)
 }
 
-@Test func enablement_presetMembershipDropsWindowsOSPacks() throws {
+/// A retired Windows name left in `[packs]` turns nothing on and breaks
+/// nothing: the rest of the selection still applies.
+@Test func enablement_retiredWindowsNamesTurnNothingOn() throws {
     let index = try PackRegistry.loadIndex()
     let ids = try PackSet.effectiveOrdered(
-        enabled: SelectionToken.tokens(from: "careful_company_running_windows", index: index),
-        disabled: [.id(PackID(rawValue: "remote.rsync"))],
+        enabled: ["careful_company_running_windows", "careful_company_running_windows.chat", "database"]
+            .flatMap { SelectionToken.tokens(from: $0, index: index) },
+        disabled: [.id(PackID(rawValue: "database.redis"))],
         index: index
     )
     let raw = Set(ids.map(\.rawValue))
-    #expect(raw.contains("careful_company_running_windows.chat"))
     #expect(raw.contains("database.sqlite"))
-    #expect(!raw.contains("windows.system"))
-    #expect(!raw.contains("windows.filesystem"))
-    #expect(!raw.contains("remote.rsync"))
-    // 3 day-one + 6 leaves + 26 members - 1 disabled = 34
-    #expect(ids.count == 34)
+    #expect(!raw.contains("database.redis"))
+    #expect(!raw.contains { $0.hasPrefix("careful_company_running_windows") })
+    #expect(!raw.contains("backup.borg"))
+    // 3 day-one + 8 database - 1 disabled = 10
+    #expect(ids.count == 10)
 }
 
 @Test func enablement_windowsOSPackIsRejected() throws {

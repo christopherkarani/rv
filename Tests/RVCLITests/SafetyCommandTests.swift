@@ -71,7 +71,7 @@ struct SafetyCommandTests {
                 #expect(exit.rawValue == ConfigChangeRefusal.exitCode)
             }
         }
-        #expect(output.stderr.hasPrefix("rv safety: the audit log could not record the safety.level change"))
+        #expect(output.stderr.hasPrefix("✕ The audit log could not record the safety.level change"))
         #expect(SafetyRun.show(home: home, workspace: nil) == "strict")
     }
 

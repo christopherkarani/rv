@@ -8,6 +8,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVPolicy
+import RVTheme
 
 /// `rv week`: the Monday recap you opt into (v2 Reimagined, scene 12; v5c,
 /// "Your week is a printout"). What your agents ran, where rv stepped in,
@@ -51,15 +52,19 @@ struct WeekCommand: AsyncParsableCommand {
         if card {
             let folder = URL(fileURLWithPath: CLIProcess.workspacePath(), isDirectory: true)
             if WeekCard.isInside(folder, configDirectory) {
-                try ctx.fail("rv \(Self.name): not inside rv's own folder; run it from another folder. Nothing written.\n")
+                try ctx.failError("not inside rv's own folder; run it from another folder", detail: ["Nothing written"])
             }
             guard WeekCard.write(report.card, to: folder.appendingPathComponent(report.cardFileName, isDirectory: false)) else {
-                try ctx.fail("rv \(Self.name): could not save \(report.cardFileName) here (is one there already?). Nothing written.\n")
+                try ctx.failError("could not save \(report.cardFileName) here (is one there already?)", detail: ["Nothing written"])
             }
             saved = report.cardFileName
         }
         let palette = BoxInk.palette(isTerminal: CLIProcess.stdoutIsTTY(), environment: CLIProcess.environment())
-        ctx.writeStdout(BoxInk.paint(report.text(saved: saved), palette: palette))
+        let width = terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())
+        ctx.writeStdout(report.text(saved: saved, ink: Ink(palette), width: width))
+        // What agents spent, by day (`rv usage`); nothing when rv counted nothing.
+        let spend = BudgetRun.weekText(BudgetRun.read(.live(home: home)), ink: Ink(palette), width: width)
+        if spend.isEmpty == false { ctx.writeStdout("\n" + spend) }
     }
 }
 
@@ -124,17 +129,17 @@ enum WeekRun {
 
 /// The printout, its JSON and its card, from one `WeekTally`.
 ///
-///       ◆ your week with rv                       Nov 15 – 21
+///        rv   week                                   Nov 15 – 21
 ///
 ///          3,912   commands checked
 ///             11   times rv stepped in
 ///
-///       busiest agent    Claude Code 71%
-///       riskiest habit   core.git:push-force ×4  → rv rule
-///       closest call     rm -rf ./build ../ Thu 02:14
-///       quietest day     Sunday
+///       Busiest agent    Claude Code 71%
+///       Riskiest habit   core.git:push-force ×4 · see rv rule
+///       Closest call     rm -rf ./build ../ Thu 02:14
+///       Quietest day     Sunday
 ///
-///       → rv week --card   save it as an image
+///       > Save it as an image: rv log week --card
 struct WeekReport: Equatable, Sendable {
     var tally: WeekTally
     var calendar: Calendar = .current
@@ -144,12 +149,9 @@ struct WeekReport: Equatable, Sendable {
     /// The header's width: the date range ends at this column.
     static let headerWidth = 55
 
-    func text(saved: String? = nil) -> String {
-        let glyph = CommandVocabulary.Glyph.self
-        let title = "  \(glyph.rv.rawValue) your week with rv"
+    func text(saved: String? = nil, ink: Ink = Ink(colorOffPalette), width: Int = WeekReport.headerWidth) -> String {
         let range = Self.range(tally.window, calendar: calendar)
-        let gap = max(3, Self.headerWidth - title.count - range.count)
-        var lines = [title + String(repeating: " ", count: gap) + range, ""]
+        var lines = [ink.header(CommandVocabulary.Command.week.rawValue, right: range, width: min(width, Self.headerWidth)), ""]
         if let checked = tally.commandsChecked {
             lines.append(Self.count(checked, checked == 1 ? "command checked" : "commands checked"))
         }
@@ -167,9 +169,9 @@ struct WeekReport: Equatable, Sendable {
         }
         lines.append("")
         if let saved {
-            lines.append("  \(glyph.done.rawValue) Saved \(DisplayedText.field(saved))")
+            lines.append(ink.doneLine("Saved \(DisplayedText.field(saved))"))
         } else {
-            lines.append("  \(glyph.next.rawValue) \(CommandVocabulary.Alias.logWeek.invocation) --card   save it as an image")
+            lines.append(ink.hint("Save it as an image:", command: "\(CommandVocabulary.Alias.logWeek.invocation) --card"))
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -187,20 +189,19 @@ struct WeekReport: Equatable, Sendable {
     var detailLines: [String] {
         var lines: [String] = []
         if let busiest = tally.busiestAgent {
-            lines.append(Self.detail("busiest agent", "\(Self.agentName(busiest.host)) \(busiest.percent)%"))
+            lines.append(Self.detail("Busiest agent", "\(Self.agentName(busiest.host)) \(busiest.percent)%"))
         }
         if let habit = tally.riskiestHabit {
             lines.append(Self.detail(
-                "riskiest habit",
-                "\(DisplayedText.field(habit.rule)) ×\(habit.count)  "
-                    + "\(CommandVocabulary.Glyph.next.rawValue) \(CommandVocabulary.Command.rule.invocation)"))
+                "Riskiest habit",
+                "\(DisplayedText.field(habit.rule)) ×\(habit.count) · see \(CommandVocabulary.Command.rule.invocation)"))
         }
         if let call = tally.closestCall {
             lines.append(Self.detail(
-                "closest call", "\(Self.clipped(DisplayedText.field(call.what))) \(Self.when(call.time, calendar: calendar))"))
+                "Closest call", "\(Self.clipped(DisplayedText.field(call.what))) \(Self.when(call.time, calendar: calendar))"))
         }
         if let quiet = tally.quietestDay {
-            lines.append(Self.detail("quietest day", Self.weekdayName(quiet, calendar: calendar)))
+            lines.append(Self.detail("Quietest day", Self.weekdayName(quiet, calendar: calendar)))
         }
         return lines
     }
@@ -332,7 +333,7 @@ struct WeekReport: Equatable, Sendable {
 
     /// One line, XML-escaped, with its glyphs in their colours.
     static func svgLine(_ line: String) -> String {
-        let inks: [Character: String] = ["◆": "#b8a9ff", "✓": "#6ee7b7", "→": "#7cc4ff", "✕": "#ff7a7a", "◐": "#ffcf6b"]
+        let inks: [Character: String] = ["◆": "#b8a9ff", "✓": "#6ee7b7", "✕": "#ff7a7a", "◐": "#ffcf6b"]
         var out = ""
         for character in line {
             switch character {
@@ -359,7 +360,7 @@ struct WeekReport: Equatable, Sendable {
         return "  " + String(repeating: " ", count: max(0, 8 - number.count)) + number + "   " + label
     }
 
-    /// `  busiest agent    Claude Code 71%`.
+    /// `  Busiest agent    Claude Code 71%`.
     static func detail(_ label: String, _ value: String) -> String {
         "  " + label + String(repeating: " ", count: max(1, 17 - label.count)) + value
     }

@@ -252,12 +252,25 @@ struct RealShapesReplayTests {
     }
 
     @Test(
-        "stops: shell arithmetic over a name the command did not set to a number",
+        "runs after a copy: shell arithmetic over a name the command did not set to a number (Chris, 21 Dec 2026)",
         arguments: [
             "read L < notes.txt; sed -n \"$((L+1))p\" notes.txt",
             "echo $(( $(date +%s) - start ))",
             "L=$(cat notes.txt); sed -n \"$((L+1)),$((L+5))p\" notes.txt",
+        ]
+    )
+    func dynamicArithmeticRuns(command: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = await Self.lean(command, place)
+        #expect(lean.result.decision == .allow, "\(command): \(lean.result.decision)")
+    }
+
+    @Test(
+        "stops: shell arithmetic whose name runs a command, or feeds a kill",
+        arguments: [
             "L='a[$(rm -rf ~)]'; echo $((L+1))",
+            "n=$(grep -n 'x' notes.txt | cut -d: -f1); kill -9 $((n-2))",
         ]
     )
     func dynamicArithmeticStops(command: String) async throws {

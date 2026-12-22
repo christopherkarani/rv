@@ -33,7 +33,7 @@ private func resetHardEvent() -> [String: Any] {
     #expect(source.contains("RV_ASK_CONFIRM") == false)
     #expect(source.contains("plugin.approval.request") == false)
     #expect(source.contains("plugin.approval.waitDecision") == false)
-    #expect(source.contains("rv unlock"))
+    #expect(source.contains("rv unlock") == false)
     #expect(source.contains("timeoutMs: RV_HOOK_TIMEOUT_MS + 15_000"))
     #expect(source.contains("requireApproval") == false)
     #expect(source.contains("allow-always") == false)
@@ -245,7 +245,7 @@ func openClawAdapter_unusableOutputNamesExitCode(stdout: String, exit: Int32) as
 }
 
 private func adapterSource(for host: HookHost, rvPath: String) throws -> String {
-    try HostAdapterResources.load(for: host).rendered(rvPath: rvPath)
+    try HostAdapterResources.load(for: host).rendered(rvPath: rvPath).guardingTestOwner()
 }
 
 private enum StubRV {

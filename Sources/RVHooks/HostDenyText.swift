@@ -1,21 +1,14 @@
 import RVDomain
 import Foundation
 
-// MARK: - One shape for every stop (North Star B1)
+// MARK: - One shape for every stop
 //
-// Every stop rv sends a host reads the same way, on every codec:
-//
-//     ✕ Stopped   git reset --hard (core.git/reset-hard)
-//     why     destroys uncommitted changes
-//     safer   git status
-//     who     ask Chris to run  rv unlock a1b2c3
-//
-// The verdict and the command, the rule id, why in under ten words, one
-// safer command when the rule's pack offers one, and who acts. The text is
-// plain (it goes to an agent, not a TTY): no ANSI, no box drawing. It never
-// tells the agent to run `rv unlock` itself: the code is for the person
-// the `who` line names. "Cost in numbers" (B3) and self-protection's own
-// words (B2) come later.
+// Every stop reads as one card (`StopCard`): `✕ Stopped · <harm>`, the
+// command, one safer command when there is one, and what the person can
+// do. Stops that are not one rule's deny (rv could not finish, rv protects
+// itself, the hook call failed) use the same lines (`StopNotice`). The
+// text is plain (it goes to an agent, not a TTY): no ANSI, no box drawing,
+// no rule ids, no unlock codes.
 
 /// What a rule's pack offers the agent it stops (`safer_command`,
 /// `who_acts` in pack JSON, G1). RVHooks never loads packs; the hook door's
@@ -126,31 +119,35 @@ extension StopVoice {
     }
 }
 
-/// One stop, in the shape every host shows.
+/// A stop that is not one rule's deny (rv could not finish checking, rv
+/// protects itself, the hook call itself failed), in the card's shape.
 public struct StopNotice: Sendable, Equatable {
-    /// The verdict word after the glyph: `Stopped`, or self-protection's
-    /// own `rv protects itself` (B2).
+    /// The verdict word after the glyph: `Stopped`.
     public var verdict: String
     /// The command (first line, escaped) or path; nil for a stop that has
     /// no command (an unreadable hook request).
     public var subject: String?
-    /// The rule id in slash display (`core.git/reset-hard`).
+    /// The id the denial ledger records (`rv.indeterminate/unresolvedInvocation`):
+    /// for logs and machine fields only, never in the text.
     public var rule: String
-    /// Why, in under ten words.
+    /// Why, in plain words: the card's headline.
     public var why: String
     /// One safer command, or nil.
     public var safer: String?
-    /// Who acts ("ask Chris to run  rv unlock a1b2c3").
+    /// The agent's next step, one sentence ("Only Chris can run it, in their
+    /// own terminal.").
     public var who: String
+    /// The person's `You` line.
+    public var you: String
     /// The third-try note (B5, `stopStreakNote`), or nil.
     public var again: String?
-    /// What set it off, path or content (`StopCause.line`), or nil.
+    /// What set it off, path or content (`StopCause`), as a card fact line, or nil.
     public var cause: String?
 
     public init(
         verdict: String = CommandVocabulary.Glyph.stopped.word,
-        subject: String?, rule: String, why: String, safer: String? = nil, who: String, again: String? = nil,
-        cause: String? = nil
+        subject: String?, rule: String, why: String, safer: String? = nil, who: String,
+        you: String = meantItLine, again: String? = nil, cause: String? = nil
     ) {
         self.cause = cause
         self.verdict = verdict
@@ -159,146 +156,58 @@ public struct StopNotice: Sendable, Equatable {
         self.why = why
         self.safer = safer
         self.who = who
+        self.you = you
         self.again = again
     }
 
-    /// The host text: one idea per line, the next command last.
-    public var text: String {
+    /// `✕ Stopped · <why>`.
+    public var verdictLine: String {
+        "\(CommandVocabulary.Glyph.stopped.rawValue) \(verdict) · \(why)"
+    }
+
+    private var headLines: [String] {
         var lines = [verdictLine]
-        if let cause {
-            lines.append(stopLabel("cause") + cause)
-        }
-        lines.append(stopLabel("why") + why)
-        if let safer {
-            lines.append(stopLabel("safer") + safer)
-        }
-        if let again {
-            lines.append(stopLabel("again") + again)
-        }
-        lines.append(stopLabel("who") + who)
+        if let subject, subject.isEmpty == false { lines.append("  " + subject) }
+        if let cause { lines.append("  " + cause) }
+        return lines
+    }
+
+    /// The agent's text, which hosts that show one text show to both.
+    public var text: String {
+        var lines = headLines
+        if let safer { lines.append("  " + cardLabel("Safer") + safer) }
+        if let again { lines.append("Again: " + again) }
+        lines.append(who)
         return lines.joined(separator: "\n")
     }
 
-    /// `✕ Stopped   <command> (<rule>)`.
-    public var verdictLine: String {
-        let head = "\(CommandVocabulary.Glyph.stopped.rawValue) \(verdict)   "
-        guard let subject, subject.isEmpty == false else {
-            return "\(head)(\(rule))"
-        }
-        return "\(head)\(subject) (\(rule))"
+    /// The person's card.
+    public var personText: String {
+        var lines = headLines
+        lines.append("")
+        if let safer { lines.append("  " + cardLabel("Safer") + safer) }
+        lines.append("  " + cardLabel("You") + you)
+        return lines.joined(separator: "\n")
     }
 }
 
-/// Label column of a stop: `why     `, `safer   `, `who     ` (8 wide, as
-/// the North Star anatomy frame sets it).
-func stopLabel(_ label: String) -> String {
-    label + String(repeating: " ", count: max(1, stopLabelWidth - label.count))
-}
-
-let stopLabelWidth = 8
-
-/// The gap the North Star frames leave before a command to copy.
+/// The gap the cards leave before a command to copy.
 let commandGap = "  "
 
-// MARK: - Unlock next steps
-
-/// Six lowercase hex characters minted for TTY redeem.
-public func isAllowOnceUnlockCode(_ code: String) -> Bool {
-    AllowOnceUnlockCode.isValid(code)
-}
-
-/// Next-step on host deny/ask JSON. Prefer `.none` over `HookVoiceNext?`.
-public enum HookVoiceNext: Sendable, Equatable {
-    case none
-    case ttyHint
-    case minted(AllowOnceUnlockCode)
-    case earlierPending
-}
-
-/// The `who` line for a minted code: the owner runs it, never the agent.
-/// The grant binds the normalized command (sudo/env/path spellings share
-/// one grant, B-F2).
-/// The aside after it is the agent's, and says so: `rv wait <code>` (H2)
-/// only waits for the owner's answer and never decides anything.
-public func unlockLine(for code: AllowOnceUnlockCode, owner: OwnerName = .unknown) -> String {
-    "\(askOwner(owner)) to run\(commandGap)\(CommandVocabulary.Alias.unlock.invocation) \(code.rawValue)"
-        + "\(commandGap)(you can wait: \(CommandVocabulary.Command.wait.invocation) \(code.rawValue))"
-}
-
-/// The `who` line for a repeat stop of the same command and cwd: no second
-/// code is minted.
-public func earlierPendingUnlockLine(owner: OwnerName = .unknown) -> String {
-    "\(askOwner(owner)) to run the earlier code with\(commandGap)\(CommandVocabulary.Alias.unlock.invocation)"
-}
-
-/// The `who` line when rv minted nothing and the pack names no one: the
-/// owner runs it themselves.
+/// The agent's step when only the owner can run it.
 public func ownTerminalLine(owner: OwnerName = .unknown) -> String {
-    "\(askOwner(owner)) to run it in their own terminal"
+    "\(dontRetrySentence) Only \(owner.spoken) can run it, in their own terminal."
 }
 
-/// The `who` line for an ask staged in the RV app (macOS) with no code.
-public func approveInRVLine(owner: OwnerName = .unknown) -> String {
-    "\(askOwner(owner)) to approve it in RV"
-}
-
-/// The `who` line for a stop the owner fixes with one rv command
+/// The agent's step for a stop the owner fixes with one rv command
 /// (`rv doctor`, `rv service restart`).
 public func ownerRunsLine(_ command: String, owner: OwnerName = .unknown) -> String {
-    "\(askOwner(owner)) to run\(commandGap)\(command)"
+    "Don't retry it yet. Ask \(owner.spoken) to run\(commandGap)\(command)."
 }
 
-private func askOwner(_ owner: OwnerName) -> String {
-    "ask \(owner.spoken)"
-}
-
-/// Pack `who_acts` for the agent: the pack writes it to the person ("you,
-/// in your own terminal"), so the agent reads it as the owner's step ("ask
-/// Chris to run it, in their own terminal"). Text that does not start with
-/// "you" ("no one: there is no safe form") is kept as written.
-func whoActsLine(_ whoActs: String, owner: OwnerName) -> String {
-    let text = singleLine(whoActs)
-    let lower = text.lowercased()
-    guard lower == "you" || lower.hasPrefix("you,") || lower.hasPrefix("you ") else {
-        return text
-    }
-    let rest = String(text.dropFirst(3)).replacingOccurrences(of: "your own", with: "their own")
-    return "\(askOwner(owner)) to run it\(rest)"
-}
-
-func hookVoiceNextSentence(_ next: HookVoiceNext, owner: OwnerName = .unknown) -> String? {
-    switch next {
-    case .none:
-        return nil
-    case .ttyHint:
-        return ownTerminalLine(owner: owner)
-    case .minted(let code):
-        return unlockLine(for: code, owner: owner)
-    case .earlierPending:
-        return earlierPendingUnlockLine(owner: owner)
-    }
-}
-
-func unlockHookVoiceNext(_ mint: AllowOnceUnlockMint?, fallback: HookVoiceNext = .none) -> HookVoiceNext {
-    switch mint {
-    case .code(let code):
-        return .minted(code)
-    case .earlierPending:
-        return .earlierPending
-    case nil:
-        return fallback
-    }
-}
-
-/// First `rv unlock <6hex>` in `text`, if present. Stops print the
-/// official name (`rv unlock`, Q1); text from before the rename spelled it
-/// `rv allow-once`, the permanent alias, so that spelling is read too.
-public func allowOnceUnlockCode(in text: String) -> AllowOnceUnlockCode? {
-    let markers = [CommandVocabulary.Alias.unlock.invocation, CommandVocabulary.Command.allowOnce.invocation]
-    let found = markers.compactMap { text.range(of: $0 + " ") }.min { $0.lowerBound < $1.lowerBound }
-    guard let range = found else { return nil }
-    let code = String(text[range.upperBound...].prefix(6))
-    return AllowOnceUnlockCode(validating: code)
+/// The person's line for the same.
+public func ownerRunsYouLine(_ command: String) -> String {
+    "\(command)\(commandGap)finds and fixes it"
 }
 
 // MARK: - Subjects
@@ -470,61 +379,9 @@ func singleLine(_ text: String) -> String {
 
 // MARK: - Composing stops
 
-/// How a stopped command reached the host: a deny no human can lift, or an
-/// ask a human approves (with the record outcome of its pending row).
-public enum StopKind: Sendable, Equatable {
-    case deny
-    case ask(recorded: Bool)
-}
-
-/// The stop for an evaluated deny of `command`.
-public func stopNotice(
-    command: ShellCommand,
-    deny: Deny,
-    kind: StopKind = .deny,
-    unlock: AllowOnceUnlockMint? = nil,
-    voice: StopVoice = .plain
-) -> StopNotice {
-    stopNotice(
-        subject: hookDenyCommandPreview(command),
-        command: command,
-        deny: deny,
-        kind: kind,
-        unlock: unlock,
-        voice: voice
-    )
-}
-
-private func stopNotice(
-    subject: String?,
-    command: ShellCommand?,
-    deny: Deny,
-    kind: StopKind,
-    unlock: AllowOnceUnlockMint?,
-    voice: StopVoice
-) -> StopNotice {
-    let advice = voice.advice(deny.ruleID)
-    return StopNotice(
-        subject: subject,
-        rule: deny.ruleID.slashDisplay,
-        why: stopWhy(deny.reason, command: command),
-        safer: advice?.saferCommand.map(singleLine).flatMap(printableSafer),
-        who: stopWho(
-            kind: kind, unlock: unlock, ownerStep: ownerRepairStep(in: deny.reason), whoActs: advice?.whoActs,
-            owner: voice.owner),
-        again: stopStreakNote(voice.streak)
-    )
-}
-
-/// A safer command is printed only if it is one plain line that does not
-/// itself reach for an unlock.
-private func printableSafer(_ safer: String) -> String? {
-    safer.isEmpty || namesAWayPast(safer) ? nil : safer
-}
-
-/// The rv repair commands a deny reason may hand the owner (a judge that
+/// The repair commands a deny reason may hand the owner (a judge that
 /// could not load says "Ask the owner to run `rv doctor`"). Only these:
-/// never an unlock, never anything else a reason could name.
+/// never anything else a reason could name.
 private let ownerRepairSteps = [
     CommandVocabulary.Command.doctor.invocation,
     "\(CommandVocabulary.Command.service.invocation) restart",
@@ -532,46 +389,14 @@ private let ownerRepairSteps = [
 ]
 
 /// The repair command a reason names in backticks, if it is one of
-/// `ownerRepairSteps`; the stop's why is too short to carry it.
+/// `ownerRepairSteps`; the stop's headline is too short to carry it.
 func ownerRepairStep(in reason: String) -> String? {
     ownerRepairSteps.first { reason.contains("`\($0)`") }
 }
 
-/// Exactly one person and one step: the minted code, an earlier code, the
-/// RV app, a repair command the reason names, the pack's `who_acts`, or
-/// the owner's own terminal.
-private func stopWho(
-    kind: StopKind,
-    unlock: AllowOnceUnlockMint?,
-    ownerStep: String?,
-    whoActs: String?,
-    owner: OwnerName
-) -> String {
-    switch unlock {
-    case .code(let code):
-        return unlockLine(for: code, owner: owner)
-    case .earlierPending:
-        return earlierPendingUnlockLine(owner: owner)
-    case nil:
-        break
-    }
-    #if os(macOS)
-    if case .ask(recorded: true) = kind {
-        return approveInRVLine(owner: owner)
-    }
-    #endif
-    if let ownerStep {
-        return ownerRunsLine(ownerStep, owner: owner)
-    }
-    if let whoActs, whoActs.trimmingCharacters(in: .whitespaces).isEmpty == false {
-        return whoActsLine(whoActs, owner: owner)
-    }
-    return ownTerminalLine(owner: owner)
-}
-
-/// The stop for an indeterminate verdict: rv could not finish, so the
-/// owner runs it. Names the reason's id, as `rv log` records it. A nil
-/// reason is an evaluation that reached deny dispatch without a verdict.
+/// The stop for an indeterminate verdict: rv could not finish, so it
+/// stops (fail closed) and the owner runs it. A nil reason is an
+/// evaluation that reached deny dispatch without a verdict.
 public func indeterminateStopNotice(
     _ reason: IndeterminateReason?,
     command: ShellCommand?,
@@ -581,21 +406,34 @@ public func indeterminateStopNotice(
     if reason == .selfProtection {
         return selfProtectionStopNotice(command: command, cause: cause, voice: voice)
     }
+    let who = ownTerminalLine(owner: voice.owner)
+    let subject = command.map(hookDenyCommandPreview)
     return StopNotice(
-        subject: command.map(hookDenyCommandPreview),
+        subject: subject,
         rule: reason.map(indeterminateStopRule) ?? "rv.indeterminate/incomplete",
-        why: reason.map(indeterminateStopWhy) ?? "rv could not finish checking it",
-        who: reason == .observeUnanalyzable
-            ? asOneCommand(ownTerminalLine(owner: voice.owner)) : ownTerminalLine(owner: voice.owner),
+        why: reason.map(indeterminateStopWhy) ?? "rv couldn't finish checking it",
+        who: reason == .observeUnanalyzable ? asOneCommand(who) : who,
         again: stopStreakNote(voice.streak),
-        cause: cause?.line
+        cause: cause.flatMap { causeFact($0, subject: subject) }
     )
 }
 
-/// A `who` line for a stop that splitting or rewording would only route
-/// around (self-protection, the observe floor): the owner runs it whole.
+/// A cause as a card fact line: `touches rv's install (~/.local/bin/rvd)`;
+/// nil when it only repeats the command the card already shows.
+func causeFact(_ cause: StopCause, subject: String?) -> String? {
+    switch cause.kind {
+    case .path:
+        return "touches " + cause.detail
+    case .content:
+        if let subject, cause.detail == "runs " + subject { return nil }
+        return cause.detail
+    }
+}
+
+/// The agent's step for a stop that splitting or rewording would only
+/// route around (self-protection, the observe floor).
 func asOneCommand(_ who: String) -> String {
-    who + "; don't split or reword it"
+    who + " Don't split it into steps either."
 }
 
 /// `rv.indeterminate/<reason>`, the id the denial ledger records
@@ -607,17 +445,17 @@ public func indeterminateStopRule(_ reason: IndeterminateReason) -> String {
     return "rv.indeterminate/\(reason.rawValue)"
 }
 
-/// Why rv could not finish, in under ten words.
+/// Why rv could not finish, in plain words.
 public func indeterminateStopWhy(_ reason: IndeterminateReason) -> String {
     switch reason {
     case .budgetExhausted: "rv ran out of time checking it"
-    case .commandTooLarge: "it is too large for rv to check"
-    case .corePacksUnavailable: "rv's core rules did not load"
-    case .inlineProgramNeedsJudge: "rv could not score its inline program"
-    case .selfProtection: "it would change rv itself"
-    case .packageScriptUnresolved: "rv could not resolve its package script"
-    case .unresolvedInvocation: "rv could not tell what program it runs"
-    case .observeUnanalyzable: "rv could not see what this command runs"
+    case .commandTooLarge: "it's too large for rv to check"
+    case .corePacksUnavailable: "rv's core rules didn't load"
+    case .inlineProgramNeedsJudge: "rv couldn't check the program inside it"
+    case .selfProtection: selfProtectionWhy
+    case .packageScriptUnresolved: "rv couldn't tell what this package script runs"
+    case .unresolvedInvocation: "rv couldn't tell what program this runs"
+    case .observeUnanalyzable: "rv couldn't see what this command runs"
     }
 }
 
@@ -632,23 +470,19 @@ public enum HookCallStop: Sendable, Equatable {
 /// The stop for `stop`, in the same shape. No command to show.
 public func hookCallStopNotice(_ stop: HookCallStop, voice: StopVoice = .plain) -> StopNotice {
     let doctor = CommandVocabulary.Command.doctor.invocation
+    let rule: String
+    let why: String
     switch stop {
     case .malformed(.unreadable):
-        return StopNotice(
-            subject: nil, rule: "rv.hook/unreadable",
-            why: "rv could not read this hook request",
-            who: ownerRunsLine(doctor, owner: voice.owner))
+        (rule, why) = ("rv.hook/unreadable", "rv couldn't read this request, so nothing ran")
     case .malformed(.missingCommand):
-        return StopNotice(
-            subject: nil, rule: "rv.hook/no-command",
-            why: "the shell hook carried no command",
-            who: ownerRunsLine(doctor, owner: voice.owner))
+        (rule, why) = ("rv.hook/no-command", "the request carried no command, so nothing ran")
     case .timedOut:
-        return StopNotice(
-            subject: nil, rule: "rv.timeout",
-            why: "rv timed out and committed nothing",
-            who: ownerRunsLine(doctor, owner: voice.owner))
+        (rule, why) = ("rv.timeout", "rv didn't answer in time, so nothing ran")
     }
+    return StopNotice(
+        subject: nil, rule: rule, why: why,
+        who: ownerRunsLine(doctor, owner: voice.owner), you: ownerRunsYouLine(doctor))
 }
 
 /// Hook-voice text for a payload addressed to this host that could not be
@@ -661,20 +495,14 @@ public func malformedHookSentence(_ malformation: HookMalformation, voice: StopV
 
 /// The stop text for a shell deny, as a host that shows one text reads it
 /// (`StopCard.sharedText`).
-public func hostDenyLine(
-    command: ShellCommand,
-    deny: Deny,
-    kind: StopKind = .deny,
-    unlock: AllowOnceUnlockMint? = nil,
-    voice: StopVoice = .plain
-) -> String {
-    stopCard(command: command, deny: deny, kind: kind, unlock: unlock, voice: voice).sharedText
+public func hostDenyLine(command: ShellCommand, deny: Deny, voice: StopVoice = .plain) -> String {
+    stopCard(command: command, deny: deny, voice: voice).sharedText
 }
 
 /// The stop text for a file tool's deny.
 public func hostFileDenyLine(path: FileToolPath? = nil, deny: Deny, voice: StopVoice = .plain) -> String {
-    var card = stopCard(command: nil, deny: deny, kind: .deny, unlock: nil, voice: voice)
-    card.fact = path.map(hookDenyPathPreview)
+    var card = stopCard(command: nil, deny: deny, voice: voice)
+    card.subject = path.map(hookDenyPathPreview)
     return card.sharedText
 }
 

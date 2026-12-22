@@ -629,6 +629,7 @@ final class RuntimeTerminal: @unchecked Sendable {
     private func publish(_ data: Data) {
         guard data.isEmpty == false else { return }
         condition.lock()
+        waitForRoomLocked(incoming: data.count)
         if masterPhase == .closed || exitPhase.isDelivered {
             condition.unlock()
             return
@@ -675,6 +676,25 @@ final class RuntimeTerminal: @unchecked Sendable {
         }
         condition.broadcast()
         condition.unlock()
+    }
+
+    /// A burst (Pi reprints its whole screen history on quit: 83 KB in
+    /// under half a second) outruns any reader for a moment. The PTY read
+    /// waits for a subscriber that is still taking output, up to
+    /// `subscriberStallSeconds`, so the agent's own writes slow down
+    /// instead of the window being dropped. A subscriber that stopped
+    /// reading is still dropped once that time runs out.
+    private func waitForRoomLocked(incoming: Int) {
+        let limit = TerminalStreamLimits.subscriberQueueBytes
+        let deadline = Date(timeIntervalSinceNow: TerminalStreamLimits.subscriberStallSeconds)
+        while masterPhase != .closed, exitPhase.isDelivered == false,
+            subscribers.values.contains(where: { subscriber in
+                subscriber.primed && subscriber.stopped == false && subscriber.dropped == false
+                    && subscriber.queuedBytes > 0 && subscriber.queuedBytes + incoming > limit
+            })
+        {
+            guard condition.wait(until: deadline) else { return }
+        }
     }
 
     private func flushLoop(_ subscriber: Subscriber) {
@@ -726,6 +746,8 @@ final class RuntimeTerminal: @unchecked Sendable {
             subscriber.primed = true
             let dropped = subscriber.dropped
             flushing.insert(subscriber.id)
+            // The queue is empty again: a PTY read waiting for room goes on.
+            condition.broadcast()
             condition.unlock()
             var ended = false
             var sendFailed = false

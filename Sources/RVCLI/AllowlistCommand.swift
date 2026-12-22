@@ -53,7 +53,7 @@ struct AllowlistLayerFlags: ParsableArguments {
 
     func refuseUnsupported() throws {
         if project || system {
-            try CommandContext.fail("rv allowlist: --project/--system not in v1\n", exitCode: ExitStatus.usage.rawValue)
+            try CommandContext.failError("--project/--system not in v1", exitCode: ExitStatus.usage.rawValue)
         }
     }
 }
@@ -84,16 +84,17 @@ struct AllowlistAdd: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "allowlist", format: format)
         let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.isEmpty == false else {
-            try ctx.fail("rv allowlist add: reason required\n", exitCode: ExitStatus.usage.rawValue)
+            try ctx.failError("reason required", exitCode: ExitStatus.usage.rawValue)
         }
         guard let ruleID = parseAllowlistRuleID(rule) else {
-            try ctx.fail("rv allowlist add: invalid rule id\n", exitCode: ExitStatus.usage.rawValue)
+            try ctx.failError("invalid rule id", exitCode: ExitStatus.usage.rawValue)
         }
         // An exception is looser: from an agent or a script it becomes a
         // proposal the owner approves later; nothing changes here.
         let route = try await LoosenRoute.ownerOrProposal(
             .allowRule(rule: ruleID.rawValue, reason: trimmed),
-            summary: "add allowlist exception for rule \(rule)", command: "allowlist add", propose: propose)
+            summary: "add allowlist exception for rule \(rule)", sheet: "let \(rule) run (allowlist)",
+            propose: propose)
         guard case .owner(let authorization) = route else { return }
         let entry = AllowlistEntry(
             selector: .rule(ruleID),
@@ -106,9 +107,9 @@ struct AllowlistAdd: AsyncParsableCommand {
             }
             ctx.writeStdout("added \(DisplayedText.field(ruleID.rawValue))\n")
         } catch OwnerConfigWriteError.unreadable {
-            try ctx.fail("rv allowlist add: invalid allowlist.toml\n", exitCode: 2)
+            try ctx.failError("invalid allowlist.toml", exitCode: 2)
         } catch OwnerConfigWriteError.unwritable {
-            try ctx.fail("rv allowlist add: could not write allowlist.toml\n")
+            try ctx.failError("could not write allowlist.toml")
         } catch {
             try ctx.failOwnerGate(error, command: "allowlist add", subject: .allowlistEntry)
         }
@@ -141,11 +142,11 @@ struct AllowlistAddCommand: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "allowlist", format: format)
         let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.isEmpty == false else {
-            try ctx.fail("rv allowlist add-command: reason required\n", exitCode: ExitStatus.usage.rawValue)
+            try ctx.failError("reason required", exitCode: ExitStatus.usage.rawValue)
         }
         let route = try await LoosenRoute.ownerOrProposal(
             .allowCommand(command: command, reason: trimmed),
-            summary: "add allowlist exception for an exact command", command: "allowlist add-command",
+            summary: "add allowlist exception for an exact command", sheet: "let one exact command run (allowlist)",
             propose: propose)
         guard case .owner(let authorization) = route else { return }
         let shell = ShellCommand(rawValue: command)
@@ -163,9 +164,9 @@ struct AllowlistAddCommand: AsyncParsableCommand {
             }
             ctx.writeStdout("added exact command\n")
         } catch OwnerConfigWriteError.unreadable {
-            try ctx.fail("rv allowlist add-command: invalid allowlist.toml\n", exitCode: 2)
+            try ctx.failError("invalid allowlist.toml", exitCode: 2)
         } catch OwnerConfigWriteError.unwritable {
-            try ctx.fail("rv allowlist add-command: could not write allowlist.toml\n")
+            try ctx.failError("could not write allowlist.toml")
         } catch {
             try ctx.failOwnerGate(error, command: "allowlist add-command", subject: .allowlistEntry)
         }
@@ -189,7 +190,9 @@ struct AllowlistRemove: AsyncParsableCommand {
 
     func run() async throws {
         try layer.refuseUnsupported()
-        let authorization = try await OwnerConfirmation.require("remove allowlist exception \(target)")
+        // Removing an exception only makes rv stricter: no owner check
+        // (Chris, 19 Dec: no Touch ID unless it protects something).
+        let authorization = "owner not asked (tightening: allowlist exception removed)"
         let ctx = CommandContext.current(command: "allowlist", format: format)
         do {
             let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,9 +206,9 @@ struct AllowlistRemove: AsyncParsableCommand {
             }
             ctx.writeStdout("removed \(removed)\n")
         } catch OwnerConfigWriteError.unreadable {
-            try ctx.fail("rv allowlist remove: invalid allowlist.toml\n", exitCode: 2)
+            try ctx.failError("invalid allowlist.toml", exitCode: 2)
         } catch OwnerConfigWriteError.unwritable {
-            try ctx.fail("rv allowlist remove: could not write allowlist.toml\n")
+            try ctx.failError("could not write allowlist.toml")
         } catch {
             try ctx.failOwnerGate(error, command: "allowlist remove", subject: .allowlistEntry)
         }
@@ -235,7 +238,7 @@ struct AllowlistList: AsyncParsableCommand {
                 ctx.writeStdout("no allowlist rows\n")
             }
         case .invalid:
-            try ctx.fail("rv allowlist list: invalid allowlist.toml\n", exitCode: 2)
+            try ctx.failError("invalid allowlist.toml", exitCode: 2)
         case .ok(let entries):
             if ctx.explicitRobot {
                 let document = RobotDocument.allowlistList(allowlistRobotRows(from: entries, now: now))
@@ -273,15 +276,9 @@ struct AllowlistValidate: AsyncParsableCommand {
         case .missing:
             CommandContext.writeStdout("allowlist: missing (ok)\n")
         case .symlinkIntoWorkspace:
-            try CommandContext.fail(
-                "rv allowlist validate: allowlist.toml resolves into workspace\n",
-                exitCode: 2
-            )
+            try CommandContext.failError("allowlist.toml resolves into the workspace", exitCode: 2)
         case .invalid(let error):
-            try CommandContext.fail(
-                "rv allowlist validate: \(String(describing: error))\n",
-                exitCode: 2
-            )
+            try CommandContext.failError(String(describing: error), exitCode: 2)
         case .ok:
             CommandContext.writeStdout("allowlist: ok\n")
         }

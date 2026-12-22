@@ -34,6 +34,8 @@ public enum EgressDenialReason: String, Sendable, Equatable, CaseIterable {
     /// authority (or was not TLS with an SNI at all) on a credentialed
     /// proxy, which binds each tunnel to the origin it dials.
     case sniMismatch = "sni-mismatch"
+    /// Today's budget is spent (`rv usage`): a new tunnel to a model API is refused.
+    case budgetSpent = "budget-spent"
 }
 
 /// Review-queue intake for one `denied-policy` refusal. The hook calls
@@ -258,6 +260,7 @@ public final class EgressProxy: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private var running = false
     private let acceptQueue = DispatchQueue(label: "rv.egress.accept", qos: .userInitiated)
+    let modelCallsRefused = Mutex<(@Sendable () -> Bool)?>(nil)
     private let relayQueue = DispatchQueue(
         label: "rv.egress.relay", qos: .userInitiated, attributes: .concurrent
     )
@@ -631,6 +634,9 @@ public final class EgressProxy: @unchecked Sendable {
             supplementAllows: supplementAdmits(host: target.host, port: target.port),
             auditsAllowlist: audit != nil
         )
+        if verdict.refuses == false, SpendLine.isModelHost(target.host), modelCallsRefused.withLock({ $0 })?() == true {
+            return deny(client: client, host: target.host, port: target.port, reason: .budgetSpent) // rv usage (SpendLine)
+        }
         execute(verdict, client: client, header: header, target: target, leftover: leftover)
     }
 

@@ -72,7 +72,7 @@ that key's API. The real value never reaches you or the transcript.
 
 These only read. Where rv does not run (a sandbox), quote them for the human.
 
-- `rv why <command>` shows why rv allows or blocks a command (`rv explain` is the same command).
+- `rv why <command>` shows why rv allows or blocks a command (`rv explain` is the same command); add `--json` to parse it.
 - `rv egress pending` lists egress proposals waiting for review.
 - `rv egress denials` lists recent egress refusals.
 - `rv run --secret NAME -- <command>` runs a command with a key's stand-in.

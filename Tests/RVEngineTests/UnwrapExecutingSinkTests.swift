@@ -397,7 +397,12 @@ struct UnwrapExecutingSinkTests {
         expectLimited("echo 'git reset --hard' | bash -- script.sh", .bash)
         expectLimited("echo $FOO | bash", .bash)
         expectLimited("echo 'git reset --hard' | sed s/a/b/ | bash", .bash)
-        expectLimited("echo ignored | python -c 'print(1)'", .python)
+        // `-c` alone makes stdin data (Round3ReadingTests); `-i` runs it
+        // as the program once `-c` is done.
+        expectLimited("echo ignored | python -i -c 'print(1)'", .python)
+        expectLimited("echo ignored | python3 -Ii -c 'print(1)'", .python)
+        expectLimited("echo ignored | node -i -e 'console.log(1)'", .node)
+        expectLimited("echo ignored | node -r ./x.js -e 'console.log(1)'", .node)
         expectLimited("echo ignored | ruby -e'print 1'", .ruby)
         expectLimited("echo ignored | node --eval=1", .node)
         expectLimited("echo ignored | node --print=1", .node)

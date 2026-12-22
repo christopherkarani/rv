@@ -53,7 +53,7 @@ public struct LogRenderer: FrameRenderer {
         let ink = Ink(palette)
         let model = frame.model
         let proseWidth = frame.columns.map { max(1, $0 - Self.indent.count) }
-        let timing = frame.seconds.map { " " + ink.detail(Ink.timing($0)) } ?? ""
+        let timing = ink.timingIfWorthIt(frame.seconds).map { " " + $0 } ?? ""
         var lines: [String] = []
         if case .one(_, let shortID, let agent)? = model.runMatch {
             let words = "log " + DisplayedText.field(shortID) + " · " + DisplayedText.field(agent)
@@ -151,7 +151,7 @@ public struct LogRenderer: FrameRenderer {
                 if room > TerminalWidth.of(star) {
                     let shown = room == Int.max ? text : TerminalWidth.clip(text, to: room)
                     line += Self.runGap + (shown.hasPrefix(star)
-                        ? paint(star, slot: ink.palette.heading, reset: ink.palette.reset) + shown.dropFirst(star.count)
+                        ? ink.name(star) + shown.dropFirst(star.count)
                         : shown)
                 }
             }
@@ -182,7 +182,7 @@ public struct LogRenderer: FrameRenderer {
         // Only the verdict's glyph carries ink; its word and every other
         // cell stay plain.
         let glyph = row.verdict.glyph.rawValue
-        let ink = row.verdict == .stopped ? palette.deny : palette.mark
+        let tone: Tone = row.verdict == .stopped ? .bad : .warn
         func cell(_ text: String, _ width: Int, padded: Bool = true) -> String {
             let shown = TerminalWidth.clip(text, to: width)
             return padded ? TerminalWidth.pad(shown, to: width) : shown
@@ -192,7 +192,7 @@ public struct LogRenderer: FrameRenderer {
             cell(row.timeLabel, widths.time),
             cell(DisplayedText.field(row.agent), widths.agent),
             verdict.hasPrefix(glyph)
-                ? paint(glyph, slot: ink, reset: palette.reset) + verdict.dropFirst(glyph.count)
+                ? Ink(palette).paint(glyph, tone) + verdict.dropFirst(glyph.count)
                 : verdict,
             cell(DisplayedText.field(row.rule), widths.rule),
         ]
@@ -217,7 +217,7 @@ public struct LogRenderer: FrameRenderer {
         let shown = room.map { TerminalWidth.clip(text, to: $0) } ?? text
         let star = LogFirstSave.star
         let painted = shown.hasPrefix(star)
-            ? paint(star, slot: palette.heading, reset: palette.reset) + shown.dropFirst(star.count)
+            ? Ink(palette).name(star) + shown.dropFirst(star.count)
             : shown
         return String(repeating: " ", count: lead) + painted
     }

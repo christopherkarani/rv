@@ -36,7 +36,7 @@ extension HelpCatalog {
             HelpSection(
                 heading: "Every day",
                 rows: [
-                    HelpRow(name: "rv", description: "what's running, and anything waiting on you"),
+                    HelpRow(name: "rv", description: "what's running, and what rv stopped today"),
                     HelpRow(name: "undo", description: "take back the last turn; not pushes, API calls or uploads"),
                     HelpRow(name: "keys", description: "keys your agents use but never see"),
                 ]
@@ -67,6 +67,7 @@ extension HelpCatalog {
             HelpSection(heading: "Run an agent", rows: [
                 HelpRow(name: "claude, codex, agy, pi, opencode", description: "An agent in its own box (macOS only)"),
                 HelpRow(name: "box, workspace, run", description: "The long spelling; the engine; placeholders"),
+                HelpRow(name: "review", description: "Opus 5.5 checks a box's finished code"),
             ]),
             HelpSection(heading: "See what happened", rows: [
                 HelpRow(name: "rv, term, status", description: "Live view (bare rv), full screen, four lines"),
@@ -77,7 +78,10 @@ extension HelpCatalog {
                 HelpRow(name: "why, test, check, try", description: "Why; the verdict; a whole plan; the demo"),
             ]),
             HelpSection(heading: "Answer or loosen", rows: [
-                HelpRow(name: "undo, unlock, wait, pause", description: "Put back; run once; wait for it; an hour off"),
+                HelpRow(name: "undo, pause", description: "Put back; an hour off"),
+                HelpRow(name: "observe", description: "Stop nothing for a while; log what rv would stop"),
+                HelpRow(name: "auto", description: "rv's on-device model also stops risky commands"),
+                HelpRow(name: "usage", description: "What agents spent today; a daily line"),
                 HelpRow(name: "proposals, egress", description: "Agents' asks and network asks (bare rv lists both)"),
             ]),
             HelpSection(heading: "Set the rules", rows: [
@@ -92,7 +96,7 @@ extension HelpCatalog {
             HelpSection(heading: "Install and team", rows: [
                 HelpRow(name: "setup, doctor, service, init", description: "Wire agents; check; rvd; a sandbox profile"),
                 HelpRow(name: "connect, audit, managed, report", description: "Console, audit trail, org policy, posture"),
-                HelpRow(name: "scan, uninstall", description: "Past agent sessions; remove rv"),
+                HelpRow(name: "scan, upgrade, uninstall", description: "Past agent sessions; the newest rv; remove rv"),
             ]),
         ],
         nextHeading: "",

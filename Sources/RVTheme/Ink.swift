@@ -56,8 +56,9 @@ public struct Ink: Equatable, Sendable {
     // MARK: Lines
 
     /// `✓ text [0.6s]`, the time grey in brackets.
+    /// Under 100 ms the time is left off: a read shows no `[0ms]`.
     public func doneLine(_ text: String, seconds: Double? = nil) -> String {
-        "\(done) \(text)" + (seconds.map { " " + detail(Self.timing($0)) } ?? "")
+        "\(done) \(text)" + (timingIfWorthIt(seconds).map { " " + $0 } ?? "")
     }
 
     /// `> Replace it: rv keys add STRIPE_KEY`: a grey `>`, the words, then
@@ -71,7 +72,7 @@ public struct Ink: Equatable, Sendable {
     /// `✕ what happened`, a blank line, then each way out indented four
     /// spaces in blue (an optional grey label above them).
     public func error(_ what: String, label: String? = nil, commands: [String]) -> String {
-        var lines = ["\(stopped) \(what)"]
+        var lines = ["\(stopped) \(name(what))"]
         if commands.isEmpty == false {
             lines.append("")
             if let label { lines.append("  \(label)") }

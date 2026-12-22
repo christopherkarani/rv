@@ -142,7 +142,7 @@ struct SecretsProviders: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets providers", format: format)
         let report: SecretsRun.ProvidersReport
         switch SecretsRun.providers(id) {
-        case .failure(let failure): try ctx.fail("rv secrets providers: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let value): report = value
         }
         if ctx.explicitRobot {

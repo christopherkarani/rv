@@ -35,7 +35,7 @@ enum AgentFirstSetup {
         let exists = FileManager.default.fileExists(atPath: OwnedPaths(home: home).evaluateServiceFile)
         guard shouldRun(serviceFileExists: exists, gate: gate) else { return }
         let glyph = CommandVocabulary.Glyph.rv.rawValue
-        CommandContext.writeStderr(palette.heading + glyph + palette.reset + String(line.dropFirst(glyph.count)) + "\n")
+        CommandContext.writeStderr(Ink(palette).name(glyph) + String(line.dropFirst(glyph.count)) + "\n")
         let resolved = CeremonyCLI.appearance(json: false, robot: false, plain: false, noColor: false)
         guard let setup = try? Setup.parse([]) else { return }
         let outcome = await setup.setupOutcome(

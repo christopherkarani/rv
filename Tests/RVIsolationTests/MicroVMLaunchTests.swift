@@ -216,6 +216,22 @@ struct MicroVMLaunchTests {
         #expect(built.environment.contains { $0.contains("real-host-key") } == false)
     }
 
+    @Test("the Mac terminal's true colour reaches rv-microvm; TERM and odd values stay behind")
+    func colorTermTravels() {
+        func built(_ host: [String: String]) -> [String] {
+            microVMRuntimeEnvironment(
+                hostEnvironment: host, resources: nil,
+                egressProxyPort: nil, egressProxyCredential: nil, keychain: []
+            ).environment
+        }
+        let truecolor = built(["HOME": "/h", "COLORTERM": "truecolor", "TERM": "xterm-kitty"])
+        #expect(truecolor.contains("COLORTERM=truecolor"))
+        #expect(truecolor.contains { $0.hasPrefix("TERM=") } == false)
+        #expect(built(["HOME": "/h", "COLORTERM": "24bit"]).contains("COLORTERM=24bit"))
+        #expect(built(["HOME": "/h", "COLORTERM": "yes;rm"]).contains { $0.hasPrefix("COLORTERM=") } == false)
+        #expect(built(["HOME": "/h"]).contains { $0.hasPrefix("COLORTERM=") } == false)
+    }
+
     @Test("no proxy port means no proxy variables (fail closed)")
     func noProxyWithoutPort() {
         let built = microVMRuntimeEnvironment(

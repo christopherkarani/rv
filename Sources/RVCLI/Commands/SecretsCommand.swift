@@ -247,8 +247,7 @@ enum SecretsRun {
     static func listText(_ report: ListReport) -> String {
         guard report.secrets.isEmpty == false || report.warnings.isEmpty == false else {
             // The short form: `rv secrets add --help` keeps the flags.
-            return "No secrets configured. Add one with:\n"
-                + "\(CommandVocabulary.Glyph.next.rawValue) \(CommandVocabulary.Alias.secretsAdd.invocation) NAME\n"
+            return "\(CommandVocabulary.Glyph.next.rawValue) Nothing here yet. Add one: \(CommandVocabulary.Alias.secretsAdd.invocation) NAME\n"
         }
         let width = report.secrets.map(\.name.count).max() ?? 0
         var lines = report.secrets.map { row -> String in
@@ -850,7 +849,8 @@ enum SecretsRun {
         let findings = report.findings
         // `✕ path:line  rule` per finding (never the value), the fix last,
         // never the off switch: whoever commits may be an agent.
-        let stopped = paint(CommandVocabulary.Glyph.stopped.rawValue, palette.deny, palette)
+        let ink = Ink(palette)
+        let stopped = ink.stopped
         var lines = findings.map { "\(stopped) \(DisplayedText.field($0.path)):\($0.line)  \($0.secret)" }
         let gaps = report.tooLarge.isEmpty == false || skipped.isEmpty == false
         if findings.isEmpty {
@@ -859,14 +859,9 @@ enum SecretsRun {
         lines += report.tooLarge.map(notScanned)
         lines += skipped
         if gaps { lines.append(hookGapSummary(files: report.tooLarge.count, secrets: skipped.count)) }
-        let next = paint(CommandVocabulary.Glyph.next.rawValue, palette.trace, palette)
+        let next = ink.hintMark
         lines += hookNextSteps(findings, defined: Set(configuration.secrets.map(\.name))).map { "\(next) \($0)" }
         return .success((lines.joined(separator: "\n") + "\n", findings.isEmpty == false))
-    }
-
-    /// Colour only the glyph, as the policy refusals do; off palettes pass the text through.
-    static func paint(_ text: String, _ ink: String, _ palette: Palette) -> String {
-        palette.colorsEnabled && ink.isEmpty == false ? ink + text + palette.reset : text
     }
 
     /// The hook's last lines, before their `→`, one per distinct name, in finding order. A
@@ -941,12 +936,12 @@ enum SecretsRun {
     /// is used through a runtime profile.
     static func nextStep(_ secret: SecretDefinition, inProfile: Bool) -> String {
         let name = DisplayedText.field(secret.name)
-        if runsWithRVRun(secret) { return "→ rv run --secret \(name) -- <command>\n" }
+        if runsWithRVRun(secret) { return "> Use it: rv run --secret \(name) -- <command>\n" }
         return inProfile ? "" : profileStep(name)
     }
 
     static func profileStep(_ displayedName: String) -> String {
-        "→ add \"\(displayedName)\" to a profile's \"secrets\" in runtime-resources.json\n"
+        "> Use it: add \"\(displayedName)\" to a profile's \"secrets\" in runtime-resources.json\n"
     }
 
     /// What `rv run --secret` accepts: a stand-in delivery and no agents filter.
@@ -958,7 +953,7 @@ enum SecretsRun {
     /// `text` with `lines` put before its last line, the next step, which
     /// stays last.
     static func insertingBeforeNextStep(_ lines: String, into text: String) -> String {
-        guard lines.isEmpty == false, let range = text.range(of: "\n→ ", options: .backwards) else {
+        guard lines.isEmpty == false, let range = text.range(of: "\n\(CommandVocabulary.Glyph.next.rawValue) ", options: .backwards) else {
             return text + lines
         }
         let split = text.index(after: range.lowerBound)
@@ -1016,7 +1011,7 @@ struct SecretsList: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv secrets list: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = SecretsRun.list(configuration, profiles: SecretsRun.profiles(environment))
             ctx.writeStdout(
@@ -1042,7 +1037,7 @@ struct SecretsCheck: AsyncParsableCommand {
         switch SecretsRun.configuration(environment).flatMap({
             SecretsRun.check($0, names: names, environment: environment)
         }) {
-        case .failure(let failure): try ctx.fail("rv secrets check: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let checked): rows = checked
         }
         let text = ctx.explicitRobot
@@ -1132,7 +1127,7 @@ struct SecretsSet: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let configuration: SecretsConfiguration
         switch SecretsRun.configuration(environment) {
-        case .failure(let failure): try ctx.fail("rv secrets set: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let loaded): configuration = loaded
         }
         let isNew = configuration.secret(named: name) == nil
@@ -1147,7 +1142,7 @@ struct SecretsSet: AsyncParsableCommand {
                 provider, name: name, baseURLEnv: baseURLEnv, placeholderPrefix: placeholderPrefix,
                 surfaces: try SecretsRun.surfaces(surfaces).get(), allow: try SecretsRun.allowances(allow).get())
             {
-            case .failure(let failure): try ctx.fail("rv secrets set: \(failure.message)\n")
+            case .failure(let failure): try ctx.failError("\(failure.message)")
             case .success(let expanded): resolved = (expanded.definition, expanded.note)
             }
         } else {
@@ -1160,7 +1155,7 @@ struct SecretsSet: AsyncParsableCommand {
         let definition = resolved.definition
         if let from { try await SecretsFromRun.finish(ctx, name: name, from: from, definition: definition, description: description, environment: environment) }
         if let failure = SecretsRun.brokenCatalogFailure(name: name, isNew: isNew, definition: definition) {
-            try ctx.fail("rv secrets set: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         }
         if let redirect = SecretsEditRun.setRedirect(
             name: name, allow: allow, configuration: configuration, definition: definition, agents: agents,
@@ -1169,32 +1164,31 @@ struct SecretsSet: AsyncParsableCommand {
             try ctx.fail(redirect)
         }
         if surfaces.isEmpty == false || allow.isEmpty == false, definition == nil, isNew == false {
-            try ctx.fail(
-                "rv secrets set: \(DisplayedText.field(name)) is already defined; `\(CommandVocabulary.Alias.secretsAdd.invocation) \(DisplayedText.field(name))` "
+            try ctx.failError(
+                "\(DisplayedText.field(name)) is already defined; `\(CommandVocabulary.Alias.secretsAdd.invocation) \(DisplayedText.field(name))` "
                     + "with no flags other than --expires, --refresh or --resource-profile replaces its value; "
-                    + "edit secrets.json to change its surfaces or allow rules\n")
+                    + "edit secrets.json to change its surfaces or allow rules")
         }
         let inferredNote = resolved.note
         if let profile {
             switch RuntimeResourcePolicyStore.load(from: environment.configDirectory) {
             case .failure(let error):
-                try ctx.fail("rv secrets set: \(RuntimeResourcePolicyFile.message(error))\n")
+                try ctx.failError("\(RuntimeResourcePolicyFile.message(error))")
             case .success(let policy):
                 if policy.profiles.contains(where: { $0.id == profile }) == false {
-                    try ctx.fail(
-                        "rv secrets set: profile \(DisplayedText.field(profile)) does not exist; run `rv init` to create it\n")
+                    try ctx.failError("profile \(DisplayedText.field(profile)) does not exist; run `rv init` to create it")
                 }
             }
         }
         guard let value = SecretsRun.readValue(name: name, stdinIsTTY: isatty(STDIN_FILENO) == 1) else {
-            try ctx.fail("rv secrets set: no value read\n")
+            try ctx.failError("no value read")
         }
         switch SecretsRun.set(
             name: name, value: value, definition: definition, agents: agents, description: description,
             environment: environment, expires: try? SecretsRun.expiry(expires).get(),
             refresh: try? SecretsRun.refresh(refresh).get())
         {
-        case .failure(let failure): try ctx.fail("rv secrets set: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(var text):
             // Only a new secret's definition is written; a re-run applies no defaults.
             if isNew, let inferredNote { text = inferredNote + text }
@@ -1229,7 +1223,7 @@ struct SecretsRemove: AsyncParsableCommand {
             try ctx.fail(typo, exitCode: KeyNames.notFoundExitCode)
         }
         switch SecretsRun.remove(name: name, environment: .live(home: try ctx.requireHome())) {
-        case .failure(let failure): try ctx.fail("rv secrets remove: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1245,7 +1239,7 @@ struct SecretsOAuthReset: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "secrets oauth-reset", json: false, robot: false, plain: true, noColor: true)
         switch SecretsRun.oauthReset(name: name, environment: .live(home: try ctx.requireHome())) {
-        case .failure(let failure): try ctx.fail("rv secrets oauth-reset: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1273,7 +1267,7 @@ struct SecretsDescribe: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets describe", format: format)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
-        case .failure(let failure): try ctx.fail("rv secrets describe: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let configuration):
             ctx.writeStdout(SecretsRun.describeOutput(SecretsRun.describe(configuration), robot: ctx.explicitRobot))
         }
@@ -1295,7 +1289,7 @@ struct SecretsImport: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let path = URL(fileURLWithPath: varlock).standardizedFileURL
         switch SecretsRun.importVarlock(path: path, dryRun: dryRun, profile: profile, environment: environment) {
-        case .failure(let failure): try ctx.fail("rv secrets import: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1316,7 +1310,7 @@ struct SecretsHookInstall: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets hook install", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         switch SecretGitHook.install(workTree: workTree, rvPath: SecretsRun.rvPath()) {
-        case .failure(let error): try ctx.fail("rv secrets hook install: \(error.message)\n")
+        case .failure(let error): try ctx.failError(error.message)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1330,7 +1324,7 @@ struct SecretsHookUninstall: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets hook uninstall", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         switch SecretGitHook.uninstall(workTree: workTree) {
-        case .failure(let error): try ctx.fail("rv secrets hook uninstall: \(error.message)\n")
+        case .failure(let error): try ctx.failError(error.message)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1355,7 +1349,7 @@ struct SecretsHookRun: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try Self.passwdHome() ?? ctx.requireHome())
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         switch await LeakKeep.hookRun(secrets: environment, seams: .live(workTree: workTree, secrets: environment, palette: palette)) {
-        case .failure(let failure): try ctx.fail("rv secrets hook run: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError(failure.message)
         case .success(let result):
             if result.failed { try ctx.emit(stdout: result.text, exitCode: 1) }
             else { ctx.writeStdout(result.text) }

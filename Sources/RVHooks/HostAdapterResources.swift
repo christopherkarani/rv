@@ -48,6 +48,30 @@ package struct HostAdapterResource: Sendable {
         return HostAdapterString.unescape(substitution)
     }
 
+    /// The rv path in an adapter an earlier rv wrote, or nil: `existing`
+    /// carries this template's own rv-binary line (`const RV_BINARY =
+    /// "…";`) with a path in it, but the rest no longer matches. Setup
+    /// then rewrites the file as rv's own instead of calling it another
+    /// tool's (18 Dec: every template change left Pi and OpenCode
+    /// unguarded after an upgrade).
+    package func earlierRvPath(in existing: String) -> String? {
+        guard let line = template.split(separator: "\n", omittingEmptySubsequences: false)
+            .first(where: { $0.contains(HostAdapterResources.rvPlaceholder) })
+        else { return nil }
+        let parts = line.components(separatedBy: HostAdapterResources.rvPlaceholder)
+        guard parts.count == 2, parts[0].isEmpty == false, parts[1].isEmpty == false else { return nil }
+        for candidate in existing.split(separator: "\n", omittingEmptySubsequences: false) {
+            let text = String(candidate)
+            guard text.hasPrefix(parts[0]), text.hasSuffix(parts[1]),
+                  text.count > parts[0].count + parts[1].count
+            else { continue }
+            let path = String(text.dropFirst(parts[0].count).dropLast(parts[1].count))
+            guard path.isEmpty == false, path.contains("\"") == false else { continue }
+            return HostAdapterString.unescape(path)
+        }
+        return nil
+    }
+
     /// True when `existing` is this adapter with any single baked rv path.
     package func matchesCurrent(_ existing: String) -> Bool {
         bakedRvPath(in: existing) != nil
@@ -230,4 +254,11 @@ package enum HostAdapterResources {
         }
         return text
     }
+}
+
+/// rv's code review script for boxes (`rv review`): the bytes rv installs
+/// into the micro-VM's read-only tools share, where box Claude's Stop and
+/// SessionStart hooks run it. Not a template: it names no rv binary.
+package enum BoxReviewScript {
+    package static var bytes: [UInt8] { PackageResources.rv_review_py }
 }

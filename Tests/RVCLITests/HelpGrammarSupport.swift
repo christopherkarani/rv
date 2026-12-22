@@ -68,7 +68,11 @@ enum UsageRow {
     /// `row` with a new name (`rv why`, `rv guard <host>`) spelled the way
     /// the parser knows it (`rv explain`, `rv host mode <host> block`),
     /// as `CommandAlias` rewrites it before the parser runs.
-    static func spelledAsParsed(_ row: String) -> String {
+    static func spelledAsParsed(_ shown: String) -> String {
+        // `rv auth <provider> login` parses as `rv auth login <provider>`.
+        let words = shown.split(separator: " ").map(String.init)
+        let row = words.first == "rv"
+            ? (["rv"] + CommandVocabulary.appFirst(Array(words.dropFirst()))).joined(separator: " ") : shown
         for alias in CommandVocabulary.Alias.allCases {
             let typed = alias.spelling
             guard row == typed || row.hasPrefix(typed + " ") else { continue }

@@ -93,7 +93,7 @@ struct ManagedVerifyReportTests {
         let unsignedText = ManagedRun.verifyText(try ManagedRun.verifyReport(directory: unsigned.directory).get())
         #expect(unsignedText.contains("· not checked") == false)
         let last = try #require(unsignedText.split(separator: "\n").last)
-        #expect(last.hasPrefix("  → rv managed sign "), "\(unsignedText)")
+        #expect(last.hasPrefix("> rv managed sign "), "\(unsignedText)")
         #expect(last.hasSuffix("policy.json --key org-key.private"))
 
         let unchecked = Bundle()
@@ -103,7 +103,7 @@ struct ManagedVerifyReportTests {
         let json = try RobotJSON.encode(uncheckedReport, options: .pretty)
         let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         #expect(object["signatureUnchecked"] as? Bool == true)
-        #expect(ManagedRun.verifyText(uncheckedReport).hasSuffix("  → add org-key.pub to the bundle, then: rv managed verify "
+        #expect(ManagedRun.verifyText(uncheckedReport).hasSuffix("> add org-key.pub to the bundle, then: rv managed verify "
             + uncheckedReport.directory + "\n"))
 
         let signed = Bundle()

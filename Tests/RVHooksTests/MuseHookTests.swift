@@ -179,7 +179,7 @@ func museEncodeDeny_blankReasonFallsBackToGuidance(_ blank: String) throws {
     )
     try assertMuseHonorPath(
         wire,
-        reason: hostDenyLine(command: command, deny: deny, kind: .ask(recorded: true))
+        reason: hostDenyLine(command: command, deny: deny)
     )
     #expect(HostNativeAsk.leftoverAskIsPermit == false)
     #expect(hasOwnerStep(wire.stdout))

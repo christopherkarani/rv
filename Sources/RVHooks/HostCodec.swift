@@ -132,7 +132,7 @@ public struct HookSessionIDs: Equatable, Sendable {
 /// carries the deny's rule match across the seam as data so the Claude
 /// adapter can render its rich shape; adapters without a rich shape ignore
 /// it. `nextText` is the stop's `who` line, for hosts whose JSON carries a
-/// separate `next`. `agentText` is the agent-facing text (Claude
+/// separate `next` (the person's `You` line). `agentText` is the agent-facing text (Claude
 /// `permissionDecisionReason`, Cursor `agent_message`) and `personText` the
 /// person's card (Claude `systemMessage`, Cursor `user_message`): a rule's
 /// stop speaks in two voices (`StopCard`); every other stop says the same
@@ -141,7 +141,6 @@ public struct HookSessionIDs: Equatable, Sendable {
 public struct HookDenyPresentation: Equatable, Sendable {
     public var reason: String
     public var rule: RuleID?
-    public var next: HookVoiceNext
     public var matched: RuleMatch?
     public var nextText: String?
     public var agentText: String
@@ -150,7 +149,6 @@ public struct HookDenyPresentation: Equatable, Sendable {
     public init(
         reason: String,
         rule: RuleID? = nil,
-        next: HookVoiceNext = .none,
         matched: RuleMatch? = nil,
         nextText: String? = nil,
         agentText: String? = nil,
@@ -158,9 +156,8 @@ public struct HookDenyPresentation: Equatable, Sendable {
     ) {
         self.reason = reason
         self.rule = rule
-        self.next = next
         self.matched = matched
-        self.nextText = nextText ?? hookVoiceNextSentence(next)
+        self.nextText = nextText
         self.agentText = agentText ?? reason
         self.personText = personText ?? reason
     }
@@ -287,10 +284,9 @@ extension HostCodec {
     /// `encodeLeftoverDecisionDeny(_:)` from parts.
     public func encodeLeftoverDecisionDeny(
         reason: String,
-        rule: RuleID? = nil,
-        next: HookVoiceNext = .none
+        rule: RuleID? = nil
     ) -> HookWire {
-        encodeLeftoverDecisionDeny(HookDenyPresentation(reason: reason, rule: rule, next: next))
+        encodeLeftoverDecisionDeny(HookDenyPresentation(reason: reason, rule: rule))
     }
 
     /// Plain presentation from parts: no matched rule, agent stop line.
@@ -299,9 +295,8 @@ extension HostCodec {
     /// `encodeDeny(_:)` entry.
     public func encodeDeny(
         reason: String,
-        rule: RuleID? = nil,
-        next: HookVoiceNext = .none
+        rule: RuleID? = nil
     ) -> HookWire {
-        encodeDeny(HookDenyPresentation(reason: reason, rule: rule, next: next))
+        encodeDeny(HookDenyPresentation(reason: reason, rule: rule))
     }
 }

@@ -83,7 +83,18 @@ public enum MCPIntegrity {
     }
 
     public static func sign(_ data: Data, configDirectory: URL, signing: MCPApprovalSigning) -> Bool {
-        guard let mac = signing.mac(purpose, [digest(data)], true) else { return false }
+        guard let mac = signature(of: data, signing: signing) else { return false }
+        return save(mac, configDirectory: configDirectory)
+    }
+
+    /// The key's signature over `data`, written nowhere yet. Nil when the
+    /// key signs nothing (its Touch ID sheet cancelled, no custodian).
+    public static func signature(of data: Data, signing: MCPApprovalSigning) -> String? {
+        signing.mac(purpose, [digest(data)], true)
+    }
+
+    /// Writes a signature `signature(of:signing:)` made.
+    public static func save(_ mac: String, configDirectory: URL) -> Bool {
         let body = JSONValue.object([
             "version": .int(1),
             "mcpJSON": .string(mac),

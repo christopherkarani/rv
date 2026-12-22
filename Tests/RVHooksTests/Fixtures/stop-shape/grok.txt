@@ -1,31 +1,31 @@
-== reset-hard, minted code
+== reset-hard, ask tier
 exit 0
-stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this: it throws away changes you haven't committed.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nIf Chris wants it: ask them to run  rv unlock a7c835,\n         then wait with  rv wait a7c835  and run it once.\nNever ask for --always on this one.\nYou:     rv unlock a7c835  runs it once; rv keeps a copy first\n         no always for this one: it loses work","rule":"core.git/reset-hard","next":"rv unlock a7c835  runs it once; rv keeps a copy first; no always for this one: it loses work"}
+stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\n  git reset --hard origin/main\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal.","rule":"core.git/reset-hard","next":"meant it? run it yourself, in your terminal"}
 
 == rm -rf home, who_acts
 exit 0
-stdout {"decision":"deny","reason":"✕ Stopped · deletes your home folder\n  nothing brings it back, so there's no unlock\nrv stopped this. Don't retry it or a variant of it.\nIf you meant a folder in the project, name it: rm -rf ./build\nDon't ask Chris to run this.\nYou:     nothing to do. rv tested this exact stop when it installed.","rule":"core.filesystem/rm-rf-root-home","next":"nothing to do. rv tested this exact stop when it installed."}
+stdout {"decision":"deny","reason":"✕ Stopped · deletes your home folder\n  rm -rf ~\n  nothing brings it back\nDon't retry it or reword it. If you meant a folder in the project, name it, like  rm -rf ./build. Don't ask Chris to run this.","rule":"core.filesystem/rm-rf-root-home","next":"nothing to do"}
 
 == unresolved invocation
 exit 0
-stdout {"decision":"deny","reason":"✕ Stopped   $TOOL --apply (rv.indeterminate/unresolvedInvocation)\nwhy     rv could not tell what program it runs\nwho     ask Chris to run it in their own terminal","next":"ask Chris to run it in their own terminal"}
+stdout {"decision":"deny","reason":"✕ Stopped · rv couldn't tell what program this runs\n  $TOOL --apply\nDon't retry it or reword it. Only Chris can run it, in their own terminal.","next":"meant it? run it yourself, in your terminal"}
 
 == rvd timed out
 exit 0
-stdout {"decision":"deny","reason":"✕ Stopped   (rv.timeout)\nwhy     rv timed out and committed nothing\nwho     ask Chris to run  rv doctor","next":"ask Chris to run  rv doctor"}
+stdout {"decision":"deny","reason":"✕ Stopped · rv didn't answer in time, so nothing ran\nDon't retry it yet. Ask Chris to run  rv doctor.","next":"rv doctor  finds and fixes it"}
 
 == secret-bearing command 1
 exit 0
-stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal.\nYou:     run it yourself, in your terminal\n         no unlock for this one · rv why","rule":"core.git/reset-hard","next":"run it yourself, in your terminal; no unlock for this one · rv why"}
+stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\n  git clone https://bob:[redacted]@github.com/acme/app.git\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal.","rule":"core.git/reset-hard","next":"meant it? run it yourself, in your terminal"}
 
 == secret-bearing command 2
 exit 0
-stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal.\nYou:     run it yourself, in your terminal\n         no unlock for this one · rv why","rule":"core.git/reset-hard","next":"run it yourself, in your terminal; no unlock for this one · rv why"}
+stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\n  GITHUB_TOKEN=[redacted] git reset --hard\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal.","rule":"core.git/reset-hard","next":"meant it? run it yourself, in your terminal"}
 
 == secret-bearing command 3
 exit 0
-stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal.\nYou:     run it yourself, in your terminal\n         no unlock for this one · rv why","rule":"core.git/reset-hard","next":"run it yourself, in your terminal; no unlock for this one · rv why"}
+stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\n  curl -H 'Authorization: [redacted] [redacted]' https://api.github.com/user\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal.","rule":"core.git/reset-hard","next":"meant it? run it yourself, in your terminal"}
 
 == secret-bearing command 4
 exit 0
-stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal.\nYou:     run it yourself, in your terminal\n         no unlock for this one · rv why","rule":"core.git/reset-hard","next":"run it yourself, in your terminal; no unlock for this one · rv why"}
+stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\n  rm -rf ~ # [redacted]\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal.","rule":"core.git/reset-hard","next":"meant it? run it yourself, in your terminal"}

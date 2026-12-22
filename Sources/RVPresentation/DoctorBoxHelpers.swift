@@ -85,6 +85,31 @@ public enum BoxHelperWords {
         return "\(list(helpers.map(\.label))). \(cause) No password needed."
     }
 
+    /// `rv_test's box`, `the boxes in rv_test and site`, `2 boxes`.
+    public static func boxes(_ helpers: [DoctorBoxHelper]) -> String {
+        let places = helpers.compactMap(\.place)
+        guard places.count == helpers.count, places.isEmpty == false else {
+            return helpers.count == 1 ? "the box" : "\(helpers.count) boxes"
+        }
+        return places.count == 1 ? "\(places[0])'s box" : "the boxes in \(list(places))"
+    }
+
+    /// The question for helpers with an agent in them (the approved doctor
+    /// mockup): `Close rv_test's box (its files are kept) and stop the old
+    /// helper?`.
+    public static func closeQuestion(_ helpers: [DoctorBoxHelper]) -> String {
+        let one = helpers.count == 1
+        return "Close \(boxes(helpers)) (\(one ? "its" : "their") files are kept) and stop the old "
+            + (one ? "helper?" : "helpers?")
+    }
+
+    /// `Turn off rv_test's box VM? If anyone is in it, they stop; its files stay`.
+    public static func closeVMQuestion(_ places: [String]) -> String {
+        let one = places.count == 1
+        return "Turn off " + (one ? "\(places[0])'s box VM?" : "the box VMs of \(list(places))?")
+            + " If anyone is in " + (one ? "it, they stop; its files stay" : "them, they stop; their files stay")
+    }
+
     /// `Stop 2 old box helpers`.
     public static func stopAction(_ count: Int) -> String {
         count == 1 ? "Stop 1 old box helper" : "Stop \(count) old box helpers"
@@ -100,6 +125,16 @@ public enum BoxHelperWords {
         default: count == 1 ? "its files kept" : "their files kept"
         }
         return "Stopped \(count == 1 ? "1 old box helper" : "\(count) old box helpers") · \(kept)"
+    }
+
+    /// The spinner while a yes to closing runs: `Closing rv_test's box`.
+    public static func closing(_ helpers: [DoctorBoxHelper]) -> String {
+        "Closing \(boxes(helpers))"
+    }
+
+    /// After it: `Closed rv_test's box · its changes are kept for review`.
+    public static func closed(_ helpers: [DoctorBoxHelper]) -> String {
+        "Closed \(boxes(helpers)) · \(helpers.count == 1 ? "its" : "their") changes are kept for review"
     }
 
     /// Text wrapped to `width` columns on spaces.

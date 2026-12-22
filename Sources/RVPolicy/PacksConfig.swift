@@ -223,6 +223,16 @@ public enum PacksConfigStore {
                 }
                 openKey = nil
                 inPacks = line == "[packs]"
+                // Only a line shaped like a header: an array item of another
+                // section (`["a", "b"],`) is not one.
+                if isSectionHeader(line) == false, line.contains(where: { "\"',=".contains($0) }) == false {
+                    // A broken header (`[packs` with no `]`) hides the
+                    // section's lines from every reader: say so, never
+                    // read the file as if [packs] were simply absent.
+                    result.problems.append(PolicyDocumentProblem(
+                        line: lineNumber, key: nil, problem: "\(DisplayedText.field(line)) is not a section header",
+                        fix: "close it with ], like [packs]"))
+                }
                 continue
             }
             guard inPacks else { continue }
@@ -307,6 +317,17 @@ public enum PacksConfigStore {
             result.append(ch)
         }
         return result
+    }
+
+    /// `[name]` or `[[name]]`, nothing after the closing bracket.
+    private static func isSectionHeader(_ line: String) -> Bool {
+        let double = line.hasPrefix("[[")
+        let open = double ? 2 : 1
+        let close = double ? "]]" : "]"
+        guard line.hasSuffix(close), line.count > open + close.count else { return false }
+        let name = line.dropFirst(open).dropLast(close.count)
+        return name.contains("[") == false && name.contains("]") == false
+            && name.trimmingCharacters(in: .whitespaces).isEmpty == false
     }
 
     private static func parseQuoted(_ raw: String) -> String? {

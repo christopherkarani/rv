@@ -37,7 +37,7 @@ enum BlocksRun {
     private static func prettyLine(_ record: DenialLedgerRecord, palette: Palette) -> String {
         [
             iso8601(record.timestamp),
-            paintLeadingGlyph(verdict(record), rest: "", palette: palette),
+            paintLeadingGlyph(verdict(record), rest: .plain, palette: palette),
             record.host.rawValue,
             record.tool.rawValue,
             DisplayedText.field(record.ruleID.rawValue),

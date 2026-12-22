@@ -354,8 +354,9 @@ private func runInstallScript(
     // touches the bin dir.
     let end = try #require(text.range(of: "\n}\n", range: swap.upperBound..<text.endIndex))
     #expect(text[swap.upperBound..<end.lowerBound].contains("\"$bin/") == false)
-    // Main: the binaries, then PATH, then setup, which ends the script.
-    #expect(text.hasSuffix("\n  install_step\nfi\nadd_to_path\nfinish_install\n"))
+    // Main: the binaries, then (a fresh Mac install) the box parts' job in
+    // the background, then PATH, then setup, which ends the script.
+    #expect(text.hasSuffix("\n  install_step\n  box_parts_start\nfi\nadd_to_path\nfinish_install\n"))
     let setup = try #require(text.range(of: "RV_FROM_INSTALL=1 RV_INSTALL_STARTED_AT=\"$install_started_at\" \"$bin/rv\" \"$@\""))
     #expect(swap.upperBound < setup.lowerBound)
     // Putting an old version back also moves rvd last.

@@ -684,7 +684,7 @@ grep -q "release signatures are not verified on Linux" "$WORK/install.log"
 check install "install.sh with the release key unpinned warns that Linux release signatures are not verified" $?
 [[ "$install_status" == "0" ]]
 check install "install.sh's own rv setup completes once /run/user/<uid> exists" $? \
-  "exit $install_status: $(grep -m1 'rv setup failed' "$WORK/install.log"); rvd.log: $(grep -m1 'XDG_RUNTIME_DIR' "$OWNER_HOME/.local/state/rv/rvd.log" 2>/dev/null)"
+  "exit $install_status: $(grep -m1 '✕' "$WORK/install.log"); rvd.log: $(grep -m1 'XDG_RUNTIME_DIR' "$OWNER_HOME/.local/state/rv/rvd.log" 2>/dev/null)"
 grep -q "rv-guard.py" "$OWNER_HOME/.claude/settings.json" 2>/dev/null
 check install "setup wires Claude Code's PreToolUse hooks in ~/.claude/settings.json" $?
 
