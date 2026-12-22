@@ -149,8 +149,12 @@ public enum MCPRepair {
         let flattened = String(file.path.path.replacingOccurrences(of: "/", with: "_").suffix(180))
         let kept = reading.list(backupDirectory).filter { $0.hasPrefix(flattened + ".rv-backup-") }
             .map(backupDirectory.appendingPathComponent)
-        let newest = (beside + kept).map { ($0, reading.modified($0)) }
-            .sorted { $0.1 == $1.1 ? $0.0.path > $1.0.path : $0.1 > $1.1 }.prefix(maximumCopies)
+        // Typed in steps: as one expression Swift 6.4 on arm64 gave up
+        // type-checking it (22 Dec, build 30's Mac build).
+        let dated: [(URL, TimeInterval)] = (beside + kept).map { ($0, reading.modified($0)) }
+        let newest = dated.sorted { (a: (URL, TimeInterval), b: (URL, TimeInterval)) -> Bool in
+            a.1 == b.1 ? a.0.path > b.0.path : a.1 > b.1
+        }.prefix(maximumCopies)
         return newest.compactMap { url, _ in
             guard case .data(let data) = reading.read(url), case .success(let entries) = MCPInventory.entries(in: data, file: file)
             else { return nil }

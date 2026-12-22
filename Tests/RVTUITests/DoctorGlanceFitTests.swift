@@ -64,6 +64,15 @@ struct DoctorGlanceFitTests {
         #expect(lines[lastDay + 1].hasPrefix(String(repeating: " ", count: 12)))
     }
 
+    /// 22 Dec at 110 columns: `box` and `finished` alone on a line.
+    @Test func noOneWordLastLine() {
+        let line = "  ✕ /private/tmp/rv-containment-56B014C4/repo/ws is hidden under an old box"
+        let lines = DoctorGlanceFit.fit(line, width: 72, hang: 4)
+        #expect(lines.count == 2)
+        #expect(lines.last == "    old box")
+        #expect(lines.allSatisfy { Ink.visibleWidth($0) <= 72 })
+    }
+
     @Test func aBrokenColouredLineCarriesItsColour() {
         let grey = "\u{1B}[90m"
         let line = "  rvd       " + grey + "running · answers in 31 ms · last day: 17 unexpected exits, 11 restarts" + DoctorGlanceFit.reset

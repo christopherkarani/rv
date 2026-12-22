@@ -53,6 +53,21 @@ enum DoctorGlanceFit {
             current.append(word)
         }
         if current.isEmpty == false { lines.append(current) }
+        // No one-word last line (`box`, `over 1 s`): one more word goes
+        // down with it when the line above can spare it.
+        if lines.count > 1, let last = lines.last, last.filter({ Ink.visibleWidth($0) > 0 }).count == 1 {
+            var above = lines[lines.count - 2]
+            let spare = above.filter { Ink.visibleWidth($0) > 0 }.count
+            if spare >= 3, let word = above.last, word != "·" {
+                above.removeLast()
+                if above.last == "·" { above.removeLast() }
+                let moved = [word] + last
+                if hang + Ink.visibleWidth(moved.joined(separator: " ")) <= width {
+                    lines[lines.count - 2] = above
+                    lines[lines.count - 1] = moved
+                }
+            }
+        }
         var out: [String] = []
         var carried = ""
         for (index, words) in lines.enumerated() {

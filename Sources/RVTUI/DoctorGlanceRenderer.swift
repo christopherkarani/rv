@@ -22,8 +22,10 @@ public struct DoctorGlanceRenderer: Sendable {
     public var columns = 80
 
     public init(machine: String, seconds: Double? = nil, version: String? = nil, width: Int = 80) {
-        self.width = min(width, 80)
         self.columns = min(max(width, 40), DoctorGlanceFit.widest)
+        // The header's right edge is the report's (22 Dec: at 110 columns
+        // it stopped at 80 while rows ran to 100).
+        self.width = columns
         self.machine = machine
         self.seconds = seconds
         self.version = version
