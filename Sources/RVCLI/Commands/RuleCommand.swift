@@ -104,8 +104,7 @@ struct RuleAdd: AsyncParsableCommand {
         } catch TypedRuleStoreError.invalidFile where session.documentFailures().isEmpty == false {
             // Either layer: an agent's save reads the other one's cooldowns too.
             try CommandContext.fail(
-                "rv \(command): a policy file does not load. Nothing changed.\n"
-                    + PolicyFileErrorText.layers(session.documentFailures(), command: command))
+                PolicyFileErrorText.layers(session.documentFailures(), command: command) + "  Nothing changed.\n")
         } catch {
             try CommandContext.fail("rv \(command): the policy file cannot be written. Nothing changed.\n")
         }

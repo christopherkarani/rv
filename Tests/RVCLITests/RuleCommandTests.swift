@@ -219,8 +219,8 @@ struct RuleCommandTests {
         try Data("schema_version = 1\n[[rule\n".utf8).write(to: repo.appendingPathComponent("policy.toml"))
         let result = try await Self.add(home, ["never force-push main"])
         #expect(result.exit == 1)
-        #expect(result.stderr.contains("a policy file does not load. Nothing changed."))
         #expect(result.stderr.contains(".rv/policy.toml:2"))
+        #expect(result.stderr.hasSuffix("Nothing changed.\n"))
         #expect(result.stderr.contains("cannot be written") == false)
         #expect(try Self.machineRules(home).isEmpty)
     }
