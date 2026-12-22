@@ -200,6 +200,7 @@
         "Sources/RVCLI/Keep/**",
         "Sources/RVIsolation/*Secret*",
         "Sources/RVIsolationCore/*Secret*",
+        "Sources/RVIsolationCore/GatewayPeer.swift",
         "Scripts/secrets-phase8-proof.py"
       ],
       "proof": {

@@ -790,7 +790,7 @@ def check_swallowed_errors(rebaseline: bool) -> list[str]:
 # verdict-default: a switch whose cases name a verdict (allow, deny, ask,
 # indeterminate, tuples included) lists every case; `default:` would decide
 # what the next verdict case means without anyone seeing it.
-VERDICT_MODULES = DECISION_CORE + ["RVService", "RVIsolation", "RVMCP"]
+VERDICT_MODULES = DECISION_CORE + ["RVService", "RVIsolation", "RVIsolationCore", "RVMCP"]
 VERDICT_IN_CASE = re.compile(r"\.(?:allow|deny|ask|indeterminate)\b")
 DEFAULT_ARM = re.compile(r"(?:^|[;{}])\s*default\s*:", re.M)
 
