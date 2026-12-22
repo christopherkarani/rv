@@ -228,9 +228,11 @@ step("custodian status: the account has a key", "has an approvals key" in r.stdo
 
 # 4. the gateway serves, unattended; an unpinned tool asks
 g = Gateway()
-step("serve starts with a trusted mcp.json and no terminal", g.ok and sorted(g.tools) == ["echo", "write_note"],
+# `rv mcp serve` serves every server, so each tool carries its server's
+# name (`fx__echo`), even with only one server.
+step("serve starts with a trusted mcp.json and no terminal", g.ok and sorted(g.tools) == ["fx__echo", "fx__write_note"],
      last(g.stderr()) if not g.ok else g.tools)
-reply = g.call(1, "echo", {"text": "hi"})
+reply = g.call(1, "fx__echo", {"text": "hi"})
 step("an allowed tool whose definition is not pinned asks", "rv mcp approve" in text_of(reply) or "rv mcp trust" in text_of(reply),
      text_of(reply) or reply)
 g.close()
@@ -239,11 +241,11 @@ g.close()
 code, out = owner(["mcp", "trust"], [("assword", PASSWORD)])
 step("trust pins the tool definitions", code == 0 and "pinned" in out.lower(), last(out))
 g = Gateway()
-reply = g.call(2, "echo", {"text": "hi"})
+reply = g.call(2, "fx__echo", {"text": "hi"})
 step("a pinned, allowed tool runs", text_of(reply).startswith("ran echo"), text_of(reply) or reply)
 
 # 6. a tool that asks: the gateway records the call and prints a code
-reply = g.call(3, "write_note", {"note": "x"})
+reply = g.call(3, "fx__write_note", {"note": "x"})
 asked = text_of(reply)
 found = re.search(r"rv mcp approve (\S+?)`", asked)
 step("a tool that asks is not run and names its approval", found is not None and "ran write_note" not in asked, asked or reply)
@@ -259,7 +261,7 @@ r = rv("mcp", "approve", approval)
 step("approve without a terminal is refused", r.returncode != 0 and "Not approved" in r.stderr, last(r.stderr))
 code, out = owner(["mcp", "approve", approval], [("confirmation code", typed), ("assword", "not-the-password")])
 step("approve with a wrong password is refused", code != 0 and "authentication failed" in out, last(out))
-reply = g.call(4, "write_note", {"note": "x"})
+reply = g.call(4, "fx__write_note", {"note": "x"})
 step("the call still asks", "ran write_note" not in text_of(reply), text_of(reply) or reply)
 # E2: a retry shows the same code again; the code the owner is reading never changes.
 code_line = g.codes(at_least=len(printed) + 1)
@@ -291,15 +293,15 @@ step("nothing is answered before a hello", silent is None, silent)
 code, out = owner(["mcp", "approve", approval], [("confirmation code", typed), ("assword", PASSWORD)])
 step("approve with the code and the owner's password grants the call", code == 0 and "approved" in out, last(out))
 granted = open(f"{CONFIG}/mcp-approvals.json").read()
-reply = g.call(5, "write_note", {"note": "x"})
+reply = g.call(5, "fx__write_note", {"note": "x"})
 step("the approved call runs", text_of(reply).startswith("ran write_note"), text_of(reply) or reply)
-reply = g.call(6, "write_note", {"note": "x"})
+reply = g.call(6, "fx__write_note", {"note": "x"})
 step("the same call again asks again: a grant is used once", "ran write_note" not in text_of(reply), text_of(reply) or reply)
 
 # 10. the granted row, copied aside before it was used, put back
 with open(f"{CONFIG}/mcp-approvals.json", "w") as f:
     f.write(granted)
-reply = g.call(7, "write_note", {"note": "x"})
+reply = g.call(7, "fx__write_note", {"note": "x"})
 step("a replayed grant does not run the call", "ran write_note" not in text_of(reply), text_of(reply) or reply)
 serve_log = g.close()
 
