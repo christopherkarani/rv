@@ -147,7 +147,6 @@ DiskImageCancelBudget.cancelReturnWithClippedCopy  # budget proof model
 DiskImageCancelBudget.detachStillFits  # budget proof predicate
 DiskImageCancelBudget.waiterCanUnmount  # budget proof predicate
 DiskImageCancelBudget.withinReturnBound  # budget proof predicate
-DiskImageCancellation.diskImageMayDropSerializationLock  # cancellation rule proven by DiskImageCancellationTests
 DiskImageCancellation.diskImageRecheckMayStat  # cancellation rule proven by DiskImageCancellationTests
 DiskImageSavedFileReplace.savedTreePublishOutcome  # publish rule proven by DiskImageCancellationTests
 DiskImageSavedFileReplace.savedTreeMayRenameOntoWorkspace  # publish rule proven by DiskImageCancellationTests

@@ -81,150 +81,83 @@ enum DiskImageToolSerialization {
         priority.withLock { $0.waiters }
     }
 
-    private static let publication = Mutex<PublicationGate>(PublicationGate())
+    private static let hold = Mutex<DiskHold>(.clear)
 
     static func publicationGateHeld() -> Bool {
-        publication.withLock { $0.held }
+        hold.withLock { $0 != .clear }
     }
 
-    static func notePublicationGate(
-        _ plan: PreemptedDiskHelperCleanup,
-        helperStillAlive: Bool,
-        diskCanStillAppear: Bool,
-        busy: Bool,
-        pid: pid_t
-    ) {
-        let parked = publication.withLock { $0 }
-        let parkedAlive = parkedHelperIsAlive(parked.pid)
-        let held = diskImagePublicationGateUpdate(
-            plan: plan,
-            helperStillAlive: helperStillAlive,
-            diskCanStillAppear: diskCanStillAppear,
-            busy: busy,
-            parkedHelperStillAlive: parkedAlive,
-            parkedDiskCanStillAppear: parked.held && parkedAlive,
-            publicationAlreadyHeld: parked.held
-        )
-        let keep = diskImagePublicationHoldAfterUpdate(
-            updateKeepsHold: held,
-            planHasImage: diskImagePublicationImage(plan) != nil,
-            parkedImageKnown: parked.image?.isEmpty == false,
-            helperStillAlive: helperStillAlive || parkedAlive,
-            diskCanStillAppear: diskCanStillAppear
-        )
-        publication.withLock { state in
-            if keep {
-                state.held = true
-                if let image = diskImagePublicationImage(plan) { state.image = image }
-                if pid > 1 { state.pid = pid }
-            } else {
-                state.held = false
-                state.image = nil
-                state.pid = 0
-            }
+    static func note(_ cleanup: PreemptCleanupOutcome, of plan: PreemptedDiskHelperCleanup, pid: pid_t) {
+        hold.withLock { hold in
+            hold = hold.noting(
+                cleanup,
+                path: plan.publishedPath,
+                pid: pid,
+                running: runningHelpers(among: hold.helpers)
+            )
         }
     }
 
-    /// One bounded recheck once the helper is dead. The 0.5s sleep, the
+    /// One bounded recheck once every helper is dead. The 0.5s sleep, the
     /// 0.25s info, and the stat are clipped to the cancel clock, including
     /// the shared clock `Flag.cancel()` armed while this acquire's deadline
     /// is still nil. A stat that starts with time left stops when that
     /// clock is due, so it does not return past `returnBound`. A zero info
-    /// budget returns before `hdiutil info` and before the stat. A sibling
-    /// row and an info timeout do not clear on `ENOENT`. A parsed
-    /// `images: []` can. This does not spin until the 30-minute cap.
+    /// budget returns before `hdiutil info` and before the stat. This does
+    /// not spin until the 30-minute cap. `ParkedPath.mayClear` decides.
     static func clearPublicationGateIfDiskIsGone(clock: DiskImageCancelClock) {
-        let parked = publication.withLock { $0 }
-        guard parked.held else { return }
-        let helperAlive = parkedHelperIsAlive(parked.pid)
-        guard let image = parked.image, image.isEmpty == false else {
-            guard diskImagePublicationCanClear(
-                helperStillAlive: helperAlive,
-                diskCanStillAppear: false,
-                imageKnown: false
-            ) else { return }
-            publication.withLock { state in
-                let stillNoImage = state.image == nil || state.image?.isEmpty == true
-                let alive = parkedHelperIsAlive(state.pid)
-                guard state.held, stillNoImage, alive == false else { return }
-                state.held = false
-                state.image = nil
-                state.pid = 0
-            }
-            return
+        guard case .held(let parkedPath, let helpers) = hold.withLock({ $0 }),
+            runningHelpers(among: helpers).isEmpty
+        else { return }
+        // A parked unmount or detach publishes nothing once it is dead.
+        guard let path = parkedPath else { return clearHold(waitingFor: nil) }
+        func allowance(_ budget: TimeInterval) -> TimeInterval {
+            diskImageRecheckAllowance(
+                budget: budget,
+                cancelDeadline: diskImageRecheckStatDeadline(
+                    local: clock.deadline,
+                    shared: CooperativeLaunchStop.cancelClock?.deadline
+                ),
+                now: Date()
+            )
         }
-        if helperAlive { return }
-        let cleanup = diskImageRecheckAllowance(
-            budget: DiskImageCancelBudget.preemptCleanup,
-            cancelDeadline: diskImageRecheckStatDeadline(
-                local: clock.deadline,
-                shared: CooperativeLaunchStop.cancelClock?.deadline
-            ),
-            now: Date()
-        )
-        if cleanup > 0 {
-            usleep(UInt32(cleanup * 1_000_000))
+        let wait = allowance(DiskImageCancelBudget.preemptCleanup)
+        if wait > 0 {
+            usleep(UInt32(wait * 1_000_000))
         }
-        let infoBudget = diskImageRecheckAllowance(
-            budget: DiskImageCancelBudget.preemptReap,
-            cancelDeadline: diskImageRecheckStatDeadline(
-                local: clock.deadline,
-                shared: CooperativeLaunchStop.cancelClock?.deadline
-            ),
-            now: Date()
-        )
+        let infoBudget = allowance(DiskImageCancelBudget.preemptReap)
         guard infoBudget > 0 else { return }
-        let deadline = Date().addingTimeInterval(infoBudget)
-        let listed = workspaceImageListed(image, returnDeadline: deadline, clock: clock)
-        let identityIsImage = image.contains("rv-inode-") && image.hasSuffix(".sparseimage")
-        guard let parkedGone = diskImageStatObservingCancelClock(
+        let listing = workspaceImageListing(
+            path, returnDeadline: Date().addingTimeInterval(infoBudget), clock: clock
+        )
+        guard let gone = diskImageStatObservingCancelClock(
             localDeadline: clock.deadline,
             sharedDeadline: CooperativeLaunchStop.cancelClock?.deadline,
-            stat: {
-                identityIsImage
-                    ? diskImageParkedPathIsGone(image, identityIsImage: true)
-                    : diskImageMountIsNotMounted(image)
+            stat: { ParkedPath.isProvenGone(path) }
+        ) else { return }
+        let waited = wait >= DiskImageCancelBudget.preemptCleanup
+        guard ParkedPath(path, provenGone: gone).mayClear(listing, waited: waited) else { return }
+        clearHold(waitingFor: path)
+    }
+
+    /// Clears the hold only if it still waits for `path` and its helpers are
+    /// still dead.
+    private static func clearHold(waitingFor path: String?) {
+        hold.withLock { hold in
+            guard case .held(let current, let helpers) = hold,
+                runningHelpers(among: helpers).isEmpty
+            else { return }
+            switch (current, path) {
+            case (nil, nil): hold = .clear
+            case let (current?, path?) where diskImageSamePath(current, path): hold = .clear
+            case (_, _): return
             }
-        ) else { return }
-        guard diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: listed.imageListed,
-            infoTimedOut: listed.infoTimedOut,
-            imageFileGone: identityIsImage ? parkedGone : false,
-            identityIsImage: identityIsImage,
-            listingUnparsed: listed.listingUnparsed,
-            parsedImageCount: listed.parsedImageCount,
-            waitedForPublication: cleanup >= DiskImageCancelBudget.preemptCleanup,
-            mountNotMounted: identityIsImage ? false : parkedGone
-        ) else { return }
-        publication.withLock { state in
-            guard let current = state.image, diskImageSamePath(current, image) else { return }
-            let alive = parkedHelperIsAlive(state.pid)
-            guard alive == false else { return }
-            state.held = false
-            state.image = nil
-            state.pid = 0
         }
     }
 }
 
 final class DiskImageArmedSlice: @unchecked Sendable {
     var deadline: Date?
-}
-
-private struct PublicationGate: Sendable {
-    var held = false
-    var image: String?
-    var pid: pid_t = 0
-}
-
-func diskImagePublicationImage(_ plan: PreemptedDiskHelperCleanup) -> String? {
-    switch plan {
-    case .unlinkSparseImage(let path), .detachImage(let path), .unmount(let path):
-        return path
-    case .none:
-        return nil
-    }
 }
 
 private struct DiskImagePriority: Sendable {
