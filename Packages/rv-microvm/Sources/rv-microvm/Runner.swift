@@ -122,8 +122,8 @@ struct MicroVMRunner {
             // The container's init process is the guest relay. It runs as
             // root so it can reach the vminitd-created sockets for any image
             // user, and it binds guest loopback only.
-            // The guest programs' cgroup gets the whole allowance: left at
-            // containerization's default it capped them at 1 GiB in any VM
+            // The guest programs' cgroup gets the whole allowance. Left out,
+            // containerization's default is a 1 GiB limit whatever the VM
             // size (box memory log, 23 Dec 2026: used pinned at 1,024 MiB).
             config.memoryInBytes = UInt64(options.memoryMiB).mib()
             config.cpus = options.cpus

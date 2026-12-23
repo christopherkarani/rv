@@ -25,8 +25,12 @@ def pct(values, p):
 
 def at_cap(row):
     """The programs ran into their cgroup limit. Lines from before 23 Dec
-    carry no limit_mib; those builds capped every box at 1,024 MiB."""
-    limit = row.get("limit_mib") or 1024
+    carry no limit_mib: count them only when used sits at containerization's
+    1,024 MiB default (some of those boxes ran past it, so it was not
+    always the limit)."""
+    limit = row.get("limit_mib")
+    if limit is None:
+        return 1022 <= row["usage_mib"] <= 1024
     return row["usage_mib"] >= limit - 2
 
 
