@@ -224,9 +224,9 @@ struct SetupHookUseTests {
         _ = SetupRun.setup(environment)
         let owner = HostModeRequester(atTerminal: true, callingHosts: [])
         for json in [false, true] {
-            let off = await HostModeRun.setMode(.off, for: .codex, env: environment, json: false, requester: owner) {}
+            let off = await HostModeRun.setMode(.off, for: .codex, env: environment, json: false, requester: owner) { .test }
             #expect(off.stdout == "codex  off  absent-file\n", "\(off)")
-            let on = await HostModeRun.setMode(.block, for: .codex, env: environment, json: json, requester: owner) {}
+            let on = await HostModeRun.setMode(.block, for: .codex, env: environment, json: json, requester: owner) { .test }
             #expect(on.exitCode == 0)
             #expect(on.stdout == (json
                 ? #"{"host":"codex","mode":"block","not_asking":"in Codex, type /hooks and trust rv","schema":"rv.host-mode.v1","wiring":"wired"}"#

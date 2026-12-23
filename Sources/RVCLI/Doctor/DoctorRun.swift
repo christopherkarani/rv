@@ -450,6 +450,9 @@ enum DoctorRun {
         model.lostHooks = HookHost.setupSlotOrder.filter {
             environment.wiredMemory.contains($0) && snapshot.hosts.installation(for: $0).state == .missing
         }
+        model.strippedHooks = model.hosts
+            .filter { [.absentFile, .broken].contains($0.state) && environment.wiredMemory.contains($0.host) }
+            .map(\.host)
         if let notes = environment.missNotes {
             model.speed = DoctorSpeedCheck.view(
                 timing: environment.speedTiming, notes: notes, instances: environment.rvdInstances,

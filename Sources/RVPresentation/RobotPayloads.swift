@@ -355,7 +355,8 @@ public func doctorRobotPayload(from model: DoctorViewModel) -> DoctorRobotPayloa
                 lastAsked: model.asked.map { asked in asked[proof.host].map { .at($0.iso) } ?? .never })
         }
     }
-    payload.lostHooks = model.lostHooks.isEmpty ? nil : model.lostHooks.map(\.rawValue)
+    let lost = model.lostHooks + model.strippedHooks
+    payload.lostHooks = lost.isEmpty ? nil : lost.map(\.rawValue)
     return payload
 }
 
@@ -413,7 +414,7 @@ private func doctorRobotProblems(_ model: DoctorViewModel) -> [DoctorRobotPayloa
             at: 0
         )
     }
-    for host in model.lostHooks {
+    for host in model.lostHooks + model.strippedHooks {
         problems.append(DoctorRobotPayload.Problem(
             id: "hook-lost", severity: DoctorProblemSeverity.fail.rawValue,
             summary: "\(DoctorProofWords.lost(host)) (\(host.rawValue))", fix: "rv setup"))

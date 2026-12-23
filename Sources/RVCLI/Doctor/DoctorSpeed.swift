@@ -212,6 +212,18 @@ struct RvdInstanceProbe {
         return .serving(pid: peerPid(fd))
     }
 
+    /// Whether a `/proc/<pid>/stat` line, `pid (name) state …`, is a process
+    /// of that name which hasn't ended. One that ended stays listed (`Z`)
+    /// until its parent asks for its exit code, and in a container without
+    /// an init nobody asks.
+    static func runs(_ name: String, procStat line: String) -> Bool {
+        guard let open = line.firstIndex(of: "("), let close = line.lastIndex(of: ")"), open < close,
+              line[line.index(after: open)..<close] == name
+        else { return false }
+        let state = line[line.index(after: close)...].first { $0 != " " }
+        return state != nil && state != "Z" && state != "X" && state != "x"
+    }
+
     static func peerPid(_ fd: Int32) -> Int32? {
         #if os(Linux)
         // `struct ucred { pid_t pid; uid_t uid; gid_t gid; }`.
@@ -230,7 +242,7 @@ struct RvdInstanceProbe {
         #endif
     }
 
-    /// This user's processes named `rvd`.
+    /// This user's processes named `rvd` that still run.
     static func scanRvdPids() -> [Int32]? {
         #if os(Linux)
         guard let entries = try? FileManager.default.contentsOfDirectory(atPath: "/proc") else { return nil }
@@ -238,9 +250,10 @@ struct RvdInstanceProbe {
         return entries.compactMap { entry -> Int32? in
             guard let pid = Int32(entry), pid != getpid() else { return nil }
             var info = stat()
+            // swallow: nil is a process that went away while we looked.
             guard stat("/proc/\(entry)", &info) == 0, info.st_uid == uid,
-                  let comm = try? String(contentsOfFile: "/proc/\(entry)/comm", encoding: .utf8),
-                  comm.trimmingCharacters(in: .whitespacesAndNewlines) == "rvd"
+                  let line = try? String(contentsOfFile: "/proc/\(entry)/stat", encoding: .utf8),
+                  runs("rvd", procStat: line)
             else { return nil }
             return pid
         }.sorted()

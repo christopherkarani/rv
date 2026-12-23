@@ -371,6 +371,9 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var asked: [HookHost: DoctorAsked]? = nil
     /// Agents rv wired before (`WiredAgentsRecord`) that it no longer finds.
     public var lostHooks: [HookHost] = []
+    /// Agents rv wired before that are here, with settings that no longer
+    /// name its hook or name an older rv's: they run without asking it.
+    public var strippedHooks: [HookHost] = []
     /// The rest of doctor's checks (`DoctorMoreCheck`), each in its row.
     public var checks: [DoctorMoreCheck] = []
     /// `agent image 2026.12.1` when this rv's agent image is prepared:
@@ -425,8 +428,9 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// not-installed all fail: hooks have no in-process fallback), local
     /// core packs must load, packs must be ready, config readable, and no
     /// install problem may be failing, and no stale box helper may be
-    /// running. Host wiring alone does not grade health (setup is the
-    /// remedy); a helper scan that could not run does not either.
+    /// running. An agent rv never wired does not grade health (setup is the
+    /// remedy), one that lost rv's hook does; a helper scan that could not
+    /// run does not.
     public var isHealthy: Bool {
         service.state == .running
             && service.fallback == .ready
@@ -435,7 +439,7 @@ public struct DoctorViewModel: Equatable, Sendable {
             && problems.allSatisfy { $0.severity != .fail }
             && (boxHelpers?.stale.isEmpty ?? true)
             && (proofs?.allSatisfy(\.isProved) ?? true)
-            && lostHooks.isEmpty
+            && lostHooks.isEmpty && strippedHooks.isEmpty
             && (speed?.isHealthy ?? true)
             && checks.allSatisfy { $0.severity != .fail }
     }
