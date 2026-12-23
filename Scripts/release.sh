@@ -263,10 +263,6 @@ if [[ "$OS" == "Darwin" ]]; then
   cp "$BIN_DIR/rv-notice" "$NOTICE_APP/Contents/MacOS/rv-notice"
   chmod 755 "$NOTICE_APP/Contents/MacOS/rv-notice"
   strip -x "$NOTICE_APP/Contents/MacOS/rv-notice"
-  # macOS draws an app stamped with an old SDK in that SDK's look, and the
-  # Swift toolchain stamps the deployment target. Stamp the SDK really used.
-  vtool -set-build-version macos 15.0 "$(xcrun --show-sdk-version)" -replace \
-    -output "$NOTICE_APP/Contents/MacOS/rv-notice" "$NOTICE_APP/Contents/MacOS/rv-notice"
   cp "$ROOT/Scripts/notice/Info.plist" "$NOTICE_APP/Contents/Info.plist"
   cp "$ROOT/Scripts/notice/AppIcon.icns" "$NOTICE_APP/Contents/Resources/AppIcon.icns"
   if otool -L "$NOTICE_APP/Contents/MacOS/rv-notice" | grep -q 'libswiftCompatibilitySpan.dylib'; then

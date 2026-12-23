@@ -164,7 +164,7 @@ package enum BoxPortForward {
     package static func question(projectName: String, port: Int) -> MacQuestion {
         let shown = projectName.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }
         // A narrow alert would break "qa-git" after its hyphen.
-        let name = String(String.UnicodeScalarView(shown).prefix(80)).replacingOccurrences(of: "-", with: "\u{2011}")
+        let name = String(String(String.UnicodeScalarView(shown).prefix(80)).map { $0 == "-" ? "\u{2011}" : $0 })
         let remembers = "rv remembers your answer for this project."
         if isEphemeral(port) {
             return MacQuestion(

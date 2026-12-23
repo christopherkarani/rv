@@ -14,34 +14,53 @@ import UserNotifications
 /// and how long the first banner waits for macOS's own permission question.
 let giveUpSeconds: TimeInterval = 120
 
+/// Shows the question without ever becoming the active app, so what the
+/// person is typing elsewhere still goes where it was going. That is why it
+/// doesn't use `NSAlert.runModal()`, which activates.
 @MainActor
-func ask(title: String, body: String, no: String, yes: String) -> String {
-    let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
-    let alert = NSAlert()
-    alert.messageText = title
-    alert.informativeText = body
-    alert.addButton(withTitle: yes)
-    alert.addButton(withTitle: no)
-    alert.layout()
-    // It can appear while the person is typing somewhere else: no key
-    // answers it, so neither button is the blue default.
-    for button in alert.buttons { button.keyEquivalent = "" }
-    let window = alert.window
-    window.level = .modalPanel
-    window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    window.initialFirstResponder = nil
-    let giveUp = Timer(timeInterval: giveUpSeconds, repeats: false) { _ in
-        MainActor.assumeIsolated { NSApplication.shared.abortModal() }
+final class Question: NSObject {
+    private let alert = NSAlert()
+
+    init(title: String, body: String, no: String, yes: String) {
+        super.init()
+        alert.messageText = title
+        alert.informativeText = body
+        connect(alert.addButton(withTitle: yes), to: #selector(answerYes))
+        connect(alert.addButton(withTitle: no), to: #selector(answerNo))
     }
-    RunLoop.main.add(giveUp, forMode: .common)
-    window.orderFrontRegardless()
-    let response = alert.runModal()
-    giveUp.invalidate()
-    switch response {
-    case .alertFirstButtonReturn: return "yes"
-    case .alertSecondButtonReturn: return "no"
-    default: return "none"
+
+    /// Prints the answer and exits; never returns.
+    func run() -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        alert.layout()
+        // Layout gives the first button Return. No key answers this.
+        for button in alert.buttons { button.keyEquivalent = "" }
+        let window = alert.window
+        window.styleMask.insert(.nonactivatingPanel)
+        (window as? NSPanel)?.becomesKeyOnlyIfNeeded = true
+        window.level = .modalPanel
+        window.hidesOnDeactivate = false
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.center()
+        window.orderFrontRegardless()
+        perform(#selector(giveUp), with: nil, afterDelay: giveUpSeconds, inModes: [.common])
+        app.run()
+        exit(1)
+    }
+
+    private func connect(_ button: NSButton, to action: Selector) {
+        button.target = self
+        button.action = action
+    }
+
+    @objc private func answerYes() { finish("yes") }
+    @objc private func answerNo() { finish("no") }
+    @objc private func giveUp() { finish("none") }
+
+    private func finish(_ answer: String) {
+        print(answer)
+        exit(0)
     }
 }
 
@@ -67,7 +86,7 @@ func notify(_ text: String) async -> Int32 {
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "ask" where arguments.count == 5:
-    print(ask(title: arguments[1], body: arguments[2], no: arguments[3], yes: arguments[4]))
+    Question(title: arguments[1], body: arguments[2], no: arguments[3], yes: arguments[4]).run()
 case "notify" where arguments.count == 2 && Bundle.main.bundleIdentifier != nil:
     let text = arguments[1]
     Task { exit(await notify(text)) }
