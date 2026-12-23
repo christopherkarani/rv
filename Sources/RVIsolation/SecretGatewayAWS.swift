@@ -119,21 +119,18 @@ extension SecretGateway {
     /// signature chains to the agent's discarded seed signature.
     static let unsignedPayloadModes: Set<String> = ["UNSIGNED-PAYLOAD", "STREAMING-UNSIGNED-PAYLOAD-TRAILER"]
 
-    typealias Admitted = (head: GatewayRequestHead, used: GatewaySubstitution.Live, surfaces: Set<GatewaySurface>)
-
     /// Admits a SigV4 request: the key id must be this route's live AWS
     /// placeholder, the request must sit inside the secret's allow rules,
     /// and no copy of any placeholder may appear anywhere else. Returns the
     /// head without the headers the signer owns.
     func admitAWS(
-        _ head: GatewayRequestHead, route: GatewayRoute, authorization: String, presented: inout [Entry]
-    ) -> Result<Admitted, GatewayRefusal> {
+        _ head: GatewayRequestHead, route: GatewayRoute, authorization: String, lookup: (String) -> Entry?
+    ) -> Result<GatewaySubstitution.Applied, GatewayRefusal> {
         guard let key = AWSSigV4.keyID(inAuthorization: authorization) else { return .failure(.malformed) }
         let found = SecretPlaceholder.occurrences(in: Array(key.utf8))
         guard found.count == 1, let token = found.first?.token, SecretPlaceholder(token: token, prefix: "").text == key
         else { return .failure(.awsKeyMismatch) }
-        guard let live = entry(token) else { return .failure(.unknownPlaceholder) }
-        presented.append(live)
+        guard let live = lookup(token) else { return .failure(.unknownPlaceholder) }
         guard live.secret == route.secret else { return .failure(.foreignPlaceholder) }
         guard live.isSigning else { return .failure(.awsKeyMismatch) }
         let used = Self.live(live, token: token)
@@ -155,7 +152,7 @@ extension SecretGateway {
         // The key id is the one place an AWS placeholder belongs. Elsewhere
         // it, or any other placeholder, is refused as it would be anywhere.
         switch GatewaySubstitution.apply(stripped, route: route, lookup: { token in self.entry(token).map { Self.live($0, token: token) } }) {
-        case .failure(.noPlaceholder): return .success((stripped, used, [.header]))
+        case .failure(.noPlaceholder): return .success((stripped, used, [.header], []))
         case .failure(let refusal): return .failure(refusal)
         case .success: return .failure(.surfaceNotAllowed)
         }

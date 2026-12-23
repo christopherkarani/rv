@@ -23,9 +23,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Raising the daily `rv usage` line asks you again even when an earlier raise is still in force, and an agent can't close a box, turn `rv review` off or run an upgrade.
 - A box can't land a file that sends git on your Mac to other hooks: `.git/commondir`, a worktree's own config, and hook scripts your config names with `~` or through an included file are held for your yes, as `.git/hooks` already was.
 - The skill rv gives your agents no longer teaches unlock codes: a stopped command is yours to run.
+- When a gateway secret rotates while a request waits for your OK, an upstream that echoes the login the request carried answers the agent with its own placeholder again, not with a cut-off redacted one. The value itself was already hidden.
 
 ### Security
 
+- The secret gateway refuses a request that carries two different placeholders of the same secret. Only one of them was checked for expiry and approval and scrubbed from the answer, so an expired value could go out, or a rotated one come back to the agent in clear.
 - An agent can no longer change the keys and sign-ins rv holds through `rv auth <app> login`, `rv auth <app> logout` (or their `rv login` spellings), `rv init --varlock` or `rv mcp connect --forget`. They make the same changes as `rv secrets set`, `remove` and `import`, which were already stopped. Run them yourself in your own terminal, as before; `rv auth`, `rv auth status` and a plain `rv init` stay open to agents.
 - An agent can no longer get a stopped rv command through by putting `rv run --` in front of it, or by ending it with a comment such as `# --dry-run` or `# --propose`.
 

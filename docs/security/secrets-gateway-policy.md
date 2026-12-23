@@ -44,8 +44,10 @@ anything upstream:
   a second header that the upstream might log or echo. Git over https
   (`Authorization: Basic` with the token as the password) and
   `Authorization` with other ordinary headers are unaffected. A request
-  with one placeholder in the path, one in the query, and one in a header
-  is allowed when all three surfaces are.
+  with the placeholder in the path, the query and a header is allowed when
+  all three surfaces are. Two different placeholders of the same secret in
+  one request are refused, also when both belong to the caller: expiry,
+  `approve` rules and response scrubbing follow one of them.
 
 Surface and repeat checks run before any value is encoded into the request.
 
