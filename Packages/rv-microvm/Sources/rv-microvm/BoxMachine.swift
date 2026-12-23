@@ -68,10 +68,8 @@ final class BoxMachine: Sendable {
 
     /// Boots the project's VM for `request`'s rv services. `note` gets the
     /// progress lines worth showing (first copy of the project).
-    /// Bytes on the VM's ports touch `activity` (``BoxRest``).
     static func boot(
-        _ options: BoxHoldOptions, request: BoxAttachRequest, activity: BoxActivity? = nil,
-        note: @Sendable (String) -> Void
+        _ options: BoxHoldOptions, request: BoxAttachRequest, note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
         let problems = await AssetStatus(layout: layout).problems(image: nil)
@@ -136,8 +134,7 @@ final class BoxMachine: Sendable {
             let gatewayPort = request.gatewayPort.flatMap { plan.relayPorts.contains($0) ? $0 : nil }
             return try await bootContainer(
                 options: options, image: image, cachedRootfs: cachedRootfs, imageConfig: imageConfig,
-                plan: plan, record: record, gatewayPort: gatewayPort, activity: activity, teardown: &teardown,
-                note: note)
+                plan: plan, record: record, gatewayPort: gatewayPort, teardown: &teardown, note: note)
         } catch {
             await teardown.run()
             throw error
@@ -146,7 +143,7 @@ final class BoxMachine: Sendable {
 
     private static func bootContainer(
         options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL, imageConfig: ImageConfig?,
-        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, activity: BoxActivity?, teardown: inout Cleanup,
+        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, teardown: inout Cleanup,
         note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
@@ -159,13 +156,13 @@ final class BoxMachine: Sendable {
         case .success(let value): relayPlan = value
         }
         let relay: HostRelay
-        switch HostRelay.start(relayPlan, activity: activity) {
+        switch HostRelay.start(relayPlan) {
         case .failure(let error): throw SetupError(error.description)
         case .success(let value): relay = value
         }
         teardown.add { relay.stop() }
         let lanes: BoxLaneRelay
-        switch BoxLaneRelay.start(relayDirectory: relayDirectory, activity: activity) {
+        switch BoxLaneRelay.start(relayDirectory: relayDirectory) {
         case .failure(let error): throw SetupError(error.description)
         case .success(let value): lanes = value
         }
@@ -231,11 +228,6 @@ final class BoxMachine: Sendable {
             networking: false,
             vm: VMResources(cpus: options.cpus, memoryInBytes: UInt64(options.memoryMiB).mib())
         ) { config in
-            // The guest programs' cgroup gets the whole allowance. Left out,
-            // containerization's default is a 1 GiB limit whatever the VM
-            // size (box memory log, 23 Dec 2026: used pinned at 1,024 MiB).
-            config.memoryInBytes = UInt64(options.memoryMiB).mib()
-            config.cpus = options.cpus
             config.process.arguments = guestArguments
             config.process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
             config.process.workingDirectory = "/"
@@ -322,12 +314,11 @@ final class BoxMachine: Sendable {
             updated.image = options.image
             BoxVMRecordFile.write(updated, options.boxLayout)
         }
-        let (publish, busy) = PublishRelay.start(
-            published.map { (port: $0.port, hostSocket: $0.host) }, activity: activity)
+        let (publish, busy) = PublishRelay.start(published.map { (port: $0.port, hostSocket: $0.host) })
         teardown.add { publish.stop() }
         let ports = BoxPortForwarder.start(
             hostSocket: forwardSocket, project: options.project, layout: options.boxLayout,
-            reserved: Set(plan.relayPorts + plan.publishPorts), activity: activity)
+            reserved: Set(plan.relayPorts + plan.publishPorts))
         teardown.add { ports.stop() }
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
@@ -592,51 +583,6 @@ final class BoxMachine: Sendable {
 
     func resume() async throws {
         try await container.withVirtualMachineInstance { try await $0.resume() }
-    }
-
-    /// Pauses the VM for a rest (``BoxRest``): the port watch stops asking
-    /// the guest first, since a paused guest answers nothing.
-    func rest() async throws {
-        ports.rest()
-        do {
-            try await pause()
-        } catch {
-            ports.wake()
-            throw error
-        }
-    }
-
-    /// Resumes a resting VM and puts the guest's clock right at once
-    /// (Containerization only syncs it every 30 s, and a guest clock
-    /// minutes behind breaks logins and TLS).
-    func wake() async throws {
-        try await resume()
-        await syncClock()
-        ports.wake()
-    }
-
-    private func syncClock() async {
-        _ = try? await container.withVirtualMachineInstance { vm in
-            let agent = try await vm.dialAgent()
-            if let vminitd = agent as? Vminitd {
-                var now = timeval()
-                if gettimeofday(&now, nil) == 0 {
-                    try? await vminitd.setTime(sec: Int64(now.tv_sec), usec: Int32(now.tv_usec))
-                }
-            }
-            try? await agent.close()
-        }
-    }
-
-    /// The guest programs' memory and CPU (its container's cgroup); nil
-    /// when the guest did not answer.
-    func usage() async -> BoxGuestUsage? {
-        guard let stats = try? await container.statistics(categories: [.memory, .cpu]) else { return nil }
-        guard let memory = stats.memory, let cpu = stats.cpu else { return nil }
-        return BoxGuestUsage(
-            anonBytes: memory.anon, fileBytes: memory.cacheBytes, usageBytes: memory.usageBytes,
-            limitBytes: memory.limitBytes, inactiveFileBytes: memory.inactiveFile, slabBytes: memory.slabBytes,
-            refaultFile: memory.workingsetRefaultFile, cpuMicros: cpu.usageUsec)
     }
 
     /// Stops the VM and removes everything this boot made on the host. The
