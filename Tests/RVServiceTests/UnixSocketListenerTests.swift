@@ -205,13 +205,7 @@ struct UnixSocketListenerTests {
         process.standardError = stderr
         process.standardOutput = Pipe()
         try process.run()
-        defer {
-            process.terminate()
-            if process.isRunning {
-                _ = Darwin.kill(process.processIdentifier, SIGKILL)
-            }
-            process.waitUntilExit()
-        }
+        defer { end(process) }
 
         let client = try connectOnceUp(process, stderr: stderr, path: socketURL.path)
         defer { client.close() }
@@ -231,6 +225,20 @@ struct UnixSocketListenerTests {
         }
         #expect(deny.ruleID.rawValue == "core.git:reset-hard")
         #expect(try UnixSocketPath.posixMode(of: socketURL) & 0o777 == 0o600)
+    }
+
+    /// Kills a started rvd and waits a bounded time for it to be gone.
+    /// Never `Process.waitUntilExit`: it waits on this thread's run loop,
+    /// which after an `await` need not be the thread that started the child.
+    /// It held a CI run until its time limit, the child already gone, as it
+    /// did a local one (`FileLockHolder`).
+    private func end(_ process: Process) {
+        guard process.isRunning else { return }
+        _ = Darwin.kill(process.processIdentifier, SIGKILL)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while process.isRunning, ContinuousClock.now < deadline {
+            Darwin.usleep(20_000)
+        }
     }
 
     /// Connects once the rvd that was just started listens. A slow Mac needs
@@ -363,12 +371,7 @@ struct UnixSocketListenerTests {
         process.standardError = stderr
         process.standardOutput = Pipe()
         try process.run()
-        defer {
-            if process.isRunning {
-                _ = Darwin.kill(process.processIdentifier, SIGKILL)
-            }
-            process.waitUntilExit()
-        }
+        defer { end(process) }
 
         let first = try connectOnceUp(process, stderr: stderr, path: socketURL.path)
         defer { first.close() }

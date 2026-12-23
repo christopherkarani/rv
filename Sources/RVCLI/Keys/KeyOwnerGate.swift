@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 import RVPolicy
 import RVPresentation
 
@@ -13,9 +14,8 @@ struct KeyOwnerSteps {
     var terminal: KeysTerminal
     var style: KeysPromptStyle
     var environment: [String: String]
-    /// The owner check; returns how the owner was checked, for the
-    /// change's audit event (`authorized_by`).
-    var confirmOwner: (String) async throws -> String
+    /// The owner check.
+    var confirmOwner: (String) async throws -> OwnerApproval
 
     static func live(environment: [String: String]) -> KeyOwnerSteps {
         KeyOwnerSteps(
@@ -27,9 +27,8 @@ struct KeyOwnerSteps {
         KeysGate.decide(interactive: terminal.isInteractive(), agents: AgentHostMarkers.callingHosts(in: environment))
     }
 
-    enum Answer: Equatable {
-        /// How the owner was checked: bind it as `ConfigChangeAudit.authorization` around the write.
-        case approved(authorization: String)
+    enum Answer: ~Copyable {
+        case approved(OwnerApproval)
         /// A no at the question, no answer, a cancelled sheet or a refused password.
         case declined
     }
@@ -43,15 +42,15 @@ struct KeyOwnerSteps {
             let answer = terminal.readAnswer()?.trimmingCharacters(in: .whitespaces).lowercased()
             guard let answer, answer.isEmpty || answer == "y" || answer == "yes" else { return .declined }
         }
-        let authorization: String
+        let approval: OwnerApproval
         do {
-            authorization = try await confirmOwner(UserPresence.ownerSummary(summary))
+            approval = try await confirmOwner(UserPresence.ownerSummary(summary))
         } catch {
             CommandContext.writeStderr(OwnerConfirmation.refusalText(error))
             return .declined
         }
         if let approved = style.approvedLine { CommandContext.writeStdout(approved) }
-        return .approved(authorization: authorization)
+        return .approved(approval)
     }
 }
 

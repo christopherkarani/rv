@@ -27,7 +27,7 @@ names, argument *names*, fingerprints and home-redacted paths.
 From a run on Linux (`rv secrets add` of a new secret):
 
 ```json
-{"decision":"info","detail":{"added":"OPENAI_API_KEY","authorized_by":"none","direction":"loosening","new":"1 definitions","prior":"0 definitions","setting":"secrets"},"kind":"config.changed","prev":"0000000000000000000000000000000000000000000000000000000000000000","schema":"rv.audit.v1","source":"audit.jsonl","subject":"secrets","time":"2026-11-17T19:37:03Z"}
+{"decision":"info","detail":{"added":"OPENAI_API_KEY","authorized_by":"owner not asked (a key command)","direction":"loosening","new":"1 definitions","prior":"0 definitions","setting":"secrets"},"kind":"config.changed","prev":"0000000000000000000000000000000000000000000000000000000000000000","schema":"rv.audit.v1","source":"audit.jsonl","subject":"secrets","time":"2026-11-17T19:37:03Z"}
 ```
 
 | Field | Meaning |
@@ -56,7 +56,7 @@ rv audit
 ```
 
 ```text
-2026-11-17T19:37:03Z  info     config.changed  secrets  0 definitions -> 1 definitions  added=OPENAI_API_KEY  by=none
+2026-11-17T19:37:03Z  info     config.changed  secrets  0 definitions -> 1 definitions  added=OPENAI_API_KEY  by=owner not asked (a key command)
 2026-11-17T19:37:19Z  info     secret.use  EXAMPLE_API_KEY  reason=staged for launch
 ```
 
@@ -164,12 +164,15 @@ not list them.
 ### Changes to rv's own rules
 
 `config.changed` (safety level, host modes, `guard.mode`, packs, the
-allowlist, secret definitions, egress reviews), `policy.changed` (a new
-`policy.toml` revision) and `policy.managed` (organization policy
-accepted, changed, or no longer verifying). Each carries the prior and
-new value, `direction` (tightening or loosening) and `authorized_by`:
-the owner check that passed, the organization signature, or `none`. The
-record is written before the change.
+allowlist, secret definitions, a held key's new value, egress reviews),
+`policy.changed` (a new `policy.toml` revision) and `policy.managed`
+(organization policy accepted, changed, or no longer verifying). Each
+carries the prior and new value, `direction` (tightening or loosening) and `authorized_by`:
+the owner check that passed, the organization signature, why you were not
+asked, or `none` (nobody was asked). A change that loosens is never `none`;
+an organization bundle that changed or stopped verifying is, with no
+`direction`, since rv only saw it happen. A policy save that only adds rules
+that end says when in `ends_at`. The record is written before the change.
 
 ### MCP calls
 

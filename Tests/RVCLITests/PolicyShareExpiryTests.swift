@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVHistory
 import RVIPC
 
 /// F4b: only `rv rule` on this machine gives a rule an end. A share is
@@ -71,7 +72,7 @@ struct PolicyShareExpiryTests {
             id: RuleID(pack: .typedGit, pattern: "t-reset"), verdict: .deny, predicate: .gitReset(mode: .hard))
         try session.upsert(kept, layer: .machine, now: Date())
         let agent = PolicyDocumentRule(id: RuleID(pack: .typedGit, pattern: "t-push"), verdict: .deny, predicate: Self.push)
-        guard case .saved = try session.saveRule(agent, layer: .machine, confirmed: false, now: Date()) else {
+        guard case .saved = try session.saveRule(agent, layer: .machine, now: Date(), by: .unasked(.agentRule)) else {
             Issue.record("expected the agent's rule to save")
             return
         }

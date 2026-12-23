@@ -42,10 +42,10 @@ one-shot door used by tests and the executor.
 
 | Area | Files | What it owns |
 |---|---|---|
-| Plans and backends | `IsolationApply` (`IsolationBackendFamily`), `SeatbeltProfile`, `LandlockApply`, `LandlockRuleset`, `landlock_apply.c`, `landlock_confine.c`, `socket_filter.c`, `proxy_connector.c` (the MCP server cage, compiled into `rv-isolation-exec`), `MicroVMLaunch` (`MicroVMGuest`), `MicroVMPlaceholders` (`MicroVMControlLayout`), `ProtectedWorkspacePaths` (the protected workspace path catalog, symlinked into `Packages/rv-microvm`) | Turning an `IsolationPlan` (RVDomain) into OS rules and starting the process. Landlock compiles but Linux launches refuse before exec. |
+| Plans and backends | `IsolationApply` (`IsolationBackendFamily`), `SeatbeltProfile`, `SealedSeatbeltProfile` (what a launch accepts: the profile with the control-path deny last), `LandlockApply`, `LandlockRuleset`, `landlock_apply.c`, `landlock_confine.c`, `socket_filter.c`, `proxy_connector.c` (the MCP server cage, compiled into `rv-isolation-exec`), `MicroVMLaunch` (`MicroVMGuest`), `MicroVMPlaceholders` (`MicroVMControlLayout`), `ProtectedWorkspacePaths` (the protected workspace path catalog, symlinked into `Packages/rv-microvm`) | Turning an `IsolationPlan` (RVDomain) into OS rules and starting the process. Landlock compiles but Linux launches refuse before exec. |
 | Linux box | `LinuxWallChoice` (pure: facts to wall), `LinuxHostProbe` (KVM, Landlock ABI, user namespaces), `LinuxAgentCage` (pure: the agent profile of the `--confine` cage), `LinuxAgentCageLaunch`, `FirecrackerMachine` (pure: `--config-file` JSON, no network card), `FirecrackerProcess` | Which wall a Linux machine gets (`rv doctor`'s Box line) and the two Linux walls. The workspace host does not launch them yet (piece 8.1). |
 | Process primitives (`Sources/RVIsolationCore`) | `SpawnPrimitives`, `ProcessGroupRecovery` (`PidFD`), `ProcessTable` (`LibprocProcessTable`, `ListedPIDs`, `ProcFSProcessTable`, pure `ProcFSParse`), `GatewayPeer`, `SecretGatewayBinary`, `ActionApprovalAsk`, `FileDigest`, `DirectHTTP`, `StderrWriter` | A module of its own that RVIsolation imports; it never imports RVIsolation. Descriptor and spawn helpers, process-group cleanup, and kernel process reads for group recovery and the gateway's peer check: libproc on macOS, `/proc` on Linux. Also which client holds a gateway connection, the approval interface a caged process's request goes through, digests, and `DirectHTTP`, which sends one synchronous request with no cookies, cache or redirects, and returns the first status (audit forwarding, OAuth). |
-| Spawning | `SessionSupervisor` (free functions, not a type), `RuntimeTerminal`, `LocalTerminalMode`, `TerminalStream` | `posix_spawn` under Seatbelt, ending the run's process group, ptys, the contained environment. |
+| Spawning | `LaunchSpec` (pure: one launch, decided), `SessionSupervisor` (free functions, not a type), `RuntimeTerminal`, `LocalTerminalMode`, `TerminalStream` | `posix_spawn` under Seatbelt, ending the run's process group, ptys, the contained environment. |
 | Workspace session | `WorkspaceSessionSupervisor`, `WorkspaceCloseState`, `WorkspaceSessionLifecycle`, `WorkspaceLifecycleLog`, `WorkspaceOwnerLock`, `PreparedWorkspaceLaunch`, `WorkspaceTerminalSession` | One open workspace: runtimes in it, close, abandon. |
 | Private copy (macOS) | `WorkspaceInodeBoundary`, `WorkspaceBoundaryEstablish`, `WorkspaceTreeCopy`, `WorkspacePublishPlan`, `DiskImage*`, `WorkspaceDisk*`, `WorkspaceMountFacts`, `WorkspaceFilesystemMetadata` | The disk-image volume the agent writes to, and publishing it back. |
 | Box review (L5) | `BoxHomecoming` (pure: classify, group, plan), `BoxLineDiff`, `BoxHomecomingScan`, `BoxHomecomingApply`, `BoxHomecomingSource`, `BoxTrash.makeEntry` | `rv box done`: the saved tree against the volume, in numbers, and the edits a keep/pick/drop choice makes to the volume before close publishes it. Portable; tested on Linux with plain folders. |
@@ -80,6 +80,14 @@ Seatbelt base profile in `SeatbeltProfile.swift` (the `(deny default)`
 source literal).
 Micro-VM launches refuse host-path grants (`MicroVMLaunch.prepareMicroVM`).
 Update the grants paragraph in `runtime-boundary.md`.
+
+**Give a launch something new.** A fact decided before the launch is a
+field of `LaunchSpec`, or a payload of its `Wall` or `Provenance` case when
+it only makes sense there (a deadline exists only behind Seatbelt). A value
+minted for one runtime (port, credential, leased secrets) goes in
+`LaunchBindings`. Do not add a parameter to `spawn` or
+`spawnSeatbeltProcess`. A new Seatbelt grant is another `allowing…` step
+before `denyingWorkspaceControlPaths()` in `compileSeatbeltRequest`.
 
 **Protect another workspace path a host tool runs later** (a new agent's
 hook file). Add it to `runLaterFiles` or `runLaterTrees` (and

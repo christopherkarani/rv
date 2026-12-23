@@ -359,7 +359,9 @@ public struct PolicyCeilingStore: Sendable {
     /// `PolicyWorkspace.replaceCeiling` is the one caller. Every write
     /// failure throws `writeFailed`; a failed rename after the append
     /// leaves one line for a ceiling that never took effect.
-    func commitLocked(_ ceiling: PolicyCeiling, recordedAt: Date) throws {
+    func commitLocked(
+        _ ceiling: PolicyCeiling, recordedAt: Date, by authority: borrowing ChangeAuthority
+    ) throws {
         let text = PolicyCeilingTOML.render(ceiling)
         guard text.utf8.count <= PolicyCeiling.maximumBytes else {
             throw PolicyCeilingError.writeFailed("ceiling.toml would be larger than 256 KiB; nothing was written")
@@ -381,7 +383,7 @@ public struct PolicyCeilingStore: Sendable {
                 "egress_hosts": ceiling.egressHosts.map { String($0.count) } ?? "unbounded",
             ],
             time: recordedAt)
-        try ConfigChangeAudit.commit(event, configDirectory: configDirectory) {
+        try ConfigChangeAudit.commit(event, by: authority, configDirectory: configDirectory) {
             try writeLocked(text: text, line: line)
         }
     }

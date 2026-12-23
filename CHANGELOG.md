@@ -40,6 +40,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - An agent can no longer change the keys and sign-ins rv holds through `rv auth <app> login`, `rv auth <app> logout` (or their `rv login` spellings), `rv init --varlock` or `rv mcp connect --forget`. They make the same changes as `rv secrets set`, `remove` and `import`, which were already stopped. Run them yourself in your own terminal, as before; `rv auth`, `rv auth status` and a plain `rv init` stay open to agents.
 - An agent can no longer get a stopped rv command through by putting `rv run --` in front of it, or by ending it with a comment such as `# --dry-run` or `# --propose`.
 
+- Every change to rv's own rules is weighed where it is written: one that loosens them is refused there unless you approved it (or your organization signed it, or it is one of four named exceptions). Before, each command had to remember to ask, and one that forgot would have gone through with `none` in the log.
+- `rv audit` records when a key rv holds gets a new value (`secrets.value`, the name only), and says who approved it. Before, only new and removed keys were recorded.
+
 ## [0.3.3] - 2026-12-21
 
 The first published release since 0.3.0: it also carries everything listed under 0.3.2 and 0.3.1, which were tagged but never published.

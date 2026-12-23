@@ -120,7 +120,7 @@ struct RehearsalTests {
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         let push = ShellCommand(rawValue: "git push --force origin main")
         let store = AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
-        try store.pin(AllowlistEntry(selector: .exactCommand(MatchingView(push.rawValue)), reason: "test", addedAt: now))
+        try store.pin(AllowlistEntry(selector: .exactCommand(MatchingView(push.rawValue)), reason: "test", addedAt: now), by: .testOwner)
         let ask = RehearsalLive.ask(home: home, now: Date())
         let without = RehearsalLive.ask(home: home, now: Date(), exceptions: false)
         #expect(await ask(push.rawValue, nil, .hook(.claude)) == false)

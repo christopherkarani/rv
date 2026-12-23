@@ -483,7 +483,7 @@ struct SecretsCommandTests {
             Issue.record("an unrecordable new definition was stored")
             return
         }
-        #expect(failure.exitCode == ConfigChangeRefusal.exitCode)
+        #expect(failure.exitCode == ConfigChangeRefusal.exitCode(.logUnavailable))
         #expect(fixture.keychain.items.withLock { $0.isEmpty })
         #expect(FileManager.default.fileExists(atPath: fixture.secretsFile.path) == false)
     }
@@ -509,6 +509,52 @@ struct SecretsCommandTests {
         #expect((try? rotated.get()) == nil)
         let kept = try #require(try SecretsRun.configuration(fixture.environment()).get().secret(named: "GH_TOKEN"))
         #expect(kept.expires.map { Int($0.timeIntervalSince1970) } == Int(soon.timeIntervalSince1970))
+        #expect(fixture.keychain.items.withLock { $0["rv.secrets/GH_TOKEN"] } == Data("ghp-12345678".utf8))
+    }
+
+    /// A new value for a key rv holds changes no definition, so the swap is
+    /// recorded on its own: the name and who approved it, never the value.
+    @Test func aSwappedKeyIsRecordedByName() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        _ = try SecretsRun.set(
+            name: "GH_TOKEN", value: Data("ghp-12345678".utf8), definition: .environment, agents: [],
+            description: nil, environment: environment).get()
+        _ = try SecretsRun.set(
+            name: "GH_TOKEN", value: Data("ghp-87654321".utf8), definition: nil, agents: [], description: nil,
+            environment: environment, by: .testOwner).get()
+        #expect(fixture.keychain.items.withLock { $0["rv.secrets/GH_TOKEN"] } == Data("ghp-87654321".utf8))
+        let events = AuditLedger(configDirectory: fixture.directory).events(AuditFilter(kinds: ["config.changed"]))
+        #expect(events.map(\.subject) == ["secrets", "secrets.value"])
+        #expect(events.last?.detail == [
+            "setting": "secrets.value", "prior": "stored", "new": "replaced", "changed": "GH_TOKEN",
+            "direction": "loosening", "authorized_by": OwnerConfirmation.testAuthorization,
+        ])
+        let raw = try String(contentsOf: fixture.directory.appendingPathComponent("audit.jsonl"), encoding: .utf8)
+        #expect(raw.contains("ghp-") == false)
+    }
+
+    /// A swap nobody approved, or that the log cannot hold, keeps the old value.
+    @Test func aSwapThatIsRefusedKeepsTheOldKey() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        _ = try SecretsRun.set(
+            name: "GH_TOKEN", value: Data("ghp-12345678".utf8), definition: .environment, agents: [],
+            description: nil, environment: environment).get()
+        func swap(by authority: borrowing ChangeAuthority) -> CommandFailure? {
+            let result = SecretsRun.set(
+                name: "GH_TOKEN", value: Data("ghp-87654321".utf8), definition: nil, agents: [], description: nil,
+                environment: environment, by: authority)
+            guard case .failure(let failure) = result else { return nil }
+            return failure
+        }
+        #expect(swap(by: .notAsked)?.exitCode == OwnerConfirmation.refusalExitCode)
+        let log = fixture.directory.appendingPathComponent("audit.jsonl")
+        try FileManager.default.removeItem(at: log)
+        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
+        #expect(swap(by: .testOwner)?.exitCode == ConfigChangeRefusal.exitCode(.logUnavailable))
         #expect(fixture.keychain.items.withLock { $0["rv.secrets/GH_TOKEN"] } == Data("ghp-12345678".utf8))
     }
 
@@ -577,9 +623,10 @@ struct SecretsCommandTests {
         #expect(text.hasPrefix("✓ Stored ACME_KEY in \(SecretKeychain.storeName) (rv.secrets)."))
         #expect(fixture.keychain.items.withLock { $0["rv.secrets/ACME_KEY"] } == Data("acme-12345678".utf8))
         #expect(try Data(contentsOf: fixture.secretsFile) == defined)
-        // Only the first run changed a definition; the re-run records what a bare set records.
+        // Only the first run changed a definition; the re-run records the value it stored.
         let recorded = AuditLedger(configDirectory: fixture.directory).events(AuditFilter(kinds: ["config.changed"]))
-        #expect(recorded.map(\.subject) == ["secrets"])
+        #expect(recorded.map(\.subject) == ["secrets", "secrets.value"])
+        #expect(recorded.last?.detail["prior"] == "unknown")
     }
 
     /// S1: the success line ends with how to use the secret, ready to copy.
@@ -796,7 +843,7 @@ struct SecretsCommandTests {
         let rerun = try outcome(rerunWith: definition)
         let bare = try outcome(rerunWith: nil)
         #expect(rerun.file == bare.file)
-        #expect(rerun.events.count == 2)
+        #expect(rerun.events.count == 3)
         #expect(rerun.events.map(\.subject) == bare.events.map(\.subject))
         #expect(rerun.events.map(\.detail) == bare.events.map(\.detail))
     }

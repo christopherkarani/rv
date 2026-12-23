@@ -331,7 +331,7 @@ enum BudgetRun {
 
     static func change(
         _ change: Change, world: World, requester: HostModeRequester, ink: Ink, json: Bool,
-        authenticate: (String) async throws -> String
+        authenticate: (String) async throws -> OwnerApproval
     ) async -> SetupOutcome {
         let today = world.calendar.day(world.now())
         let (current, problem) = world.budgetFile.load()
@@ -342,29 +342,28 @@ enum BudgetRun {
         }
         let updated = applied(change, to: current, on: today)
         let loosens = needsOwner(change, current: current, problem: problem)
-        var authorization: String?
+        var authority = ChangeAuthority.notAsked
         if loosens {
             guard requester.atTerminal else {
                 return failure(notAtTerminal(requester, command: words(change), ink: ink), EX_NOPERM)
             }
             do {
-                authorization = try await authenticate(summary(change))
+                authority = .owner(try await authenticate(summary(change)))
             } catch {
                 return failure(CLIErrorLine.text("the budget didn't change: \(summary(change)) needs the device owner"), EX_NOPERM)
             }
         }
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                // Made inside the binding: the event takes `authorized_by` from it.
-                let event = ConfigChangeAudit.setting(
-                    auditName, from: problem == nil ? auditWords(current) : "unreadable", to: auditWords(updated),
-                    direction: loosens ? .loosening : .tightening, time: Date(timeIntervalSince1970: world.now()))
-                try ConfigChangeAudit.commit(event, configDirectory: world.budgetFile.url.deletingLastPathComponent()) {
-                    guard world.budgetFile.save(updated) else { throw BudgetUnwritable() }
-                }
+            let event = ConfigChangeAudit.setting(
+                auditName, from: problem == nil ? auditWords(current) : "unreadable", to: auditWords(updated),
+                direction: loosens ? .loosening : .tightening, time: Date(timeIntervalSince1970: world.now()))
+            try ConfigChangeAudit.commit(
+                event, by: authority, configDirectory: world.budgetFile.url.deletingLastPathComponent()
+            ) {
+                guard world.budgetFile.save(updated) else { throw BudgetUnwritable() }
             }
         } catch let unrecorded as ConfigChangeUnrecorded {
-            return failure(ConfigChangeRefusal.message(command: viewCommand, unrecorded), ConfigChangeRefusal.exitCode)
+            return failure(ConfigChangeRefusal.message(command: viewCommand, unrecorded), ConfigChangeRefusal.exitCode(unrecorded.reason))
         } catch {
             return failure(CLIErrorLine.text("rv could not write budget.json, so the budget didn't change"), EX_CANTCREAT)
         }

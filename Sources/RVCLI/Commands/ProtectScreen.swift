@@ -160,16 +160,15 @@ enum ProtectRuleFlow {
 
         // Q4: only the owner, confirmed at a terminal, saves a rule for
         // good. Anything else gets a rule that ends on its own in an hour.
-        let confirmed = LoosenRoute.isOwnerTerminal()
-        var authorization: String?
+        var authority = ChangeAuthority.unasked(.agentRule)
 #if canImport(LocalAuthentication)
         steps.begin("Saving")
 #endif
         // Elsewhere the password is typed at this terminal, so no spinner
         // runs over it: the step starts once it is answered.
-        if confirmed {
+        if LoosenRoute.isOwnerTerminal() {
             do {
-                authorization = try await OwnerConfirmation.check("save the rule: \(sentence)", announce: false)
+                authority = .owner(try await OwnerConfirmation.check("save the rule: \(sentence)", announce: false))
             } catch let refused as OwnerConfirmation.Refused {
                 steps.finish { _ in .stopped("Not approved. Nothing changed.") }
                 CommandContext.writeStderr(refused.text)
@@ -182,9 +181,7 @@ enum ProtectRuleFlow {
         let session = PolicyWorkspace(home: home, workspace: workspace)
         let result: RuleSaveResult
         do {
-            result = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.saveRule(rule, layer: .machine, confirmed: confirmed, now: Date())
-            }
+            result = try session.saveRule(rule, layer: .machine, now: Date(), by: authority)
         } catch let error as PolicyCeilingError {
             steps.abandon()
             try CommandContext.fail(ink.error("Refused: \(error.refusal). Nothing changed.", commands: []))
@@ -276,13 +273,13 @@ enum ProtectRuleFlow {
         steps.line()
         steps.detail("Agents will be able to \(RuleExamples.covers(rule.predicate)) again.")
         steps.line()
-        let authorization: String
+        let approval: OwnerApproval
 #if canImport(LocalAuthentication)
         steps.begin("Waiting for Touch ID")
 #endif
         // Elsewhere the password is typed at this terminal: no spinner over it.
         do {
-            authorization = try await OwnerConfirmation.check("take back the rule: \(sentence)", announce: false)
+            approval = try await OwnerConfirmation.check("take back the rule: \(sentence)", announce: false)
         } catch let refused as OwnerConfirmation.Refused {
             steps.finish { _ in .stopped("Not approved. Your rule is still on.") }
             CommandContext.writeStderr(refused.text)
@@ -292,9 +289,9 @@ enum ProtectRuleFlow {
         steps.begin("Taking it back")
         let removed: PolicyDocumentRule?
         do {
-            removed = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.changeLiveRule(.remove(predicate: rule.predicate, verdict: rule.verdict), layer: .machine, now: Date())
-            }
+            removed = try session.changeLiveRule(
+                .remove(predicate: rule.predicate, verdict: rule.verdict), layer: .machine, now: Date(),
+                by: .owner(approval))
         } catch let unrecorded as ConfigChangeUnrecorded {
             steps.abandon()
             try ConfigChangeRefusal.fail(command: command, unrecorded)

@@ -148,13 +148,11 @@ struct AuditCommandTests {
     }
 
     @Test func gateChangesRenderWhatChangedAndWhoAuthorizedIt() {
-        let policy = ConfigChangeAudit.$authorization.withValue("owner (test)") {
-            var event = ConfigChangeAudit.policy(
-                layer: "machine", change: "rollback", revision: 4, hash: "0123456789abcdef", ruleCount: 2,
-                prior: (revision: 3, hash: "fff", ruleCount: 1), direction: .tightening)
-            event.detail["rollback_to"] = "2"
-            return event
-        }
+        var policy = ConfigChangeAudit.policy(
+            layer: "machine", change: "rollback", revision: 4, hash: "0123456789abcdef", ruleCount: 2,
+            prior: (revision: 3, hash: "fff", ruleCount: 1), direction: .tightening)
+        policy.detail["rollback_to"] = "2"
+        policy.detail["authorized_by"] = "owner (test)"
         #expect(AuditRun.changeSummary(policy) == [
             "rollback r3 -> r4", "hash=0123456789ab", "restored=r2", "by=owner (test)",
         ])

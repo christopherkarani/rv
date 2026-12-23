@@ -274,9 +274,9 @@ private func setupFailureParts(
         detail.append(contentsOf: ConfigUnreadableRefusal.detail)
     case .guardModeUnrecorded(let unrecorded):
         phrase = ConfigChangeRefusal.what(unrecorded)
-        exitCode = ConfigChangeRefusal.exitCode
+        exitCode = ConfigChangeRefusal.exitCode(unrecorded.reason)
         detail.append("no hooks were wired")
-        detail.append(contentsOf: ConfigChangeRefusal.detail)
+        detail.append(contentsOf: ConfigChangeRefusal.detail(unrecorded))
     }
     return (phrase, exitCode, detail)
 }

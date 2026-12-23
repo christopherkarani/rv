@@ -68,7 +68,7 @@ struct SafetyCommandTests {
                 try await command.run()
                 Issue.record("an unrecordable loosening was stored")
             } catch let exit as ExitCode {
-                #expect(exit.rawValue == ConfigChangeRefusal.exitCode)
+                #expect(exit.rawValue == ConfigChangeRefusal.exitCode(.logUnavailable))
             }
         }
         #expect(output.stderr.hasPrefix("✕ The audit log could not record the safety.level change"))

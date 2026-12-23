@@ -7,6 +7,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVFileStore
+import RVHistory
 import RVIsolation
 import RVPolicy
 import RVTheme
@@ -131,7 +132,7 @@ enum SetupKeysRun {
             let origin = "kept by rv setup from \(offer.source.label)"
             switch SecretsRun.set(
                 name: offer.name, value: offer.value.bytes, definition: definition, agents: [],
-                description: origin.count <= 200 ? origin : nil, environment: secrets)
+                description: origin.count <= 200 ? origin : nil, environment: secrets, by: .unasked(.keyCommand))
             {
             case .success: kept.append(offer.name)
             case .failure(let failure): failed.append((offer.name, failure.message))

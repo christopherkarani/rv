@@ -38,9 +38,7 @@ struct ConfigChangeAuditStoreTests {
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         let directory = RVPolicyPaths.configDirectory(home: home)
         let store = SafetyStore(configDirectory: directory)
-        try ConfigChangeAudit.$authorization.withValue("owner (test)") {
-            try store.saveMachine(.strict)
-        }
+        try store.saveMachine(.strict)
         try store.saveMachine(.strict)
         let events = changes(directory)
         #expect(events.count == 1)
@@ -69,7 +67,8 @@ struct ConfigChangeAuditStoreTests {
             == ["guard.hosts.claude", "guard.hosts.claude", "guard.hosts.cursor", "guard.hosts.cursor"])
         #expect(events.map { $0.detail["prior"] ?? "" } == ["unset", "observe", "unset", "observe"])
         #expect(events.map { $0.detail["new"] ?? "" } == ["observe", "block", "observe", "unset"])
-        #expect(events.allSatisfy { $0.detail["authorized_by"] == "none" })
+        #expect(events.map { $0.detail["authorized_by"] ?? "" }
+            == ["owner (test)", "owner (test)", "owner (test)", "none"])
     }
 
     /// audit.jsonl as a directory: every append fails.
@@ -141,7 +140,7 @@ struct ConfigChangeAuditStoreTests {
             try allowlist.add(AllowlistEntry(selector: .rule(other), reason: "ok", addedAt: Date()), tty: tty)
         }
         // Removing an exception only tightens, so it is made.
-        #expect(try allowlist.remove(matching: "core.git:reset-hard", tty: tty) == 1)
+        #expect(try allowlist.remove(matching: "core.git:reset-hard", tty: tty, by: .notAsked) == 1)
     }
 
     @Test func packsRecordTheListsAndWhatWasAdded() throws {
@@ -171,7 +170,7 @@ struct ConfigChangeAuditStoreTests {
         try store.add(
             AllowlistEntry(selector: .exactCommand(MatchingView(rawValue: secretCommand)), reason: "token sk-live-SUPERSECRET", addedAt: Date()),
             tty: tty)
-        #expect(try store.remove(matching: "core.git:reset-hard", tty: tty) == 1)
+        #expect(try store.remove(matching: "core.git:reset-hard", tty: tty, by: .notAsked) == 1)
         let events = changes(directory)
         #expect(events.map { $0.detail["added"] ?? $0.detail["removed"] ?? "" }
             == ["core.git:reset-hard", "exact-command", "core.git:reset-hard"])

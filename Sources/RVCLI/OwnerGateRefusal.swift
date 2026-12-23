@@ -55,8 +55,8 @@ enum OwnerGateRefusal: Sendable, Equatable {
         case .robotRefused, .changedDuringReview, .storeUnavailable,
             .notShowable, .notIssuedByService:
             Self.exitCode
-        case .unrecorded:
-            ConfigChangeRefusal.exitCode
+        case .unrecorded(let unrecorded):
+            ConfigChangeRefusal.exitCode(unrecorded.reason)
         }
     }
 

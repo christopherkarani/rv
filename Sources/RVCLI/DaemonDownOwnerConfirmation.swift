@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+@_spi(OwnerCheck) import RVHistory
 import RVPolicy
 import RVService
 import RVIPC
@@ -212,7 +213,7 @@ extension CLIOwnerAuth {
     static func requireAuthenticatedOrLocalWhenDaemonDown(
         reason: String, action: DaemonDownOwnerConfirmation.Action,
         beforeDaemonAsk: () -> Void = {}
-    ) async throws -> OwnerCheckedBy {
+    ) async throws -> OwnerCheck {
         let seams: DaemonDownOwnerConfirmation.Seams
         if let context = CLIProcess.context {
             seams = context.daemonDownConfirmation ?? .daemonAssumedReachable
@@ -222,10 +223,11 @@ extension CLIOwnerAuth {
         switch await DaemonDownOwnerConfirmation.decide(action, reason: reason, seams: seams) {
         case .useDaemonPath:
             beforeDaemonAsk()
-            try await requireAuthenticated(reason: reason)
-            return .daemon
+            return OwnerCheck(approval: try await requireAuthenticated(reason: reason), by: .daemon)
         case .proceed:
-            return .localConfirmation
+            return OwnerCheck(
+                approval: OwnerApproval(checked: "owner (confirmed at the terminal while rvd was down)"),
+                by: .localConfirmation)
         case .refused(let message):
             seams.notice(message)
             throw AllowOnceAuthError.required
@@ -233,7 +235,13 @@ extension CLIOwnerAuth {
     }
 }
 
-/// How `requireAuthenticatedOrLocalWhenDaemonDown` checked the owner.
+/// The owner's approval and how `requireAuthenticatedOrLocalWhenDaemonDown`
+/// got it.
+struct OwnerCheck: ~Copyable, Sendable {
+    let approval: OwnerApproval
+    let by: OwnerCheckedBy
+}
+
 enum OwnerCheckedBy: Equatable, Sendable {
     case daemon
     case localConfirmation

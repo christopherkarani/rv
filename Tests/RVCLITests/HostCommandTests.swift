@@ -18,9 +18,10 @@ private final class AuthProbe: @unchecked Sendable {
         self.allow = allow
     }
 
-    func authenticate() async throws {
+    func authenticate() async throws -> OwnerApproval {
         calls += 1
-        if allow == false { throw AuthRefused() }
+        guard allow else { throw AuthRefused() }
+        return .test
     }
 }
 
@@ -340,7 +341,7 @@ struct HostCommandTests {
     @Test func setupObserve_whenTheChangeCannotBeRecorded_exits74() {
         let output = setupFailureOutput(
             .guardModeUnrecorded(ConfigChangeUnrecorded(subject: "guard.mode")), command: .setup)
-        #expect(output.exitCode == ConfigChangeRefusal.exitCode)
+        #expect(output.exitCode == ConfigChangeRefusal.exitCode(.logUnavailable))
         #expect(output.stderr.hasPrefix("✕ The audit log could not record the guard.mode change"))
     }
 
