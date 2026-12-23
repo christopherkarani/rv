@@ -143,10 +143,12 @@ private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
 /// True when `text`, read as opaque script, names an rv binary (`rv`,
 /// `rv-cli`, any path ending in one) and a weakening word, in any view.
 func carriesWeakeningRV(_ text: String) -> Bool {
-    let views = scriptViews(text)
+    let views = scriptViews(droppingHelpPage(text))
     let namingRV = views.filter { scriptTokens($0).contains(where: namesRVBinary) }
     if namingRV.contains(where: { scriptTokens($0).contains(where: holdsWeakeningWord) }) { return true }
-    if namingRV.contains(where: { holdsWeakeningAlias(scriptTokens($0)) || holdsSignIn($0) }) { return true }
+    if namingRV.contains(where: { holdsWeakeningAlias(scriptTokens($0)) || namesOwnersCommand($0) || holdsSignIn($0) }) {
+        return true
+    }
     // Named characters (`\N{…}`) and Perl case escapes (`\L…`, `\l`) are not
     // decoded: with rv named, they may spell a verb. Fail closed.
     return namingRV.isEmpty == false && undecodedEscapes.contains(where: text.contains)
@@ -154,19 +156,41 @@ func carriesWeakeningRV(_ text: String) -> Bool {
 
 private let undecodedEscapes = ["\\N{", "\\L", "\\l"]
 
+/// `rv upgrade --help` prints a page, in a script too. Only spelled out in
+/// full: `rv upgrade # --help` and ``rv upgrade `--help` `` switch versions.
+private func droppingHelpPage(_ text: String) -> String {
+    ["--help", "-h"].reduce(text) { text, flag in
+        text.replacingOccurrences(of: "rv \(CommandLeaf.upgrade.rawValue) \(flag)", with: "rv help")
+    }
+}
+
 /// `text` as written; with escapes decoded (`rv\x20uninstall`, printf's
 /// `\\` and `\n`); and each of those with line continuations joined and
 /// quoting removed (`r''v`, `"r""v"`, `'r'$'v'`, `r\v`, `r\<LF>v`); and with
 /// every letter escape read as a blank (`\cI`, Ruby's `\s`); and with
 /// braced escapes decoded (`\x{75}`, `\u{75}`). Views without `rv` in any
 /// case are dropped before tokenizing: every rv token holds it.
-private func scriptViews(_ text: String) -> [String] {
+private func scriptViews(_ script: String) -> [String] {
+    let text = partingDefaults(script)
     let decoded = decodingAnsiCEscapes(text)
     let views = [
         text, decoded, unquoted(joinedContinuations(text)), unquoted(joinedContinuations(decoded)),
         unquoted(blankingLetterEscapes(text)), unquoted(decodingBracedEscapes(text)),
     ]
     return views.filter { $0.lowercased().contains("rv") }
+}
+
+/// `text` with a variable's default as a word of its own: `${BIN:-rv}` runs
+/// rv, and `-rv` would read as an option.
+private func partingDefaults(_ text: String) -> String {
+    let parts = text.components(separatedBy: "${")
+    return parts.dropFirst().reduce(into: parts[0]) { out, part in
+        out += "${"
+        let name = part.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+        let mark = part[name.endIndex...].drop { $0 == ":" }
+        guard let first = mark.first, "-=+?".contains(first) else { return out += part }
+        out += name + " " + mark.dropFirst()
+    }
 }
 
 private func joinedContinuations(_ text: String) -> String {
@@ -188,7 +212,8 @@ private func unquoted(_ text: String) -> String {
     return out
 }
 
-/// `\cX` and `\<letter>` become a blank: in some language they are one.
+/// `\cX` and `\<letter>` become a blank: in some language they are one. `\n`
+/// is a new line in all of them.
 private func blankingLetterEscapes(_ text: String) -> String {
     var out = ""
     var iterator = text.makeIterator()
@@ -201,7 +226,7 @@ private func blankingLetterEscapes(_ text: String) -> String {
             _ = iterator.next()
             out.append(" ")
         } else if next.isLetter {
-            out.append(" ")
+            out.append(next == "n" ? "\n" : " ")
         } else {
             out.append(char)
             out.append(next)
@@ -232,16 +257,18 @@ private func decodingBracedEscapes(_ text: String) -> String {
 }
 
 /// Runs of letters, digits and `-_./~`: a path stays one token.
-private func scriptTokens(_ text: String) -> [String] {
-    text.split(whereSeparator: { char in
-        (char.isLetter || char.isNumber || "-_./~".contains(char)) == false
-    }).map(String.init)
+func scriptTokens(_ text: String) -> [String] {
+    text.split(whereSeparator: { isScriptWord($0) == false }).map(String.init)
+}
+
+func isScriptWord(_ char: Character) -> Bool {
+    char.isLetter || char.isNumber || "-_./~".contains(char)
 }
 
 /// The last path component is `rv` or `rv-cli`, as a case-insensitive
 /// filesystem resolves it (`/usr/local/bin/RV`). A directory named rv
 /// (`cd ~/src/rv`) counts too: the text cannot tell them apart.
-private func namesRVBinary(_ token: String) -> Bool {
+func namesRVBinary(_ token: String) -> Bool {
     let last = token.split(separator: "/").last.map { trimmingDots(String($0)) } ?? ""
     return rvProgramNames.contains(last.lowercased())
 }
@@ -269,49 +296,7 @@ private func holdsWeakeningAlias(_ tokens: [String]) -> Bool {
     }
 }
 
-/// Whether the text changes a sign-in rv holds: `rv auth <app> login` or
-/// `logout`, or `rv login logout <app>`.
-///
-/// Right after any token that names rv, two of those words are enough
-/// (`/tmp/rv auth github logout`). Where rv is named as a program they may
-/// sit anywhere: a redirect can come between (`rv auth github 2>x login`)
-/// and printf or a variable can bring one from elsewhere on the line.
-/// Another tool's own command (`gh auth login`) does not count, and neither
-/// does a folder called rv (`cd ~/src/rv && grep logout`).
-private func holdsSignIn(_ text: String) -> Bool {
-    let tokens = scriptTokens(text)
-    let follows = tokens.indices.contains { index in
-        guard namesRVBinary(tokens[index]) else { return false }
-        let typed = tokens[(index + 1)...].drop { $0.hasPrefix("-") }.prefix(3).map(trimmingDots)
-        return CommandVocabulary.appFirst(typed).prefix(2).count(where: signInWords.contains) == 2
-    }
-    if follows { return true }
-    guard tokens.contains(where: namesRVProgram) else { return false }
-    let found = text.replacingOccurrences(of: "&&", with: ";").split(whereSeparator: { ";|\n".contains($0) })
-        .flatMap { droppingOtherTool(scriptTokens(String($0))) }
-        .flatMap { $0.split(separator: "/").map { trimmingDots(String($0)) } }
-    return signInWords.intersection(found).count >= 2
-}
-
-private let signInWords: Set<String> = ["auth", "login", "logout"]
-
-/// Tools with an `auth` or `login` of their own. None may share a name with
-/// an app rv signs in to (`rv auth vercel login`).
-private let signInTools: Set<String> = [
-    "gh", "glab", "docker", "podman", "npm", "pnpm", "yarn", "aws", "az", "gcloud", "firebase", "fly", "flyctl",
-    "heroku", "netlify", "wrangler", "helm", "op",
-]
-
-/// One command's tokens without those of another tool that signs in, up to
-/// a token that names rv: `gh auth login` goes, `rv auth github 2>gh login`
-/// stays whole.
-private func droppingOtherTool(_ tokens: [String]) -> [String] {
-    let rv = tokens.firstIndex(where: namesRVBinary) ?? tokens.endIndex
-    guard let tool = tokens[..<rv].firstIndex(where: signInTools.contains) else { return tokens }
-    return Array(tokens[..<tool] + tokens[rv...])
-}
-
-private func trimmingDots(_ word: String) -> String {
+func trimmingDots(_ word: String) -> String {
     String(word.drop(while: { $0 == "." }).reversed().drop(while: { $0 == "." }).reversed())
 }
 
@@ -562,7 +547,7 @@ func runsBareRVOutOfReach(_ launched: LaunchedCommand) -> Bool {
 /// An rv binary as a program, not a folder named rv (`tmux new -c
 /// ~/src/rv`): `rv` / `rv-cli` itself, or one in a `bin`, `release` or
 /// `debug` folder (`/usr/local/bin/rv`, `.build/release/rv`).
-private func namesRVProgram(_ token: String) -> Bool {
+func namesRVProgram(_ token: String) -> Bool {
     let parts = token.split(separator: "/").map { trimmingDots(String($0)) }
     guard let last = parts.last, rvProgramNames.contains(last.lowercased()) else { return false }
     guard parts.count > 1 else { return true }
