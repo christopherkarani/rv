@@ -139,6 +139,9 @@ struct WiringMap {
     /// A part with a variable, a substitution or `xargs`'s own `{}` in it,
     /// which may be any text.
     private static func unnamed(_ part: String) -> String {
+        guard part.utf8.contains(where: { $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "`") || $0 == UInt8(ascii: "{") }) else {
+            return part
+        }
         let part = part.replacing("{}", with: "*")
         guard let start = part.firstIndex(where: { $0 == "$" || $0 == "`" }) else { return part }
         let after = part[part.index(after: start)...]

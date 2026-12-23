@@ -27,10 +27,11 @@ package struct WiringLinkSearch {
     /// `context`'s working directory is a resolved path.
     package func links(namedBy command: ShellCommand, in context: FilesystemAnalysisContext) -> [WiringLink] {
         let kept = keptElsewhere()
-        let map = WiringMap(home: home, links: kept)
+        // Most commands name no link at all.
+        lazy var map = WiringMap(home: home, links: kept)
         var found: [WiringLink] = []
         for path in Self.paths(namedBy: command, in: context) {
-            for link in links(along: path, known: context.workingDirectory?.rawValue, map: map)
+            for link in links(along: path, known: context.workingDirectory?.rawValue, isWiring: { map.isReached(from: $0) })
             where found.contains(link) == false && kept.contains(where: { $0.leadsTo == link.path }) == false {
                 found.append(link)
             }
@@ -60,7 +61,7 @@ package struct WiringLinkSearch {
 
     /// The links to wiring on the way down `path`. `known` is a folder with
     /// no link on the way to it.
-    private func links(along path: String, known: String?, map: WiringMap) -> [WiringLink] {
+    private func links(along path: String, known: String?, isWiring: (String) -> Bool) -> [WiringLink] {
         var spelled = known.flatMap { path == $0 || path.hasPrefix($0 + "/") ? $0 : nil } ?? ""
         var parts = path.dropFirst(spelled.count).split(separator: "/")[...]
         while let part = parts.popFirst() {
@@ -75,7 +76,7 @@ package struct WiringLinkSearch {
             for name in names {
                 switch look(folder + "/" + name) {
                 case .nothing: continue
-                case .link(let to) where map.isReached(from: to): found.append(WiringLink(path: spelled, leadsTo: to))
+                case .link(let to) where isWiring(to): found.append(WiringLink(path: spelled, leadsTo: to))
                 case .link, .other: isThere = true
                 }
             }
