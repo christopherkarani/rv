@@ -1488,9 +1488,11 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.toastCount == 0)
 }
 
-@Test func openCodeAdapter_nonBashDoesNotSpawn() async throws {
+/// A tool that runs no command and opens no file. (`AdapterFileToolTests`
+/// has the file tools, which do ask rv.)
+@Test func openCodeAdapter_otherToolsDoNotSpawn() async throws {
     let result = try await runOpenCodeAdapter(
-        event: ["tool": "read", "args": ["filePath": "/tmp/readme"]],
+        event: ["tool": "todowrite", "args": ["todos": [["content": "read /tmp/readme"]]]],
         stub: .stdout("", exit: 0)
     )
     #expect(result.threw == nil)

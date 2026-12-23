@@ -3,9 +3,10 @@ import RVDomain
 import RVHooks
 import Testing
 
-/// What the Codex, Hermes and OpenClaw wrappers hand rv when the agent uses
-/// a file tool: the names of the files and the folder the agent is in, and
-/// nothing of what it writes.
+/// What the Codex, Hermes, OpenClaw and OpenCode 1 wrappers hand rv when the
+/// agent uses a file tool: the names of the files and the folder the agent
+/// is in, and nothing of what it writes. (`opencode-v2-plugin.test.mjs` has
+/// OpenCode 2.)
 @Suite struct AdapterFileToolTests {
     private static let patch = """
         *** Begin Patch
@@ -120,7 +121,53 @@ import Testing
         #expect(try await cwd(nil, folders: nil)?.contains("rv-filetool-") == true)
     }
 
-    // MARK: All three
+    // MARK: OpenCode 1
+
+    @Test func openCode_sendsWhatEachToolOpens() async throws {
+        let rows: [(String, [String: Any], String, [String: String])] = [
+            ("read", ["filePath": "a.txt", "limit": 3], "read", ["path": "a.txt"]),
+            ("write", ["filePath": "a.txt", "content": "new text"], "write", ["path": "a.txt"]),
+            ("edit", ["filePath": "a.txt", "oldString": "a", "newString": "b"], "edit", ["path": "a.txt"]),
+            ("multiedit", ["filePath": "a.txt", "edits": []], "edit", ["path": "a.txt"]),
+            // The stub keeps the last file it was asked about.
+            ("apply_patch", ["patchText": Self.patch], "write", ["path": "b.txt"]),
+            ("grep", ["pattern": "KEY", "path": "src", "include": "*.py"], "grep", ["path": "src", "include": "*.py"]),
+            ("glob", ["pattern": "*.py"], "glob", ["pattern": "*.py"]),
+        ]
+        for (tool, args, sentAs, sent) in rows {
+            let asked = try await askedBy(.opencode, ["tool": tool, "args": args, "sessionID": "s1"], folders: "/w")
+            #expect(call(asked) == Call(tool: sentAs, args: sent, cwd: "/w"), "\(tool)")
+            #expect(asked["sessionID"] as? String == "s1")
+        }
+    }
+
+    /// Its bash tool can start a command in another folder.
+    @Test func openCode_startsInTheProjectOrTheFolderTheCallNames() async throws {
+        func cwd(_ workdir: String?, folders: String?) async throws -> String? {
+            let args = ["command": "ls"].merging(workdir.map { ["workdir": $0] } ?? [:]) { $1 }
+            return call(try await askedBy(.opencode, ["tool": "bash", "args": args], folders: folders)).cwd
+        }
+        #expect(try await cwd(nil, folders: "/w") == "/w")
+        #expect(try await cwd("sub", folders: "/w") == "/w/sub")
+        #expect(try await cwd("/abs", folders: "/w") == "/abs")
+        // An OpenCode that can't say: the folder it runs in.
+        #expect(try await cwd(nil, folders: nil)?.contains("rv-filetool-") == true)
+    }
+
+    @Test(arguments: ["read", "write", "edit", "apply_patch", "grep", "glob"])
+    func openCode_aStoppedFileIsNotOpened(tool: String) async throws {
+        let event = #"{"tool":"\#(tool)","args":{"filePath":"x","path":"x","patchText":"*** Add File: x"}}"#
+        #expect(try await run(.opencode, event, stopping: "not this file").output.contains(#""threw":"not this file""#))
+        #expect(try await run(.opencode, event).output.contains(#""threw":null"#))
+    }
+
+    /// A tool that names no file still asks, and rv refuses the empty name.
+    @Test func openCode_aNameThatIsNotTextReachesRvAsNoName() async throws {
+        let asked = try await askedBy(.opencode, ["tool": "write", "args": ["filePath": 5]])
+        #expect(call(asked).args == ["path": ""])
+    }
+
+    // MARK: All of them
 
     @Test(arguments: [
         (HookHost.codex, #"{"tool_name":"apply_patch","tool_input":{"command":"*** Add File: x"}}"#),
@@ -149,7 +196,7 @@ import Testing
     private func call(_ asked: [String: Any]) -> Call {
         let args = asked["tool_input"] ?? asked["args"] ?? asked["params"]
         return Call(
-            tool: (asked["tool_name"] ?? asked["toolName"]) as? String ?? "",
+            tool: (asked["tool_name"] ?? asked["toolName"] ?? asked["tool"]) as? String ?? "",
             args: args as? [String: String] ?? [:], cwd: asked["cwd"] as? String)
     }
 
@@ -178,7 +225,8 @@ import Testing
         try writeExecutableStub("#!/bin/sh\ncat > '\(root.path)/asked'\n\(answer ?? "exit 0")\n", toFile: rv)
 
         let source = try HostAdapterResources.load(for: host).rendered(rvPath: rv).guardingTestOwner()
-        let wrapper = root.appendingPathComponent(host == .openclaw ? "index.js" : "wrapper.py")
+        let wrapper = root.appendingPathComponent(
+            host == .openclaw ? "index.js" : host == .opencode ? "wrapper.mjs" : "wrapper.py")
         try source.write(to: wrapper, atomically: true, encoding: .utf8)
 
         let process = Process()
@@ -196,9 +244,10 @@ import Testing
         case .openclaw:
             try writeOpenClaw(in: root)
             environment["RV_WORKSPACES"] = folders
-            let harness = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-                .appendingPathComponent("Fixtures/adapters/harness-openclaw.mjs")
-            process.arguments = ["node", harness.path, wrapper.path, event]
+            process.arguments = ["node", harness("harness-openclaw.mjs"), wrapper.path, event]
+        case .opencode:
+            environment["RV_PROJECT_FOLDER"] = folders
+            process.arguments = ["node", harness("harness.mjs"), "opencode", wrapper.path, event]
         default:
             process.arguments = ["python3", "-I", "-S", wrapper.path]
         }
@@ -214,6 +263,11 @@ import Testing
         process.waitUntilExit()
         #expect(process.terminationStatus == (host == .codex && reason != nil ? 2 : 0), "\(text)")
         return (FileManager.default.contents(atPath: root.path + "/asked"), text)
+    }
+
+    private func harness(_ name: String) -> String {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/adapters/\(name)").path
     }
 
     /// Calls the hook the plugin registers, the way Hermes does.
