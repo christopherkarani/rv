@@ -243,11 +243,27 @@ enum LoginRun {
         guard let provider = LoginProvider.named(raw) else {
             return .failure(CommandFailure(unknownProvider(raw)))
         }
-        // Git and gh in boxes read the GitHub login's item: they go with it.
         return SecretsRun.remove(
             name: provider.secretName, environment: environment, by: .tightening("sign-in removed")
         )
             .map { "Disconnected \(provider.displayName).\n" + $0 }
+            .flatMap { text in
+                // Git and gh in boxes read the GitHub login's item: they go
+                // with it, even when that item is not rv's own (which
+                // `remove` leaves in place, and with it these names). One
+                // already gone with the login is not reported twice.
+                guard provider.id == "github", case .success(let configuration) = SecretsRun.configuration(environment)
+                else { return .success(text) }
+                var result: Result<String, CommandFailure> = .success(text)
+                for name in [BoxGitAccess.secretName, BoxGitHubAPI.secretName]
+                where configuration.secret(named: name) != nil {
+                    result = result.flatMap { text in
+                        SecretsRun.remove(name: name, environment: environment, by: .tightening("sign-in removed"))
+                            .map { text + $0 }
+                    }
+                }
+                return result
+            }
     }
 
     static func unknownProvider(_ raw: String) -> String {
