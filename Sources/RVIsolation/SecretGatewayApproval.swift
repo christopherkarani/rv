@@ -86,7 +86,8 @@ extension SecretGateway {
 
     /// Nil lets the request through: no `approve` rule matches it, or a
     /// human approved this exact request and the grant was consumed now.
-    func approval(_ admitted: GatewayAdmitted, _ call: GatewayCall, body: Data) -> GatewayRefusal? {
+    func approval(_ admitted: GatewayAdmitted, body: Data) -> GatewayRefusal? {
+        let call = admitted.spend.call
         let entry = admitted.spend.entry
         let basePath = admitted.spend.basePath
         // An ambiguous path is held too: only a request clearly outside the rules skips the human.

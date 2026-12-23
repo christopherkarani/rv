@@ -88,7 +88,8 @@ extension SecretGateway {
 
     /// Applies the edge verdict: pass goes on, stop refuses, ask holds the
     /// request for a human, bound to exactly what the ask names, once.
-    func edge(_ admitted: GatewayAdmitted, _ call: GatewayCall, body: Data, client: Int32) -> EdgeOutcome {
+    func edge(_ admitted: GatewayAdmitted, body: Data, client: Int32) -> EdgeOutcome {
+        let call = admitted.spend.call
         let entry = admitted.spend.entry
         let method = call.sent.method
         // A push rule (`github-push`, the box's git binding) is spent only
@@ -117,7 +118,7 @@ extension SecretGateway {
         case .stop(let reason):
             return refuse(.edgeStopped, line: "stopped: \(reason). No approval can allow this.")
         case .ask(let ask):
-            switch edgeApproval(ask, admitted, call, body: body) {
+            switch edgeApproval(ask, admitted, body: body) {
             case nil: return .proceed(held: true, log: "edge ask approved: \(ask.summary)")
             case .approvalPending?:
                 return refuse(.approvalPending, line: "waiting for your OK: \(ask.summary). Approve it in rv, then run the same command again.")
@@ -142,8 +143,9 @@ extension SecretGateway {
     /// `approve` rule does. A ref-update ask binds the tuples, not the pack
     /// bytes, so the retried push matches. Nil means approved and consumed.
     private func edgeApproval(
-        _ ask: EdgeAsk, _ admitted: GatewayAdmitted, _ call: GatewayCall, body: Data
+        _ ask: EdgeAsk, _ admitted: GatewayAdmitted, body: Data
     ) -> GatewayRefusal? {
+        let call = admitted.spend.call
         let entry = admitted.spend.entry
         guard let approver = entry.approver, let subject = approver.subject(), subject.agent?.isUsable == true else {
             return .approvalUnavailable

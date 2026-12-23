@@ -2,25 +2,31 @@ import Dispatch
 import Foundation
 import RVIsolationCore
 
-// One request goes through `spend`, `admit`, `approve` and `forward`, in that
-// order. Each stage takes the value the stage before it returns, and only
-// this file can make those values, so a request that skipped the peer check
-// or a human's yes cannot be forwarded.
+// One request goes through `admit`, `approve` and `forward`, in that order.
+// `admit` returns a `GatewayAdmitted`, `approve` takes it and returns a
+// `GatewayApproved`, and that is all `forward` takes. Only this file can make
+// them (`GatewayStageSeal`), so a request that skipped the peer check or a
+// human's yes cannot be forwarded.
+
+/// Held by every stage value. No other file can name it, so no other file
+/// can write an initializer for one, in an extension either.
+private struct GatewayStageSeal {}
 
 /// What the agent sent. Read once and never changed.
 struct GatewayCall {
-    var sent: GatewayRequestHead
-    var route: GatewayRoute
+    let sent: GatewayRequestHead
+    let route: GatewayRoute
     /// `sent` without the headers that may not go upstream. Placeholders are
     /// still in it.
-    var forwardable: GatewayRequestHead
-    var started: DispatchTime
+    let forwardable: GatewayRequestHead
+    let started: DispatchTime
 
     init(_ head: GatewayRequestHead, route: GatewayRoute, started: DispatchTime) {
         sent = head
         self.route = route
-        forwardable = head
+        var forwardable = head
         forwardable.headers = GatewayHeaders.forwardable(head.headers)
+        self.forwardable = forwardable
         self.started = started
     }
 
@@ -29,25 +35,30 @@ struct GatewayCall {
 }
 
 /// The request with the real value in it. Head, entry, surfaces and echoes
-/// all come from one read of one entry. When the entry may have changed the
+/// come from one read of the entry. When the entry may have changed the
 /// whole value is made again, never patched, so none of them goes stale.
 struct GatewaySpend {
+    let call: GatewayCall
     let token: String
     let entry: SecretGateway.Entry
     let head: GatewayRequestHead
     let surfaces: Set<GatewaySurface>
     let echoes: [GatewaySubstitution.Echo]
-    /// Every live entry the request names, the first one first.
+    /// Every live entry the request names, the first one first. Once it is
+    /// admitted that is `entry` alone.
     let presented: [SecretGateway.Entry]
+    fileprivate let seal: GatewayStageSeal
 
     /// The upstream URL's own path, which rules match in front of the route's.
     var basePath: String { SecretGateway.live(entry, token: token).basePath }
 }
 
-/// Its peer is in the entry's runtime, the value is current and unexpired.
+/// It names one placeholder, its peer is in that entry's runtime, and the
+/// value is current and unexpired.
 struct GatewayAdmitted {
     let spend: GatewaySpend
     let url: URL
+    fileprivate let seal: GatewayStageSeal
 
     /// Nil when the rewritten target does not name a URL under the entry's upstream.
     fileprivate init?(_ spend: GatewaySpend) {
@@ -55,17 +66,23 @@ struct GatewayAdmitted {
         else { return nil }
         self.spend = spend
         self.url = url
+        seal = GatewayStageSeal()
     }
 }
 
-/// The edge rules passed it, and a human did where a rule asks for one.
+/// The edge rules passed it, and a human did where a rule asks for one. The
+/// body is the one they were asked about.
 struct GatewayApproved {
     let admitted: GatewayAdmitted
+    let body: Data
     let edgeLog: String?
+    fileprivate let seal: GatewayStageSeal
 
-    fileprivate init(_ admitted: GatewayAdmitted, edgeLog: String?) {
+    fileprivate init(_ admitted: GatewayAdmitted, body: Data, edgeLog: String?) {
         self.admitted = admitted
+        self.body = body
         self.edgeLog = edgeLog
+        seal = GatewayStageSeal()
     }
 }
 
@@ -109,7 +126,7 @@ struct GatewaySlot: ~Copyable {
 extension SecretGateway {
     /// Swaps the placeholder for the value the entry holds now. Checks the
     /// placeholder's own policy: surfaces, route and allow rules.
-    func spend(_ call: GatewayCall) throws(GatewayStop) -> GatewaySpend {
+    private func spend(_ call: GatewayCall) throws(GatewayStop) -> GatewaySpend {
         // Each entry is read once, also when its placeholder is named twice.
         var read: [(token: String, entry: Entry)] = []
         func lookup(_ token: String) -> Entry? {
@@ -136,8 +153,8 @@ extension SecretGateway {
                 throw .refused(.unknownPlaceholder, presented)
             }
             return GatewaySpend(
-                token: applied.used.token, entry: entry, head: applied.head, surfaces: applied.surfaces,
-                echoes: applied.echoes, presented: presented)
+                call: call, token: applied.used.token, entry: entry, head: applied.head, surfaces: applied.surfaces,
+                echoes: applied.echoes, presented: presented, seal: GatewayStageSeal())
         }
     }
 
@@ -154,6 +171,9 @@ extension SecretGateway {
         if let failure = verifyPeer(client, first.presented) {
             throw .refused(failure.refusal, runtime: failure.entry?.runtime, presentedLive: true)
         }
+        // Two placeholders of one secret, both this peer's own. Expiry, rules
+        // and scrubbing follow one entry, so the other would escape them.
+        guard first.presented.count == 1 else { throw .refused(.repeatedPlaceholder, first.presented) }
         switch early {
         case .member:
             break
@@ -165,16 +185,21 @@ extension SecretGateway {
             // check, which decides: the request moves to a runtime's slot.
             guard slot.move(to: slots) else { throw .busy }
         }
-        return try current(first, call)
+        return try current(first)
     }
 
     /// Rotation and expiry applied, then the whole request substituted again
     /// from the entry as it is now.
-    private func current(_ earlier: GatewaySpend, _ call: GatewayCall) throws(GatewayStop) -> GatewayAdmitted {
+    private func current(_ earlier: GatewaySpend) throws(GatewayStop) -> GatewayAdmitted {
         if let refusal = prepare(earlier.token) { throw .refused(refusal, earlier.presented) }
-        // Revoked since. Said here, where the runtime it was leased to is still known.
-        guard entry(earlier.token) != nil else { throw .refused(.unknownPlaceholder, earlier.presented) }
-        let now = try spend(call)
+        let now: GatewaySpend
+        do {
+            now = try spend(earlier.call)
+        } catch {
+            // Revoked since: the runtime it was leased to is known only from before.
+            guard case .refused(let refusal, _, _) = error else { throw error }
+            throw .refused(refusal, earlier.presented)
+        }
         guard let admitted = GatewayAdmitted(now) else { throw .refused(.unknownPlaceholder, now.presented) }
         return admitted
     }
@@ -183,24 +208,26 @@ extension SecretGateway {
     /// seconds: what the human approved is the request, not the entry as it
     /// was then, so afterwards the entry is checked and substituted afresh.
     func approve(
-        _ admitted: GatewayAdmitted, _ call: GatewayCall, body: Data, client: Int32
+        _ admitted: GatewayAdmitted, body: Data, client: Int32
     ) throws(GatewayStop) -> GatewayApproved {
         let edgeLog: String?
         var held = admitted.spend.entry.approvals.isEmpty == false
-        switch edge(admitted, call, body: body, client: client) {
+        switch edge(admitted, body: body, client: client) {
         case .proceed(let asked, let log):
             held = held || asked
             edgeLog = log
         case .refuse(let refusal): throw .refused(refusal, admitted.spend.presented)
         case .answered: throw .answered
         }
-        if let refusal = approval(admitted, call, body: body) { throw .refused(refusal, admitted.spend.presented) }
-        return GatewayApproved(held ? try current(admitted.spend, call) : admitted, edgeLog: edgeLog)
+        if let refusal = approval(admitted, body: body) { throw .refused(refusal, admitted.spend.presented) }
+        return GatewayApproved(held ? try current(admitted.spend) : admitted, body: body, edgeLog: edgeLog)
     }
 
     /// Records the request, sends it, and streams the answer back scrubbed.
-    func forward(_ approved: GatewayApproved, _ call: GatewayCall, body: Data, client: Int32) throws(GatewayStop) {
+    func forward(_ approved: GatewayApproved, client: Int32) throws(GatewayStop) {
         let spend = approved.admitted.spend
+        let call = spend.call
+        let body = approved.body
         let entry = spend.entry
         let url = approved.admitted.url
         let method = call.sent.method

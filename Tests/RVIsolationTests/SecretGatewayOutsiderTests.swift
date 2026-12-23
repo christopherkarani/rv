@@ -542,6 +542,39 @@ struct SecretGatewayOutsiderTests {
         }
     }
 
+    /// Placed late, it moves to a runtime's slot. With none free it is
+    /// answered busy, sends nothing and gives its own slot back.
+    @Test(.timeLimit(.minutes(1)))
+    func aPeerPlacedLateNeedsAFreeRuntimeSlot() throws {
+        let checked = MarkedPorts()
+        let settles = GatewayPeerCheck { peer, _ in
+            checked.ports.withLock { $0.insert(peer.port).inserted } ? .unverifiable : .member
+        }
+        let upstream = RecordingUpstream(status: 200)
+        let audit = AuditRecords()
+        let (gateway, placeholder) = try gateway(settles, upstream: upstream, audit: audit)
+        let port = try gateway.start().get()
+        defer { gateway.stop() }
+        func ask() throws -> String {
+            let client = try boundClient()
+            defer { close(client.fd) }
+            try dial(client.fd, to: port)
+            #expect(GatewaySocket.writeAll(client.fd, bearer(placeholder)))
+            return answer(client.fd)
+        }
+
+        for _ in 0..<SecretGateway.maximumConnections { gateway.slots.wait() }
+        // More than there are outsider slots: each has to come back.
+        for _ in 0..<(SecretGateway.outsiderConnections * 2) {
+            let busy = try ask()
+            #expect(busy.hasPrefix("HTTP/1.1 503"), "\(busy.prefix(80))")
+        }
+        #expect(upstream.requests.isEmpty)
+        #expect(audit.items.withLock { $0.isEmpty })
+        for _ in 0..<SecretGateway.maximumConnections { gateway.slots.signal() }
+        #expect(try ask().hasPrefix("HTTP/1.1 200"))
+    }
+
     /// Outside every runtime when it connected, inside one by the time its
     /// placeholder is checked: still refused, and nothing is forwarded.
     @Test(.timeLimit(.minutes(1)))

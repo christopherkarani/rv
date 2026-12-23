@@ -6,7 +6,6 @@ import Glibc
 import Dispatch
 import Foundation
 import RVDomain
-import Synchronization
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -641,7 +640,7 @@ public final class SecretGateway: @unchecked Sendable {
             guard let body = readBody(reader, head: head) else {
                 throw .refused(reader.timedOut ? .requestTimeout : .tooLarge, admitted.spend.presented)
             }
-            try forward(approve(admitted, call, body: body, client: client), call, body: body, client: client)
+            try forward(approve(admitted, body: body, client: client), client: client)
         } catch {
             switch error {
             case .refused(let refusal, let runtime, let presentedLive):
