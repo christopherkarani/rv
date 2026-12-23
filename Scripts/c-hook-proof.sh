@@ -814,12 +814,28 @@ if cli_invoked; then
 fi
 printf 'AC-012 ok\n'
 
-# AC-003 / AC-004: rvd down → boundary deny, never replayed, never allowed.
+# AC-003 / AC-004: rvd down. The default (SPEC build 29) runs the call with
+# the down notice; under RV_HOOK_WHEN_DOWN=deny it is a boundary deny. Either
+# way nothing replays to rv-cli.
 bootout_label
 sleep 0.2
 clear_cli
 set +e
-run_hook "$FIXTURES/deny-git-reset-hard.json" >"$PROOF_ROOT/ac003.out" 2>"$PROOF_ROOT/ac003.err"
+run_hook "$FIXTURES/deny-git-reset-hard.json" >"$PROOF_ROOT/ac003-default.out" 2>"$PROOF_ROOT/ac003-default.err"
+ac003d=$?
+set -e
+[[ "$ac003d" -eq 0 ]] || fail "AC-003 down default exit $ac003d"
+if [[ -s "$PROOF_ROOT/ac003-default.out" ]] || ! grep -q 'rv did not check this' "$PROOF_ROOT/ac003-default.err"; then
+  fail "AC-003 down default must run the call with the down notice: $(cat "$PROOF_ROOT/ac003-default.out" "$PROOF_ROOT/ac003-default.err" 2>/dev/null || true)"
+fi
+if cli_invoked; then
+  fail "AC-003 down default replayed to rv-cli: $(cat "$CLI_LOG" 2>/dev/null || true)"
+fi
+printf 'AC-003-down-default ok\n'
+
+clear_cli
+set +e
+RV_HOOK_WHEN_DOWN=deny run_hook "$FIXTURES/deny-git-reset-hard.json" >"$PROOF_ROOT/ac003.out" 2>"$PROOF_ROOT/ac003.err"
 ac003=$?
 set -e
 [[ "$ac003" -eq 0 ]] || fail "AC-003 down exit $ac003"
@@ -827,12 +843,12 @@ failclosed_deny_ok "$PROOF_ROOT/ac003.out" || fail "AC-003 down was not boundary
 if cli_invoked; then
   fail "AC-003 down replayed to rv-cli: $(cat "$CLI_LOG" 2>/dev/null || true)"
 fi
-printf 'AC-003-down ok\n'
+printf 'AC-003-down-deny ok\n'
 
 # AC-011 miss: skip-shaped envs change nothing; still boundary deny.
 clear_cli
 set +e
-RV_BYPASS=1 RV_ALLOW=1 RV_SKIP=1 RV_DISABLE=1 RV_NO_EVAL=1 \
+RV_HOOK_WHEN_DOWN=deny RV_BYPASS=1 RV_ALLOW=1 RV_SKIP=1 RV_DISABLE=1 RV_NO_EVAL=1 \
   run_hook "$FIXTURES/deny-git-reset-hard.json" \
   >"$PROOF_ROOT/ac011-miss.out" 2>"$PROOF_ROOT/ac011-miss.err"
 ac011m=$?
@@ -846,7 +862,7 @@ printf 'AC-011-miss ok\n'
 
 clear_cli
 set +e
-run_hook "$FIXTURES/deny-empty-command.json" >"$PROOF_ROOT/ac004.out" 2>"$PROOF_ROOT/ac004.err"
+RV_HOOK_WHEN_DOWN=deny run_hook "$FIXTURES/deny-empty-command.json" >"$PROOF_ROOT/ac004.out" 2>"$PROOF_ROOT/ac004.err"
 ac004=$?
 set -e
 [[ "$ac004" -eq 0 ]] || fail "AC-004 empty-command exit $ac004"
@@ -857,7 +873,7 @@ fi
 
 clear_cli
 set +e
-run_hook "$FIXTURES/allow-non-shell-read.json" >"$PROOF_ROOT/ac004b.out" 2>"$PROOF_ROOT/ac004b.err"
+RV_HOOK_WHEN_DOWN=deny run_hook "$FIXTURES/allow-non-shell-read.json" >"$PROOF_ROOT/ac004b.out" 2>"$PROOF_ROOT/ac004b.err"
 ac004b=$?
 set -e
 [[ "$ac004b" -eq 0 ]] || fail "AC-004 non-shell exit $ac004b"

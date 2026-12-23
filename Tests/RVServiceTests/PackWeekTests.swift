@@ -52,7 +52,9 @@ struct PackWeekTests {
             (4, ["command": "echo 'docker system prune -af'"]),
             (5, ["command": "git reset --hard"]),
         ])
-        let week = await PackWeekCheck.run(home: home, packs: [docker], limit: 60)
+        // What it finds, not how fast: a cold pack load on a loaded runner
+        // took over a minute. The time limit has its own test below.
+        let week = await PackWeekCheck.run(home: home, packs: [docker], limit: 60 * 60)
         #expect(week.isComplete)
         #expect(week.finds.map(\.command) == ["docker system prune -af"])
         #expect(week.finds.first?.times == 2)
