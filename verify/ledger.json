@@ -248,6 +248,39 @@
       }
     },
     {
+      "id": "GUARD-01",
+      "tier": "T2",
+      "promise": "Every rv command that is the owner's alone is stopped when an agent types it or spells it out in a script it hands to a shell, and the ones that only read are not",
+      "artifact": "RVCLI in three shapes, step 4 (Chris chose it, 2026-12-22)",
+      "paths": [
+        "Sources/RVDomain/CommandLeaf.swift",
+        "Sources/RVDomain/CommandVocabulary.swift",
+        "Sources/RVEngine/SelfProtection*.swift",
+        "Scripts/never-stop-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/never-stop-proof.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / swift test"
+      },
+      "allowed_gaps": [
+        {
+          "check": "every row of the command table",
+          "why": "the proof sends a handful of lines through the built rv and rvd. RVEngineTests CommandLeafGuardTests runs every row through the guard, typed and in three kinds of script"
+        },
+        {
+          "check": "a command the script puts together itself",
+          "why": "rv reads a script's text and does not run it, so a word the shell finishes (`rv up[g]rade --undo`, `echo upgrade --undo | xargs rv` inside a script), rv under another name, or a line edited on its way to the shell is not seen. There rv usage still asks the owner before it raises the line or turns it off, and the custodian commands need root; rv upgrade --undo asks nobody"
+        }
+      ]
+    },
+    {
       "id": "GATE-01",
       "tier": "T2",
       "promise": "With nobody to ask, rv's own commands that loosen its rules are refused and write nothing, a tightening goes through, and the audit log says who approved each change, a new value for a held key included",

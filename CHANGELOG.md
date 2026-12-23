@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Every change to rv's own rules is weighed where it is written: one that loosens them is refused there unless you approved it (or your organization signed it, or it is one of four named exceptions). Before, each command had to remember to ask, and one that forgot would have gone through with `none` in the log.
 - `rv audit` records when a key rv holds gets a new value (`secrets.value`, the name only), and says who approved it. Before, only new and removed keys were recorded.
+- An agent can no longer switch rv to another version by handing the command to a shell (`echo rv upgrade --undo | sh`). Typed out, it was already stopped. A script that moves your `rv usage` line and `rv mcp custodian install` or `uninstall` now stop before they run as well. Raising the line or turning it off already needed your Touch ID or password, and the custodian commands needed root; setting a first line or a lower one needed neither.
 
 ## [0.3.3] - 2026-12-21
 
