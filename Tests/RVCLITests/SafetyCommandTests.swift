@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVHistory
 import RVPolicy
+import RVService
 import RVTheme
 @testable import RVCLI
 import RVIPC
@@ -20,30 +21,32 @@ struct SafetyCommandTests {
         #expect(HelpDispatch.text(.safety, palette: colorOffPalette).contains("core.") == false)
     }
 
-    @Test func show_freshHome_isNormal() throws {
+    @Test func show_freshHome_isNormal() async throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
-        #expect(SafetyRun.show(home: home, workspace: nil) == "normal")
+        let output = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: output) { try await Safety.parse([]).run() }
+        #expect(output.stdout == "normal\n")
     }
 
     @Test func set_writesMachineConfig() async throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
-            try await SafetyRun.set(.strict, home: home)
+            try await Safety.parse(["strict"]).run()
         }
-        #expect(SafetyRun.show(home: home, workspace: nil) == "strict")
+        #expect(level(home) == "strict")
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
-            try await SafetyRun.set(.normal, home: home)
+            try await Safety.parse(["normal"]).run()
         }
-        #expect(SafetyRun.show(home: home, workspace: nil) == "normal")
+        #expect(level(home) == "normal")
     }
 
     @Test func set_recordsTheOwnerCheckThatAuthorizedIt() async throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
-            try await SafetyRun.set(.strict, home: home)
+            try await Safety.parse(["strict"]).run()
         }
         let events = AuditLedger(configDirectory: RVPolicyPaths.configDirectory(home: home))
             .events(AuditFilter(kinds: ["config.changed"]))
@@ -59,7 +62,7 @@ struct SafetyCommandTests {
         let config = RVPolicyPaths.configDirectory(home: home)
         let output = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated, output: output) {
-            try await SafetyRun.set(.strict, home: home)
+            try await Safety.parse(["strict"]).run()
             let log = AuditLog.fileURL(configDirectory: config)
             try FileManager.default.removeItem(at: log)
             try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
@@ -72,7 +75,11 @@ struct SafetyCommandTests {
             }
         }
         #expect(output.stderr.hasPrefix("✕ The audit log could not record the safety.level change"))
-        #expect(SafetyRun.show(home: home, workspace: nil) == "strict")
+        #expect(level(home) == "strict")
+    }
+
+    private func level(_ home: HomeDirectory) -> String {
+        ManagedGate.effectiveSafety(home: home, workspace: nil).rawValue
     }
 
     private func tempHome() throws -> HomeDirectory {

@@ -53,7 +53,7 @@ struct OwnerRefusalExitTests {
             await #expect(throws: ExitCode(EX_NOPERM)) { try await command.run() }
         }
         #expect(out.stderr == "✕ Set safety to strict needs owner authentication, which was not given.\n")
-        #expect(SafetyRun.show(home: home, workspace: nil) == "normal")
+        #expect(SafetyStore(configDirectory: RVPolicyPaths.configDirectory(home: home)).loadMachine() == .normal)
     }
 
     @Test func checkThrowsTheRefusalForCallersThatWordItThemselves() async throws {
