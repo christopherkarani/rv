@@ -120,6 +120,9 @@ struct CommandLossesTests {
         ("cp -t docs a.txt b.txt", ["/repo/a.txt", "/repo/b.txt"]),
         ("cp -r src/ docs", ["/repo/src/"]),
         ("cp -r src/. docs", ["/repo/src/"]),
+        ("cp -rT src docs", ["/repo/src/"]),
+        ("cp a.txt docs < /dev/null", ["/repo/a.txt"]),
+        ("env -C /repo cp a.txt docs", ["/repo/a.txt"]),
         ("mv a.txt b.txt docs", ["/repo/a.txt", "/repo/b.txt"]),
         ("install a.txt docs", ["/repo/a.txt"]),
         ("ln -sf ../a.txt docs", ["/a.txt"]),
@@ -145,6 +148,8 @@ struct CommandLossesTests {
         ("cd sub && tar xf y.tar", "/repo/sub"), ("find src -type f -exec sed -i d {} +", "/repo/src"),
         ("rsync -a host:/x/ src", "/repo/src"), ("cp \"$X\" src/", "/repo/src"), ("patch -p1 < a.diff", "/repo"),
         ("cd sub && patch -p0 -i ../a.diff", "/repo/sub"), ("patch -p1 -i a.diff -d sub", "/repo/sub"),
+        ("7z x -y a.7z -oout", "/repo/out"), ("cd sub && cpio -idm < a.cpio", "/repo/sub"), ("scp -r host:x sub", "/repo/sub"),
+        ("cp --parents a/b.txt sub", "/repo/sub"), ("rsync -aR a/b.txt sub", "/repo/sub"), ("curl -OJ https://x.example/a", "/repo"),
     ])
     func anyFile(command: String, folder: String) throws {
         let losses = try read(command)
@@ -156,6 +161,7 @@ struct CommandLossesTests {
         ("git reset --hard", "/repo"), ("git reset --hard && ls", "/repo"), ("cd sub; git checkout -- .", "/repo/sub"),
         ("git -C ../other clean -fd > log", "/other"), ("git checkout-index -f -a", "/repo"), ("git read-tree -u --reset HEAD", "/repo"),
         ("git merge --abort", "/repo"), ("git rebase --skip", "/repo"), ("cd \"$D\" && git reset --hard", nil),
+        ("git checkout -f \"$B\"", "/repo"), ("env -C sub git checkout -- .", "/repo/sub"),
     ])
     func git(command: String, folder: String?) throws {
         #expect(try read(command).gitRuns.map(\.folder) == [folder], "\(command)")

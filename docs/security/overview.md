@@ -110,10 +110,10 @@ The code states its assumptions in several places. Taken together:
   lives in `~/.config/rv` **[C6]**. Owner authentication stops an agent
   from loosening rv *through `rv`*; the CLI, not `rvd`, performs the change
   after approval, and the files remain the user's to write **[C7]**. The
-  hook guard refuses an agent's file-tool writes to rv's wiring files, and
-  its file-tool reads and writes of `~/.config/rv` through the secret-path
-  catalog **[C8]**, but that is a check on the agent's tool calls, not an
-  OS permission.
+  hook guard refuses an agent's writes to rv's wiring files, by a file tool
+  or a shell command, and its file-tool reads and writes of `~/.config/rv`
+  through the secret-path catalog **[C8] [C206]**, but that is a check on
+  the agent's tool calls, not an OS permission.
 - **Root is not defended against.** `rv doctor` warns against running
   agents as root, and the Linux MCP sandbox page against running
   `rv mcp serve` as root **[C9]**.
@@ -240,7 +240,10 @@ stopping or asking.
   `core.secrets` deny, and an `rv` command that weakens rv (uninstall,
   `packs disable`, `allowlist add`, allow-once, `policy apply`,
   `mcp approve`, secrets writes, `host mode` other than block, …) becomes
-  indeterminate **[C37]**. Observe mode keeps self-protection, the
+  indeterminate **[C37]**. A command that may write over, take away or lock
+  a file that starts rv's hook or `rvd` becomes a pinned deny: one that
+  names it, fills a folder around it, or hands it to a program rv has no
+  parser for **[C206]**. Observe mode keeps self-protection, the
   rv-config and Secret Service rules and the wiring guard enforced; other
   secret-path denies are only recorded there **[C53]**.
 - Then the package-script gate, the judge, and the policy gate run in that
@@ -1199,3 +1202,4 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C203 | CHANGELOG.md:133; Sources/RVService/GatedEvaluate.swift:805-806 |
 | C204 | Sources/RVMCP/MCPGatewayRuntime.swift:80-96; Sources/RVCLI/Commands/MCPCommand.swift:1203-1218 |
 | C205 | Sources/RVHistory/AuditLog.swift:111; Sources/RVHistory/AuditLedger.swift:25-26 |
+| C206 | Sources/RVEngine/WiringWrites.swift:4-24; Sources/RVEngine/ApplySemantics.swift:50-83; Tests/RVEngineTests/WiringWritesTests.swift |

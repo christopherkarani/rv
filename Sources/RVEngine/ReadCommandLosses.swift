@@ -9,34 +9,40 @@ extension CommandLosses {
     ) -> CommandLosses {
         let context = FilesystemAnalysisContext(workingDirectory: workingDirectory, homeDirectory: home)
         var losses = CommandLosses()
-        losses.read(command.rawValue, in: context)
-        // The segments hold what `$( )` runs, not what backticks run.
-        if command.rawValue.contains("`") {
-            for hidden in hiddenCommands(of: command)?.commands ?? [] { losses.read(hidden.rawValue, in: context) }
-        }
+        for segment in segmentsRun(by: command, in: context) { losses.add(segment) }
         losses.expandBraces()
         var seen: Set<String> = []
         losses.deleted.removeAll { seen.insert($0.canonical).inserted == false }
         return losses
     }
 
-    private mutating func read(_ text: String, in context: FilesystemAnalysisContext, nested: Int = 0) {
-        // The text as written, not the view the packs match: there a quoted
-        // name with a space is two words. The lines a heredoc feeds as data
-        // are no commands.
-        for segment in readFilesystemSegments(maskNonExecutingHeredocBodies(text), context: context) {
-            if segment.words.first == "eval", nested < maxNestedEvals {
-                read(segment.words.dropFirst().joined(separator: " "), in: segment.context, nested: nested + 1)
-            } else {
-                add(segment)
-            }
+    /// What one command of a line loses.
+    init(_ segment: FilesystemSegment) {
+        self.init()
+        add(segment)
+        expandBraces()
+    }
+
+    /// What `git` throws away in the folder `call` names, whichever
+    /// repository it is told to use there.
+    init(_ call: GitCall) {
+        self.init()
+        addGit(call)
+        expandBraces()
+    }
+
+    private mutating func expandBraces() {
+        deleted = Self.braced(deleted)
+        landings = landings.flatMap { landing in
+            let sources = landing.sources.flatMap { $0.contains("{") ? braceExpanded($0) ?? [$0] : [$0] }
+            return Self.braced([landing.target]).map { Landing(target: $0, sources: sources, isMove: landing.isMove) }
         }
     }
 
     /// `src/{a,b}.py` as the two paths the shell makes of it. More than rv
     /// expands stays one path, which names nothing on disk.
-    private mutating func expandBraces() {
-        func expanded(_ target: FilesystemTarget) -> [FilesystemTarget] {
+    static func braced(_ targets: [FilesystemTarget]) -> [FilesystemTarget] {
+        targets.flatMap { target in
             guard target.canonical.contains("{"), let paths = braceExpanded(target.canonical) else { return [target] }
             return paths.map { path in
                 var one = target
@@ -44,17 +50,13 @@ extension CommandLosses {
                 return one
             }
         }
-        deleted = deleted.flatMap(expanded)
-        landings = landings.flatMap { landing in
-            let sources = landing.sources.flatMap { $0.contains("{") ? braceExpanded($0) ?? [$0] : [$0] }
-            return expanded(landing.target).map { Landing(target: $0, sources: sources, isMove: landing.isMove) }
-        }
     }
 
     private mutating func add(_ segment: FilesystemSegment) {
         guard let head = segment.words.first else { return }
-        let verb = unescapeBackslashPairs(basename(head)).lowercased()
-        if verb == "git" { addGit(segment) }
+        let verb = segment.verb
+        // Another repository than the folder's: rv doesn't follow it.
+        if let call = GitCall(segment), call.namesRepository == false { addGit(call) }
         let redirects = RedirectedFiles(segment.words)
         // The verb's own targets come first, then its redirects'. A head rv
         // can't name (`$TOOL x`) is claimed as a write to that word.
@@ -122,31 +124,16 @@ extension CommandLosses {
 
     /// The work a git command throws away: what a reset, a checkout or a
     /// clean drops, and the files `git rm` and `git mv -f` remove or replace.
-    private mutating func addGit(_ segment: FilesystemSegment) {
-        let call = Argv(program: "git", args: Array(segment.words.dropFirst()))
-        let words = ["git"] + WriterRedirectFold(call).stripped.args
-        var context = segment.context
-        var index = 1
-        while index < words.count, words[index].hasPrefix("-") {
-            // Another repository than the folder's: rv doesn't follow it.
-            if ["--git-dir", "--work-tree"].contains(where: words[index].hasPrefix) { return }
-            guard let next = consumeGitGlobal(words, at: index) else { return }
-            if words[index] == "-C" {
-                context.workingDirectory = WorkingDirectory(validating: classifyFilesystemTarget(
-                    words[index + 1], context: context).canonical)
-            }
-            index = next
-        }
-        guard index < words.count else { return }
-        let options = Set(words[(index + 1)...].prefix { $0 != "--" }.filter { $0.hasPrefix("-") })
+    private mutating func addGit(_ call: GitCall) {
+        let options = Set(call.rest.prefix { $0 != "--" }.filter { $0.hasPrefix("-") })
         func has(_ letter: Character, _ long: String) -> Bool {
             options.contains { $0 == long || ($0.hasPrefix("--") == false && $0.contains(letter)) }
         }
-        let named = words[(index + 1)...].filter { $0 != "--" && $0.hasPrefix("-") == false }
-            .map { classifyFilesystemTarget($0, context: context) }
+        let named = call.rest.filter { $0 != "--" && $0.hasPrefix("-") == false }
+            .map { classifyFilesystemTarget($0, context: call.context) }
         let everyFile = GitAction.discardWorktree(pathspecs: ["."], source: nil)
         let action: GitAction?
-        switch words[index].lowercased() {
+        switch call.verb {
         case "rm":
             if options.contains("--cached") == false, has("n", "--dry-run") == false { deleted += placed(named) }
             return
@@ -169,9 +156,9 @@ extension CommandLosses {
         case "merge", "rebase", "cherry-pick", "revert", "am":
             action = options.contains("--abort") || options.contains("--skip") ? everyFile : nil
         default:
-            action = parseGitInvocation(words, context: .empty, dropPlumbing: true)
+            action = parseGitInvocation(call.words, context: .empty, dropPlumbing: true)
         }
-        if let action { gitRuns.append(GitRun(action: action, folder: context.workingDirectory?.rawValue)) }
+        if let action { gitRuns.append(GitRun(action: action, folder: call.context.workingDirectory?.rawValue)) }
     }
 
     /// Programs no verdict reads a file from: an awk program that prints
@@ -227,8 +214,6 @@ extension CommandLosses {
     }
 }
 
-private let maxNestedEvals = 4
-
 /// The first words of what runs an npm package's program.
 private let packageRunnerWords: Set<String> = ["npx", "bunx", "pnpx", "npm", "pnpm", "yarn", "bun"]
 
@@ -240,7 +225,7 @@ private let losingVerbs: Set<String> = [
 ]
 
 /// `rm`, `/bin/rm`, `'rm {}'`.
-private func startsLosingVerb(_ word: String) -> Bool {
+func startsLosingVerb(_ word: String) -> Bool {
     losingVerbs.contains(basename(String(word.prefix { $0 != " " })))
 }
 
@@ -276,41 +261,6 @@ private func sourcePath(_ source: FilesystemTarget) -> String? {
     if written.contains("://") { return String(source.canonical.prefix { $0 != "?" && $0 != "#" }) }
     let contents = written.hasSuffix("/") || written.hasSuffix("/.") || written == "."
     return contents ? source.canonical + "/" : source.canonical
-}
-
-/// What a `find` looks through and for.
-private struct FindSearch {
-    /// As written; `.` when it names none.
-    let folders: [String]
-    /// The pattern of its one `-name`. Nil when it may choose otherwise.
-    private let name: String?
-    /// `-delete`, or several `-exec`s one of which deletes or writes over
-    /// its file (a single one is read as the command it runs). What is empty
-    /// is no loss.
-    let deletes: Bool
-
-    init?(_ whole: String) {
-        guard whole.contains("find") || whole.contains("bfs") else { return nil }
-        let words = tokenizeFilesystemWords(whole)
-        guard let verb = words.firstIndex(where: { ["find", "gfind", "bfs"].contains(basename($0)) }) else { return nil }
-        let rest = words[(verb + 1)...].drop { ["-H", "-L", "-P", "-E", "-X", "-x", "-s", "-d"].contains($0) }
-        let named = rest.prefix { word in ["-", "(", "!", ")"].contains(where: word.hasPrefix) == false }
-        folders = named.isEmpty ? ["."] : Array(named)
-        let choice = rest.dropFirst(named.count)
-        let names = choice.indices.filter { choice[$0] == "-name" && $0 + 1 < choice.endIndex }
-        let mayDiffer = choice.contains { ["-o", "-or", "!", "-not", ","].contains($0) }
-        name = names.count == 1 && mayDiffer == false ? choice[names[0] + 1] : nil
-        let isEmptyOnly = mayDiffer == false && choice.contains("-empty")
-        deletes = isEmptyOnly == false && (choice.contains("-delete") || choice.indices.contains { index in
-            choice[index].hasPrefix("-exec") && index + 1 < choice.endIndex && startsLosingVerb(choice[index + 1])
-        })
-    }
-
-    /// `src/**/*.log` for `src`, when it looks only for `*.log`.
-    func narrowed(_ target: FilesystemTarget, in context: FilesystemAnalysisContext) -> FilesystemTarget {
-        guard let name, folders.contains(target.apparent) else { return target }
-        return classifyFilesystemTarget(target.apparent + "/**/" + name, context: context)
-    }
 }
 
 /// The files a segment's redirects open, and which of them lose what they

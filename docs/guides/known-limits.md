@@ -462,6 +462,17 @@ characters where it may run, such as a long JSON body given to `curl
   other observed command. Anything else that names one, including a read
   through another program, quoting or a redirect, is enforced. rv's
   config directory is enforced on every command that names it.
+- **Writes to rv's hook files that a command line does not show.** A command
+  that may write over, take away or lock a file that starts rv's hook or
+  `rvd` stops, whether it names the file or fills a folder around it
+  (`tar -xf x.tar -C ~/.claude`). rv does not see such a write in a script
+  (`sh x.sh`), in what `git pull`, a merge or a plain branch switch brings
+  into a repository kept at `~/.claude`, in a dotfile manager (`stow`,
+  `chezmoi apply`), in a container that is given the folder (`docker run -v
+  ~/.claude:/x`), or in a folder only `$XDG_CONFIG_HOME`,
+  `$CLAUDE_CONFIG_DIR` or `$CODEX_HOME` names. People unpack programs of
+  their own into `~/.local/bin`, so a folder or an archive put there runs,
+  even one that holds a program named `rv`; a file of that name stops.
 - **Plain allows are not logged** in the audit log, only denies,
   overrides and changes.
 - **An agent started where rv does not look.** An agent's command line that

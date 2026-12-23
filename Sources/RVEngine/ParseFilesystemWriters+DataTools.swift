@@ -83,9 +83,8 @@ func parseSponge(_ argv: Argv) -> ParsedFilesystemCommand? {
 
 /// `patch [original [patchfile]]` writes the file it names. With none it
 /// writes the ones the patch names, anywhere under the cwd or `-d dir`:
-/// that folder is claimed, as for `tar -x`. One operand may be either: the
-/// `<` before a patch is gone by now, its file is not. With `-o file` it
-/// writes there instead, and a dry run writes nothing.
+/// that folder is claimed, as for `tar -x`. With `-o file` it writes there
+/// instead, and a dry run writes nothing.
 func parsePatch(_ argv: Argv) -> ParsedFilesystemCommand? {
     let scan = scanWriterArgs(
         argv.args,
@@ -107,7 +106,7 @@ func parsePatch(_ argv: Argv) -> ParsedFilesystemCommand? {
     let output = scan.flagValues["o"] ?? scan.flagValues["output"]
     let written = (output ?? Array(scan.operands.prefix(1))).filter { $0 != "-" }
         .map { folder == "." || $0.hasPrefix("/") || $0.hasPrefix("~") ? $0 : folder + "/" + $0 }
-    let namesNoFile = output == nil && scan.operands.count < 2
+    let namesNoFile = output == nil && scan.operands.isEmpty
     return writerParsed(operation: .overwrite, paths: (namesNoFile ? [folder] : []) + written + scan.candidates)
 }
 

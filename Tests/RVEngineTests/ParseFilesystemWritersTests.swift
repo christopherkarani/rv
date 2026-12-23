@@ -400,12 +400,12 @@ struct ParseFilesystemWritersTests {
             "overwrite",
             paths: ["/tmp/log"]
         )
-        // Input redirects never become destinations, but their target stays
+        // An input redirect hides no destination, and its own target stays
         // visible (fail-closed over-approximation, never eaten evidence).
         expectWriterParsed(
             parseFilesystemCommand(["cp", "a", "b", "<", "/tmp/in"]),
             "overwrite",
-            paths: ["/tmp/in"]
+            paths: ["/tmp/in", "b"]
         )
     }
 
@@ -782,10 +782,13 @@ struct ParseNewWriterVerbsTests {
     @Test("sort, sponge and patch write the file they are given", arguments: [
         (["sort", "-u", "a", "-o", "a"], ["a"]), (["sort", "-t", "o", "--output=/tmp/x", "a"], ["/tmp/x"]),
         (["sponge", "/tmp/x"], ["/tmp/x"]), (["patch", "a", "p.diff"], ["a"]),
-        // The operand may be the file, or a patch fed in with `<`.
-        (["patch", "-p1", "/etc/hosts"], [".", "/etc/hosts"]), (["patch", "-p1", "-i", "p.diff"], ["."]),
-        (["patch", "-d", "/etc", "-p1", "hosts"], ["/etc", "/etc/hosts"]), (["patch", "--dir=/etc", "hosts", "p"], ["/etc/hosts"]),
+        (["patch", "-p1", "/etc/hosts"], ["/etc/hosts"]), (["patch", "-p1", "-i", "p.diff"], ["."]),
+        (["patch", "-d", "/etc", "-p1", "hosts"], ["/etc/hosts"]), (["patch", "--dir=/etc", "hosts", "p"], ["/etc/hosts"]),
         (["patch", "-o", "/tmp/x", "a", "p.diff"], ["/tmp/x"]),
+        // A patch fed in names its files itself. The word after `<` stays
+        // in: its quotes are gone here (`parseFilesystemCommand`).
+        (["patch", "-p1", "<", "p.diff"], ["p.diff", "."]), (["patch", "-p1", "<<", "EOF"], ["EOF", "."]),
+        (["patch", "a", "<", "p.diff"], ["a"]),
     ])
     func rewritingVerbs(_ words: [String], _ paths: [String]) {
         expectWriterParsed(parseFilesystemCommand(words), "overwrite", paths: paths)
@@ -941,12 +944,12 @@ struct ParseNewWriterVerbsTests {
         expectWriterParsed(
             parseInplaceCompress(["-d", "/tmp/x.gz"]),
             "overwrite",
-            paths: ["/tmp/x.gz"]
+            paths: ["/tmp/x.gz", "/tmp/x"]
         )
         expectWriterParsed(
             parseFilesystemCommand(["xz", "-d", "/tmp/x.xz"]),
             "overwrite",
-            paths: ["/tmp/x.xz"]
+            paths: ["/tmp/x.xz", "/tmp/x"]
         )
         #expect(parseInplaceCompress(["-c", "a"]) == nil)
         #expect(parseInplaceCompress(["-t", "a.gz"]) == nil)

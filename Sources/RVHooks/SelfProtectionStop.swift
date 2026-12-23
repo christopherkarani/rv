@@ -114,6 +114,7 @@ public func builtinStopAdvice(_ rule: RuleID) -> StopAdvice? {
     if rule.rawValue == "core.secrets:home-rv-config" {
         return StopAdvice(saferCommand: CommandVocabulary.Command.secrets.invocation + " list")
     }
+    if rule == RVWiringPaths.ruleID { return StopAdvice(harm: builtinHarm(.protectedPathMutation)) }
     guard let builtin = BuiltinRule(rule), let harm = builtinHarm(builtin) else { return nil }
     return StopAdvice(harm: harm)
 }

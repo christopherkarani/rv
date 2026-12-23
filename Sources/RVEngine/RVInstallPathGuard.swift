@@ -1,8 +1,3 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import Foundation
 import RVDomain
 
@@ -589,8 +584,7 @@ private let jobSamples = [
 ]
 
 private func globMatches(_ pattern: String, _ name: String) -> Bool {
-    // unsafe: the Strings pass to fnmatch as C strings that live for the call.
-    unsafe fnmatch(pattern, name, 0) == 0
+    SecretPathGlob.matches(pattern, name, .findName)
 }
 
 private func foldedComponents(_ path: String) -> [String] {

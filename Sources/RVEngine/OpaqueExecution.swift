@@ -406,7 +406,8 @@ enum OpaqueExecution {
         for string in quotedStrings(code) { _ = state.record(string) }
     }
 
-    private static func quotedStrings(_ code: String) -> [String] {
+    /// The text between quotes in `code`, any of the three marks.
+    static func quotedStrings(_ code: String) -> [String] {
         var strings: [String] = []
         var quote: Unicode.Scalar?
         var current = String.UnicodeScalarView()

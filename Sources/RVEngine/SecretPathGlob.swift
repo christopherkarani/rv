@@ -116,8 +116,13 @@ enum SecretPathGlob {
         guard pattern.contains(where: { "*?[\\".contains($0) }),
             pattern.contains(where: { $0 != "*" && $0 != "?" })
         else { return false }
+        return matches(pattern, name, matching)
+    }
+
+    /// Whether the glob `pattern` takes in the one file name `name`.
+    static func matches(_ pattern: String, _ name: String, _ matching: Matching) -> Bool {
         // unsafe: the Strings pass to fnmatch as C strings that live for the call.
-        return unsafe fnmatch(pattern, name, matching.flags) == 0
+        unsafe fnmatch(pattern, name, matching.flags) == 0
     }
 
     /// Expands `{a,b}` groups (nested allowed) into plain globs; nil when the

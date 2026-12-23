@@ -69,9 +69,12 @@ struct ParseFilesystemRedirectFoldTests {
         FoldCase(tokens: ["dd", "if=a", "of=/dev/stdout", ">", "/out"], operation: "overwrite", paths: ["/out"]),
         // tar recursive-unlink keeps its delete claim over the union.
         FoldCase(tokens: ["tar", "-x", "-f", "a.tar", "--recursive-unlink", ">", "/out"], operation: "delete", paths: [".", "/out"], recursive: true, force: true),
-        // Input redirects never union; the target stays an operand
-        // (fail-closed over-approximation, one rule for every verb).
-        FoldCase(tokens: ["cp", "a", "b", "<", "/in"], operation: "overwrite", paths: ["/in"]),
+        // The word after an input redirect counts as an operand and as
+        // none (fail-closed over-approximation, one rule for every verb).
+        FoldCase(tokens: ["cp", "a", "b", "<", "/in"], operation: "overwrite", paths: ["/in", "b"]),
+        FoldCase(tokens: ["cp", "/dev/stdin", "b", "<<<", "text"], operation: "overwrite", paths: ["text", "b"]),
+        FoldCase(tokens: ["mv", "a", "b", "<", "/in"], operation: "move", paths: ["/in", "a", "b"]),
+        FoldCase(tokens: ["rm", "a", "<", "/in"], operation: "delete", paths: ["a", "/in"]),
         FoldCase(tokens: ["cat", "src", "<", "/in"], operation: "read", paths: ["src", "/in"]),
     ])
     func successUnion(_ foldCase: FoldCase) {

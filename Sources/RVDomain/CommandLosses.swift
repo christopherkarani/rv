@@ -1,7 +1,9 @@
 /// What a command deletes and writes over, read from its text
 /// (`CommandLosses.of`): the files rv copies before it lets the command run
-/// (`UndoTarget.losses`). Never a verdict: a file this misses has no copy,
-/// and one it names for nothing costs a small one.
+/// (`UndoTarget.losses`). Not a verdict: a file this misses has no copy, and
+/// one it names for nothing costs a small one. The guard on rv's own hook
+/// files (`WiringWrites`) starts from the same reading and does stop, so a
+/// landing left out here can open that door too.
 public struct CommandLosses: Sendable, Equatable {
     /// Paths a delete names: files, folders, or globs as written.
     public var deleted: [FilesystemTarget]

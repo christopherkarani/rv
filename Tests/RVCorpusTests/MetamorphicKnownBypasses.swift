@@ -57,14 +57,11 @@ enum MetamorphicKnownBypasses {
         "door-bypass.json#db.deny.r4-git-checkout-pathspec-magic wrap.function",
         "door-bypass.json#db.deny.r4-git-checkout-theirs-file spell.commandSubstitution",
         "door-bypass.json#db.deny.r4-sed-f-dev-stdin prefix.assignment",
-        "door-bypass.json#db.deny.r6-squote-amp-rm wrap.bash -c",
-        "door-bypass.json#db.deny.r9-echo-sq-space-semicolon wrap.bash -c",
     ]
     static let stacked: Set<String> = [
         "deny.json#deny.branch-force-delete wrap.bash -c+spell.emptyQuotes",
         "deny.json#deny.reset-merge spell.commandSubstitution",
         "deny.json#deny.secret-grep-f-env spell.commandSubstitution",
-        "door-bypass.json#db.deny.git-checkout-forc spell.commandSubstitution",
         "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh wrap.subshell",
         // Listed as a single-rewrite key until S1; the stacked shrink lands
         // here now that its other subsets deny. `${IFS}`: S4.
