@@ -27,12 +27,143 @@ package enum BoxHomeStage {
             && token.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
     }
 
+    /// The guest's Python, in the agent image beside `rv-box-init`.
+    package static let python = "/usr/bin/python3"
+
     /// Guest argv, run as the image's user, that copies launch `token`'s
-    /// files into `home`. Nil for a token that is not one.
+    /// files into `home` (``copyScript``). Nil for a token that is not one.
     package static func guestArguments(token: String, home: String) -> [String]? {
         guard isToken(token), home.hasPrefix("/") else { return nil }
-        return [BoxVMBoot.initPath, "--home", "\(guestDirectory)/\(token)", home]
+        return [python, "-I", "-c", copyScript, "\(guestDirectory)/\(token)", home]
     }
+
+    /// `$1` the stage, `$2` the home: what `rv-box-init --home` does, in one
+    /// process. The shell version forked about ten programs a file, and
+    /// Chris's skills made that 33 s of a 37 s start, past rv's 45 s
+    /// start deadline on a busy Mac (23 Dec 2026); this takes about 1 s
+    /// the first time and 0.2 s after.
+    /// - `owned` files are replaced every launch; one whose place in the
+    ///   home is not a regular file is left alone.
+    /// - `copied` files are written only where the home has none, or where
+    ///   the home still holds what rv copied last (the manifest's hash):
+    ///   what the agent changed in the box wins.
+    /// - No link in a home path is followed; never as root.
+    package static let copyScript = #"""
+        import hashlib, os, sys
+        stage, home = sys.argv[1], sys.argv[2]
+        def fail(message):
+            sys.stderr.write("rv-box-init: " + message + "\n")
+            sys.exit(1)
+        def absolute(path):
+            if not path.startswith("/"):
+                fail("not an absolute path: " + path)
+            if "/../" in "/" + path + "/" or "/./" in "/" + path + "/":
+                fail("path has . or .. segments: " + path)
+            if "//" in path:
+                fail("path has an empty segment: " + path)
+        def has_link(path):
+            prefix = ""
+            for part in path.strip("/").split("/"):
+                if not part:
+                    continue
+                prefix += "/" + part
+                if os.path.islink(prefix):
+                    return True
+            return False
+        def digest(path):
+            hashed = hashlib.sha256()
+            with open(path, "rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    hashed.update(block)
+            return hashed.hexdigest()
+        def note(relative, why):
+            sys.stderr.write("rv-box-init: left " + relative + " alone: " + why + "\n")
+        if os.getuid() == 0:
+            fail("--home copies as the guest user, not root")
+        absolute(stage)
+        absolute(home)
+        if not os.path.isdir(stage):
+            fail("no staged home at " + stage)
+        if not os.path.isdir(home) or has_link(home):
+            fail("home " + home + " is not a plain directory")
+        os.umask(0o077)
+        # What rv last copied into the home, one "sha256<TAB>path" per line: a copied
+        # file the agent has not touched since (same hash) follows the Mac's newer
+        # version; one the agent changed stays as the agent left it.
+        manifest = home + "/.cache/rv/home-manifest"
+        known = {}
+        if os.path.isfile(manifest) and not has_link(manifest):
+            with open(manifest, "r", encoding="utf-8", errors="surrogateescape") as handle:
+                for line in handle.read().split("\n"):
+                    fields = line.split("\t")
+                    if len(fields) >= 2 and fields[1] not in known:
+                        known[fields[1]] = fields[0]
+        recorded = []
+        for kind in ("owned", "copied"):
+            top = stage + "/" + kind
+            if not os.path.isdir(top) or os.path.islink(top):
+                continue
+            for folder, folders, files in os.walk(top):
+                folders[:] = [name for name in folders if not os.path.islink(os.path.join(folder, name))]
+                for name in files:
+                    source = os.path.join(folder, name)
+                    relative = os.path.relpath(source, top)
+                    if "\n" in relative or not os.path.isfile(source) or os.path.islink(source):
+                        continue
+                    if "/../" in "/" + relative + "/" or "/./" in "/" + relative + "/":
+                        continue
+                    dest = home + "/" + relative
+                    if has_link(dest):
+                        note(relative, "its path goes through a link")
+                        continue
+                    if os.path.exists(dest):
+                        if kind == "copied":
+                            if not os.path.isfile(dest):
+                                continue
+                            last = known.get(relative, "")
+                            now = digest(dest)
+                            # Unknown to rv, or changed in the box: the agent's.
+                            if not last or last != now:
+                                if last:
+                                    recorded.append(last + "\t" + relative + "\n")
+                                continue
+                            if digest(source) == now:
+                                recorded.append(now + "\t" + relative + "\n")
+                                continue
+                        if not os.path.isfile(dest):
+                            note(relative, "not a regular file")
+                            continue
+                    parent = os.path.dirname(dest)
+                    os.makedirs(parent, exist_ok=True)
+                    if has_link(dest):
+                        note(relative, "its path goes through a link")
+                        continue
+                    temporary = parent + "/.rv-home.%d.tmp" % os.getpid()
+                    if os.path.lexists(temporary):
+                        os.remove(temporary)
+                    with open(source, "rb") as reading, open(temporary, "xb") as writing:
+                        for block in iter(lambda: reading.read(1 << 20), b""):
+                            writing.write(block)
+                    os.chmod(temporary, 0o600)
+                    os.replace(temporary, dest)
+                    if kind == "copied":
+                        recorded.append(digest(source) + "\t" + relative + "\n")
+        # Replaces the manifest (temp file, then rename); never through a link.
+        folder = home + "/.cache/rv"
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError:
+            sys.exit(0)
+        if has_link(folder):
+            sys.exit(0)
+        temporary = folder + "/.home-manifest.%d.tmp" % os.getpid()
+        if os.path.lexists(temporary):
+            os.remove(temporary)
+        with open(temporary, "x", encoding="utf-8", errors="surrogateescape") as handle:
+            handle.write("".join(recorded))
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, folder + "/home-manifest")
+        """#
 
     /// Guest argv, run as the image's user before ``guestArguments``, that
     /// undoes what a box stopped before its disks were flushed left behind:
@@ -48,36 +179,54 @@ package enum BoxHomeStage {
     /// itself never carries the stand-in's signature and stays.
     package static func repairArguments(token: String, home: String) -> [String]? {
         guard isToken(token), home.hasPrefix("/") else { return nil }
-        return ["/bin/sh", "-c", repairScript, "rv-home-repair", "\(guestDirectory)/\(token)", home]
+        return [python, "-I", "-c", repairScript, "\(guestDirectory)/\(token)", home, codexStandInSignature]
     }
 
-    /// `$1` the stage, `$2` the home. See ``repairArguments(token:home:)``.
+    /// `$1` the stage, `$2` the home, `$3` the stand-in signature. See
+    /// ``repairArguments(token:home:)``. Best effort: it always exits 0.
     package static let repairScript = #"""
-        stage=$1 home=$2
-        damaged() {
-            [ -f "$1" ] && [ ! -L "$1" ] && [ "$(tr -d '\000' < "$1" | head -c 1 | wc -c | tr -d ' ')" = 0 ]
-        }
-        unlinked() {
-            parent=$(dirname "$1")
-            [ "$(cd "$parent" 2>/dev/null && pwd -P)" = "$parent" ]
-        }
-        drop() {
-            if damaged "$1" && unlinked "$1"; then rm -f "$1"; fi
-        }
-        if [ -d "$stage/copied" ] && cd "$stage/copied"; then
-            find . -type f | while IFS= read -r relative; do
-                relative=${relative#./}
-                case "/$relative/" in */../*|*/./*|//) continue ;; esac
-                [ -s "$relative" ] && ! damaged "$relative" || continue
-                drop "$home/$relative"
-            done
-        fi
-        drop "$home/.cache/rv/home-manifest"
-        drop "$home/.config/opencode/service.json"
-        auth="$home/.codex/auth.json"
-        if [ ! -e "$stage/owned/.codex/auth.json" ] && [ -f "$auth" ] && [ ! -L "$auth" ] && unlinked "$auth" \
-            && grep -q '\#(codexStandInSignature)' "$auth"; then rm -f "$auth"; fi
-        exit 0
+        import os, sys
+        stage, home, signature = sys.argv[1], sys.argv[2], sys.argv[3].encode()
+        def damaged(path):
+            if not os.path.isfile(path) or os.path.islink(path):
+                return False
+            try:
+                with open(path, "rb") as handle:
+                    for block in iter(lambda: handle.read(1 << 16), b""):
+                        if block.strip(b"\0"):
+                            return False
+            except OSError:
+                return False
+            return True
+        def unlinked(path):
+            parent = os.path.dirname(path)
+            return os.path.isdir(parent) and os.path.realpath(parent) == parent
+        def drop(path):
+            if damaged(path) and unlinked(path):
+                os.remove(path)
+        try:
+            copied = stage + "/copied"
+            if os.path.isdir(copied):
+                for folder, folders, files in os.walk(copied):
+                    folders[:] = [name for name in folders if not os.path.islink(os.path.join(folder, name))]
+                    for name in files:
+                        source = os.path.join(folder, name)
+                        relative = os.path.relpath(source, copied)
+                        if "/../" in "/" + relative + "/" or "/./" in "/" + relative + "/":
+                            continue
+                        if os.path.islink(source) or not os.path.isfile(source) or os.path.getsize(source) == 0 or damaged(source):
+                            continue
+                        drop(home + "/" + relative)
+            drop(home + "/.cache/rv/home-manifest")
+            drop(home + "/.config/opencode/service.json")
+            auth = home + "/.codex/auth.json"
+            if not os.path.lexists(stage + "/owned/.codex/auth.json") and os.path.isfile(auth) and not os.path.islink(auth) \
+                    and unlinked(auth):
+                with open(auth, "rb") as handle:
+                    if signature in handle.read():
+                        os.remove(auth)
+        except OSError:
+            pass
         """#
 
     /// Whether a home-relative path can travel to the guest copy, which
