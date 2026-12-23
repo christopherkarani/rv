@@ -59,7 +59,8 @@ public struct CursorHostCodec: HostCodec {
                 input: ClaudeSearchInput(
                     path: envelope.toolInput?.path,
                     glob: envelope.toolInput?.glob
-                )
+                ),
+                printing: SearchToolCall.printed(by: data, host: .cursor)
             ) else {
                 return .foreign
             }

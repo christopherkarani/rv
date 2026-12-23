@@ -5,10 +5,10 @@ import RVDomain
 /// They route through the same file gate as their closest kind:
 /// `Grep` / `Glob` read, `NotebookEdit` / `MultiEdit` edit.
 ///
-/// Residual: a `Grep` / `Glob` with no `path` (defaults to cwd) and no
-/// secret-named glob decodes as foreign and is allowed. A directory-wide
-/// search (including a bare `*` / `**` glob) can still match inside
-/// non-ignored secret files below that directory.
+/// A `Grep` / `Glob` that answers with names, with no `path` (it takes the
+/// cwd) and no secret-named glob, decodes as foreign and is allowed. One that
+/// answers with lines carries the `rg` that prints them (`SearchToolCall`),
+/// for the door to judge what is in the folder.
 struct ClaudeSearchInput {
     var path: String?
     var pattern: String?
@@ -20,10 +20,10 @@ struct ClaudeSearchInput {
 enum ClaudeSearchTarget {
     /// Maps a search/edit tool call onto a file action; nil means "not ours" or
     /// "nothing to gate" (cwd-wide benign search).
-    static func action(toolName: String?, input: ClaudeSearchInput) -> FileToolAction? {
+    static func action(toolName: String?, input: ClaudeSearchInput, printing search: ShellCommand? = nil) -> FileToolAction? {
         switch toolName {
         case "Grep":
-            return searchRead(path: input.path, glob: input.glob)
+            return searchRead(path: input.path, glob: input.glob, printing: search)
         case "Glob":
             return searchRead(path: input.path, glob: input.pattern)
         case "NotebookEdit":
@@ -37,13 +37,16 @@ enum ClaudeSearchTarget {
 
     /// A search's read: its explicit path, or the secret a glob can select
     /// (joined under that path). Shared with Pi's `grep` / `find` / `ls`.
-    static func searchRead(path: String?, glob: String?) -> FileToolAction? {
+    /// `search`: the `rg` that prints its answer, when that is lines.
+    static func searchRead(path: String?, glob: String?, printing search: ShellCommand? = nil) -> FileToolAction? {
         let explicit = path.flatMap { isBlank($0) ? nil : $0 }
         if let glob, let target = secretGlobTarget(glob) {
             return FileToolAction.make(toolName: "Read", filePath: join(explicit, target))
         }
-        guard let explicit else { return nil }
-        return FileToolAction.make(toolName: "Read", filePath: explicit)
+        guard explicit != nil || search != nil else { return nil }
+        var action = FileToolAction.make(toolName: "Read", filePath: explicit ?? ".")
+        action?.search = search
+        return action
     }
 
     private static func isBlank(_ text: String) -> Bool {

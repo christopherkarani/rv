@@ -64,7 +64,8 @@ func hermesDecode_extractsTerminalCommand(_ file: String, expected: String) thro
     #expect(files(#"{"pattern":"KEY","path":"/w/.env","target":"content"}"#) == ["hermes - - Read /w/.env"])
     #expect(files(#"{"pattern":"KEY","file_glob":".env*"}"#) == ["hermes - - Read .env"])
     #expect(files(#"{"pattern":".env","target":"files"}"#) == ["hermes - - Read .env"])
-    #expect(codec.decode(#"{"toolName":"search_files","args":{"pattern":".env"}}"#) == .foreign)
+    #expect(files(#"{"pattern":".env"}"#) == ["hermes - - Read ."])
+    #expect(codec.decode(#"{"toolName":"search_files","args":{"pattern":".env","output_mode":"count"}}"#) == .foreign)
 }
 
 /// Hermes runs `execute_code` as a Python script outside its terminal: it is

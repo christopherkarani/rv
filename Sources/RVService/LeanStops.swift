@@ -389,6 +389,11 @@ enum LeanStops {
             && target.apparent.contains(where: { "$`*?[".contains($0) }) == false
     }
 
+    /// Lean may let a command run that `rule` stops.
+    static func mayRun(_ rule: RuleID) -> Bool {
+        isCuttableRule(rule) || cantCheckRules.contains(rule)
+    }
+
     /// The rule alone is one lean can cut (its targets still decide).
     private static func isCuttableRule(_ ruleID: RuleID) -> Bool {
         if ruleID.pack == .systemDisk { return benignDiskRules.contains(ruleID) }

@@ -106,6 +106,13 @@ private func hookFilesBody(
         }
         let result = await world.evaluateFile(file, cwd)
         if case .allow = result.decision { continue }
+        // The card for what a search prints is the one its `rg` gets, with
+        // the same way to leave the secret file out.
+        if case .deny(let deny) = result.decision, let search = file.search, UnnamedSecretRead(reason: deny.reason) != nil {
+            let vetted = await world.voice.vetted(for: result, command: search, cwd: cwd, by: world.saferAllowed)
+            return codec.encodeDeny(denyPresentation(
+                from: result, command: search, unlockCode: nil, voice: vetted, host: codec.host))
+        }
         let vetted = await world.voice.vetted(for: result, cwd: cwd, by: world.saferAllowed)
         return hookFileWire(from: result, using: codec, path: file.path, voice: vetted)
     }

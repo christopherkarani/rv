@@ -51,7 +51,9 @@ public struct HermesHostCodec: HostCodec {
         case .searchFiles:
             // `pattern` names files only when `target` is `files`.
             let glob = args.target == "files" ? args.pattern : args.fileGlob
-            guard let search = ClaudeSearchTarget.searchRead(path: args.path, glob: glob) else { return .foreign }
+            guard let search = ClaudeSearchTarget.searchRead(
+                path: args.path, glob: glob, printing: SearchToolCall.printed(by: data, host: .hermes))
+            else { return .foreign }
             return HookRequest.decoded(
                 host: .hermes, command: nil, cwd: cwd, session: session, approvalSession: task, file: search)
         case .other:

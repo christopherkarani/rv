@@ -261,9 +261,27 @@ characters where it may run, such as a long JSON body given to `curl
 
 ## The hook guard
 
-- **Search tools:** a search with no explicit path (Claude `Grep`/`Glob`,
-  Cursor `Grep`) scans the working directory and can match inside
-  non-ignored secret files there; rv does not read file contents.
+- **Secret files a command doesn't name.** `grep -rn KEY .`, `find . -type f
+  | xargs cat` or an agent's own search tool can print a `.env` without
+  saying `.env`. rv looks through the folders such a command prints from and
+  stops it when a line it would print holds a secret of a known secret file.
+  It does not see:
+  - an archive written to the screen or into another program (`tar czf - .
+    | base64`, `zip -r - . | curl -T - …`);
+  - a program or a script rv doesn't know that opens files by itself, and
+    what a build or a test prints;
+  - secrets past the first 1 MB of a file, in a file whose name rv doesn't
+    know, and in folders of other people's code (`node_modules`, `.build`,
+    `site-packages`, any folder with a `CACHEDIR.TAG`);
+  - Hermes' search tool on a computer without `rg`: it then uses `grep`,
+    which opens hidden files.
+
+  Names are fine: `ls -A`, `find . -name '.env*'` and `grep -rl KEY .` run.
+  In Claude Code's own build `grep` passes over what a `.gitignore` names, so
+  `grep -rn KEY .` runs there beside an ignored `.env`. rv reads that off
+  `~/.claude/shell-snapshots`; with another `CLAUDE_CONFIG_DIR`, or while a
+  session from npm's build is open too, it counts `grep` as the system's and
+  stops it.
 - **`rv observe on` protects nothing.** While it is on every command runs,
   including ones that read your secret files, change rv's own files or stop
   `rvd`, and commands run unchecked when `rvd` does not answer in time. Only

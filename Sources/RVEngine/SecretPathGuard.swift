@@ -444,7 +444,7 @@ enum SecretPathGuard {
         case .man:
             return manCandidates(args())
         case .other:
-            return otherCandidates(args())
+            return otherCandidates(droppingLeftOut(args(), of: name.lowercased()))
         }
     }
 
@@ -553,8 +553,7 @@ private func operandFlag(for token: FlagToken) -> OperandFlag? {
             return .glob(attached: attached, fold: true)
         default:
             if let attached {
-                // `--exclude=!x` negates like a negated glob: nothing is read.
-                if name == "exclude", attached.hasPrefix("!") { return .ignore }
+                if SecretPathGuard.searchOptionsLeavingOut.contains(name) { return .ignore }
                 return .equalsValue(attached)
             }
             return .ignore
@@ -796,11 +795,10 @@ private func findCandidates(_ words: [String], includeMetadata: Bool) -> SecretP
     var scan = SecretPathGuard.OperandScan(candidates: [], overflowed: false)
     var beforePredicate = true
     var skipValue = false
-    var nameValue = false
+    var nameOption: String?
     var exec: [String]?
-    var execs = false
-    var names: [(pattern: String, matching: SecretPathGlob.Matching)] = []
-    var pendingMatching = SecretPathGlob.Matching.findName
+    var execs = 0
+    var names: [(option: String, glob: String)] = []
     var sawRegex = false
     // Global options (`-L`, `-H`, `-D debug`, `-f path`) may precede the
     // paths; they are not the start of the predicates.
@@ -832,12 +830,12 @@ private func findCandidates(_ words: [String], includeMetadata: Bool) -> SecretP
         }
         // Checked before a pending value: the matching view masks a quoted
         // `-name` value away, leaving `-exec` in its place.
-        if word == "-exec" || word == "-execdir" || word == "-ok" || word == "-okdir" {
+        if SecretPathGuard.findRuns.contains(word) {
             beforePredicate = false
             skipValue = false
-            nameValue = false
+            nameOption = nil
             exec = []
-            execs = true
+            execs += 1
             continue
         }
         if pathValue {
@@ -847,8 +845,8 @@ private func findCandidates(_ words: [String], includeMetadata: Bool) -> SecretP
         }
         if skipValue {
             skipValue = false
-            if nameValue { names.append((word, pendingMatching)) }
-            nameValue = false
+            if let option = nameOption { names.append((option, word)) }
+            nameOption = nil
             continue
         }
         // Classified lazily so the state machine keeps walking predicate
@@ -883,14 +881,9 @@ private func findCandidates(_ words: [String], includeMetadata: Bool) -> SecretP
             // literals take a value, and this skips the String(letters)
             // rebuild `singleDashWord` performs per dash-led word.
             switch word {
-            case "-name", "-path", "-wholename":
+            case "-name", "-path", "-wholename", "-iname", "-ipath", "-iwholename":
                 skipValue = true
-                nameValue = true
-                pendingMatching = .findName
-            case "-iname", "-ipath", "-iwholename":
-                skipValue = true
-                nameValue = true
-                pendingMatching = .findNameFolded
+                nameOption = word
             case "-regex", "-iregex":
                 // A regex cannot be matched against the catalog here.
                 skipValue = true
@@ -902,8 +895,10 @@ private func findCandidates(_ words: [String], includeMetadata: Bool) -> SecretP
     }
     // An unterminated `-exec` is still a command find would refuse; scan it anyway.
     if let current = exec, current.isEmpty == false { runExec(current) }
-    if execs {
-        for name in names { scan.add(name.pattern, expands: true, matching: name.matching) }
+    if execs > 0 {
+        for name in names where SecretPathGuard.findMayRun(on: name, words, runs: execs) {
+            scan.add(name.glob, expands: true, matching: name.option.hasPrefix("-i") ? .findNameFolded : .findName)
+        }
         // What a regex selects cannot be modelled, so an `-exec` reading it fails closed.
         if sawRegex { scan.unmodelled = true }
     }

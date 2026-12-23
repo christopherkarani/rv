@@ -64,10 +64,15 @@ public struct FileToolPath: RawRepresentable, Hashable, Sendable, Equatable, Cod
 public struct FileToolAction: Sendable, Equatable, Codable {
     public var kind: FileToolKind
     public var path: FileToolPath
+    /// For a search tool that answers with the lines it finds: the `rg` that
+    /// prints the same. Nil for every other tool, and for a search that
+    /// answers with names.
+    public var search: ShellCommand?
 
-    package init(kind: FileToolKind, path: FileToolPath) {
+    package init(kind: FileToolKind, path: FileToolPath, search: ShellCommand? = nil) {
         self.kind = kind
         self.path = path
+        self.search = search
     }
 
     /// Host-adapter factory: closed kind plus first non-empty path key.

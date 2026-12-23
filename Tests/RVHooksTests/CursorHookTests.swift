@@ -162,10 +162,10 @@ func cursorDecode_grepSecretTargetsAreReadAction(input: String, path: String) {
 }
 
 @Test(arguments: [
-    #"{"pattern":"TODO"}"#,
-    #"{"pattern":"TODO","glob":"*.swift"}"#,
+    #"{"pattern":"TODO","output_mode":"files_with_matches"}"#,
+    #"{"pattern":"TODO","glob":"*.swift","output_mode":"count"}"#,
 ])
-func cursorDecode_grepCwdWideBenignIsForeign(input: String) {
+func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
     #expect(codec.decode(cursorPre("Grep", input)) == .foreign)
 }
 

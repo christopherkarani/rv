@@ -585,7 +585,10 @@ public struct GatedEvaluate: Sendable {
         let (screened, safety, guardMode, offloaded, observesAll, copies) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
             var written = request.literalsResolved(home)
-            if case .hook(let agent) = host { written.agentTypesIntoPrograms = agent.typesIntoPrograms }
+            if case .hook(let agent) = host {
+                written.agentTypesIntoPrograms = agent.typesIntoPrograms
+                written.runsInClaudeShell = agent == .claude
+            }
             var effects: [GatedEffect] = []
             let result = HookCutoff.passed ? HookCutoff.result : HookTiming.measure(.policy) {
                 evaluateWithSemantics(written, cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects)
@@ -1271,6 +1274,9 @@ public struct GatedEvaluate: Sendable {
         // The commands it hides (`pu\sh`, `$( )` bodies) come after every pass
         // above, so a body's deny never displaces a stronger stop on the
         // written text, and each is judged with the same passes.
-        return judgingHiddenCommands(request, door: written)
+        let judged = judgingHiddenCommands(request, door: written)
+        // Last, once: it reads the hidden commands itself, and looks on disk.
+        return SecretFolderStop.tighten(
+            judged, command: request.command, inClaudeShell: request.runsInClaudeShell, secretPaths: secretPaths, cwd: cwd)
     }
 }

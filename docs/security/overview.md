@@ -243,7 +243,10 @@ stopping or asking.
   indeterminate **[C37]**. A command that may write over, take away or lock
   a file that starts rv's hook or `rvd` becomes a pinned deny: one that
   names it, fills a folder around it, or hands it to a program rv has no
-  parser for **[C206]**. Observe mode keeps self-protection, the
+  parser for **[C206]**. A command that prints files from a folder without
+  naming them (`grep -r`, `find | xargs cat`) becomes the same pinned
+  `core.secrets` deny when a line it would print holds a secret of a known
+  secret file there **[C209]**. Observe mode keeps self-protection, the
   rv-config and Secret Service rules and the wiring guard enforced; other
   secret-path denies are only recorded there **[C53]**.
 - Then the package-script gate, the judge, and the policy gate run in that
@@ -335,12 +338,13 @@ and to host MCP configs are denied separately **[C8]**.
 
 **Does not stop.**
 
-- A search with no explicit path. Claude `Grep`/`Glob` without a path and
-  without a secret-named glob is not graded, and can match inside
-  non-ignored secret files in the working directory **[C56]**.
-- Secret contents reached by any route other than the named path (a copy,
-  a symlink the agent made elsewhere and the catalog does not resolve, an
-  allowed command that prints the file). rv does not read file contents.
+- A search that answers with names only (`Glob`, `Grep` for files), with no
+  path and no secret-named glob **[C56]**. One that answers with lines is
+  judged as the `rg` it runs: where it would print a secret from a known
+  secret file, it stops **[C209]**.
+- Secret contents reached by any route other than the named path or a list
+  of files rv can follow (a copy, a symlink the agent made elsewhere and the
+  catalog does not resolve, a program rv does not know that opens the file).
 - What an agent types into a program that is already running. Codex,
   Hermes and OpenClaw have a tool for that, and no hook sees it. rv stops
   the command that opens a shell to type into (`bash`, `sudo -i`, `ssh
@@ -942,7 +946,8 @@ commit.
    on, rv stops nothing and protects nothing.
 9. A missing judge bundle dir degrades to packs-only **[C50]** (a broken
    one goes to review).
-10. Searches without a path can match inside secret files **[C56]**.
+10. Archives written to the screen and programs rv does not know can print
+    a secret file nobody named **[C209]**.
 11. On Linux the owner-check lockout is in `rvd`'s memory **[C68]**.
 
 **Secrets**
@@ -1059,7 +1064,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C53 | Sources/RVService/ObserveFloor.swift:5-26; Sources/RVService/ObserveFloor.swift:68-116; Sources/RVService/ObserveFloor.swift:122-132; Sources/RVService/ObserveFloor.swift:159-220; Sources/RVService/ObserveFloor.swift:237-280; Sources/RVService/ObserveReadProof.swift:3-32; Sources/RVEngine/OpaqueExecution.swift:3-32; Sources/RVEngine/OpaqueExecution+Programs.swift:219-315; Sources/RVEngine/OpaqueExecution+Input.swift:4-16; Sources/RVEngine/OpaqueExecution+Scan.swift:3-80; Sources/RVEngine/OpaqueExecution+Lexer.swift:3-12; Sources/RVEngine/OpaqueExecution+Lexer.swift:77-82; Sources/RVService/GatedEvaluate.swift:710-719 |
 | C54 | Sources/RVEngine/FileToolEvaluate.swift:10-33 |
 | C55 | Sources/RVDomain/SecretPathCatalog.swift:93-127 |
-| C56 | Sources/RVHooks/ClaudeSearchTarget.swift:7-10 |
+| C56 | Sources/RVHooks/ClaudeSearchTarget.swift (`searchRead`) |
 | C57 | Sources/RVPolicy/AllowOnceStore.swift:635-644 |
 | C58 | Sources/RVPolicy/AllowOnceStore.swift:172-190; Sources/RVPolicy/AllowOnceStore.swift:223-231 |
 | C59 | Sources/RVDomain/HookAuthorization.swift:85-90; Sources/RVService/GatedEvaluate.swift:914-917 |
@@ -1214,3 +1219,4 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C206 | Sources/RVEngine/WiringWrites.swift:4-24; Sources/RVEngine/ApplySemantics.swift:50-83; Tests/RVEngineTests/WiringWritesTests.swift |
 | C207 | Sources/RVDomain/FileToolAction.swift (`patched(by:)`); Sources/RVEngine/TypedPatch.swift; Sources/RVService/GatedEvaluate+Files.swift; Tests/RVServiceTests/TypedPatchTests.swift |
 | C208 | Sources/RVEngine/WaitingShell.swift; Sources/RVDomain/HookHost.swift (`typesIntoPrograms`); Sources/RVService/WaitingShellStop.swift; Tests/RVServiceTests/WaitingShellStopTests.swift |
+| C209 | Sources/RVEngine/FolderReads/FolderReads.swift; Sources/RVService/SecretFolderStop.swift; Sources/RVService/SecretFolderLook.swift; Sources/RVHooks/SearchToolCall.swift; Tests/RVServiceTests/SecretFolderStopTests.swift |

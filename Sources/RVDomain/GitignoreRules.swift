@@ -1,19 +1,23 @@
-/// `.gitignore` selection for workspace file transfer (`rv workspace upload`
-/// and `download`). Pure: the caller reads each `.gitignore` file and says
-/// which directory it came from.
+/// What `.gitignore` files leave out: for workspace file transfer (`rv
+/// workspace upload` and `download`), and for what a command that honours
+/// them (`rg`, `git ls-files`) looks through. Pure: the caller reads each
+/// file and says which directory it came from.
 ///
 /// Supported: comments, blank lines, `\` escapes, trailing-space trimming,
 /// `!` negation, a trailing `/` (directories only), a leading or inner `/`
 /// (anchored to the file's directory), `*`, `?`, `[...]` classes (`!`/`^`
 /// negation, ranges) and `**` as a whole segment. The last matching rule
-/// wins. Not read: `.git/info/exclude` and the global `core.excludesFile`.
-/// Selection only narrows what is copied, so a rule it misreads can copy
-/// less or more than git would, never reach a path outside the transfer.
-struct GitignoreRules: Sendable, Equatable {
+/// wins. A transfer reads neither `.git/info/exclude` nor the global
+/// `core.excludesFile`. Selection only narrows what is copied, so a rule it
+/// misreads can copy less or more than git would, never reach a path
+/// outside the transfer.
+package struct GitignoreRules: Sendable, Equatable {
     private var rules: [Rule] = []
     /// Pattern bytes held by `rules`, for the caller's memory cap.
-    private(set) var heldBytes = 0
-    var count: Int { rules.count }
+    package private(set) var heldBytes = 0
+    package var count: Int { rules.count }
+
+    package init() {}
 
     /// Path segments longer than this, or patterns with more segments, are
     /// not matched (treated as "no match"): matching stays bounded.
@@ -31,7 +35,7 @@ struct GitignoreRules: Sendable, Equatable {
 
     /// The rules of one `.gitignore` in directory `base` (relative to the
     /// transfer root), after the rules already held.
-    func adding(_ text: String, base: [String]) -> GitignoreRules {
+    package func adding(_ text: String, base: [String]) -> GitignoreRules {
         var copy = self
         copy.append(text, base: base)
         return copy
@@ -39,7 +43,7 @@ struct GitignoreRules: Sendable, Equatable {
 
     /// In place, so a tree walk can push a directory's rules and `truncate`
     /// them on the way out instead of copying the stack per level.
-    mutating func append(_ text: String, base: [String]) {
+    package mutating func append(_ text: String, base: [String]) {
         // Split on the scalar: Swift reads "\r\n" as one Character, so a
         // Character split would leave a CRLF file as one line (no rules).
         for line in text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -50,14 +54,14 @@ struct GitignoreRules: Sendable, Equatable {
         }
     }
 
-    mutating func truncate(to count: Int) {
+    package mutating func truncate(to count: Int) {
         while rules.count > count { heldBytes -= rules.removeLast().byteCount }
     }
 
     /// Whether `path` (components relative to the transfer root) is ignored.
     /// A directory's contents are skipped by the caller once the directory
     /// is ignored, as git does.
-    func isIgnored(_ path: [String], isDirectory: Bool) -> Bool {
+    package func isIgnored(_ path: [String], isDirectory: Bool) -> Bool {
         var ignored = false
         for rule in rules where rule.matches(path, isDirectory: isDirectory) {
             ignored = rule.negated == false

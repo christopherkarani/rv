@@ -9,11 +9,12 @@ extension GatedEvaluate {
         _ action: FileToolAction, allowPaths: SecretAllowPathSet,
         hostConfig: @autoclosure () -> MCPHostConfigGuard?, home: HomeDirectory?, cwd: WorkingDirectory?
     ) -> EvaluationResult {
-        let result = evaluateFileTool(
-            action,
-            secretPaths: SecretPathDecider(
-                allowPaths: allowPaths, home: home,
-                resolution: SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
+        let secretPaths = SecretPathDecider(
+            allowPaths: allowPaths, home: home, resolution: SecretPathCandidateResolver.resolution(home: home, cwd: cwd))
+        let result = evaluateFileTool(action, secretPaths: secretPaths)
+        if let search = action.search {
+            return SecretFolderStop.tighten(result, command: search, secretPaths: secretPaths, cwd: cwd)
+        }
         guard case .allow = result.decision, action.kind != .read else { return result }
         let path = action.path.rawValue
         // rv's own hook, service or binary files: the agent must not unhook

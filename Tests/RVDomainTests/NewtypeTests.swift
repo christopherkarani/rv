@@ -83,12 +83,13 @@ import Testing
 }
 
 /// An rvd or a hook of another version neither sends nor knows the field.
-@Test func evaluationRequest_saysWhenTheAgentTypesIntoPrograms() throws {
+@Test(arguments: [\EvaluationRequest.agentTypesIntoPrograms, \EvaluationRequest.runsInClaudeShell])
+func evaluationRequest_saysWhatTheAgentsShellIs(_ field: any WritableKeyPath<EvaluationRequest, Bool> & Sendable) throws {
     var request = EvaluationRequest.makeDayOne(command: ShellCommand(rawValue: "bash"))
     let plain = try JSONEncoder().encode(request)
-    #expect(String(decoding: plain, as: UTF8.self).contains("agentTypesIntoPrograms") == false)
+    #expect(["agentTypesIntoPrograms", "runsInClaudeShell"].allSatisfy { String(decoding: plain, as: UTF8.self).contains($0) == false })
     #expect(try JSONDecoder().decode(EvaluationRequest.self, from: plain) == request)
-    request.agentTypesIntoPrograms = true
+    request[keyPath: field] = true
     #expect(try JSONDecoder().decode(EvaluationRequest.self, from: JSONEncoder().encode(request)) == request)
 }
 
