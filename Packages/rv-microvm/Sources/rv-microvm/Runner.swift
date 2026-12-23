@@ -122,6 +122,9 @@ struct MicroVMRunner {
             // The container's init process is the guest relay. It runs as
             // root so it can reach the vminitd-created sockets for any image
             // user, and it binds guest loopback only.
+            // The guest programs get the VM, not Containerization's 1 GiB.
+            config.cpus = options.cpus
+            config.memoryInBytes = RunOptions.guestMemoryBytes(vmMiB: options.memoryMiB)
             config.process.arguments = plan.guestArguments
             config.process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
             config.process.workingDirectory = "/"

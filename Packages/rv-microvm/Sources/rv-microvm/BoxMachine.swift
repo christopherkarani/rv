@@ -256,6 +256,9 @@ final class BoxMachine: Sendable {
             networking: false,
             vm: VMResources(cpus: options.cpus, memoryInBytes: UInt64(options.memoryMiB).mib())
         ) { config in
+            // The guest programs get the VM, not Containerization's 1 GiB.
+            config.cpus = options.cpus
+            config.memoryInBytes = RunOptions.guestMemoryBytes(vmMiB: options.memoryMiB)
             config.process.arguments = guestArguments
             config.process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
             config.process.workingDirectory = "/"
