@@ -196,6 +196,10 @@ enum LeanStops {
             && (result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout, .xargs].contains($0) }
                 || result.analysis.wrappers.allSatisfy { [.python, .node, .ruby, .perl].contains($0) })
         if compound == false, wholeCut == false { return nil }
+        // rv's verdict words carried on to a shell or another program
+        // (`rv why 'rm -rf ~' | $SHELL`) are a command only on the whole
+        // line: its parts, read alone, read them as data.
+        if wholeCut == false, RVFolderReadGate.carriesRVVerdict(command.rawValue) { return nil }
         guard let segmentVerdict else { return nil }
         // A data heredoc's lines (`<?xml …?>`) are no segments of their own.
         let masked = ShellCommand(rawValue: maskNonExecutingHeredocBodies(command.rawValue))

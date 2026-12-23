@@ -64,9 +64,15 @@ struct CheckBudget {
 /// grant spend, pending row or unlock code follows, and `HookDoor`
 /// replies with the timeout deny.
 enum HookCutoff {
-    /// True once the serving hook call's deadline has passed. Trips nothing.
-    /// False with no hook call bound (rvd's other doors, `rv test`).
-    static var passed: Bool { HookDeadline.serving?.hasPassed ?? false }
+    /// True once the serving hook call's deadline has passed: the asking
+    /// step stops reading, and the call is marked cut short
+    /// (`HookDeadline.markCutShort`). Trips nothing. False with no hook
+    /// call bound (rvd's other doors, `rv test`).
+    static var passed: Bool {
+        guard let serving = HookDeadline.serving, serving.hasPassed else { return false }
+        serving.markCutShort()
+        return true
+    }
 
     /// What a dropped step ends in: a spent budget.
     static let result = EvaluationResult(outcome: .indeterminate(.budgetExhausted))

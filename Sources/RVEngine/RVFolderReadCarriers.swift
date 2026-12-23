@@ -40,6 +40,21 @@ extension RVFolderReadGate {
         carrier(in: command, depth: 0)
     }
 
+    /// Whether `command` runs `rv test|why|explain` (any rv-named or
+    /// expanded head) and carries its words or verdict text on
+    /// (`carrier(in:)`), as `rv why 'rm -rf ~' | $SHELL` does. The words rv
+    /// reads are then a command, and only the whole line shows it: the rv
+    /// part read alone has no carrier and reads them as data.
+    public static func carriesRVVerdict(_ command: String) -> Bool {
+        guard let (commands, _) = RVFolderReadLexer.tolerantCommands(command) else { return true }
+        let runsRV = commands.contains { simple in
+            let words = simple.words.drop(while: { assignment($0) != nil })
+            guard let head = words.first, isRVHead(head), let verb = words.dropFirst().first else { return false }
+            return rvVerdictVerbs.contains(verb.text)
+        }
+        return runsRV && carrier(in: command)
+    }
+
     private static func carrier(in command: String, depth: Int) -> Bool {
         guard depth < 6 else { return true }
         let lowered = command.lowercased()
