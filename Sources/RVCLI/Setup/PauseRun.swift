@@ -60,8 +60,7 @@ enum PauseRun {
     private static var next: String { CommandVocabulary.Glyph.next.rawValue }
     private static var rvGlyph: String { CommandVocabulary.Glyph.rv.rawValue }
 
-    /// Pauses for `seconds`. `authenticate` is the owner check (it returns
-    /// how the owner was checked, for the audit event); it runs only at a
+    /// Pauses for `seconds`. `authenticate` is the owner check; it runs only at a
     /// terminal and only after every refusal that needs no owner.
     static func pause(
         for seconds: TimeInterval,
@@ -69,7 +68,7 @@ enum PauseRun {
         requester: HostModeRequester,
         now: () -> Date = Date.init,
         timeZone: TimeZone = .current,
-        authenticate: (String) async throws -> String
+        authenticate: (String) async throws -> OwnerApproval
     ) async -> SetupOutcome {
         do {
             try SetupRun.requireInstalledCopy(env)
@@ -89,9 +88,9 @@ enum PauseRun {
         guard store.readGuardConfig() != nil else {
             return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         }
-        let authorization: String
+        let approval: OwnerApproval
         do {
-            authorization = try await authenticate("pause rv for \(spoken(seconds))")
+            approval = try await authenticate("pause rv for \(spoken(seconds))")
         } catch {
             return failure(CLIErrorLine.text("Device-owner authentication required; rv was not paused"), exitCode: EX_NOPERM)
         }
@@ -99,9 +98,7 @@ enum PauseRun {
         // never eats into the pause.
         let window = GuardWindow(startingAt: now(), lasting: seconds)
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try store.savePause(window)
-            }
+            try store.savePause(window, by: .owner(approval))
         } catch {
             return writeFailure(error)
         }
@@ -166,9 +163,7 @@ enum PauseRun {
             return SetupOutcome(stdout: json ? back : "\(rvGlyph) rv is guarding.\n", exitCode: 0)
         }
         do {
-            try ConfigChangeAudit.$authorization.withValue(nil) {
-                try store.clearPause()
-            }
+            try store.clearPause()
         } catch {
             return writeFailure(error)
         }
@@ -181,7 +176,7 @@ enum PauseRun {
         case OwnerConfigWriteError.unreadable:
             return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         case let unrecorded as ConfigChangeUnrecorded:
-            return failure(ConfigChangeRefusal.message(command: "pause", unrecorded), exitCode: ConfigChangeRefusal.exitCode)
+            return failure(ConfigChangeRefusal.message(command: "pause", unrecorded), exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason))
         default:
             return failure(CLIErrorLine.text("rv could not write config.json, so it was not paused"), exitCode: EX_CANTCREAT)
         }

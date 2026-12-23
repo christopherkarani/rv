@@ -108,7 +108,7 @@ enum KeysForgetRun {
             return OwnerConfirmation.refusalExitCode
         }
         let shown = DisplayedText.field(name)
-        guard case .approved(let authorization) = await owner.approve(
+        guard case .approved(let approval) = await owner.approve(
             question: "  Forget \(shown)? ⏎ ", summary: "forget \(name)")
         else {
             CommandContext.writeStdout(KeyOwnerGate.nothingChanged)
@@ -122,11 +122,7 @@ enum KeysForgetRun {
             return failure.exitCode
         case .success(let current): secret = current
         }
-        // The secrets.json write records how the owner was checked (`authorized_by`).
-        let removed = ConfigChangeAudit.$authorization.withValue(authorization) {
-            SecretsRun.remove(name: name, environment: secrets)
-        }
-        if case .failure(let failure) = removed {
+        if case .failure(let failure) = SecretsRun.remove(name: name, environment: secrets, by: .owner(approval)) {
             CommandContext.writeStderr("\(command): \(failure.message)\n")
             return failure.exitCode
         }

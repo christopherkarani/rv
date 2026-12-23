@@ -15,21 +15,18 @@ enum SafetyRun {
     @discardableResult
     static func set(_ level: SafetyLevel, home: HomeDirectory, propose: Bool = false) async throws -> Bool {
         let summary = "set safety to \(level.rawValue)"
-        let authorization: String
+        let approval: OwnerApproval
         if level == .normal {
             // Normal is looser than strict: from an agent, a proposal.
             let route = try await LoosenRoute.ownerOrProposal(
                 .safetyNormal, summary: summary, propose: propose)
-            guard case .owner(let checked) = route else { return false }
-            authorization = checked
+            guard case .owner(let given) = consume route else { return false }
+            approval = given
         } else {
-            authorization = try await OwnerConfirmation.require(summary)
+            approval = try await OwnerConfirmation.require(summary)
         }
-        try ConfigChangeAudit.$authorization.withValue(authorization) {
-            try SafetyStore(
-                configDirectory: RVPolicyPaths.configDirectory(home: home)
-            ).saveMachine(level)
-        }
+        try SafetyStore(configDirectory: RVPolicyPaths.configDirectory(home: home))
+            .saveMachine(level, by: .owner(approval))
         return true
     }
 }

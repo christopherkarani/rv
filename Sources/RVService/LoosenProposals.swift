@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import RVDomain
 import RVEngine
-import RVHistory
+@_spi(OwnerCheck) import RVHistory
 import RVIPC
 import RVIsolation
 import RVPacks
@@ -16,13 +16,12 @@ package struct LoosenApplier: Sendable {
     /// Why `change` cannot be applied on this machine (unknown pack, bad
     /// rule id), or nil. Checked when it is filed and again before applying.
     package var problem: @Sendable (PolicyLoosen) -> String?
-    /// Writes the change. `authorization` is bound to
-    /// `ConfigChangeAudit.authorization` for the write-ahead audit event.
-    package var apply: @Sendable (PolicyLoosen, _ authorization: String) throws -> Void
+    /// Writes the change, on the owner's approval of this proposal.
+    package var apply: @Sendable (PolicyLoosen, _ approval: consuming OwnerApproval) throws -> Void
 
     package init(
         problem: @escaping @Sendable (PolicyLoosen) -> String?,
-        apply: @escaping @Sendable (PolicyLoosen, String) throws -> Void
+        apply: @escaping @Sendable (PolicyLoosen, consuming OwnerApproval) throws -> Void
     ) {
         self.problem = problem
         self.apply = apply
@@ -54,33 +53,33 @@ package struct LoosenApplier: Sendable {
                     return nil
                 }
             },
-            apply: { change, authorization in
-                try ConfigChangeAudit.$authorization.withValue(authorization) {
-                    switch change {
-                    case .allowRule(let rule, let reason):
-                        guard let ruleID = parseAllowlistRuleID(rule) else {
-                            throw LoosenProposalError.invalid("\(rule) is not a rule id")
-                        }
-                        try AllowlistStore(baseDirectory: configDirectory).pin(
-                            AllowlistEntry(selector: .rule(ruleID), reason: reason, addedAt: Date()))
-                    case .allowCommand(let command, let reason):
-                        let shell = ShellCommand(rawValue: command)
-                        try AllowlistStore(baseDirectory: configDirectory).pin(
-                            AllowlistEntry(
-                                selector: .exactCommand(EvaluationWorld.matchingView(of: shell)),
-                                reason: reason,
-                                addedAt: Date(),
-                                maskedPayloadDigest: maskedPayloadContentDigest(Normalize.maskedSegments(of: shell)),
-                                invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell))))
-                    case .safetyNormal:
-                        try SafetyStore(configDirectory: configDirectory).saveMachine(.normal)
-                    case .packOff(let pack):
-                        if let problem = unknownPack([pack], home: home) { throw LoosenProposalError.invalid(problem) }
-                        _ = try PacksFacade.disable(home: home, ids: [pack])
-                    case .packsOff(let packs):
-                        if let problem = unknownPack(packs, home: home) { throw LoosenProposalError.invalid(problem) }
-                        _ = try PacksFacade.disable(home: home, ids: packs)
+            apply: { change, approval in
+                let authority = ChangeAuthority.owner(approval)
+                switch change {
+                case .allowRule(let rule, let reason):
+                    guard let ruleID = parseAllowlistRuleID(rule) else {
+                        throw LoosenProposalError.invalid("\(rule) is not a rule id")
                     }
+                    try AllowlistStore(baseDirectory: configDirectory).pin(
+                        AllowlistEntry(selector: .rule(ruleID), reason: reason, addedAt: Date()), by: authority)
+                case .allowCommand(let command, let reason):
+                    let shell = ShellCommand(rawValue: command)
+                    try AllowlistStore(baseDirectory: configDirectory).pin(
+                        AllowlistEntry(
+                            selector: .exactCommand(EvaluationWorld.matchingView(of: shell)),
+                            reason: reason,
+                            addedAt: Date(),
+                            maskedPayloadDigest: maskedPayloadContentDigest(Normalize.maskedSegments(of: shell)),
+                            invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell))),
+                        by: authority)
+                case .safetyNormal:
+                    try SafetyStore(configDirectory: configDirectory).saveMachine(.normal, by: authority)
+                case .packOff(let pack):
+                    if let problem = unknownPack([pack], home: home) { throw LoosenProposalError.invalid(problem) }
+                    _ = try PacksFacade.disable(home: home, ids: [pack], by: authority)
+                case .packsOff(let packs):
+                    if let problem = unknownPack(packs, home: home) { throw LoosenProposalError.invalid(problem) }
+                    _ = try PacksFacade.disable(home: home, ids: packs, by: authority)
                 }
             })
     }
@@ -273,7 +272,7 @@ package struct LoosenProposalService: Sendable {
                     let result = try LoosenProposalLedger.decide(
                         params.id, shownHash: params.contentHash, to: .approved, records: records, now: now())
                     do {
-                        try applier.apply(result.proposal.change, authorization)
+                        try applier.apply(result.proposal.change, OwnerApproval(checked: authorization))
                     } catch {
                         throw .applyFailed(Self.applyProblem(error))
                     }

@@ -348,12 +348,10 @@ enum ProtectFlow {
                                     exitCode: OwnerConfirmation.refusalExitCode)
         }
         if propose {
-            guard let authorization = try await packsOffAuthorization(
+            guard let approval = try await packsOffApproval(
                 summary, sheet: sheet, packs: [target.packID.rawValue], command: "protect", propose: true)
             else { return }
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try applyLoosening(ids: [target.packID.rawValue], home: home)
-            }
+            try applyLoosening(ids: [target.packID.rawValue], home: home, by: approval)
             return
         }
         let began = Date()
@@ -366,11 +364,11 @@ enum ProtectFlow {
             steps.detail("Agents will be able to run \(first)\(more > 0 ? " and \(more) more" : "").")
             steps.line()
         }
-        let authorization: String
+        let approval: OwnerApproval
 #if canImport(LocalAuthentication)
         steps.begin("Waiting for Touch ID")
         do {
-            authorization = try await OwnerConfirmation.check(summary, sheet: sheet, announce: false)
+            approval = try await OwnerConfirmation.check(summary, sheet: sheet, announce: false)
         } catch let refused as OwnerConfirmation.Refused {
             steps.finish { _ in .stopped("Not approved. \(name) is still protected.") }
             CommandContext.writeStderr(refused.text)
@@ -379,12 +377,10 @@ enum ProtectFlow {
         steps.finish { .done("Approved with Touch ID", detail: Ink.worthTiming($0)) }
 #else
         // The password is typed at this terminal: no spinner over it.
-        authorization = try await OwnerConfirmation.require(summary, sheet: sheet)
+        approval = try await OwnerConfirmation.require(summary, sheet: sheet)
 #endif
         steps.begin("Turning off \(name)")
-        try ConfigChangeAudit.$authorization.withValue(authorization) {
-            try applyLoosening(ids: [target.packID.rawValue], home: home)
-        }
+        try applyLoosening(ids: [target.packID.rawValue], home: home, by: approval)
         steps.finish { .done("rv stopped checking \(name)", detail: Ink.worthTiming($0)) }
         steps.line()
         steps.verdict("\(ink.name("◆ \(name) is not protected"))\(ink.timingIfWorthIt(Date().timeIntervalSince(began)).map { " " + $0 } ?? "")",
@@ -401,9 +397,11 @@ enum ProtectFlow {
         }
     }
 
-    private static func applyLoosening(ids: [String], home: HomeDirectory) throws {
+    private static func applyLoosening(
+        ids: [String], home: HomeDirectory, by approval: consuming OwnerApproval
+    ) throws {
         do {
-            _ = try PacksFacade.disable(home: home, ids: ids)
+            _ = try PacksFacade.disable(home: home, ids: ids, by: .owner(approval))
         } catch let error as PacksCommandError where error != .configUnwritable {
             try failPackMutation(error, home: home)
         } catch let unrecorded as ConfigChangeUnrecorded {

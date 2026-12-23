@@ -5,6 +5,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+@_spi(OwnerCheck) import RVHistory
 import RVIPC
 #if RV_TEST_OWNER_PRESENCE
 import RVService
@@ -16,7 +17,7 @@ import RVService
 /// Turning packs on is not gated (G6): `rv protect <tool>` and
 /// `rv packs enable` only tighten, so anyone, agents included, may add
 /// protection. Every way to turn a pack off (`rv protect <tool> off`,
-/// `rv packs disable`/`off`) goes through `packsOffAuthorization`, which
+/// `rv packs disable`/`off`) goes through `packsOffApproval`, which
 /// calls `require` here.
 ///
 /// The command runs only after rvd confirms the device owner approved it:
@@ -61,7 +62,7 @@ enum OwnerConfirmation {
     static let refusalExitCode = EX_NOPERM
 
     /// How a passed check is recorded on the change it authorized
-    /// (`authorized_by`, bound through `ConfigChangeAudit.authorization`).
+    /// (`authorized_by`): the word of the `OwnerApproval` it hands out.
     #if canImport(LocalAuthentication)
     static let authorization = "owner (Touch ID or password at rvd's prompt)"
     #else
@@ -72,14 +73,14 @@ enum OwnerConfirmation {
 
     /// Runs the owner check. A refusal prints its line on stderr and throws
     /// `ExitCode(EX_NOPERM)`, so every command it gates exits the same way.
-    /// Returns how the owner was checked, for the change's audit event.
+    /// Returns the owner's approval, which the change's store asks for.
     /// `sheet`: the few words macOS shows after "rvd is trying to", naming
     /// the action and its target (lowercase verb, no hashes or paths). Nil
     /// shows `summary`.
     @discardableResult
     static func require(
         _ summary: String, sheet: String? = nil, client: ServiceClient? = nil, announce: Bool = true
-    ) async throws -> String {
+    ) async throws -> OwnerApproval {
         do {
             return try await check(summary, sheet: sheet, client: client, announce: announce)
         } catch let refused as Refused {
@@ -89,27 +90,27 @@ enum OwnerConfirmation {
     }
 
     /// The owner check itself; throws `Refused` (callers that word the
-    /// refusal themselves use this). Returns `authorization`. `announce`
+    /// refusal themselves use this). `announce`
     /// false leaves out the "approve … with Touch ID" line for a screen
     /// that shows the wait as its own step (`rv protect … off`).
     @discardableResult
     static func check(
         _ summary: String, sheet: String? = nil, client: ServiceClient? = nil, announce: Bool = true
-    ) async throws -> String {
+    ) async throws -> OwnerApproval {
         if let context = CLIProcess.context {
             // Tests: an explicit `.authenticated` seam stands in for the
             // human; anything else fails closed and never prompts.
             guard context.ownerAuthOutcome == .authenticated else {
                 throw Refused("\(summary) needs owner authentication, which was not given")
             }
-            return testAuthorization
+            return OwnerApproval(checked: testAuthorization)
         }
         #if canImport(LocalAuthentication)
         if announce {
             CommandContext.writeStderr("Approve \"\(summary)\" with Touch ID or your password.\n")
         }
         try await confirm(summary, sheet: sheet, proof: nil, client: client)
-        return authorization
+        return OwnerApproval(checked: authorization)
         #else
         // A locked or empty password can never match: say so instead of
         // prompting for a check that only adds a lockout strike.
@@ -120,7 +121,7 @@ enum OwnerConfirmation {
             throw Refused("\(summary) needs your login password, typed in your own terminal")
         }
         try await confirm(summary, proof: OwnerProof(password: password), client: client)
-        return authorization
+        return OwnerApproval(checked: authorization)
         #endif
     }
 

@@ -6,6 +6,7 @@ import RVEngine
 import RVIPC
 @testable import RVPolicy
 @testable import RVCLI
+import RVHistory
 import Synchronization
 
 struct AllowOnceTTYTests {
@@ -520,7 +521,8 @@ struct AllowlistCommandTests {
         let removed = try store.remove(
             matching: "sudo rm -rf ./build",
             tty: tty,
-            exactCommandAliases: [normalized.rawValue]
+            exactCommandAliases: [normalized.rawValue],
+            by: .notAsked
         )
         #expect(removed == 1)
         #expect(store.loadForValidate(workspacePath: nil) == .ok([]))

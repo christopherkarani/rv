@@ -6,6 +6,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
 import RVTheme
@@ -188,12 +189,6 @@ enum SecretsRun {
         SecretsConfiguration.load(configDirectory: environment.configDirectory).mapError { CommandFailure($0.message) }
     }
 
-    /// A secrets.json write failure; one the audit log refused exits as
-    /// every refused gate change does.
-    static func failure(_ error: SecretsConfigurationError) -> CommandFailure {
-        CommandFailure(error.message, exitCode: error == .unrecorded ? ConfigChangeRefusal.exitCode : 1)
-    }
-
     static func profiles(_ environment: SecretsEnvironment) -> [RuntimeResourceProfile] {
         guard case .success(let policy) = RuntimeResourcePolicyStore.load(from: environment.configDirectory) else {
             return []
@@ -353,7 +348,7 @@ enum SecretsRun {
     static func set(
         name: String, value: Data, definition: Definition?, agents: [String], description: String?,
         environment: SecretsEnvironment, expires: Date?? = nil, refresh: SecretRefreshInterval?? = nil,
-        now: Date = Date()
+        now: Date = Date(), by authority: borrowing ChangeAuthority
     ) -> Result<String, CommandFailure> {
         guard value.isEmpty == false, value.count <= SecretValue.maximumBytes, value.contains(0) == false else {
             return .failure("the value must be 1 byte to 16 KiB with no NUL bytes")
@@ -422,7 +417,7 @@ enum SecretsRun {
             // If the value then fails to store, the definition resolves
             // whatever the keychain already holds under that name (normally
             // nothing, so launches fail closed) until a retry stores it.
-            if case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+            if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: authority) {
                 return .failure(SecretsRun.failure(error))
             }
             guard environment.keychain.store(SecretKeychain.service, name, value) else {
@@ -436,8 +431,15 @@ enum SecretsRun {
             // fails leaves the old value under its old expiry and refresh,
             // and a definition change the audit log then refuses leaves the
             // new value under the old (never later) expiry.
-            guard environment.keychain.store(SecretKeychain.service, name, value) else { return .failure(storeFailure) }
-            if updated != current, case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+            let item = SecretKeychainItem(service: SecretKeychain.service, account: name)
+            if case .failure(let failure) = KeySwap.store(
+                value, for: name, item: item, environment: environment, by: authority, notStored: storeFailure)
+            {
+                return .failure(failure)
+            }
+            if updated != current,
+                case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: authority)
+            {
                 let failure = SecretsRun.failure(error)
                 return .failure(CommandFailure(
                     "stored the new value of \(DisplayedText.field(name)), but secrets.json was not updated: "
@@ -502,7 +504,9 @@ enum SecretsRun {
         return rerun == stored
     }
 
-    static func remove(name: String, environment: SecretsEnvironment) -> Result<String, CommandFailure> {
+    static func remove(
+        name: String, environment: SecretsEnvironment, by authority: borrowing ChangeAuthority
+    ) -> Result<String, CommandFailure> {
         let current: SecretsConfiguration
         switch configuration(environment) {
         case .failure(let failure): return .failure(failure)
@@ -516,7 +520,7 @@ enum SecretsRun {
         if existing != nil {
             var updated = current
             updated.secrets.removeAll { $0.name == name }
-            if case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+            if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: authority) {
                 return .failure(SecretsRun.failure(error))
             }
         }
@@ -765,7 +769,7 @@ enum SecretsRun {
         }
         var updated = pending.current
         updated.secrets += pending.fresh
-        switch updated.write(configDirectory: environment.configDirectory) {
+        switch updated.write(configDirectory: environment.configDirectory, by: .unasked(.keyCommand)) {
         case .failure(let error): return .failure(SecretsRun.failure(error))
         case .success:
             let count = pending.fresh.count
@@ -1173,7 +1177,7 @@ struct SecretsSet: AsyncParsableCommand {
         switch SecretsRun.set(
             name: name, value: value, definition: definition, agents: agents, description: description,
             environment: environment, expires: try? SecretsRun.expiry(expires).get(),
-            refresh: try? SecretsRun.refresh(refresh).get())
+            refresh: try? SecretsRun.refresh(refresh).get(), by: .unasked(.keyCommand))
         {
         case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(var text):
@@ -1209,7 +1213,8 @@ struct SecretsRemove: AsyncParsableCommand {
         if let typo = SecretsRemoveCheck.refusal(name: name, environment: .live(home: try ctx.requireHome())) {
             try ctx.fail(typo, exitCode: KeyNames.notFoundExitCode)
         }
-        switch SecretsRun.remove(name: name, environment: .live(home: try ctx.requireHome())) {
+        switch SecretsRun.remove(
+            name: name, environment: .live(home: try ctx.requireHome()), by: .tightening("key removed")) {
         case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
         }
@@ -1349,20 +1354,5 @@ struct SecretsHookRun: AsyncParsableCommand {
         let home = String(cString: directory)
         guard home.hasPrefix("/") else { return nil }
         return HomeDirectory(validating: home)
-    }
-}
-
-struct CommandFailure: Error, Equatable, ExpressibleByStringInterpolation {
-    let message: String
-    /// 1, or `ConfigChangeRefusal.exitCode` when the audit log refused the change.
-    var exitCode: Int32 = 1
-
-    init(_ message: String, exitCode: Int32 = 1) {
-        self.message = message
-        self.exitCode = exitCode
-    }
-
-    init(stringLiteral value: String) {
-        message = value
     }
 }

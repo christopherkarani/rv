@@ -233,6 +233,19 @@ struct MCPCommandTests {
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp.json").path) == false)
     }
 
+    /// The owner said yes to the import, so the keys it stores are logged
+    /// on their word, not as a key command nobody was asked about.
+    @Test func anImportsKeysAreLoggedOnTheOwnersWord() async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", Self.cursorConfig)
+        _ = try await MCPRun.importServers(
+            host: .cursor, names: ["github"], project: nil, dryRun: false, environment: fixture.environment()
+        ).get()
+        let keys = AuditLedger(configDirectory: fixture.config).events(AuditFilter(kinds: ["config"]))
+        #expect(keys.map(\.subject) == [ConfigChangeAudit.secrets])
+        #expect(keys.map { $0.detail["authorized_by"] } == ["owner (test)"])
+    }
+
     /// The approvals key keeps only its newest mcp.json signature, so an
     /// import that signs and then fails must sign the file it left alone
     /// again: a failed import never leaves mcp.json untrusted.

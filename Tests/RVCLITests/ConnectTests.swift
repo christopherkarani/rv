@@ -255,8 +255,9 @@ struct ConnectTests {
         }
         let sent = ConnectFlow.forwardOnce(
             ingest: console.ingest, configDirectory: fixture.directory, secrets: secrets, hostName: "chris-mbp", transport: transport)
-        // The three calls, and the audit event that defining RV_CONSOLE_TOKEN wrote.
-        #expect(sent == .success("forwarded 4 events in 1 batch to https://console.example.com/api/v1/ingest\n"))
+        // The three calls, and what storing RV_CONSOLE_TOKEN wrote: its
+        // definition, then its new value.
+        #expect(sent == .success("forwarded 5 events in 1 batch to https://console.example.com/api/v1/ingest\n"))
         #expect(headers.withLock { $0 } == ["Authorization": "Bearer rvc_second"])
         #expect(bodies.withLock { $0 }.allSatisfy { String(decoding: $0, as: UTF8.self).contains("rvc_") == false })
 
@@ -268,7 +269,7 @@ struct ConnectTests {
         let lastSent = try #require(report.destinations.first?.status?.lastSentAt)
         #expect(report.text(now: lastSent.addingTimeInterval(180)) == """
             ◆ Connected to Acme as chris-mbp · console.example.com
-              ✓ last sent 3 min ago (4 events)
+              ✓ last sent 3 min ago (5 events)
               ✓ lag none, nothing waiting
               ✓ no errors
 

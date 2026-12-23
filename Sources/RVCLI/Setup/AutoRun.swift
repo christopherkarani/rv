@@ -182,18 +182,16 @@ enum AutoRun {
         // The switch, then the proof.
         let snapshot = store.autoSnapshot()
         do {
-            try ConfigChangeAudit.$authorization.withValue(nil) { try store.setAuto(since: world.now()) }
-        } catch let error as ObserveConfigWriteError {
-            return emit(writeFailure(error))
+            try store.setAuto(since: world.now(), by: .notAsked)
         } catch {
-            return emit(writeFailure(.unwritable))
+            return emit(writeFailure(error))
         }
         let probeStart = ContinuousClock.now
         if json == false { steps.begin("Asking the judge") }
         let reading = await AutoProbe.run(ask: world.ask, budget: world.probeBudget)
         let waited = seconds(ContinuousClock.now - probeStart)
         guard case .answered(let stopped) = reading else {
-            try? ConfigChangeAudit.$authorization.withValue(nil) { try store.restoreAuto(snapshot) }
+            try? store.restoreAuto(snapshot, by: .unasked(.autoNeverAnswered))
             if json { return emit(document(StatusDocument(state: state(config))), exit: EX_UNAVAILABLE) }
             let why: String = switch reading {
             case .rvdDown: "rvd didn't answer"
@@ -258,7 +256,7 @@ enum AutoRun {
     /// Off when it is already off needs nothing.
     static func off(
         _ world: World, requester: HostModeRequester, ink: Ink, json: Bool,
-        authenticate: (String) async throws -> String
+        authenticate: (String) async throws -> OwnerApproval
     ) async -> SetupOutcome {
         let store = world.store
         guard let config = store.readGuardConfig() else {
@@ -271,20 +269,18 @@ enum AutoRun {
         guard requester.atTerminal else {
             return failure(notAtTerminal(requester, ink: ink), EX_NOPERM)
         }
-        let authorization: String
+        let approval: OwnerApproval
         do {
-            authorization = try await authenticate("turn auto off")
+            approval = try await authenticate("turn auto off")
         } catch {
             return failure(CLIErrorLine.text("auto is still on: turning it off needs the device owner"), EX_NOPERM)
         }
         let now = world.now()
         let activity = activity(home: world.home, since: config.judgeSince, now: now, timeZone: world.timeZone)
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) { try store.setAuto(since: nil) }
-        } catch let error as ObserveConfigWriteError {
-            return writeFailure(error)
+            try store.setAuto(since: nil, by: .owner(approval))
         } catch {
-            return writeFailure(.unwritable)
+            return writeFailure(error)
         }
         if json {
             return document(StatusDocument(state: .off, checked: activity.checked, stopped: activity.stops.count))
@@ -425,7 +421,7 @@ enum AutoRun {
         case .unreadable:
             failure(ConfigUnreadableRefusal.message, ConfigUnreadableRefusal.exitCode)
         case .unrecorded(let unrecorded):
-            failure(ConfigChangeRefusal.message(command: "auto", unrecorded), ConfigChangeRefusal.exitCode)
+            failure(ConfigChangeRefusal.message(command: "auto", unrecorded), ConfigChangeRefusal.exitCode(unrecorded.reason))
         case .unwritable:
             failure(CLIErrorLine.text("rv could not write config.json, so auto did not change"), EX_CANTCREAT)
         }

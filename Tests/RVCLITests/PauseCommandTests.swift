@@ -5,6 +5,7 @@ import RVDomain
 import RVPolicy
 import RVTerm
 @testable import RVCLI
+import RVHistory
 
 /// H4 `rv pause 10m`: owner check, a visible countdown, back on its own,
 /// and never by an agent.
@@ -23,10 +24,10 @@ struct PauseCommandTests {
             self.allow = allow
         }
 
-        func check(_ summary: String) async throws -> String {
+        func check(_ summary: String) async throws -> OwnerApproval {
             summaries.append(summary)
             guard allow else { throw AllowOnceAuthError.required }
-            return OwnerConfirmation.testAuthorization
+            return OwnerApproval.test
         }
     }
 

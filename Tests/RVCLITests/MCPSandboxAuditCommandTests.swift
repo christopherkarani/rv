@@ -186,7 +186,7 @@ struct MCPSandboxAuditCommandTests {
             Issue.record("an unrecordable audit mode was trusted")
             return
         }
-        #expect(failure.exitCode == ConfigChangeRefusal.exitCode)
+        #expect(failure.exitCode == ConfigChangeRefusal.exitCode(.logUnavailable))
         #expect(failure.message.contains("the audit log could not record the mcp.sandbox.enforcement change"))
         #expect(fixture.environment().integrity.isTrusted == false)
     }

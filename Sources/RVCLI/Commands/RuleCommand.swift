@@ -83,17 +83,14 @@ struct RuleAdd: AsyncParsableCommand {
         let session = PolicyWorkspace(home: home, workspace: workspace)
         // Q4: only the owner, confirmed at a terminal, saves a rule for
         // good. Anything else gets a rule that ends on its own in an hour.
-        let confirmed = LoosenRoute.isOwnerTerminal()
-        var authorization: String?
-        if confirmed {
-            authorization = try await OwnerConfirmation.require(
-                "save the policy rule \(formatDocumentRule(rule))", sheet: ruleSheet("save", rule))
+        var authority = ChangeAuthority.unasked(.agentRule)
+        if LoosenRoute.isOwnerTerminal() {
+            authority = .owner(try await OwnerConfirmation.require(
+                "save the policy rule \(formatDocumentRule(rule))", sheet: ruleSheet("save", rule)))
         }
         let result: RuleSaveResult
         do {
-            result = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.saveRule(rule, layer: layer, confirmed: confirmed, now: Date())
-            }
+            result = try session.saveRule(rule, layer: layer, now: Date(), by: authority)
         } catch let error as PolicyCeilingError {
             try CommandContext.failError("refused: \(error.refusal)", detail: ["Nothing changed"])
         } catch TypedRuleStoreError.documentTooLarge {
@@ -152,14 +149,13 @@ struct RuleKeep: AsyncParsableCommand {
                 "keeping a rule for good can stop every agent, so it needs \(ProposalText.ownerName) at a terminal",
                 detail: ["Nothing changed"], exitCode: OwnerConfirmation.refusalExitCode)
         }
-        let authorization = try await OwnerConfirmation.require("keep the policy rule \(ruleID.rawValue) for good")
+        let approval = try await OwnerConfirmation.require("keep the policy rule \(ruleID.rawValue) for good")
         let workspace = URL(fileURLWithPath: CLIProcess.workspacePath(), isDirectory: true)
         let session = PolicyWorkspace(home: home, workspace: workspace)
         let kept: PolicyDocumentRule?
         do {
-            kept = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.changeLiveRule(.keep(ruleID), layer: repo ? .repo : .machine, now: Date())
-            }
+            kept = try session.changeLiveRule(
+                .keep(ruleID), layer: repo ? .repo : .machine, now: Date(), by: .owner(approval))
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
         } catch {
@@ -208,12 +204,10 @@ struct RuleUndo: AsyncParsableCommand {
                 "the policy changed since rv rule saved, so there is nothing to take back",
                 label: "See the history:", commands: ["rv policy list"], detail: ["Nothing changed"])
         }
-        let authorization = try await OwnerConfirmation.require(
+        let approval = try await OwnerConfirmation.require(
             RuleText.undoSummary(plan, last: last), sheet: ruleSheet("take back", plan.rule))
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.applyRuleUndo(plan, layer: layer)
-            }
+            try session.applyRuleUndo(plan, layer: layer, by: .owner(approval))
         } catch RuleUndoRefusal.notTheLastSave {
             try CommandContext.failError("the policy changed while you were asked", detail: ["Nothing changed"])
         } catch let unrecorded as ConfigChangeUnrecorded {

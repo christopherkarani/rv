@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
 
@@ -63,10 +64,11 @@ enum SecretsFromRun {
         // The owner, by Touch ID or the login password, before rv reads the
         // vault: an agent past the guard must not bind a value it cannot
         // read itself to a gateway of its choosing.
-        if let refused = await owner.confirm(
-            UserPresence.ownerSummary("keep \(field) in rv, read from \(store)"))
-        {
-            return KeepRun.Outcome(text: "✕ \(refused) · nothing saved\n", code: OwnerConfirmation.refusalExitCode)
+        let approval: OwnerApproval
+        switch await owner.confirm(UserPresence.ownerSummary("keep \(field) in rv, read from \(store)")) {
+        case .approved(let given): approval = given
+        case .refused(let why):
+            return KeepRun.Outcome(text: "✕ \(why) · nothing saved\n", code: OwnerConfirmation.refusalExitCode)
         }
         // Admits again as it reads; the `managed:` init, so an invalid policy admits nothing.
         let value: FoundKeyValue
@@ -118,7 +120,7 @@ enum SecretsFromRun {
         if let reason = SecretOrganizationRules.violation(secret, policy: environment.managed.policy) {
             return refuse("✕ organization policy: \(reason) · nothing saved\n")
         }
-        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: .owner(approval)) {
             let failure = SecretsRun.failure(error)
             return KeepRun.Outcome(text: "✕ \(failure.message) · nothing saved\n", code: failure.exitCode)
         }

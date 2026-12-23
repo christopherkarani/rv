@@ -2,7 +2,7 @@ import Foundation
 import RVDomain
 import RVEngine
 import RVGlance
-import RVHistory
+@_spi(OwnerCheck) import RVHistory
 import RVIPC
 import RVPolicy
 import RVIsolation
@@ -168,7 +168,9 @@ struct UnlockReviewRecorder: Sendable {
     /// Leaves the exact command allowed from now on; true only when the
     /// allowlist as written and the blocklist then let it run. When they
     /// would not, nothing is written.
-    var pinAllowlist: @Sendable (_ entry: AllowlistEntry, _ command: ShellCommand, _ now: Date) -> Bool
+    var pinAllowlist: @Sendable (
+        _ entry: AllowlistEntry, _ command: ShellCommand, _ now: Date, _ approval: consuming OwnerApproval
+    ) -> Bool
 
     static func live(home: HomeDirectory?) -> UnlockReviewRecorder {
         UnlockReviewRecorder(
@@ -176,16 +178,14 @@ struct UnlockReviewRecorder: Sendable {
                 await OwnerPresence.audit(
                     summary: summary, approved: approved, outcome: outcome, context: context, home: home)
             },
-            pinAllowlist: { entry, command, now in
+            pinAllowlist: { entry, command, now, approval in
                 guard let home else { return false }
                 let directory = RVPolicyPaths.configDirectory(home: home)
                 let store = AllowlistStore(baseDirectory: directory)
                 let blocked = DenylistStore(baseDirectory: directory).loadSnapshot()
                 do {
-                    return try ConfigChangeAudit.$authorization.withValue(UnlockReviewLimits.authorization) {
-                        try store.pinExact(entry) { written in
-                            UnlockReviewRules.covers(written, blocked: blocked, command: command, now: now)
-                        }
+                    return try store.pinExact(entry, by: .owner(approval)) { written in
+                        UnlockReviewRules.covers(written, blocked: blocked, command: command, now: now)
                     }
                 } catch {
                     return false
@@ -345,7 +345,9 @@ actor UnlockReviewCeremonyService {
             guard await recorder.audit(summary, true, approved, context) else { throw .notRecorded }
         }
         if let entry, let command = issued.command,
-            recorder.pinAllowlist(entry, ShellCommand(rawValue: command), now) == false {
+            recorder.pinAllowlist(
+                entry, ShellCommand(rawValue: command), now, OwnerApproval(checked: UnlockReviewLimits.authorization)
+            ) == false {
             throw .notRecorded
         }
         await presence.recordApproval()

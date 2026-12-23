@@ -80,25 +80,29 @@ extension MCPRun {
         if let pinningSkipped { review += "\n" + pinningSkipped }
         show(review + "\n")
         // One sheet: the review stays in the terminal; the sheet names the change.
-        let approval = await environment.ownerApprovesSigning(
-            reason: prompt, sheet: configTrusted ? "trust new tools from your MCP servers" : "trust your MCP servers")
-        guard let method = approval.method else {
-            let refusal = if case .refused(let why) = approval { why } else { "not confirmed" }
-            return .failure(CommandFailure("not trusted: \(refusal)"))
+        let approval: SigningApproval
+        do {
+            approval = try await environment.ownerApprovesSigning(
+                reason: prompt, sheet: configTrusted ? "trust new tools from your MCP servers" : "trust your MCP servers")
+        } catch {
+            return .failure(CommandFailure("not trusted: \(error.reason)"))
         }
+        let asked = approval.asked
         var done: [String] = []
         if configTrusted == false {
             let sign = { MCPIntegrity.sign(data, configDirectory: environment.configDirectory, signing: environment.approvalSigning) }
             let signed: Bool
-            if let event = sandboxAuditChange(configuration, sha256: digest, method: method) {
+            if let event = sandboxAuditChange(configuration, sha256: digest) {
                 // Audit mode loosens sandbox.hosts: record it before signing, or refuse.
                 do {
-                    signed = try ConfigChangeAudit.commit(event, configDirectory: environment.configDirectory) {
+                    signed = try ConfigChangeAudit.commit(
+                        event, by: .owner(approval.owner), configDirectory: environment.configDirectory
+                    ) {
                         guard sign() else { throw MCPTrustSigningFailed() }
                         return true
                     }
                 } catch let unrecorded as ConfigChangeUnrecorded {
-                    return .failure(CommandFailure("\(unrecorded)", exitCode: ConfigChangeRefusal.exitCode))
+                    return .failure(CommandFailure("\(unrecorded)", exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason)))
                 } catch {
                     signed = false
                 }
@@ -107,7 +111,7 @@ extension MCPRun {
             }
             guard signed else {
                 return .failure(CommandFailure(
-                    approval.signingFailure(MCPReview.signingFailureText(status: environment.approvalSigning.status()))))
+                    asked.signingFailure(MCPReview.signingFailureText(status: environment.approvalSigning.status()))))
             }
             guard environment.integrity == .trusted else {
                 return .failure("mcp.json changed while you reviewed it; run `rv mcp trust` again")
@@ -116,7 +120,7 @@ extension MCPRun {
                 AuditEvent(
                     time: Date(), kind: .mcpApproval, decision: .allowed, subject: MCPConfiguration.fileName,
                     reason: "mcp.json trusted", source: "rv mcp trust",
-                    detail: ["method": method, "sha256": RVDigest.sha256Hex([UInt8](data))]),
+                    detail: ["method": asked.method, "sha256": RVDigest.sha256Hex([UInt8](data))]),
                 configDirectory: environment.configDirectory)
             done.append("trusted mcp.json; rv signs it again on every change it makes")
         }
@@ -134,14 +138,14 @@ extension MCPRun {
             case .failed:
                 return .failure(CommandFailure(
                     (done.isEmpty ? "" : done.joined(separator: "\n") + "\n")
-                        + approval.signingFailure(
+                        + asked.signingFailure(
                             "could not pin the reviewed MCP tool definitions in \(MCPToolPinStore.fileName)")))
             }
             auditOrLog(
                 AuditEvent(
                     time: Date(), kind: .mcpApproval, decision: .allowed, subject: MCPToolPinStore.fileName,
                     reason: "MCP tool definitions trusted", source: "rv mcp trust",
-                    detail: ["method": method, "sha256": tools.digest, "tools": tools.names.joined(separator: ",")]),
+                    detail: ["method": asked.method, "sha256": tools.digest, "tools": tools.names.joined(separator: ",")]),
                 configDirectory: environment.configDirectory)
             done.append("pinned \(tools.names.count) MCP tool definitions; rv serves them unchanged as trusted")
             done.append(Self.restartNotice)
@@ -230,14 +234,14 @@ extension MCPRun {
 
     /// The `config.changed` event for trusting a file that puts servers in
     /// sandbox audit mode, or nil when every `sandbox.hosts` enforces.
-    static func sandboxAuditChange(_ configuration: MCPConfiguration, sha256: String, method: String) -> AuditEvent? {
+    static func sandboxAuditChange(_ configuration: MCPConfiguration, sha256: String) -> AuditEvent? {
         let servers = configuration.servers.filter { $0.sandbox?.enforcement == .audit }.map(\.name)
         guard servers.isEmpty == false else { return nil }
         return ConfigChangeAudit.event(
             .configChanged, subject: "mcp.sandbox.enforcement",
             detail: [
                 "setting": "mcp.sandbox.enforcement", "new": MCPSandboxEnforcement.audit.rawValue,
-                "servers": ConfigChangeAudit.list(servers), "sha256": sha256, "authorized_by": "owner (\(method))",
+                "servers": ConfigChangeAudit.list(servers), "sha256": sha256,
             ],
             direction: .loosening)
     }

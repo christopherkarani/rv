@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVFileStore
+import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
@@ -45,10 +46,12 @@ extension MCPRun {
         // once confirmed) instead of printing it; the owner confirms its digest.
         if let keepReview { keepReview(review.shown) } else { show(review.shown) }
         let count = plan.servers.count
-        let approval = await environment.ownerApprovesSigning(
-            reason: review.reason, sheet: "add \(count) MCP server\(count == 1 ? "" : "s") to rv")
-        if case .refused(let refusal) = approval {
-            return .failure(CommandFailure("not imported: \(refusal); nothing imported"))
+        let approval: SigningApproval
+        do {
+            approval = try await environment.ownerApprovesSigning(
+                reason: review.reason, sheet: "add \(count) MCP server\(count == 1 ? "" : "s") to rv")
+        } catch {
+            return .failure(CommandFailure("not imported: \(error.reason); nothing imported"))
         }
         if let failure = stillConfirmed() { return .failure(failure) }
         var updated = configuration
@@ -66,7 +69,7 @@ extension MCPRun {
         switch updated.signature(signing: environment.approvalSigning) {
         case .success(let mac): signature = mac
         case .failure(let error):
-            return .failure(CommandFailure("not imported: \(approval.signingFailure(error.message)); nothing imported"))
+            return .failure(CommandFailure("not imported: \(approval.asked.signingFailure(error.message)); nothing imported"))
         }
         var stored: [String] = []
         func rollback() -> Bool {
@@ -103,7 +106,7 @@ extension MCPRun {
         if plan.secrets.isEmpty == false {
             var updatedSecrets = secrets
             updatedSecrets.secrets += plan.secrets.map(\.definition)
-            if case .failure(let error) = updatedSecrets.write(configDirectory: environment.configDirectory) {
+            if case .failure(let error) = updatedSecrets.write(configDirectory: environment.configDirectory, by: .owner(approval.owner)) {
                 let cleared = rollback()
                 let message = cleared ? error.message : "\(error.message); could not remove secrets this import already stored in \(SecretKeychain.storeName)"
                 return failed(message)
@@ -113,7 +116,9 @@ extension MCPRun {
             let restoredSecrets: Bool
             if plan.secrets.isEmpty {
                 restoredSecrets = true
-            } else if case .success = secrets.write(configDirectory: environment.configDirectory) {
+            } else if case .success = secrets.write(
+                configDirectory: environment.configDirectory, by: .tightening("import taken back"))
+            {
                 restoredSecrets = true
             } else {
                 restoredSecrets = false
