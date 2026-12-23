@@ -112,6 +112,7 @@ struct BoxListView {
         }
         let others = box.running.isEmpty
             ? [BoxEndRender.Other(agent: BoxRows.agent(box) ?? "an agent", place: nil, seconds: nil)] : box.running
+        let indent = String(repeating: " ", count: 4 + placeWidth + 2)
         return others.enumerated().map { index, other in
             let agent = Self.pad(Self.cut(DisplayedText.field(other.agent), Self.agentWidth - 1), Self.agentWidth)
             let took = kind == .resting ? restingFor(box) : other.seconds.map(BoxEndRender.duration) ?? ""
@@ -128,7 +129,7 @@ struct BoxListView {
             return kind == .resting
                 ? first + ink.detail(agent + step + time + memory)
                 : first + agent + ink.detail(step) + time + (memoryKnown ? memory : ink.detail(memory))
-        }
+        } + (BoxRows.serving(box.ports).map { [indent + ink.detail(Self.cut($0, width - indent.count))] } ?? [])
     }
 
     private func narrow(_ row: BoxRow, ticked: Bool) -> [String] {
@@ -153,6 +154,7 @@ struct BoxListView {
             let shown = Self.cut(words, room - 2)
             lines.append("    " + ink.detail(held.isEmpty ? shown : Self.pad(shown, room) + held))
         }
+        if let serving = BoxRows.serving(box.ports) { lines.append("    " + ink.detail(Self.cut(serving, width - 4))) }
         return lines
     }
 
@@ -305,6 +307,11 @@ struct BoxListView {
         return head + "\n" + lines.joined(separator: "\n") + "\n"
     }
 
+    /// `serves http://localhost:4173`: the whole address, for a script.
+    private func served(_ box: BoxListing) -> String? {
+        box.ports.isEmpty ? nil : "serves " + box.ports.map { BoxPortForward.url(port: $0) }.joined(separator: " ")
+    }
+
     private func plainWords(_ row: BoxRow) -> (String, String) {
         guard case .box(let box) = row else {
             if case .hidden = row { return ("hidden", "its files are behind a dead box's disk") }
@@ -318,9 +325,10 @@ struct BoxListView {
                 ([DisplayedText.field(other.agent)] + [other.seconds.map(BoxEndRender.duration)].compactMap { $0 })
                     .joined(separator: ", ")
             }
-            return ("working", (agents + [held].compactMap { $0 }).joined(separator: ", "))
+            return ("working", (agents + [held, served(box)].compactMap { $0 }).joined(separator: ", "))
         case .resting:
-            return ("resting", [BoxRows.agent(box) ?? "an agent", restingFor(box), held].compactMap { $0 }.joined(separator: ", "))
+            return ("resting", [BoxRows.agent(box) ?? "an agent", restingFor(box), held, served(box)].compactMap { $0 }
+                .joined(separator: ", "))
         case .starting: return ("starting", "since \(since)")
         case .idle: return ("left open", "nothing runs in it, work waiting since \(since)")
         case .unfinished: return ("not ended", "work waiting since \(since)")

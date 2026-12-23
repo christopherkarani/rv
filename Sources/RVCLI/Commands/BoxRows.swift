@@ -181,6 +181,14 @@ enum BoxRows {
         }
     }
 
+    /// `↗ localhost:4173`: where a live box serves on this Mac, on its own
+    /// dim line under the box (Chris, 23 Dec 2026: here and on the box's end
+    /// line, never over the agent); nil when it serves nothing.
+    static func serving(_ ports: [Int]) -> String? {
+        guard ports.isEmpty == false else { return nil }
+        return "↗ " + ports.map { "localhost:\($0)" }.joined(separator: ", ")
+    }
+
     /// The last thing an agent did, or that it works.
     static func step(_ other: BoxEndRender.Other) -> String {
         if let step = other.step, step.isEmpty == false { return DisplayedText.field(step) }

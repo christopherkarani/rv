@@ -40,6 +40,21 @@ struct BoxEndRenderTests {
         #expect(text == "✓ rv claude · nothing changed · 6 min · box stopped, 2.0 GB back\n")
     }
 
+    /// Chris, 23 Dec 2026: the box's address is named once, when it ends.
+    @Test func theEndLineNamesWhereTheBoxServedOnce() {
+        var quiet = BoxEndRender.Receipt(
+            agent: "claude", record: Self.record(files: 0, minutes: 6), place: "~/rv_test", tokens: nil,
+            memoryMiB: 2048, resume: nil)
+        quiet.ports = [4173]
+        #expect(BoxEndRender.receipt(quiet, ink: Self.ink)
+            == "✓ rv claude · nothing changed · 6 min · box stopped, 2.0 GB back · served localhost:4173\n")
+        let landed = BoxEndRender.receipt(.init(
+            agent: "codex", record: Self.record(files: 4, added: 61, removed: 12), place: "~/rv_test",
+            tokens: nil, memoryMiB: nil, resume: nil, ports: [4173, 5173]), ink: Self.ink)
+        #expect(landed.contains("  landed in ~/rv_test · box stopped · served localhost:4173, localhost:5173\n"))
+        #expect(landed.components(separatedBy: "4173").count == 2)
+    }
+
     /// `rv usage`: the run's cost on the one line (build 25: it was missing).
     @Test func nothingChangedStillSaysWhatTheRunCost() {
         var receipt = BoxEndRender.Receipt(
