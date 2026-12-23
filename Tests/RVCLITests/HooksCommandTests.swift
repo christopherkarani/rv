@@ -21,10 +21,10 @@ struct HooksCommandTests {
         private(set) var asked: [String] = []
         let allow: Bool
         init(allow: Bool = true) { self.allow = allow }
-        func check(_ summary: String) async throws -> String {
+        func check(_ summary: String) async throws -> OwnerApproval {
             asked.append(summary)
             guard allow else { throw AllowOnceAuthError.required }
-            return OwnerConfirmation.testAuthorization
+            return .test
         }
     }
 

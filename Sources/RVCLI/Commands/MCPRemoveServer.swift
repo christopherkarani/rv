@@ -282,8 +282,12 @@ extension MCPRun {
             return onDisk == base.bytes
         }
         let shown = MCPDisplayedText.field(name)
-        let approval = await environment.ownerApprovesSigning(reason: "remove \(shown) from every agent", sheet: "remove \(shown) from every agent")
-        if case .refused = approval { return .failure(CommandFailure("Not approved. Nothing changed.")) }
+        do {
+            _ = try await environment.ownerApprovesSigning(
+                reason: "remove \(shown) from every agent", sheet: "remove \(shown) from every agent")
+        } catch {
+            return .failure(CommandFailure("Not approved. Nothing changed."))
+        }
         guard stillThere() else {
             return .failure(CommandFailure("rv's list changed while you were asked. Nothing changed."))
         }

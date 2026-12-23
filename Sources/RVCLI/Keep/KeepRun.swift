@@ -6,6 +6,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVTheme
 import RVPolicy
@@ -63,13 +64,14 @@ enum KeepCore {
     }
 
     static func keep(
-        _ plan: KeepPlan, value: FoundKeyValue, secrets: SecretsEnvironment, checker: KeyChecker, description: String
+        _ plan: KeepPlan, value: FoundKeyValue, secrets: SecretsEnvironment, checker: KeyChecker, description: String,
+        by authority: borrowing ChangeAuthority
     ) -> Outcome {
         let check = probe(for: plan, secrets: secrets).map { checker.check($0, value) }
         if case .rejected? = check, let check { return .rejected(check) }
         switch SecretsRun.set(
             name: plan.name, value: value.bytes, definition: plan.definition, agents: [],
-            description: plan.replaces ? nil : description, environment: secrets)
+            description: plan.replaces ? nil : description, environment: secrets, by: authority)
         {
         case .success: return .kept(check)
         case .failure(let failure): return .failed(failure.message)
@@ -107,15 +109,20 @@ enum KeepCore {
 /// password. Keeping a new name does not ask. The terminal and agent-marker gate
 /// (`KeysGate`) alone is not proof: markers can be unset and a pty faked.
 struct KeepOwnerCheck: Sendable {
-    /// nil when the owner approved `summary`; else the refusal line.
-    var confirm: @Sendable (String) async -> String?
+    enum Answer: ~Copyable, Sendable {
+        case approved(OwnerApproval)
+        /// The refusal line.
+        case refused(String)
+    }
+
+    /// Asks the owner to approve `summary`.
+    var confirm: @Sendable (String) async -> Answer
 
     static let live = KeepOwnerCheck { summary in
         do {
-            _ = try await OwnerConfirmation.check(summary)
-            return nil
+            return .approved(try await OwnerConfirmation.check(summary))
         } catch {
-            return "\(error)"
+            return .refused("\(error)")
         }
     }
 
@@ -185,8 +192,13 @@ enum KeepRun {
         var text = KeepScreen.heading(plan, source: source)
         // Only replacing a kept key checks the owner: a new name loses
         // nothing and always goes to rv's own gateway for that provider.
-        if plan.replaces, let refused = await owner.confirm(KeepOwnerCheck.replaceSummary(plan.name)) {
-            return Outcome(text: text + KeepScreen.ownerRefused(refused), code: OwnerConfirmation.refusalExitCode)
+        var authority = ChangeAuthority.unasked(.keyCommand)
+        if plan.replaces {
+            switch await owner.confirm(KeepOwnerCheck.replaceSummary(plan.name)) {
+            case .approved(let approval): authority = .owner(approval)
+            case .refused(let why):
+                return Outcome(text: text + KeepScreen.ownerRefused(why), code: OwnerConfirmation.refusalExitCode)
+            }
         }
         // rv ink: the live call spins on a terminal, and the ✓ line ends
         // with its time (only in colour, so piped text stays the same).
@@ -196,7 +208,8 @@ enum KeepRun {
             isTerminal: palette.colorsEnabled && isatty(STDERR_FILENO) == 1)
         let started = Date()
         let result = KeepCore.keep(
-            plan, value: value, secrets: secrets, checker: checker, description: "kept by rv keep \(source.phrase)")
+            plan, value: value, secrets: secrets, checker: checker, description: "kept by rv keep \(source.phrase)",
+            by: authority)
         spinner.stop()
         let took = palette.colorsEnabled ? Date().timeIntervalSince(started) : nil
         switch result {

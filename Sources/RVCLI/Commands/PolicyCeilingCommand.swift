@@ -313,11 +313,9 @@ enum PolicyCeilingRun {
         }
         lines += loosenings(session: session, to: ceiling)
         preview(lines)
-        let authorization = try await OwnerConfirmation.require("replace the policy ceiling from \(file.path)")
+        let approval = try await OwnerConfirmation.require("replace the policy ceiling from \(file.path)")
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.replaceCeiling(ceiling, now: Date())
-            }
+            try session.replaceCeiling(ceiling, now: Date(), by: .owner(approval))
         } catch let unrecorded as ConfigChangeUnrecorded {
             throw unrecorded
         } catch let error as PolicyCeilingError {

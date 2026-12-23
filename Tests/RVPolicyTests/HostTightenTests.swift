@@ -138,11 +138,11 @@ struct HostModeStoreWindowTests {
         #expect(GuardModeResolution.resolve(
             config, host: .cursor, environment: [:], now: Self.now.addingTimeInterval(3600)) == .observe)
 
-        try store.clearTemporaryBlock(for: .cursor, direction: .loosening)
+        try store.clearTemporaryBlock(for: .cursor, direction: .loosening, by: .testOwner)
         #expect(try #require(store.readGuardConfig()).temporaryBlocks.isEmpty)
         #expect(store.read() == .entries([.cursor: .observe]))
         // Clearing what is not there changes nothing.
-        try store.clearTemporaryBlock(for: .claude, direction: .loosening)
+        try store.clearTemporaryBlock(for: .claude, direction: .loosening, by: .testOwner)
         #expect(store.read() == .entries([.cursor: .observe]))
     }
 

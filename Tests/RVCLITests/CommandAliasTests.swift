@@ -160,9 +160,10 @@ struct CommandAliasTests {
         }
     }
 
-    /// `text` with each grey `[0.1s]` / `[24ms]` / `[2m 05s]` time removed.
+    /// `text` with each grey `[0.1s]` / `[24ms]` / `[2m 05s]` time removed,
+    /// and the dot a heading puts before it.
     static func untimed(_ text: String) -> String {
-        text.replacing(/\ \[(\d+m \d+s|\d+(\.\d+)?m?s)\]/, with: "")
+        text.replacing(/(\ ·)?\ \[(\d+m \d+s|\d+(\.\d+)?m?s)\]/, with: "")
     }
 
     private func builtRV() -> URL? {

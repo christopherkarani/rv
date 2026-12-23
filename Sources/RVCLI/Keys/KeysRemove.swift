@@ -102,8 +102,8 @@ enum KeysRemoveRun {
     struct Seams: Sendable {
         var gate: KeysGate
         var ask: @Sendable (InkChoice) -> Int
-        /// Touch ID or the password; returns how the owner was checked.
-        var confirm: @Sendable (String) async throws -> String
+        /// Touch ID or the password; returns the owner's approval.
+        var confirm: @Sendable (String) async throws -> OwnerApproval
         /// Opens a page in the browser. False when it could not.
         var open: @Sendable (URL) -> Bool
         var around: KeyUsers.Around
@@ -183,12 +183,12 @@ enum KeysRemoveRun {
     ) async -> Int32 {
         let ink = steps.ink
         let title = KeysBoard.field(pick.service.title)
-        guard let authorization = await KeyOwnerSteps.touch("remove your \(title) key", steps: &steps, confirm: seams.confirm) else {
+        guard let approval = await KeyOwnerSteps.touch("remove your \(title) key", steps: &steps, confirm: seams.confirm) else {
             return OwnerConfirmation.refusalExitCode
         }
         steps.begin("Removing")
         // The secrets.json write records how the owner was checked (`authorized_by`).
-        let removed = ConfigChangeAudit.$authorization.withValue(authorization) { drop(going, secrets) }
+        let removed = drop(going, secrets, by: .owner(approval))
         let dropped: SecretsRun.Dropped
         switch removed {
         case .failure(let failure):
@@ -217,13 +217,15 @@ enum KeysRemoveRun {
         return 0
     }
 
-    private static func drop(_ going: [SecretDefinition], _ secrets: SecretsEnvironment) -> Result<SecretsRun.Dropped, CommandFailure> {
+    private static func drop(
+        _ going: [SecretDefinition], _ secrets: SecretsEnvironment, by authority: borrowing ChangeAuthority
+    ) -> Result<SecretsRun.Dropped, CommandFailure> {
         let names = Set(going.map(\.name))
         let taken: Result<SecretsRun.Dropped, CommandFailure> = if names == [CodexChatGPTLogin.secretName] {
             // The sign-in keeps an item and an account file of its own.
             LoginCodexChatGPT.logout(environment: secrets).map { _ in SecretsRun.Dropped(secrets: going) }
         } else {
-            SecretsRun.drop(names, environment: secrets)
+            SecretsRun.drop(names, environment: secrets, by: authority)
         }
         guard case .success = taken else { return taken }
         // The next box would take the GitHub login from gh again.

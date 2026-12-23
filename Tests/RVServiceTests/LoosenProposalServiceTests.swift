@@ -7,6 +7,7 @@ import Foundation
 import Synchronization
 import Testing
 import RVDomain
+import RVHistory
 import RVIPC
 @testable import RVIsolation
 import RVPolicy
@@ -52,9 +53,9 @@ struct LoosenProposalServiceTests {
         let fail: Bool
         init(fail: Bool = false) { self.fail = fail }
         var applier: LoosenApplier {
-            LoosenApplier(problem: { _ in nil }, apply: { change, authorization in
+            LoosenApplier(problem: { _ in nil }, apply: { change, approval in
                 if self.fail { throw LoosenProposalError.invalid("disk full") }
-                self.changes.withLock { $0.append((change, authorization)) }
+                self.changes.withLock { $0.append((change, approval.checked)) }
             })
         }
         var count: Int { changes.withLock { $0.count } }

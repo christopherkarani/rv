@@ -10,7 +10,7 @@ struct ServiceRuntimeEvaluateTests {
         let homeURL = try isolatedHomeDirectory()
         defer { try? FileManager.default.removeItem(at: homeURL) }
         let home = try #require(HomeDirectory(validating: homeURL.path))
-        _ = try PacksFacade.disable(home: home, ids: ["core.git"])
+        _ = try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         let runtime = ServiceRuntime(
             home: home,
             allowOnceDirectory: try isolatedAllowOnceDirectory()
@@ -123,7 +123,7 @@ struct ServiceRuntimeEvaluateTests {
             home: home,
             allowOnceDirectory: try isolatedAllowOnceDirectory()
         )
-        _ = try PacksFacade.disable(home: home, ids: ["core.git"])
+        _ = try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         let denied = await runtime.dispatch(
             IPCRequest(
                 method: .setPackEnabled(SetPackEnabledParams(id: .coreGit, enabled: false))

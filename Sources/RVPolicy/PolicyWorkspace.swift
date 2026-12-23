@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 
 public enum PolicyDocumentLayer: Sendable, Equatable {
     case machine
@@ -193,15 +194,17 @@ public struct PolicyWorkspace: Sendable {
     /// Replaces the owner's ceiling. Under the machine policy locks, the
     /// live machine layer is re-checked against the new ceiling (a layer
     /// that asks where it denies is refused with the witness), then
-    /// `ceiling.toml` is written and one revision line appended. Callers
-    /// confirm the device owner first, as for a machine `policy.toml` save.
-    public func replaceCeiling(_ ceiling: PolicyCeiling, now: Date) throws {
+    /// `ceiling.toml` is written and one revision line appended.
+    public func replaceCeiling(
+        _ ceiling: PolicyCeiling, now: Date, by authority: borrowing ChangeAuthority
+    ) throws {
         guard let directory = machineDirectory else {
             throw PolicyWorkspaceError.missingLayer(.machine)
         }
         try TypedRuleStore(baseDirectory: directory).withMachineLocked { machine in
             try ceiling.requireContained(machine, at: now)
-            try PolicyCeilingStore(configDirectory: directory).commitLocked(ceiling, recordedAt: now)
+            try PolicyCeilingStore(configDirectory: directory).commitLocked(
+                ceiling, recordedAt: now, by: authority)
         }
     }
 
@@ -272,7 +275,8 @@ public struct PolicyWorkspace: Sendable {
         layer: PolicyDocumentLayer,
         to revision: Int,
         expected: PolicyRollbackBinding,
-        now: Date
+        now: Date,
+        by authority: borrowing ChangeAuthority
     ) throws -> PolicyRevision {
         let admit = { (document: PolicyDocument) in try admitWithinCeiling(document, at: now) }
         switch layer {
@@ -281,13 +285,13 @@ public struct PolicyWorkspace: Sendable {
                 throw PolicyWorkspaceError.missingLayer(.machine)
             }
             return try TypedRuleStore(baseDirectory: directory)
-                .rollbackMachine(to: revision, expected: expected, admit: admit)
+                .rollbackMachine(to: revision, expected: expected, admit: admit, by: authority)
         case .repo:
             guard let workspace else {
                 throw PolicyWorkspaceError.missingLayer(.repo)
             }
             return try revisionRepoStore(workspace: workspace)
-                .rollbackRepo(to: revision, workspace: workspace, expected: expected, admit: admit)
+                .rollbackRepo(to: revision, workspace: workspace, expected: expected, admit: admit, by: authority)
         }
     }
 
@@ -402,39 +406,41 @@ public struct PolicyWorkspace: Sendable {
 
     /// Returns the saved layer document.
     @discardableResult
-    public func upsert(_ rule: PolicyDocumentRule, layer: PolicyDocumentLayer, now: Date) throws -> PolicyDocument {
-        try mergeIncoming(PolicyDocument(rules: [rule]), layer: layer, save: true, now: now)
+    public func upsert(
+        _ rule: PolicyDocumentRule, layer: PolicyDocumentLayer, now: Date, by authority: borrowing ChangeAuthority
+    ) throws -> PolicyDocument {
+        try mergeIncoming(PolicyDocument(rules: [rule]), layer: layer, now: now, by: authority)
     }
 
-    /// Merges `incoming` rules into the layer. With `save`, the load, merge,
+    /// The layer as `mergeIncoming` would leave it now. Writes nothing.
+    public func previewMerge(
+        _ incoming: PolicyDocument, layer: PolicyDocumentLayer, now: Date
+    ) throws -> PolicyDocument {
+        Self.merge(incoming, into: try loadWritableDocument(layer), now: now)
+    }
+
+    /// Merges `incoming` rules into the layer and saves it. The load, merge,
     /// and write run under the store's save locks, so concurrent merges on
     /// one layer serialize and none is lost.
     public func mergeIncoming(
-        _ incoming: PolicyDocument,
-        layer: PolicyDocumentLayer,
-        save: Bool,
-        now: Date
+        _ incoming: PolicyDocument, layer: PolicyDocumentLayer, now: Date, by authority: borrowing ChangeAuthority
     ) throws -> PolicyDocument {
-        let merge = { (existing: PolicyDocument) -> PolicyDocument in
-            var merged = existing
-            merged.rules = PolicyDocumentTOML.mergeLayer(
-                existing: existing.rules,
-                incoming: incoming.rules,
-                now: now
-            )
-            return merged
-        }
-        guard save else {
-            return merge(try loadWritableDocument(layer))
-        }
         // A save that would leave the layer asking where the ceiling denies
         // writes nothing. The ceiling is read under the save lock, so a
         // machine save serializes with `replaceCeiling`.
-        return try updateDocument(layer: layer) { existing in
-            let merged = merge(existing)
+        try updateDocument(layer: layer, by: authority) { existing in
+            let merged = Self.merge(incoming, into: existing, now: now)
             try loadCeiling()?.requireContained(merged, at: now)
             return merged
         }
+    }
+
+    private static func merge(
+        _ incoming: PolicyDocument, into existing: PolicyDocument, now: Date
+    ) -> PolicyDocument {
+        var merged = existing
+        merged.rules = PolicyDocumentTOML.mergeLayer(existing: existing.rules, incoming: incoming.rules, now: now)
+        return merged
     }
 
     private var machineDirectory: URL? {
@@ -465,10 +471,13 @@ public struct PolicyWorkspace: Sendable {
     /// so the rule it displaced is the one the write replaced. A plan that
     /// saves nothing writes nothing. Returns what happened, with the
     /// revision the save created when the log names it (nil when another
-    /// save got in first, so no undo can be tied to it).
+    /// save got in first, so no undo can be tied to it). Only the owner's
+    /// word saves the rule for good; on any other it is an agent's rule,
+    /// which ends on its own.
     public func saveRule(
-        _ rule: PolicyDocumentRule, layer: PolicyDocumentLayer, confirmed: Bool, now: Date
+        _ rule: PolicyDocumentRule, layer: PolicyDocumentLayer, now: Date, by authority: borrowing ChangeAuthority
     ) throws -> RuleSaveResult {
+        let confirmed = authority.isOwner
         var planned: RuleSavePlan = .alreadyOn
         // The other layer, for the cooldown only: an agent's rule that
         // ended there counts as well. A missing layer reads as empty; one
@@ -486,7 +495,7 @@ public struct PolicyWorkspace: Sendable {
         }
         let saved: PolicyDocument
         do {
-            saved = try updateDocument(layer: layer) { existing in
+            saved = try updateDocument(layer: layer, by: authority) { existing in
                 planned = RuleSaving.plan(
                     rule, into: existing.rules, elsewhere: elsewhere, confirmed: confirmed, now: now)
                 guard case .save(let rules, _, _) = planned else { throw RuleSaveStop() }
@@ -522,15 +531,15 @@ public struct PolicyWorkspace: Sendable {
     }
 
     /// Applies `change` to the layer. Nil when no live rule matches
-    /// (nothing is written then). The caller checks the owner first:
-    /// both changes loosen what an agent's rule promised.
+    /// (nothing is written then). Both changes loosen what an agent's rule
+    /// promised, so they need the owner.
     public func changeLiveRule(
-        _ change: LiveRuleChange, layer: PolicyDocumentLayer, now: Date
+        _ change: LiveRuleChange, layer: PolicyDocumentLayer, now: Date, by authority: borrowing ChangeAuthority
     ) throws -> PolicyDocumentRule? {
         if case .remove(_, .allow) = change { return nil }
         var changed: PolicyDocumentRule?
         do {
-            _ = try updateDocument(layer: layer) { existing in
+            _ = try updateDocument(layer: layer, by: authority) { existing in
                 var next = existing
                 switch change {
                 case .keep(let id):
@@ -580,8 +589,10 @@ public struct PolicyWorkspace: Sendable {
     /// Applies `plan` under the save lock, only while the layer still
     /// hashes to the revision the plan read.
     @discardableResult
-    public func applyRuleUndo(_ plan: RuleUndoPlan, layer: PolicyDocumentLayer) throws -> PolicyDocument {
-        try updateDocument(layer: layer) { existing in
+    public func applyRuleUndo(
+        _ plan: RuleUndoPlan, layer: PolicyDocumentLayer, by authority: borrowing ChangeAuthority
+    ) throws -> PolicyDocument {
+        try updateDocument(layer: layer, by: authority) { existing in
             guard PolicyRevisionIdentity.hash(existing) == plan.hash,
                   let index = existing.rules.firstIndex(of: plan.rule)
             else { throw RuleUndoRefusal.notTheLastSave }
@@ -623,6 +634,7 @@ public struct PolicyWorkspace: Sendable {
 
     private func updateDocument(
         layer: PolicyDocumentLayer,
+        by authority: borrowing ChangeAuthority,
         _ transform: (PolicyDocument) throws -> PolicyDocument
     ) throws -> PolicyDocument {
         switch layer {
@@ -630,13 +642,13 @@ public struct PolicyWorkspace: Sendable {
             guard let directory = machineDirectory else {
                 throw PolicyWorkspaceError.missingLayer(.machine)
             }
-            return try TypedRuleStore(baseDirectory: directory).updateMachine(transform)
+            return try TypedRuleStore(baseDirectory: directory).updateMachine(by: authority, transform)
         case .repo:
             guard let workspace else {
                 throw PolicyWorkspaceError.missingLayer(.repo)
             }
             return try revisionRepoStore(workspace: workspace)
-                .updateRepo(workspace: workspace, transform)
+                .updateRepo(workspace: workspace, by: authority, transform)
         }
     }
 }

@@ -37,7 +37,7 @@ struct ManagedGateTests {
         let homeURL = try isolatedHomeDirectory()
         defer { try? FileManager.default.removeItem(at: homeURL) }
         let home = try #require(HomeDirectory(validating: homeURL.path))
-        _ = try PacksFacade.disable(home: home, ids: ["core.git"])
+        _ = try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         var gate = ManagedPolicy.Gate()
         gate.requirePacks = [.coreGit]
         let walked = ManagedGate.$override.withValue(active(gate)) {

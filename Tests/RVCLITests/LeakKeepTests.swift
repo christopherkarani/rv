@@ -270,7 +270,7 @@ struct LeakKeepTests {
         let asked = Mutex<[String]>([])
         let refusing = KeepOwnerCheck { summary in
             asked.withLock { $0.append(summary) }
-            return "rv: owner check refused"
+            return .refused("rv: owner check refused")
         }
         let result = try await LeakKeep.hookRun(secrets: fixture.environment(), seams: seams(world, owner: refusing)).get()
         #expect(result.text == "✕ rv: owner check refused · nothing kept\n" + Self.stop)

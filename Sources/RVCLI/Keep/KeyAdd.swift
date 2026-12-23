@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
 import RVMCP
@@ -24,8 +25,8 @@ enum KeyAddRun {
         /// Opens a page in the browser. False when it could not.
         var open: @Sendable (URL) -> Bool
         var checker: KeyChecker
-        /// The owner check: how the owner was checked, or it throws.
-        var confirm: @Sendable (String) async throws -> String
+        /// The owner check: the owner's approval, or it throws.
+        var confirm: @Sendable (String) async throws -> OwnerApproval
         var ask: @Sendable (InkChoice) -> Int
         var field: @Sendable (InkField) -> String?
         /// What came in while rv waits for a key.
@@ -100,6 +101,9 @@ enum KeyAddRun {
         let answer = await asked(target, value, kept: kept, steps: &steps, checker: seams.checker)
         if case .rejected? = answer.check, keepAnyway(target, answer, steps: &steps, ask: seams.ask) == false { return 1 }
 
+        // A new key asks nobody, as `rv secrets set` does; replacing one
+        // rv keeps needs the owner.
+        var authority = ChangeAuthority.unasked(.keyCommand)
         if target.replaces {
             let title = KeysBoard.field(target.service.title)
             if request.rotate == false {
@@ -109,14 +113,15 @@ enum KeyAddRun {
                     return 0
                 }
             }
-            guard await KeyOwnerSteps.touch("replace your \(title) key", steps: &steps, confirm: seams.confirm) != nil else {
+            guard let approval = await KeyOwnerSteps.touch("replace your \(title) key", steps: &steps, confirm: seams.confirm) else {
                 return OwnerConfirmation.refusalExitCode
             }
+            authority = .owner(approval)
         }
         steps.begin("Keeping it")
         let stored = SecretsRun.set(
             name: target.name, value: value.bytes, definition: target.definition, agents: target.agents,
-            description: target.replaces ? nil : "kept by rv keys add", environment: secrets)
+            description: target.replaces ? nil : "kept by rv keys add", environment: secrets, by: authority)
         if case .failure(let failure) = stored {
             steps.finish { _ in .stopped("Not kept: \(failure.message)") }
             return 1

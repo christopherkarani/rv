@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 
 public struct RulePinStore: Sendable {
     public var baseDirectory: URL
@@ -19,7 +20,8 @@ public struct RulePinStore: Sendable {
         draft: String,
         now: Date,
         matchingView: MatchingView? = nil,
-        maskedSegments: [String]? = nil
+        maskedSegments: [String]? = nil,
+        by authority: borrowing ChangeAuthority
     ) throws -> RuleSaveOutcome {
         let expected = RulePinning.draft(record: record, polarity: polarity)
         if draft != expected {
@@ -37,7 +39,7 @@ public struct RulePinStore: Sendable {
                     verdict: polarity == .block ? .deny : .allow,
                     origin: .machine
                 ),
-                now: now
+                now: now, by: authority
             )
             return RuleSaveOutcome(ruleID: ruleID)
         }
@@ -53,7 +55,8 @@ public struct RulePinStore: Sendable {
                     reason: "Always-allow pin",
                     addedAt: now,
                     maskedPayloadDigest: maskedSegments.map(maskedPayloadContentDigest)
-                )
+                ),
+                by: authority
             )
         case .block:
             try DenylistStore(baseDirectory: baseDirectory).pin(
@@ -88,7 +91,9 @@ public struct RulePinStore: Sendable {
         }
     }
 
-    private func persistTypedRule(_ rule: TypedRule, now: Date) throws {
+    private func persistTypedRule(
+        _ rule: TypedRule, now: Date, by authority: borrowing ChangeAuthority
+    ) throws {
         try PolicyWorkspace(configDirectory: baseDirectory).upsert(
             PolicyDocumentRule(
                 id: rule.id,
@@ -96,7 +101,8 @@ public struct RulePinStore: Sendable {
                 predicate: rule.predicate
             ),
             layer: .machine,
-            now: now
+            now: now,
+            by: authority
         )
     }
 }

@@ -161,17 +161,14 @@ enum BoxDefaultFlow {
             guard CLIProcess.stdinIsTTY(), CLIProcess.stdoutIsTTY() else {
                 try refuse(BoxDefaultText.needsTerminal(on: on))
             }
-            let authorization = try await OwnerConfirmation.require(BoxDefaultText.summary(on: on))
+            let approval = try await OwnerConfirmation.require(BoxDefaultText.summary(on: on))
             let configDirectory = RVPolicyPaths.configDirectory(home: home)
             do {
-                try ConfigChangeAudit.$authorization.withValue(authorization) {
-                    // Made inside the binding: the event takes `authorized_by` from it.
-                    let event = ConfigChangeAudit.setting(
-                        BoxDefaultSetting.auditName, from: current ? "on" : "off", to: on ? "on" : "off",
-                        direction: on ? .tightening : .loosening)
-                    try ConfigChangeAudit.commit(event, configDirectory: configDirectory) {
-                        try BoxDefaultSetting.write(on, home: home)
-                    }
+                let event = ConfigChangeAudit.setting(
+                    BoxDefaultSetting.auditName, from: current ? "on" : "off", to: on ? "on" : "off",
+                    direction: on ? .tightening : .loosening)
+                try ConfigChangeAudit.commit(event, by: .owner(approval), configDirectory: configDirectory) {
+                    try BoxDefaultSetting.write(on, home: home)
                 }
             } catch let unrecorded as ConfigChangeUnrecorded {
                 try ConfigChangeRefusal.fail(command: "box default", unrecorded)

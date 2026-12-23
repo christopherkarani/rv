@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RVAnalytics
 import RVDomain
+import RVHistory
 import RVPolicy
 import RVTheme
 
@@ -94,7 +95,10 @@ enum AnalyticsRun {
 
     static func set(enabled: Bool, _ world: World, ink: Ink) -> SetupOutcome {
         do throws(ObserveConfigWriteError) {
-            try HostModeStore(configDirectory: world.configDirectory).setAnalytics(enabled: enabled)
+            // On is recorded as a loosening and this command asks nobody, so
+            // the write refuses it (`ownerNotAsked`) until an owner check or
+            // a named exception covers it. Off tightens.
+            try HostModeStore(configDirectory: world.configDirectory).setAnalytics(enabled: enabled, by: .notAsked)
         } catch {
             switch error {
             case .unreadable:
@@ -103,7 +107,7 @@ enum AnalyticsRun {
             case .unrecorded(let unrecorded):
                 return SetupOutcome(
                     stdout: "", stderr: ConfigChangeRefusal.message(command: "analytics", unrecorded),
-                    exitCode: ConfigChangeRefusal.exitCode)
+                    exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason))
             case .unwritable:
                 return SetupOutcome(
                     stdout: "", stderr: CLIErrorLine.text("rv could not write config.json, so analytics did not change"),

@@ -188,11 +188,11 @@ struct PolicyWorkspaceTests {
             ]
         )
 
-        let preview = try session.mergeIncoming(incoming, layer: .machine, save: false, now: Date())
+        let preview = try session.previewMerge(incoming, layer: .machine, now: Date())
         #expect(preview.rules == incoming.rules)
         #expect(try session.loadMachineDocument().rules == [existing])
 
-        let saved = try session.mergeIncoming(incoming, layer: .machine, save: true, now: Date())
+        let saved = try session.mergeIncoming(incoming, layer: .machine, now: Date())
         #expect(saved.rules == incoming.rules)
         #expect(try session.loadMachineDocument().rules == incoming.rules)
     }

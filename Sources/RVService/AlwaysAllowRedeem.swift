@@ -75,14 +75,14 @@ enum AlwaysAllowRedeem {
     /// this command run in the stop's folder is written.
     /// `directory`: the folder rvd reads the allowlist from (its allow-once
     /// store's, `~/.config/rv` in production).
-    static func save(_ plan: Plan, directory: URL, now: Date) -> Double? {
+    static func save(
+        _ plan: Plan, directory: URL, now: Date, by authority: borrowing ChangeAuthority
+    ) -> Double? {
         let started = ContinuousClock.now
         let store = AllowlistStore(baseDirectory: directory)
         let blocked = DenylistStore(baseDirectory: directory).loadSnapshot()
-        let written = (try? ConfigChangeAudit.$authorization.withValue(authorization) {
-            try store.pinExact(plan.entry) { written in
-                UnlockReviewRules.covers(written, blocked: blocked, command: plan.command, now: now, cwd: plan.cwd)
-            }
+        let written = (try? store.pinExact(plan.entry, by: authority) { written in
+            UnlockReviewRules.covers(written, blocked: blocked, command: plan.command, now: now, cwd: plan.cwd)
         }) ?? false
         guard written else { return nil }
         let took = ContinuousClock.now - started

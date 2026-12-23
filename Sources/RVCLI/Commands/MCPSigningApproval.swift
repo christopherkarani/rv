@@ -1,4 +1,5 @@
 import Foundation
+@_spi(OwnerCheck) import RVHistory
 import RVMCP
 
 extension MCPEnvironment {
@@ -8,42 +9,56 @@ extension MCPEnvironment {
     /// says `sheet` ("RVApprovals is trying to <sheet>."). Elsewhere, and
     /// where the key asks nothing, the owner confirms `reason` first. Either
     /// way the next key use authenticates fresh, after the review.
-    func ownerApprovesSigning(reason: String, sheet: String) async -> SigningApproval {
+    func ownerApprovesSigning(reason: String, sheet: String) async throws(SigningRefused) -> SigningApproval {
         #if canImport(LocalAuthentication)
         if approvalSigning.presenceAtSigning {
             approvalSigning.beginFreshAuthSaying(sheet)
-            return .atSigning
+            return SigningApproval(.atSigning)
         }
         #endif
         let outcome = await presence.confirm(reason, .deviceOwner(sheet: sheet))
         guard case .confirmed(let method) = outcome else {
             let why = if case .refused(let reason) = outcome { reason } else { "not confirmed" }
-            return .refused(why)
+            throw SigningRefused(reason: why)
         }
         // The integrity check may already have authenticated the key's
         // context; end that window so signing asks for itself.
         approvalSigning.beginFreshAuth()
-        return .confirmed(method: method)
+        return SigningApproval(.confirmed(method: method))
     }
 }
 
-/// How the owner approved a signed change (`MCPEnvironment.ownerApprovesSigning`).
-enum SigningApproval: Equatable, Sendable {
+/// The owner's yes to a signed change, made only by
+/// `MCPEnvironment.ownerApprovesSigning`: `owner` for the settings the change
+/// also writes, and how they were asked.
+struct SigningApproval: ~Copyable {
+    let owner: OwnerApproval
+    let asked: SigningAsk
+
+    fileprivate init(_ asked: SigningAsk) {
+        owner = OwnerApproval(checked: "owner (\(asked.method))")
+        self.asked = asked
+    }
+}
+
+/// The owner said no, or could not be asked.
+struct SigningRefused: Error {
+    let reason: String
+}
+
+/// How the owner was asked about a signed change.
+enum SigningAsk: Equatable, Sendable {
     /// Confirmed before signing.
     case confirmed(method: String)
     /// The approvals key's own sheet decides, when it signs: a failed
     /// signature is then a no (or a key rv could not use).
     case atSigning
-    case refused(String)
-
-    static let atSigningMethod = "Touch ID or password (rv's approvals key)"
 
     /// The audit's `authorized_by` for a signature that went through.
-    var method: String? {
+    var method: String {
         switch self {
         case .confirmed(let method): method
-        case .atSigning: Self.atSigningMethod
-        case .refused: nil
+        case .atSigning: "Touch ID or password (rv's approvals key)"
         }
     }
 

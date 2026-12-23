@@ -5,7 +5,7 @@ import Glibc
 #endif
 import Foundation
 import Testing
-@testable import RVHistory
+@_spi(OwnerCheck) @testable import RVHistory
 
 @Suite("Config change audit")
 struct ConfigChangeAuditTests {
@@ -30,19 +30,19 @@ struct ConfigChangeAuditTests {
         ConfigChangeAudit.setting("safety.level", from: "normal", to: "strict", direction: direction)
     }
 
-    @Test func settingCarriesPriorNewDirectionAndTheBoundAuthorization() {
-        let unbound = setting(.tightening)
-        #expect(unbound.kind == .configChanged)
-        #expect(unbound.decision == .info)
-        #expect(unbound.subject == "safety.level")
-        #expect(unbound.source == AuditLedger.Source.audit.rawValue)
-        #expect(unbound.detail == [
+    private var owner: ChangeAuthority { .owner(OwnerApproval(checked: "owner (test)")) }
+
+    @Test func settingCarriesPriorNewAndDirection() {
+        let event = setting(.tightening)
+        #expect(event.kind == .configChanged)
+        #expect(event.decision == .info)
+        #expect(event.subject == "safety.level")
+        #expect(event.source == AuditLedger.Source.audit.rawValue)
+        #expect(event.detail == [
             "setting": "safety.level", "prior": "normal", "new": "strict", "authorized_by": "none",
             "direction": "tightening",
         ])
-        let bound = ConfigChangeAudit.$authorization.withValue("owner (rvd prompt)") { setting(.loosening) }
-        #expect(bound.detail["authorized_by"] == "owner (rvd prompt)")
-        #expect(bound.detail["direction"] == "loosening")
+        #expect(setting(.loosening).detail["direction"] == "loosening")
     }
 
     @Test func policyEventNamesRevisionsAndHashesOnly() {
@@ -73,13 +73,13 @@ struct ConfigChangeAuditTests {
     @Test func commitRecordsBeforeWritingAndTheChainVerifies() throws {
         let directory = try tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let seenBeforeWrite = try ConfigChangeAudit.commit(setting(.tightening), configDirectory: directory) {
+        let seenBeforeWrite = try ConfigChangeAudit.commit(setting(.tightening), by: .notAsked, configDirectory: directory) {
             events(directory).count
         }
         #expect(seenBeforeWrite == 1)
         try ConfigChangeAudit.commit(
             ConfigChangeAudit.setting("guard.mode", from: "unset", to: "observe", direction: .loosening),
-            configDirectory: directory
+            by: owner, configDirectory: directory
         ) {}
         #expect(events(directory).map(\.subject) == ["safety.level", "guard.mode"])
         let report = try AuditChain.verify(fileURL: AuditLog.fileURL(configDirectory: directory)).get()
@@ -87,12 +87,106 @@ struct ConfigChangeAuditTests {
         #expect(report.lines == 2)
     }
 
+    /// The change is refused before anything is recorded or written, so a
+    /// caller that never asked the owner cannot loosen the gate.
+    @Test func aLooseningNobodyApprovedIsNeitherRecordedNorMade() async throws {
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let refused = ConfigChangeUnrecorded(subject: "safety.level", reason: .ownerNotAsked)
+        var wrote = false
+        #expect(throws: refused) {
+            try ConfigChangeAudit.commit(setting(.loosening), by: .notAsked, configDirectory: directory) { wrote = true }
+        }
+        #expect(throws: refused) {
+            try ConfigChangeAudit.commit(
+                setting(.loosening), by: .tightening("allowlist exception removed"), configDirectory: directory
+            ) { wrote = true }
+        }
+        await #expect(throws: refused) {
+            try await ConfigChangeAudit.commitAwaiting(
+                setting(.loosening), by: .notAsked, configDirectory: directory) { wrote = true }
+        }
+        // No direction is not known to tighten.
+        #expect(throws: ConfigChangeUnrecorded(subject: "Acme", reason: .ownerNotAsked)) {
+            try ConfigChangeAudit.commit(
+                ConfigChangeAudit.event(.policyManaged, subject: "Acme", detail: ["change": "x"]),
+                by: .notAsked, configDirectory: directory) { wrote = true }
+        }
+        #expect(wrote == false)
+        #expect(events(directory).isEmpty)
+        #expect(refused.description == "the safety.level change needs the owner, who was not asked, so it was not made")
+    }
+
+    private var organizationChange: AuditEvent {
+        ConfigChangeAudit.event(.policyManaged, subject: "Acme", detail: ["change": "serial-accepted"])
+    }
+
+    /// A loosening each unasked word is good for.
+    private func covered(_ why: ChangeAuthority.Unasked) -> AuditEvent {
+        func setting(_ name: String, _ detail: [String: String] = [:]) -> AuditEvent {
+            ConfigChangeAudit.setting(name, from: "a", to: "b", direction: .loosening, detail: detail)
+        }
+        return switch why {
+        case .agentRule:
+            ConfigChangeAudit.policy(
+                layer: "machine", change: "save", revision: 1, hash: "abc", ruleCount: 1, prior: nil,
+                direction: .loosening, endsOnItsOwn: Date(timeIntervalSince1970: 1_764_252_720))
+        case .autoNeverAnswered: setting("judge.mode")
+        case .boxGitAccess: setting(ConfigChangeAudit.secrets, ["added": "RV_GH_GITHUB", "changed": "RV_GIT_GITHUB"])
+        case .keyCommand: setting(ConfigChangeAudit.secretValue)
+        }
+    }
+
+    /// A word for one kind of change is no good for another: a key command
+    /// cannot turn the safety level down by naming itself.
+    @Test func aWordCoversOnlyItsOwnChanges() throws {
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let refused = ConfigChangeUnrecorded(subject: "safety.level", reason: .ownerNotAsked)
+        #expect(throws: refused) {
+            try ConfigChangeAudit.commit(
+                setting(.loosening), by: .organization(signedBy: "organization signature"),
+                configDirectory: directory) {}
+        }
+        for why in ChangeAuthority.Unasked.allCases {
+            #expect(throws: refused) {
+                try ConfigChangeAudit.commit(setting(.loosening), by: .unasked(why), configDirectory: directory) {}
+            }
+            #expect(throws: ConfigChangeUnrecorded.self) {
+                try ConfigChangeAudit.commit(organizationChange, by: .unasked(why), configDirectory: directory) {}
+            }
+        }
+        #expect(events(directory).isEmpty)
+    }
+
+    /// `authorized_by` says who approved, or why nobody was asked.
+    @Test func eachAuthorityWritesItsOwnWords() throws {
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try ConfigChangeAudit.commit(setting(.tightening), by: .notAsked, configDirectory: directory) {}
+        try ConfigChangeAudit.commit(
+            setting(.tightening), by: .tightening("allowlist exception removed"), configDirectory: directory) {}
+        try ConfigChangeAudit.commit(setting(.loosening), by: owner, configDirectory: directory) {}
+        try ConfigChangeAudit.commit(
+            organizationChange, by: .organization(signedBy: "organization signature"), configDirectory: directory) {}
+        for why in ChangeAuthority.Unasked.allCases {
+            try ConfigChangeAudit.commit(covered(why), by: .unasked(why), configDirectory: directory) {}
+        }
+        let words = events(directory).map { $0.detail["authorized_by"] ?? "" }
+        #expect(words.prefix(4) == [
+            "none", "owner not asked (tightening: allowlist exception removed)", "owner (test)",
+            "organization signature",
+        ])
+        #expect(words.dropFirst(4).allSatisfy { $0.hasPrefix("owner not asked (") })
+        #expect(Set(words).count == words.count)
+    }
+
     @Test func aFailedWriteIsRecordedAsPossiblyPartial() throws {
         struct WriteFailed: Error {}
         let directory = try tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         #expect(throws: WriteFailed.self) {
-            try ConfigChangeAudit.commit(setting(.loosening), configDirectory: directory) { throw WriteFailed() }
+            try ConfigChangeAudit.commit(setting(.loosening), by: owner, configDirectory: directory) { throw WriteFailed() }
         }
         let recorded = events(directory)
         #expect(recorded.map(\.decision) == [.info, .failed])
@@ -105,7 +199,7 @@ struct ConfigChangeAuditTests {
         try breakLog(directory)
         var wrote = false
         do {
-            try ConfigChangeAudit.commit(setting(.loosening), configDirectory: directory) { wrote = true }
+            try ConfigChangeAudit.commit(setting(.loosening), by: owner, configDirectory: directory) { wrote = true }
             Issue.record("an unrecordable loosening was committed")
         } catch let error as ConfigChangeUnrecorded {
             #expect(error == ConfigChangeUnrecorded(subject: "safety.level"))
@@ -122,7 +216,7 @@ struct ConfigChangeAuditTests {
         #expect(unclassified.detail["direction"] == nil)
         var wrote = false
         #expect(throws: ConfigChangeUnrecorded.self) {
-            try ConfigChangeAudit.commit(unclassified, configDirectory: directory) { wrote = true }
+            try ConfigChangeAudit.commit(unclassified, by: owner, configDirectory: directory) { wrote = true }
         }
         #expect(wrote == false)
     }
@@ -132,7 +226,7 @@ struct ConfigChangeAuditTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         try breakLog(directory)
         var wrote = false
-        try ConfigChangeAudit.commit(setting(.tightening), configDirectory: directory) { wrote = true }
+        try ConfigChangeAudit.commit(setting(.tightening), by: .notAsked, configDirectory: directory) { wrote = true }
         #expect(wrote)
     }
 
@@ -144,7 +238,7 @@ struct ConfigChangeAuditTests {
             var wrote = false
             // The late record waits on the same held lock, so it is lost too;
             // the change is made either way.
-            _ = try await ConfigChangeAudit.commitAwaiting(setting(.tightening), configDirectory: directory) {
+            _ = try await ConfigChangeAudit.commitAwaiting(setting(.tightening), by: .notAsked, configDirectory: directory) {
                 wrote = true
             }
             release(holder)
@@ -171,7 +265,7 @@ struct ConfigChangeAuditTests {
         let holder = try holdLog(directory)
         let change = setting(.tightening)
         try ConfigChangeAudit.$lockTimeout.withValue(.milliseconds(50)) {
-            try ConfigChangeAudit.commit(change, configDirectory: directory) { release(holder) }
+            try ConfigChangeAudit.commit(change, by: .notAsked, configDirectory: directory) { release(holder) }
         }
         let recorded = events(directory)
         #expect(recorded.count == 2)
@@ -189,7 +283,7 @@ struct ConfigChangeAuditTests {
         var wrote = false
         ConfigChangeAudit.$lockTimeout.withValue(.milliseconds(100)) {
             do {
-                try ConfigChangeAudit.commit(setting(.loosening), configDirectory: directory) { wrote = true }
+                try ConfigChangeAudit.commit(setting(.loosening), by: owner, configDirectory: directory) { wrote = true }
                 Issue.record("a loosening committed while the log was locked")
             } catch {
                 #expect(error is ConfigChangeUnrecorded)
@@ -201,9 +295,13 @@ struct ConfigChangeAuditTests {
     }
 
     @Test func ocsfMapsGateChangesToDeviceConfigStateChange() throws {
-        let event = ConfigChangeAudit.$authorization.withValue("owner (test)") {
-            ConfigChangeAudit.setting("guard.hosts.claude", from: "block", to: "observe", direction: .loosening)
-        }
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try ConfigChangeAudit.commit(
+            ConfigChangeAudit.setting("guard.hosts.claude", from: "block", to: "observe", direction: .loosening),
+            by: owner, configDirectory: directory
+        ) {}
+        let event = try #require(events(directory).first)
         let line = try #require(AuditOCSF.jsonLine(event, hostName: "h"))
         let object = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
         #expect(object["class_uid"] as? Int == 5019)

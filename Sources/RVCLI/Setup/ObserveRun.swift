@@ -46,7 +46,7 @@ enum ObserveRun {
         json: Bool = false,
         now: () -> Date = Date.init,
         timeZone: TimeZone = .current,
-        authenticate: (String) async throws -> String
+        authenticate: (String) async throws -> OwnerApproval
     ) async -> SetupOutcome {
         do {
             try SetupRun.requireInstalledCopy(env)
@@ -66,21 +66,17 @@ enum ObserveRun {
         if config.observesAll, observing(env) {
             return status(env, json: json, now: now(), timeZone: timeZone)
         }
-        let authorization: String
+        let approval: OwnerApproval
         do {
-            authorization = try await authenticate("let every command run while rv observes")
+            approval = try await authenticate("let every command run while rv observes")
         } catch {
             return failure(CLIErrorLine.text("Device-owner authentication required; rv is still guarding"), exitCode: EX_NOPERM)
         }
         let since = now()
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try store.setObserveAll(since: since)
-            }
-        } catch let error as ObserveConfigWriteError {
-            return writeFailure(error)
+            try store.setObserveAll(since: since, by: .owner(approval))
         } catch {
-            return writeFailure(.unwritable)
+            return writeFailure(error)
         }
         if json {
             return document(StatusDocument(observing: true, since: ClockText.iso(since), wouldStops: 0))
@@ -151,13 +147,9 @@ enum ObserveRun {
         }
         let stops = wouldStops(env, since: config.observeSince, now: now)
         do {
-            try ConfigChangeAudit.$authorization.withValue(nil) {
-                try store.setObserveAll(since: nil)
-            }
-        } catch let error as ObserveConfigWriteError {
-            return writeFailure(error)
+            try store.setObserveAll(since: nil, by: .notAsked)
         } catch {
-            return writeFailure(.unwritable)
+            return writeFailure(error)
         }
         if json { return document(StatusDocument(observing: false, wouldStops: stops.count)) }
         var lines = ["\(CommandVocabulary.Glyph.done.rawValue) \(rvGlyph) rv is guarding again."]
@@ -274,7 +266,7 @@ enum ObserveRun {
         case .unreadable:
             return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         case .unrecorded(let unrecorded):
-            return failure(ConfigChangeRefusal.message(command: "observe", unrecorded), exitCode: ConfigChangeRefusal.exitCode)
+            return failure(ConfigChangeRefusal.message(command: "observe", unrecorded), exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason))
         case .unwritable:
             return failure(CLIErrorLine.text("rv could not write config.json, so it is still guarding"), exitCode: EX_CANTCREAT)
         }

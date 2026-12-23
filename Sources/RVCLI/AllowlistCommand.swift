@@ -95,16 +95,14 @@ struct AllowlistAdd: AsyncParsableCommand {
             .allowRule(rule: ruleID.rawValue, reason: trimmed),
             summary: "add allowlist exception for rule \(rule)", sheet: "let \(rule) run (allowlist)",
             propose: propose)
-        guard case .owner(let authorization) = route else { return }
+        guard case .owner(let approval) = consume route else { return }
         let entry = AllowlistEntry(
             selector: .rule(ruleID),
             reason: trimmed,
             addedAt: Date()
         )
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try AllowlistCLI.store(home: try ctx.requireHome()).add(entry, tty: ctx.tty)
-            }
+            try AllowlistCLI.store(home: try ctx.requireHome()).add(entry, tty: ctx.tty, by: .owner(approval))
             ctx.writeStdout("added \(DisplayedText.field(ruleID.rawValue))\n")
         } catch OwnerConfigWriteError.unreadable {
             try ctx.failError("invalid allowlist.toml", exitCode: 2)
@@ -148,7 +146,7 @@ struct AllowlistAddCommand: AsyncParsableCommand {
             .allowCommand(command: command, reason: trimmed),
             summary: "add allowlist exception for an exact command", sheet: "let one exact command run (allowlist)",
             propose: propose)
-        guard case .owner(let authorization) = route else { return }
+        guard case .owner(let approval) = consume route else { return }
         let shell = ShellCommand(rawValue: command)
         let matchingView = EvaluationWorld.matchingView(of: shell)
         let entry = AllowlistEntry(
@@ -159,9 +157,7 @@ struct AllowlistAddCommand: AsyncParsableCommand {
             invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell))
         )
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try AllowlistCLI.store(home: try ctx.requireHome()).add(entry, tty: ctx.tty)
-            }
+            try AllowlistCLI.store(home: try ctx.requireHome()).add(entry, tty: ctx.tty, by: .owner(approval))
             ctx.writeStdout("added exact command\n")
         } catch OwnerConfigWriteError.unreadable {
             try ctx.failError("invalid allowlist.toml", exitCode: 2)
@@ -192,18 +188,16 @@ struct AllowlistRemove: AsyncParsableCommand {
         try layer.refuseUnsupported()
         // Removing an exception only makes rv stricter: no owner check
         // (Chris, 19 Dec: no Touch ID unless it protects something).
-        let authorization = "owner not asked (tightening: allowlist exception removed)"
         let ctx = CommandContext.current(command: "allowlist", format: format)
         do {
             let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalized = EvaluationWorld.matchingView(of: ShellCommand(rawValue: trimmed)).rawValue
-            let removed = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try AllowlistCLI.store(home: try ctx.requireHome()).remove(
-                    matching: trimmed,
-                    tty: ctx.tty,
-                    exactCommandAliases: normalized == trimmed ? [] : [normalized]
-                )
-            }
+            let removed = try AllowlistCLI.store(home: try ctx.requireHome()).remove(
+                matching: trimmed,
+                tty: ctx.tty,
+                exactCommandAliases: normalized == trimmed ? [] : [normalized],
+                by: .tightening("allowlist exception removed")
+            )
             ctx.writeStdout("removed \(removed)\n")
         } catch OwnerConfigWriteError.unreadable {
             try ctx.failError("invalid allowlist.toml", exitCode: 2)

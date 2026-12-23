@@ -29,7 +29,7 @@ enum KeyCopy {
     /// is up, or clears the screen when it is given none.
     static func run(
         _ id: String, _ state: KeysWordsRun.State, secrets: SecretsEnvironment, ink: Ink, clipboard: KeepClipboard? = nil,
-        confirm: (String) async throws -> String = { try await OwnerConfirmation.check($0) },
+        confirm: (String) async throws -> OwnerApproval = { try await OwnerConfirmation.check($0) },
         wiper: (FoundKeyValue) -> Bool = KeyClipboardWipe.start, waiting: (String?) -> Void, ask: (InkChoice) -> Int
     ) async -> String {
         guard let (service, mine) = KeysWordsRun.kept(id, in: state.secrets) else { return ink.detail("rv no longer keeps it.") }
@@ -45,7 +45,7 @@ enum KeyCopy {
         waiting(KeysPromptStyle.platform.asksFirst ? nil : ink.detail("Waiting for \(OwnerAuthWording.short)"))
         let how: String
         do {
-            how = try await confirm(UserPresence.ownerSummary("copy your \(KeysBoard.field(service.title)) key"))
+            how = try await confirm(UserPresence.ownerSummary("copy your \(KeysBoard.field(service.title)) key")).checked
         } catch {
             let why = ink.detail(KeyOwnerSteps.why(error))
             return KeyOwnerSteps.repair(error).map { why + "  " + ink.command($0) } ?? why

@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 import RVPacks
 import RVPolicy
 
@@ -192,7 +193,7 @@ package final class LiveCompileSet: Sendable {
     /// throttle slot. A module with no home throws
     /// `LiveCompileSetError.missingHome` before touching the facade;
     /// facade failures throw `PacksCommandError`.
-    package func setPackEnabled(_ id: PackID, enabled: Bool) throws {
+    package func setPackEnabled(_ id: PackID, enabled: Bool, by authority: borrowing ChangeAuthority) throws {
         guard let home else { throw LiveCompileSetError.missingHome }
         // The audited config write (serialized by the packs config lock) can
         // wait up to `ConfigChangeAudit.lockTimeout` on audit.jsonl, so it
@@ -201,7 +202,7 @@ package final class LiveCompileSet: Sendable {
         if enabled {
             _ = try PacksFacade.enable(home: home, ids: [id.rawValue])
         } else {
-            _ = try PacksFacade.disable(home: home, ids: [id.rawValue])
+            _ = try PacksFacade.disable(home: home, ids: [id.rawValue], by: authority)
         }
         try state.withLock { state in
             state.catalog = try PacksFacade.makeCatalog(home: home)

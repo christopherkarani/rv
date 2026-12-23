@@ -192,7 +192,7 @@ enum SecretsEditRun {
             return OwnerConfirmation.refusalExitCode
         }
         CommandContext.writeStdout(diffText(planned))
-        guard case .approved(let authorization) = await owner.approve(question: "  Save? ⏎ ", summary: ownerSummary(planned))
+        guard case .approved(let approval) = await owner.approve(question: "  Save? ⏎ ", summary: ownerSummary(planned))
         else {
             CommandContext.writeStdout(KeyOwnerGate.nothingChanged)
             return OwnerConfirmation.refusalExitCode
@@ -211,10 +211,7 @@ enum SecretsEditRun {
             CommandContext.writeStderr(CLIErrorLine.text("\(DisplayedText.field(name))'s rules changed while you were asked; nothing was saved. Run it again"))
             return 1
         }
-        let written = ConfigChangeAudit.$authorization.withValue(authorization) {
-            fresh.updated.write(configDirectory: secrets.configDirectory)
-        }
-        if case .failure(let error) = written {
+        if case .failure(let error) = fresh.updated.write(configDirectory: secrets.configDirectory, by: .owner(approval)) {
             let failure = SecretsRun.failure(error)
             CommandContext.writeStderr(CLIErrorLine.text(failure.message))
             return failure.exitCode

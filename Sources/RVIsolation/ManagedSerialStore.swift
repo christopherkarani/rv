@@ -50,7 +50,10 @@ public struct ManagedSerialStore: Sendable {
                 let event = Self.acceptedEvent(bundle, prior: record.highest[bundle.directory])
             else { return unusable }
             do {
-                try ConfigChangeAudit.commit(event, configDirectory: url.deletingLastPathComponent()) {
+                try ConfigChangeAudit.commit(
+                    event, by: .organization(signedBy: Self.signer(of: bundle)),
+                    configDirectory: url.deletingLastPathComponent()
+                ) {
                     guard OwnerOnlyFile.write(raised.encoded(), to: url) else { throw ManagedSerialUnsaved() }
                 }
             } catch is ManagedSerialUnsaved {
@@ -67,15 +70,18 @@ public struct ManagedSerialStore: Sendable {
     /// can hold a credential).
     static func acceptedEvent(_ bundle: ManagedPolicyBundle, prior: Int?) -> AuditEvent? {
         guard let serial = bundle.policy.serial else { return nil }
-        let signer = bundle.signingKey.map { "organization signature (key \($0))" }
-            ?? (bundle.isSigned ? "organization signature" : "unsigned bundle")
         var detail = [
             "change": "serial-accepted", "serial": String(serial), "sha256": bundle.sha256,
-            "directory": bundle.directory, "signed": String(bundle.isSigned), "authorized_by": signer,
+            "directory": bundle.directory, "signed": String(bundle.isSigned),
         ]
         if let prior { detail["prior_serial"] = String(prior) }
         return ConfigChangeAudit.event(
             .policyManaged, subject: bundle.policy.organization ?? bundle.directory, detail: detail)
+    }
+
+    private static func signer(of bundle: ManagedPolicyBundle) -> String {
+        bundle.signingKey.map { "organization signature (key \($0))" }
+            ?? (bundle.isSigned ? "organization signature" : "unsigned bundle")
     }
 
     /// Exclusive lock on a sibling of the state file. `OwnerOnlyFile.write`

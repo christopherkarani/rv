@@ -323,7 +323,7 @@ struct PolicyRollbackCommandTests {
                         confirmed.summaries.append(summary)
                         // The head stays r2; only the live file gains an ask.
                         try edited.write(to: fixture.store.machineFileURL, atomically: true, encoding: .utf8)
-                        return OwnerConfirmation.testAuthorization
+                        return OwnerApproval.test
                     }
                 }
             }
@@ -352,7 +352,7 @@ struct PolicyRollbackCommandTests {
                         session: fixture.session, layer: .machine, revision: 1, save: true, robot: false
                     ) { _ in
                         try fixture.saveMachine([denyPush, allowDiscard, askReset])
-                        return OwnerConfirmation.testAuthorization
+                        return OwnerApproval.test
                     }
                 }
             }
@@ -407,7 +407,7 @@ struct PolicyRollbackCommandTests {
                     session: fixture.session, layer: .machine, revision: 2, save: true, robot: false
                 ) { summary in
                     confirmed.summaries.append(summary)
-                    return OwnerConfirmation.testAuthorization
+                    return OwnerApproval.test
                 }
             }
 

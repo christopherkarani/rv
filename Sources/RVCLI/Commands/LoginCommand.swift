@@ -6,6 +6,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
 import RVTheme
@@ -215,7 +216,7 @@ enum LoginRun {
         switch SecretsRun.set(
             name: provider.secretName, value: value, definition: definition, agents: [],
             description: existing ? nil : "\(provider.displayName) login (\(origin))",
-            environment: environment)
+            environment: environment, by: .unasked(.keyCommand))
         {
         case .failure(let failure): return .failure(failure)
         case .success(let text):
@@ -243,7 +244,9 @@ enum LoginRun {
             return .failure(CommandFailure(unknownProvider(raw)))
         }
         // Git and gh in boxes read the GitHub login's item: they go with it.
-        return SecretsRun.remove(name: provider.secretName, environment: environment)
+        return SecretsRun.remove(
+            name: provider.secretName, environment: environment, by: .tightening("sign-in removed")
+        )
             .map { "Disconnected \(provider.displayName).\n" + $0 }
     }
 
