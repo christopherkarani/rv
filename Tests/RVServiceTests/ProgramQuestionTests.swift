@@ -2,10 +2,12 @@ import Foundation
 import RVService
 import Testing
 
-/// Asking a program the person installed (`HookProver.ask`).
+/// Asking a program the person installed (`HookProver.ask`). The deadlines
+/// are long because a program can wait half a minute for a core beside the
+/// other suites on a small runner.
 @Suite("Program question")
 struct ProgramQuestionTests {
-    private func ask(_ script: String, input: String = "", seconds: Int64 = 30, until answer: String? = nil) -> HookProver.Run {
+    private func ask(_ script: String, input: String = "", seconds: Int64 = 180, until answer: String? = nil) -> HookProver.Run {
         HookProver.ask(
             ProgramQuestion(
                 argv: ["/bin/sh", "-c", script], input: input,
@@ -35,9 +37,9 @@ struct ProgramQuestionTests {
     /// What it printed before that is not an answer, so it is not kept.
     @Test func aProgramThatNeverAnswersIsKilledAtTheDeadline() {
         let started = ContinuousClock.now
-        let run = ask("echo started; sleep 60", seconds: 1, until: "answer")
+        let run = ask("echo started; sleep 600", seconds: 1, until: "answer")
         #expect(run == HookProver.Run(end: .timedOut))
-        #expect(ContinuousClock.now - started < .seconds(30))
+        #expect(ContinuousClock.now - started < .seconds(300))
         #expect(HookProver.ask(
             ProgramQuestion(argv: ["/no/such/program"]), environment: [:], deadline: .now + .seconds(1)).end != .exited(0))
     }

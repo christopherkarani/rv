@@ -306,23 +306,36 @@ enum HookProofProcess {
         return HookProver.Run(stdout: stdout, stderr: stderr, end: .exited((status >> 8) & 0xff))
     }
 
-    /// Held from pipe creation to spawn, so no other proof's child is
-    /// spawned between a `pipe` and its `FD_CLOEXEC` (Glibc's Swift module
-    /// has no `pipe2`).
+    /// Held from pipe creation to spawn, so on a Mac, which has no `pipe2`,
+    /// no other proof's child is spawned between a `pipe` and its
+    /// `FD_CLOEXEC`.
     private static let spawnLock = NSLock()
 
     private static func closeOnExecPipe(_ fds: inout [Int32]) -> Bool {
         // pipe(2) writes two descriptors; a shorter array would overflow.
         guard fds.count == 2 else { return false }
-        // unsafe: `&fds` hands pipe(2) the array's storage for the call; the guard above makes it hold the two
-        // Int32s pipe writes.
+        // unsafe: `&fds` hands the call the array's storage; the guard above makes it hold the two Int32s it
+        // writes.
+        #if canImport(Glibc)
+        // In one step: a program something else in rvd starts in between
+        // would keep the pipe open, and the answer would never end.
+        return unsafe systemPipe2(&fds, Int32(O_CLOEXEC)) == 0
+        #else
         guard unsafe pipe(&fds) == 0 else { return false }
         _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
         _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
         return true
+        #endif
     }
 
     private static func closeAll(_ fds: [Int32]) {
         for fd in fds where fd >= 0 { close(fd) }
     }
 }
+
+#if canImport(Glibc)
+/// glibc's `pipe2`, which the Glibc module does not export (it is declared
+/// only under `_GNU_SOURCE`).
+@_silgen_name("pipe2")
+private func systemPipe2(_ fds: UnsafeMutablePointer<Int32>, _ flags: Int32) -> Int32
+#endif
