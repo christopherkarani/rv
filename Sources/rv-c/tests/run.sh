@@ -980,6 +980,15 @@ SH
     chmod 755 "$dir/rv-hook-local"
   else
     cp "$evaluator" "$dir/rv-hook-local"
+    # macOS can hold a fresh binary's first launch past the door's one second
+    # while it scans it. The cases that need an answer launch the copy once
+    # first, and drop the log so it can only come from the real call.
+    case "${evaluator##*/fake-}" in
+      final | quiet)
+        "$dir/rv-hook-local" </dev/null >/dev/null
+        rm -f "$LOCAL/${evaluator##*/fake-}.log"
+        ;;
+    esac
   fi
   if [[ -n "$rvd_mode" ]]; then
     local daemon="$dir/rvd" mode="$rvd_mode"
