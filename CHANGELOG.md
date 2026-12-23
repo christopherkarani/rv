@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A box can't land a file that sends git on your Mac to other hooks: `.git/commondir`, a worktree's own config, and hook scripts your config names with `~` or through an included file are held for your yes, as `.git/hooks` already was.
 - The skill rv gives your agents no longer teaches unlock codes: a stopped command is yours to run.
 - When a gateway secret rotates while a request waits for your OK, an upstream that echoes the login the request carried answers the agent with its own placeholder again, not with a cut-off redacted one. The value itself was already hidden.
+- On Linux, the hidden prompt of `rv secrets set` no longer keeps waiting when a signal arrives just as you type.
 
 ### Security
 
