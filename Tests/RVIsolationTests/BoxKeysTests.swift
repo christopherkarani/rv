@@ -348,7 +348,7 @@ struct BoxKeysTests {
             let folder = try #require(WorkingDirectory(validating: workspace))
             return cagedAgent(try #require(IsolatedLaunchRequest(
                 plan: compileContainedPlan(workspace: folder).isolationPlan(), command: command,
-                launch: .seatbelt(SeatbeltProfile(source: "x", workspacePath: workspace)))))
+                launch: .seatbelt(SeatbeltProfile(source: "x", workspacePath: workspace).denyingWorkspaceControlPaths()))))
         }
         #expect(try agent("/opt/homebrew/bin/claude") == .claude)
         #expect(try agent("/usr/bin/env", ["codex"]) == .codex)
