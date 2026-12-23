@@ -27,7 +27,7 @@ extension SecretPathGuard {
                   segment.contains(">(") == false, segment.contains("`") == false,
                   let range = boundedRange(of: segment, in: blanked),
                   standsOutsideSubstitution(blanked[..<range.lowerBound]) || atTop.begins(segment),
-                  pipesOnlyToTextFilter(blanked[range.upperBound...]),
+                  pipesOnlyToTextFilter(blanked[range.upperBound...], before: blanked[..<range.lowerBound]),
                   writesNoOutput(blanked[range.lowerBound...])
             else { continue }
             let arguments = words.dropFirst().map(\.lexeme)
@@ -208,6 +208,25 @@ extension SecretPathGuard {
             blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
         }
         return blanked
+    }
+}
+
+extension SecretPathGuard {
+    /// Words that open a group, loop, `if` or `case` whose close may come
+    /// after a segment (`{ du x; } | xargs cat`), or a function body.
+    private static let groupOpeners: Set<Substring> = [
+        "{", "do", "then", "else", "elif", "if", "while", "until", "for", "select", "case", "function",
+        "coproc", "repeat", "foreach",
+    ]
+
+    /// Whether `before`, the text ahead of a segment, holds no word that
+    /// opens a group: then no `}`, `done`, `fi` or `esac` later on the line
+    /// closes one around the segment (`tail log && echo done >&2`, `tail
+    /// log && for f in a; do echo $f; done`). Read on the text as written,
+    /// quotes and all: a quoted `{` counts, which only keeps a stop.
+    static func opensNoGroup(_ before: Substring) -> Bool {
+        before.split(whereSeparator: { $0.isWhitespace || ";&|()`".contains($0) })
+            .allSatisfy { groupOpeners.contains($0) == false }
     }
 }
 

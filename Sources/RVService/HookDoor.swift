@@ -47,9 +47,31 @@ public struct HookDoor: Sendable {
         watchdogSleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = {
             try await Task.sleep(until: $0, clock: .continuous)
         },
-        replySleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = {
-            try await Task.sleep(until: $0, clock: .continuous)
+        replyAlarm: @escaping @Sendable (ContinuousClock.Instant, @escaping @Sendable () -> Void) -> Void =
+            HookLane.alarm
+    ) async throws -> HookEvaluateReply {
+        // On the request's own lane, never queued behind the cooperative
+        // pool: the deadline stop below must reach the caller in time.
+        let lane = HookLane("rv.hook.door")
+        defer { withExtendedLifetime(lane) {} }
+        return try await withTaskExecutorPreference(lane) {
+            try await serve(
+                host: host, stdin: stdin, world: world, deadline: deadline, slowLog: slowLog,
+                admission: admission, hungGrace: hungGrace, watchdogSleep: watchdogSleep,
+                replyAlarm: replyAlarm)
         }
+    }
+
+    private static func serve(
+        host: HookHost,
+        stdin: String,
+        world: HookEvaluateWorld,
+        deadline: HookDeadline,
+        slowLog: SlowHookLog,
+        admission: HookAdmission?,
+        hungGrace: Duration,
+        watchdogSleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void,
+        replyAlarm: @escaping @Sendable (ContinuousClock.Instant, @escaping @Sendable () -> Void) -> Void
     ) async throws -> HookEvaluateReply {
         let timing = HookTiming()
         timing.add(.queue, ContinuousClock.now - deadline.receivedAt)
@@ -92,34 +114,48 @@ public struct HookDoor: Sendable {
             return timeoutReply(host: host, voice: world.voice)
         }
         let wireStart = ContinuousClock.now
-        // The evaluation runs on its own task, raced against the deadline:
+        // The evaluation runs on its own lane, raced against the deadline:
         // rvd answers by then whatever the command costs to read (a padded
-        // command must never outlast the hook's wait and run). Past the
-        // deadline the evaluation commits nothing (`permitsSideEffects`),
-        // its checks stop at their next `HookCutoff`, and it keeps its
-        // admission slot until it ends, so a flood of such commands fills
-        // the queue and is turned away instead of piling up.
+        // command must never outlast the hook's wait and run). Neither the
+        // evaluation, the alarm that ends the race, nor this door waits for
+        // the cooperative pool (`HookLane`), so a busy pool cannot turn a
+        // cheap command into the client's timeout. Past the deadline the
+        // evaluation commits nothing (`permitsSideEffects`), its checks
+        // stop at their next `HookCutoff`, and it keeps its admission slot
+        // until it ends, so a flood of such commands fills the queue and is
+        // turned away instead of piling up.
+        let race = FirstAnswer<HookWire?>()
         let started = EvaluationStart()
-        let evaluation = Task {
+        let lane = HookLane("rv.hook.evaluate")
+        let evaluation = Task(executorPreference: lane) {
             started.mark()
-            defer { if let lease { admission?.release(lease) } }
-            return await HookDeadline.$current.withValue(deadline) {
+            defer {
+                if let lease { admission?.release(lease) }
+                // The task holds its lane for as long as it runs.
+                withExtendedLifetime(lane) {}
+            }
+            let wire = await HookDeadline.$current.withValue(deadline) {
                 await HookTiming.$current.withValue(timing) {
                     await hookWire(host: host, stdin: stdin, world: world)
                 }
             }
+            race.answer(wire)
+            return wire
         }
+        replyAlarm(deadline.expiresAt) { race.answer(nil) }
         let wire: HookWire
-        if let answered = await firstOf(evaluation, orDeadline: deadline.expiresAt, sleep: replySleep) {
+        if let answered = await race.value() {
             wire = answered
-        } else if started.hasStarted, deadline.hasPassed, deadline.claimLateReply() {
-            // Still reading at the deadline: the stop, now.
+        } else if deadline.hasPassed, deadline.claimLateReply() {
+            // At the deadline, with nothing committed past it: the stop, now.
+            // Still reading: the command cost too much to read. Not yet
+            // begun: rvd did not get to it in time.
             timing.add(.reply, .zero)
+            guard started.hasStarted else { return timeoutReply(host: host, voice: world.voice) }
             return reply(productionHostCodec(host).encodeDeny(hookCallStopPresentation(.readTooLong, voice: world.voice)))
         } else {
-            // A grant spent in time (its allow is delivered), an evaluation
-            // that never got a thread (the client's own timeout is a stop),
-            // or a deadline whose clock says it has not passed: wait for it.
+            // A grant spent in time (its allow is delivered), or a deadline
+            // whose clock says it has not passed: wait for the evaluation.
             wire = await evaluation.value
         }
         let afterEvaluate = (ContinuousClock.now - wireStart) - (timing.durations[.evaluate] ?? .zero)
@@ -128,29 +164,16 @@ public struct HookDoor: Sendable {
         // unlock code that does not exist; the client gave up anyway. A
         // grant spent in time is the exception: its allow is delivered.
         if deadline.requiresTimeoutReply {
+            // A read the deadline cut short (`HookCutoff`) that still beat
+            // the alarm to the door, as it may on a loaded machine: the
+            // same stop the alarm gives.
+            if deadline.wasCutShort {
+                return reply(productionHostCodec(host).encodeDeny(
+                    hookCallStopPresentation(.readTooLong, voice: world.voice)))
+            }
             return timeoutReply(host: host, voice: world.voice)
         }
         return reply(wire)
-    }
-
-    /// `evaluation`'s wire, or nil once `deadline` comes first (`sleep`
-    /// returns). The evaluation is left running: the caller decides.
-    static func firstOf(
-        _ evaluation: Task<HookWire, Never>,
-        orDeadline deadline: ContinuousClock.Instant,
-        sleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void
-    ) async -> HookWire? {
-        let race = FirstAnswer<HookWire?>()
-        let timer = Task {
-            // A cancelled sleep is the evaluation's win: no answer from here.
-            guard (try? await sleep(deadline)) != nil else { return }
-            race.answer(nil)
-        }
-        let waiter = Task { race.answer(await evaluation.value) }
-        let first = await race.value()
-        timer.cancel()
-        _ = waiter
-        return first
     }
 
     private static func logIfSlow(

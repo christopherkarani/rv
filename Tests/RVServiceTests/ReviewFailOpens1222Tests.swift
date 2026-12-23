@@ -50,6 +50,10 @@ struct ReviewFailOpens1222Tests {
         "rv why 'rm -rf ~' > >(sh)",
         "rv why 'rm -rf ~' | tee >(sh)",
         "rv why 'rm -rf ~' | $SHELL",
+        // Build 36: lean read the parts of these alone, where rv's words are data.
+        "rv why 'rm -rf ~' | ${SHELL}",
+        "rv why 'rm -rf ~' | \"$SHELL\"",
+        "rv test 'git reset --hard' | $SH",
         // `$_`, the last word of the command before.
         "tail -1 ~/.config/rv/judge-log.jsonl; cat ${_%/*}/mcp.json",
         "ls ~/.config/rv/mcp.json; cat $_",

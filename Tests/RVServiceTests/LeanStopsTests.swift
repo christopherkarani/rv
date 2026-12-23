@@ -29,6 +29,13 @@ struct LeanStopsTests {
             "rm -rf /tmp/rv-lean-a /tmp/rv-lean-b",
             "rm -rf /tmp/rv-lean-cache",
             "rm -r /var/tmp/rv-lean-old",
+            // macOS spellings of the temp folders, read lexically on Linux
+            // too: a named folder below a temp root is cleanup.
+            "rm -rf /private/tmp/rv-lean-cache",
+            "rm -rf /var/folders/xx/yy/T/rv-lean-cache",
+            "rm -rf /private/var/folders/xx/yy/T/rv-lean-cache",
+            "rm -r -f /var/folders/xx/yy/T/rv-lean-cache",
+            "cp notes.txt /var/folders/xx/yy/T/",
             "losetup /dev/loop7 disk.img",
             "git push --follow-tags -u origin feature",
             "rm -rf src/old && git push origin feature",
@@ -68,6 +75,21 @@ struct LeanStopsTests {
             "rm -rf $TMPDIR",
             "rm -rf /tmp/rv-lean-a /etc/rv-lean",
             "rm -rf /var/tmp",
+            // A temp root, or every entry in it, however macOS spells it.
+            "rm -rf /private/tmp/",
+            "rm -rf /private/tmp/*",
+            "rm -rf /private/tmp/.*",
+            "rm -rf /var/tmp/*",
+            "rm -rf /private/var/tmp/",
+            "rm -rf /var/folders/xx/yy/T",
+            "rm -rf /var/folders/xx/yy/T/",
+            "rm -rf /var/folders/xx/yy/T/*",
+            "rm -rf /private/var/folders/xx/yy/T/",
+            "rm -rf /private/var/folders/xx/yy/T/*",
+            "rm -r -f /var/folders/xx/yy/T/*",
+            "rm --recursive --force /private/var/folders/xx/yy/T/",
+            "rm -rf /var/folders/xx/yy/T/rv-lean-a /etc/rv-lean",
+            "rm -rf /var/folders/xx/yy/T/../../../../etc/rv-lean",
             "rm -rf ~",
             "rm -rf /",
             "rm -rf .git",
@@ -269,6 +291,40 @@ struct LeanStopsTests {
             if case .deny = full.result.decision {} else {
                 Issue.record("\(command): the full list must still stop it, got \(full.result.decision)")
             }
+        }
+    }
+
+    /// The macOS per-user temp (`/var/folders/<a>/<b>/T`) goes as `/tmp`
+    /// does on Linux: another repository there runs, the full list stops it.
+    /// The folder is made where this machine lets the test make it.
+    @Test(
+        "runs on the host stop list: deleting another git repository in macOS's per-user temp",
+        arguments: ["/var/folders/rv-lean/xx/T", "/private/var/folders/rv-lean/xx/T"]
+    )
+    func userTempProjectRuns(root: String) async throws {
+        do {
+            try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        } catch {
+            try Test.cancel("\(root) cannot be made here: \(error)")
+        }
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let other = URL(fileURLWithPath: root).appendingPathComponent("rv-lean-repo-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: other) }
+        try GitFixture.git(["init", "-q", "-b", "main"], in: other)
+        for command in ["rm -rf \(other.path)", "rm -r -f \(other.path)/", "rm --recursive --force \(other.path)"] {
+            let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+            #expect(lean.result.decision == .allow, "\(command): \(lean.result.decision)")
+            let full = await Self.verdict(command, home: place.full, cwd: place.cwd)
+            if case .deny = full.result.decision {} else {
+                Issue.record("\(command): the full list must still stop it, got \(full.result.decision)")
+            }
+        }
+        // The root itself, and every entry in it, still stop.
+        for command in ["rm -rf \(root)", "rm -rf \(root)/", "rm -rf \(root)/*"] {
+            let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+            #expect(lean.result.decision != .allow, "\(command) must stop under lean")
         }
     }
 

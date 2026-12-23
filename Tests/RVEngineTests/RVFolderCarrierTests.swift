@@ -141,4 +141,20 @@ struct RVFolderCarrierTests {
         let view = Normalize.matchingView(of: ShellCommand(rawValue: command)).rawValue
         #expect(view.contains("rm -rf"), "\(command) → \(view)")
     }
+
+    /// Lean reads a stopped line's parts alone; rv's words carried on are a
+    /// command only on the whole line, so its parts may not decide.
+    @Test("rv's verdict words carried on to another program", arguments: [
+        ("rv why 'rm -rf ~' | $SHELL", true),
+        ("rv why 'rm -rf ~' | \"${SHELL}\"", true),
+        ("rv test 'git reset --hard' | $SH", true),
+        ("rv why 'rm -rf ~' | nice sh", true),
+        ("rv why 'rm -rf ~' | less", false),
+        ("rv why 'rm -rf ~'", false),
+        ("echo hi | $SHELL", false),
+        ("ls -d ~/.config/rv/* | xargs cat", false),
+    ])
+    func carriesRVVerdict(command: String, carried: Bool) {
+        #expect(RVFolderReadGate.carriesRVVerdict(command) == carried, "\(command)")
+    }
 }

@@ -151,7 +151,7 @@ enum SecretPathGuard {
                   let range = boundedRange(of: segment, in: blanked),
                   // Its names piped on (`ls ~/.config/rv/* | xargs cat`) may be
                   // opened, unless a text filter only prints them (`| head`).
-                  pipesOnlyToTextFilter(blanked[range.upperBound...])
+                  pipesOnlyToTextFilter(blanked[range.upperBound...], before: blanked[..<range.lowerBound])
             else { continue }
             guard headKind(basename(head.lexeme)) == .metadata else { continue }
             blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
@@ -164,10 +164,11 @@ enum SecretPathGuard {
     /// -1 | wc -l`). `| head | xargs cat` opens what the listing named, and
     /// so does `| head |` with `xargs cat` on the next line. `|&`, a pipe
     /// with nothing after it, and the end of a group or a loop (`{ du x; }
-    /// | xargs cat`), whose output may be read on, are no such pipeline.
-    static func pipesOnlyToTextFilter(_ rest: Substring) -> Bool {
+    /// | xargs cat`), whose output may be read on, are no such pipeline;
+    /// a close counts only past an opener (`before`, `opensNoGroup`).
+    static func pipesOnlyToTextFilter(_ rest: Substring, before: Substring? = nil) -> Bool {
         let (pipeline, after) = pipeline(rest)
-        guard closesGroup(after) == false else { return false }
+        guard before.map(opensNoGroup) == true || closesGroup(after) == false else { return false }
         guard let pipe = pipeline.firstIndex(of: "|") else { return true }
         let trimmed = pipeline[pipe...]
         return trimmed.dropFirst().split(separator: "|", omittingEmptySubsequences: false).allSatisfy { stage in

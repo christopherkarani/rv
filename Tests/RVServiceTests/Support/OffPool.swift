@@ -1,4 +1,5 @@
 import Foundation
+@testable import RVService
 
 /// Runs blocking work (a socket read, a semaphore wait, a sleep) on a thread
 /// of its own and suspends the calling task until it finishes.
@@ -19,4 +20,18 @@ func offPool<T: Sendable, E: Error>(
         }
     }
     return try result.get()
+}
+
+/// Runs `body` on a `HookLane` of its own, as rvd's transports serve a
+/// frame (`UnixFrameTransport`, `UnixSocketListener`, `XPCListener`), and
+/// returns its value with the moment it finished there. A test that
+/// measures rvd's answer reads that moment, not when its own task, back on
+/// a busy cooperative pool, got to look.
+func servedOnALane<T: Sendable>(
+    _ body: @escaping @Sendable () async -> T
+) async -> (value: T, finishedAt: ContinuousClock.Instant) {
+    await Task(executorPreference: HookLane("rv.test.serve")) {
+        let value = await body()
+        return (value, ContinuousClock.now)
+    }.value
 }
