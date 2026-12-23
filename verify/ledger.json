@@ -257,6 +257,10 @@
         "Sources/RVHistory/ConfigChangeAudit.swift",
         "Sources/RVCLI/OwnerConfirmation.swift",
         "Sources/RVCLI/DaemonDownOwnerConfirmation.swift",
+        "Sources/RVCLI/LoosenRoute.swift",
+        "Sources/RVCLI/Shapes/**",
+        "Sources/RVCLI/AllowlistCommand.swift",
+        "Sources/RVCLI/Commands/SafetyCommand.swift",
         "Sources/RVCLI/Keys/KeySwap.swift",
         "Scripts/gate-change-proof.py"
       ],

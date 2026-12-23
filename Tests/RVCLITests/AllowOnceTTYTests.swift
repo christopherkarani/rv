@@ -589,14 +589,13 @@ struct OperatorHomeStoreTests {
         #expect(store.baseDirectory.path.contains("rv-allow-once-nohome") == false)
     }
 
-    @Test func allowlistCLI_emptyHOME_isAbsence() {
-        #expect(AllowlistCLI.home(from: [:]) == nil)
-        #expect(AllowlistCLI.home(from: ["HOME": ""]) == nil)
-        #expect(throws: ExitCode(1)) {
-            try AllowlistCLI.requireHome(from: [:])
-        }
-        #expect(throws: ExitCode(1)) {
-            try AllowlistCLI.requireHome(from: ["HOME": ""])
+    @Test(arguments: [[:], ["HOME": ""]])
+    func allowlistCLI_emptyHOME_isAbsence(environment: [String: String]) async throws {
+        try await withCLIProcess(environment: environment) {
+            #expect(World.current().home == nil)
+            #expect(throws: Stop.homeMissing) { try World.current().requireHome() }
+            let list = try AllowlistList.parse([])
+            await #expect(throws: ExitCode(1)) { try await list.run() }
         }
     }
 
