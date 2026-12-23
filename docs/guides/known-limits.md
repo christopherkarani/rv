@@ -471,6 +471,35 @@ characters where it may run, such as a long JSON body given to `curl
   an agent rv is not wired into, or a switch written in a variable rv has no
   value for.
 
+## What `rv undo` keeps
+
+Before an agent's command runs, rv copies the files it deletes or writes
+over, in the project and outside it, and the unsaved work a git command
+throws away. When the command does not say which files those are (an inline
+program, `xargs rm`, a name in a variable), rv copies all of the project's
+unsaved work. `rv undo` puts everything one command took back together; a
+file the agent has written since stays beside it as `notes.txt.from-agent`.
+Copies stay on your machine for 7 days. There is no copy of:
+
+- **What a program does that its command line does not say**: `sh
+  ./cleanup.sh`, `node wipe.js`, `npm run clean`, `make clean`, a code
+  formatter, `ffmpeg … out.mp4`, `gcc -o app`.
+- **Edits by the agent's own file tools.** In Claude Code, `/rewind` takes
+  those back.
+- **Secret files.** rv never makes a second copy of one.
+- **Folders outside the project**: a move over one, an archive unpacked into
+  one, `git worktree remove --force ../other`. Single files out there are
+  copied.
+- **Folders that are made again** (`node_modules`, `.build`, `.venv`, …), and
+  the system's temp folders.
+- **More than fits**: over 256 MB or 20,000 files, or more than rv can copy
+  in 1.5 seconds. The command runs, and `rv undo` says why nothing was kept.
+  While `rvd` is down that is about half a second.
+- **A dropped stash.** git prints its id, and `git stash apply <id>` brings
+  it back for about two weeks.
+- **Anything that is not a file here**: pushes, API calls, uploads,
+  databases.
+
 ## The audit log
 
 - **The chain is unkeyed.** A process running as you can rewrite the

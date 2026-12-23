@@ -609,18 +609,17 @@ public struct GatedEvaluate: Sendable {
         }
         // Doctor's proof call stays guarding under `rv observe on` (bound here).
         let proofCall = HookProofGate.quiet
-        let (screened, safety, guardMode, offloaded, observesAll) = await JudgeOffload.run { [self] in
+        let (screened, safety, guardMode, offloaded, observesAll, copies) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
+            let written = request.literalsResolved(home)
             var effects: [GatedEffect] = []
             let result = HookCutoff.passed ? HookCutoff.result : HookTiming.measure(.policy) {
-                evaluateWithSemantics(
-                    request.literalsResolved(home), cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects
-                )
+                evaluateWithSemantics(written, cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects)
             }
             let screened = HookCutoff.passed ? Posture.enforced(HookCutoff.result) : HookTiming.measure(.screen) {
                 posture(
                     result,
-                    door: .shell(request.literalsResolved(home), inputs: gathered, isPeek: isPeek),
+                    door: .shell(written, inputs: gathered, isPeek: isPeek),
                     guardMode: gathered.guardMode,
                     cwd: cwd,
                     home: home,
@@ -628,7 +627,9 @@ public struct GatedEvaluate: Sendable {
                     effects: &effects
                 )
             }
-            return (screened, gathered.store.safety, gathered.guardMode, effects, gathered.observesAll)
+            let copies = CommandCopies(
+                written.command, sentAs: request.command, cwd: cwd, home: home, host: host, isPeek: isPeek || proofCall)
+            return (screened, gathered.store.safety, gathered.guardMode, effects, gathered.observesAll, copies)
         }
         var effects = offloaded
         let candidate: EvaluationResult
@@ -644,12 +645,6 @@ public struct GatedEvaluate: Sendable {
             // timeout deny.
             var recordsDenial = false
             if verb.recordsDenial, case .deny = unfloored.decision { recordsDenial = true }
-            // A would-be stop that runs keeps a copy first, outside the project too.
-            if recordsDenial, let keep = UndoHookPoint.request(
-                for: unfloored, command: request.command, cwd: cwd, host: host, reason: .watched, outside: true,
-                keptFirst: guardMode == .enforce) {
-                effects.append(.keepCopy(keep))
-            }
             // The packs-only floor turns an unscored allow (no bundle, or a
             // judge that is unavailable) indeterminate, as enforce does. Apply
             // always records what enforce would refuse, so it floors here; a
@@ -658,6 +653,8 @@ public struct GatedEvaluate: Sendable {
             let floored = verb.recordsDenial && basis == .packsOnly
                 ? JudgeRuntime.packsOnlyFloor(unfloored, command: request.command)
                 : unfloored
+            // What runs keeps a copy first of what it deletes or writes over.
+            effects += copies?.effects(running: floored, isLean: guardMode == .enforce) ?? []
             if verb.recordsDenial, case .indeterminate = floored.decision, let row = Self.denialRow(
                 for: floored, path: nil, host: host, tool: tool, now: now, observed: true,
                 wouldBe: Self.ledgerWouldBe(HookAuthorization.project(result: floored, cwd: cwd)),
@@ -708,16 +705,14 @@ public struct GatedEvaluate: Sendable {
            let ran = Self.askRanWithWayBack(
                finished, request: request, cwd: cwd, home: home, host: host, tool: tool, now: now)
         {
-            effects.append(contentsOf: ran.rows)
+            effects += ran.rows + (copies?.effects(for: finished, reason: .asked, kept: .gitWork) ?? [])
             return Decided(
                 result: ran.result, effects: effects,
                 disposition: .enforceBranch(configured: guardMode, floor: .none, finished: ran.result))
         }
-        // An unlock lets a stop through: keep a copy first.
-        if verb == .apply, override == .allowOnce, let keep = UndoHookPoint.request(
-            for: candidate, command: request.command, cwd: cwd, host: host, reason: .unlocked
-        ) {
-            effects.append(.keepCopy(keep))
+        if finished.decision == .allow {
+            let isUnlocked = override == .allowOnce || override == .allowlist
+            effects += copies?.effects(for: candidate, reason: isUnlocked ? .unlocked : .allowed) ?? []
         }
         // On the task, after the offload (`HookDeadline.current` is
         // task-local). Checked on every apply, allow included: past the
@@ -740,8 +735,8 @@ public struct GatedEvaluate: Sendable {
         return Self.lettingRun(Decided(
             result: finished, effects: effects,
             disposition: .enforceBranch(configured: guardMode, floor: floor, finished: finished)),
-            observesAll: observesAll && verb == .apply && proofCall == false,
-            request: request, cwd: cwd, host: host, tool: tool, now: now)
+            observesAll: observesAll && verb == .apply && proofCall == false, copies: copies,
+            cwd: cwd, host: host, tool: tool, now: now)
     }
 
     /// The run of an ask-tier stop (`AskTier.ask`) on an agent with no
@@ -755,8 +750,7 @@ public struct GatedEvaluate: Sendable {
         guard AgentPromptContext.current == AgentPrompt.none, case .deny = finished.decision,
               HookAuthorization.project(result: finished, cwd: cwd) == .ask, AskTier.of(finished) == .ask,
               HookDeadline.permitsSideEffects(), let home,
-              let keep = UndoHookPoint.request(
-                  for: finished, command: request.command, cwd: cwd, host: host, reason: .asked),
+              let keep = UndoHookPoint.request(for: finished, command: request.command, cwd: cwd, host: host),
               UndoHookPoint.keepsTheRightRepository(keep, command: request.command),
               UndoHookPoint.keepWholly(keep, home: home)
         else { return nil }

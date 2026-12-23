@@ -112,7 +112,7 @@ func gitWords(_ text: String, dropRedirects: Bool = true) -> [String] {
     return words
 }
 
-private func parseGitInvocation(
+func parseGitInvocation(
     _ words: [String],
     context: GitAnalysisContext,
     dropPlumbing: Bool
@@ -185,7 +185,9 @@ private func parseGitInvocation(
     }
 }
 
-private func consumeGitGlobal(_ tokens: [String], at index: Int) -> Int? {
+/// The index after the global option at `index` and its value, or nil when
+/// rv doesn't know the option.
+func consumeGitGlobal(_ tokens: [String], at index: Int) -> Int? {
     let token = tokens[index]
     if gitGlobalFlags.contains(token) {
         return index + 1

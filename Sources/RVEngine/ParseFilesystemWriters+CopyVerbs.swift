@@ -191,6 +191,7 @@ func parseCp(_ argv: Argv) -> ParsedFilesystemCommand? {
         conflictedShorts: ["S"]
     )
     var dests: [String] = []
+    var sources: [String] = []
     if scan.failed == false, scan.sawHelp == false {
         dests += scan.candidates
         dests += targetDirs
@@ -202,8 +203,9 @@ func parseCp(_ argv: Argv) -> ParsedFilesystemCommand? {
         {
             dests.append(last)
         }
+        sources = hasOverride ? scan.operands : Array(scan.operands.dropLast())
     }
-    return writerParsed(operation: .overwrite, paths: dests)
+    return writerParsed(operation: .overwrite, paths: dests, sources: sources)
 }
 
 func parseCp(_ args: [String]) -> ParsedFilesystemCommand? {
@@ -303,7 +305,8 @@ func parseInstall(_ argv: Argv) -> ParsedFilesystemCommand? {
     if scan.sawHelp == false {
         dests += dValues
     }
-    return writerParsed(operation: directoryMode ? .create : .overwrite, paths: dests)
+    return writerParsed(
+        operation: directoryMode ? .create : .overwrite, paths: dests, sources: directoryMode ? [] : scan.operands)
 }
 
 // BSD values (`-B` suffix, `-D` destdir collected by pre-scan, `-f` flags,
@@ -364,7 +367,7 @@ func parseLn(_ argv: Argv) -> ParsedFilesystemCommand? {
             dests += hasOverride || scan.operands.count == 1 ? scan.operands : Array(scan.operands.dropLast())
         }
     }
-    return writerParsed(operation: .create, paths: dests)
+    return writerParsed(operation: .create, paths: dests, sources: scan.operands)
 }
 
 func parseLn(_ args: [String]) -> ParsedFilesystemCommand? {
@@ -410,16 +413,16 @@ func parseRsync(_ argv: Argv) -> ParsedFilesystemCommand? {
     }
     guard let last = scan.operands.last else { return writerParsed(operation: .overwrite, paths: writes) }
     let isLocal = isRemoteForRsync(last) == false
+    let sources = scan.operands.dropLast().filter { isRemoteForRsync($0) == false }
     if isLocal, scan.bareLongHits.isDisjoint(with: rsyncDeletingLongs) == false {
         return ParsedFilesystemCommand(
-            operation: .delete, paths: writes + [last], recursive: true, force: true, mode: nil)
+            operation: .delete, paths: writes + [last], recursive: true, force: true, mode: nil, sources: sources)
     }
     let destination = isLocal ? last : unboundedWriteSentinel
-    let sources = scan.operands.dropLast().filter { isRemoteForRsync($0) == false }
     if scan.bareLongHits.contains("remove-source-files"), sources.isEmpty == false {
-        return writerParsed(operation: .move, paths: writes + sources + [destination])
+        return writerParsed(operation: .move, paths: writes + sources + [destination], sources: sources)
     }
-    return writerParsed(operation: .overwrite, paths: writes + [destination])
+    return writerParsed(operation: .overwrite, paths: writes + [destination], sources: sources)
 }
 
 /// Every flag that makes rsync remove what the destination has and the

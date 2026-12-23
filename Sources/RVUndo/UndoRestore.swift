@@ -9,9 +9,11 @@ import Foundation
 public enum UndoRestoreOutcome: Sendable, Equatable {
     /// The kept HEAD on a new branch, unsaved changes applied on top.
     case branch(String)
-    /// Files put back where nothing is now; `leftInPlace` already existed
-    /// and were left alone (their copy stays in the store).
-    case files(restored: Int, leftInPlace: [String])
+    /// Files put back where they were, `swapped` in place of what the
+    /// command wrote there (renamed beside it); `leftInPlace` are there
+    /// again with other content and were left alone (their copy stays in
+    /// the store).
+    case files(restored: Int, leftInPlace: [String], swapped: [UndoPutBack] = [])
     /// Files outside the repository put back where they were; the agent's
     /// version of each, when one was there, renamed beside it.
     case putBack([UndoPutBack])
@@ -71,9 +73,9 @@ public enum UndoRestore {
         case .git:
             guard let kept = manifest.git else { throw .nothingKept }
             guard let git else { throw .gitUnavailable }
-            return .branch(try restoreGit(
-                kept, objects: store.objectsDirectory(of: manifest.id).path, root: manifest.repoRoot, git: git,
-                now: now, timeZone: timeZone))
+            return try restoreGit(
+                kept, copy: store.root.appendingPathComponent(manifest.id).path, root: manifest.repoRoot, git: git,
+                now: now, timeZone: timeZone)
         case .files:
             return try restoreFiles(manifest, from: store)
         case .outside:
@@ -89,7 +91,7 @@ public enum UndoRestore {
         guard manifest.schema == UndoManifest.schema, UndoStore.isID(manifest.id) else { return false }
         if manifest.kind == .outside {
             // Outside copies: no repository, no git, plain absolute paths.
-            return manifest.repoRoot.isEmpty && manifest.git == nil
+            return manifest.repoRoot.isEmpty && manifest.git == nil && manifest.replaced == nil
                 && manifest.paths.allSatisfy(UndoOutside.isPlainAbsolutePath)
         }
         guard manifest.repoRoot.hasPrefix("/")
@@ -99,6 +101,7 @@ public enum UndoRestore {
             else { return false }
         }
         return manifest.paths.allSatisfy(isPlainRelativePath)
+            && (manifest.replaced ?? []).allSatisfy(isPlainRelativePath)
     }
 
     static func isPlainRelativePath(_ path: String) -> Bool {
@@ -125,9 +128,12 @@ public enum UndoRestore {
         return "rv/restore-" + formatter.string(from: date)
     }
 
+    /// The copy's unsaved work on a new branch. Where git can't switch to
+    /// one, because the project has other unsaved work, file by file on the
+    /// branch it is on (`restoreTracked`).
     private static func restoreGit(
-        _ kept: UndoManifest.Git, objects: String, root: String, git: URL, now: Date, timeZone: TimeZone
-    ) throws(UndoRestoreRefusal) -> String {
+        _ kept: UndoManifest.Git, copy: String, root: String, git: URL, now: Date, timeZone: TimeZone
+    ) throws(UndoRestoreRefusal) -> UndoRestoreOutcome {
         // The person's own git (their global config, so LFS and smudge
         // filters work), hooks still off, pinned to this repository.
         let runner = UndoGit(executable: git, repository: root, deadline: .now + .seconds(60), mode: .person)
@@ -141,12 +147,15 @@ public enum UndoRestore {
         guard (try? runner.text(["cat-file", "-e", kept.head + "^{commit}"])) != nil else {
             throw .gitFailed("the kept commit is gone")
         }
-        guard try text(["status", "--porcelain", "--untracked-files=no"]).isEmpty else { throw .unsavedChanges }
+        let isClean = try text(["status", "--porcelain", "--untracked-files=no"]).isEmpty
+        let isHere = kept.stash != nil && (try? runner.text(["rev-parse", "HEAD"])) == kept.head
+        // The files alone are only half of a commit that moved.
+        guard isClean || isHere else { throw .unsavedChanges }
         if let stash = kept.stash {
             // The objects rv made are in its store: they go into the
             // repository first (only ones it lacks), so what is restored
             // stays whole after the copy is pruned.
-            try copyObjects(from: objects, into: root)
+            try copyObjects(from: copy + "/" + UndoStore.objectsName, into: root)
             guard (try? runner.text(["rev-list", "--objects", "--missing=error", stash, "--not", kept.head])) != nil
             else { throw .gitFailed("the kept commit is gone") }
         }
@@ -157,13 +166,15 @@ public enum UndoRestore {
             branch = "\(base)-\(suffix)"
             suffix += 1
         }
-        _ = try text(["switch", "-q", "-c", branch, kept.head])
-        if let stash = kept.stash {
-            if (try? runner.text(["stash", "apply", "-q", "--index", stash])) == nil {
+        if isClean, (try? runner.text(["switch", "-q", "-c", branch, kept.head])) != nil {
+            if let stash = kept.stash, (try? runner.text(["stash", "apply", "-q", "--index", stash])) == nil {
                 _ = try text(["stash", "apply", "-q", stash])
             }
+            return .branch(branch)
         }
-        return branch
+        // git also switches no branch in the middle of a merge or a rebase.
+        guard let stash = kept.stash, isHere else { throw .gitFailed("switch") }
+        return try restoreTracked(stash, copy: copy, root: root, runner: runner)
     }
 
     /// Copies the loose objects of a git copy (`xx/<rest>`, both hex) into
@@ -217,58 +228,5 @@ public enum UndoRestore {
 
     private static func isHex(_ text: String, count: Int) -> Bool {
         text.utf8.count == count && text.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
-    }
-
-    private static func restoreFiles(_ manifest: UndoManifest, from store: UndoStore)
-        throws(UndoRestoreRefusal) -> UndoRestoreOutcome {
-        do throws(UndoSkip) {
-            let data = try UndoTree.openDirectory(store.dataDirectory(of: manifest).path)
-            let root = try UndoTree.openDirectory(manifest.repoRoot)
-            var restored = 0
-            var leftInPlace: [String] = []
-            // Nothing inside a `.git` folder is ever put back, at any depth:
-            // the store is the person's to write, so anyone running as them
-            // could have planted a hook there.
-            let budget = UndoBudget(
-                maxBytes: .max, maxEntries: .max, deadline: .now + .seconds(600),
-                isSecret: { shown in isPlainRelativePath(shown) == false }, clones: true)
-            for shown in manifest.paths {
-                let components = shown.split(separator: "/").map(String.init)
-                guard isPlainRelativePath(shown), let name = components.last else { continue }
-                let from = try openChain(components.dropLast(), under: data, create: false, shown: shown)
-                let to = try openChain(components.dropLast(), under: root, create: true, shown: shown)
-                if UndoTree.exists(name, in: to) {
-                    leftInPlace.append(shown)
-                    continue
-                }
-                var secrets: [String] = []
-                restored += try UndoTree.copy(name, from: from, to: to, shown: shown, budget: budget, secrets: &secrets).files
-            }
-            return .files(restored: restored, leftInPlace: leftInPlace)
-        } catch {
-            throw .io(error.note)
-        }
-    }
-
-    /// Opens (or, in the repository, makes with the usual permissions)
-    /// each directory in turn, never through a link.
-    private static func openChain(
-        _ components: ArraySlice<String>, under root: borrowing UndoFD, create: Bool, shown: String
-    ) throws(UndoSkip) -> UndoFD {
-        var current = dup(root.raw)
-        guard current >= 0 else { throw .io(shown, errno: errno) }
-        for component in components {
-            if create, mkdirat(current, component, 0o777) != 0, errno != EEXIST {
-                let code = errno
-                close(current)
-                throw .io(shown, errno: code)
-            }
-            let next = openat(current, component, UndoTree.directoryFlags)
-            let code = errno
-            close(current)
-            guard next >= 0 else { throw .io(shown, errno: code) }
-            current = next
-        }
-        return UndoFD(current)
     }
 }

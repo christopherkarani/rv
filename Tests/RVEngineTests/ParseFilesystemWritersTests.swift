@@ -779,6 +779,26 @@ struct ParseNewWriterVerbsTests {
         #expect(parseWget(["-e", "-O", "http://h/y"]) == nil)
     }
 
+    @Test("sort, sponge and patch write the file they are given", arguments: [
+        (["sort", "-u", "a", "-o", "a"], ["a"]), (["sort", "-t", "o", "--output=/tmp/x", "a"], ["/tmp/x"]),
+        (["sponge", "/tmp/x"], ["/tmp/x"]), (["patch", "a", "p.diff"], ["a"]),
+        // The operand may be the file, or a patch fed in with `<`.
+        (["patch", "-p1", "/etc/hosts"], [".", "/etc/hosts"]), (["patch", "-p1", "-i", "p.diff"], ["."]),
+        (["patch", "-d", "/etc", "-p1", "hosts"], ["/etc", "/etc/hosts"]), (["patch", "--dir=/etc", "hosts", "p"], ["/etc/hosts"]),
+        (["patch", "-o", "/tmp/x", "a", "p.diff"], ["/tmp/x"]),
+    ])
+    func rewritingVerbs(_ words: [String], _ paths: [String]) {
+        expectWriterParsed(parseFilesystemCommand(words), "overwrite", paths: paths)
+    }
+
+    @Test("sort without -o and a dry run of patch write nothing", arguments: [
+        ["sort", "-k", "2", "a"], ["sort", "-o", "-"], ["patch", "--dry-run", "-p1", "p.diff"], ["patch", "-C", "-p1", "p.diff"],
+        ["patch", "--version"], ["sponge"],
+    ])
+    func rewritingVerbsThatOnlyPrint(_ words: [String]) {
+        #expect(parseFilesystemCommand(words) == nil)
+    }
+
     @Test func iconv_outputOnly() {
         expectWriterParsed(
             parseIconv(["-f", "UTF-8", "-t", "UTF-8", "a", "-o", "/tmp/x"]),

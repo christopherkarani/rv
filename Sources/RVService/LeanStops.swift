@@ -58,7 +58,7 @@ enum LeanStops {
     /// home and outside the temp folders, and nothing in the command
     /// deletes (`mv ~/proj /tmp/x && rm -rf /tmp/x` and `mv ~/proj ./build
     /// && rm -rf build` stay stopped). A rename loses nothing; a file it
-    /// replaces is copied first (`UndoPlan.outsideTarget`).
+    /// replaces is copied first (`CommandCopies`).
     static let movesWithinHomeRules: Set<RuleID> = [
         RuleID(pack: .coreFilesystem, pattern: "mv-sensitive-source-root-home"),
     ]

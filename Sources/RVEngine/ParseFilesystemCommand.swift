@@ -6,6 +6,10 @@ struct ParsedFilesystemCommand {
     var recursive: Bool
     var force: Bool
     var mode: String?
+    /// What a copy, link or sync puts at its destination, as written: in a
+    /// folder each keeps its own name. Only the undo copy needs it
+    /// (`CommandLosses`); no verdict reads it.
+    var sources: [String] = []
 }
 
 enum FilesystemOperation {
@@ -64,6 +68,12 @@ private func parseFilesystemVerb(_ argv: Argv) -> ParsedFilesystemCommand? {
         return parseUnzip(argv)
     case "split":
         return parseSplit(argv)
+    case "sort", "gsort":
+        return parseSort(argv)
+    case "sponge":
+        return parseSponge(argv)
+    case "patch", "gpatch":
+        return parsePatch(argv)
     case "sed", "gsed":
         return parseSed(argv)
     case "sqlite3":

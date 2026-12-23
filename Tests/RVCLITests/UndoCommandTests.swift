@@ -18,6 +18,10 @@ struct UndoCommandTests {
             paths: [], tally: tally, notes: notes)
     }
 
+    static func moment(_ kind: UndoManifest.Kind, tally: UndoTally, notes: [String] = []) -> UndoMoment {
+        UndoMoment.all(in: [manifest(kind, tally: tally, notes: notes)])[0]
+    }
+
     var screen: UndoScreen {
         var screen = UndoScreen(palette: colorOffPalette, home: "/Users/chris")
         screen.timeZone = Self.utc
@@ -32,7 +36,7 @@ struct UndoCommandTests {
         tally.files = 14
         tally.bytes = 86 * 1024
         tally.lines = nil
-        #expect(screen.summary(Self.manifest(.git, tally: tally)) == [
+        #expect(screen.summary(Self.moment(.git, tally: tally)) == [
             "",
             "  14:03  claude  git reset --hard origin/main   unlocked",
             "         ◆ rv kept a copy first: 14 files · 86 KB",
@@ -46,7 +50,7 @@ struct UndoCommandTests {
 
     @Test("a skipped copy says why")
     func skipped() {
-        let lines = screen.summary(Self.manifest(.skipped, tally: UndoTally(), notes: [UndoSkip.tooBig(bytes: 300 << 20).note]))
+        let lines = screen.summary(Self.moment(.skipped, tally: UndoTally(), notes: [UndoSkip.tooBig(bytes: 300 << 20).note]))
         #expect(lines[2] == "         ◆ rv kept no copy.")
         #expect(lines[3] == "         Too big to keep a copy (300 MB; the limit is 256 MB).")
     }
@@ -60,6 +64,43 @@ struct UndoCommandTests {
             "  Already there, so left alone: build.",
             "  Their copy is in ~/.config/rv/undo/20270115-140300-abcd/data.",
         ])
+        #expect(screen.restored(.files(restored: 0, leftInPlace: []), store: store, manifest: manifest)
+            == ["✓ Every file is as it was. Nothing to put back."])
+    }
+
+    @Test("files written over go back, and the agent's version is named")
+    func swapped() {
+        let store = UndoStore(root: URL(fileURLWithPath: "/s"))
+        let manifest = Self.manifest(.files, tally: UndoTally())
+        let one = [UndoPutBack(path: "src/main.py", beside: "main.py.from-agent")]
+        #expect(screen.restored(.files(restored: 1, leftInPlace: [], swapped: one), store: store, manifest: manifest) == [
+            "✓ Back, 1 file. Nothing was overwritten.", "  The agent's version is src/main.py.from-agent.",
+        ])
+        let many = (1...8).map { UndoPutBack(path: "f\($0)", beside: "f\($0).from-agent") }
+        #expect(screen.restored(.files(restored: 8, leftInPlace: [], swapped: many), store: store, manifest: manifest)[1]
+            == "  The agent's versions are f1.from-agent, f2.from-agent, f3.from-agent, f4.from-agent, "
+                + "f5.from-agent, f6.from-agent and 2 more.")
+    }
+
+    @Test("one command's copies are one moment: listed once, with all their files")
+    func oneMoment() {
+        var tracked = Self.manifest(.git, tally: UndoTally())
+        var files = Self.manifest(.files, tally: UndoTally())
+        var other = Self.manifest(.files, tally: UndoTally())
+        tracked.tally.files = 2
+        tracked.call = "c1"
+        files.id = "20270115-140300-beef"
+        files.tally.files = 3
+        files.paths = ["notes.txt"]
+        files.notes = ["Not copied: .env is a secrets file."]
+        files.call = "c1"
+        other.id = "20270115-140200-beef"
+        let moments = UndoMoment.all(in: [files, tracked, other])
+        #expect(moments.map { $0.copies.map(\.id) } == [[tracked.id, files.id], [other.id]])
+        #expect(screen.list(moments)[0].hasSuffix("5 files   \(tracked.id)"))
+        #expect(screen.summary(moments[0])[3] == "         Not copied: .env is a secrets file.")
+        #expect(screen.pickerItems(moments, now: Self.at)[0].search.hasSuffix(" notes.txt"))
+        #expect(screen.preview(moments[0]) == ["  ↶ notes.txt"])
     }
 
     @Test("text from the manifest cannot drive the terminal: controls and bidi marks are dropped")
@@ -67,10 +108,11 @@ struct UndoCommandTests {
         var manifest = Self.manifest(.skipped, tally: UndoTally(), notes: ["Too big\u{1B}[2J\u{9B}31m"])
         manifest.command = "rm -rf \u{202E}txt.exe\u{2066}\u{200B}\nbuild\r"
         manifest.host = "claude\u{07}"
-        let lines = screen.summary(manifest)
+        let moments = UndoMoment.all(in: [manifest])
+        let lines = screen.summary(moments[0])
         #expect(lines[1] == "  14:03  claude  rm -rf txt.exebuild   unlocked")
         #expect(lines[3] == "         Too big[2J31m")
-        #expect(screen.list([manifest]) == ["  14:03  claude  rm -rf txt.exebuild   no copy   20270115-140300-abcd"])
+        #expect(screen.list(moments) == ["  14:03  claude  rm -rf txt.exebuild   no copy   20270115-140300-abcd"])
         #expect(screen.restored(.files(restored: 1, leftInPlace: ["a\u{1B}]0;x\u{07}b"]), store: UndoStore(root: URL(fileURLWithPath: "/s")),
                                 manifest: manifest)[1] == "  Already there, so left alone: a]0;xb.")
     }
@@ -107,7 +149,8 @@ struct UndoCommandTests {
         files.paths = (1...8).map { "src/legacy/f\($0).swift" }
         var older = Self.manifest(.skipped, tally: UndoTally(), notes: ["Too big to keep a copy."])
         older.host = "codex"
-        let items = screen.pickerItems([files, older], now: Self.at.addingTimeInterval(240))
+        older.id = "20270115-140200-abcd"
+        let items = screen.pickerItems(UndoMoment.all(in: [files, older]), now: Self.at.addingTimeInterval(240))
         #expect(items.map(\.row) == [
             "4m   claude   rm -rf src/legacy              12 files",
             "4m   codex    git reset --hard origin/main   no copy",
@@ -128,7 +171,7 @@ struct UndoCommandTests {
     func needsTerminalWithSeveral() {
         var newer = Self.manifest(.files, tally: UndoTally())
         newer.id = "20270115-150000-beef"
-        let lines = screen.needsTerminal(others: [newer, Self.manifest(.git, tally: UndoTally())])
+        let lines = screen.needsTerminal(others: UndoMoment.all(in: [newer, Self.manifest(.git, tally: UndoTally())]))
         #expect(lines.first == "Restoring is the person's call, at a terminal.")
         #expect(lines.last == "> Restore one, in your terminal: rv undo 20270115-150000-beef")
         #expect(lines.contains { $0.hasSuffix("20270115-140300-abcd") })

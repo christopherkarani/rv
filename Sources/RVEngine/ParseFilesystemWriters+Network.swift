@@ -3,6 +3,10 @@ import RVDomain
 // Part of the filesystem-writer parsers. Soundness rules shared by every
 // writer parser live in the `ParseFilesystemWriters.swift` file header.
 
+/// The addresses in `args`. In a folder, a download is named after the last
+/// part of its address.
+private func addresses(_ args: [String]) -> [String] { args.filter { $0.contains("://") } }
+
 // MARK: - curl
 
 /// `curl` file destinations: `-o`/`--output`, `-O`/`--remote-name` /
@@ -125,7 +129,7 @@ func parseCurl(_ argv: Argv) -> ParsedFilesystemCommand? {
         }
     }
     dests.removeAll { $0 == "-" }
-    return writerParsed(operation: .overwrite, paths: dests)
+    return writerParsed(operation: .overwrite, paths: dests, sources: addresses(argv.args))
 }
 
 /// Joins a curl `-o`-family dest onto one --output-dir. Absolute dests
@@ -192,7 +196,7 @@ func parseWget(_ argv: Argv) -> ParsedFilesystemCommand? {
         skipShorts: ["e"],
         skipLongs: ["execute"]
     )
-    return writerParsed(operation: .overwrite, paths: dests)
+    return writerParsed(operation: .overwrite, paths: dests, sources: addresses(argv.args))
 }
 
 func parseWget(_ args: [String]) -> ParsedFilesystemCommand? {

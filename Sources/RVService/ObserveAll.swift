@@ -56,7 +56,7 @@ extension GatedEvaluate {
     /// with them), and a copy is kept first where rv knows how. Anything
     /// else is returned untouched.
     static func lettingRun(
-        _ decided: Decided, observesAll: Bool, request: EvaluationRequest, cwd: WorkingDirectory?,
+        _ decided: Decided, observesAll: Bool, copies: CommandCopies?, cwd: WorkingDirectory?,
         host: LedgerHost, tool: LedgerTool, now: Date
     ) -> Decided {
         guard observesAll, case .hook = host, decided.result.decision != .allow else { return decided }
@@ -68,10 +68,7 @@ extension GatedEvaluate {
             default: effect
             }
         }
-        if let keep = UndoHookPoint.request(
-            for: stop, command: request.command, cwd: cwd, host: host, reason: .watched, outside: true) {
-            effects.append(.keepCopy(keep))
-        }
+        effects += copies?.effects(for: stop, reason: .watched) ?? []
         let authorization = HookAuthorization.project(result: stop, cwd: cwd)
         if let row = denialRow(
             for: stop, path: nil, host: host, tool: tool, now: now, observed: true,

@@ -114,7 +114,8 @@ func parseDitto(_ argv: Argv) -> ParsedFilesystemCommand? {
         dests += scan.flagValues["keepBinariesList"] ?? []
         dests += scan.candidates
     }
-    return writerParsed(operation: .overwrite, paths: dests)
+    // It copies what is in a folder, never the folder itself: `src/`.
+    return writerParsed(operation: .overwrite, paths: dests, sources: scan.operands.dropLast().map { $0 + "/" })
 }
 
 func parseDitto(_ args: [String]) -> ParsedFilesystemCommand? {

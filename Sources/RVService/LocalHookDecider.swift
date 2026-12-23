@@ -109,7 +109,7 @@ package struct LocalHookDecider: Sendable {
     }
 
     /// The local verdict for one hook call. A final verdict's writes (judge
-    /// log, audit and denial rows, exemption audit) are done before it
+    /// log, audit and denial rows, exemption audit, undo copies) are done before it
     /// returns, exactly as rvd does them before it replies; an escalation
     /// writes nothing, so rvd's own evaluation writes each row once.
     /// `started` is when this process started work: every write ends by
@@ -229,6 +229,7 @@ package struct LocalHookDecider: Sendable {
         // as an agent's in `rv log` (20 Dec: 219 such rows); it stays out.
         let observedProof = HookProofGate.quiet && live.decisionRow?.wouldBe?.verdict == .denied
         if let row = live.decisionRow, hidden == false, observedProof == false { logDecision(row, deadline: deadline) }
+        UndoHookPoint.keepInTime(live.effects, home: home, deadline: deadline)
         return live.outcome
     }
 

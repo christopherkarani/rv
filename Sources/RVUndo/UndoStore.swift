@@ -30,6 +30,9 @@ public struct UndoManifest: Sendable, Equatable, Codable {
 
     public var schema: Int
     public var id: String
+    /// The hook call it was kept for: one command's copies go back together
+    /// (`UndoMoment`). Nil in copies made before it was kept.
+    public var call: String? = nil
     public var createdAt: Date
     public var host: String
     public var command: String
@@ -49,20 +52,24 @@ public struct UndoManifest: Sendable, Equatable, Codable {
     /// True for a copy kept before a command rv could not read
     /// (`UndoRequest.unread`). Nil in every other copy.
     public var unread: Bool? = nil
-    /// For an unread run's copy: what it holds, in one word, so an identical
-    /// earlier one is dropped (`UndoStore.removeSame`).
+    /// What the copy holds, in one word, so an identical earlier one is
+    /// dropped (`UndoStore.removeSame`). Nil in copies that are never.
     public var content: String? = nil
+    /// Of a file copy: the files the command wrote over, and folders where
+    /// it could write over any, each in `paths` or below one of them.
+    /// `rv undo` puts these back in their place and renames what is there;
+    /// everything else it only puts back where it is missing.
+    public var replaced: [String]? = nil
 }
 
 extension UndoManifest {
-    /// Whether `rv undo` run in `cwd` (inside `repository`, if any) offers
-    /// this copy: a repository's copies there, and a copy of files outside
-    /// any repository where the agent worked when it was made (or below
-    /// that folder, outside a repository). An older outside copy that
-    /// recorded no scope is offered only outside a repository.
+    /// Whether `rv undo` run in `cwd` (inside the project `repository`, if
+    /// any) offers this copy: a project's copies there, and a copy of files
+    /// outside any project where the agent worked when it was made (or below
+    /// that folder, outside a project). An older outside copy that recorded
+    /// no scope is offered only outside a project.
     public func isOffered(repository: String?, cwd: String) -> Bool {
-        if repoRoot.isEmpty == false { return repository != nil && repoRoot == repository }
-        guard let scope else { return repository == nil }
+        guard let scope = repoRoot.isEmpty ? scope : repoRoot else { return repository == nil }
         let here = UndoKeeper.realPath(repository ?? cwd) ?? (repository ?? cwd)
         if here == scope { return true }
         return repository == nil && here.hasPrefix(scope.hasSuffix("/") ? scope : scope + "/")
@@ -86,6 +93,8 @@ public struct UndoStore: Sendable {
     }
 
     static let manifestName = "manifest.json"
+    /// Room for `UndoLimits.maxEntries` paths.
+    static let maxManifestBytes = 8 * 1024 * 1024
     static let dataName = "data"
     static let objectsName = "objects"
 
@@ -120,6 +129,8 @@ public struct UndoStore: Sendable {
     }
 
     /// Writes the manifest last, owner-only, through the copy's descriptor.
+    /// It waits for the disk, but not for a command rv allows, which may
+    /// come many times a minute: a power cut then costs that copy.
     func writeManifest(_ manifest: UndoManifest, in copy: borrowing UndoFD) throws(UndoSkip) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -131,16 +142,27 @@ public struct UndoStore: Sendable {
         let file = UndoFD(fd)
         let raw = file.raw
         let written = data.withUnsafeBytes { write(raw, $0.baseAddress, $0.count) }
-        guard written == data.count, fsync(file.raw) == 0 else { throw .io(temp, errno: errno) }
+        guard written == data.count, manifest.reason == .allowed || fsync(file.raw) == 0
+        else { throw .io(temp, errno: errno) }
         guard renameat(copy.raw, temp, copy.raw, Self.manifestName) == 0 else { throw .io(temp, errno: errno) }
     }
 
     /// Every readable manifest, newest first.
-    public func list() -> [UndoManifest] {
+    public func list() -> [UndoManifest] { manifests(ids()) }
+
+    /// The newest `count`, by the time in their ids.
+    func newest(_ count: Int) -> [UndoManifest] { manifests(ids().suffix(count)) }
+
+    /// The copies' ids, oldest first.
+    private func ids() -> [String] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return [] }
+        return names.filter(Self.isID).sorted()
+    }
+
+    private func manifests(_ ids: some Sequence<String>) -> [UndoManifest] {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return names.filter(Self.isID).compactMap { id in
+        return ids.compactMap { id in
             let url = root.appendingPathComponent(id).appendingPathComponent(Self.manifestName)
             guard let data = try? Self.readOwnerOnly(url.path),
                 let manifest = try? decoder.decode(UndoManifest.self, from: data),
@@ -157,7 +179,7 @@ public struct UndoStore: Sendable {
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-            info.st_size <= 1024 * 1024
+            info.st_size <= maxManifestBytes
         else { throw UndoSkip.io(path, errno: EPERM) }
         return handle.readDataToEndOfFile()
     }
@@ -187,49 +209,52 @@ public struct UndoStore: Sendable {
     /// Skipped requests keep only their note; at most this many are kept.
     static let maxSkipped = 10
 
-    /// Removes the unread runs' copies that hold what `manifest`, a newer
-    /// one, holds: a hundred programs over the same unsaved work are one
-    /// copy. Never a copy kept before a destructive command.
+    /// Removes the copies that hold what `manifest`, a newer one, holds: a
+    /// hundred programs over the same unsaved work are one copy. Only
+    /// copies on its own shelf, so never one kept before a stop that ran in
+    /// favour of one that goes sooner. Of an unread run all are looked at,
+    /// of any other the last few: the hook waits for this.
     func removeSame(as manifest: UndoManifest, deadline: ContinuousClock.Instant?) {
-        guard manifest.unread == true, manifest.content != nil else { return }
-        for other in list() where other.id != manifest.id && other.unread == true && other.kind == manifest.kind
-            && other.repoRoot == manifest.repoRoot && other.content == manifest.content
+        guard manifest.content != nil else { return }
+        let others = manifest.shelf == .unread ? list() : newest(Self.lastFew)
+        for other in others where other.id != manifest.id && other.shelf == manifest.shelf && other.kind == manifest.kind
+            && other.repoRoot == manifest.repoRoot && other.scope == manifest.scope && other.content == manifest.content
         {
             remove(id: other.id, deadline: deadline)
         }
     }
 
-    /// An unread run's copy this young is never evicted: its command may
-    /// not have run yet.
-    static let unreadGrace: TimeInterval = 60
+    static let lastFew = 4
+
+    /// A copy this young, kept before a command nobody stopped, is never
+    /// evicted: its command may not have run yet.
+    static let runningGrace: TimeInterval = 60
 
     /// Which copies go, oldest first: expired ones, skipped notes past
     /// `maxSkipped`, then the oldest copies, of any kind, while the store
     /// holds more than `maxCopies` or `maxBytes` (git copies count the
-    /// bytes they put in their repository). Copies kept before commands rv
-    /// could not read are counted apart (`UndoLimits.unreadMaxCopies`,
-    /// `unreadMaxBytes`), so neither kind pushes out the other. Pure.
+    /// bytes they put in their repository). Each shelf is counted apart
+    /// (`UndoManifest.Shelf`), so none pushes out another. Pure.
     static func evictions(
         _ manifests: [UndoManifest], now: Date, retention: TimeInterval = UndoLimits.retention,
         maxCopies: Int = UndoLimits.storeMaxCopies, maxBytes: UInt64 = UndoLimits.storeMaxBytes
     ) -> [UndoManifest] {
-        let unread = manifests.filter { $0.unread == true }
-        guard unread.isEmpty else {
-            let others = evictions(
-                manifests.filter { $0.unread != true }, now: now, retention: retention, maxCopies: maxCopies,
-                maxBytes: maxBytes)
-            var plain = unread
-            for index in plain.indices { plain[index].unread = nil }
-            let going = Set(
-                evictions(
-                    plain, now: now, retention: retention, maxCopies: UndoLimits.unreadMaxCopies,
-                    maxBytes: UndoLimits.unreadMaxBytes
-                ).map(\.id))
-            return others + unread.sorted { $0.createdAt < $1.createdAt }.filter {
-                going.contains($0.id) && now.timeIntervalSince($0.createdAt) >= unreadGrace
-            }
+        func going(_ shelf: UndoManifest.Shelf, _ maxCopies: Int, _ maxBytes: UInt64) -> [UndoManifest] {
+            let own = manifests.filter { $0.shelf == shelf }.sorted { $0.createdAt > $1.createdAt }
+            // The hook prunes this shelf only once it is over: a quarter
+            // goes at a time, or every command after that would prune.
+            let staying = shelf == .allowed && own.count > maxCopies ? maxCopies * 3 / 4 : maxCopies
+            let going = evicted(own, now: now, retention: retention, maxCopies: staying, maxBytes: maxBytes)
+            return shelf == .stops ? going : going.filter { now.timeIntervalSince($0.createdAt) >= runningGrace }
         }
-        let newestFirst = manifests.sorted { $0.createdAt > $1.createdAt }
+        return going(.stops, maxCopies, maxBytes)
+            + going(.unread, UndoLimits.unreadMaxCopies, UndoLimits.unreadMaxBytes)
+            + going(.allowed, UndoLimits.allowedMaxCopies, UndoLimits.allowedMaxBytes)
+    }
+
+    private static func evicted(
+        _ newestFirst: [UndoManifest], now: Date, retention: TimeInterval, maxCopies: Int, maxBytes: UInt64
+    ) -> [UndoManifest] {
         var going = Set<String>()
         for manifest in newestFirst where now.timeIntervalSince(manifest.createdAt) > retention {
             going.insert(manifest.id)
@@ -238,21 +263,49 @@ public struct UndoStore: Sendable {
             .dropFirst(maxSkipped) {
             going.insert(manifest.id)
         }
-        var staying = newestFirst.filter { going.contains($0.id) == false }
+        let between = betweenTwo(newestFirst)
+        let left = newestFirst.filter { going.contains($0.id) == false }
+        var staying = left.filter { between.contains($0.id) == false } + left.filter { between.contains($0.id) }
         var bytes = staying.reduce(UInt64(0)) { $0 + $1.storedBytes }
-        // Too many: the oldest goes, whatever its kind. Too big: the oldest
+        // Too many: the last goes, whatever its kind. Too big: the last
         // that holds bytes goes (an empty one would not help).
-        while staying.count > maxCopies, let oldest = staying.popLast() {
-            going.insert(oldest.id)
-            bytes -= oldest.storedBytes
+        while staying.count > maxCopies, let last = staying.popLast() {
+            going.insert(last.id)
+            bytes -= last.storedBytes
         }
         while bytes > maxBytes, let index = staying.lastIndex(where: { $0.storedBytes > 0 }) {
-            let oldest = staying.remove(at: index)
-            going.insert(oldest.id)
-            bytes -= oldest.storedBytes
+            let last = staying.remove(at: index)
+            going.insert(last.id)
+            bytes -= last.storedBytes
         }
         return newestFirst.reversed().filter { going.contains($0.id) }
     }
+
+    /// Copies of files kept again and again (a log, a file edited all day)
+    /// that are neither the first nor the last of them: those two say what
+    /// the files were before the agent began and before its last command.
+    private static func betweenTwo(_ newestFirst: [UndoManifest]) -> Set<String> {
+        var again: [[String]: [String]] = [:]
+        for manifest in newestFirst where manifest.shelf == .allowed && manifest.kind != .skipped {
+            again[[manifest.repoRoot] + manifest.paths, default: []].append(manifest.id)
+        }
+        return Set(again.values.flatMap { $0.dropFirst().dropLast() })
+    }
+
+    /// Whether the hook should prune after keeping `manifest`. Not after a
+    /// small copy before a command rv allows: reading every manifest each
+    /// time would cost more than the copy did. Then only once the store
+    /// holds more than all shelves may, or a copy past its time.
+    func needsPruning(after manifest: UndoManifest, now: Date) -> Bool {
+        if manifest.notes == [UndoOutside.nothingReplacedNote] { return false }
+        guard manifest.shelf == .allowed, manifest.tally.bytes < Self.smallCopy else { return true }
+        let ids = ids()
+        let room = UndoLimits.storeMaxCopies + UndoLimits.unreadMaxCopies + UndoLimits.allowedMaxCopies
+        guard ids.count <= room, let oldest = ids.first else { return ids.isEmpty == false }
+        return oldest < Self.makeID(now: now.addingTimeInterval(-UndoLimits.retention))
+    }
+
+    static let smallCopy: UInt64 = 1024 * 1024
 
     /// Removes what `evictions` names, oldest first, and leftovers: copies
     /// a crash left without a manifest once they are an hour old, and the
@@ -304,9 +357,27 @@ public struct UndoStore: Sendable {
 }
 
 extension UndoManifest {
+    /// Copies counted apart in the store, so that a kind made all day never
+    /// pushes out one made before a stop.
+    enum Shelf {
+        /// Kept before a command rv would have stopped.
+        case stops
+        /// Kept before a command rv could not read (`unread`).
+        case unread
+        /// Kept before a command rv allows.
+        case allowed
+    }
+
+    var shelf: Shelf {
+        if unread == true { return .unread }
+        return reason == .allowed ? .allowed : .stops
+    }
+
     /// Bytes this copy holds in the store (for a git copy, the bytes it
-    /// handed git, an upper bound on its compressed objects).
-    var storedBytes: UInt64 { kind == .skipped ? 0 : tally.bytes }
+    /// handed git, an upper bound on its compressed objects). Capped: any
+    /// process running as the person can write the number, and rvd adds
+    /// them up.
+    var storedBytes: UInt64 { kind == .skipped ? 0 : min(tally.bytes, UndoLimits.storeMaxBytes * 2) }
 }
 
 /// Text from a manifest, which any process running as the person can

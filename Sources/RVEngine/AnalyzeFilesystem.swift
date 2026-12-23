@@ -113,6 +113,36 @@ func parseFilesystemSegments(
     assignmentValues: [String] = [],
     commandWords: Set<String>? = nil
 ) -> [FilesystemAction] {
+    readFilesystemSegments(
+        view, context: context, assignmentValues: assignmentValues, commandWords: commandWords
+    ).compactMap(\.action)
+}
+
+/// One chain segment read as a filesystem command: its action, and what the
+/// action leaves out.
+struct FilesystemSegment {
+    /// Nil when no parser claims the segment (another program, an option
+    /// its parser does not know).
+    var action: FilesystemAction?
+    /// The segment as written: `sudo find . -exec rm {} +`.
+    var whole: String
+    /// Its words, its wrappers peeled: `rm`, `.`.
+    var words: [String]
+    /// What a copy, link or sync puts at its destination
+    /// (`ParsedFilesystemCommand.sources`), placed in the segment's folder.
+    var sources: [FilesystemTarget] = []
+    /// The folder the segment runs in, for reading more of its words.
+    var context: FilesystemAnalysisContext
+}
+
+/// Every chain segment, in order, with the action `parseFilesystemSegments`
+/// reads from it.
+func readFilesystemSegments(
+    _ view: String,
+    context: FilesystemAnalysisContext,
+    assignmentValues: [String] = [],
+    commandWords: Set<String>? = nil
+) -> [FilesystemSegment] {
     // Straight-line `cd`/`pushd`/`popd` tracking: each segment parses
     // against the pre-segment cwd, then updates the tracker for later
     // segments, so `cd /tmp && touch evil` resolves `evil` outside.
@@ -120,7 +150,7 @@ func parseFilesystemSegments(
         working: context.workingDirectory?.rawValue,
         home: context.homeDirectory?.rawValue
     )
-    var actions: [FilesystemAction] = []
+    var read: [FilesystemSegment] = []
     let segments = splitSegments(view).flatMap { piece -> [String] in
         // Inner/grouping prefixes never passed through matching, so their
         // provenance is intact: a substitution-carrying VALUE is not a
@@ -139,7 +169,7 @@ func parseFilesystemSegments(
     // C-F7). The threaded budget tells them apart: each collected value
     // excuses at most one bare segment, inners already being siblings.
     var budget = assignmentValues
-    let claimed = segments.flatMap(peeledSegments).filter { segment in
+    let claimed = segments.flatMap { whole in peeledSegments(whole).map { (whole, $0) } }.filter { _, segment in
         guard isBareSubstitution(segment),
             let match = budget.firstIndex(where: { assignmentValueMatches($0, segment) })
         else {
@@ -148,15 +178,19 @@ func parseFilesystemSegments(
         budget.remove(at: match)
         return false
     }
-    for segment in claimed {
+    for (whole, segment) in claimed {
         let tokens = tokenizeFilesystemWords(segment)
         var segmentContext = context
         segmentContext.workingDirectory = tracker.working.flatMap(WorkingDirectory.init(validating:))
         if let parsed = parseFilesystemCommand(tokens),
             let action = filesystemAction(parsed: parsed, context: segmentContext)
         {
-            actions.append(
-                claimDynamicVerb(action, tokens: tokens, context: segmentContext, commandWords: commandWords))
+            read.append(FilesystemSegment(
+                action: claimDynamicVerb(
+                    action, tokens: tokens, context: segmentContext, commandWords: commandWords),
+                whole: whole, words: tokens,
+                sources: parsed.sources.map { classifyFilesystemTarget($0, context: segmentContext) },
+                context: segmentContext))
         } else if let head = tokens.first,
             isDynamicToken(head) || isGlobBraceHead(head),
             commandWords?.contains(head) != false,
@@ -170,11 +204,14 @@ func parseFilesystemSegments(
             // allow. Home-alias heads (`$HOME/bin/tool`) expand lexically
             // and stay unclaimed via isDynamicToken. Backslash-only heads
             // never reach here unrecognized: dispatch unescapes pairs first.
-            actions.append(.overwrite(targets: [outside]))
+            read.append(FilesystemSegment(
+                action: .overwrite(targets: [outside]), whole: whole, words: tokens, context: segmentContext))
+        } else {
+            read.append(FilesystemSegment(action: nil, whole: whole, words: tokens, context: segmentContext))
         }
         tracker.apply(tokens: tokens)
     }
-    return actions
+    return read
 }
 
 private func filesystemAction(

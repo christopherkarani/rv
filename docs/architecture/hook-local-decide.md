@@ -152,6 +152,12 @@ about. Only with time left before the write deadline, waiting at most
 drops one. `decisions.enabled` is read with `readRegularFile`. Pruning old
 day files is left to rvd.
 
+After that come the undo copies of what the command deletes or writes over
+(`UndoHookPoint.keepInTime`), in what is left before the write deadline. A
+copy cut short is no copy, and the command runs all the same: with rvd down
+a large folder, or a project whose unsaved work takes git longer than that,
+has no way back.
+
 `judge-log.jsonl` was serialized only in-process (seek to end, write;
 `.atomic` replace on first create). It now goes through
 `JSONLAppendLog.append` (a `.lock` sidecar under `flock`, `O_APPEND`,

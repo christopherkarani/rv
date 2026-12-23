@@ -4,6 +4,7 @@ import RVDomain
 import RVIPC
 import RVJudgePool
 import RVPolicy
+import RVUndo
 @testable import RVService
 
 /// The hook-local evaluator: what it answers itself, what it hands to rvd,
@@ -71,6 +72,26 @@ struct LocalHookDeciderTests {
             return
         }
         #expect(try fixture.configFileText("judge-log.jsonl").contains("\"note\":\"safe-lane"))
+    }
+
+    /// With rvd down an allowed command still runs after its copy, in the
+    /// time the C hook leaves; past it, the command runs without one.
+    @Test func allowedCommandKeepsACopyInTheTimeLeft() async throws {
+        let fixture = try LocalHookFixture(localDeadline: .seconds(120))
+        try FileManager.default.createDirectory(atPath: fixture.workspace + "/.git", withIntermediateDirectories: true)
+        try "mine".write(toFile: fixture.workspace + "/notes.txt", atomically: true, encoding: .utf8)
+        let stdin = claudeBash("rm notes.txt", cwd: fixture.workspace)
+        let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: fixture.home))
+        let late = await fixture.decider.decide(host: .claude, stdin: stdin, started: .now - .seconds(200))
+        #expect(store.list().allSatisfy { $0.kind == .skipped })
+        let local = await fixture.decider.decide(host: .claude, stdin: stdin)
+        #expect(local == late)
+        guard case .final(let reply) = local else {
+            Issue.record("an allowed command must be decided locally, got \(local)")
+            return
+        }
+        #expect(reply.stdout.isEmpty)
+        #expect(store.list().first?.paths == ["notes.txt"])
     }
 
     @Test func fileToolSecretDenyIsFinalAuditedAndMatchesRvd() async throws {
