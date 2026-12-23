@@ -206,8 +206,11 @@ private func sessionOf(_ outcome: HookDecodeOutcome) -> String? {
     #expect(shellCommand(of: codec.decode(
         #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}"#)) == "git status")
     #expect(shellCommand(of: codec.decode(#"{"hook_event_name":"  ","command":"git status"}"#)) == "git status")
+    // A `command` is a shell command in a shell tool alone.
     #expect(codec.decode(
-        #"{"hook_event_name":"preToolUse","tool_name":"Grep","tool_input":{"command":"git status"}}"#) == .foreign)
+        #"{"hook_event_name":"preToolUse","tool_name":"Task","tool_input":{"command":"git status"}}"#) == .foreign)
+    #expect(shellCommand(of: codec.decode(
+        #"{"hook_event_name":"preToolUse","tool_name":"Grep","tool_input":{"command":"git status"}}"#)) == nil)
     #expect(codec.decode(
         #"{"hook_event_name":"afterShellExecution","command":"git status"}"#) == .foreign)
 }

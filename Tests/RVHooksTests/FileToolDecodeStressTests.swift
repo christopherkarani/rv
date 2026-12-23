@@ -84,17 +84,27 @@ struct FileToolDecodeStressTests {
         #expect(file.kind == .read)
     }
 
-    @Test func grepAndMCP_areForeignOnEveryHost() {
+    /// A search that names no path and answers with names reads no file, and
+    /// an MCP call never does. The Grep of these three answers with lines of
+    /// files nobody named, so it reaches the file door (`SearchToolCallTests`).
+    @Test func aSearchForNamesAndMCP_areForeignOnEveryHost() {
+        let answersWithLines: Set<HookHost> = [.pi, .opencode, .cursor]
         let codecs: [any HostCodec] = [
             GrokHostCodec(), PiHostCodec(), OpenCodeHostCodec(), ClaudeHostCodec(),
             CursorHostCodec(), CodexHostCodec(), HermesHostCodec(), OpenClawHostCodec(),
             AntigravityHostCodec(),
         ]
         for codec in codecs {
-            #expect(
-                codec.decode(grepEnvelope(for: codec.host)) == .foreign,
-                "Grep must stay foreign on \(codec.host)"
-            )
+            let search = codec.decode(grepEnvelope(for: codec.host))
+            if answersWithLines.contains(codec.host) {
+                guard case .request(.file(_, let file, _, _)) = search else {
+                    Issue.record("Grep prints lines on \(codec.host), so it must be a file request")
+                    continue
+                }
+                #expect(file.kind == .read && file.search != nil)
+            } else {
+                #expect(search == .foreign, "Grep must stay foreign on \(codec.host)")
+            }
             #expect(
                 codec.decode(mcpEnvelope(for: codec.host)) == .foreign,
                 "MCP must stay foreign on \(codec.host)"

@@ -8,7 +8,7 @@ import RVHistory
 
 /// Under the lean stop list a shell write outside the project runs; when
 /// it replaces a file there, rv keeps the old one first (`rv undo`).
-@Suite("Lean: a copy before an outside overwrite", .timeLimit(.minutes(4)))
+@Suite("Lean: a copy before an outside overwrite", .copyBudget(.seconds(30)), .timeLimit(.minutes(4)))
 struct LeanOutsideCopyTests {
     static func outsideFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory
