@@ -117,6 +117,13 @@ change the row first. `DiskImageToolSerialization` owns the live hold and
 `SecretProviders` (reads), `SecretRelease` (the one release path),
 `SecretGateway*` (substitution on the wire).
 
+**Add a check to a gateway request.** `SecretGatewayStages`: `admit`,
+`approve`, `forward`. `admit` returns a `GatewayAdmitted`, `approve` turns it
+into a `GatewayApproved`, and that is all `forward` takes, so put the check in
+the stage that has what it needs and throw a `GatewayStop`. After anything that
+waits, call `current`, which makes the whole value again from the entry; never
+patch one field of it.
+
 **Add a control RPC.** `WorkspaceControlProtocol` (op and codec),
 `WorkspaceControlPayloads`, a case in `WorkspaceHostServer.operation`,
 the client call in `WorkspaceHostClient`, and a case in
