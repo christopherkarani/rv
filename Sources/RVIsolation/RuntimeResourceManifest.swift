@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVFileStore
 import RVDomain
 
 /// A credential-selection tag derived from a trusted agent definition.
@@ -194,30 +195,8 @@ struct RuntimeResourceManifest: Sendable, Equatable {
         }
         guard output >= 0 else { return false }
         defer { close(output) }
-        var buffer = [UInt8](repeating: 0, count: 16_384)
-        var copied = 0
-        while true {
-            let count = buffer.withUnsafeMutableBytes { raw in read(input, raw.baseAddress, raw.count) }
-            if count == 0 { return true }
-            if count < 0 {
-                if errno == EINTR { continue }
-                return false
-            }
-            copied += count
-            if copied > 1_048_576 { return false }
-            var written = 0
-            while written < count {
-                let result = buffer.withUnsafeBytes { raw in
-                    write(output, raw.baseAddress?.advanced(by: written), count - written)
-                }
-                if result < 0 {
-                    if errno == EINTR { continue }
-                    return false
-                }
-                if result == 0 { return false }
-                written += result
-            }
-        }
+        if case .copied = copyAll(from: input, to: output, limit: 1_048_576) { return true }
+        return false
     }
 }
 

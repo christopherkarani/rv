@@ -80,22 +80,13 @@ public enum OwnerOnlyFile {
         } catch {
             return .notReplaced
         }
-        let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")
+        let temporary = directory.appendingPathComponent(temporaryPrefix(url) + UUID().uuidString)
         let fd = open(temporary.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return .notReplaced }
-        var written = 0
-        while written < data.count {
-            let n = data.withUnsafeBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                return posixWrite(fd, base + written, raw.count - written)
-            }
-            if n < 0, errno == EINTR { continue }
-            guard n > 0 else { break }
-            written += n
-        }
+        let written = writeAll(fd, data)
         let synced = fsync(fd) == 0
         close(fd)
-        guard written == data.count, synced, rename(temporary.path, url.path) == 0 else {
+        guard written, synced, rename(temporary.path, url.path) == 0 else {
             unlink(temporary.path)
             return .notReplaced
         }
@@ -103,6 +94,24 @@ public enum OwnerOnlyFile {
         // without it a crash can resurrect the previous file (for the serial
         // watermark, that re-opens the rollback window).
         return syncDirectory(directory) ? .replaced : .replacedDirectoryNotSynced
+    }
+
+    /// Removes the temp files that `replace` calls for `url` left behind when
+    /// their process died before the rename. The caller must hold the lock
+    /// that every writer of `url` takes: without it, this would remove the
+    /// temp file of a write still under way.
+    package static func removeLeftovers(of url: URL) {
+        let directory = url.deletingLastPathComponent()
+        let prefix = temporaryPrefix(url)
+        // A folder that can't be listed keeps its leftovers until next time.
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix(prefix) && UUID(uuidString: String(name.dropFirst(prefix.count))) != nil {
+            unlink(directory.appendingPathComponent(name).path)
+        }
+    }
+
+    private static func temporaryPrefix(_ url: URL) -> String {
+        ".\(url.lastPathComponent)."
     }
 
     private static func syncDirectory(_ directory: URL) -> Bool {
@@ -119,13 +128,5 @@ private func posixRead(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: 
     Darwin.read(fd, buffer, count)
     #else
     Glibc.read(fd, buffer, count)
-    #endif
-}
-
-private func posixWrite(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
-    #if canImport(Darwin)
-    Darwin.write(fd, buffer, count)
-    #else
-    Glibc.write(fd, buffer, count)
     #endif
 }

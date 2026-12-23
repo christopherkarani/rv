@@ -15,10 +15,6 @@ public struct SecretFingerprinter: Sendable {
 
     let key: [UInt8]
 
-    init(key: [UInt8]) {
-        self.key = key
-    }
-
     func fingerprint(_ value: SecretValue) -> String {
         Self.hmacSHA256(key: key, message: value.bytes).prefix(8).map { String(format: "%02x", $0) }.joined()
     }

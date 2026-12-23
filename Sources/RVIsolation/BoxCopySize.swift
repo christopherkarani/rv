@@ -18,12 +18,6 @@ package struct BoxCopySize: Equatable, Sendable {
     /// be read): `bytes` is then a lower bound.
     package var complete: Bool
 
-    package init(bytes: UInt64, files: Int, complete: Bool) {
-        self.bytes = bytes
-        self.files = files
-        self.complete = complete
-    }
-
     /// Names read before the size is taken as large enough to say.
     package static let maxNames = 400_000
 

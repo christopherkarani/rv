@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVFileStore
 import RVDomain
 
 /// Plan piece 5.3 at the box copy: keys in the project's own files (`.env`
@@ -286,18 +287,7 @@ enum BoxCopySecretMask {
             let temporary = BoxHomecomingApply.unfinishedPrefix + UUID().uuidString
             let output = openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard output >= 0 else { return false }
-            let bytes = Array(text.utf8)
-            var written = 0
-            var ok = true
-            while written < bytes.count {
-                let wrote = bytes.withUnsafeBytes { write(output, $0.baseAddress.map { $0 + written }, bytes.count - written) }
-                if wrote < 0, errno == EINTR { continue }
-                guard wrote > 0 else {
-                    ok = false
-                    break
-                }
-                written += wrote
-            }
+            var ok = writeAll(output, text.utf8)
             if fchmod(output, info.st_mode & 0o7777) != 0 { ok = false }
             if close(output) != 0 { ok = false }
             guard ok, renameat(folder, temporary, folder, name) == 0 else {

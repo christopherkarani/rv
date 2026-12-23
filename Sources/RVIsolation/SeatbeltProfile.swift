@@ -514,29 +514,15 @@ public struct AgentBinResolution: Sendable, Equatable {
     /// The agent bin dir itself (PATH lookup).
     public var directory: String
     /// Link and realpath target literals (read + map-executable).
-    public var executables: [String]
+    public var executables: [String] = []
     /// Support trees (subpath read + map-executable).
-    public var trees: [String]
+    public var trees: [String] = []
     /// Credential originals (read-data only, never write or map).
-    public var credentials: [String]
+    public var credentials: [String] = []
     /// Agent scratch dirs outside the workspace (subpath read+write).
     /// Same-user scratch data only; the host ensures the roots exist
     /// because the parents stay unwritable.
-    public var writableTrees: [String]
-
-    public init(
-        directory: String,
-        executables: [String] = [],
-        trees: [String] = [],
-        credentials: [String] = [],
-        writableTrees: [String] = []
-    ) {
-        self.directory = directory
-        self.executables = executables
-        self.trees = trees
-        self.credentials = credentials
-        self.writableTrees = writableTrees
-    }
+    public var writableTrees: [String] = []
 }
 
 /// Resolved productive-workspace grants for one contained spawn.
@@ -545,21 +531,21 @@ public struct ProductiveWorkspaceResolution: Sendable, Equatable {
     /// workspace-home fallback).
     public var developerHome: WorkspaceDeveloperHome?
     /// Sanitized cage `PATH` value.
-    public var pathValue: String
+    public var pathValue: String = "/usr/bin:/bin"
     /// Admitted PATH directories (realpaths) for read/execute grants.
-    public var pathDirectories: [String]
+    public var pathDirectories: [String] = []
     /// Toolchain trees (system roots, home-state roots, PATH-implied
     /// parents) for read/execute grants.
-    public var toolchainTrees: [String]
+    public var toolchainTrees: [String] = []
     /// Sensitive subpaths for explicit deny rules.
-    public var sensitiveDenies: [String]
+    public var sensitiveDenies: [String] = []
     /// Sensitive files for explicit deny rules.
-    public var sensitiveFileDenies: [String]
+    public var sensitiveFileDenies: [String] = []
     /// Top-level walk roots needing traversal metadata for the grants
     /// above (e.g. `/opt` for `/opt/homebrew`). The base profile already
     /// covers the system roots; without these, `realpath` fails with
     /// EPERM on every granted path beneath them.
-    public var walkMetadataRoots: [String]
+    public var walkMetadataRoots: [String] = []
     /// Host confstr per-user temp dir, or nil when it cannot be resolved.
     /// SwiftBuild backend tasks run with a constructed environment that
     /// drops TMPDIR/TEMP/TMP, so the Swift driver falls back here for link
@@ -567,26 +553,6 @@ public struct ProductiveWorkspaceResolution: Sendable, Equatable {
     /// temp dirs. The profile grants it read-write (see below); nil omits
     /// the grant and Swift builds keep failing as before.
     public var systemTemporaryDirectory: String?
-
-    public init(
-        developerHome: WorkspaceDeveloperHome? = nil,
-        pathValue: String = "/usr/bin:/bin",
-        pathDirectories: [String] = [],
-        toolchainTrees: [String] = [],
-        sensitiveDenies: [String] = [],
-        sensitiveFileDenies: [String] = [],
-        walkMetadataRoots: [String] = [],
-        systemTemporaryDirectory: String? = nil
-    ) {
-        self.developerHome = developerHome
-        self.pathValue = pathValue
-        self.pathDirectories = pathDirectories
-        self.toolchainTrees = toolchainTrees
-        self.sensitiveDenies = sensitiveDenies
-        self.sensitiveFileDenies = sensitiveFileDenies
-        self.walkMetadataRoots = walkMetadataRoots
-        self.systemTemporaryDirectory = systemTemporaryDirectory
-    }
 }
 
 /// First path components whose metadata the base profile already grants,

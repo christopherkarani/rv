@@ -358,6 +358,19 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
             }
             break
         }
+        if rvProgramNames.contains(name), let verb = rvVerb(words, after: index), foldedWord(words[verb]) == "run" {
+            // `rv run -- CMD` starts CMD on this machine, in no box, so CMD
+            // is launched too. rv itself stays the head.
+            switch skipWrapper(rvRun, words, from: verb + 1) {
+            case .command(let at) where at < words.count:
+                out.append(contentsOf: resolve(Array(words[at...]), depth: depth + 1, expand: expand))
+            case .unknown(let at) where expand:
+                out.append(contentsOf: speculativeSuffixes(Array(words[at...]), depth: depth))
+            case .command, .unknown, .shell:
+                break
+            }
+            break
+        }
         if name == "sudo" || name == "env" || name == "timeout" || name == "busybox" || plainLaunchers.contains(name) {
             launcher = name
             launchers.append(name)
@@ -618,6 +631,15 @@ let execWrappers: [String: ExecWrapperGrammar] = [
         valued: ["u", "U", "b", "n", "l", "L", "m", "d", "o", "p", "f", "c", "r", "t"]),
     "firejail": ExecWrapperGrammar(opaque: true),
 ]
+
+/// `rv run [--secret NAME]… [--all] [--] CMD`.
+private let rvRun = ExecWrapperGrammar(
+    flags: ["h"], longFlags: ["all", "help", "plain", "no-color"], longValued: ["secret"])
+
+/// The first word after rv that is no option and no redirect.
+private func rvVerb(_ words: [String], after head: Int) -> Int? {
+    words[(head + 1)...].firstIndex { isRedirectWord($0) == false && $0.hasPrefix("-") == false }
+}
 
 enum WrapperSkip: Equatable {
     /// The real command starts at this index (may be past the end).

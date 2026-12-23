@@ -34,10 +34,6 @@ public struct WorkspaceRecoveryFault: Equatable, Sendable {
     }
 
     public var boundary: Boundary
-
-    public init(boundary: Boundary) {
-        self.boundary = boundary
-    }
 }
 
 public enum WorkspaceRecoveryAssessment: Equatable, Sendable {

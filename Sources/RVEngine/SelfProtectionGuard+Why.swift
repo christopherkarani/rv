@@ -8,7 +8,7 @@ extension SelfProtectionGuard {
     /// rv command that weakens rv, or where rv may run unseen. Read only
     /// after `weakensPolicy` said yes.
     public static func cause(_ command: ShellCommand) -> StopCause {
-        let launched = followingFindExec(launchedCommandHeads(selfProtectionLaunchView(command.rawValue)))
+        let launched = launchedForSelfProtection(command)
         if let hit = launched.first(where: { launchWeakens($0, xargsDepth: 0) }) {
             if hit.truncated { return .content("part of it rv could not follow may run rv") }
             if hit.headIsDynamic { return .content("\(clipped(hit.head)) may be rv") }

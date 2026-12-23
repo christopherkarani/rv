@@ -39,15 +39,6 @@ public struct PlatformPeerEvidence: Sendable, Equatable {
     public let auditToken: Data?
     public let codeIdentity: PeerCodeIdentity
     public let componentRole: TrustedRVComponentRole?
-
-    init(processID: Int32, effectiveUserID: UInt32, auditToken: Data?,
-         codeIdentity: PeerCodeIdentity, componentRole: TrustedRVComponentRole?) {
-        self.processID = processID
-        self.effectiveUserID = effectiveUserID
-        self.auditToken = auditToken
-        self.codeIdentity = codeIdentity
-        self.componentRole = componentRole
-    }
 }
 
 public enum PeerAuthenticationError: Error, Sendable, Equatable {

@@ -56,35 +56,15 @@ public struct FirecrackerMachine: Equatable, Sendable {
     /// The project's private copy as an ext4 image, writable, when the
     /// box carries one (no virtio-fs in Firecracker: review reads it back).
     public var workspace: String?
-    public var vcpuCount: Int
-    public var memoryMiB: Int
-    public var guestCID: UInt32
+    public var vcpuCount: Int = 2
+    public var memoryMiB: Int = 2048
+    public var guestCID: UInt32 = 3
     /// The host side of the guest's vsock device.
     public var vsockPath: String
     /// Host loopback ports the guest may reach, each through its own
     /// `<vsock path>_<port>` socket.
-    public var relayPorts: [Int]
-    public var initPath: String
-
-    public init(
-        image: Image,
-        workspace: String? = nil,
-        vcpuCount: Int = 2,
-        memoryMiB: Int = 2048,
-        guestCID: UInt32 = 3,
-        vsockPath: String,
-        relayPorts: [Int] = [],
-        initPath: String = FirecrackerMachine.defaultInit
-    ) {
-        self.image = image
-        self.workspace = workspace
-        self.vcpuCount = vcpuCount
-        self.memoryMiB = memoryMiB
-        self.guestCID = guestCID
-        self.vsockPath = vsockPath
-        self.relayPorts = relayPorts
-        self.initPath = initPath
-    }
+    public var relayPorts: [Int] = []
+    public var initPath: String = FirecrackerMachine.defaultInit
 
     /// The kernel command line: serial console, no PCI scan, the init
     /// filesystem as a read-only root, vminitd as init. No `ip=`: there

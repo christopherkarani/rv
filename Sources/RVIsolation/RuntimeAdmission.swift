@@ -320,12 +320,6 @@ public struct BrokeredCredentialInjection: Sendable, Equatable, CustomStringConv
     public var host: String
     public var value: String
 
-    public init(credentialName: String, host: String, value: String) {
-        self.credentialName = credentialName
-        self.host = host
-        self.value = value
-    }
-
     /// Redacted by construction: interpolating an injection into a log
     /// line can never carry the secret value with it.
     public var description: String {

@@ -36,7 +36,7 @@ public enum SelfProtectionGuard {
     public static func weakensPolicy(_ command: ShellCommand) -> Bool {
         // A heredoc body only a non-shell reads is data, not commands
         // (`selfProtectionLaunchView`); the raw line is still scanned below.
-        let launched = followingFindExec(launchedCommandHeads(selfProtectionLaunchView(command.rawValue)))
+        let launched = launchedForSelfProtection(command)
         if launched.contains(where: { launchWeakens($0, xargsDepth: 0) }) { return true }
         // Bare `rv` opens rv term; under a pseudo-terminal or a scrubbed
         // environment an agent would get it (`runsBareRVOutOfReach`).
@@ -65,6 +65,10 @@ public enum SelfProtectionGuard {
         }
         return carriesWeakeningRV(command.rawValue) || carriesWrappedBareRV(command.rawValue)
     }
+}
+
+func launchedForSelfProtection(_ command: ShellCommand) -> [LaunchedCommand] {
+    followingFindExec(launchedCommandHeads(selfProtectionLaunchView(namingQuotedValues(command.rawValue))))
 }
 
 func launchWeakens(_ launched: LaunchedCommand, xargsDepth: Int) -> Bool {
@@ -280,7 +284,7 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
     "hook", "sign", "mode", "ceiling", "upload", "download", "keys", "tune",
     "edit", "forget", "connect", "forward",
-    "keep",
+    "keep", "login", "logout", "--varlock",
 ])
 
 /// What only the owner says to `rv keys`: drop or swap a key, gather the
@@ -457,13 +461,14 @@ let subcommandVerbs: Set<String> = [
 let proposeFlag = "--propose"
 
 private func onlyProposes(_ tail: ArraySlice<String>) -> Bool {
-    tail.contains(proposeFlag) && tail.contains("--") == false && tail.contains(where: isUnmodelledWord) == false
+    wordsRVReads(tail).contains(proposeFlag) && tail.contains("--") == false
+        && tail.contains(where: isUnmodelledWord) == false
 }
 
 /// A word whose runtime value is not its text (`$X`, `$'..'`, backticks) or
 /// that expands to other words (`*`, `?`, `[`, `{`). Where it decides the
 /// action it counts as weakening: fail closed.
-private func isUnmodelledWord(_ word: String) -> Bool {
+func isUnmodelledWord(_ word: String) -> Bool {
     word.contains(where: { "$`*?[{".contains($0) })
 }
 
@@ -541,6 +546,8 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     }
     // `rv keep [NAME]` stores a key in rv: owner only, like `secrets set`.
     if verb == "keep" { return true }
+    if verb == "login" { return changesSignIn(args[(verbIndex + 1)...], literalRV: literalRV) }
+    if verb == "init" { return importsKeys(args[(verbIndex + 1)...], literalRV: literalRV) }
     // `rv usage <amount> a day`, `+$10 today`, `off`: the owner's spend
     // line, which an agent must not move. `rv usage` and `rv usage
     // --json` only read.
@@ -610,14 +617,15 @@ private func isRedirectingAuditForward(_ rest: ArraySlice<String>) -> Bool {
 private let mcpValueOptions: Set<String> = ["--server", "--project", "--rv-path", "--host"]
 
 /// Whether `tail` holds `flag` as the CLI will parse it: a word of its own,
-/// before any `--`, not the value of an option (`--server --preview`), and
-/// with nothing a shell expands that could shift the words. Anything else
-/// may run for real, so it does not count as reading.
+/// before any comment or `--`, not the value of an option (`--server
+/// --preview`), and with nothing a shell expands that could shift the words.
+/// Anything else may run for real, so it does not count as reading.
 private func onlyReads(_ tail: ArraySlice<String>, flag: String) -> Bool {
     var found = false
     var index = tail.startIndex
     while index < tail.endIndex {
         let word = tail[index]
+        if word.hasPrefix("#") { return found }
         if word == "--" || isUnmodelledWord(word) { return false }
         if mcpValueOptions.contains(word) {
             index = tail.index(index, offsetBy: 2, limitedBy: tail.endIndex) ?? tail.endIndex
@@ -674,6 +682,7 @@ private func isWeakeningSub(
         guard verb == "mcp" else { return sub == "approve" }
         switch sub {
         case "approve", "trust": return true
+        case "connect": return forgetsServerSignIn(tail, literalRV: literalRV)
         // `add` imports servers, moves keys and rewrites agent host
         // configs; `remove` and `setup --undo` take them back out from under
         // rv. `--preview` only reads. Only a literal rv head: `$C mcp add`
@@ -695,18 +704,7 @@ private func isWeakeningSub(
         default: return literalRV && tail.contains { $0 == "on" || $0 == "off" }
         }
     case "secrets":
-        // Every secrets.json or Keychain write: an agent that defines or
-        // imports a secret chooses which real value reaches a cage, or which
-        // host the gateway sends it to (a Varlock `@proxy(domain=...)`).
-        switch sub {
-        // `add` is `set`'s new name; matched here too for `rv secrets --x add`.
-        case "set", CommandVocabulary.Alias.secretsAdd.words[1], "remove", "oauth-reset": return true
-        // `edit` widens or narrows a key's allow rules.
-        case "edit": return true
-        case "import": return flags.contains("--dry-run") == false
-        case "hook": return third.map { $0 == "uninstall" || isUnmodelledWord($0) } == true
-        default: return false
-        }
+        return changesSecrets(sub: sub, third: third, tail: tail)
     case "managed":
         return sub == "sign"
     case "workspace":

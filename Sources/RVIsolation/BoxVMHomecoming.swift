@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVFileStore
 
 /// Homecoming from the box VM (plan 1.8 with 2.x). The agent edits the
 /// project copy on the VM's own disk; when an agent session ends the
@@ -276,21 +277,7 @@ enum BoxVMHomecoming {
         let temporary = path + ".\(getpid()).\(UUID().uuidString).new"
         let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return false }
-        let bytes = [UInt8](data)
-        var done = 0
-        var ok = true
-        while done < bytes.count {
-            let wrote = bytes.withUnsafeBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                return write(fd, base + done, bytes.count - done)
-            }
-            if wrote < 0, errno == EINTR { continue }
-            guard wrote > 0 else {
-                ok = false
-                break
-            }
-            done += wrote
-        }
+        var ok = writeAll(fd, data)
         if close(fd) != 0 { ok = false }
         guard ok, rename(temporary, path) == 0 else {
             unlink(temporary)
@@ -530,20 +517,7 @@ enum BoxVMHomecoming {
         let temporary = BoxHomecomingApply.unfinishedPrefix + UUID().uuidString
         let output = openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard output >= 0 else { return false }
-        var ok = true
-        var done = 0
-        while done < bytes.count {
-            let wrote = bytes.withUnsafeBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                return write(output, base + done, bytes.count - done)
-            }
-            if wrote < 0, errno == EINTR { continue }
-            guard wrote > 0 else {
-                ok = false
-                break
-            }
-            done += wrote
-        }
+        var ok = writeAll(output, bytes)
         if fchmod(output, mode_t(mode)) != 0 { ok = false }
         if close(output) != 0 { ok = false }
         if ok, exists, existingKind == S_IFDIR, removeEntry(name, in: folder) == false { ok = false }
@@ -597,22 +571,13 @@ enum BoxVMHomecoming {
 
     private static func copyRange(_ source: Int32, offset: UInt64, size: UInt64, to output: Int32) -> Bool {
         var done: UInt64 = 0
-        var buffer = [UInt8](repeating: 0, count: 1 << 16)
+        var buffer = ContiguousArray<UInt8>(repeating: 0, count: 1 << 16)
         while done < size {
             let want = Int(min(UInt64(buffer.count), size - done))
             let got = buffer.withUnsafeMutableBytes { pread(source, $0.baseAddress, want, off_t(offset + done)) }
             if got < 0, errno == EINTR { continue }
             guard got > 0 else { return false }
-            var written = 0
-            while written < got {
-                let wrote = buffer.withUnsafeBytes { raw -> Int in
-                    guard let base = raw.baseAddress else { return -1 }
-                    return write(output, base + written, got - written)
-                }
-                if wrote < 0, errno == EINTR { continue }
-                guard wrote > 0 else { return false }
-                written += wrote
-            }
+            guard writeAll(output, buffer.span.bytes.extracting(first: got)) else { return false }
             done += UInt64(got)
         }
         return true
