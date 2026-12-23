@@ -38,7 +38,7 @@ struct OwnerConfigFileTests {
         try withConfig(text) { file throws in
             var ranBeforeWrite = false
             #expect(throws: OwnerConfigWriteError.unreadable) {
-                try MachineConfigJSON.set(.string("observe"), for: Self.hostSetting, in: file) { ranBeforeWrite = true }
+                try MachineConfigJSON.set(.string("observe"), for: Self.hostSetting, in: file, by: .testOwner) { ranBeforeWrite = true }
             }
             #expect(ranBeforeWrite == false)
             #expect(try Data(contentsOf: file) == text)
@@ -60,7 +60,7 @@ struct OwnerConfigFileTests {
     func set_refusesAWrongShapedPrior(json: String) throws {
         try withConfig(Data(json.utf8)) { file throws in
             #expect(throws: OwnerConfigWriteError.unreadable) {
-                try MachineConfigJSON.set(.string("block"), for: Self.hostSetting, in: file)
+                try MachineConfigJSON.set(.string("block"), for: Self.hostSetting, in: file, by: .testOwner)
             }
             #expect(try String(contentsOf: file, encoding: .utf8) == json)
         }
@@ -74,7 +74,7 @@ struct OwnerConfigFileTests {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         var mutated = false
         #expect(throws: OwnerConfigWriteError.unreadable) {
-            try textFile(file).update(audit: { _, _ in nil }) { _ in mutated = true }
+            try textFile(file).update(by: .testOwner, audit: { _, _ in nil }) { _ in mutated = true }
         }
         #expect(mutated == false)
     }
@@ -87,7 +87,7 @@ struct OwnerConfigFileTests {
         try bytes.write(to: file)
         var mutated = false
         #expect(throws: OwnerConfigWriteError.unreadable) {
-            try textFile(file).update(audit: { _, _ in nil }) { _ in mutated = true }
+            try textFile(file).update(by: .testOwner, audit: { _, _ in nil }) { _ in mutated = true }
         }
         #expect(mutated == false)
         #expect(try Data(contentsOf: file) == bytes)
@@ -99,7 +99,7 @@ struct OwnerConfigFileTests {
         let text = Data("\u{FEFF}{\"guard\":{\"mode\":\"enforce\"}}".utf8)
         #expect(GuardConfig(jsonData: text).mode == .enforce)
         try withConfig(text) { file throws in
-            try MachineConfigJSON.set(.string("block"), for: Self.hostSetting, in: file)
+            try MachineConfigJSON.set(.string("block"), for: Self.hostSetting, in: file, by: .testOwner)
             let written = GuardConfig(jsonData: try Data(contentsOf: file))
             #expect(written.mode == .enforce)
             #expect(written.hosts == [.claude: .block])
@@ -114,7 +114,7 @@ struct OwnerConfigFileTests {
             at: nested, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
         let file = nested.appendingPathComponent("config.json")
         try Data(#"{"analytics":{"enabled":false},"guard":{"mode":"enforce"}}"#.utf8).write(to: file)
-        try MachineConfigJSON.set(.string("observe"), for: Self.hostSetting, in: file)
+        try MachineConfigJSON.set(.string("observe"), for: Self.hostSetting, in: file, by: .testOwner)
         let loaded = MachineConfigJSON.load(from: file)
         #expect(loaded["analytics"]?["enabled"]?.bool == false)
         #expect(loaded["guard"]?["mode"]?.string == "enforce")
@@ -139,7 +139,7 @@ struct OwnerConfigFileTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("config.json")
         #expect(throws: OwnerConfigWriteError.unwritable) {
-            try MachineConfigJSON.file(file).update(audit: { _, _ in event("when") }) { object in
+            try MachineConfigJSON.file(file).update(by: .testOwner, audit: { _, _ in event("when") }) { object in
                 object["when"] = .number(.infinity)
             }
         }
@@ -151,7 +151,7 @@ struct OwnerConfigFileTests {
         try withConfig(Data(#"{"a":1}"#.utf8)) { file throws in
             struct Refused: Error {}
             #expect(throws: Refused.self) {
-                try MachineConfigJSON.file(file).update(audit: { _, _ in event("a") }) { object in
+                try MachineConfigJSON.file(file).update(by: .testOwner, audit: { _, _ in event("a") }) { object in
                     object["a"] = .number(2)
                     throw Refused()
                 }
@@ -168,12 +168,12 @@ struct OwnerConfigFileTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("config.json")
         var seenBeforeWrite: (events: Int, fileExists: Bool)?
-        try MachineConfigJSON.set(.string("observe"), for: Self.hostSetting, in: file) {
+        try MachineConfigJSON.set(.string("observe"), for: Self.hostSetting, in: file, by: .testOwner) {
             seenBeforeWrite = (changes(root).count, FileManager.default.fileExists(atPath: file.path))
         }
         #expect(seenBeforeWrite?.events == 1)
         #expect(seenBeforeWrite?.fileExists == false)
-        try MachineConfigJSON.set(.string("observe"), for: Self.hostSetting, in: file)
+        try MachineConfigJSON.set(.string("observe"), for: Self.hostSetting, in: file, by: .testOwner)
         let events = changes(root)
         #expect(events.count == 1)
         #expect(events.first?.subject == "guard.hosts.claude")
@@ -192,7 +192,7 @@ struct OwnerConfigFileTests {
         try breakLog(root)
         var ranBeforeWrite = false
         #expect(throws: ConfigChangeUnrecorded.self) {
-            try textFile(file).update(audit: { _, _ in event("text") }, beforeWrite: { ranBeforeWrite = true }) {
+            try textFile(file).update(by: .testOwner, audit: { _, _ in event("text") }, beforeWrite: { ranBeforeWrite = true }) {
                 $0 = "after"
             }
         }
@@ -205,7 +205,7 @@ struct OwnerConfigFileTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("config.toml")
         try breakLog(root)
-        try textFile(file).update(audit: { _, _ in event("text", direction: .tightening) }) { $0 = "after" }
+        try textFile(file).update(by: .testOwner, audit: { _, _ in event("text", direction: .tightening) }) { $0 = "after" }
         #expect(try String(contentsOf: file, encoding: .utf8) == "after")
         #expect(try posixMode(file) == 0o600)
     }
@@ -223,7 +223,7 @@ struct OwnerConfigFileTests {
             #expect(OwnerOnlyFile.write(data, to: url))
             return .replacedDirectoryNotSynced
         }
-        try store.update(audit: { _, _ in event("text") }) { $0 = "after" }
+        try store.update(by: .testOwner, audit: { _, _ in event("text") }) { $0 = "after" }
         #expect(try String(contentsOf: file, encoding: .utf8) == "after")
         #expect(changes(root).map(\.decision) == [.info])
     }
@@ -238,7 +238,7 @@ struct OwnerConfigFileTests {
         var store = textFile(file)
         store.replace = { _, _ in .notReplaced }
         #expect(throws: OwnerConfigWriteError.unwritable) {
-            try store.update(audit: { _, _ in event("text") }) { $0 = "after" }
+            try store.update(by: .testOwner, audit: { _, _ in event("text") }) { $0 = "after" }
         }
         #expect(try String(contentsOf: file, encoding: .utf8) == "before")
         #expect(changes(root).map(\.decision) == [.info, .failed])

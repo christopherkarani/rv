@@ -2,7 +2,7 @@ import Foundation
 import RVAnalytics
 import RVDomain
 import RVEngine
-import RVHistory
+@_spi(OwnerCheck) import RVHistory
 import RVHooks
 import RVIPC
 import RVPacks
@@ -705,7 +705,8 @@ public actor ServiceRuntime {
         }
         let now = clock()
         // `--always`: the exception first; one rvd could not write plants nothing.
-        let saved = always.map { AlwaysAllowRedeem.save($0, directory: allowOnce.baseDirectory, now: now) }
+        let owner = ChangeAuthority.owner(OwnerApproval(checked: AlwaysAllowRedeem.authorization))
+        let saved = always.map { AlwaysAllowRedeem.save($0, directory: allowOnce.baseDirectory, now: now, by: owner) }
         if case .some(nil) = saved { return alwaysRefusal(.notSaved) }
         switch await grants.plant(
             fingerprint: params.fingerprint,
@@ -1050,14 +1051,13 @@ public actor ServiceRuntime {
     }
 
     private func setPackEnabled(_ params: SetPackEnabledParams) -> Result<SetPackEnabledReply, IPCError> {
-        guard configHome != nil else {
-            return .failure(.packEnableFailed)
-        }
+        guard configHome != nil else { return .failure(.packEnableFailed) }
         do {
             // The compile-set module's single mutation entry: config
             // write, catalog reload, and rebuild land together, so the
-            // next ready door already covers the change.
-            try compileSet.setPackEnabled(params.id, enabled: params.enabled)
+            // next ready door already covers the change. The request carries
+            // no owner check, so turning a pack off is refused at the write.
+            try compileSet.setPackEnabled(params.id, enabled: params.enabled, by: .notAsked)
             guard let updated = compileSet.catalog.records.first(where: { $0.id == params.id }) else {
                 return .failure(.packNotFound(params.id))
             }

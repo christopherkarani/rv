@@ -1,4 +1,5 @@
 import Foundation
+@_spi(OwnerCheck) import RVHistory
 import RVIPC
 
 #if canImport(LocalAuthentication)
@@ -33,20 +34,20 @@ enum CLIOwnerAuth {
     /// macOS: runs LocalAuthentication. Linux: the owner's login password,
     /// verified by rvd (`OwnerConfirmation`), never just read and trusted
     /// here: a password this process merely reads proves nothing.
-    /// Returns how the owner was checked, for the change's audit event.
+    /// Returns the owner's approval, which the change's store asks for.
     @discardableResult
-    static func requireAuthenticated(reason: String) async throws -> String {
+    static func requireAuthenticated(reason: String) async throws -> OwnerApproval {
         if let context = CLIProcess.context {
             guard context.ownerAuthOutcome == .authenticated else {
                 throw AllowOnceAuthError.required
             }
-            return OwnerConfirmation.testAuthorization
+            return OwnerApproval(checked: OwnerConfirmation.testAuthorization)
         }
         #if canImport(LocalAuthentication)
         guard await liveOutcome(reason: reason) == .authenticated else {
             throw AllowOnceAuthError.required
         }
-        return "owner (Touch ID or password)"
+        return OwnerApproval(checked: "owner (Touch ID or password)")
         #else
         do {
             return try await OwnerConfirmation.check(reason)

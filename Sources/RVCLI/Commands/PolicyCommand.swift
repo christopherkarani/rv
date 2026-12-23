@@ -311,7 +311,7 @@ struct Policy: AsyncParsableCommand {
             }
             let merged: PolicyDocument
             do {
-                merged = try session.mergeIncoming(incoming, layer: layer, save: false, now: Date())
+                merged = try session.previewMerge(incoming, layer: layer, now: Date())
             } catch {
                 try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures()))
             }
@@ -327,13 +327,11 @@ struct Policy: AsyncParsableCommand {
                 if risk.hasBlockingFindings {
                     try CommandContext.failError("blocked by policy risk findings")
                 }
-                let authorization = try await OwnerConfirmation.require(
+                let approval = try await OwnerConfirmation.require(
                     "apply policy from \(path) to the \(repo ? "repo" : "machine") layer")
                 let saved: PolicyDocument
                 do {
-                    saved = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                        try session.mergeIncoming(incoming, layer: layer, save: true, now: Date())
-                    }
+                    saved = try session.mergeIncoming(incoming, layer: layer, now: Date(), by: .owner(approval))
                 } catch let unrecorded as ConfigChangeUnrecorded {
                     try ConfigChangeRefusal.fail(command: "policy apply", unrecorded)
                 } catch let error as PolicyCeilingError {

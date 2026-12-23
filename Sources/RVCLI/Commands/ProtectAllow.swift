@@ -83,12 +83,12 @@ enum ProtectAllow {
             steps.detail("It \(harm).")
         }
         steps.line()
-        let authorization = try await ProtectFlow.approve(
+        let approval = try await ProtectFlow.approve(
             "let agents run \(shown) in \(place.name)", sheet: "let agents run \(shown) in \(place.name)",
             refused: "Not approved. \(shown) still stops.", steps: &steps)
         steps.begin("Saving")
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) { try place.store.allow(entries) }
+            try place.store.allow(entries, by: .owner(approval))
         } catch ProtectionWriteError.unrecorded(let unrecorded) {
             steps.abandon()
             try ConfigChangeRefusal.fail(command: "protect", unrecorded)
@@ -189,12 +189,10 @@ enum ProtectAllow {
         if case .deny(let deny) = await answer(command, place: place, allowlist: .empty) { rules = Set(spellings(of: deny.ruleID)) }
         let removed: Int
         do {
-            removed = try ConfigChangeAudit.$authorization.withValue("owner not asked (tightening: allowlist exception removed)") {
-                try place.store.withdraw { entry in
-                    guard entry.repo == place.repo else { return false }
-                    if case .rule(let rule) = entry.selector { return rules.contains(rule) }
-                    return entry.reason == reason
-                }
+            removed = try place.store.withdraw(by: .tightening("allowlist exception removed")) { entry in
+                guard entry.repo == place.repo else { return false }
+                if case .rule(let rule) = entry.selector { return rules.contains(rule) }
+                return entry.reason == reason
             }
         } catch ProtectionWriteError.unrecorded(let unrecorded) {
             try ConfigChangeRefusal.fail(command: "protect", unrecorded)

@@ -32,7 +32,7 @@ struct EvaluateWorldTests {
 
     @Test func disabledDayOneStaysOffWalkAndOnCompile() throws {
         let home = try isolatedHome()
-        _ = try PacksFacade.disable(home: home, ids: ["core.git"])
+        _ = try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         let walked = EvaluationWorld.walkedPackIDs(home: home)
         #expect(walked.ids.contains(PackID(unchecked: "core.git")) == false)
         let coverage = PackCoverage.unioningDayOne(walked)

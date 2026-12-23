@@ -142,15 +142,14 @@ enum PolicyDraftRun {
             var savedDocument: PolicyDocument?
             if save, preview.allowedToSave {
                 // The typed rule, never the model's words, goes in the prompt.
-                let authorization = try await OwnerConfirmation.require(
+                let approval = try await OwnerConfirmation.require(
                     "save the policy rule \(formatDocumentRule(preview.rule))", sheet: ruleSheet("save", preview.rule))
-                savedDocument = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                    try PolicyWorkspace(home: home, workspace: workspace).upsert(
-                        preview.rule,
-                        layer: repo ? .repo : .machine,
-                        now: Date()
-                    )
-                }
+                savedDocument = try PolicyWorkspace(home: home, workspace: workspace).upsert(
+                    preview.rule,
+                    layer: repo ? .repo : .machine,
+                    now: Date(),
+                    by: .owner(approval)
+                )
             }
             return PolicyDraftResult(
                 text: try render(

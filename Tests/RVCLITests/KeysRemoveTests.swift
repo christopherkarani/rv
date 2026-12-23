@@ -40,7 +40,7 @@ struct KeysRemoveTests {
             confirm: { summary in
                 log.approvals.withLock { $0.append(summary) }
                 guard approves else { throw OwnerConfirmation.Refused("not approved") }
-                return OwnerConfirmation.testAuthorization
+                return .test
             },
             open: { url in log.opened.withLock { $0.append(url.absoluteString) }; return true },
             around: around, watchesStore: watchesStore)

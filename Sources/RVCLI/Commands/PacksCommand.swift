@@ -426,23 +426,21 @@ private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async 
     // packs off needs the owner. The enable path refuses any change that
     // would leave a pack off (`PacksFacade.enableTightening`).
     guard enabling == false else {
-        try applyPackMutation(ids: ids, enabling: true)
+        try applyPackMutation(ids: ids, enabling: true, by: .notAsked)
         return
     }
-    guard let authorization = try await packsOffAuthorization(
+    guard let approval = try await packsOffApproval(
         "disable packs \(ids.joined(separator: ", "))",
         sheet: ids.count == 1 ? "turn off the \(ids[0]) protection" : "turn off \(ids.count) protections",
         packs: ids, command: "packs disable", propose: propose)
     else {
         return
     }
-    try ConfigChangeAudit.$authorization.withValue(authorization) {
-        try applyPackMutation(ids: ids, enabling: false)
-    }
+    try applyPackMutation(ids: ids, enabling: false, by: .owner(approval))
 }
 
 /// The one owner gate for turning packs off, from `rv packs disable/off`
-/// and `rv protect <tool> off`. Returns how the owner was checked, or nil
+/// and `rv protect <tool> off`. Returns the owner's approval, or nil
 /// when the change was filed for the owner instead and nothing may be
 /// changed now (F2's proposal route). A refusal exits 77.
 ///
@@ -451,9 +449,9 @@ private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async 
 /// names every pack by exact id. rvd applies it only after its own owner
 /// check; nothing changes
 /// here and no prompt is raised.
-func packsOffAuthorization(
+func packsOffApproval(
     _ summary: String, sheet: String? = nil, packs: [String], command: String, propose: Bool = false
-) async throws -> String? {
+) async throws -> OwnerApproval? {
     if propose == false, LoosenRoute.isOwnerTerminal() {
         return try await OwnerConfirmation.require(summary, sheet: sheet)
     }
@@ -519,8 +517,8 @@ func failPackMutation(_ error: PacksCommandError, home: HomeDirectory) throws ->
     }
 }
 
-/// Pack enable/disable, run after the owner gate approved it.
-func applyPackMutation(ids: [String], enabling: Bool) throws {
+/// Pack enable/disable. Disabling needs the owner's word.
+func applyPackMutation(ids: [String], enabling: Bool, by authority: borrowing ChangeAuthority) throws {
     guard !ids.isEmpty else {
         throw ValidationError("missing pack id")
     }
@@ -529,7 +527,7 @@ func applyPackMutation(ids: [String], enabling: Bool) throws {
     do {
         result = enabling
             ? try PacksFacade.enableTightening(home: home, ids: ids)
-            : try PacksFacade.disable(home: home, ids: ids)
+            : try PacksFacade.disable(home: home, ids: ids, by: authority)
     } catch let error as PacksCommandError where error != .configUnwritable {
         try failPackMutation(error, home: home)
     } catch let unrecorded as ConfigChangeUnrecorded {

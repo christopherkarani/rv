@@ -48,13 +48,11 @@ extension ProtectFlow {
             try CommandContext.fail(ProtectText.onlyYou(typed, ink: ink), exitCode: OwnerConfirmation.refusalExitCode)
         }
         if propose {
-            guard let authorization = try await packsOffAuthorization(
+            guard let approval = try await packsOffApproval(
                 "turn off \(name) protection", sheet: "turn off protection for \(name)", packs: turning.map(\.rawValue),
                 command: "protect", propose: true)
             else { return }
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try applyLoosening(ids: turning.map(\.rawValue), home: home)
-            }
+            try applyLoosening(ids: turning.map(\.rawValue), home: home, by: approval)
             return
         }
         let observing = ProtectScreen.observing(home: home)
@@ -82,7 +80,7 @@ extension ProtectFlow {
         }
         // `Docker off for 1 hour`: the sheet says how long, too.
         let span = pageWord(lasting)
-        let authorization = try await approve(
+        let approval = try await approve(
             "turn off \(name) protection\(lasting == .untilTurnedOn ? "" : " " + span.dropFirst("off ".count))",
             sheet: "turn off protection for \(name)\(lasting == .untilTurnedOn ? "" : " " + span.dropFirst("off ".count))",
             refused: "Not approved. \(name) is still protected.", steps: &steps)
@@ -91,12 +89,10 @@ extension ProtectFlow {
         let window = window(lasting, now: now)
         steps.begin("Turning off \(name)")
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                if let window {
-                    try PackPauseStore(home: home).save(window, for: turning.filter(configured.contains))
-                } else {
-                    try applyLoosening(ids: turning.map(\.rawValue), home: home)
-                }
+            if let window {
+                try PackPauseStore(home: home).save(window, for: turning.filter(configured.contains), by: .owner(approval))
+            } else {
+                try applyLoosening(ids: turning.map(\.rawValue), home: home, by: approval)
             }
         } catch let exit as ExitCode {
             throw exit
@@ -162,13 +158,15 @@ extension ProtectFlow {
     }
 
     /// The owner's yes, as one step of the page. Refused: nothing changed.
-    static func approve(_ summary: String, sheet: String, refused: String, steps: inout InkSteps) async throws -> String {
+    static func approve(
+        _ summary: String, sheet: String, refused: String, steps: inout InkSteps
+    ) async throws -> OwnerApproval {
 #if canImport(LocalAuthentication)
         steps.begin("Waiting for Touch ID")
         do {
-            let authorization = try await OwnerConfirmation.check(summary, sheet: sheet, announce: false)
+            let approval = try await OwnerConfirmation.check(summary, sheet: sheet, announce: false)
             steps.finish { .done("Approved with Touch ID", detail: Ink.worthTiming($0)) }
-            return authorization
+            return approval
         } catch let refusal as OwnerConfirmation.Refused {
             steps.finish { _ in .stopped(refused) }
             CommandContext.writeStderr(refusal.text)
@@ -190,9 +188,11 @@ extension ProtectFlow {
         }
     }
 
-    private static func applyLoosening(ids: [String], home: HomeDirectory) throws {
+    private static func applyLoosening(
+        ids: [String], home: HomeDirectory, by approval: consuming OwnerApproval
+    ) throws {
         do {
-            _ = try PacksFacade.disable(home: home, ids: ids)
+            _ = try PacksFacade.disable(home: home, ids: ids, by: .owner(approval))
         } catch let error as PacksCommandError where error != .configUnwritable {
             try failPackMutation(error, home: home)
         } catch let unrecorded as ConfigChangeUnrecorded {

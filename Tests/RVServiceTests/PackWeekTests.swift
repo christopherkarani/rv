@@ -74,9 +74,7 @@ struct PackWeekTests {
         let docker = PackID(unchecked: "containers.docker")
         _ = try PacksFacade.enableTightening(home: home, ids: [docker.rawValue])
         let now = Date()
-        try ConfigChangeAudit.$authorization.withValue("test owner") {
-            try PackPauseStore(home: home).save(GuardWindow(startingAt: now, lasting: 60 * 60), for: [docker])
-        }
+        try PackPauseStore(home: home).save(GuardWindow(startingAt: now, lasting: 60 * 60), for: [docker], by: .testOwner)
         #expect(try PacksFacade.effectiveIDs(home: home, now: now.addingTimeInterval(60)).contains(docker) == false)
         #expect(try PacksFacade.configuredIDs(home: home).contains(docker))
         #expect(try PacksFacade.effectiveIDs(home: home, now: now.addingTimeInterval(60 * 60)).contains(docker))

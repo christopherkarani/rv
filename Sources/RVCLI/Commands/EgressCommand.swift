@@ -439,7 +439,7 @@ enum EgressReviewRun {
         try PolicyCeilingStore(configDirectory: store.baseDirectory).load()?
             .requireEgress(host: rule.host, port: rule.port)
         try await reserveLAPrompt(store: store, now: now)
-        let authorization = try await CLIOwnerAuth.requireAuthenticated(
+        let approval = try await CLIOwnerAuth.requireAuthenticated(
             reason: approveReason(host: rule.host, port: rule.port)
         )
         // Test seam: what other writers do while the owner reads the prompt.
@@ -458,8 +458,10 @@ enum EgressReviewRun {
         }
         let resolved: PendingApproval
         do {
-            let event = reviewEvent(id: id, rule: rule, decision: "allow-once", authorization: authorization)
-            resolved = try await ConfigChangeAudit.commitAwaiting(event, configDirectory: store.baseDirectory) {
+            let event = reviewEvent(id: id, rule: rule, decision: "allow-once")
+            resolved = try await ConfigChangeAudit.commitAwaiting(
+                event, by: .owner(approval), configDirectory: store.baseDirectory
+            ) {
                 // A refused review throws, so the audit records the
                 // loosening as failed instead of as applied.
                 let bound = try await store.resolve(
@@ -486,14 +488,11 @@ enum EgressReviewRun {
     /// recorded write-ahead of the resolve: a review the audit log cannot
     /// hold is not resolved (the proposal stays pending, which denies).
     /// Host, port and approval id; never the deny reason's free text.
-    static func reviewEvent(id: ApprovalID, rule: LiveNetworkRule, decision: String, authorization: String) -> AuditEvent {
+    static func reviewEvent(id: ApprovalID, rule: LiveNetworkRule, decision: String) -> AuditEvent {
         // A deny only tightens; an allow-once grants.
         ConfigChangeAudit.setting(
             "egress.rule", from: "proposed", to: decision, direction: decision == "deny" ? .tightening : .loosening,
-            detail: [
-                "host": rule.host, "port": String(rule.port), "approval": id.rawValue,
-                "authorized_by": authorization,
-            ])
+            detail: ["host": rule.host, "port": String(rule.port), "approval": id.rawValue])
     }
 
     /// Deny ceremony: same gates as approve, plus a required human reason
@@ -517,7 +516,7 @@ enum EgressReviewRun {
             throw EgressReviewError.notNetworkProposal
         }
         try await reserveLAPrompt(store: store, now: now)
-        let authorization = try await CLIOwnerAuth.requireAuthenticated(
+        let approval = try await CLIOwnerAuth.requireAuthenticated(
             reason: denyReason(host: rule.host, port: rule.port)
         )
         let afterNow = refreshedNow()
@@ -532,8 +531,10 @@ enum EgressReviewRun {
         }
         let resolved: PendingApproval
         do {
-            let event = reviewEvent(id: id, rule: rule, decision: "deny", authorization: authorization)
-            resolved = try await ConfigChangeAudit.commitAwaiting(event, configDirectory: store.baseDirectory) {
+            let event = reviewEvent(id: id, rule: rule, decision: "deny")
+            resolved = try await ConfigChangeAudit.commitAwaiting(
+                event, by: .owner(approval), configDirectory: store.baseDirectory
+            ) {
                 try await store.resolveWithReason(
                     id: id,
                     decision: .deny,

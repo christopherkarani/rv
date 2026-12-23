@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 import RVPolicy
 import RVTheme
 import RVPresentation
@@ -14,9 +15,8 @@ struct KeyOwnerSteps {
     var terminal: KeysTerminal
     var style: KeysPromptStyle
     var environment: [String: String]
-    /// The owner check; returns how the owner was checked, for the
-    /// change's audit event (`authorized_by`).
-    var confirmOwner: (String) async throws -> String
+    /// The owner check.
+    var confirmOwner: (String) async throws -> OwnerApproval
 
     static func live(environment: [String: String]) -> KeyOwnerSteps {
         KeyOwnerSteps(
@@ -28,9 +28,8 @@ struct KeyOwnerSteps {
         KeysGate.decide(interactive: terminal.isInteractive(), agents: AgentHostMarkers.callingHosts(in: environment))
     }
 
-    enum Answer: Equatable {
-        /// How the owner was checked: bind it as `ConfigChangeAudit.authorization` around the write.
-        case approved(authorization: String)
+    enum Answer: ~Copyable {
+        case approved(OwnerApproval)
         /// A no at the question, no answer, a cancelled sheet or a refused password.
         case declined
     }
@@ -44,15 +43,15 @@ struct KeyOwnerSteps {
             let answer = terminal.readAnswer()?.trimmingCharacters(in: .whitespaces).lowercased()
             guard let answer, answer.isEmpty || answer == "y" || answer == "yes" else { return .declined }
         }
-        let authorization: String
+        let approval: OwnerApproval
         do {
-            authorization = try await confirmOwner(UserPresence.ownerSummary(summary))
+            approval = try await confirmOwner(UserPresence.ownerSummary(summary))
         } catch {
             CommandContext.writeStderr(OwnerConfirmation.refusalText(error))
             return .declined
         }
         if let approved = style.approvedLine { CommandContext.writeStdout(approved) }
-        return .approved(authorization: authorization)
+        return .approved(approval)
     }
 
     /// The owner check as a step of its own: `⠋ Waiting for Touch ID…`,
@@ -60,13 +59,13 @@ struct KeyOwnerSteps {
     /// nothing spins over the prompt. `summary` ends the sheet's sentence:
     /// `remove your Stripe key`. Nil when the owner did not approve.
     static func touch(
-        _ summary: String, steps: inout InkSteps, confirm: @Sendable (String) async throws -> String
-    ) async -> String? {
+        _ summary: String, steps: inout InkSteps, confirm: @Sendable (String) async throws -> OwnerApproval
+    ) async -> OwnerApproval? {
         if style.asksFirst == false { steps.begin("Waiting for \(OwnerAuthWording.short)") }
         do {
-            let how = try await confirm(UserPresence.ownerSummary(summary))
+            let approval = try await confirm(UserPresence.ownerSummary(summary))
             steps.finish { _ in .done(OwnerAuthWording.short) }
-            return how
+            return approval
         } catch {
             steps.finish { _ in .stopped(why(error)) }
             if let command = repair(error) { steps.line("    " + steps.ink.hint("Find out why:", command: command)) }

@@ -204,7 +204,8 @@ enum KeysWordsRun {
             if code != 0 { throw ExitCode(code) }
         case .live(let on):
             let code = await live(
-                on, service: service, mine: mine, directory: directory, home: homeURL, environment: environment, screen: screen)
+                on, service: service, mine: mine, directory: directory, home: homeURL, environment: environment, screen: screen,
+                owner: KeyOwnerSteps.live(environment: CLIProcess.environment()))
             if code != 0 { throw ExitCode(code) }
         }
     }
@@ -227,10 +228,12 @@ enum KeysWordsRun {
     }
 
     /// `rv keys stripe live`, in a project: agents there get the live key,
-    /// once the owner says so. `rv keys stripe test` takes it back.
-    private static func live(
+    /// once the owner says so. `rv keys stripe test` takes it back. Both go
+    /// in the audit log (`keys.live`); live without the owner's yes is
+    /// refused at the write.
+    static func live(
         _ on: Bool, service: KeyService, mine: [SecretDefinition], directory: URL, home: URL,
-        environment: SecretsEnvironment, screen: ProtectScreen
+        environment: SecretsEnvironment, screen: ProtectScreen, owner: KeyOwnerSteps
     ) async -> Int32 {
         let ink = screen.ink
         func refuse(_ text: String, _ commands: [String] = []) -> Int32 {
@@ -244,27 +247,34 @@ enum KeysWordsRun {
             return refuse("rv keeps no live \(service.title) key", ["rv keys add \(service.id)"])
         }
         let base = KeyPair.base(key.name)
+        let authority: ChangeAuthority
         if on {
-            let owner = KeyOwnerSteps.live(environment: CLIProcess.environment())
             if let refusal = KeyOwnerGate.refusal(owner.gate, command: "rv keys \(service.id) live") {
                 CommandContext.writeStderr(refusal)
                 return OwnerConfirmation.refusalExitCode
             }
-            guard case .approved = await owner.approve(
+            guard case .approved(let approval) = await owner.approve(
                 question: "  Let agents in \(KeysBoard.field(project.name)) use your live \(service.title) key? ⏎ ",
                 summary: "let agents in \(project.name) use your live \(service.title) key")
             else {
                 CommandContext.writeStdout(KeyOwnerGate.nothingChanged)
                 return OwnerConfirmation.refusalExitCode
             }
+            authority = .owner(approval)
+        } else {
+            authority = .tightening("live key taken back")
         }
-        let saved = KeyProjects.update(environment.configDirectory) { projects in
-            var noted = projects.projects[project.root.path] ?? KeyProjects.Project(seen: Date())
-            noted.live.removeAll { $0 == base }
-            if on { noted.live.append(base) }
-            projects.projects[project.root.path] = noted
+        do throws(KeyProjects.LiveWriteError) {
+            try KeyProjects.setLive(on, key: base, in: project.root.path, environment.configDirectory, by: authority)
+        } catch {
+            switch error {
+            case .unrecorded(let unrecorded):
+                CommandContext.writeStderr(ConfigChangeRefusal.message(command: "keys", unrecorded))
+                return ConfigChangeRefusal.exitCode(unrecorded.reason)
+            case .unreadable, .unwritable:
+                return refuse("rv couldn't save that, so nothing changed", ["rv doctor"])
+            }
         }
-        guard saved else { return refuse("rv couldn't save that, so nothing changed", ["rv doctor"]) }
         var steps = screen.steps()
         let where_ = KeysBoard.field(project.name)
         steps.line("  \(ink.done) Agents in \(where_) use your \(on ? "live" : "test") \(service.title) key  \(ink.detail("from their next run"))")

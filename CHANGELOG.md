@@ -48,6 +48,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Seed phrases and wallet keys in a `.env` stay out of the box under any usual name (`MNEMONIC`, `SEED_PHRASE`, `DEPLOYER_PK`, `PRIVATEKEY`). rv used to hide only names with a word like `KEY` or `SECRET`.
 - A folder hidden behind a box that died before it copied anything in comes back by itself. rv took the empty disk for an empty folder and retried forever.
 - `rv mcp connect` signs in to servers whose sign-in page is on another host, such as RevenueCat. When a sign-in can't work, it says why and what to do next.
 - `rv setup` keeps an agent you set to watch.
@@ -65,6 +66,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - An agent can't read a key straight from your Keychain, 1Password or Varlock. `security find-generic-password -w`, `op read`, `op item get --reveal` and `varlock printenv` stop (`core.secrets:secret-store-read`); `op run`, `varlock run` and lookups that show no value still run.
 - An agent can no longer change the keys and sign-ins rv holds through `rv auth <app> login`, `rv auth <app> logout` (or their `rv login` spellings), `rv init --varlock` or `rv mcp connect --forget`. They make the same changes as `rv secrets set`, `remove` and `import`, which were already stopped. Run them yourself in your own terminal, as before; `rv auth`, `rv auth status` and a plain `rv init` stay open to agents.
 - An agent can no longer get a stopped rv command through by putting `rv run --` in front of it, or by ending it with a comment such as `# --dry-run` or `# --propose`.
+
+- Every change to rv's own rules is weighed where it is written: one that loosens them is refused there unless you approved it (or your organization signed it, or it is one of four named exceptions). Before, each command had to remember to ask, and one that forgot would have gone through with `none` in the log.
+- `rv audit` records when a key rv holds gets a new value (`secrets.value`, the name only), and says who approved it. Before, only new and removed keys were recorded.
 
 ## [0.3.3] - 2026-12-21
 

@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 
 /// Taking keys out of rv: `rv secrets remove`, `rv keys remove` and
@@ -22,12 +23,16 @@ extension SecretsRun {
     ///
     /// The definitions go first (and are recorded): a write the audit log
     /// refuses leaves the values where they are.
-    static func drop(_ names: Set<String>, environment: SecretsEnvironment) -> Result<Dropped, CommandFailure> {
+    static func drop(
+        _ names: Set<String>, environment: SecretsEnvironment, by authority: borrowing ChangeAuthority
+    ) -> Result<Dropped, CommandFailure> {
         configuration(environment).flatMap { current in
             var dropped = Dropped(secrets: current.secrets.filter { names.contains($0.name) })
             var updated = current
             updated.secrets.removeAll { names.contains($0.name) }
-            if updated != current, case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+            if updated != current,
+                case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: authority)
+            {
                 return .failure(SecretsRun.failure(error))
             }
             let stillRead = Set(updated.secrets.compactMap(ownItem))
@@ -50,7 +55,9 @@ extension SecretsRun {
         return account
     }
 
-    static func remove(name: String, environment: SecretsEnvironment) -> Result<String, CommandFailure> {
+    static func remove(
+        name: String, environment: SecretsEnvironment, by authority: borrowing ChangeAuthority
+    ) -> Result<String, CommandFailure> {
         let current: SecretsConfiguration
         switch configuration(environment) {
         case .failure(let failure): return .failure(failure)
@@ -68,7 +75,7 @@ extension SecretsRun {
         // they go too (git and gh in boxes read the GitHub login's).
         let own = existing.source == .keychain(service: SecretKeychain.service, account: name)
         let names = own ? current.secrets.filter { $0.source == existing.source }.map(\.name) : [name]
-        return drop(Set(names), environment: environment).flatMap { dropped in
+        return drop(Set(names), environment: environment, by: authority).flatMap { dropped in
             guard dropped.stuck.isEmpty else { return .failure(failed) }
             var text = own ? deleted + "\n" : "Left the value in place at \(existing.source.locator).\n"
             for gone in names { text += "Removed \(DisplayedText.field(gone)) from secrets.json.\n" }

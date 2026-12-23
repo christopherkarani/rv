@@ -69,7 +69,7 @@ struct KeyAddTests {
                 confirm: { summary in
                     log.approvals.withLock { $0.append(summary) }
                     if approves == false { throw CancellationError() }
-                    return "test"
+                    return .test
                 },
                 ask: { choice in
                     log.questions.withLock { $0.append(choice.question) }

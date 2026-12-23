@@ -1,4 +1,5 @@
 import Foundation
+import RVHistory
 import RVIsolation
 import Synchronization
 import Testing
@@ -287,7 +288,7 @@ struct KeepTests {
         let asked = Mutex<[String]>([])
         let refusing = KeepOwnerCheck { summary in
             asked.withLock { $0.append(summary) }
-            return "rv: owner check refused"
+            return .refused("rv: owner check refused")
         }
         let first = await run(clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture, owner: refusing)
         #expect(first.code == 0)
@@ -300,6 +301,18 @@ struct KeepTests {
         #expect(replace.text.hasSuffix("✕ rv: owner check refused · nothing kept\n"))
         #expect(asked.withLock { $0 } == ["replace your STRIPE_SECRET_KEY key"])
         #expect(again.contents.withLock { $0 } == FakeKeys.stripeTest)
+    }
+
+    /// The owner's yes to a replacement reaches the audit log with the swap.
+    @Test func aReplacedKeySaysWhoApprovedIt() async throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        _ = await run(clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture)
+        #expect(await run("STRIPE_SECRET_KEY", clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture).code == 0)
+        let events = AuditLedger(configDirectory: fixture.directory).events(AuditFilter(kinds: ["config.changed"]))
+        #expect(events.map(\.subject) == ["secrets", "secrets.value"])
+        #expect(events.map { $0.detail["authorized_by"] ?? "" }
+            == [ChangeAuthority.Unasked.keyCommand.rawValue, OwnerConfirmation.testAuthorization])
     }
 
     /// A key kept for another host (an Azure OpenAI gateway), whose shape rv
@@ -327,5 +340,5 @@ struct KeepTests {
 
 extension KeepOwnerCheck {
     /// Tests: the owner approved.
-    static let approves = KeepOwnerCheck { _ in nil }
+    static let approves = KeepOwnerCheck { _ in .approved(.test) }
 }

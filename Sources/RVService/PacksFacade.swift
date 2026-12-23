@@ -185,7 +185,7 @@ public enum PacksFacade {
 
     /// Verb-argument / XPC boundary: raw operator strings become tokens here.
     public static func enable(home: HomeDirectory, ids: [String]) throws -> PacksMutationResult {
-        try mutate(home: home, ids: ids, enabling: true)
+        try mutate(home: home, ids: ids, enabling: true, by: .notAsked)
     }
 
     /// `enable` for a caller that ran no owner check (`rv protect <tool>`,
@@ -195,21 +195,25 @@ public enum PacksFacade {
         let library = try PackLibraries.current(home: home)
         return try mutate(
             home: home, selections: selectionTokens(ids, index: library.index), enabling: true, library: library,
-            requireTightening: true)
+            requireTightening: true, by: .notAsked)
     }
 
-    public static func disable(home: HomeDirectory, ids: [String]) throws -> PacksMutationResult {
-        try mutate(home: home, ids: ids, enabling: false)
+    public static func disable(
+        home: HomeDirectory, ids: [String], by authority: borrowing ChangeAuthority
+    ) throws -> PacksMutationResult {
+        try mutate(home: home, ids: ids, enabling: false, by: authority)
     }
 
     /// Enables the packs, categories, and presets named by `selections`.
     public static func enable(home: HomeDirectory, selections: [SelectionToken]) throws -> PacksMutationResult {
-        try mutate(home: home, selections: selections, enabling: true)
+        try mutate(home: home, selections: selections, enabling: true, by: .notAsked)
     }
 
     /// Disables the packs, categories, and presets named by `selections`.
-    public static func disable(home: HomeDirectory, selections: [SelectionToken]) throws -> PacksMutationResult {
-        try mutate(home: home, selections: selections, enabling: false)
+    public static func disable(
+        home: HomeDirectory, selections: [SelectionToken], by authority: borrowing ChangeAuthority
+    ) throws -> PacksMutationResult {
+        try mutate(home: home, selections: selections, enabling: false, by: authority)
     }
 
     /// The packs in force at `now`: `[packs]`, less the ones the owner
@@ -262,22 +266,28 @@ public enum PacksFacade {
         guard planned.isSuperset(of: before) else { throw PacksCommandError.wouldLoosen }
     }
 
-    private static func mutate(home: HomeDirectory, ids: [String], enabling: Bool) throws -> PacksMutationResult {
+    private static func mutate(
+        home: HomeDirectory, ids: [String], enabling: Bool, by authority: borrowing ChangeAuthority
+    ) throws -> PacksMutationResult {
         let library = try PackLibraries.current(home: home)
         return try mutate(
             home: home,
             selections: enabling ? selectionTokens(ids, index: library.index) : configTokens(ids, index: library.index),
             enabling: enabling,
-            library: library
+            library: library,
+            by: authority
         )
     }
 
     private static func mutate(
         home: HomeDirectory,
         selections: [SelectionToken],
-        enabling: Bool
+        enabling: Bool,
+        by authority: borrowing ChangeAuthority
     ) throws -> PacksMutationResult {
-        try mutate(home: home, selections: selections, enabling: enabling, library: PackLibraries.current(home: home))
+        try mutate(
+            home: home, selections: selections, enabling: enabling, library: PackLibraries.current(home: home),
+            by: authority)
     }
 
     private static func mutate(
@@ -285,7 +295,8 @@ public enum PacksFacade {
         selections: [SelectionToken],
         enabling: Bool,
         library: PackLibrary,
-        requireTightening: Bool = false
+        requireTightening: Bool = false,
+        by authority: borrowing ChangeAuthority
     ) throws -> PacksMutationResult {
         let index = library.index
         let expansion: Set<PackID>
@@ -354,7 +365,7 @@ public enum PacksFacade {
         }
 
         do {
-            try PacksConfigStore.save(config, home: home)
+            try PacksConfigStore.save(config, home: home, by: authority)
         } catch let unrecorded as ConfigChangeUnrecorded {
             throw unrecorded
         } catch OwnerConfigWriteError.unreadable {

@@ -7,6 +7,7 @@ import RVPresentation
 import RVService
 import RVTheme
 @testable import RVCLI
+import RVHistory
 
 struct PacksCommandRunTests {
     @Test func list_missingHome() async throws {
@@ -96,19 +97,19 @@ struct PacksCommandRunTests {
         // service mutation routes land and the gate opens.
         try withCLIProcess(environment: [:]) {
             #expect(throws: ExitCode(1)) {
-                try applyPackMutation(ids: ["core.git"], enabling: true)
+                try applyPackMutation(ids: ["core.git"], enabling: true, by: .notAsked)
             }
         }
         let isolated = try isolatedHome()
         try withCLIProcess(home: isolated) {
             #expect(throws: (any Error).self) {
-                try applyPackMutation(ids: [], enabling: true)
+                try applyPackMutation(ids: [], enabling: true, by: .notAsked)
             }
             #expect(throws: ExitCode(1)) {
-                try applyPackMutation(ids: ["not-a-pack"], enabling: true)
+                try applyPackMutation(ids: ["not-a-pack"], enabling: true, by: .notAsked)
             }
-            try applyPackMutation(ids: ["core.git"], enabling: true)
-            try applyPackMutation(ids: ["core"], enabling: true)
+            try applyPackMutation(ids: ["core.git"], enabling: true, by: .notAsked)
+            try applyPackMutation(ids: ["core"], enabling: true, by: .notAsked)
         }
     }
 
@@ -125,18 +126,18 @@ struct PacksCommandRunTests {
     @Test func disableBody_succeedsAndUnwritableConfig() async throws {
         let home = try isolatedHome()
         try withCLIProcess(home: home) {
-            try applyPackMutation(ids: ["core.git"], enabling: false)
+            try applyPackMutation(ids: ["core.git"], enabling: false, by: .testOwner)
         }
         try replacePathWithDirectory(PacksConfigStore.configURL(home: home))
         try withCLIProcess(home: home) {
             #expect(throws: ExitCode(1)) {
-                try applyPackMutation(ids: ["core.filesystem"], enabling: false)
+                try applyPackMutation(ids: ["core.filesystem"], enabling: false, by: .testOwner)
             }
         }
         let isolated = try isolatedHome()
         try withCLIProcess(home: isolated) {
             #expect(throws: ExitCode(1)) {
-                try applyPackMutation(ids: ["not-a-pack"], enabling: false)
+                try applyPackMutation(ids: ["not-a-pack"], enabling: false, by: .testOwner)
             }
         }
     }
@@ -152,7 +153,7 @@ struct PacksCommandRunTests {
         try bytes.write(to: url)
         try withCLIProcess(home: home) {
             #expect(throws: ExitCode(1)) {
-                try applyPackMutation(ids: ["core.git"], enabling: false)
+                try applyPackMutation(ids: ["core.git"], enabling: false, by: .testOwner)
             }
         }
         #expect(try Data(contentsOf: url) == bytes)

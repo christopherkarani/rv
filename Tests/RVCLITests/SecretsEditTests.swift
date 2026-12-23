@@ -41,7 +41,7 @@ struct SecretsEditTests {
             style: .questionThenPassword, environment: environment,
             confirmOwner: { summary in
                 guard approves else { throw OwnerConfirmation.Refused("\(summary) was not approved") }
-                return OwnerConfirmation.testAuthorization
+                return OwnerApproval.test
             })
     }
 

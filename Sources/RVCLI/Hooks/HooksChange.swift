@@ -15,7 +15,7 @@ import RVTheme
 /// up needs nobody (Chris, 2026-12-21). `HostModeRun`, `ObserveRun` and
 /// `PauseRun` do the writing; this says it in one look.
 enum HooksChange {
-    typealias OwnerCheck = (String) async throws -> String
+    typealias OwnerCheck = (String) async throws -> OwnerApproval
 
     static func set(
         _ setting: HookSetting, for host: HookHost, lasting seconds: TimeInterval? = nil,
@@ -44,7 +44,7 @@ enum HooksChange {
         let outcome = await HostModeRun.setMode(
             setting.mode, for: host, env: env, json: false, requester: requester, now: now(), timeZone: timeZone,
             blockNeedsOwner: false,
-            authenticate: { _ = try await authenticate("\(setting == .off ? "take rv out of" : "let every command run in") \(name)") })
+            authenticate: { try await authenticate("\(setting == .off ? "take rv out of" : "let every command run in") \(name)") })
         // An agent's own block that ends by itself, and every refusal, keep
         // the words `rv host mode` gives them.
         guard outcome.exitCode == 0 else { return outcome }
@@ -104,20 +104,19 @@ enum HooksChange {
                 "\(name) already watches until you turn it on", commands: ["\(HooksBoard.command) \(host.rawValue) on"], exitCode: EX_USAGE)
         case .block: break
         }
-        let authorization: String
+        let approval: OwnerApproval
         do {
-            authorization = try await authenticate("let every command run in \(name) for \(PauseRun.spoken(seconds))")
+            approval = try await authenticate("let every command run in \(name) for \(PauseRun.spoken(seconds))")
         } catch {
             return refuse("That needs Touch ID or your password, so \(name) is still on", exitCode: EX_NOPERM)
         }
         let start = now()
         let window = GuardWindow(startingAt: start, lasting: seconds)
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try store.saveTimedWatch(for: host, window: window)
-                if let block = config.temporaryBlock(for: host, at: start) {
-                    try store.endTemporaryBlock(for: host, window: block, at: start)
-                }
+            let authority = ChangeAuthority.owner(approval)
+            try store.saveTimedWatch(for: host, window: window, by: authority)
+            if let block = config.temporaryBlock(for: host, at: start) {
+                try store.endTemporaryBlock(for: host, window: block, at: start, by: authority)
             }
         } catch {
             return writeFailure(error)
@@ -220,7 +219,7 @@ enum HooksChange {
         case let unrecorded as ConfigChangeUnrecorded:
             SetupOutcome(
                 stdout: "", stderr: ConfigChangeRefusal.message(command: HooksBoard.word, unrecorded),
-                exitCode: ConfigChangeRefusal.exitCode)
+                exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason))
         default:
             refuse("rv couldn't write config.json, so nothing changed", exitCode: EX_CANTCREAT)
         }

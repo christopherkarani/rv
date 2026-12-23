@@ -77,9 +77,10 @@ struct HostModeCommand: AsyncParsableCommand {
                 // Loosening, or a permanent block at a terminal; with rvd
                 // down the human confirms locally at a TTY
                 // (DaemonDownOwnerConfirmation).
-                try await CLIOwnerAuth.requireAuthenticatedOrLocalWhenDaemonDown(
+                let check = try await CLIOwnerAuth.requireAuthenticatedOrLocalWhenDaemonDown(
                     reason: "set rv to \(hostMode.rawValue) for \(hookHost.rawValue)",
                     action: .hostMode(hostMode, host: hookHost))
+                return check.approval
             }
         )
         try CeremonyCLI.emit(outcome)

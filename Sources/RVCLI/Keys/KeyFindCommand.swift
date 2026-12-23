@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
@@ -89,7 +90,7 @@ enum KeyFindRun {
         for offer in picked {
             let stored = SecretsRun.set(
                 name: offer.target.name, value: offer.value.bytes, definition: offer.target.definition, agents: offer.target.agents,
-                description: "kept by rv keys find", environment: secrets)
+                description: "kept by rv keys find", environment: secrets, by: .unasked(.keyCommand))
             if case .failure(let failure) = stored { failed.append((offer.title, failure.message)) }
         }
         let kept = picked.count - failed.count

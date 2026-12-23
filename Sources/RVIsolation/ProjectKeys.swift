@@ -164,13 +164,19 @@ package struct KeyProjects: Codable, Equatable, Sendable {
         load(configDirectory)?.projects[root]?.live ?? []
     }
 
-    /// Reads, changes and writes the file. False when it could not.
+    /// Reads, changes and writes the file. False when it could not. A
+    /// live key added to a project loosens: that goes through `setLive`,
+    /// on the owner's word and in the audit log, never through here.
     @discardableResult
     package static func update(_ configDirectory: URL, _ change: (inout KeyProjects) -> Void) -> Bool {
         guard var projects = load(configDirectory) else { return false }
         let before = projects
         change(&projects)
         guard projects != before else { return true }
+        return save(projects, configDirectory)
+    }
+
+    static func save(_ projects: KeyProjects, _ configDirectory: URL) -> Bool {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

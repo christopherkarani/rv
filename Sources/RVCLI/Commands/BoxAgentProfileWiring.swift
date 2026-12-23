@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
 
@@ -352,7 +353,7 @@ enum BoxGitSecret {
         case .failure(let error): return .failure(CommandFailure(error.message))
         case .success(let normalized): updated = normalized
         }
-        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: .unasked(.boxGitAccess)) {
             return .failure(SecretsRun.failure(error))
         }
         return .success(updated)

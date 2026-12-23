@@ -9,6 +9,7 @@ import Foundation
 import FoundationNetworking
 #endif
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
@@ -306,7 +307,7 @@ enum ConnectFlow {
         return SecretsRun.set(
             name: ConnectRun.tokenSecret, value: value, definition: existing ? nil : .environment, agents: [],
             description: existing ? nil : "rv Console ingest token for this machine (rv connect)",
-            environment: secrets
+            environment: secrets, by: .unasked(.keyCommand)
         ).map { _ in () }
     }
 

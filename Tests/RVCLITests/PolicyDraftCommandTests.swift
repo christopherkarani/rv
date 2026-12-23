@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVHistory
 import ArgumentParser
 import RVIPC
 
@@ -340,7 +341,7 @@ struct PolicyDocumentCommandTests {
                 ),
             ]
         )
-        let merged = try session.mergeIncoming(incoming, layer: .machine, save: true, now: Date())
+        let merged = try session.mergeIncoming(incoming, layer: .machine, now: Date(), by: .testOwner)
         #expect(merged.rules.count == 1)
         #expect(merged.rules[0].verdict == .deny)
         let loaded = try session.loadMachineDocument()

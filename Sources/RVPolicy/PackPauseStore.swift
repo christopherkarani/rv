@@ -9,17 +9,6 @@ public enum ProtectionWriteError: Error, Equatable {
     case unrecorded(ConfigChangeUnrecorded)
     /// The file can't be read or written.
     case unwritable
-
-    /// Runs `body`, naming its failure.
-    static func naming<T, E: Error>(_ body: () throws(E) -> T) throws(ProtectionWriteError) -> T {
-        do {
-            return try body()
-        } catch let refusal as ConfigChangeUnrecorded {
-            throw .unrecorded(refusal)
-        } catch {
-            throw .unwritable
-        }
-    }
 }
 
 /// `guard.packs_off` in `config.json`: packs the owner turned off for a
@@ -32,10 +21,12 @@ public struct PackPauseStore: Sendable {
         configDirectory = RVPolicyPaths.configDirectory(home: home)
     }
 
-    /// Turns `packs` off while `window` is open. A loosening: the caller
-    /// binds the owner check to `ConfigChangeAudit.authorization` first.
-    public func save(_ window: GuardWindow, for packs: [PackID]) throws(ProtectionWriteError) {
-        for pack in packs { try write(window.json, for: pack, direction: .loosening) }
+    /// Turns `packs` off while `window` is open. A loosening, so it takes
+    /// the owner's word.
+    public func save(
+        _ window: GuardWindow, for packs: [PackID], by authority: borrowing ChangeAuthority
+    ) throws(ProtectionWriteError) {
+        for pack in packs { try write(window.json, for: pack, direction: .loosening, by: authority) }
     }
 
     /// Ends the windows of `packs` now. Only ever tightens, so it needs no
@@ -43,16 +34,25 @@ public struct PackPauseStore: Sendable {
     public func clear(_ packs: some Sequence<PackID>) throws(ProtectionWriteError) {
         let stored = GuardConfig.read(configDirectory: configDirectory).packsOff
         for pack in packs.sorted(by: { $0.rawValue < $1.rawValue }) where stored[pack] != nil {
-            try write(nil, for: pack, direction: .tightening)
+            try write(nil, for: pack, direction: .tightening, by: .notAsked)
         }
     }
 
-    private func write(_ value: JSONValue?, for pack: PackID, direction: ConfigChangeAudit.Direction) throws(ProtectionWriteError) {
+    private func write(
+        _ value: JSONValue?, for pack: PackID, direction: ConfigChangeAudit.Direction,
+        by authority: borrowing ChangeAuthority
+    ) throws(ProtectionWriteError) {
         let setting = MachineConfigJSON.Setting(
             keyPath: ["guard", GuardConfig.packsOffKey, pack.rawValue], describe: Self.describe,
             direction: { _, _ in direction })
         let file = HostModeStore(configDirectory: configDirectory).configFile
-        try ProtectionWriteError.naming { try MachineConfigJSON.set(value, for: setting, in: file) }
+        do {
+            try MachineConfigJSON.set(value, for: setting, in: file, by: authority)
+        } catch let refusal as ConfigChangeUnrecorded {
+            throw .unrecorded(refusal)
+        } catch {
+            throw .unwritable
+        }
     }
 
     @Sendable private static func describe(_ value: JSONValue?) -> String {

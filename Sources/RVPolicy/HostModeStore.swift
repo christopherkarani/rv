@@ -70,11 +70,15 @@ public struct HostModeStore: Sendable {
     /// write-ahead when the stored entry changes. `beforeWrite` runs after
     /// that record and before the file moves (`rv host mode <host> off`
     /// detaches the hooks there, so an unrecorded `off` never unwires a host).
-    public func save(_ mode: HostMode, for host: HookHost, beforeWrite: () throws -> Void = {}) throws {
+    public func save(
+        _ mode: HostMode, for host: HookHost, by authority: borrowing ChangeAuthority,
+        beforeWrite: () throws -> Void = {}
+    ) throws {
         let setting = MachineConfigJSON.Setting(
             keyPath: ["guard", "hosts", host.rawValue], describe: Self.describe,
             direction: { prior, _ in Self.direction(from: Self.describe(prior), to: mode) })
-        try MachineConfigJSON.set(.string(mode.rawValue), for: setting, in: configFile, beforeWrite: beforeWrite)
+        try MachineConfigJSON.set(
+            .string(mode.rawValue), for: setting, in: configFile, by: authority, beforeWrite: beforeWrite)
     }
 
     /// The whole decoded guard config, or nil when the file exists but
@@ -100,50 +104,57 @@ public struct HostModeStore: Sendable {
         let setting = MachineConfigJSON.Setting(
             keyPath: Self.temporaryBlockKeyPath(host), describe: Self.describeTemporaryBlock,
             direction: { _, _ in .tightening })
-        try MachineConfigJSON.set(window.json, for: setting, in: configFile)
+        try MachineConfigJSON.set(window.json, for: setting, in: configFile, by: .notAsked)
     }
 
     /// Ends `host`'s open temporary block at `now` (the owner loosening it
     /// early). The record stays, ended, so the cooldown counts from `now`.
     /// Recorded as a loosening.
-    public func endTemporaryBlock(for host: HookHost, window: GuardWindow, at now: Date) throws {
+    public func endTemporaryBlock(
+        for host: HookHost, window: GuardWindow, at now: Date, by authority: borrowing ChangeAuthority
+    ) throws {
         let setting = MachineConfigJSON.Setting(
             keyPath: Self.temporaryBlockKeyPath(host), describe: Self.describeTemporaryBlock,
             direction: { _, _ in .loosening })
-        try MachineConfigJSON.set(window.ended(at: now).json, for: setting, in: configFile)
+        try MachineConfigJSON.set(window.ended(at: now).json, for: setting, in: configFile, by: authority)
     }
 
     /// Removes `host`'s temporary block. `direction` is how the removal
     /// reads in the audit trail: a loosening when the owner ends an open
     /// block, a tightening when a permanent `block` replaces it.
-    public func clearTemporaryBlock(for host: HookHost, direction: ConfigChangeAudit.Direction) throws {
+    public func clearTemporaryBlock(
+        for host: HookHost, direction: ConfigChangeAudit.Direction, by authority: borrowing ChangeAuthority
+    ) throws {
         let setting = MachineConfigJSON.Setting(
             keyPath: Self.temporaryBlockKeyPath(host), describe: Self.describeTemporaryBlock,
             direction: { _, _ in direction })
-        try MachineConfigJSON.set(nil, for: setting, in: configFile)
+        try MachineConfigJSON.set(nil, for: setting, in: configFile, by: authority)
     }
 
     /// Stores the owner's timed watch of `host` (`guard.timed_watches.<host>`,
     /// `rv hooks <agent> watch 30m`): that host observes while `window` is
     /// open, then its stored mode is back with nothing to restore. Recorded
-    /// as a loosening; the caller binds the owner check first.
-    public func saveTimedWatch(for host: HookHost, window: GuardWindow) throws(TimedWatchWriteError) {
-        try writeTimedWatch(window.json, for: host, direction: .loosening)
+    /// as a loosening, on the owner's word.
+    public func saveTimedWatch(
+        for host: HookHost, window: GuardWindow, by authority: borrowing ChangeAuthority
+    ) throws(TimedWatchWriteError) {
+        try writeTimedWatch(window.json, for: host, direction: .loosening, by: authority)
     }
 
     /// Ends `host`'s timed watch now: a tightening, needing no owner.
     public func clearTimedWatch(for host: HookHost) throws(TimedWatchWriteError) {
-        try writeTimedWatch(nil, for: host, direction: .tightening)
+        try writeTimedWatch(nil, for: host, direction: .tightening, by: .notAsked)
     }
 
     private func writeTimedWatch(
-        _ value: JSONValue?, for host: HookHost, direction: ConfigChangeAudit.Direction
+        _ value: JSONValue?, for host: HookHost, direction: ConfigChangeAudit.Direction,
+        by authority: borrowing ChangeAuthority
     ) throws(TimedWatchWriteError) {
         let setting = MachineConfigJSON.Setting(
             keyPath: ["guard", GuardConfig.timedWatchesKey, host.rawValue], describe: Self.describeTimedWatch,
             direction: { _, _ in direction })
         do {
-            try MachineConfigJSON.set(value, for: setting, in: configFile)
+            try MachineConfigJSON.set(value, for: setting, in: configFile, by: authority)
         } catch let error as OwnerConfigWriteError {
             throw .file(error)
         } catch let error as ConfigChangeUnrecorded {
@@ -154,31 +165,33 @@ public struct HostModeStore: Sendable {
     }
 
     /// Stores the owner's pause (`guard.pause`): every host observes while
-    /// `window` is open. Recorded as a loosening; the caller binds the
-    /// owner check to `ConfigChangeAudit.authorization` first.
-    public func savePause(_ window: GuardWindow) throws {
+    /// `window` is open. Recorded as a loosening.
+    public func savePause(_ window: GuardWindow, by authority: borrowing ChangeAuthority) throws {
         let setting = MachineConfigJSON.Setting(
             keyPath: Self.pauseKeyPath, describe: Self.describePause, direction: { _, _ in .loosening })
-        try MachineConfigJSON.set(window.json, for: setting, in: configFile)
+        try MachineConfigJSON.set(window.json, for: setting, in: configFile, by: authority)
     }
 
     /// Ends the pause now (`rv pause --end`): a tightening, needing no owner.
     public func clearPause() throws {
         let setting = MachineConfigJSON.Setting(
             keyPath: Self.pauseKeyPath, describe: Self.describePause, direction: { _, _ in .tightening })
-        try MachineConfigJSON.set(nil, for: setting, in: configFile)
+        try MachineConfigJSON.set(nil, for: setting, in: configFile, by: .notAsked)
     }
 
     /// `rv observe on` (`since` set) or `rv observe off` (nil): every hook
     /// call runs and stops are logged as would-stops
     /// (`GuardConfig.observesAll`). On is recorded as a loosening, behind
-    /// the CLI's owner check; off tightens and needs no owner.
-    public func setObserveAll(since: Date?) throws(ObserveConfigWriteError) {
+    /// the CLI's owner check, its time stamp too, so a refused `on` writes
+    /// neither; off tightens and needs no owner.
+    public func setObserveAll(
+        since: Date?, by authority: borrowing ChangeAuthority
+    ) throws(ObserveConfigWriteError) {
         let writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)] = since.map {
-            [(Self.observeSinceKeyPath, .string(Self.stamp($0)), .tightening),
+            [(Self.observeSinceKeyPath, .string(Self.stamp($0)), .loosening),
              (Self.observeKeyPath, .string(GuardConfig.observeAllValue), .loosening)]
         } ?? [(Self.observeKeyPath, nil, .tightening), (Self.observeSinceKeyPath, nil, .tightening)]
-        try write(writes)
+        try write(writes, by: authority)
     }
 
     /// `rv auto on` (`since` set: `judge.mode` live) or `rv auto off`
@@ -186,13 +199,13 @@ public struct HostModeStore: Sendable {
     /// tightens; off is recorded as a loosening, behind the CLI's owner
     /// check. A flat `judge.mode` the owner wrote by hand stays: the nested
     /// key written here outranks it (`GuardConfig`).
-    public func setAuto(since: Date?) throws(ObserveConfigWriteError) {
+    public func setAuto(since: Date?, by authority: borrowing ChangeAuthority) throws(ObserveConfigWriteError) {
         let writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)] = since.map {
             [(Self.judgeSinceKeyPath, .string(Self.stamp($0)), .tightening),
              (Self.judgeModeKeyPath, .string(JudgeMode.live.rawValue), .tightening)]
         } ?? [(Self.judgeModeKeyPath, .string(JudgeMode.off.rawValue), .loosening),
               (Self.judgeSinceKeyPath, nil, .loosening)]
-        try write(writes)
+        try write(writes, by: authority)
     }
 
     /// The nested `judge.mode` and `judge.since` as stored now (nil when
@@ -205,15 +218,22 @@ public struct HostModeStore: Sendable {
 
     /// Puts back what `autoSnapshot` read. Recorded as a loosening: it
     /// undoes an `rv auto on` that never took.
-    public func restoreAuto(_ snapshot: AutoSnapshot) throws(ObserveConfigWriteError) {
-        try write([(Self.judgeModeKeyPath, snapshot.mode, .loosening),
-                   (Self.judgeSinceKeyPath, snapshot.since, .loosening)])
+    public func restoreAuto(
+        _ snapshot: AutoSnapshot, by authority: borrowing ChangeAuthority
+    ) throws(ObserveConfigWriteError) {
+        try write(
+            [(Self.judgeModeKeyPath, snapshot.mode, .loosening),
+             (Self.judgeSinceKeyPath, snapshot.since, .loosening)],
+            by: authority)
     }
 
     /// `rv analytics off|on`: `analytics.enabled` in config.json. On also
     /// removes the flat `analytics.enabled: false` an owner may have
-    /// written by hand, since an off in either form wins.
-    public func setAnalytics(enabled: Bool) throws(ObserveConfigWriteError) {
+    /// written by hand, since an off in either form wins. On is recorded as
+    /// a loosening, so it takes the owner's word; off needs none.
+    public func setAnalytics(
+        enabled: Bool, by authority: borrowing ChangeAuthority
+    ) throws(ObserveConfigWriteError) {
         let describe: @Sendable (JSONValue?) -> String = { value in
             value?.bool.map { $0 ? "on" : "off" } ?? ConfigChangeAudit.unset
         }
@@ -224,7 +244,7 @@ public struct HostModeStore: Sendable {
             let setting = MachineConfigJSON.Setting(
                 keyPath: write.keyPath, describe: describe, direction: { _, _ in direction })
             do {
-                try MachineConfigJSON.set(write.value, for: setting, in: configFile)
+                try MachineConfigJSON.set(write.value, for: setting, in: configFile, by: authority)
             } catch OwnerConfigWriteError.unreadable {
                 throw .unreadable
             } catch let unrecorded as ConfigChangeUnrecorded {
@@ -236,14 +256,15 @@ public struct HostModeStore: Sendable {
     }
 
     private func write(
-        _ writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)]
+        _ writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)],
+        by authority: borrowing ChangeAuthority
     ) throws(ObserveConfigWriteError) {
         for write in writes {
             let direction = write.direction
             let setting = MachineConfigJSON.Setting(
                 keyPath: write.keyPath, describe: Self.describe, direction: { _, _ in direction })
             do {
-                try MachineConfigJSON.set(write.value, for: setting, in: configFile)
+                try MachineConfigJSON.set(write.value, for: setting, in: configFile, by: authority)
             } catch OwnerConfigWriteError.unreadable {
                 throw .unreadable
             } catch let unrecorded as ConfigChangeUnrecorded {
@@ -301,7 +322,7 @@ public struct HostModeStore: Sendable {
             let keyPath = nested?.isEmpty == false ? ["guard", "mode"] : ["guard.mode"]
             let setting = MachineConfigJSON.Setting(
                 keyPath: keyPath, describe: Self.describe, direction: { _, _ in .tightening })
-            try MachineConfigJSON.set(nil, for: setting, in: configFile)
+            try MachineConfigJSON.set(nil, for: setting, in: configFile, by: .notAsked)
             removed = true
             guard let reread = readGuardConfig() else { throw OwnerConfigWriteError.unreadable }
             config = reread
