@@ -1735,11 +1735,8 @@ final class WorkspaceSessionSupervisor: Sendable {
             let bindings = LaunchBindings(
                 egressPort: runtimeEgress.port,
                 egressCredential: runtimeEgress.credential,
-                // A micro-VM guest reaches gateway placeholders only through
-                // a relayed port; without one or a box nothing is relayed.
                 gatewayPort: lease.placeholders.isEmpty ? boxKeys?.port : secretBroker?.gatewayPort,
-                keychain: keychain,
-                boxKeys: boxKeys?.desk
+                keychain: keychain, boxKeys: boxKeys?.desk
             )
             switch spawnSeatbeltProcess(
                 spec, bindings: bindings, boundary: boundary, started: session, admission: context.admission
