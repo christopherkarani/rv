@@ -18,7 +18,7 @@ public struct CodexHostCodec: HostCodec {
     }
 
     /// Guarded spellings; near-variants read as these (`HookWireName`).
-    static let guardedTools = ["Bash"]
+    static let guardedTools = ["Bash", "apply_patch"]
 
     /// Decodes adapter stdin into a classified outcome.
     public func decode(_ stdin: String) -> HookDecodeOutcome {
@@ -33,9 +33,7 @@ public struct CodexHostCodec: HostCodec {
         guard HookWireName.isPreToolEvent(envelope.hookEventName, preToolEvent: "PreToolUse") else {
             return .foreign
         }
-        guard let toolName = HookWireName.canonical(envelope.toolName, among: Self.guardedTools),
-              CodexToolName(wireValue: toolName).strictMatch == .shell
-        else {
+        guard let toolName = HookWireName.canonical(envelope.toolName, among: Self.guardedTools) else {
             return .foreign
         }
         let cwdText = firstNonEmpty(envelope.toolInput?.workdir, envelope.cwd)
@@ -44,13 +42,29 @@ public struct CodexHostCodec: HostCodec {
         // Codex sent no session id, but never names one on a block row.
         let session = firstNonEmpty(envelope.sessionId).flatMap { SessionID(validating: $0) }
         let turn = firstNonEmpty(envelope.turnId).flatMap { SessionID(validating: $0) }
-        return HookRequest.decoded(
-            host: .codex,
-            command: envelope.toolInput?.command,
-            cwd: cwd,
-            session: session,
-            approvalSession: turn
-        )
+        switch CodexToolName(wireValue: toolName).strictMatch {
+        case .shell:
+            return HookRequest.decoded(
+                host: .codex,
+                command: envelope.toolInput?.command,
+                cwd: cwd,
+                session: session,
+                approvalSession: turn
+            )
+        case .file:
+            // Codex 0.180.0 sends the patch as `command`; `input` is what
+            // the same tool calls it in Codex's own session files.
+            let patch = firstNonEmpty(envelope.toolInput?.command, envelope.toolInput?.input) ?? ""
+            return HookRequest.files(
+                host: .codex,
+                FileToolAction.patched(by: patch),
+                cwd: cwd,
+                session: session,
+                approvalSession: turn
+            )
+        case .foreign:
+            return .foreign
+        }
     }
 
     /// Official Codex honor path: older `decision: block` JSON + exit 2.
@@ -84,5 +98,6 @@ private struct CodexEnvelope: Decodable {
 
 private struct CodexToolInput: Decodable {
     var command: String?
+    var input: String?
     var workdir: String?
 }

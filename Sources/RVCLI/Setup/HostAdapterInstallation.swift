@@ -11,7 +11,8 @@ enum HostAdapterInstallation: Equatable, Sendable {
     case broken(path: OwnedHostAdapterPath, existingData: Data)
     case wired(path: OwnedHostAdapterPath, existingData: Data)
 
-    /// File-tool door on this Host adapter. `companionJSON` is Cursor `hooks.json`.
+    /// File-tool door on this Host adapter. `companionJSON` is the
+    /// `hooks.json` of Codex or Cursor.
     func fileTools(companionJSON: Data? = nil) -> DoctorFileToolsState {
         HostWiring.fileTools(
             host: ownedPath.host,
@@ -106,7 +107,9 @@ struct HostAdapterInstallationSnapshot: Equatable, Sendable {
     private var cursor: HostAdapterInstallation
     private var antigravity: HostAdapterInstallation
     private var muse: HostAdapterInstallation
-    /// Cursor File tool matchers live in `hooks.json`, not the adapter script.
+    /// File-tool matchers of Codex and Cursor live in `hooks.json`, not in
+    /// the adapter script.
+    private var codexHooksJSON: Data?
     private var cursorHooksJSON: Data?
 
     init(
@@ -120,6 +123,7 @@ struct HostAdapterInstallationSnapshot: Equatable, Sendable {
         cursor: HostAdapterInstallation,
         antigravity: HostAdapterInstallation,
         muse: HostAdapterInstallation,
+        codexHooksJSON: Data? = nil,
         cursorHooksJSON: Data? = nil
     ) {
         self.grok = grok
@@ -132,6 +136,7 @@ struct HostAdapterInstallationSnapshot: Equatable, Sendable {
         self.cursor = cursor
         self.antigravity = antigravity
         self.muse = muse
+        self.codexHooksJSON = codexHooksJSON
         self.cursorHooksJSON = cursorHooksJSON
     }
 
@@ -142,10 +147,11 @@ struct HostAdapterInstallationSnapshot: Equatable, Sendable {
 
     /// File-tool door for `host`. Doctor consumes this; it does not re-parse adapter bytes.
     func fileTools(for host: HookHost) -> DoctorFileToolsState {
-        HostWiring.fileTools(
+        let companions: [HookHost: Data?] = [.codex: codexHooksJSON, .cursor: cursorHooksJSON]
+        return HostWiring.fileTools(
             host: host,
             adapterBytes: installation(for: host).adapterBytesIfWired,
-            companionJSON: host == .cursor ? cursorHooksJSON : nil
+            companionJSON: companions[host] ?? nil
         )
     }
 
@@ -259,6 +265,7 @@ extension HostAdapterInstallation {
                 pathEntries: pathEntries,
                 fileManager: fileManager
             ),
+            codexHooksJSON: fileManager.contents(atPath: paths.codexHooksJSON),
             cursorHooksJSON: fileManager.contents(atPath: paths.cursorHooksJSON)
         )
     }

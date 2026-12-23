@@ -7,15 +7,27 @@ import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 const RV_BINARY = "__RV_BINARY__";
 const RV_HOOK_TIMEOUT_MS = 15000;
 
+// The parameters rv reads of each tool it checks. What a file tool writes,
+// and the text of a patch between its "***" lines, never leave OpenClaw.
+const RV_FILE_NAMES = ["path", "file_path", "filePath"];
+const RV_GUARDED_TOOLS = new Map([
+  ["exec", ["command"]],
+  ["read", RV_FILE_NAMES],
+  ["write", RV_FILE_NAMES],
+  ["edit", RV_FILE_NAMES],
+  ["apply_patch", ["input", "patch"]],
+]);
+
 export default definePluginEntry({
   id: "rv-guard",
   name: "RV",
-  description: "Destructive-command guard for OpenClaw exec.",
+  description: "Destructive-command guard for OpenClaw's exec and file tools.",
   register(api) {
     api.on(
       "before_tool_call",
       async (event, ctx) => {
-        if (event.toolName !== "exec") {
+        const names = RV_GUARDED_TOOLS.get(event.toolName);
+        if (names === undefined) {
           return;
         }
         const toolKind =
@@ -28,9 +40,7 @@ export default definePluginEntry({
           return;
         }
         const params = event.params && typeof event.params === "object" ? event.params : {};
-        const command = params.command;
-        const workdir = typeof params.workdir === "string" ? params.workdir : undefined;
-        const cwd = pickCwd(workdir);
+        const cwd = pickCwd(params.workdir, workspaceFolder(api, ctx));
         const sessionId = firstString(
           ctx && ctx.sessionId,
           event && event.sessionId,
@@ -39,12 +49,13 @@ export default definePluginEntry({
           ctx && ctx.sessionKey,
           event && event.sessionKey,
         );
-        const payload = { toolName: "exec", params: {} };
-        if (typeof command === "string") {
-          payload.params.command = command;
-        }
-        if (workdir) {
-          payload.params.workdir = workdir;
+        // A value that is not text goes on as it is, and rv refuses the call.
+        const payload = { toolName: event.toolName, params: {} };
+        for (const name of names) {
+          const value = params[name];
+          if (value !== undefined && value !== null) {
+            payload.params[name] = event.toolName === "apply_patch" ? patchNames(value) : value;
+          }
         }
         if (cwd) {
           payload.cwd = cwd;
@@ -66,7 +77,7 @@ export default definePluginEntry({
           return { block: true, blockReason: mapped.reason };
         }
       },
-      { matcher: ["exec"], timeoutMs: RV_HOOK_TIMEOUT_MS + 15_000 },
+      { matcher: [...RV_GUARDED_TOOLS.keys()], timeoutMs: RV_HOOK_TIMEOUT_MS + 15_000 },
     );
   },
 });
@@ -78,15 +89,30 @@ function firstString(...values) {
   return undefined;
 }
 
-function pickCwd(hostCwd) {
-  if (typeof hostCwd === "string" && hostCwd.length > 0) return hostCwd;
+function patchNames(patch) {
+  if (typeof patch !== "string") return patch;
+  return patch.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("***")).join("\n");
+}
+
+function pickCwd(workdir, workspace) {
+  if (typeof workdir !== "string" || workdir.length === 0) return workspace;
+  return workspace && !workdir.startsWith("~") ? path.resolve(workspace, workdir) : workdir;
+}
+
+// OpenClaw's tools start in the agent's workspace, which is not always the
+// folder the gateway was started in.
+function workspaceFolder(api, ctx) {
   try {
-    const cwd = process.cwd();
-    if (typeof cwd === "string" && cwd.length > 0) return cwd;
+    const folder = api.runtime.agent.resolveAgentWorkspaceDir(api.runtime.config.current(), ctx.agentId);
+    if (typeof folder === "string" && path.isAbsolute(folder)) return folder;
   } catch {
-    // omit
+    // an OpenClaw that can't say
   }
-  return undefined;
+  try {
+    return process.cwd() || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function consultRv(payload) {

@@ -37,8 +37,36 @@ func openClawDecode_extractsExecCommand(_ file: String, expected: String) throws
     #expect(command.rawValue == expected)
 }
 
-@Test func openClawDecode_nonExecIsForeign() throws {
-    #expect(codec.decode(try openClawFixture("allow-non-shell-read.json")) == .foreign)
+@Test func openClawDecode_readsItsFileTools() throws {
+    #expect(filesDecoded(codec.decode(try openClawFixture("allow-non-shell-read.json")))
+        == ["openclaw - - Read /tmp/rv-hook-fixture/README.md"])
+    #expect(filesDecoded(codec.decode(
+        #"{"toolName":"write","params":{"path":"a.txt"},"cwd":"/w","sessionId":"s1"}"#)) == ["openclaw /w s1 Write a.txt"])
+    #expect(filesDecoded(codec.decode(#"{"toolName":"edit","params":{"file_path":"a.txt"}}"#)) == ["openclaw - - Edit a.txt"])
+    #expect(filesDecoded(codec.decode(
+        #"{"toolName":"apply_patch","params":{"input":"*** Update File: a\n*** Move to: b"}}"#))
+        == ["openclaw - - Edit a", "openclaw - - Write b"])
+    for tool in ["read", "write", "edit", "apply_patch"] {
+        #expect(codec.decode(#"{"toolName":"\#(tool)","params":{}}"#) == .malformed(.missingFile), "\(tool)")
+    }
+}
+
+/// OpenClaw cleans a name up before it opens it; the name as written and the
+/// name it opens are both judged.
+@Test(arguments: [
+    ("@.env", ["@.env", ".env"]),
+    (".env</arg_value>>", [".env</arg_value>>", ".env"]),
+    ("file:///w/%2Eenv", ["file:///w/%2Eenv", "/w/.env"]),
+    ("file://localhost/w/.env", ["file://localhost/w/.env", "/w/.env"]),
+    ("src/a@b.txt", ["src/a@b.txt"]),
+])
+func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
+    let stdin = #"{"toolName":"read","params":{"path":"\#(path)"}}"#
+    #expect(filesDecoded(codec.decode(stdin)) == expected.map { "openclaw - - Read \($0)" })
+}
+
+@Test func openClawDecode_otherToolsAreForeign() {
+    #expect(codec.decode(#"{"toolName":"web_fetch","params":{"url":"https://example.com"}}"#) == .foreign)
 }
 
 @Test func openClawDecode_codeModeExecIsForeign() {

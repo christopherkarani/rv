@@ -109,6 +109,33 @@ struct LocalHookDeciderTests {
         #expect(reply == rvd)
     }
 
+    /// A patch is one call over several files: it runs when every one of
+    /// them may change, and the first that may not answers for the call.
+    @Test func aPatchIsJudgedFileByFileAsRvdDoes() async throws {
+        let fixture = try LocalHookFixture()
+        let fine = codexPatch("*** Update File: src/a.py", "*** Add File: b.txt", "*** Delete File: c.txt", cwd: fixture.workspace)
+        guard case .final(let allowed) = await fixture.decider.decide(host: .codex, stdin: fine) else {
+            Issue.record("a patch inside the project must be decided locally")
+            return
+        }
+        #expect(allowed.stdout.isEmpty && allowed.exitCode == 0)
+        #expect(allowed == (try await fixture.rvdReply(host: .codex, stdin: fine)))
+
+        // Codex wrote its own hooks file, then a repository's `.env`, with
+        // this tool and rv never heard.
+        for path in ["\(fixture.home.path)/.codex/hooks.json", ".env"] {
+            let stop = codexPatch(
+                "*** Update File: src/a.py", "*** Update File: \(path)", "*** Add File: b.txt", cwd: fixture.workspace)
+            guard case .final(let reply) = await fixture.decider.decide(host: .codex, stdin: stop) else {
+                Issue.record("a stopped file must be decided locally: \(path)")
+                continue
+            }
+            #expect(reply.exitCode == 2, "\(path)")
+            #expect(reply.stdout.contains(#""decision":"block""#), "\(path)")
+            #expect(reply == (try await LocalHookFixture().rvdReply(host: .codex, stdin: stop)), "\(path)")
+        }
+    }
+
     @Test func foreignToolIsTheSameAllow() async throws {
         let fixture = try LocalHookFixture()
         let stdin = #"{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/tmp","tool_name":"mcp__demo__tool","tool_input":{"name":"demo"}}"#
@@ -376,6 +403,12 @@ func claudeBash(_ command: String, cwd: String) -> String {
 
 func claudeFile(_ tool: String, path: String, cwd: String) -> String {
     claudePayload(tool: tool, input: ["file_path": path], cwd: cwd)
+}
+
+/// A Codex patch with these header lines, as its wrapper hands it to rv.
+func codexPatch(_ headers: String..., cwd: String) -> String {
+    let patch = (["*** Begin Patch"] + headers + ["*** End Patch"]).joined(separator: "\n")
+    return claudePayload(tool: "apply_patch", input: ["command": patch], cwd: cwd)
 }
 
 func claudePayload(tool: String, input: [String: String], cwd: String) -> String {

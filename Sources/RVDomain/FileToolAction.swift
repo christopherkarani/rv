@@ -94,4 +94,37 @@ public struct FileToolAction: Sendable, Equatable, Codable {
         let path = FileToolPath.firstPresent(paths) ?? FileToolPath(rawValue: "")
         return FileToolAction(kind: kind, path: path)
     }
+
+    /// The files a patch changes, each once, in the order the patch names
+    /// them. The patch is the text an agent hands its patch tool:
+    /// `*** Add File: a`, `*** Update File: b`, `*** Delete File: c`,
+    /// `*** Move to: d`, `*** Move File: e -> f`.
+    ///
+    /// Every line that starts with `***` and has a colon counts, whatever
+    /// its verb, so a header an agent learns later is still looked at. A
+    /// line that turns out to name no file only adds a name to look at.
+    /// Empty when the patch names nothing.
+    public static func patched(by patch: String) -> [FileToolAction] {
+        var seen: Set<String> = []
+        return patch.utf8.split(separator: UInt8(ascii: "\n"))
+            .flatMap { files(inPatchLine: trimmed(Substring($0))) }
+            .filter { $0.path.isEmpty == false && seen.insert($0.path.rawValue).inserted }
+    }
+
+    private static func files(inPatchLine line: String) -> [FileToolAction] {
+        let bytes = line.utf8
+        guard bytes.starts(with: "***".utf8), let colon = bytes.firstIndex(of: UInt8(ascii: ":")) else { return [] }
+        let verb = line[..<colon].lowercased()
+        let name = trimmed(line[bytes.index(after: colon)...])
+        let kind: FileToolKind = verb.contains("update") ? .edit : .write
+        let isPair = verb.contains("move") && verb.contains("file")
+        let names = isPair ? name.split(separator: "->", maxSplits: 1).map(trimmed) : [name]
+        return names.map { FileToolAction(kind: kind, path: FileToolPath(rawValue: $0)) }
+    }
+
+    /// Without what no reader takes as part of a name: white space, and the
+    /// control and format characters (a byte order mark) some of them drop.
+    private static func trimmed(_ text: Substring) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+    }
 }

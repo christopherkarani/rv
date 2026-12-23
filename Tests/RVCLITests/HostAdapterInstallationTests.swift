@@ -664,7 +664,8 @@ func hostInstallation_currentResourceWithExecutableIsWired(_ host: HookHost) thr
     }
 }
 
-@Test func hostInstallation_museWiredPairIsShellOnlyFileTools() throws {
+/// Muse's hook has no matcher, so rv hears its file tools too.
+@Test func hostInstallation_museWiredHookGuardsFileTools() throws {
     try withInstallationHome { home, paths in
         let owned = paths.hostAdapter(for: .muse)
         let executable = try makeWiredMissPath(home: home)
@@ -681,7 +682,7 @@ func hostInstallation_currentResourceWithExecutableIsWired(_ host: HookHost) thr
         )
 
         #expect(snapshot.state(for: .muse) == .wired)
-        #expect(snapshot.fileTools(for: .muse) == .shellOnly)
+        #expect(snapshot.fileTools(for: .muse) == .wired)
     }
 }
 

@@ -151,7 +151,10 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
 @Test func openClawTemplate_registersBeforeToolCallExecAndBlocks() throws {
     let source = try adapterSource(for: .openclaw, rvPath: "/opt/rv")
     #expect(source.contains("before_tool_call"))
-    #expect(source.contains("matcher: [\"exec\"]"))
+    #expect(source.contains("matcher: [...RV_GUARDED_TOOLS.keys()]"))
+    for tool in ["exec", "read", "write", "edit", "apply_patch"] {
+        #expect(source.contains("\n  [\"\(tool)\", "), "\(tool)")
+    }
     #expect(source.contains("block: true"))
     #expect(source.contains("blockReason"))
     #expect(source.contains("hook\", \"--host\", host"))
@@ -171,7 +174,7 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
 @Test func codexTemplate_emitsOfficialBlockAndExitTwoNotClaudeDeny() throws {
     let source = try adapterSource(for: .codex, rvPath: "/opt/rv")
     #expect(source.contains("PreToolUse"))
-    #expect(source.contains("\"Bash\""))
+    #expect(source.contains("_GUARDED_TOOLS = (\"Bash\", \"apply_patch\")"))
     #expect(source.contains("\"codex\""))
     #expect(source.contains("RV_BINARY = \"/opt/rv\""))
     #expect(source.contains("\"decision\":\"block\"") || source.contains("'decision': 'block'"))
@@ -673,7 +676,10 @@ func antigravityWrapper_fileToolMissingRvDenies(_ tool: String) async throws {
     let source = try adapterSource(for: .hermes, rvPath: "/opt/rv")
     #expect(source.contains("pre_tool_call"))
     #expect(source.contains("**kwargs"))
-    #expect(source.contains("tool_name != \"terminal\""))
+    #expect(source.contains("tool_name not in _GUARDED_TOOLS"))
+    for tool in ["terminal", "execute_code", "read_file", "write_file", "patch", "search_files"] {
+        #expect(source.contains("\n    \"\(tool)\": ("), "\(tool)")
+    }
     #expect(source.contains("\"action\": \"block\""))
     #expect(source.contains("\"hermes\""))
     #expect(source.contains("RV_BINARY = \"/opt/rv\""))

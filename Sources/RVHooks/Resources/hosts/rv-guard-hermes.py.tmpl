@@ -1,4 +1,5 @@
-"""RV destructive-command guard for Hermes terminal.
+"""RV destructive-command guard for Hermes: its terminal, its Python scripts
+and its file tools.
 
 Registers ``pre_tool_call`` only. Deny is ``{"action": "block", "message"}``.
 Step 8B: host dialogs never authorize. rv has no approvals: the person
@@ -225,8 +226,20 @@ def _on_pre_tool_call(tool_name="", args=None, **kwargs):
         return {"action": "block", "message": _ADAPTER_ERROR}
 
 
+# The arguments rv reads of each tool it checks. What a file tool writes, and
+# the text of a patch between its "***" lines, never leave Hermes.
+_GUARDED_TOOLS = {
+    "terminal": ("command", "workdir"),
+    "execute_code": ("code",),
+    "read_file": ("path",),
+    "write_file": ("path",),
+    "patch": ("path", "patch"),
+    "search_files": ("path", "target", "file_glob"),
+}
+
+
 def _guard(tool_name, args, kwargs):
-    if tool_name != "terminal":
+    if tool_name not in _GUARDED_TOOLS:
         return None
     payload = _envelope(tool_name, args, kwargs)
     mapped = _consult_rv(payload)
@@ -240,16 +253,19 @@ def _guard(tool_name, args, kwargs):
 
 def _envelope(tool_name, args, kwargs):
     args = args if isinstance(args, dict) else {}
-    command = args.get("command")
-    workdir = args.get("workdir")
-    cwd = _pick_cwd(workdir)
     session_id = kwargs.get("session_id")
     task_id = kwargs.get("task_id")
-    payload = {"toolName": tool_name, "args": {}}
-    if isinstance(command, str):
-        payload["args"]["command"] = command
-    if isinstance(workdir, str) and workdir:
-        payload["args"]["workdir"] = workdir
+    names = _GUARDED_TOOLS[tool_name]
+    if args.get("target") == "files":
+        # Here the pattern is a glob over file names, not text to look for.
+        names += ("pattern",)
+    # A value that is not text goes on as it is, and rv refuses the call.
+    payload = {"toolName": tool_name, "args": {name: args[name] for name in names if args.get(name) is not None}}
+    patch = payload["args"].get("patch")
+    if isinstance(patch, str):
+        lines = (line.strip() for line in patch.split("\n"))
+        payload["args"]["patch"] = "\n".join(line for line in lines if line.startswith("***"))
+    cwd = _pick_cwd(payload["args"].pop("workdir", None), task_id)
     if cwd:
         payload["cwd"] = cwd
     if isinstance(session_id, str) and session_id:
@@ -259,16 +275,29 @@ def _envelope(tool_name, args, kwargs):
     return payload
 
 
-def _pick_cwd(host_cwd):
-    if isinstance(host_cwd, str) and host_cwd:
-        return host_cwd
+def _pick_cwd(workdir, task_id):
+    cwd = _session_cwd(task_id)
+    if isinstance(workdir, str) and workdir:
+        workdir = os.path.expanduser(workdir)
+        return os.path.join(cwd, workdir) if cwd else workdir
+    return cwd
+
+
+def _session_cwd(task_id):
+    # A `cd` in Hermes' terminal lasts, and its file tools follow it: ask
+    # Hermes where this task is, not the folder Hermes was started in.
     try:
-        cwd = os.getcwd()
-        if isinstance(cwd, str) and cwd:
+        from tools.file_tools import _resolve_base_dir
+
+        cwd = str(_resolve_base_dir(task_id if isinstance(task_id, str) and task_id else "default"))
+        if os.path.isabs(cwd):
             return cwd
     except Exception:
         pass
-    return None
+    try:
+        return os.getcwd() or None
+    except Exception:
+        return None
 
 
 def _dumps(payload):

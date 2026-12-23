@@ -477,6 +477,12 @@ public func hookCallStopNotice(_ stop: HookCallStop, voice: StopVoice = .plain) 
         (rule, why) = ("rv.hook/unreadable", "rv couldn't read this request, so nothing ran")
     case .malformed(.missingCommand):
         (rule, why) = ("rv.hook/no-command", "the request carried no command, so nothing ran")
+    case .malformed(.missingFile):
+        // The agent's own slip: it can put it right without the owner.
+        return StopNotice(
+            subject: nil, rule: "rv.hook/no-file", why: "the request named no file, so nothing ran",
+            who: "Name the file and send it again. A patch names each file on a line of its own, such as  *** Update File: src/main.py",
+            you: "nothing to do: the agent can send it again")
     case .timedOut:
         (rule, why) = ("rv.timeout", "rv didn't answer in time, so nothing ran")
     }

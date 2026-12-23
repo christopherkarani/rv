@@ -95,6 +95,8 @@ struct PythonAdapterStrictInputTests {
             (.claude, #"{"hook_event_name":"PreToolUse","tool_name":"read","tool_input":{"file_path":"/x/.env"}}"#),
             (.claude, #"{"hook_event_name":"PreToolUse","tool_name":5,"tool_input":{"command":"rm -rf /"}}"#),
             (.codex, #"{"hook_event_name":"PreToolUse","tool_name":"BASH","tool_input":{"command":"rm -rf /"}}"#),
+            (.codex, #"{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{}}"#),
+            (.codex, #"{"hook_event_name":"PreToolUse","tool_name":"Apply_Patch ","tool_input":{"command":"*** Add File: x"}}"#),
             (.cursor, #"{"hook_event_name":"preToolUse","tool_name":"bash","tool_input":{"command":"rm -rf /"}}"#),
             (.antigravity, #"{"toolCall":{"name":"Run_Command","args":{"CommandLine":"rm -rf /"}}}"#),
         ]
@@ -109,7 +111,7 @@ struct PythonAdapterStrictInputTests {
             (.claude, #"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#),
             (.claude, #"{"hook_event_name":"PreToolUse","tool_name":"BashOutput","tool_input":{}}"#),
             (.claude, #"{"hook_event_name":"PreToolUse","tool_name":"Task","tool_input":{}}"#),
-            (.codex, #"{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{}}"#),
+            (.codex, #"{"hook_event_name":"PreToolUse","tool_name":"view_image","tool_input":{}}"#),
             (.cursor, #"{"hook_event_name":"afterShellExecution","command":"ls"}"#),
             (.cursor, #"{"hook_event_name":"preToolUse","tool_name":"Task","tool_input":{}}"#),
             (.antigravity, #"{"toolCall":{"name":"search_web","args":{}}}"#),

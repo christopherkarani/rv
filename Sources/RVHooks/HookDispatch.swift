@@ -37,10 +37,12 @@ private func hookBody(
 ) async -> HookWire {
     switch codec.decode(stdin) {
     case .request(let request):
-        return await HookSessionAttribution.$current.withValue(request.session) {
-            await AgentPromptContext.$current.withValue(request.prompt) {
-                await hookRequestBody(request: request, codec: codec, world: world, firstCall: firstCall)
-            }
+        return await hookSession(of: request) {
+            await hookRequestBody(request: request, codec: codec, world: world, firstCall: firstCall)
+        }
+    case .requests(let first, let rest):
+        return await hookSession(of: first) {
+            await hookFilesBody([first] + rest, codec: codec, world: world)
         }
     case .foreign:
         return codec.encodeAllow()
@@ -49,6 +51,13 @@ private func hookBody(
         return codec.encodeHouseRules(rules.text)
     case .malformed(let malformation):
         return codec.encodeDeny(hookCallStopPresentation(.malformed(malformation), voice: world.voice))
+    }
+}
+
+/// `body` with the call's session and prompt bound around it.
+private func hookSession(of request: HookRequest, _ body: () async -> HookWire) async -> HookWire {
+    await HookSessionAttribution.$current.withValue(request.session) {
+        await AgentPromptContext.$current.withValue(request.prompt) { await body() }
     }
 }
 
@@ -67,13 +76,8 @@ private func hookRequestBody(
     ) -> HookWire
 ) async -> HookWire {
     switch request {
-    case .file(_, let file, _, _):
-        return await hookFileBody(
-            request: request,
-            file: file,
-            codec: codec,
-            world: world
-        )
+    case .file:
+        return await hookFilesBody([request], codec: codec, world: world)
     case .shell(_, let command, let cwd, _):
         let result = await world.evaluate(command, cwd)
         let auth = HookAuthorization.project(result: result, cwd: cwd)
@@ -88,18 +92,24 @@ private func hookRequestBody(
     }
 }
 
-private func hookFileBody(
-    request: HookRequest,
-    file: FileToolAction,
+/// The files one call names, each judged on its own; the call runs only
+/// when every one of them may. A call that carries anything but files was
+/// not decoded by this adapter, so nothing of it runs.
+private func hookFilesBody(
+    _ requests: [HookRequest],
     codec: any HostCodec,
     world: HookEvaluateWorld
 ) async -> HookWire {
-    if file.path.isEmpty {
-        return codec.encodeDeny(hookCallStopPresentation(.malformed(.missingCommand), voice: world.voice))
+    for request in requests {
+        guard case .file(_, let file, let cwd, _) = request, file.path.isEmpty == false else {
+            return codec.encodeDeny(hookCallStopPresentation(.malformed(.missingCommand), voice: world.voice))
+        }
+        let result = await world.evaluateFile(file, cwd)
+        if case .allow = result.decision { continue }
+        let vetted = await world.voice.vetted(for: result, cwd: cwd, by: world.saferAllowed)
+        return hookFileWire(from: result, using: codec, path: file.path, voice: vetted)
     }
-    let result = await world.evaluateFile(file, request.cwd)
-    let vetted = await world.voice.vetted(for: result, cwd: request.cwd, by: world.saferAllowed)
-    return hookFileWire(from: result, using: codec, path: file.path, voice: vetted)
+    return codec.encodeAllow()
 }
 
 /// File wire: `HookMapper` composes the presentation; a file result that

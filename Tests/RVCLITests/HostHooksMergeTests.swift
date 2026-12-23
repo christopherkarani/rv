@@ -120,6 +120,17 @@ private let codexFreshBytes = """
           }
         ],
         "matcher": "Bash"
+      },
+      {
+        "hooks": [
+          {
+            "command": "\(adapterLauncher)/usr/bin/python3 -I -S /tmp/home/.codex/hooks/rv-guard.py",
+            "statusMessage": "RV",
+            "timeout": 18,
+            "type": "command"
+          }
+        ],
+        "matcher": "apply_patch"
       }
     ],
     "SessionStart": [
@@ -264,6 +275,33 @@ private func syntheticContext() -> HookCommandContext {
         #expect(hooks.count == 1)
         #expect(hooks[0]["command"] as? String == "run /a/ours")
     }
+}
+
+/// Every group keeps its place: rv's are renewed where they stand, a second
+/// one for the same matcher goes, a hook rv shares a group with stays, and
+/// what is missing goes last.
+@Test func mergeEngine_nestedMergeMovesNoGroup() throws {
+    let existing = Data(
+        """
+        {"h":{"L":[
+          {"matcher":"M2","hooks":[{"type":"cmd","command":"old ours","timeout":1}]},
+          {"matcher":"M9","hooks":[{"type":"cmd","command":"foreign","timeout":1}]},
+          {"matcher":"M2","hooks":[{"type":"cmd","command":"older ours","timeout":1}]},
+          {"matcher":"M1","hooks":[{"type":"cmd","command":"theirs","timeout":1},{"type":"cmd","command":"ours too","timeout":1}]}
+        ]}}
+        """.utf8
+    )
+    let merged = try HostHooksMergeEngine.merge(
+        existingData: existing, descriptor: syntheticNested, context: syntheticContext())
+    let root = try JSONDecoder().decode(JSONValue.self, from: merged.data)
+    let groups = try #require(root["h"]?["L"]?.asArray).map { group in
+        "\(group["matcher"]?.string ?? "-"): "
+            + (group["hooks"]?.asArray ?? []).compactMap { $0["command"]?.string }.joined(separator: ", ")
+    }
+    #expect(groups == ["M2: run /a/ours", "M9: foreign", "M1: theirs", "M1: run /a/ours"])
+    let again = try HostHooksMergeEngine.merge(
+        existingData: merged.data, descriptor: syntheticNested, context: syntheticContext())
+    #expect(again.wrote == false)
 }
 
 @Test func mergeEngine_nestedUninstallToNilAndDirtyBit() throws {

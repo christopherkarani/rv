@@ -179,8 +179,8 @@ private func sessionOf(_ outcome: HookDecodeOutcome) -> String? {
     // The observed shell spelling is lowercase; its case variant is guarded.
     #expect(shellCommand(of: codec.decode(
         #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}"#)) == "git status")
-    // File tools and other spellings stay foreign under the strict policy.
-    for tool in ["Shell", "shell", "read_file", "submit_reminder_decision"] {
+    // Other spellings stay foreign under the strict policy.
+    for tool in ["Shell", "shell", "submit_reminder_decision"] {
         #expect(codec.decode(
             #"{"hook_event_name":"PreToolUse","tool_name":"\#(tool)","tool_input":{"command":"git status"}}"#) == .foreign)
     }

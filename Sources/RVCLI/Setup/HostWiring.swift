@@ -1,8 +1,10 @@
 import Foundation
 import RVDomain
+import RVHooks
 import RVPresentation
 
-/// File-tool door derived from Host adapter bytes and optional companion JSON.
+/// File-tool door derived from Host adapter bytes and optional companion JSON
+/// (the hooks file of an agent whose adapter is a script: Codex, Cursor).
 /// Setup writes Claude / Cursor / Grok / Antigravity host JSON only through `apply*`.
 enum HostWiring {
     static func fileTools(
@@ -11,11 +13,29 @@ enum HostWiring {
         companionJSON: Data?
     ) -> DoctorFileToolsState {
         switch host {
-        case .opencode, .openclaw, .hermes, .codex:
+        case .opencode:
             return .notApplicable
-        case .pi:
-            // The rv package guards Pi's read/write/edit/grep/find/ls too.
+        case .pi, .muse:
+            // The rv package guards Pi's read/write/edit/grep/find/ls too,
+            // and Muse's hook has no matcher: rv hears every tool.
             return adapterBytes == nil ? .notApplicable : .wired
+        case .openclaw, .hermes:
+            guard let adapterBytes else {
+                return .notApplicable
+            }
+            // An earlier rv's plugin asks rv about the shell only.
+            return isCurrentAdapter(adapterBytes, for: host) ? .wired : .shellOnly
+        case .codex:
+            guard adapterBytes != nil else {
+                return .notApplicable
+            }
+            guard let companionJSON,
+                  let root = jsonObject(companionJSON),
+                  CodexHooksMerge.hasFileToolMatcher(in: root)
+            else {
+                return .shellOnly
+            }
+            return .wired
         case .claude:
             guard let adapterBytes else {
                 return .notApplicable
@@ -41,11 +61,6 @@ enum HostWiring {
                 return .notApplicable
             }
             return GrokHookInspect.hasFileToolDoor(in: adapterBytes) ? .wired : .shellOnly
-        case .muse:
-            guard adapterBytes != nil else {
-                return .notApplicable
-            }
-            return .shellOnly
         case .cursor:
             guard adapterBytes != nil else {
                 return .notApplicable
@@ -138,6 +153,13 @@ enum HostWiring {
             wrote: merged.wrote,
             fileTools: fileTools(host: .grok, adapterBytes: merged.data, companionJSON: nil)
         )
+    }
+
+    private static func isCurrentAdapter(_ data: Data, for host: HookHost) -> Bool {
+        guard let text = String(data: data, encoding: .utf8),
+              let adapter = try? HostAdapterResources.load(for: host)
+        else { return false }
+        return adapter.matchesCurrent(text)
     }
 
     private static func jsonObject(_ data: Data) -> [String: JSONValue]? {
