@@ -284,9 +284,11 @@ stopping or asking.
   A judge bundle dir that is not there at all gives packs-only evaluation
   plus a note, not a fail-closed answer **[C50]**; one that is there but
   fails to load (partial, corrupt, uncheckable) is review.
-- Rebase recovery is enabled by the existence of a `rebase-merge` or
-  `rebase-apply` directory in the git directory **[C51]**, and lifts the
-  working-tree-discard rule **[C52]**.
+- In the middle of a rebase or a `git am`, the working-tree-discard rule
+  lets go **[C52]**, and only once rv has a copy of the unsaved work the
+  command throws away. The proof is the commit ids git itself writes into
+  `rebase-merge` or `rebase-apply` before it touches a file **[C51]**; the
+  folder alone, which any command could make, proves nothing.
 - Observe mode lets denied calls run (they are recorded as observed),
   except rv's own floor: self-protection, rv's config directory, rv's
   Linux Secret Service rule and rv's wiring files, and, in observe only,
@@ -917,8 +919,9 @@ commit.
    command substitution (four spellings, bare and under four wrappers), a
    glob class closed by a brace alternative, and a nameref whose target is
    an expansion **[C202]**.
-7. Rebase recovery is enabled by the presence of a rebase directory and
-   lifts the working-tree-discard rule **[C51] [C52]**.
+7. The proof of a rebase is files in the git directory **[C51]**. A program
+   rv cannot read could write all of them and lift the working-tree-discard
+   rule **[C52]**; the unsaved work is still copied first.
 8. Observe mode allows denied calls (except rv's own floor), and allows
    calls unchecked while `rvd` is absent before it first ran or during an
    announced restart. The agent runs as the same user, so one opaque
@@ -1039,8 +1042,8 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C48 | Sources/RVHooks/HookDispatch.swift:72-73; Sources/RVHooks/HookDecode.swift:13 |
 | C49 | Sources/RVHooks/ClaudeHostCodec.swift:10-11; Sources/RVHooks/ClaudeHostCodec.swift:61 |
 | C50 | Sources/RVService/JudgeGate.swift:412-423; Sources/RVService/JudgeGate.swift:584-585 |
-| C51 | Sources/RVService/GitRebaseProbe.swift:6-16 |
-| C52 | Sources/RVPolicy/RebaseRecovery.swift:20-30; Sources/RVPolicy/PolicyGate.swift:49-50 |
+| C51 | Sources/RVService/GitRebaseProbe.swift:7-41 |
+| C52 | Sources/RVPolicy/RebaseRecovery.swift:20-30; Sources/RVPolicy/PolicyGate.swift:51-53 |
 | C53 | Sources/RVService/ObserveFloor.swift:5-26; Sources/RVService/ObserveFloor.swift:68-116; Sources/RVService/ObserveFloor.swift:122-132; Sources/RVService/ObserveFloor.swift:159-220; Sources/RVService/ObserveFloor.swift:237-280; Sources/RVService/ObserveReadProof.swift:3-32; Sources/RVEngine/OpaqueExecution.swift:3-32; Sources/RVEngine/OpaqueExecution+Programs.swift:219-315; Sources/RVEngine/OpaqueExecution+Input.swift:4-16; Sources/RVEngine/OpaqueExecution+Scan.swift:3-80; Sources/RVEngine/OpaqueExecution+Lexer.swift:3-12; Sources/RVEngine/OpaqueExecution+Lexer.swift:77-82; Sources/RVService/GatedEvaluate.swift:710-719 |
 | C54 | Sources/RVEngine/FileToolEvaluate.swift:10-33 |
 | C55 | Sources/RVDomain/SecretPathCatalog.swift:93-127 |

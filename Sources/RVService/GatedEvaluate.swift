@@ -696,8 +696,11 @@ public struct GatedEvaluate: Sendable {
                 now: now, allowlist: allowlist, safety: safety
             )
         }
-        let finished = decision.result
-        let override = decision.override
+        // The rebase exception runs only once what it throws away is kept.
+        let isRecovery = verb == .apply && decision.override == .rebaseRecovery
+        let hasWayBack = isRecovery ? await JudgeOffload.run { copies?.keepWholly(for: candidate, home: home) == true } : true
+        let finished = hasWayBack ? decision.result : candidate
+        let override = hasWayBack ? decision.override : .none
         // An ask-tier stop on an agent with no prompt runs, but only once
         // rv has kept the way back; it is logged as "would ask". With no
         // way back (a remote delete, a copy that hit a limit) it stops.
@@ -710,7 +713,7 @@ public struct GatedEvaluate: Sendable {
                 result: ran.result, effects: effects,
                 disposition: .enforceBranch(configured: guardMode, floor: .none, finished: ran.result))
         }
-        if finished.decision == .allow {
+        if finished.decision == .allow, isRecovery == false {
             let isUnlocked = override == .allowOnce || override == .allowlist
             effects += copies?.effects(for: candidate, reason: isUnlocked ? .unlocked : .allowed) ?? []
         }

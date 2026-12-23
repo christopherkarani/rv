@@ -6,7 +6,7 @@ import RVUndo
 /// The copies one agent command needs before it runs, whatever let it run:
 /// the files its text deletes or writes over (`CommandLosses`), wherever
 /// they are, and the unsaved work a git command throws away. A copy never
-/// decides anything here.
+/// decides anything here, but for `keepWholly`.
 struct CommandCopies: Sendable {
     let losses: CommandLosses
     let command: ShellCommand
@@ -73,6 +73,14 @@ struct CommandCopies: Sendable {
     func effects(running wouldBe: EvaluationResult, isLean: Bool) -> [GatedEffect] {
         guard isLean else { return effects(for: wouldBe, reason: wouldBe.decision == .allow ? .allowed : .watched) }
         return effects(for: wouldBe, reason: .watched, kept: Self.keptFirst(wouldBe))
+    }
+
+    /// Keeps every copy now, and says whether each holds all it should.
+    /// With none to make there is no way back: false.
+    func keepWholly(for result: EvaluationResult, home: HomePath?) -> Bool {
+        let requests = requests(for: result, reason: .allowed)
+        guard let home, requests.isEmpty == false else { return false }
+        return requests.allSatisfy { UndoHookPoint.keepWholly($0, home: home) }
     }
 
     /// What the lean list copied before it let `cut` run.
