@@ -361,8 +361,9 @@ The workflow does not check that the tag matches the version compiled into the
 binaries. Before tagging `v<X.Y.Z>`, merge a PR that sets the new version in:
 
 * `Sources/RVDomain/ProductVersion.swift:2` (`semver`)
-* `Scripts/custodian/Info.plist:14` (`CFBundleShortVersionString`) and
-  increment `CFBundleVersion` on line 16
+* `Scripts/custodian/Info.plist:14` and `Scripts/notice/Info.plist`
+  (`CFBundleShortVersionString`), and
+  increment `CFBundleVersion` in both
 * the tests that pin it: `Tests/RVDomainTests/ProductVersionTests.swift:6`,
   `Tests/RVCLITests/RVVersionTests.swift:6`,
   `Tests/RVServiceTests/RVDLaunchVersionTests.swift:6`

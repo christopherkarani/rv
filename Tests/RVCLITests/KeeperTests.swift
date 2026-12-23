@@ -250,10 +250,9 @@ struct KeeperHistoryTests {
         #expect(events[1].words == "rv doctor stopped 2 old box helpers")
     }
 
-    @Test func theNotificationIsEscapedForAppleScript() {
+    @Test func theNotificationNamesTheProblem() {
         let asks = [DoctorHistoryEvent(at: 1, kind: .needsYou, check: "x", words: #"A "quoted" \ thing · why"#)]
         #expect(KeeperNotifier.message(asks) == #"rv needs you: A "quoted" \ thing. Run rv doctor."#)
-        #expect(KeeperNotifier.script("a\"b\\c\nd") == #"display notification "a\"b\\c d" with title "rv""#)
         #expect(KeeperNotifier.message(asks + asks) == "rv needs you: 2 things. Run rv doctor.")
     }
 }

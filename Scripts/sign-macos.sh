@@ -122,6 +122,17 @@ if [[ -e "$custodian_app" || -L "$custodian_app" ]]; then
   [[ -f "$custodian_app/Contents/Info.plist" ]] || fail "RVApprovals.app is missing Contents/Info.plist: $stage"
   has_custodian=1
 fi
+# rv.app inside it (pop-ups and banners). It holds no entitlement, so it is
+# signed with or without the custodian's profile. Older stages lack it.
+notice_app="$custodian_app/Contents/Helpers/rv.app"
+has_notice=0
+if [[ -e "$notice_app" || -L "$notice_app" ]]; then
+  [[ ! -L "$notice_app" && ! -L "$notice_app/Contents/MacOS/rv-notice" ]] \
+    || fail "rv.app in RVApprovals.app is a symlink; refusing to sign through it"
+  [[ -f "$notice_app/Contents/MacOS/rv-notice" ]] || fail "rv.app is missing Contents/MacOS/rv-notice: $stage"
+  [[ -f "$notice_app/Contents/Info.plist" ]] || fail "rv.app is missing Contents/Info.plist: $stage"
+  has_notice=1
+fi
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 custodian_entitlements="$script_dir/custodian/RVApprovals.entitlements"
 custodian_profile="${RV_CUSTODIAN_PROVISIONING_PROFILE:-}"
@@ -278,6 +289,13 @@ for name in "${binaries[@]}"; do
   fi
 done
 
+# Inside out: the bundle around it seals this signature.
+if [[ "$has_notice" -eq 1 ]]; then
+  say "Signing rv.app (pop-ups and banners)"
+  run codesign --force --options runtime --timestamp ${keychain_args[@]+"${keychain_args[@]}"} \
+    --identifier dev.rv.notice --sign "$identity" "$notice_app"
+  run codesign --verify --strict --verbose=2 "$notice_app"
+fi
 if [[ "$has_custodian" -eq 1 && "$custodian_signable" -eq 0 ]]; then
   say "sign: warning: RVApprovals.app left unsigned: RV_CUSTODIAN_PROVISIONING_PROFILE is not set (see --help for the one-time portal step); MCP approvals stay disabled for this stage"
 fi

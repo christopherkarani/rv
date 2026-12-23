@@ -65,22 +65,6 @@ struct BoxPortForwardTests {
         #expect(again == record)
     }
 
-    @Test func dialogAnswersFailClosed() {
-        #expect(BoxPortForward.answer(osascriptOutput: "yes\n", exitStatus: 0) == true)
-        #expect(BoxPortForward.answer(osascriptOutput: "no\n", exitStatus: 0) == false)
-        #expect(BoxPortForward.answer(osascriptOutput: "none\n", exitStatus: 0) == nil)
-        #expect(BoxPortForward.answer(osascriptOutput: "yes\n", exitStatus: 1) == nil)
-        #expect(BoxPortForward.answer(osascriptOutput: "", exitStatus: 0) == nil)
-        #expect(BoxPortForward.answer(osascriptOutput: "yes please", exitStatus: 0) == nil)
-    }
-
-    @Test func dialogTakesNameAndPortAsArguments() {
-        let arguments = BoxPortForward.askArguments(projectName: "app\"; do shell script \"x\n", port: 3000)
-        #expect(arguments.first == "-e" && arguments[1] == BoxPortForward.askScript && arguments[2] == "--")
-        #expect(arguments[3] == "app\"; do shell script \"x" && arguments[4] == "3000")
-        #expect(BoxPortForward.askScript.contains("app") == false)
-    }
-
     // MARK: the watch
 
     @Test func asksOncePerPortOneAtATime() {
@@ -194,22 +178,20 @@ struct BoxPortForwardTests {
     }
 
     /// A dev server is offered to open; an ephemeral listener (often a
-    /// sign-in page waiting for the browser) is offered as a way in. Both
-    /// take the name and port as arguments, never inside the script.
+    /// sign-in page waiting for the browser) is offered as a way in.
     @Test func theQuestionNamesWhatKindOfListenerItIs() {
-        let name = "app\"; do shell script \"x"
-        let server = BoxPortForward.askArguments(projectName: name, port: 3000)
-        #expect(server == ["-e", BoxPortForward.askScript, "--", name, "3000"])
-        #expect(BoxPortForward.askScript.contains("is serving on port"))
-        let listener = BoxPortForward.askArguments(projectName: name, port: 43705)
-        #expect(listener == ["-e", BoxPortForward.listenerAskScript, "--", name, "43705"])
-        #expect(BoxPortForward.listenerAskScript.contains("is listening on port"))
-        #expect(BoxPortForward.listenerAskScript.contains("often a sign-in page waiting for your browser to come back"))
-        #expect(BoxPortForward.listenerAskScript.contains("Let this Mac reach it at http://localhost:"))
-        #expect(BoxPortForward.listenerAskScript.contains("rv remembers your answer for this project."))
-        #expect(BoxPortForward.listenerAskScript.contains("app") == false)
-        #expect(BoxPortForward.askArguments(projectName: name, port: 32767)[1] == BoxPortForward.askScript)
-        #expect(BoxPortForward.askArguments(projectName: name, port: 61000)[1] == BoxPortForward.askScript)
+        #expect(BoxPortForward.question(projectName: "my-app", port: 3000) == MacQuestion(
+            title: "Open “my-app” in your browser?",
+            body: "A server in its box is ready at localhost:3000. rv remembers your answer for this project.",
+            no: "Don’t Open", yes: "Open"))
+        #expect(BoxPortForward.question(projectName: "qa\n-git\u{7f}", port: 33591) == MacQuestion(
+            title: "Let your browser reach “qa-git”?",
+            body: "A program in its box is waiting at localhost:33591, usually to finish a sign-in. "
+                + "rv remembers your answer for this project.",
+            no: "Don’t Allow", yes: "Allow"))
+        #expect(BoxPortForward.question(projectName: "a", port: 32767).yes == "Open")
+        #expect(BoxPortForward.question(projectName: "a", port: 61000).yes == "Open")
+        #expect(BoxPortForward.question(projectName: String(repeating: "x", count: 200), port: 3000).title.count < 120)
     }
 
     /// A yes to an ephemeral port opens the forward but no browser; a dev

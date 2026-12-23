@@ -196,20 +196,27 @@ final class BoxPortForwarder: Sendable {
         perform(actions)
     }
 
-    /// The owner's answer, nil when there was none.
+    /// The owner's answer, nil when there was none. rv's own app asks; when
+    /// it is missing or fails, `osascript` asks the same thing.
     private static func dialog(projectName: String, port: Int) -> Bool? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = BoxPortForward.askArguments(projectName: projectName, port: port)
+        let question = BoxPortForward.question(projectName: projectName, port: port)
+        let answer = run(MacNotice.ask(question, home: NSHomeDirectory())) ?? run(MacNotice.fallbackAsk(question))
+        switch answer {
+        case .yes: return true
+        case .no: return false
+        case .unanswered, nil: return nil
+        }
+    }
+
+    private static func run(_ command: MacNotice.Command) -> MacNotice.Answer? {
+        let process = MacNotice.process(command)
         let output = Pipe()
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return BoxPortForward.answer(
-            osascriptOutput: String(decoding: data.prefix(64), as: UTF8.self), exitStatus: process.terminationStatus)
+        return MacNotice.answer(
+            output: String(decoding: data.prefix(64), as: UTF8.self), exitStatus: process.terminationStatus)
     }
 
     // MARK: The Mac side

@@ -158,72 +158,23 @@ package enum BoxPortForward {
         "box port \(port) stays in the box (you said no for this project)"
     }
 
-    /// The question, asked once per port per project. The project name and
-    /// port travel as `argv`, never inside the script.
-    package static let askScript = """
-        on run argv
-          set p to item 2 of argv
-          set q to "An agent in the box for " & item 1 of argv & " is serving on port " & p & ¬
-            "." & return & return & "Open it at http://localhost:" & p & " on this Mac? rv remembers your answer for this project."
-          try
-            set r to display dialog q with title "rv" buttons {"Don't Allow", "Allow"} ¬
-              default button "Allow" cancel button "Don't Allow" giving up after 120
-          on error number -128
-            return "no"
-          end try
-          if gave up of r then return "none"
-          if button returned of r is "Allow" then return "yes"
-          return "no"
-        end run
-        """
-
-    /// The question for an ephemeral port (``isEphemeral(_:)``), with the
-    /// same arguments and answers as ``askScript``.
-    package static let listenerAskScript = """
-        on run argv
-          set p to item 2 of argv
-          set q to "A program in the box for " & item 1 of argv & " is listening on port " & p & ¬
-            ", often a sign-in page waiting for your browser to come back." & return & return & ¬
-            "Let this Mac reach it at http://localhost:" & p & "? rv remembers your answer for this project."
-          try
-            set r to display dialog q with title "rv" buttons {"Don't Allow", "Allow"} ¬
-              default button "Allow" cancel button "Don't Allow" giving up after 120
-          on error number -128
-            return "no"
-          end try
-          if gave up of r then return "none"
-          if button returned of r is "Allow" then return "yes"
-          return "no"
-        end run
-        """
-
-    /// argv for `/usr/bin/osascript` that asks about `port`.
-    package static func askArguments(projectName: String, port: Int) -> [String] {
-        let name = projectName.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }
-        let script = isEphemeral(port) ? listenerAskScript : askScript
-        return ["-e", script, "--", String(String.UnicodeScalarView(name).prefix(80)), String(port)]
-    }
-
-    /// The dialog's answer: true for yes, false for no, nil for anything
-    /// else (it gave up, failed, or printed something unexpected). Nil
-    /// opens nothing and records nothing.
-    package static func answer(osascriptOutput: String, exitStatus: Int32) -> Bool? {
-        guard exitStatus == 0 else { return nil }
-        switch osascriptOutput.trimmedASCIISpace() {
-        case "yes": return true
-        case "no": return false
-        default: return nil
+    /// The question, asked once per port per project. An ephemeral listener
+    /// (``isEphemeral(_:)``) is offered as a way in, anything else as a page
+    /// to open.
+    package static func question(projectName: String, port: Int) -> MacQuestion {
+        let shown = projectName.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }
+        let name = String(String.UnicodeScalarView(shown).prefix(80))
+        let remembers = "rv remembers your answer for this project."
+        if isEphemeral(port) {
+            return MacQuestion(
+                title: "Let your browser reach “\(name)”?",
+                body: "A program in its box is waiting at localhost:\(port), usually to finish a sign-in. \(remembers)",
+                no: "Don’t Allow", yes: "Allow")
         }
-    }
-}
-
-extension String {
-    fileprivate func trimmedASCIISpace() -> String {
-        let set: Set<Character> = [" ", "\n", "\r", "\t", "\r\n"]
-        var view = Substring(self)
-        while let first = view.first, set.contains(first) { view.removeFirst() }
-        while let last = view.last, set.contains(last) { view.removeLast() }
-        return String(view)
+        return MacQuestion(
+            title: "Open “\(name)” in your browser?",
+            body: "A server in its box is ready at localhost:\(port). \(remembers)",
+            no: "Don’t Open", yes: "Open")
     }
 }
 

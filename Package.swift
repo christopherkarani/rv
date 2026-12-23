@@ -325,10 +325,14 @@ let macOSCustodianTargets: [Target] = [
         name: "rv-mcp-custodian",
         dependencies: ["RVMCPCustodianCore"]
     ),
+    // rv.app, shipped inside RVApprovals.app: rv's pop-ups and banners under
+    // rv's own name and icon. AppKit only; no rv module, no key.
+    .executableTarget(name: "rv-notice"),
 ]
 let macOSCustodianProducts: [Product] = [
     .library(name: "RVMCPCustodianCore", targets: ["RVMCPCustodianCore"]),
     .executable(name: "rv-mcp-custodian", targets: ["rv-mcp-custodian"]),
+    .executable(name: "rv-notice", targets: ["rv-notice"]),
 ]
 let macOSCustodianTestTargets: [Target] = [
     .testTarget(name: "RVMCPCustodianCoreTests", dependencies: ["RVMCPCustodianCore"]),

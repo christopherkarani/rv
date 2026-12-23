@@ -1,5 +1,6 @@
 import Foundation
 import RVHistory
+import RVIsolation
 import Synchronization
 
 /// rvd's side of the first save (C5): when a decision row is the first
@@ -22,8 +23,8 @@ package enum FirstSaveNotice {
         return true
     }
 
-    /// macOS: a Notification Center banner through `osascript`, the text
-    /// passed as an argument (never spliced into the script). Elsewhere a
+    /// macOS: a Notification Center banner (`MacNotice`), the text passed as
+    /// an argument (never spliced into a script). Elsewhere a
     /// no-op: `rv log`'s ★ row is the record on every platform. The code
     /// compiles everywhere; only macOS runs it.
     package static func postSystemNotification(_ text: String) {
@@ -31,20 +32,9 @@ package enum FirstSaveNotice {
         run(notification(text))
     }
 
-    /// The `osascript` run for `text`.
+    /// The run that posts `text`.
     package static func notification(_ text: String) -> Process {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = [
-            "-e", "on run argv",
-            "-e", "display notification (item 1 of argv) with title \"rv\"",
-            "-e", "end run",
-            text,
-        ]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        return process
+        MacNotice.process(MacNotice.banner(text, home: FileManager.default.homeDirectoryForCurrentUser.path))
     }
 
     /// Starts `process` without waiting, holding it until it exits so

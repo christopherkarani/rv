@@ -252,6 +252,24 @@ if [[ "$OS" == "Darwin" ]]; then
   strip -x "$CUSTODIAN_APP/Contents/MacOS/rv-mcp-custodian"
   cp "$ROOT/Scripts/custodian/Info.plist" "$CUSTODIAN_APP/Contents/Info.plist"
 
+  # rv.app inside it shows rv's pop-ups and banners (Sources/rv-notice).
+  # macOS takes their name and icon from the bundle, so it must be one.
+  if [[ ! -x "$BIN_DIR/rv-notice" ]]; then
+    printf "release: expected executable rv-notice in %s\n" "$BIN_DIR" >&2
+    exit 1
+  fi
+  NOTICE_APP="$CUSTODIAN_APP/Contents/Helpers/rv.app"
+  mkdir -p "$NOTICE_APP/Contents/MacOS" "$NOTICE_APP/Contents/Resources"
+  cp "$BIN_DIR/rv-notice" "$NOTICE_APP/Contents/MacOS/rv-notice"
+  chmod 755 "$NOTICE_APP/Contents/MacOS/rv-notice"
+  strip -x "$NOTICE_APP/Contents/MacOS/rv-notice"
+  cp "$ROOT/Scripts/notice/Info.plist" "$NOTICE_APP/Contents/Info.plist"
+  cp "$ROOT/Scripts/notice/AppIcon.icns" "$NOTICE_APP/Contents/Resources/AppIcon.icns"
+  if otool -L "$NOTICE_APP/Contents/MacOS/rv-notice" | grep -q 'libswiftCompatibilitySpan.dylib'; then
+    printf 'release: rv-notice must not need libswiftCompatibilitySpan.dylib\n' >&2
+    exit 1
+  fi
+
   needs_span=0
   for staged in "$STAGE/rv-cli" "$STAGE/rvd" "$STAGE/rv-hook-local" "$STAGE/rv-workspace-host" "$STAGE/rv-pty-claim" "$STAGE/rv-judge" "$CUSTODIAN_APP/Contents/MacOS/rv-mcp-custodian"; do
     if otool -L "$staged" | grep -q 'libswiftCompatibilitySpan.dylib'; then

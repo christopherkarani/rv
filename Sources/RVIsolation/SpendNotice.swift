@@ -44,16 +44,10 @@ public enum SpendNotice {
         return true
     }
 
-    /// macOS: a Notification Center banner through `osascript`, the text
-    /// passed as an argument. Elsewhere nothing.
+    /// macOS: a Notification Center banner (``MacNotice``). Elsewhere nothing.
     public static func post(_ text: String) {
         #if os(macOS)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"rv\"", "-e", "end run", text]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        let process = MacNotice.process(MacNotice.banner(text, home: FileManager.default.homeDirectoryForCurrentUser.path))
         try? process.run() // swallow: a banner that can't show changes nothing
         #endif
     }

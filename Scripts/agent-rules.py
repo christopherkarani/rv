@@ -270,7 +270,7 @@ MODULE_LAYERS = {
     "rv": 9, "rvd": 9, "rv-c": 9, "rv-guest-relay": 9, "rv-hook-local": 9,
     "rv-isolation-exec": 9, "rv-judge": 9, "rv-mcp-custodian": 9,
     "rv-mcp-custodian-linux": 9, "rv-mcp-probe": 9, "rv-mcp-signal-probe": 9,
-    "rv-menu": 9, "rv-operator-ui": 9, "rv-pty-claim": 9, "rv-run-probe": 9,
+    "rv-menu": 9, "rv-notice": 9, "rv-operator-ui": 9, "rv-pty-claim": 9, "rv-run-probe": 9,
     "rv-terminal-probe": 9, "rv-workspace-host": 9,
 }
 
@@ -279,7 +279,7 @@ MODULE_LAYERS = {
 EXTERNAL_HOMES = {
     "ArgumentParser": {"RVCLI", "rv"},
     "SwiftUI": {"RVGlanceUI", "RVOperatorUI", "rv-menu", "rv-operator-ui"},
-    "AppKit": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-operator-ui"},
+    "AppKit": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-notice", "rv-operator-ui"},
     # The umbrella that re-exports AppKit.
     "Cocoa": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-operator-ui"},
     "SwiftTUICLI": {"RVWorkspaceTUI"},

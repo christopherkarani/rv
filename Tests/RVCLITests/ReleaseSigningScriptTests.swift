@@ -310,6 +310,29 @@ private func makeCustodianBundle(in stage: URL) throws {
     #expect(run.stdout.contains("RV_CUSTODIAN_PROVISIONING_PROFILE"))
 }
 
+/// rv.app is sealed by the bundle around it, so it is signed first, and with
+/// no entitlement.
+@Test func signDryRunSignsTheNoticeAppBeforeTheBundleAroundIt() throws {
+    let stage = try makeStage()
+    defer { try? FileManager.default.removeItem(at: stage) }
+    try makeCustodianBundle(in: stage)
+    let contents = stage.appendingPathComponent("RVApprovals.app/Contents/Helpers/rv.app/Contents")
+    try FileManager.default.createDirectory(
+        at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+    try Data("#!/bin/sh\n".utf8).write(to: contents.appendingPathComponent("MacOS/rv-notice"))
+    try Data("<plist/>\n".utf8).write(to: contents.appendingPathComponent("Info.plist"))
+
+    let run = try runSignScript(["--dry-run", stage.path])
+
+    #expect(run.status == 0, "\(run.output)")
+    let signs = lines(run.stdout, containing: "codesign --force")
+    let notice = try #require(signs.firstIndex { $0.hasSuffix("/Helpers/rv.app") })
+    let around = try #require(signs.firstIndex { $0.hasSuffix("/RVApprovals.app") })
+    #expect(notice < around)
+    #expect(signs[notice].contains("--identifier dev.rv.notice"))
+    #expect(signs[notice].contains("--entitlements") == false)
+}
+
 @Test func signDryRunUsesTheSuppliedCustodianProfile() throws {
     let stage = try makeStage()
     defer { try? FileManager.default.removeItem(at: stage) }
@@ -340,6 +363,7 @@ private func makeCustodianBundle(in stage: URL) throws {
     let release = try String(contentsOf: scripts.appendingPathComponent("release.sh"), encoding: .utf8)
     #expect(release.contains("RVApprovals.app"))
     #expect(release.contains("custodian/Info.plist"))
+    #expect(release.contains("notice/Info.plist"))
     let assets = try String(contentsOf: scripts.appendingPathComponent("release-assets.sh"), encoding: .utf8)
     #expect(assets.contains("rv-approvals-darwin-arm64.zip"))
 }
