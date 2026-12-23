@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-binary proof that a change to rv's own rules is weighed where it is written (GATE-01).
+"""Real-binary proof that rv's commands do not loosen its rules with nobody to ask (GATE-01).
 
 Usage: Scripts/gate-change-proof.py <path-to-rv>
 
@@ -9,6 +9,8 @@ an agent has:
 - one that loosens is refused (exit 77): the config and the log stay as they were;
 - a key's new value is logged by name with who approved it, and a swap the
   log cannot hold leaves the old value.
+Each command asks before it writes, so this says nothing about the check at
+the write itself; the tests the ledger row names do.
 The key steps need the Secret Service (secret-tool, dbus-run-session and
 gnome-keyring-daemon) and run in a private D-Bus session with a throwaway
 keyring. rv prefers the login session's bus, so on a machine that has one

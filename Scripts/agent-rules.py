@@ -1964,7 +1964,7 @@ def check_error_description(_: bool) -> list[str]:
 
 # ─── owner-check-spi: only an owner check makes an OwnerApproval ─────────────
 # `OwnerApproval` is the owner's yes to a gate change. Its initializer is
-# behind `@_spi(OwnerCheck)`, so the files that import it are the owner checks.
+# behind `@_spi(OwnerCheck)`, so the files that name it are the owner checks.
 
 OWNER_CHECK_FILES = {
     "Sources/RVCLI/CLIOwnerAuth.swift",
@@ -1975,7 +1975,9 @@ OWNER_CHECK_FILES = {
     "Sources/RVService/ServiceRuntime.swift",
     "Sources/RVService/UnlockReviewCeremony.swift",
 }
-OWNER_CHECK_IMPORT = re.compile(r"@_spi\(\s*OwnerCheck\s*\)[^\n]*\bimport\b")
+OWNER_CHECK_DECLARED = "Sources/RVHistory/ChangeAuthority.swift"
+# The attribute alone: its import may sit on another line.
+OWNER_CHECK_SPI = re.compile(r"@_spi\s*\([^)]*\bOwnerCheck\b")
 OWNER_CHECK_HELP = """
   only a file that asks the owner may import `@_spi(OwnerCheck)`:
     bad:  try store.saveMachine(.normal, by: .owner(OwnerApproval(checked: "owner")))
@@ -1986,7 +1988,7 @@ OWNER_CHECK_HELP = """
 
 def check_owner_check_spi(_: bool) -> list[str]:
     importing = {rel(p) for p in swift_files(SOURCES)
-                 if OWNER_CHECK_IMPORT.search(p.read_text(encoding="utf-8", errors="replace"))}
+                 if OWNER_CHECK_SPI.search(p.read_text(encoding="utf-8", errors="replace"))} - {OWNER_CHECK_DECLARED}
     errors = [f"{f}: can make an OwnerApproval, but is not in OWNER_CHECK_FILES"
               for f in sorted(importing - OWNER_CHECK_FILES)]
     errors += [f"{f}: in OWNER_CHECK_FILES, but does not import @_spi(OwnerCheck); drop the row"

@@ -65,6 +65,10 @@ public enum ConfigChangeAudit {
     /// The `secrets.json` definitions, and the value of one held key.
     public static let secrets = "secrets"
     public static let secretValue = "secrets.value"
+    /// `change` of a policy save, and the field that says when what it
+    /// changed ends, for a save that only adds rules that end.
+    public static let policySave = "save"
+    static let endsAt = "ends_at"
     /// Prior value of a setting that had no stored entry.
     public static let unset = "unset"
     /// `reason` of the copy appended when the write threw after its event
@@ -87,12 +91,14 @@ public enum ConfigChangeAudit {
     }
 
     /// A policy revision on `layer` (`machine` or `repo`). `change` is
-    /// `save`, `rollback` or `reinitialize`. `workspace` is shown as given;
-    /// callers pass it through `redacted`.
+    /// `save`, `rollback` or `reinitialize`. `endsOnItsOwn` is when the
+    /// change is over, given only when it adds rules that end and does
+    /// nothing else. `workspace` is shown as given; callers pass it through
+    /// `redacted`.
     public static func policy(
         layer: String, change: String, revision: Int, hash: String, ruleCount: Int,
         prior: (revision: Int, hash: String, ruleCount: Int)?, direction: Direction,
-        workspace: String? = nil, time: Date = Date()
+        endsOnItsOwn: Date? = nil, workspace: String? = nil, time: Date = Date()
     ) -> AuditEvent {
         var detail = [
             "layer": layer, "change": change, "revision": String(revision), "hash": hash,
@@ -103,6 +109,7 @@ public enum ConfigChangeAudit {
             detail["prior_hash"] = prior.hash
             detail["prior_rule_count"] = String(prior.ruleCount)
         }
+        if let endsOnItsOwn { detail[endsAt] = ISO8601DateFormatter().string(from: endsOnItsOwn) }
         var event = event(.policyChanged, subject: layer, detail: detail, direction: direction, time: time)
         event.workspace = workspace
         return event

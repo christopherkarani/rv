@@ -32,7 +32,7 @@ Sources/RVMCP/MCPConfiguration.swift 898
 Sources/RVMCP/MCPGatewayRuntime.swift 1359
 Sources/RVMCPCustodianCore/ApprovalKeychain.swift 959
 Sources/RVPolicy/PolicyDiffRisk.swift 941
-Sources/RVPolicy/TypedRuleStore.swift 1457
+Sources/RVPolicy/TypedRuleStore.swift 1404
 Sources/RVService/GatedEvaluate.swift 1302
 Sources/RVService/ServiceRuntime.swift 1211
 Sources/RVService/WorkspaceOperatorCeremony.swift 875

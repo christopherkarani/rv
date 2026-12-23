@@ -130,7 +130,7 @@ struct ConfigChangeAuditTests {
         case .agentRule:
             ConfigChangeAudit.policy(
                 layer: "machine", change: "save", revision: 1, hash: "abc", ruleCount: 1, prior: nil,
-                direction: .loosening)
+                direction: .loosening, endsOnItsOwn: Date(timeIntervalSince1970: 1_764_252_720))
         case .autoNeverAnswered: setting("judge.mode")
         case .boxGitAccess: setting(ConfigChangeAudit.secrets)
         case .keyCommand: setting(ConfigChangeAudit.secretValue)

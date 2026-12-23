@@ -35,13 +35,16 @@ public enum ChangeAuthority: ~Copyable, Sendable {
         /// What a box's git and gh need, defined from the GitHub sign-in rv
         /// already holds. It names the held item and stores no value.
         case boxGitAccess = "owner not asked (a box's git access, from the GitHub sign-in rv holds)"
-        /// A key added or redefined at the person's own terminal. The guard
-        /// stops an agent from running these commands.
+        /// A key added, replaced or redefined by rv's own key commands,
+        /// which ask nothing and also run without a terminal (`--stdin`).
+        /// What keeps an agent from running them is the guard.
         case keyCommand = "owner not asked (a key command)"
 
         func covers(_ event: AuditEvent) -> Bool {
             switch self {
-            case .agentRule: event.kind == .policyChanged
+            case .agentRule:
+                event.kind == .policyChanged && event.detail["change"] == ConfigChangeAudit.policySave
+                    && event.detail[ConfigChangeAudit.endsAt] != nil
             case .autoNeverAnswered: event.kind == .configChanged && event.subject.hasPrefix("judge.")
             case .boxGitAccess: event.kind == .configChanged && event.subject == ConfigChangeAudit.secrets
             case .keyCommand:

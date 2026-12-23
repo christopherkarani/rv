@@ -47,7 +47,7 @@ Terms the code and reviews use with one meaning. Add a term when a module is nam
 
 **Observed block** — a denial-ledger row for an observe-mode evaluation that enforcement would have denied (`"observed": true`; `command.observed` in the audit trail). The agent was not blocked. `"would_be"` says whether the enforced hook would have denied or asked for human approval (`HookAuthorization.project`).
 
-**Change authority** — who stands behind one change to rv's own settings: nobody was asked, a tightening, the owner, an organization's signature, or a named kind of change rv makes without asking. Every settings store takes one and hands it to the audit log's write, which refuses a change that loosens rv unless the authority covers it. The owner's can be made only by an owner check and is used once. `ChangeAuthority`, `OwnerApproval`, `ConfigChangeAudit.commit`.
+**Change authority** — who stands behind one change to rv's own settings: nobody was asked, a tightening, the owner, an organization's signature, or a named kind of change rv makes without asking. Every settings store takes one and hands it to the audit log's write, which refuses a change that loosens rv unless the authority covers it. The owner's can be made only by an owner check and cannot be copied. `ChangeAuthority`, `OwnerApproval`, `ConfigChangeAudit.commit`.
 
 ## Isolation
 

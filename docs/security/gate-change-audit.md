@@ -4,7 +4,11 @@ rv records changes to the gate itself in the hash-chained `audit.jsonl`:
 
 - `policy.changed`: a machine or repo `policy.toml` save, rollback or
   reinitialize. It carries the revision, content hash, rule count and the
-  prior revision. The repo workspace is shown with the home directory as `~`.
+  prior revision, and `ends_at` when all it does is add rules that end. The
+  repo workspace is shown with the home directory as `~`. A save that puts
+  the last revision back over a file edited by hand is a change too: it keeps
+  that revision's number, and `prior_hash` and `prior_rule_count` are the
+  edited file's.
 - `config.changed`: the safety level, `guard.hosts.<host>`, `guard.mode`,
   packs, the allowlist, `secrets.json` definitions, a new value for a key rv
   already holds (`secrets.value`, by name), `rv egress approve|deny`, and the
@@ -22,7 +26,9 @@ or policy bodies.
 ## Who approved it
 
 Every write takes a `ChangeAuthority`, and `ConfigChangeAudit.commit` weighs
-it against the direction the store worked out under the file's lock. A change
+it against the direction the store worked out, for most stores under the
+file's lock (the spend limit and a temporary block work it out before you are
+asked). A change
 that is not known to tighten the gate is refused unless one of these holds,
 and then neither the log nor the file is touched:
 
@@ -31,12 +37,15 @@ and then neither the log nor the file is touched:
   may make one), so a command that forgets to ask does not compile or is
   refused at the write. The CLI exits 77 with "the … change needs the owner,
   who was not asked, so it was not made".
-- The organization's signed policy bundle made it.
+- The organization's policy bundle made it (the log says so when the bundle is
+  not signed).
 - It is on the short list of loosenings rv makes without asking
   (`ChangeAuthority.Unasked`): an agent's rule that ends on its own, `rv auto
   on` taken back because the judge never answered, a box's git access from the
-  GitHub sign-in rv holds, and a key command at your own terminal. Each is good
-  only for its own kind of change, and the log says which: `owner not asked (…)`.
+  GitHub sign-in rv holds, and rv's own key commands. Each is good only for its
+  own kind of change, and the log says which: `owner not asked (…)`. The key
+  commands ask nothing and also run without a terminal; what keeps an agent
+  from running them is the guard (KEYS-02).
 
 ## Write-ahead and direction
 
@@ -59,7 +68,7 @@ How each change is classified:
 
 | Change | Tightening when |
 | --- | --- |
-| Policy revision | every new or changed rule is a deny and `PolicyDiffRisk` finds nothing in the replacement. Any removed or relaxed deny or ask, new allow or ask (an ask can relax an action a pack denies), safety downgrade or new exemption loosens it. So does an unreadable live file. |
+| Policy revision | every new or changed rule is a deny and `PolicyDiffRisk` finds nothing in the replacement. Any removed or relaxed deny or ask, one that ends sooner than it did, new allow or ask (an ask can relax an action a pack denies), safety downgrade or new exemption loosens it. So does an unreadable live file. |
 | Reinitialize | never |
 | Safety level | the new level is `strict` |
 | Host mode | the new mode is `block`, or the stored prior mode is looser than the new one |
@@ -97,6 +106,9 @@ change the log cannot record.
 - Only changes made through rv are recorded. An edit to `config.json`,
   `policy.toml` or `secrets.json` made with any other tool goes unrecorded.
   rv sees the result on its next load.
+- Three writers change a held key and record nothing: the MCP gateway saving
+  and refreshing a server's sign-in, a gateway sign-in whose refresh token the
+  provider replaces, and `rv uninstall` clearing what is left.
 - A crash between the append and the write leaves an event that records
   intent only: the change it names may never have happened.
 - `rvd` records organization bundle transitions it observes while it is

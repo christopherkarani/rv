@@ -163,8 +163,10 @@ allowlist, secret definitions, a held key's new value, egress reviews),
 (organization policy accepted, changed, or no longer verifying). Each
 carries the prior and new value, `direction` (tightening or loosening) and `authorized_by`:
 the owner check that passed, the organization signature, why you were not
-asked, or `none` (nobody was asked, and it only tightened). The record is
-written before the change.
+asked, or `none` (nobody was asked). A change that loosens is never `none`;
+an organization bundle that changed or stopped verifying is, with no
+`direction`, since rv only saw it happen. A policy save that only adds rules
+that end says when in `ends_at`. The record is written before the change.
 
 ### MCP calls
 

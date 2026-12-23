@@ -80,12 +80,14 @@ extension MCPRun {
         if let pinningSkipped { review += "\n" + pinningSkipped }
         show(review + "\n")
         // One sheet: the review stays in the terminal; the sheet names the change.
-        let approval = await environment.ownerApprovesSigning(
-            reason: prompt, sheet: configTrusted ? "trust new tools from your MCP servers" : "trust your MCP servers")
-        guard let method = approval.method, let ownerApproval = approval.ownerApproval else {
-            let refusal = if case .refused(let why) = approval { why } else { "not confirmed" }
-            return .failure(CommandFailure("not trusted: \(refusal)"))
+        let approval: SigningApproval
+        do {
+            approval = try await environment.ownerApprovesSigning(
+                reason: prompt, sheet: configTrusted ? "trust new tools from your MCP servers" : "trust your MCP servers")
+        } catch {
+            return .failure(CommandFailure("not trusted: \(error.reason)"))
         }
+        let asked = approval.asked
         var done: [String] = []
         if configTrusted == false {
             let sign = { MCPIntegrity.sign(data, configDirectory: environment.configDirectory, signing: environment.approvalSigning) }
@@ -94,7 +96,7 @@ extension MCPRun {
                 // Audit mode loosens sandbox.hosts: record it before signing, or refuse.
                 do {
                     signed = try ConfigChangeAudit.commit(
-                        event, by: .owner(ownerApproval), configDirectory: environment.configDirectory
+                        event, by: .owner(approval.owner), configDirectory: environment.configDirectory
                     ) {
                         guard sign() else { throw MCPTrustSigningFailed() }
                         return true
@@ -109,7 +111,7 @@ extension MCPRun {
             }
             guard signed else {
                 return .failure(CommandFailure(
-                    approval.signingFailure(MCPReview.signingFailureText(status: environment.approvalSigning.status()))))
+                    asked.signingFailure(MCPReview.signingFailureText(status: environment.approvalSigning.status()))))
             }
             guard environment.integrity == .trusted else {
                 return .failure("mcp.json changed while you reviewed it; run `rv mcp trust` again")
@@ -118,7 +120,7 @@ extension MCPRun {
                 AuditEvent(
                     time: Date(), kind: .mcpApproval, decision: .allowed, subject: MCPConfiguration.fileName,
                     reason: "mcp.json trusted", source: "rv mcp trust",
-                    detail: ["method": method, "sha256": RVDigest.sha256Hex([UInt8](data))]),
+                    detail: ["method": asked.method, "sha256": RVDigest.sha256Hex([UInt8](data))]),
                 configDirectory: environment.configDirectory)
             done.append("trusted mcp.json; rv signs it again on every change it makes")
         }
@@ -136,14 +138,14 @@ extension MCPRun {
             case .failed:
                 return .failure(CommandFailure(
                     (done.isEmpty ? "" : done.joined(separator: "\n") + "\n")
-                        + approval.signingFailure(
+                        + asked.signingFailure(
                             "could not pin the reviewed MCP tool definitions in \(MCPToolPinStore.fileName)")))
             }
             auditOrLog(
                 AuditEvent(
                     time: Date(), kind: .mcpApproval, decision: .allowed, subject: MCPToolPinStore.fileName,
                     reason: "MCP tool definitions trusted", source: "rv mcp trust",
-                    detail: ["method": method, "sha256": tools.digest, "tools": tools.names.joined(separator: ",")]),
+                    detail: ["method": asked.method, "sha256": tools.digest, "tools": tools.names.joined(separator: ",")]),
                 configDirectory: environment.configDirectory)
             done.append("pinned \(tools.names.count) MCP tool definitions; rv serves them unchanged as trusted")
             done.append(Self.restartNotice)

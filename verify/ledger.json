@@ -250,7 +250,7 @@
     {
       "id": "GATE-01",
       "tier": "T2",
-      "promise": "A change that loosens rv's own rules is refused where it is written unless the owner approved it, a refused change writes nothing, and the audit log says who approved each change, a new value for a held key included",
+      "promise": "With nobody to ask, rv's own commands that loosen its rules are refused and write nothing, a tightening goes through, and the audit log says who approved each change, a new value for a held key included",
       "artifact": "RVCLI in three shapes, step 2 (Chris chose it, 2026-12-22)",
       "paths": [
         "Sources/RVHistory/ChangeAuthority.swift",
@@ -272,6 +272,10 @@
         "ci": "pr / swift test"
       },
       "allowed_gaps": [
+        {
+          "check": "the refusal at the write itself",
+          "why": "every rv command asks before it writes, so the built rv never gets that far and this proof passes with the check removed. RVHistoryTests aLooseningNobodyApprovedIsNeitherRecordedNorMade and aWordCoversOnlyItsOwnChanges, and RVPolicyTests ChangeAuthorityStoreTests, call the writes and fail without it"
+        },
         {
           "check": "key values in the Secret Service",
           "why": "needs gnome-keyring and libsecret-tools and no login session bus, which the CI runner lacks; run it in a container that has them. RVCLITests aSwappedKeyIsRecordedByName and aSwapThatIsRefusedKeepsTheOldKey cover it in CI"

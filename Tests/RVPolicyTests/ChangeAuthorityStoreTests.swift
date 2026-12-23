@@ -15,10 +15,10 @@ struct ChangeAuthorityStoreTests {
         let workspace: URL
         var config: URL { RVPolicyPaths.configDirectory(home: home) }
         var session: PolicyWorkspace { PolicyWorkspace(home: home, workspace: workspace) }
-        var words: [String] {
+        var events: [AuditEvent] {
             AuditLedger(configDirectory: config).events(AuditFilter(kinds: ["config", "policy"]))
-                .map { $0.detail["authorized_by"] ?? "" }
         }
+        var words: [String] { events.map { $0.detail["authorized_by"] ?? "" } }
 
         /// The files under the config directory and the workspace, by
         /// content, leaving out locks.
@@ -159,6 +159,96 @@ struct ChangeAuthorityStoreTests {
             }
             #expect(kept.rule.expiresAt == nil)
             #expect(place.words.last == "owner (test)")
+        }
+    }
+    /// The agent's word is good for a rule that ends and nothing else: not
+    /// a permanent rule, an allow, a dropped deny or a fresh log.
+    @Test func theAgentsWordCoversOnlyARuleThatEnds() throws {
+        try withPlace { place in
+            let store = TypedRuleStore(baseDirectory: place.config)
+            var soon = rule("force-push-main", .ask)
+            soon.expiresAt = Date(timeIntervalSinceNow: 3600)
+            var softer = soon
+            softer.verdict = .allow
+            let kept = PolicyDocumentRule(
+                id: RuleID(pack: .typedGit, pattern: "reset"), verdict: .deny, predicate: .gitReset(mode: .hard))
+            try store.saveMachine(PolicyDocument(rules: [kept]), by: .notAsked)
+            for (what, rules) in [
+                ("permanent ask", [kept, rule("force-push-main", .ask)]), ("allow that ends", [kept, softer]),
+                ("deny dropped", [soon]),
+            ] {
+                try expectRefused(place, "\(what)") {
+                    try store.saveMachine(PolicyDocument(rules: rules), by: .unasked(.agentRule))
+                }
+            }
+            try expectRefused(place, "exemption beside the rule") {
+                try store.saveMachine(
+                    PolicyDocument(rules: [kept, soon], allowPaths: ["~/.ssh/id_ed25519"]), by: .unasked(.agentRule))
+            }
+            try expectRefused(place, "log started over") { try store.reinitializeMachineLog(by: .unasked(.agentRule)) }
+            try store.saveMachine(PolicyDocument(rules: [kept, soon]), by: .unasked(.agentRule))
+            #expect(place.words == ["none", ChangeAuthority.Unasked.agentRule.rawValue])
+        }
+    }
+
+    /// A deny that ends sooner than the one it replaces leaves a gap, so it
+    /// takes the owner; one that lasts longer does not.
+    @Test func aDenyThatEndsSoonerLoosens() throws {
+        try withPlace { place in
+            let store = TypedRuleStore(baseDirectory: place.config)
+            func save(until end: Date?, by authority: borrowing ChangeAuthority) throws {
+                var deny = rule("force-push-main", .deny)
+                deny.expiresAt = end
+                try store.saveMachine(PolicyDocument(rules: [deny]), by: authority)
+            }
+            let hour = Date(timeIntervalSince1970: 4_102_444_800)
+            try save(until: hour, by: .notAsked)
+            try save(until: hour + 60, by: .notAsked)
+            try expectRefused(place, "a minute sooner") { try save(until: hour, by: .notAsked) }
+            try save(until: nil, by: .notAsked)
+            try expectRefused(place, "an end for a permanent deny") { try save(until: hour, by: .notAsked) }
+            try save(until: hour, by: .testOwner)
+        }
+    }
+
+    /// The log's last revision put back over a file edited by hand mints no
+    /// revision, but it changes the rules: it is weighed and logged as any
+    /// other change.
+    @Test func puttingTheLastRevisionBackIsAChange() throws {
+        try withPlace { place in
+            let store = TypedRuleStore(baseDirectory: place.config)
+            let saved = PolicyDocument(rules: [rule("force-push-main", .deny)])
+            let byHand = PolicyDocument(rules: saved.rules + [
+                PolicyDocumentRule(
+                    id: RuleID(pack: .typedGit, pattern: "reset"), verdict: .deny, predicate: .gitReset(mode: .hard)),
+            ])
+            let repo = TypedRuleStore.repoFileURL(workspace: place.workspace)
+            for (layer, file, save) in [
+                ("machine", store.machineFileURL, { (authority: borrowing ChangeAuthority) in
+                    _ = try store.saveMachine(saved, by: authority)
+                }),
+                ("repo", repo, { (authority: borrowing ChangeAuthority) in
+                    _ = try store.saveRepo(saved, workspace: place.workspace, by: authority)
+                }),
+            ] as [(String, URL, (borrowing ChangeAuthority) throws -> Void)] {
+                try save(.notAsked)
+                let before = place.events.count
+                try Data(PolicyDocumentTOML.render(byHand).utf8).write(to: file)
+                try expectRefused(place, "\(layer): a deny added by hand dropped") { try save(.notAsked) }
+                try save(.testOwner)
+                // Nothing left to change: no second line.
+                try save(.notAsked)
+                try Data(PolicyDocumentTOML.render(PolicyDocument()).utf8).write(to: file)
+                try save(.notAsked)
+                #expect(try PolicyDocumentTOML.parse(String(contentsOf: file, encoding: .utf8)).rules == saved.rules)
+
+                let events = place.events.dropFirst(before)
+                #expect(events.map { $0.detail["direction"] } == ["loosening", "tightening"], "\(layer)")
+                #expect(events.map { $0.detail["authorized_by"] } == ["owner (test)", "none"], "\(layer)")
+                #expect(events.allSatisfy { $0.detail["revision"] == "1" && $0.detail["prior_revision"] == "1" }, "\(layer)")
+                #expect(events.map { $0.detail["prior_rule_count"] } == ["2", "0"], "\(layer)")
+                #expect(events.first?.detail["prior_hash"] == PolicyRevisionIdentity.hash(byHand), "\(layer)")
+            }
         }
     }
 }
