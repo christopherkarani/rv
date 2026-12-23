@@ -181,11 +181,11 @@ struct BoxPortForwardTests {
     /// sign-in page waiting for the browser) is offered as a way in.
     @Test func theQuestionNamesWhatKindOfListenerItIs() {
         #expect(BoxPortForward.question(projectName: "my-app", port: 3000) == MacQuestion(
-            title: "Open “my-app” in your browser?",
+            title: "Open “my\u{2011}app” in your browser?",
             body: "A server in its box is ready at localhost:3000. rv remembers your answer for this project.",
             no: "Don’t Open", yes: "Open"))
         #expect(BoxPortForward.question(projectName: "qa\n-git\u{7f}", port: 33591) == MacQuestion(
-            title: "Let your browser reach “qa-git”?",
+            title: "Let your browser reach “qa\u{2011}git”?",
             body: "A program in its box is waiting at localhost:33591, usually to finish a sign-in. "
                 + "rv remembers your answer for this project.",
             no: "Don’t Allow", yes: "Allow"))
