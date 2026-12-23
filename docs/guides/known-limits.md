@@ -464,6 +464,12 @@ characters where it may run, such as a long JSON body given to `curl
   config directory is enforced on every command that names it.
 - **Plain allows are not logged** in the audit log, only denies,
   overrides and changes.
+- **An agent started where rv does not look.** An agent's command line that
+  starts Claude Code, Codex, Pi or OpenCode with rv's hook switched off
+  stops (`nested-agent-without-rv`). rv does not see one started by a
+  program (the Agent SDK, a script), by another user or on another machine,
+  an agent rv is not wired into, or a switch written in a variable rv has no
+  value for.
 
 ## The audit log
 
