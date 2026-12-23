@@ -1,6 +1,7 @@
 /// Every command `rv` runs, by the words a person types, and what each may do
-/// to rv itself: one row per command. The switch has no `default`, so a new
-/// command does not compile until someone says what it may do. The
+/// to rv itself: one row per command. A new command fails the tests until it
+/// has a row (`CommandLeafTreeTests`), and a row does not compile until
+/// someone says what it may do: the switch has no `default`. The
 /// self-protection guard reads it for a typed command and for one in a
 /// script; the tests hold the parser, the help pages and the command shapes
 /// to it.

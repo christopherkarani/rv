@@ -25,6 +25,21 @@ struct CommandLeafTreeTests {
         #expect(table.subtracting(Self.parsed.keys) == ["doctor", "help", "scan", "setup"])
     }
 
+    /// The table and the guard know a command by its first name only. A
+    /// parser alias is a second one the guard has to be taught by hand, so a
+    /// new one belongs in `CommandLeafGuardTests.aSecondNameIsHeld` when its
+    /// command is the owner's. New names go in `CommandVocabulary.Alias`,
+    /// which both read.
+    @Test func secondNames() {
+        func names(_ command: any ParsableCommand.Type, _ path: [String]) -> [String] {
+            command.configuration.subcommands.flatMap { sub in
+                sub.configuration.aliases.map { (path + [$0]).joined(separator: " ") }
+                    + names(sub, path + [sub._commandName])
+            }
+        }
+        #expect(names(RV.self, []).sorted() == ["packs off", "packs on", "proposals decline"])
+    }
+
     @Test("every command has a help page", arguments: CommandLeaf.allCases)
     func everyCommandHasAHelpPage(leaf: CommandLeaf) {
         let topic = HelpDispatch.topic(arguments: leaf.words + ["--help"])

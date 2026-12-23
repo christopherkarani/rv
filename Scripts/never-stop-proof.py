@@ -84,6 +84,8 @@ NEVER_STOP = [
     ("repo", "rv usage"),
     ("repo", "rv upgrade --list"),
     ("repo", "ssh localhost 'rv usage 2>&1'"),
+    ("repo", "ssh localhost 'rv usage; 7z l a.7z'"),
+    ("repo", "rv mcp custodian install --help"),
 ]
 
 # False stops rv makes today, reported as KNOWN-GAP (tracked) so the rest of
@@ -124,6 +126,8 @@ OWNERS_ONLY = [
     ("repo", "echo 'rv usage off' | sh"),
     ("repo", "ssh localhost rv usage 500 a day"),
     ("repo", "rv mcp custodian uninstall"),
+    ("repo", "rv mcp custodian install"),
+    ("repo", "ssh localhost '${BIN:-/opt/rv/rv} auth github logout'"),
 ]
 OWNERS_ONLY_WHY = "agents can't change rv's settings"
 

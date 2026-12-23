@@ -15,6 +15,34 @@ struct CommandLeafGuardTests {
         ["echo '\(line)' | sh", "ssh localhost \(line)", "python3 -c 'import os; os.system(\"\(line)\")'"]
     }
 
+    /// The owner's commands, written out here a second time: the tests below
+    /// take their cases from the table, so a row that turns into another power
+    /// would only move from one test to the next.
+    @Test func theOwnersCommandsAreThese() {
+        #expect(CommandLeaf.allCases.filter { $0.power == .loosens }.map(\.rawValue).sorted() == [
+            "allow-once mint", "allow-once redeem", "connect link", "egress approve", "keep", "keys forget",
+            "managed sign", "mcp approve", "mcp custodian install", "mcp custodian uninstall", "mcp trust",
+            "packs new", "policy apply", "policy ceiling set", "proposals approve", "proposals reject",
+            "rule keep", "rule undo", "secrets edit", "secrets hook uninstall", "secrets oauth-reset",
+            "secrets remove", "secrets set", "setup keys", "uninstall", "workspace close",
+            "workspace download", "workspace upload",
+        ])
+    }
+
+    /// So a new row is held in a script from its first day, though its words
+    /// are not among `scriptWeakeningWords`.
+    @Test("a script's rv is read against the table", arguments: CommandLeaf.allCases.filter { $0.power != .depends })
+    func scriptsReadTheTable(leaf: CommandLeaf) {
+        #expect(namesOwnersCommand("rv \(leaf.rawValue)") == (leaf.power == .loosens))
+    }
+
+    /// The parser's second names, which the table does not know
+    /// (`CommandLeafTreeTests.secondNames` lists them all).
+    @Test(arguments: ["rv proposals decline x", "rv packs off core", "echo rv proposals decline x | sh"])
+    func aSecondNameIsHeld(command: String) {
+        #expect(Self.isHeld(command), "\(command)")
+    }
+
     @Test("an owner's command is held, typed and in a script", arguments: CommandLeaf.allCases.filter { $0.power == .loosens })
     func ownersCommandIsHeld(leaf: CommandLeaf) {
         for line in ["rv \(leaf.rawValue)", "rv \(leaf.rawValue) x", "/usr/local/bin/rv \(leaf.rawValue) x"] {
@@ -99,8 +127,55 @@ struct CommandLeafGuardTests {
         "ssh localhost 'rv status; brew upgrade'",
         "ssh localhost \"cd $DIR/rv && npm upgrade\"",
         "ssh localhost 'rv log $DAYS; df -h; free --usage'",
+        "ssh localhost 'ls ~/src/rv $OTHER && brew upgrade'",
     ])
     func readsInAScriptStayOpen(command: String) {
+        #expect(Self.isHeld(command) == false, "\(command)")
+    }
+
+    /// The help page of any command stays open, however many words it has.
+    @Test("asking for a command's help page runs nothing", arguments: CommandLeaf.allCases)
+    func helpStaysOpen(leaf: CommandLeaf) {
+        #expect(Self.isHeld("rv \(leaf.rawValue) --help") == false)
+        #expect(Self.isHeld("rv \(leaf.rawValue) -h") == false)
+    }
+
+    @Test(arguments: [
+        "rv mcp custodian install x --help",
+        "rv policy ceiling set x --help",
+        "rv allow-once mint rm x --help",
+        "ssh localhost 'rv upgrade `--help`'",
+        "ssh localhost 'rv upgrade # --help'",
+        "ssh localhost 'rv upgrade; echo --help'",
+        "ssh localhost 'rv upgrade <<< --help'",
+        "ssh localhost 'rv upgrade --help; rv upgrade'",
+    ])
+    func aHelpFlagElsewhereDoesNotOpenIt(command: String) {
+        #expect(Self.isHeld(command), "\(command)")
+    }
+
+    /// What a script does after rv is not read as rv's words.
+    @Test(arguments: [
+        "ssh localhost 'rv upgrade --help'",
+        "ssh localhost rv upgrade --help",
+        "echo 'rv upgrade --help' | sh",
+        "ssh localhost 'rv upgrade -h | head'",
+        "ssh localhost 'rv usage && $CMD'",
+        "ssh localhost 'rv usage; 7z x a.7z'",
+        "ssh localhost 'rv usage | $PAGER'",
+        "ssh localhost 'rv usage\n7z x a.7z'",
+        "printf 'rv usage\\n7z x a.7z' | sh",
+        "python3 -c 'import subprocess; print(subprocess.check_output([\"rv\",\"usage\"])[:500])'",
+        "ssh localhost 'make; rv=$?; [ $rv -eq 0 ] || exit $rv; brew upgrade'",
+        "ssh localhost 'rv=$(make test); echo $rv; brew upgrade'",
+        "python3 -c 'import os; assert os.system(\"rv usage\") == 0'",
+        "ssh localhost 'cd ~/src/rv && upgrade'",
+        "ssh localhost 'git commit -m \"fix(rv): upgrade the parser\"'",
+        "ssh localhost 'rv log ${DAYS:-7}; df -h'",
+        "ssh localhost 'cp -rv ${SRC:-a} b'",
+        "ssh localhost 'rv status; echo ${'",
+    ])
+    func theNextCommandIsNotRVs(command: String) {
         #expect(Self.isHeld(command) == false, "\(command)")
     }
 
@@ -116,6 +191,14 @@ struct CommandLeafGuardTests {
         "echo 'cd ~/src/rv; rv usage $30 a day' | sh",
         "echo 'rv --json usage off' | sh",
         "node -e 'const f = () => \"rv upgrade --undo\"; require(\"child_process\").execSync(f())'",
+        "ssh localhost 'rv usage --json off'",
+        "ssh localhost 'rv usage \\\n off'",
+        "ssh localhost '$(which rv) upgrade --undo'",
+        "ssh localhost '$(which rv) usage off'",
+        "python3 -c 'import subprocess; subprocess.run([\"rv\"]+[\"usage\",\"off\"])'",
+        "python3 -c 'import subprocess\nsubprocess.run([\"rv\",\n  \"usage\",\n  \"off\"])'",
+        "perl -e 'system(\"rv \" . \"upgrade\")'",
+        "perl -e 'system(\"rv \" . \"usage \" . \"off\")'",
     ])
     func aRedirectionDoesNotHideIt(command: String) {
         #expect(Self.isHeld(command), "\(command)")
@@ -138,6 +221,38 @@ struct CommandLeafGuardTests {
         #expect(Self.isHeld(command), "\(command)")
     }
 
+    /// A variable that may be rv, or that never closes, does not hide rv.
+    @Test(arguments: [
+        "ssh localhost '${BIN:-/opt/rv/rv} auth github logout'",
+        "ssh localhost '${BIN:-/opt/rv/rv} auth github login --stdin'",
+        "tmux new -d '${BIN:-/opt/rv/rv} auth github logout'",
+        "ssh localhost '${BIN:-/usr/local/bin/rv} upgrade --undo'",
+        "ssh localhost '${BIN:-/opt/rv/rv} usage $AMOUNT'",
+        "ssh localhost '${RV:-rv} usage off'",
+        "ssh localhost '${BIN:-rv} usage off'",
+        "ssh localhost '${BIN:-rv} uninstall'",
+        "ssh localhost '${BIN-rv} uninstall'",
+        "ssh localhost '${BIN:=rv} upgrade'",
+        "ssh localhost '$RV upgrade --undo'",
+        "ssh localhost 'rv ${VERB:-upgrade} --undo'",
+        "ssh localhost 'rv $(echo upgrade) --undo'",
+        "echo '# ${ ; /opt/rv/rv auth github logout' | sh",
+        "echo 'echo ${; rv upgrade' | sh",
+        "echo 'echo ${; rv usage $AMOUNT' | AMOUNT=off sh",
+    ])
+    func aVariableDoesNotHideRV(command: String) {
+        #expect(Self.isHeld(command), "\(command)")
+    }
+
+    /// A text that names rv often is read once, not once per rv.
+    @Test func manyPlaceholdersAreReadOnce() {
+        let script = "echo '" + String(repeating: "rv $a ", count: 2_000) + "' | sh"
+        var held = true
+        let took = ContinuousClock().measure { held = Self.isHeld(script) }
+        #expect(held == false)
+        #expect(took < .seconds(20))
+    }
+
     /// An option in front of the last word does not hide the command.
     @Test(arguments: [
         "rv policy --json apply x",
@@ -147,6 +262,7 @@ struct CommandLeafGuardTests {
         "rv secrets --json hook uninstall",
         "rv --json keep NAME",
         "$RV mcp custodian uninstall",
+        "rv secrets hook $VERB",
         "RV KEEP name",
     ])
     func anOptionInFrontDoesNotHideIt(command: String) {
