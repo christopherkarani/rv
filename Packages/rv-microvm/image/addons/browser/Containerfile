@@ -35,6 +35,7 @@ COPY chromium /addon/bin/chromium
 COPY fonts.conf /addon/fonts.conf
 
 # The NSS modules are opened by name at run time, so ldd does not list them.
+# Vulkan's debugging layer and its mock driver are for testing Chromium.
 RUN set -eu; \
     shell=$(dpkg -L chromium-headless-shell | while read -r file; do \
       if [ -f "$file" ] && [ "$(head -c 4 "$file" | tail -c 3)" = ELF ] && [ -x "$file" ]; then echo "$file"; fi; done \
@@ -43,6 +44,7 @@ RUN set -eu; \
     mkdir -p /addon/chromium /addon/lib /addon/etc /addon/licenses; \
     cp -aL "$(dirname "$shell")/." /addon/chromium/; \
     mv "/addon/chromium/$(basename "$shell")" /addon/chromium/headless-shell; \
+    rm -f /addon/chromium/libVkLayer_* /addon/chromium/libVkICD_mock_* /addon/chromium/*.TOC; \
     triplet=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "$(uname -m)-linux-gnu"); \
     opened=$(ls /usr/lib/"$triplet"/libsoftokn3.so /usr/lib/"$triplet"/libfreebl3.so /usr/lib/"$triplet"/libfreeblpriv3.so \
       /usr/lib/"$triplet"/libnssckbi.so /usr/lib/"$triplet"/nss/*.so 2>/dev/null || true); \

@@ -50,7 +50,7 @@ struct BrowserCommandTests {
         #expect(MCPServerRun.boxLines("open-computer-use", off: false, folder: "~/code/shop", ink: ink) == [
             "✓ open-computer-use is on for the box in ~/code/shop  from its next start",
             "  agents in that box can click and type on this Mac",
-            "  rv mcp open-computer-use off box takes it back",
+            "  > rv mcp open-computer-use off box   take it back",
         ])
         #expect(MCPServerRun.boxLines("open-computer-use", off: true, folder: "~/code/shop", ink: ink)
             == ["✓ open-computer-use is off for the box in ~/code/shop  from its next start"])
