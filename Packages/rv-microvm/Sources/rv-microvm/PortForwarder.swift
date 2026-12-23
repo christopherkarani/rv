@@ -80,6 +80,14 @@ final class BoxPortForwarder: Sendable {
         state.withLock { Array($0.listeners.keys) }.filter { BoxPortForward.isEphemeral($0) == false }.sorted()
     }
 
+    /// The agent printed a sign-in link whose callback is box port `port`:
+    /// it opens on this Mac with no question (Chris, 23 Dec 2026).
+    func signInLink(_ port: Int) {
+        guard stopped.load(ordering: .acquiring) == false else { return }
+        perform(state.withLock { $0.watch.signInLink(port) })
+        nudge.signal()
+    }
+
     private func changed() {
         state.withLock { $0.changed }?()
     }

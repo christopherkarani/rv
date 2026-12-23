@@ -232,6 +232,7 @@ actor BoxHolder {
                     try? await process.delete()
                     throw SetupError("guest command \(executable) did not start: \(error)")
                 }
+                session.onSignInLink { [ports = booted.ports] in ports.signInLink($0) }
                 await session.started(process)
                 Task { await self.watch(id, process) }
                 startStepsLoop()
@@ -892,6 +893,11 @@ final class BoxSession: Sendable {
         var parked: [BoxConnection] = []
         /// Its terminal sent something.
         var typed = false
+        /// The end of its last output, so a sign-in link split over two
+        /// reads is still found (``BoxSignInLink``).
+        var tail: [UInt8] = []
+        var signIn: (@Sendable (Int) -> Void)?
+        var signInPorts: Set<Int> = []
     }
 
     private let state = Mutex(State())
@@ -913,10 +919,29 @@ final class BoxSession: Sendable {
         BoxRest.waitsForPerson(terminal: terminal, typed: state.withLock { $0.typed }, command: command)
     }
 
+    /// Where the callback ports of the agent's sign-in links go (the
+    /// box's port forwarder opens them with no question).
+    func onSignInLink(_ found: @escaping @Sendable (Int) -> Void) {
+        state.withLock { $0.signIn = found }
+    }
+
     /// Guest output: to the attached run, else into the backlog. Sent
     /// under the lock, so a reattach's backlog always precedes new output.
     func emit(_ data: Data, stderr: Bool) {
         activity?.touch()
+        let (found, ports) = state.withLock { state -> ((@Sendable (Int) -> Void)?, [Int]) in
+            guard let signIn = state.signIn else { return (nil, []) }
+            let seen = state.tail + Array(data)
+            state.tail = Array(seen.suffix(BoxSignInLink.keptBytes))
+            let marker = Array(BoxSignInLink.marker.utf8)
+            guard seen.count >= marker.count,
+                (0...(seen.count - marker.count)).contains(where: { seen[$0..<($0 + marker.count)].elementsEqual(marker) })
+            else { return (nil, []) }
+            let ports = BoxSignInLink.ports(in: String(decoding: seen, as: UTF8.self))
+                .filter { state.signInPorts.insert($0).inserted }
+            return (signIn, ports)
+        }
+        if let found { ports.forEach(found) }
         state.withLock { state in
             if terminal, stderr == false { state.modes.feed(Array(data)) }
             guard let connection = state.connection else {
