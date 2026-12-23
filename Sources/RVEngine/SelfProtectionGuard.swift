@@ -3,6 +3,8 @@ import RVDomain
 
 /// rv must not let the agent it guards weaken it.
 ///
+/// `CommandLeaf` holds every rv command and says which are the owner's
+/// whatever their words; `isWeakeningVerb` reads the ones whose words decide.
 /// `weakensPolicy` is true when any launched command is an `rv` invocation
 /// that lowers protection: uninstalling, disabling packs, lowering safety,
 /// adding allowlist entries, redeeming or minting allow-once permits,
@@ -445,8 +447,15 @@ let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 /// `rv upgrade` words that only read: the rehearsal install.sh runs, the
 /// kept versions, and colour switches. A colour switch reads nothing by
 /// itself: `rv upgrade --plain` still switches (`upgradeReadingFlags`).
-let upgradeReadOnlyWords: Set<String> = ["--rehearse", "--list", "--plain", "--no-color"]
-let upgradeReadingFlags: Set<String> = ["--rehearse", "--list"]
+private let upgradeReadOnlyWords: Set<String> = ["--rehearse", "--list", "--plain", "--no-color"]
+private let upgradeReadingFlags: Set<String> = ["--rehearse", "--list"]
+
+/// `rv upgrade` switches the version that guards (and `--undo` steps back
+/// to an older one): the owner's, like uninstall. The rehearsal and the
+/// list of kept versions only read. `rest` is what follows `upgrade`.
+func upgradeSwitches(_ rest: some Collection<String>) -> Bool {
+    (rest.contains(where: upgradeReadingFlags.contains) && rest.allSatisfy(upgradeReadOnlyWords.contains)) == false
+}
 
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host", "hooks", CommandVocabulary.Alias.agents.rawValue,
@@ -499,21 +508,16 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     case .unchanged: break
     }
     let verb = args[verbIndex]
-    if isUnmodelledWord(verb) || verb == "uninstall" { return true }
+    if isUnmodelledWord(verb) || CommandLeaf.named(by: args[verbIndex...])?.power == .loosens { return true }
+    // What is left is a command whose words decide (`.depends`), or an
+    // owner's command with an option before its last word.
     // `setup --observe` sheds oversight; a variable or glob may carry the flag.
     // `setup keys` moves the owner's keys into rv's store: owner only, like
     // `secrets set`, so the agent never picks which value rv keeps.
     if verb == "setup" {
         return args[(verbIndex + 1)...].contains { $0 == "--observe" || $0 == "keys" || isUnmodelledWord($0) }
     }
-    // `rv upgrade` switches the version that guards (and `--undo` steps
-    // back to an older one): the owner's, like uninstall. The rehearsal
-    // and the list of kept versions only read.
-    if verb == "upgrade" {
-        let rest = args[(verbIndex + 1)...]
-        let reads = rest.contains { upgradeReadingFlags.contains($0) }
-        return (reads && rest.allSatisfy { upgradeReadOnlyWords.contains($0) }) == false
-    }
+    if verb == "upgrade" { return upgradeSwitches(args[(verbIndex + 1)...]) }
     // `rv tune` answers teach the judge (H5): the owner's, like a loosen.
     // Only the listing and the export read, and change nothing.
     if verb == "tune" {
@@ -544,8 +548,6 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     if verb == "audit" {
         return isRedirectingAuditForward(args[(verbIndex + 1)...])
     }
-    // `rv keep [NAME]` stores a key in rv: owner only, like `secrets set`.
-    if verb == "keep" { return true }
     if verb == "login" { return changesSignIn(args[(verbIndex + 1)...], literalRV: literalRV) }
     if verb == "init" { return importsKeys(args[(verbIndex + 1)...], literalRV: literalRV) }
     // `rv usage <amount> a day`, `+$10 today`, `off`: the owner's spend
@@ -640,11 +642,11 @@ private func onlyReads(_ tail: ArraySlice<String>, flag: String) -> Bool {
 private func isWeakeningSub(
     verb: String, sub: String, third: String?, flags: Set<String>, tail: ArraySlice<String>, literalRV: Bool
 ) -> Bool {
-    if isUnmodelledWord(sub) { return true }
+    if isUnmodelledWord(sub) || CommandLeaf.named(by: [verb, sub] + (third.map { [$0] } ?? []))?.power == .loosens {
+        return true
+    }
     switch verb {
     case "packs":
-        // `new` writes a pack file into rv's own config (G5): the owner's.
-        if sub == "new" { return true }
         return (sub == "disable" || sub == "off") && onlyProposes(tail) == false
     case "protect":
         // `rv protect <tool> off` loosens; `off` may sit anywhere, and a
@@ -660,28 +662,19 @@ private func isWeakeningSub(
     case "allowlist":
         return (sub == "add" || sub == "add-command") && onlyProposes(tail) == false
     case "proposals":
-        // The owner decides; an agent may list and read. Declining is the
-        // owner's too: an agent must not clear the owner's list.
-        return sub == "approve" || sub == "reject" || sub == "decline" || isUnmodelledWord(sub)
-    case "rule":
-        // `rv rule "<sentence>"` only tightens (stop or ask; an allow is
-        // refused), and without the owner it ends on its own in an hour.
-        // `undo` takes a rule away; `keep` makes one stop agents for good
-        // (Q4). A bare variable may carry either.
-        return sub == "undo" || sub == "keep" || (isUnmodelledWord(sub) && sub.contains(" ") == false)
+        // `reject`'s other name: an agent must not clear the owner's list.
+        return sub == "decline"
     case "allow-once":
-        return sub == "redeem" || sub == "mint" || isUnlockCode(sub)
+        return isUnlockCode(sub)
     case "policy":
         // `draft --save` and `rollback --save` write the layer; a variable
         // or glob may carry the flag. Without it both are read-only previews.
         // `ceiling` replaces the owner's bound; only `show` (the default) reads.
         if sub == "ceiling" { return third.map { $0 != "show" } ?? false }
         let writesLayer = flags.contains("--save") || tail.contains(where: isUnmodelledWord)
-        return sub == "apply" || ((sub == "draft" || sub == "rollback") && writesLayer)
-    case "egress", "mcp":
-        guard verb == "mcp" else { return sub == "approve" }
+        return (sub == "draft" || sub == "rollback") && writesLayer
+    case "mcp":
         switch sub {
-        case "approve", "trust": return true
         case "connect": return forgetsServerSignIn(tail, literalRV: literalRV)
         // `add` imports servers, moves keys and rewrites agent host
         // configs; `remove` and `setup --undo` take them back out from under
@@ -705,14 +698,6 @@ private func isWeakeningSub(
         }
     case "secrets":
         return changesSecrets(sub: sub, third: third, tail: tail)
-    case "managed":
-        return sub == "sign"
-    case "workspace":
-        // File transfer crosses the cage wall: `upload` reads host paths
-        // into the workspace, `download` writes workspace files to the host.
-        // `close` publishes the box with no review: it is `rv box done`'s
-        // keep-all without the person seeing it.
-        return sub == "upload" || sub == "download" || sub == "close"
     case "box":
         // L5: `rv box done` brings a box's work home, `rv box close` ends
         // one and drops what is still in it, and `rv box default on|off`

@@ -40,12 +40,15 @@ extension SelfProtectionGuard {
     /// github %s --stdin' login | sh`, a here-string or heredoc into
     /// `bash`. The words a shell runs that way are plain text rv reads in
     /// full, so the host's stop list keeps the stop (never-stop proof
-    /// NEVER-01). An interpreter reading stdin (`| python3`) is a program
-    /// rv cannot read and is not counted here.
-    package static func feedsShellOnStdin(_ command: ShellCommand) -> Bool {
+    /// NEVER-01). So does an owner's command handed to a shell runner
+    /// (`ssh localhost rv usage 500 a day`, GUARD-01). An interpreter
+    /// reading stdin (`| python3`) is a program rv cannot read and is not
+    /// counted here.
+    package static func feedsShell(_ command: ShellCommand) -> Bool {
         guard weakensPolicy(command) else { return false }
         if startsShellOnStdin(command.rawValue) { return true }
         return launchedForSelfProtection(command).contains { launched in
+            if runnerNamesOwnersCommand(launched) { return true }
             guard let program = launched.guardArgv.first else { return false }
             let isShell = shellNames.contains(program) || program == "source" || program == "."
             return isShell && readsProgramFromStdin(launched)
