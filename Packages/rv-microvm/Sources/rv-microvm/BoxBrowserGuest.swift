@@ -1,4 +1,5 @@
 import Containerization
+import ContainerizationOCI
 import Foundation
 import RVMicroVMCore
 import Synchronization
