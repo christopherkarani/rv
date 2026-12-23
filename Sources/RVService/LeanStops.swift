@@ -53,6 +53,13 @@ enum LeanStops {
         "dd-overwrite-general",
     ].map { RuleID(pack: .coreFilesystem, pattern: $0) })
 
+    /// The pack's recursive deletes of a root or home path, each sparing
+    /// `/tmp` and `/private/tmp` in its own text: in macOS's per-user temp
+    /// they go as in `/tmp` (`isCut`).
+    static let userTemporaryDeleteRules: Set<RuleID> = Set([
+        "rm-rf-root-home", "rm-r-f-separate-root-home", "rm-recursive-force-root-home",
+    ].map { RuleID(pack: .coreFilesystem, pattern: $0) })
+
     /// `mv` of a folder or file in the home folder to another place in it
     /// (`mv ~/proj/a ~/proj/old/a`): cut when every path is spelled out,
     /// unprotected, not `.git`, the sources at least two levels below home
@@ -103,6 +110,22 @@ enum LeanStops {
         if inRepoCleanupRules.contains(deny.ruleID) {
             guard let action = result.analysis.filesystemAction else { return false }
             return cleansInsideRepository(action, cwd: cwd) || cleansTemporary(action, cwd: cwd)
+        }
+        if userTemporaryDeleteRules.contains(deny.ruleID) {
+            // The pack spares `/tmp` and `/private/tmp`; macOS's per-user
+            // temp (`/var/folders/<a>/<b>/T`) is the same kind of place, so
+            // a delete there goes as one in `/tmp` does: it stops only on a
+            // kept place (`HostStopList.isKeptPlace`, the temp root itself).
+            guard case .delete? = result.analysis.filesystemAction,
+                  let targets = result.analysis.filesystemAction?.targets, targets.isEmpty == false,
+                  targets.allSatisfy({ target in
+                      target.apparent.hasPrefix("/")
+                          && isBelowUserTemporaryRoot(LexicalPath.normalized(target.apparent))
+                          && isBelowUserTemporaryRoot(LexicalPath.normalized(target.canonical))
+                  })
+            else { return false }
+            let reader = HostStopList.Reader(cwd: cwd, home: home, segmentVerdict: nil)
+            return HostStopList.writesKeptPlace(result, part: command, reader: reader) == false
         }
         switch BuiltinRule(deny.ruleID) {
         case .remoteBranchMutation?:
@@ -365,7 +388,8 @@ enum LeanStops {
     static func isCuttableRule(_ ruleID: RuleID) -> Bool {
         if ruleID.pack == .systemDisk { return benignDiskRules.contains(ruleID) }
         if inRepoCleanupRules.contains(ruleID) || copyFirstRules.contains(ruleID)
-            || movesWithinHomeRules.contains(ruleID) || ruleID == homeRedirectRule { return true }
+            || movesWithinHomeRules.contains(ruleID) || userTemporaryDeleteRules.contains(ruleID)
+            || ruleID == homeRedirectRule { return true }
         return BuiltinRule(ruleID) == .remoteBranchMutation || isWriteRule(ruleID)
     }
 
@@ -519,10 +543,39 @@ enum LeanStops {
         if temporaryRoots.contains(where: { path.hasPrefix($0 + "/") && path.count > $0.count + 1 }) {
             return true
         }
-        // macOS per-user temp: /var/folders/<2>/<random>/T/<name>
+        return isBelowUserTemporaryRoot(path)
+    }
+
+    /// Below macOS's per-user temp, either spelling:
+    /// `/var/folders/<a>/<b>/T/<name>`, `/private/var/folders/…/T/<name>`.
+    static func isBelowUserTemporaryRoot(_ path: String) -> Bool {
+        guard let parts = userTemporaryParts(path) else { return false }
+        return parts.count >= 6
+    }
+
+    /// A system temp root itself, as a normalized path spells it (compared
+    /// without case): `/tmp`, `/private/tmp`, `/var/tmp`,
+    /// `/private/var/tmp`, macOS's per-user `/var/folders/<a>/<b>/T` (either
+    /// spelling), and this process's own temp folder (`$TMPDIR`).
+    static func isTemporaryRoot(_ path: String) -> Bool {
+        let lowered = path.lowercased()
+        if temporaryRoots.contains(lowered) { return true }
+        if let parts = userTemporaryParts(path), parts.count == 5 { return true }
+        let own = LexicalPath.normalized(FileManager.default.temporaryDirectory.path)
+        return own != "/" && own.lowercased() == lowered
+    }
+
+    /// `path`'s parts, without a leading `private`, when it is at or below
+    /// a per-user temp root (`var/folders/<a>/<b>/T`) whose two middle
+    /// names are spelled out.
+    private static func userTemporaryParts(_ path: String) -> [String]? {
         var parts = path.split(separator: "/").map(String.init)
-        if parts.first == "private" { parts.removeFirst() }
-        return parts.count >= 6 && parts[0] == "var" && parts[1] == "folders" && parts[4] == "T"
+        if parts.first?.lowercased() == "private" { parts.removeFirst() }
+        guard parts.count >= 5, parts[0].lowercased() == "var", parts[1].lowercased() == "folders",
+              parts[4].lowercased() == "t",
+              parts[2...3].allSatisfy({ $0.contains(where: { "$`*?[]{}".contains($0) }) == false })
+        else { return nil }
+        return parts
     }
 
     private static func isGitPath(_ target: FilesystemTarget) -> Bool {
