@@ -167,6 +167,8 @@ public enum ShellPipeline {
 /// `wasQuoted` (`hi>"/tmp/eve"`). Fully quoted `>` data (`"a>b"`,
 /// `$'a>b'`, `a\>b`) returns false and stays maskable.
 func rawWordCarriesUnquotedRedirectOut(_ raw: Substring) -> Bool {
+    // Asked about every word of a command, and nearly none holds one.
+    guard raw.utf8.contains(where: isOperatorByte) else { return false }
     let chars = Array(raw)
     var index = 0
     var singleQuoted = false
@@ -203,12 +205,23 @@ func rawWordCarriesUnquotedRedirectOut(_ raw: Substring) -> Bool {
     return false
 }
 
+/// A byte of `>;|&()<`.
+private func isOperatorByte(_ byte: UInt8) -> Bool {
+    switch byte {
+    case UInt8(ascii: ">"), UInt8(ascii: "<"), UInt8(ascii: ";"), UInt8(ascii: "|"), UInt8(ascii: "&"), UInt8(ascii: "("),
+        UInt8(ascii: ")"):
+        true
+    default: false
+    }
+}
+
 /// True when the raw word is exactly one unquoted redirect-out operator
 /// whose file target is the next word: `>`, `>>`, `>|`, `>&`, `<>`,
 /// `&>`, `&>>`, each with optional fd digits (`2>`, `10>>`, `2>&`).
 /// Dup/close gluings (`>&2`, `2>&1`), quoted words, dynamic words, and
 /// input-only words (`<`, `<<`, `<&`) never match: no file target follows.
 func isBareRedirectOutWord(_ raw: Substring) -> Bool {
+    guard raw.utf8.contains(UInt8(ascii: ">")) else { return false }
     if raw.contains("'") || raw.contains("\"") || raw.contains("\\")
         || raw.contains("$") || raw.contains("`")
     {
