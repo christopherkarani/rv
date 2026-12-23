@@ -9,7 +9,7 @@ extension BoxBrowser {
                 self.lock, self.hands, self.keeping, self.starting = (threading.RLock() for _ in range(4))
                 self.web, self.walled, self.expected, self.helper = None, walls_work(), None, None
                 self.seats, self.active, self.signing, self.loose = [], None, None, None
-                self.driver, self.watching, self.cast, self.visited = "agent", 0, None, set()
+                self.driver, self.watching, self.cast, self.visited, self.pictures = "agent", 0, None, set(), 0
                 self.free, self.asked, self.logins = threading.Event(), None, setup.get("logins") or {}
                 self.free.set()
 

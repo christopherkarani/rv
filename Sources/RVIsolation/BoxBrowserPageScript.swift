@@ -4,7 +4,7 @@ extension BoxBrowserPage {
     static let script = #"""
         const $ = id => document.getElementById(id);
         const screen = $('screen'), pen = screen.getContext('2d'), keys = $('keys');
-        let session = sessionStorage.rv || '', now = {driver: 'agent'}, size = [1, 1], over = false, note = '', wrong = false;
+        let session = sessionStorage.rv || '', now = {driver: 'agent'}, size = [1, 1], over = false, note = '', wrong = false, drawn = Promise.resolve();
 
         // What the person does, sent in order; moves in between are dropped.
         let waiting = [], sending = false;
@@ -59,7 +59,7 @@ extension BoxBrowserPage {
             },
             frame(picture, all) {
                 const image = new Image();
-                image.onload = () => {
+                const draw = () => {
                     if (screen.width !== image.width || screen.height !== image.height) { screen.width = image.width; screen.height = image.height; }
                     pen.drawImage(image, 0, 0);
                     size = [all.w, all.h];
@@ -67,7 +67,9 @@ extension BoxBrowserPage {
                     $('page').hidden = false; $('empty').hidden = true;
                 };
                 image.src = 'data:image/jpeg;base64,' + picture;
-                image.decode().catch(() => {}).then(() => say({do: 'seen', n: all.n}));
+                // Safari draws nothing from a picture it is still decoding.
+                const decoded = image.decode();
+                drawn = drawn.then(() => decoded).then(draw).catch(() => {}).then(() => say({do: 'seen', n: all.n}));
             },
             row(words) { tell(agent() + ' ' + (did[words.tool] || 'used ' + words.tool + ' on') + ' ' + words.words); },
             point([x, y]) {

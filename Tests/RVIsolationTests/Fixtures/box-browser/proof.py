@@ -20,6 +20,8 @@ box = Service(world, program, {})
 claude, shop = Agent(world, "claude"), "localhost:%d" % world.shop
 holds("the agent reads a page of its own", "Pricing" in claude.text("open", url=shop) + claude.text("read"))
 holds("the agent gets a picture", claude.use("screenshot")["content"][1]["type"] == "image")
+saved = claude.use("screenshot", save=True)["content"][0]["text"].rpartition("Saved as ")[2]
+holds("a picture it asks to keep is a PNG file", open(saved, "rb").read(8) == b"\x89PNG\r\n\x1a\n")
 holds("a script runs on localhost", "Shop" in claude.text("run_script", script="document.title"))
 for address in ("file:///etc/passwd", "javascript:alert(1)", "chrome://version"):
     holds("refused: " + address, claude.use("open", url=address).get("isError"))

@@ -159,9 +159,13 @@ package final class BoxBrowserWindow: Sendable {
     /// Streams the screen to one page until it goes away.
     private func watch(_ connection: BoxBrowserConnection, _ requests: inout BoxBrowserRequests) {
         connection.startStream()
-        let (id, latest) = state.withLock { $0.add(connection) }
+        // Written before a newer picture can go out, or the old one would stay up.
+        let id = state.withLock { state in
+            let (id, latest) = state.add(connection)
+            for line in latest { connection.write(line + Data([0x0a])) }
+            return id
+        }
         if id == 1 { happened(.opened) }
-        for line in latest { connection.write(line + Data([0x0a])) }
         requests.waitUntilGone()
         state.withLock { $0.pages[id] = nil }
         // A reload comes back at once; a closed tab does not.

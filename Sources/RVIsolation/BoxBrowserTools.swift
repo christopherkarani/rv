@@ -28,7 +28,8 @@ extension BoxBrowser {
                       "width": ("integer", "Page width in pixels, 390 for a phone."), "height": ("integer", "Page height in pixels.")}, ["url"]),
             "read": ("The page as text: every heading, link, button and field, each with a ref for click and type.", {}, []),
             "screenshot": ("A picture of the page as it looks now.",
-                           {"full_page": ("boolean", "The whole page, not only what fits the screen.")}, []),
+                           {"full_page": ("boolean", "The whole page, not only what fits the screen."),
+                            "save": ("boolean", "Also keep it as a PNG file in the box, and say where.")}, []),
             "click": ("Click something on the page.",
                       {"ref": ("integer", "The ref read gave it."), "x": ("number", "Or a place on the screenshot."), "y": ("number", "")}, []),
             "type": ("Type into a field, in place of what it holds. For a dropdown, the choice's words.",
@@ -104,16 +105,30 @@ extension BoxBrowser {
                 self.row("read", self.short(tab.address))
                 return told(self.where(tab) + "\n\n" + (text if len(text) <= 60000 else text[:60000] + "\n(cut here: the page goes on)"))
 
-            def do_screenshot(self, seat, full_page=False):
+            def do_screenshot(self, seat, full_page=False, save=False):
                 tab = self.open_tab(seat)
-                words = {"format": "jpeg", "quality": 80}
+                words = {}
                 if full_page:
                     size = self.web.ask("Page.getLayoutMetrics", session=tab.session)["cssContentSize"]
                     words.update(captureBeyondViewport=True, clip={
                         "x": 0, "y": 0, "width": size["width"], "height": min(size["height"], 8000), "scale": 1})
-                picture = self.web.ask("Page.captureScreenshot", words, tab.session)["data"]
+                def take(**kind):
+                    return self.web.ask("Page.captureScreenshot", dict(words, **kind), tab.session)["data"]
+                picture = take(format="jpeg", quality=80)
+                kept = "\nSaved as " + self.keep_picture(take(format="png")) if save else ""
                 self.row("screenshot", self.short(tab.address))
-                return {"content": [{"type": "text", "text": self.where(tab)}, {"type": "image", "data": picture, "mimeType": "image/jpeg"}]}
+                return {"content": [{"type": "text", "text": self.where(tab) + kept}, {"type": "image", "data": picture, "mimeType": "image/jpeg"}]}
+
+            def keep_picture(self, data):
+                "Root writes only in rv's own folder, under rv's own name; the agent copies it from there."
+                folder = HOME + "/pictures"
+                os.makedirs(folder, mode=0o755, exist_ok=True)
+                self.pictures += 1
+                path = "%s/%d.png" % (folder, self.pictures)
+                with open(path, "wb") as f:
+                    f.write(base64.b64decode(data))
+                quietly(os.unlink, "%s/%d.png" % (folder, self.pictures - 50))
+                return path
 
             def do_click(self, seat, ref=None, x=None, y=None):
                 tab = self.open_tab(seat)
