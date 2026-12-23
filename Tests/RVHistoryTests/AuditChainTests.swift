@@ -110,11 +110,11 @@ struct AuditChainTests {
         defer { try? handle.close() }
         try handle.seekToEnd()
         var left = room
-        let written = AuditLog.writeWhole(handle.fileDescriptor, Data(repeating: UInt8(ascii: "x"), count: 100)) { fd, bytes, count in
-            let part = min(left, count)
-            left -= part
-            guard part > 0 else { errno = ENOSPC; return -1 }
-            return write(fd, bytes, part)
+        let written = AuditLog.writeWhole(handle.fileDescriptor, Data(repeating: UInt8(ascii: "x"), count: 100)) { fd, bytes in
+            let part = Array(bytes.prefix(left))
+            left -= part.count
+            guard part.isEmpty == false else { errno = ENOSPC; return -1 }
+            return write(fd, part, part.count)
         }
         #expect(written == false)
         #expect(try Data(contentsOf: url) == before)

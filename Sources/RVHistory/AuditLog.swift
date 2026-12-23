@@ -200,9 +200,7 @@ public enum AuditLog {
     /// Adds `data` at the end and syncs it, or takes back what landed: a
     /// disk that fills up in the middle of a line leaves the log as it was.
     /// `write` is a seam for tests.
-    static func writeWhole(
-        _ fd: Int32, _ data: Data, write: (Int32, UnsafeRawPointer, Int) -> Int = systemWrite
-    ) -> Bool {
+    static func writeWhole(_ fd: Int32, _ data: Data, write: (Int32, Data) -> Int = systemWrite) -> Bool {
         var before = stat()
         guard fstat(fd, &before) == 0 else { return false }
         if writeAll(fd, data, write: write), sync(fd) { return true }
@@ -212,12 +210,14 @@ public enum AuditLog {
         return false
     }
 
-    private static func systemWrite(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
-        #if canImport(Darwin)
-        Darwin.write(fd, bytes, count)
-        #else
-        Glibc.write(fd, bytes, count)
-        #endif
+    private static func systemWrite(_ fd: Int32, _ data: Data) -> Int {
+        data.withUnsafeBytes { raw in
+            #if canImport(Darwin)
+            Darwin.write(fd, raw.baseAddress, raw.count)
+            #else
+            Glibc.write(fd, raw.baseAddress, raw.count)
+            #endif
+        }
     }
 
     /// The encoded line with every display hazard (ESC, bidi controls, tag
@@ -361,20 +361,15 @@ public enum AuditLog {
         return false
     }
 
-    private static func writeAll(
-        _ fd: Int32, _ data: Data, write: (Int32, UnsafeRawPointer, Int) -> Int
-    ) -> Bool {
-        data.withUnsafeBytes { raw -> Bool in
-            guard let base = raw.baseAddress else { return false }
-            var written = 0
-            while written < raw.count {
-                let n = write(fd, base + written, raw.count - written)
-                if n < 0, errno == EINTR { continue }
-                guard n > 0 else { return false }
-                written += n
-            }
-            return true
+    private static func writeAll(_ fd: Int32, _ data: Data, write: (Int32, Data) -> Int) -> Bool {
+        var rest = data
+        while rest.isEmpty == false {
+            let n = write(fd, rest)
+            if n < 0, errno == EINTR { continue }
+            guard n > 0 else { return false }
+            rest = rest.dropFirst(n)
         }
+        return true
     }
 
     private static func sync(_ fd: Int32) -> Bool {
