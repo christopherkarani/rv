@@ -1,0 +1,7 @@
+# functions with 10+ parameters per file (RVIsolation)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+Sources/RVIsolation/MicroVMLaunch.swift 1
+Sources/RVIsolation/SecretGatewayEdge.swift 2
+Sources/RVIsolation/SessionSupervisor.swift 2
+Sources/RVIsolation/WorkspaceSessionSupervisor.swift 3
+Sources/RVIsolation/WorkspaceTerminalSession.swift 1

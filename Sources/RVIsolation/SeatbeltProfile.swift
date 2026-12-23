@@ -190,6 +190,14 @@ public struct SeatbeltProfile: Sendable, Equatable {
         self.isContainedCompilerOutput = isContainedCompilerOutput
     }
 
+    /// The same profile with more rules after it. Provenance carries over.
+    private func appending(_ rules: String) -> SeatbeltProfile {
+        SeatbeltProfile(
+            source: source + rules, workspacePath: workspacePath,
+            isContainedCompilerOutput: isContainedCompilerOutput
+        )
+    }
+
     /// Loopback TCP connect. The cage reaches the host-side egress proxy
     /// and loopback dev servers; every en0-routed connect (LAN, public,
     /// metadata/link-local) stays denied with EPERM. Seatbelt only filters
@@ -211,7 +219,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
         (allow network-outbound
             (remote tcp "localhost:*"))
         """
-        return SeatbeltProfile(source: source + addition, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(addition)
     }
 
     /// Explicit, project-scoped resources selected by profile ID. The
@@ -258,7 +266,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
                 (subpath "\(escapeSeatbeltSubpath(path))"))
             """
         }
-        return SeatbeltProfile(source: source + additions, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(additions)
     }
 
     /// Loopback servers. The cage may bind, listen, and accept for local
@@ -294,7 +302,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
         (allow network-inbound
             (local tcp "localhost:*"))
         """
-        return SeatbeltProfile(source: source + addition, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(addition)
     }
 
     /// Productive workspace grants: the RV-managed home/cache/tmp roots
@@ -425,7 +433,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
                 (subpath "\(escapeSeatbeltSubpath(systemTmp))"))
             """
         }
-        return SeatbeltProfile(source: source + additions, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(additions)
     }
 
     /// Real agent CLIs for a contained shell.
@@ -472,19 +480,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
                 (subpath "\(escapeSeatbeltSubpath(tree))"))
             """
         }
-        return SeatbeltProfile(source: source + additions, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
-    }
-
-    /// Workspace control paths stay unwritable (ISO-06). Appended last by
-    /// the request compiler so the deny wins over every workspace write
-    /// allow, including operator write-tree grants. Reads and execution
-    /// stay allowed; only writes are denied.
-    func denyingWorkspaceControlPaths() -> SeatbeltProfile {
-        SeatbeltProfile(
-            source: source + "\n" + workspaceControlDenies(workspacePath: workspacePath),
-            workspacePath: workspacePath,
-            isContainedCompilerOutput: isContainedCompilerOutput
-        )
+        return appending(additions)
     }
 
     /// The granted executable may live outside the workspace. Allow reading
@@ -504,7 +500,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
         (allow file-read* file-map-executable
             \(literals))
         """
-        return SeatbeltProfile(source: source + addition, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(addition)
     }
 }
 
