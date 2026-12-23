@@ -6,21 +6,6 @@ import RVPolicy
 import RVService
 
 enum AllowlistCLI {
-    static func home(
-        from environment: [String: String] = CLIProcess.environment()
-    ) -> HomeDirectory? {
-        HomeDirectory(validating: environment["HOME"] ?? "")
-    }
-
-    static func requireHome(
-        from environment: [String: String] = CLIProcess.environment()
-    ) throws -> HomeDirectory {
-        guard let home = home(from: environment) else {
-            try CommandContext.failHomeMissing(command: "allowlist")
-        }
-        return home
-    }
-
     static func store(home: HomeDirectory) -> AllowlistStore {
         AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
     }
@@ -72,9 +57,7 @@ extension AllowlistChange {
     static func stop(for error: any Error) -> Stop {
         if case OwnerConfigWriteError.unreadable = error { return AllowlistCLI.invalid }
         guard let refusal = OwnerGateRefusal(error) else { return Stop("could not write allowlist.toml") }
-        return Stop(
-            refusal.headline(subject: .allowlistEntry), needsOwner: refusal.exitCode == OwnerConfirmation.refusalExitCode,
-            exit: refusal.exitCode)
+        return Stop(refusal, subject: .allowlistEntry)
     }
 
     /// `--reason`, without which no exception is stored.

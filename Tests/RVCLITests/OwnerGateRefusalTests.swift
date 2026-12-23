@@ -203,10 +203,10 @@ struct OwnerGateRefusalTests {
         let changed = command.stop(for: AllowOnceError.redemptionChanged)
         #expect(changed.what == OwnerGateRefusal.changedDuringReview.headline(subject: .allowlistEntry))
         #expect(changed.exit == OwnerGateRefusal.changedDuringReview.exitCode)
-        #expect(changed.needsOwner == false)
+        #expect(changed.reason == .failed)
         let throttled = command.stop(for: AllowOnceAuthError.throttled)
         #expect(throttled.exit == EX_NOPERM)
-        #expect(throttled.needsOwner)
+        #expect(throttled.reason == .needsOwner)
     }
 
     @Test func failOwnerGateMapsGateErrorToItsExitCodeWithText() throws {

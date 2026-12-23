@@ -315,9 +315,11 @@ struct AllowlistCommandRunTests {
             ),
             tty: tty
         )
-        try await withCLIProcess(home: home) {
+        let out = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: out) {
             let pretty = try AllowlistList.parse([])
             try await pretty.run()
+            #expect(out.stdout == "rule core.git:reset-hard — reviewed\nexact echo hi — safe (expired)\n")
             let robot = try AllowlistList.parse(["--json"])
             try await robot.run()
         }

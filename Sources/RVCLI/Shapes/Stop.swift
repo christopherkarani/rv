@@ -7,6 +7,23 @@ import RVService
 /// Why a command ended without doing what it was asked. A command throws it
 /// as a value; `end()` puts it into words once, for a person or an agent.
 struct Stop: Error, Equatable {
+    /// Which kind of stop, for an agent: `reason` in its JSON line.
+    enum Reason: String {
+        case failed
+        /// The command line is wrong.
+        case usage
+        /// Only the owner can do this.
+        case needsOwner = "needs_owner"
+
+        var exit: Int32 {
+            switch self {
+            case .failed: ExitStatus.stopped.rawValue
+            case .usage: ExitStatus.usage.rawValue
+            case .needsOwner: OwnerConfirmation.refusalExitCode
+            }
+        }
+    }
+
     /// What happened. `end()` makes it one sentence.
     var what: String
     /// Why, and what was left alone.
@@ -14,24 +31,24 @@ struct Stop: Error, Equatable {
     /// The line over `next`, which are the ways out.
     var label: String?
     var next: [String] = []
-    /// The next step is the owner's, not an agent's.
-    var needsOwner = false
-    var exit: Int32 = ExitStatus.stopped.rawValue
+    var reason: Reason
+    var exit: Int32
 
+    /// `exit`: only for a command whose code is not its reason's.
     init(
         _ what: String, why: [String] = [], label: String? = nil, next: [String] = [],
-        needsOwner: Bool = false, exit: Int32 = ExitStatus.stopped.rawValue
+        reason: Reason = .failed, exit: Int32? = nil
     ) {
         self.what = what
         self.why = why
         self.label = label
         self.next = next
-        self.needsOwner = needsOwner
-        self.exit = exit
+        self.reason = reason
+        self.exit = exit ?? reason.exit
     }
 
     /// The command line is wrong.
-    static func usage(_ what: String) -> Stop { Stop(what, exit: ExitStatus.usage.rawValue) }
+    static func usage(_ what: String, exit: Int32? = nil) -> Stop { Stop(what, reason: .usage, exit: exit) }
 
     static let homeMissing = Stop(CommandContext.homeMissingWhat)
 }
@@ -55,22 +72,23 @@ struct Reply: Equatable {
 
 extension Stop {
     /// Prints the stop once and ends with its code: one line of JSON for an
-    /// agent, the one look's error for a person.
-    func end() throws -> Never {
+    /// agent, the one look's error for a person. `command`: the one that
+    /// stopped, whose help page an agent is sent to.
+    func end(_ command: (any ParsableCommand.Type)? = nil) throws -> Never {
         guard CLIProcess.stderrIsTTY() == false, AgentHostMarkers.underAnAgent(in: CLIProcess.environment()) else {
             try CommandContext.failError(what, label: label, commands: next, detail: why, exitCode: exit)
         }
-        CommandContext.writeStderr(agentLine)
+        CommandContext.writeStderr(agentLine(command))
         throw ExitCode(exit)
     }
 
     /// The line `CLIErrorRender` gives an agent for a usage mistake, for
-    /// every stop.
-    var agentLine: String {
-        let reason = exit == ExitStatus.usage.rawValue ? "usage" : needsOwner ? "needs_owner" : "failed"
+    /// every stop. As there, a wrong command line points at the help page.
+    func agentLine(_ command: (any ParsableCommand.Type)? = nil) -> String {
+        let help = reason == .usage ? command.flatMap(CLIErrorRender.helpCommand(for:)) : nil
         return CLIErrorRender.agentLine(
-            reason: reason, message: CLIErrorLine.sentence(what), why: why.map(CLIErrorLine.sentence),
-            next: next.first, needsYou: needsOwner, code: exit)
+            reason: reason.rawValue, message: CLIErrorLine.sentence(what), why: why.map(CLIErrorLine.sentence),
+            next: next.first ?? help, code: exit)
     }
 }
 
@@ -82,7 +100,8 @@ extension Stop {
         case let error as ConfigChangeUnrecorded:
             self.init(
                 ConfigChangeRefusal.what(error), why: ConfigChangeRefusal.detail(error),
-                needsOwner: error.reason == .ownerNotAsked, exit: ConfigChangeRefusal.exitCode(error.reason))
+                reason: error.reason == .ownerNotAsked ? .needsOwner : .failed,
+                exit: ConfigChangeRefusal.exitCode(error.reason))
         case OwnerConfigWriteError.unreadable:
             self.init(
                 ConfigUnreadableRefusal.phrase, why: ConfigUnreadableRefusal.detail,
@@ -93,8 +112,13 @@ extension Stop {
     }
 
     init(_ refused: OwnerConfirmation.Refused) {
+        self.init(refused.message, label: refused.label, next: refused.commands, reason: .needsOwner)
+    }
+
+    init(_ refusal: OwnerGateRefusal, subject: OwnerGateRefusal.Subject) {
         self.init(
-            refused.message, label: refused.label, next: refused.commands, needsOwner: true,
-            exit: OwnerConfirmation.refusalExitCode)
+            refusal.headline(subject: subject),
+            reason: refusal.exitCode == OwnerConfirmation.refusalExitCode ? .needsOwner : .failed,
+            exit: refusal.exitCode)
     }
 }

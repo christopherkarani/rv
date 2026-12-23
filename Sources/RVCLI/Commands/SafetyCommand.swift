@@ -22,7 +22,7 @@ struct Safety: GateCommand {
             let workspace = URL(fileURLWithPath: world.workspace, isDirectory: true)
             return .say(Reply(ManagedGate.effectiveSafety(home: home, workspace: workspace).rawValue + "\n"))
         }
-        guard let level = SafetyLevel(rawValue: level) else { throw Stop("expected normal or strict") }
+        guard let level = SafetyLevel(rawValue: level) else { throw .usage("expected normal or strict", exit: 1) }
         return .make(GateChange(
             summary: "set safety to \(level.rawValue)",
             // Normal is looser than strict: from an agent, a proposal.

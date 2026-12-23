@@ -98,6 +98,7 @@ enum OwnerConfirmation {
         _ summary: String, sheet: String? = nil, client: ServiceClient? = nil, announce: Bool = true
     ) async throws -> OwnerApproval {
         if let context = CLIProcess.context {
+            context.ownerAsked?(summary, sheet)
             // Tests: an explicit `.authenticated` seam stands in for the
             // human; anything else fails closed and never prompts.
             guard context.ownerAuthOutcome == .authenticated else {

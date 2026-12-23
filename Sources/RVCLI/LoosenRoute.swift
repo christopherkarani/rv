@@ -98,7 +98,7 @@ enum LoosenRoute {
     private static func refusal(_ why: String) -> Stop {
         Stop(
             "this makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal",
-            why: ["\(why). Nothing changed"], needsOwner: true, exit: OwnerConfirmation.refusalExitCode)
+            why: ["\(why). Nothing changed"], reason: .needsOwner)
     }
 
     /// rvd, or the test context's stand-in. An installed context without

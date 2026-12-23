@@ -33,6 +33,9 @@ enum CLIProcess: Sendable {
         /// Scripted device-owner outcome for `rv allow-once`. Nil fails
         /// closed (tests never reach live LocalAuthentication).
         var ownerAuthOutcome: UIAuthenticationOutcome?
+        /// Told the summary and the sheet text of every owner check, which a
+        /// test cannot see otherwise: nothing is shown.
+        var ownerAsked: (@Sendable (_ summary: String, _ sheet: String?) -> Void)?
         /// Stand-in for `rv policy draft`'s English compiler. Nil uses the
         /// live chain, which reaches Apple Intelligence where it is enabled.
         var englishCompiler: (any EnglishCompiler)?

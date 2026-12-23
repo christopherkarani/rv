@@ -3,8 +3,7 @@ import RVDomain
 import RVPolicy
 
 /// Everything a command may look at, handed in. It holds no way to print, to
-/// ask the owner or to reach rvd, so a command that has only a `World` can
-/// do none of them.
+/// ask the owner or to reach rvd.
 struct World {
     var home: HomeDirectory?
     var environment: [String: String]

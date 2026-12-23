@@ -5,6 +5,7 @@ import RVHistory
 /// One change to what rv stops, as a value: nothing has happened yet.
 struct GateChange {
     /// What the owner reads. `sheet`: the short form on the Touch ID sheet.
+    /// Both as they are: the runner makes what the person typed safe to show.
     var summary: String
     var sheet: String?
     var asks: Asks
@@ -24,7 +25,10 @@ struct GateChange {
     enum Asks {
         /// It only tightens, and what it tightens: no Touch ID.
         case nobody(tightening: String)
-        /// The owner, at a terminal or not at all.
+        /// The owner, wherever the command runs. rv does not look for a
+        /// terminal first: a Mac shows Touch ID, Linux asks for the password
+        /// at the controlling terminal. An agent can raise that prompt and
+        /// cannot answer it.
         case owner
         /// The owner at a terminal; anyone else files it as a proposal, and
         /// so does the owner with `proposeOnly` (`--propose`).
@@ -38,8 +42,10 @@ enum GateStep {
     case make(GateChange)
 }
 
-/// A command that can change what rv stops. It returns the change and has no
-/// way to make it, so it can't forget to ask.
+/// A command that can change what rv stops. It returns the change and
+/// leaves the asking, the write and the printing to `GateRunner`. Preflight's
+/// `command-shapes` refuses a file that does one of them itself, and a store
+/// refuses a loosening made on nobody's word (`ChangeAuthority`).
 protocol GateCommand: AsyncParsableCommand {
     func step(in world: World) throws(Stop) -> GateStep
     /// The words for a write that failed. The default knows every settings
@@ -56,7 +62,7 @@ extension GateCommand {
         do {
             try await GateRunner.live.run(self, in: .current())
         } catch {
-            try error.end()
+            try error.end(Self.self)
         }
     }
 }
@@ -76,7 +82,7 @@ struct GateRunner: Sendable {
             } catch let refused as OwnerConfirmation.Refused {
                 throw Stop(refused)
             } catch {
-                throw Stop("\(error)", needsOwner: true, exit: OwnerConfirmation.refusalExitCode)
+                throw Stop("\(error)", reason: .needsOwner)
             }
         },
         propose: { change throws(Stop) in Reply(filed: try await LoosenRoute.file(change)) },
@@ -93,9 +99,13 @@ struct GateRunner: Sendable {
             case .ownerOrProposal(let loosen, let proposeOnly) where proposeOnly || world.isOwnerTerminal == false:
                 say(try await propose(loosen))
             case .owner, .ownerOrProposal:
-                try make(change, by: .owner(try await ask(change.summary, change.sheet)), as: Command.self)
+                try make(change, by: .owner(try await approval(of: change)), as: Command.self)
             }
         }
+    }
+
+    private func approval(of change: GateChange) async throws(Stop) -> OwnerApproval {
+        try await ask(DisplayedText.field(change.summary), change.sheet.map(DisplayedText.field))
     }
 
     private func make<Command: GateCommand>(
@@ -104,6 +114,8 @@ struct GateRunner: Sendable {
         let reply: Reply
         do {
             reply = try change.write(authority)
+        } catch let stop as Stop {
+            throw stop
         } catch {
             throw Command.stop(for: error)
         }
