@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import Synchronization
+import enum RVDomain.PathText
 
 /// What a preempted diskimage helper may have left behind. Create images
 /// are unlinked. An attach is detached and a mount is unmounted before
@@ -365,7 +366,7 @@ func diskImageMountIsNotMounted(_ path: String) -> Bool {
     if path.withCString({ stat($0, &here) }) != 0 {
         return errno == ENOENT
     }
-    let parent = (path as NSString).deletingLastPathComponent
+    let parent = PathText.deletingLastComponent(path)
     guard parent.isEmpty == false else { return false }
     var up = stat()
     guard parent.withCString({ stat($0, &up) }) == 0 else { return false }

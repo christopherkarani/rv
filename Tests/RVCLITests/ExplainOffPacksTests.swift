@@ -70,14 +70,14 @@ struct ExplainOffPacksTests {
         let hits = probe.offPacksThatWouldStop(ShellCommand(rawValue: "redis-cli FLUSHALL"), enabled: dayOnePackIDs)
         #expect(hits.map(\.packID.rawValue).contains("database.redis"))
         let none = probe.offPacksThatWouldStop(
-            ShellCommand(rawValue: "redis-cli FLUSHALL"), enabled: dayOnePackIDs + [PackID(rawValue: "database.redis")])
+            ShellCommand(rawValue: "redis-cli FLUSHALL"), enabled: dayOnePackIDs + [PackID(unchecked: "database.redis")])
         #expect(none.map(\.packID.rawValue).contains("database.redis") == false)
         #expect(probe.offPacksThatWouldStop(ShellCommand(rawValue: "redis-cli INFO keyspace"), enabled: dayOnePackIDs).isEmpty)
     }
 
     @Test func rows_turnOnCommand_usesTheVocabulary() {
         let rows = ExplainOffPacks.rows([
-            OffPackHit(packID: PackID(rawValue: "containers.docker"), ruleID: RuleID(rawValue: "containers.docker:system-prune")!),
+            OffPackHit(packID: PackID(unchecked: "containers.docker"), ruleID: RuleID(rawValue: "containers.docker:system-prune")!),
         ])
         #expect(rows.map(\.turnOn) == ["rv protect docker"])
         #expect(rows.first?.display == "A rule in containers.docker matches (containers.docker:system-prune)")
@@ -89,7 +89,7 @@ private func explain(_ command: String, json: Bool = false, home: HomeDirectory?
         jsonFlag: json, robotFlag: false, plainFlag: json == false, noColorFlag: true,
         stdinIsTTY: true, stdoutIsTTY: true, environment: ["TERM": "xterm"])
     return try await CommandRun.run(
-        kind: .explain,
+        kind: .explainAll,
         command: command,
         probe: probe,
         requested: .automatic,

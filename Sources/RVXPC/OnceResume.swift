@@ -55,6 +55,15 @@ package final class OnceResume<T: Sendable>: Sendable {
         }
     }
 
+    /// Resumes with `result`, like `CheckedContinuation.resume(with:)`; a
+    /// reply racing its timeout calls this twice and the loser is dropped.
+    package func resume(with result: Result<T, Error>) {
+        switch result {
+        case .success(let value): resume(returning: value)
+        case .failure(let error): resume(throwing: error)
+        }
+    }
+
     package func resume(returning value: T) {
         let taken = state.withLock { state -> CheckedContinuation<T, Error>? in
             guard case .armed(let continuation) = state else { return nil }

@@ -12,6 +12,9 @@ import RVUndo
 struct CopyFirst: Sendable, Equatable {
     let cwd: String
     let target: UndoTarget
+    /// For a command rv could not read: what it may change
+    /// (`UndoRequest.unread`).
+    var unread: UnreadWrites? = nil
 }
 
 extension LeanStops {
@@ -314,9 +317,7 @@ enum TempCleanup {
 
     /// `rm` with only `-r`/`-f`/`-R` flags and literal operands.
     static func isPlainRemove(_ text: String) -> Bool {
-        guard text.contains(where: { "$`*?[]{}~<>|;&()'\"\\\n".contains($0) }) == false else { return false }
-        let words = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
-        guard words.first == "rm", words.count >= 2 else { return false }
+        guard let words = literalWords(text), words.first == "rm", words.count >= 2 else { return false }
         var operands = 0
         for word in words.dropFirst() {
             if word.hasPrefix("-") {
@@ -332,11 +333,29 @@ enum TempCleanup {
 
     /// `cd /tmp/x` with a literal absolute folder below a temp root.
     static func movesIntoTemporary(_ text: String) -> Bool {
-        let words = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
-        guard words.count == 2, words[0] == "cd", words[1].hasPrefix("/"),
-              words[1].contains(where: { "$`*?[{'\"\\~".contains($0) }) == false
+        guard let words = literalWords(text), words.count == 2, words[0] == "cd", words[1].hasPrefix("/")
         else { return false }
         return LeanStops.isBelowTemporaryRoot(LexicalPath.normalized(words[1]))
+    }
+
+    /// The words of `text` as the shell passes them, when each is plain
+    /// text: a word may sit whole inside one pair of quotes (`"/tmp/x/sub"`,
+    /// the spelling a resolved `"$d/sub"` leaves), and nothing in any word
+    /// expands, globs, redirects or ends the command. Nil otherwise.
+    static func literalWords(_ text: String) -> [String]? {
+        var words: [String] = []
+        for word in text.split(whereSeparator: { $0 == " " || $0 == "\t" }) {
+            var inner = word
+            if let quote = inner.first, quote == "\"" || quote == "'" {
+                guard inner.count >= 2, inner.last == quote else { return nil }
+                inner = inner.dropFirst().dropLast()
+            }
+            guard inner.isEmpty == false,
+                  inner.contains(where: { "$`*?[]{}~<>|;&()'\"\\\n".contains($0) }) == false
+            else { return nil }
+            words.append(String(inner))
+        }
+        return words
     }
 
     /// The target read on disk, not only as written: walked from `/` as
@@ -359,7 +378,9 @@ enum TempCleanup {
             if missing { continue }
             let path = "/" + parts.joined(separator: "/")
             var info = stat()
-            if lstat(path, &info) != 0 {
+            // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+            // locals (`info`) that outlive the call.
+            if unsafe lstat(path, &info) != 0 {
                 guard errno == ENOENT else { return false }
                 missing = true
                 continue

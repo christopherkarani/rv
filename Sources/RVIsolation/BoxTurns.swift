@@ -41,11 +41,6 @@ package struct BoxTurn: Equatable, Sendable {
 package struct BoxTurnMark: Equatable, Sendable {
     package var busy: Bool
     package var at: Date
-
-    package init(busy: Bool, at: Date) {
-        self.busy = busy
-        self.at = at
-    }
 }
 
 package struct BoxTurnNow: Equatable, Sendable {
@@ -58,18 +53,11 @@ package struct BoxTurnNow: Equatable, Sendable {
 
     package var state: State
     /// Nil when the state is unknown.
-    package var since: Date?
+    package let since: Date?
     /// Files changed since the newest checkpoint.
     package var files: Int
     /// Up to three of them, as ``BoxTurn/names``.
     package var names: [String]
-
-    package init(state: State, since: Date?, files: Int, names: [String]) {
-        self.state = state
-        self.since = since
-        self.files = files
-        self.names = names
-    }
 }
 
 /// `rv-box-turns diff` (``BoxTurnCall/diff(_:path:)``): git's unified diff
@@ -80,36 +68,20 @@ package struct BoxTurnDiff: Equatable, Sendable {
     package var text: String
     /// The guest's budget ran out: more changed than ``text`` shows.
     package var cut: Bool
-
-    package init(text: String, cut: Bool) {
-        self.text = text
-        self.cut = cut
-    }
 }
 
 /// One file of a stat: lines added and removed, nil for a binary file.
 package struct BoxTurnFileStat: Equatable, Sendable {
     /// As ``BoxTurn/names``: git-quoted when unusual.
     package var name: String
-    package var added: Int?
-    package var removed: Int?
-
-    package init(name: String, added: Int?, removed: Int?) {
-        self.name = name
-        self.added = added
-        self.removed = removed
-    }
+    package let added: Int?
+    package let removed: Int?
 }
 
 /// `rv-box-turns stat`: how many files changed, and as many of them as fit.
 package struct BoxTurnStat: Equatable, Sendable {
     package var files: Int
     package var listed: [BoxTurnFileStat]
-
-    package init(files: Int, listed: [BoxTurnFileStat]) {
-        self.files = files
-        self.listed = listed
-    }
 
     /// Fewer listed than changed: the guest's budget ran out.
     package var cut: Bool { listed.count < files }
@@ -128,14 +100,6 @@ package struct BoxTurnPreview: Equatable, Sendable {
     package var turns: [BoxTurn]
     /// The tree as it is against the end of turn n.
     package var stat: BoxTurnStat
-
-    package init(turn: Int, turnsBack: Int, changedSince: Int, turns: [BoxTurn], stat: BoxTurnStat) {
-        self.turn = turn
-        self.turnsBack = turnsBack
-        self.changedSince = changedSince
-        self.turns = turns
-        self.stat = stat
-    }
 }
 
 /// What a restore, rewind or redo in a box came to. `setAside`: files

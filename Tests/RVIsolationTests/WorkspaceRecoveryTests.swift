@@ -6,6 +6,7 @@ import RVDomain
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 #if os(macOS)
 @Suite("Workspace recovery", .serialized)
@@ -948,7 +949,12 @@ struct WorkspaceLifecycleCompactionTests {
         let before = try String(contentsOf: logs.life, encoding: .utf8)
         let openLines = before.split(separator: "\n").filter { $0.contains(openID.uuidString) }
         #expect(openLines.count == 2)
+        // What a compaction that died before its rename leaves behind.
+        let leftover = logs.life.deletingLastPathComponent()
+            .appendingPathComponent(".\(logs.life.lastPathComponent).\(UUID().uuidString)")
+        try Data("half".utf8).write(to: leftover)
         let outcome = WorkspaceLifecycleLog.compactIfNeeded(at: logs.life, thresholdBytes: 1)
+        #expect(FileManager.default.fileExists(atPath: leftover.path) == false)
         #expect(outcome == .compacted(dropped: 4, kept: 2))
         let after = try String(contentsOf: logs.life, encoding: .utf8)
         #expect(after == openLines.joined(separator: "\n") + "\n")

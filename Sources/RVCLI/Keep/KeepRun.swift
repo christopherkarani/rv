@@ -6,6 +6,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVTheme
 import RVPolicy
@@ -26,11 +27,25 @@ struct Keep: AsyncParsableCommand {
         let environment = CLIProcess.environment()
         let palette = BoxInk.palette(isTerminal: CLIProcess.stdoutIsTTY(), environment: environment)
         let stdinIsTTY = CLIProcess.context?.stdinIsTTY ?? (isatty(STDIN_FILENO) == 1)
+        if CLIProcess.context == nil, stdinIsTTY, KeysTerminal.current().isInteractive(),
+            AgentHostMarkers.callingHosts(in: environment).isEmpty
+        {
+            let code = await KeyAddRun.live(KeyAddRun.Request(word: name), home: home)
+            if code != 0 { throw ExitCode(code) }
+            return
+        }
         let outcome = await KeepRun.run(
             name: name, secrets: .live(home: home), environment: environment,
             interactive: CLIProcess.context.map { $0.stdoutIsTTY == true } ?? KeysTerminal.current().isInteractive(),
             input: stdinIsTTY ? .clipboard(.current(environment: environment)) : .stdin(KeepRun.readStdin),
-            checker: .live, owner: .live, palette: palette)
+            checker: .live, owner: .live, palette: palette,
+            tellOwner: { word, agent in
+                BoxKeyNotice.asked(
+                    word, agent: agent,
+                    directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
+                    home: URL(fileURLWithPath: home.rawValue, isDirectory: true),
+                    configDirectory: SecretsEnvironment.live(home: home).configDirectory)
+            })
         let text = BoxInk.paint(outcome.text, palette: palette)
         if outcome.code == 0 { CommandContext.writeStdout(text) } else { CommandContext.writeStderr(text) }
         if outcome.code != 0 { throw ExitCode(outcome.code) }
@@ -49,13 +64,14 @@ enum KeepCore {
     }
 
     static func keep(
-        _ plan: KeepPlan, value: FoundKeyValue, secrets: SecretsEnvironment, checker: KeyChecker, description: String
+        _ plan: KeepPlan, value: FoundKeyValue, secrets: SecretsEnvironment, checker: KeyChecker, description: String,
+        by authority: borrowing ChangeAuthority
     ) -> Outcome {
         let check = probe(for: plan, secrets: secrets).map { checker.check($0, value) }
         if case .rejected? = check, let check { return .rejected(check) }
         switch SecretsRun.set(
             name: plan.name, value: value.bytes, definition: plan.definition, agents: [],
-            description: plan.replaces ? nil : description, environment: secrets)
+            description: plan.replaces ? nil : description, environment: secrets, by: authority)
         {
         case .success: return .kept(check)
         case .failure(let failure): return .failed(failure.message)
@@ -81,30 +97,43 @@ enum KeepCore {
     }
 
     static func upstreamHost(_ definition: SecretsRun.Definition) -> String? {
-        guard case .gateway(let upstream, _, _, _, _, _) = definition else { return nil }
-        return URL(string: upstream)?.host
+        switch definition {
+        case .gateway(let upstream, _, _, _, _, _): return URL(string: upstream)?.host
+        case .aws(let binding): return binding.upstream.host
+        case .environment: return nil
+        }
     }
 }
 
-/// The owner check before rv keeps a key: Touch ID or the login password,
-/// the one `rv setup keys` asks for. The terminal and agent-marker gate
+/// The owner check before rv replaces a kept key: Touch ID or the login
+/// password. Keeping a new name does not ask. The terminal and agent-marker gate
 /// (`KeysGate`) alone is not proof: markers can be unset and a pty faked.
 struct KeepOwnerCheck: Sendable {
-    /// nil when the owner approved `summary`; else the refusal line.
-    var confirm: @Sendable (String) async -> String?
+    enum Answer: ~Copyable, Sendable {
+        case approved(OwnerApproval)
+        /// The refusal line.
+        case refused(String)
+    }
+
+    /// Asks the owner to approve `summary`.
+    var confirm: @Sendable (String) async -> Answer
 
     static let live = KeepOwnerCheck { summary in
         do {
-            _ = try await OwnerConfirmation.check(summary)
-            return nil
+            return .approved(try await OwnerConfirmation.check(summary))
         } catch {
-            return "\(error)"
+            return .refused("\(error)")
         }
     }
 
-    /// `keep STRIPE_SECRET_KEY in rv (from your clipboard)`.
+    /// `keep STRIPE_SECRET_KEY in rv (an Anthropic key at config.ts:3)`: the commit check's offer.
     static func summary(_ names: [String], origin: String) -> String {
         UserPresence.ownerSummary("keep \(names.joined(separator: ", ")) in rv (\(origin))")
+    }
+
+    /// The Touch ID sheet's words: `replace your STRIPE_SECRET_KEY key`.
+    static func replaceSummary(_ name: String) -> String {
+        UserPresence.ownerSummary("replace your \(DisplayedText.field(name)) key")
     }
 }
 
@@ -123,9 +152,13 @@ enum KeepRun {
 
     static func run(
         name: String?, secrets: SecretsEnvironment, environment: [String: String], interactive: Bool,
-        input: Input, checker: KeyChecker, owner: KeepOwnerCheck, palette: Palette = colorOffPalette
+        input: Input, checker: KeyChecker, owner: KeepOwnerCheck, palette: Palette = colorOffPalette,
+        tellOwner: (_ word: String, _ agent: String) -> String? = { _, _ in nil }
     ) async -> Outcome {
         let gate = KeysGate.decide(interactive: interactive, agents: AgentHostMarkers.callingHosts(in: environment))
+        if case .agent(let host) = gate, let name, let title = tellOwner(name, host.rawValue) {
+            return Outcome(text: KeepScreen.asked(title), code: OwnerConfirmation.refusalExitCode)
+        }
         if let refusal = KeepScreen.gate(gate) { return Outcome(text: refusal, code: OwnerConfirmation.refusalExitCode) }
 
         let source: KeepSource
@@ -157,8 +190,15 @@ enum KeepRun {
         case .success(let made): plan = made
         }
         var text = KeepScreen.heading(plan, source: source)
-        if let refused = await owner.confirm(KeepOwnerCheck.summary([plan.name], origin: source.phrase)) {
-            return Outcome(text: text + KeepScreen.ownerRefused(refused), code: OwnerConfirmation.refusalExitCode)
+        // Only replacing a kept key checks the owner: a new name loses
+        // nothing and always goes to rv's own gateway for that provider.
+        var authority = ChangeAuthority.unasked(.keyCommand)
+        if plan.replaces {
+            switch await owner.confirm(KeepOwnerCheck.replaceSummary(plan.name)) {
+            case .approved(let approval): authority = .owner(approval)
+            case .refused(let why):
+                return Outcome(text: text + KeepScreen.ownerRefused(why), code: OwnerConfirmation.refusalExitCode)
+            }
         }
         // rv ink: the live call spins on a terminal, and the ✓ line ends
         // with its time (only in colour, so piped text stays the same).
@@ -168,7 +208,8 @@ enum KeepRun {
             isTerminal: palette.colorsEnabled && isatty(STDERR_FILENO) == 1)
         let started = Date()
         let result = KeepCore.keep(
-            plan, value: value, secrets: secrets, checker: checker, description: "kept by rv keep \(source.phrase)")
+            plan, value: value, secrets: secrets, checker: checker, description: "kept by rv keep \(source.phrase)",
+            by: authority)
         spinner.stop()
         let took = palette.colorsEnabled ? Date().timeIntervalSince(started) : nil
         switch result {

@@ -24,6 +24,13 @@ public struct TestRobotPayload: Equatable, Sendable, Encodable {
     /// Consumers read this field, never `mode` alone, to know whether the
     /// command ran.
     package var effective: String? = nil
+    /// What the stop would do, in the stop card's plain words (the one
+    /// look: never a pack file's shouting). Absent for an allow.
+    package var harm: String? = nil
+    /// Why rv could not finish, as `IndeterminateReason`'s raw value
+    /// (`packageScriptUnresolved`): set for an indeterminate only, so a
+    /// client can tell one unfinished check from another.
+    package var reasonCode: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case schema
@@ -31,8 +38,10 @@ public struct TestRobotPayload: Equatable, Sendable, Encodable {
         case packID = "pack_id"
         case ruleID = "rule_id"
         case reason
+        case reasonCode = "reason_code"
         case mode
         case effective
+        case harm
     }
 }
 
@@ -57,6 +66,10 @@ public struct ExplainRobotPayload: Equatable, Sendable, Encodable {
     package var typedRules: [ExplainAlsoMatch]? = nil
     /// Packs that are off but would stop the command; omitted when none.
     package var offPacks: [ExplainOffPack]? = nil
+    /// What the stop would do, in the stop card's plain words.
+    package var harm: String? = nil
+    /// `IndeterminateReason`'s raw value for an indeterminate, else absent.
+    package var reasonCode: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case schema
@@ -64,10 +77,12 @@ public struct ExplainRobotPayload: Equatable, Sendable, Encodable {
         case packID = "pack_id"
         case ruleID = "rule_id"
         case reason
+        case reasonCode = "reason_code"
         case explanation
         case nextAction = "next_action"
         case mode
         case effective
+        case harm
         case typedRules = "typed_rules"
         case offPacks = "off_packs"
     }
@@ -127,6 +142,8 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
         public var unattachedImageFiles: Int?
         /// Omitted when no folder is hidden.
         public var hiddenFolders: [String]?
+        /// Folders rv set aside for a box that is gone; omitted when none.
+        public var parkedFolders: [String]?
 
         enum CodingKeys: String, CodingKey {
             case applicable
@@ -134,6 +151,7 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
             case strandedImages = "stranded_images"
             case unattachedImageFiles = "unattached_image_files"
             case hiddenFolders = "hidden_folders"
+            case parkedFolders = "parked_folders"
         }
     }
 
@@ -283,13 +301,15 @@ private func baseTestRobotPayload(from result: EvaluationResult) -> TestRobotPay
             reason: factSentence(from: deny.reason)
         )
     case .indeterminate(let reason):
-        return TestRobotPayload(
+        var payload = TestRobotPayload(
             schema: RobotSchema.test,
             decision: "indeterminate",
             packID: nil,
             ruleID: nil,
             reason: indeterminateSentence(reason)
         )
+        payload.reasonCode = reason.rawValue
+        return payload
     }
 }
 
@@ -299,6 +319,8 @@ private func baseTestRobotPayload(from result: EvaluationResult) -> TestRobotPay
 public func explainRobotPayload(from model: ExplainViewModel) -> ExplainRobotPayload {
     let observed = model.observeNote != nil
     let effective = model.observeStopped ? observeRobotStoppedEffective : observeRobotEffective
+    var reasonCode: String?
+    if case .indeterminate(let reason) = model.decision { reasonCode = reason.rawValue }
     return ExplainRobotPayload(
         schema: RobotSchema.explain,
         decision: robotDecision(model.decision),
@@ -310,7 +332,8 @@ public func explainRobotPayload(from model: ExplainViewModel) -> ExplainRobotPay
         mode: observed ? observeRobotMode : nil,
         effective: observed ? effective : nil,
         typedRules: model.alsoMatches.isEmpty ? nil : model.alsoMatches,
-        offPacks: model.offPacks.isEmpty ? nil : model.offPacks
+        offPacks: model.offPacks.isEmpty ? nil : model.offPacks,
+        reasonCode: reasonCode
     )
 }
 
@@ -424,7 +447,8 @@ private func doctorRobotLeftovers(_ view: DoctorLeftoversView) -> DoctorRobotPay
             sessions: summary.sessions,
             strandedImages: summary.strandedImages,
             unattachedImageFiles: summary.unattachedImageFiles,
-            hiddenFolders: summary.hiddenFolders.isEmpty ? nil : summary.hiddenFolders
+            hiddenFolders: summary.hiddenFolders.isEmpty ? nil : summary.hiddenFolders,
+            parkedFolders: summary.parked.isEmpty ? nil : summary.parked.map(\.path)
         )
     }
 }

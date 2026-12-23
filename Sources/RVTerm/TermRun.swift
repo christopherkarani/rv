@@ -1,5 +1,6 @@
 import Foundation
 import RVHistory
+import enum RVDomain.PathText
 
 /// One agent session in the box, as rv term shows it: a run, laid out the
 /// way a deploy is (status, clock, turns as steps, one quiet line for each
@@ -140,7 +141,7 @@ public struct TermTurn: Equatable, Sendable {
     }
 
     static func lastName(_ path: String) -> String {
-        let name = (path as NSString).lastPathComponent
+        let name = PathText.lastComponent(path)
         return name.isEmpty ? path : name
     }
 }
@@ -175,8 +176,6 @@ public enum TermRunStatus: Equatable, Sendable {
     case working
     /// The agent waits for your next prompt in its window.
     case idle
-    /// rv is asking you something for this run.
-    case needsYou
     /// The agent runs, and rv cannot tell whether it works or waits.
     case running
     case finished
@@ -185,7 +184,6 @@ public enum TermRunStatus: Equatable, Sendable {
         switch self {
         case .working: "Working"
         case .idle: "Idle"
-        case .needsYou: "Needs you"
         case .running: "Running"
         case .finished: "Finished"
         }
@@ -197,13 +195,60 @@ public struct TermRun: Equatable, Sendable {
     public var facts: TermRunFacts
     /// Oldest first.
     public var lines: [TermWallLine]
-    /// Asks waiting for this run.
-    public var asks: [TermAsk]
+    /// What its agent did, oldest first (``TermSteps``); empty when the
+    /// box kept none (an older rv, or an agent whose log rv can't read).
+    public var steps: [TermStep] = []
+    /// What came home when it ended (`TermRunLedger.landings`).
+    public var landing: TermLanding?
 
-    public init(facts: TermRunFacts, lines: [TermWallLine] = [], asks: [TermAsk] = []) {
+    public init(facts: TermRunFacts, lines: [TermWallLine] = [], steps: [TermStep] = []) {
         self.facts = facts
         self.lines = lines
-        self.asks = asks
+        self.steps = steps
+    }
+
+    /// The steps as turns, each titled by its prompt.
+    public var stepTurns: [TermStepTurn] { TermSteps.turns(steps) }
+
+    /// The error its last turn ended on, from the agent's log (the model
+    /// had no credit, a key was refused); nil when it ended well.
+    public var endedOnError: String? {
+        guard let turn = stepTurns.last, turn.saidError else { return nil }
+        return turn.said
+    }
+
+    /// The command or edit the agent is on now, while it runs.
+    public var currentStep: TermStep? {
+        guard isRunning else { return nil }
+        return steps.last { $0.isOpen && $0.kind != .read && $0.kind != .search }
+    }
+
+    /// The number of the turn the agent is on, or would start next: the step
+    /// turns' count when the agent's log was read, else the box's own marks.
+    public var turnNumber: Int {
+        let turns = stepTurns
+        if !turns.isEmpty { return turns.count }
+        // The box numbers turns across every run it held; this run counts
+        // its own, so a new run starts at turn 1.
+        return ownTurns.count + 1
+    }
+
+    /// Commands, failed commands and changed files over the run's steps.
+    public var stepTotals: (commands: Int, failed: Int, files: Int) {
+        let runs = steps.filter { $0.kind == .run }
+        // An edit through the shell (`echo >> README.md`) is no edit step:
+        // the box's own count of changed files covers it.
+        let edited = Set(steps.filter(\.isChange).map(\.subject)).count
+        return (runs.count, runs.filter { $0.ok == false }.count, max(edited, files))
+    }
+
+    /// Working while the newest prompt's turn is open and the agent did
+    /// something in the last 15 minutes; waiting once its turn ended.
+    private var stepStatus: TermRunStatus? {
+        guard let turn = stepTurns.last else { return nil }
+        guard turn.ended == nil else { return .idle }
+        guard let now = asOf else { return .working }
+        return now.timeIntervalSince(turn.lastActivity) >= Self.quietAfter ? .idle : .working
     }
 
     public var id: String { facts.id }
@@ -211,11 +256,10 @@ public struct TermRun: Equatable, Sendable {
 
     public var status: TermRunStatus {
         if facts.ended != nil { return .finished }
-        if !asks.isEmpty { return .needsYou }
         switch facts.current?.state {
         case .busy: return quietTooLong ? .idle : .working
         case .idle: return .idle
-        case .unknown, nil: return .running
+        case .unknown, nil: return stepStatus ?? .running
         }
     }
 
@@ -236,8 +280,15 @@ public struct TermRun: Equatable, Sendable {
     }
 
     /// How long it ran, or has run so far.
+    /// From start to end, widened to hold its own steps: the box's clock
+    /// can put a turn a few seconds outside the run's events, and the
+    /// header must never read shorter than a turn under it.
     public func duration(now: Date) -> TimeInterval {
-        max(0, (facts.ended ?? now).timeIntervalSince(facts.started))
+        let turns = stepTurns
+        let start = min(facts.started, turns.first?.began ?? facts.started)
+        var end = facts.ended ?? now
+        if facts.ended != nil, let last = turns.last { end = max(end, last.ended ?? last.lastActivity) }
+        return max(0, end.timeIntervalSince(start))
     }
 
     /// When turn `number` began: the previous turn's end, or the start.
@@ -267,7 +318,13 @@ public struct TermRun: Equatable, Sendable {
 
     /// Changed files over the run: finished turns plus the one in progress.
     /// This run's own files: turns from earlier runs in the box are not counted.
-    public var files: Int { ownTurns.reduce(0) { $0 + $1.files } + (facts.current?.files ?? 0) }
+    public var files: Int {
+        // What came home is the count once the run landed; while it runs,
+        // the box's marks (a turn's files and the one in progress can name
+        // the same file twice, so never more than both together).
+        if let landing { return landing.files }
+        return ownTurns.reduce(0) { $0 + $1.files } + (facts.current?.files ?? 0)
+    }
     public var stops: Int { lines.filter { $0.verdict == .stopped }.count }
     public var sites: Int { Set(lines.filter { $0.kind == .net }.map(\.subject)).count }
     public var keys: Int { Set(lines.filter { $0.kind == .key }.map(\.subject)).count }
@@ -279,5 +336,20 @@ public struct TermRun: Equatable, Sendable {
         if keys > 0 { parts.append(keys == 1 ? "1 key" : "\(keys) keys") }
         if stops > 0 { parts.append("\(stops) stopped") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// One box landing as rv term needs it: when, and how much came home.
+public struct TermLanding: Equatable, Sendable {
+    public var landed: Date
+    public var files: Int
+    public var added: Int
+    public var removed: Int
+
+    public init(landed: Date, files: Int, added: Int, removed: Int) {
+        self.landed = landed
+        self.files = files
+        self.added = added
+        self.removed = removed
     }
 }

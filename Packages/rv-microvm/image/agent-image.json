@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "name": "rv-agent",
-  "version": "2026.12.1",
+  "version": "2026.12.3",
   "repository": "ghcr.io/christopherkarani/rv-agent",
-  "digest": "sha256:5cad53aef8acd34395439b26249f1770fc19aac615c02dee3073205638d3fd16",
+  "digest": "sha256:7c1419e0307ed36c764f0b81808b6867af60cb2016031a7c0ec8413e60bb45a0",
   "platforms": [
     "linux/arm64",
     "linux/amd64"
@@ -15,19 +15,19 @@
     {
       "command": "claude",
       "source": "npm:@anthropic-ai/claude-code",
-      "version": "2.1.332",
+      "version": "2.1.354",
       "guestPath": "/usr/local/bin/claude"
     },
     {
       "command": "codex",
       "source": "npm:@openai/codex",
-      "version": "0.174.0",
+      "version": "0.179.0",
       "guestPath": "/usr/local/bin/codex"
     },
     {
       "command": "opencode",
       "source": "npm:@opencode/cli",
-      "version": "2.5.1",
+      "version": "2.6.6",
       "guestPath": "/usr/local/bin/opencode"
     },
     {
@@ -39,7 +39,7 @@
     {
       "command": "pi",
       "source": "npm:@earendil-works/pi-coding-agent",
-      "version": "1.9.1",
+      "version": "1.10.0",
       "guestPath": "/usr/local/bin/pi"
     }
   ],
@@ -54,15 +54,36 @@
     "git",
     "jq",
     "less",
+    "libcurl4-openssl-dev",
+    "libedit-dev",
+    "libncurses-dev",
+    "libpam0g-dev",
+    "libsqlite3-dev",
+    "libxml2-dev",
     "node",
     "npm",
+    "pkg-config",
     "procps",
     "python3",
     "python3-pip",
     "python3-venv",
     "ripgrep",
+    "tzdata",
     "unzip",
     "util-linux",
+    "uuid-dev",
     "xz-utils"
+  ],
+  "addons": [
+    {
+      "name": "swift",
+      "version": "6.4.4",
+      "source": "docker.io/library/swift:6.4.4-bookworm@sha256:37ae0d69ba39e61cd452d1ec0f0767bbf79885a3a2049c7bb9cd81ada3831b5a",
+      "repository": "ghcr.io/christopherkarani/rv-agent-swift",
+      "digest": "sha256:911ee2b5e92590da4c4d5becf43678cf69d43a5d2d5670ddc2fe24f6641fe355",
+      "guestMount": "/opt/rv/swift",
+      "memoryMiB": 4096,
+      "marker": "Package.swift"
+    }
   ]
 }

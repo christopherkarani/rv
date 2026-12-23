@@ -5,6 +5,7 @@ import RVDomain
 import RVPolicy
 import RVService
 @testable import RVCLI
+import RVHistory
 
 /// G3: a pack change checks every name and `[packs]` before it asks the
 /// owner, and names the fix.
@@ -19,7 +20,7 @@ struct PacksPreflightTests {
                 try await enable.run()
             }
         }
-        #expect(capture.stderr == "rv: no pack, category or preset is named databse.redis. Did you mean database.redis? rv packs --all lists every pack.\n")
+        #expect(capture.stderr == "✕ No pack, category or preset is named databse.redis. Did you mean database.redis?\n\n  Every pack:\n    rv packs\n")
         #expect(capture.stderr.contains("owner authentication") == false)
         #expect(PacksConfigStore.isAbsent(home: home))
     }
@@ -54,11 +55,11 @@ struct PacksPreflightTests {
         }
         let path = PacksConfigStore.configURL(home: home).path
         #expect(capture.stderr == """
-        rv: [packs] has lines rv does not read, so nothing was changed:
+        ✕ [packs] has lines rv does not read, so nothing was changed:
         ✕ \(path):2  unknown key enable in [packs]
-        → did you mean enabled?
+        > did you mean enabled?
         ✕ \(path):3  no pack, category or preset is named containers.dockr
-        → did you mean containers.docker? rv packs --all lists every pack
+        > did you mean containers.docker? rv packs lists every pack
 
         """)
         #expect(try Data(contentsOf: PacksConfigStore.configURL(home: home)) == before)
@@ -70,14 +71,14 @@ struct PacksPreflightTests {
         let home = try isolatedHome()
         try writeConfig("[packs]\nenabled = [database.redis]\n", home: home)
         let before = try Data(contentsOf: PacksConfigStore.configURL(home: home))
-        try await withCLIProcess(home: home) {
-            await #expect(throws: ExitCode(1)) {
-                try applyPackMutation(ids: ["core.git"], enabling: true)
+        try withCLIProcess(home: home) {
+            #expect(throws: ExitCode(1)) {
+                try applyPackMutation(ids: ["core.git"], enabling: true, by: .notAsked)
             }
         }
         #expect(try Data(contentsOf: PacksConfigStore.configURL(home: home)) == before)
         #expect(throws: PacksCommandError.self) {
-            try PacksFacade.disable(home: home, ids: ["core.git"])
+            try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         }
     }
 
@@ -88,8 +89,21 @@ struct PacksPreflightTests {
         try await withCLIProcess(home: home, output: capture) {
             try await Packs.List.parse(["--plain", "--no-color"]).run()
         }
-        #expect(capture.stderr.contains("warning: [packs] has lines rv does not read; rv skips them:"))
+        // Beside the list, not in it: a pipe reads only the tools.
+        #expect(capture.stderr.contains("◐ 1 line in ~/.config/rv/config.toml is skipped\n"))
         #expect(capture.stderr.contains("did you mean database.redis?"))
+    }
+
+    @Test func list_saysABrokenSectionHeaderIsSkipped() async throws {
+        let home = try isolatedHome()
+        try writeConfig("[packs\nenabled = [\"database.redis\"]\n", home: home)
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: capture) {
+            try await Packs.List.parse([]).run()
+        }
+        #expect(capture.stderr.contains("◐ 1 line in ~/.config/rv/config.toml is skipped\n"))
+        #expect(capture.stderr.contains("[packs is not a section header"))
+        #expect(capture.stderr.contains("close it with ], like [packs]"))
     }
 
     @Test func cleanConfig_andCategories_passPreflight() throws {

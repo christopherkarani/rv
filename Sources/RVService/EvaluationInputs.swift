@@ -49,7 +49,7 @@ struct PolicyStoreInputs: Sendable {
         // nil and the door denies `typed-rules-invalid` (fail closed).
         let policy = try? EffectiveActionPolicy(
             rules: PolicyWorkspace(home: home, workspace: workspace)
-                .loadEffectiveRules(builtin: [], organization: ManagedGate.requiredShellRules(home: home))
+                .loadEffectiveRules(builtin: [], organization: ManagedGate.requiredShellRules(home: home), now: Date())
         )
         // The organization's gate can only raise safety to strict.
         let safety = ManagedGate.safety(SafetyStore.loadEffective(home: home, workspace: workspace), home: home)
@@ -61,7 +61,7 @@ struct PolicyStoreInputs: Sendable {
     /// `rv policy status`: the typed-policy load `gather` runs, for the
     /// same (home, cwd), reported instead of enforced.
     static func loadStatus(home: HomeDirectory?, cwd: WorkingDirectory?) -> PolicyLoadStatus {
-        PolicyWorkspace(home: home, workspace: workspaceURL(cwd)).loadStatus()
+        PolicyWorkspace(home: home, workspace: workspaceURL(cwd)).loadStatus(now: Date())
     }
 
     private static func workspaceURL(_ cwd: WorkingDirectory?) -> URL? {
@@ -81,6 +81,9 @@ struct EvaluationInputs: Sendable {
     /// `guard.stops`: which denies enforce stops (`LeanStops`). Tests that
     /// build inputs by hand get the full list unless they say otherwise.
     var stops: StopList = .full
+    /// `rv observe on` applies (`ObserveAll.applies`): a hook call's stop
+    /// runs and is logged as a would-stop. Off unless gathered.
+    var observesAll = false
 
     /// `environment` is explicit; the door's public entry points pass
     /// `ProcessInfo.processInfo.environment`. It can only tighten the guard
@@ -100,7 +103,8 @@ struct EvaluationInputs: Sendable {
                 home: home, host: host, environment: environment, config: config),
             judge: JudgeRuntime.selection(home: home, config: config),
             store: .gather(home: home, cwd: cwd),
-            stops: config.stopList
+            stops: config.stopList,
+            observesAll: ObserveAll.applies(config, home: home)
         )
     }
 }

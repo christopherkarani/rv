@@ -70,7 +70,7 @@ enum MCPAdoptQuestions {
                 let resolved = URL(fileURLWithPath: target).standardizedFileURL.path
                 let own = configDirectory.resolvingSymlinksInPath().standardizedFileURL.path
                 guard resolved != own, resolved.hasPrefix(own + "/") == false else { continue }
-                let shown = MCPDisplayedText.field(MCPRun.abbreviate(target, home: home))
+                let shown = MCPDisplayedText.field(MCPReview.abbreviate(target, home: home))
                 questions.append(MCPAdoptQuestion(
                     lines: ["\(CommandVocabulary.Glyph.watched.rawValue) \(row.host.displayName)'s config is a link to \(shown)"],
                     options: ["Write the link's target (backed up first)", "Leave it out"],

@@ -47,7 +47,7 @@ extension ShellPipeline {
                 let base = basename(firstWord(head).word)
                 return base.isEmpty ? nil : base
             case .argv0(let word):
-                let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmed = word.trimmed(.whitespacesAndNewlines)
                 return trimmed.isEmpty ? nil : String(trimmed.prefix(64))
             }
         }

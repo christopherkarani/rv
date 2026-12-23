@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVFileStore
+import RVHistory
 import RVIsolation
 import RVPolicy
 
@@ -101,15 +102,26 @@ enum LoginCodexChatGPT {
             return .failure(CommandFailure("organization policy: \(reason)"))
         }
         let item = CodexChatGPTLogin.refreshItem
-        guard environment.keychain.store(item.service, item.account, Data(session.refreshToken.utf8)) else {
-            return .failure(CommandFailure(
-                "could not store the ChatGPT login \(SecretKeychainWriter.storeFailureSuffix); nothing else was changed"))
+        // A sign-in rv already holds is replaced; a first one is recorded
+        // when its definition is written.
+        let value = Data(session.refreshToken.utf8)
+        let notStored = CommandFailure(
+            "could not store the ChatGPT login \(SecretKeychainWriter.storeFailureSuffix); nothing else was changed")
+        if current.secret(named: definition.name) == nil {
+            guard environment.keychain.store(item.service, item.account, value) else { return .failure(notStored) }
+        } else if case .failure(let failure) = KeySwap.store(
+            value, for: definition.name, item: item, environment: environment, by: .unasked(.keyCommand),
+            notStored: notStored)
+        {
+            return .failure(failure)
         }
         guard OwnerOnlyFile.write(account.encoded, to: CodexChatGPTLogin.accountFile(configDirectory: environment.configDirectory))
         else {
             return .failure(CommandFailure("stored the login, but rv could not write its account record; run this again"))
         }
-        if updated != current, case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+        if updated != current,
+            case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: .unasked(.keyCommand))
+        {
             return .failure(SecretsRun.failure(error))
         }
         // A new refresh token lifts any block recorded against the old one.
@@ -132,7 +144,10 @@ enum LoginCodexChatGPT {
         say: (String) -> Void
     ) -> CodexChatGPTLogin.Account? {
         if refused(configuration: configuration, environment: environment) {
-            if sayRefused { say("rv: \(refusedWords), so boxes start without it; sign in once more: rv auth codex login\n") }
+            if sayRefused {
+                say("\(CommandVocabulary.Glyph.watched.rawValue) \(refusedWords), so boxes start without it; "
+                    + "sign in once more: rv auth codex login\n")
+            }
             return nil
         }
         if let stored = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory) { return stored }
@@ -144,7 +159,7 @@ enum LoginCodexChatGPT {
         {
             return account
         }
-        say("rv: your ChatGPT sign-in has lost its account record, so boxes start without it; "
+        say("\(CommandVocabulary.Glyph.watched.rawValue) Your ChatGPT sign-in has lost its account record, so boxes start without it; "
             + "sign in once more: rv auth codex login\n")
         return nil
     }
@@ -183,7 +198,9 @@ enum LoginCodexChatGPT {
         guard had else { return .success(nil) }
         var updated = current
         updated.secrets.removeAll { $0.name == CodexChatGPTLogin.secretName }
-        if updated != current, case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+        if updated != current,
+            case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: .tightening("sign-in removed"))
+        {
             return .failure(SecretsRun.failure(error))
         }
         let item = CodexChatGPTLogin.refreshItem

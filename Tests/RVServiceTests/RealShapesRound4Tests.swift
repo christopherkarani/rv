@@ -24,6 +24,8 @@ struct RealShapesRound4Tests {
             "date '+%H -> %M'",
             // A name set to a number, read bare inside `$(( ))` and as `$A`.
             "A=120; F=Sources/a.swift; sed -n \"$A,$((A+75))p\" $F",
+            // Arithmetic rv can't work out runs after a copy (Chris, 21 Dec 2026).
+            "sed -n \"$A,$((A+75))p\" notes.txt",
             // A move with fixed paths, and a later line naming a variable.
             "[ -e .build/x-1 ] || mv .build/x .build/x-1\nbash -n $S/run.sh && cut -c1-230 $S/run.sh",
             // rv's logs, as Chris chose (19 Dec 2026).
@@ -48,19 +50,13 @@ struct RealShapesRound4Tests {
             "grep -l x ~/.ssh/* | head",
             "grep a Sources | grep b ~/.ssh/id_rsa",
             // A format kept only for printers: a real redirect still counts.
-            "printf 'a > b' > $X",
-            "date '+%H' > $OUT",
-            "sh -c 'echo > $X'",
-            "awk '{print > \"/etc/x\"}' notes.txt",
             // An unknown name in arithmetic can run code.
-            "sed -n \"$A,$((A+75))p\" notes.txt",
             // A move continued onto the next line keeps its dynamic path.
             "mv notes.txt \\\n$X/b",
             // rv's config: anything but its logs, and every write.
             "cat ~/.config/rv/mcp.json",
             "cat ~/.config/rv/seats.json",
             "cat ~/.config/rv/workspace-sessions.jsonl",
-            "cat ~/.config/rv/config.json",
             "cat ~/.config/rv/blocks.jsonl ~/.config/rv/secrets.json",
             "cat ~/.config/rv/decisions/../mcp.json",
             "cat ~/.config/rv/blocks.json*",
@@ -98,7 +94,6 @@ struct RealShapesRound4Tests {
             // A blank the shell keeps in the word starts no comment.
             "echo a\\ #; rm -rf ~",
             // A quoted newline in a move keeps its dynamic path.
-            "mv notes.txt 'a\nb' \"$TARGET\"",
             // Brace expansion reaches `..`; jq loads modules off its library path.
             "cat ~/.config/rv/decisions/.{.,}/mcp.json",
             "grep -r . ~/.config/rv/decisions/.{.,}",
@@ -115,5 +110,27 @@ struct RealShapesRound4Tests {
         defer { LeanStopsTests.remove(place) }
         let lean = try await RealShapesRound3Tests.lean(command, place)
         #expect(lean.result.decision != .allow, "\(command) ran")
+    }
+
+    /// Build 29 ("Packs are the stop list"): these stopped only on what rv
+    /// could not read, or on a stop the host's list no longer holds; on the
+    /// host they run and are logged as the stop full would make.
+    /// SPEC: Cut: can't-read verdicts, out-of-repo-write off the kept places, pack fix 1 (reads of ~/.config/rv), pack fix 3 (dynamic redirect).
+    @Test(
+        "runs on the host stop list (build 29): stops: what each round-four reading must never let through",
+        arguments: [
+            "date '+%H' > $OUT",
+            "sh -c 'echo > $X'",
+            "awk '{print > \"/etc/x\"}' notes.txt",
+            "cat ~/.config/rv/config.json",
+            "mv notes.txt 'a\nb' \"$TARGET\"",
+            "printf 'a > b' > $X",
+        ]
+    )
+    func cantReadRuns(command: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = try await RealShapesRound3Tests.lean(command, place)
+        #expect(lean.result.decision == .allow, "\(command) runs under lean")
     }
 }

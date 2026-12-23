@@ -24,6 +24,7 @@ struct AuditReasonCodeTests {
         (.egressBinaryMismatch, "rv.egress.binary-mismatch"),
         (.egressUnattributedPeer, "rv.egress.unattributed-peer"),
         (.egressSNIMismatch, "rv.egress.sni-mismatch"),
+        (.egressBudgetSpent, "rv.egress.budget-spent"),
         (.egressDeniedOther, "rv.egress.denied-other"),
         (.egressObservedDeniedPolicy, "rv.egress.observed-denied-policy"),
         (.egressObservedOther, "rv.egress.observed-other"),
@@ -33,6 +34,7 @@ struct AuditReasonCodeTests {
         (.mcpHidingSchema, "rv.mcp.hiding-schema"),
         (.mcpHidingUntracked, "rv.mcp.hiding-untracked"),
         (.mcpNotListedSinceRestart, "rv.mcp.not-listed-since-restart"),
+        (.mcpServerOff, "rv.mcp.server-off"),
         (.mcpNotApproved, "rv.mcp.not-approved"),
         (.mcpCallDeniedOther, "rv.mcp.call-denied-other"),
         (.mcpApprovalForged, "rv.mcp.approval-forged"),
@@ -133,6 +135,7 @@ struct AuditReasonCodeTests {
         ("the server listed more tools than rv tracks, one of them with schema property "
             + "names that hide text, so rv does not serve its tools it does not track", "rv.mcp.hiding-untracked"),
         ("the server has not listed this tool since rv restarted it", "rv.mcp.not-listed-since-restart"),
+        ("the person turned this server off", "rv.mcp.server-off"),
     ]
 
     @Test func gatewayDenialReasonsAreUnchanged() {

@@ -37,24 +37,24 @@ struct StopShapeGoldenTests {
     }
 
     static func rmRfHome() -> EvaluationResult {
-        let ruleID = RuleID(pack: PackID(rawValue: "core.filesystem"), pattern: "rm-rf-root-home")
+        let ruleID = RuleID(pack: PackID(unchecked: "core.filesystem"), pattern: "rm-rf-root-home")
         let reason = "rm -rf on root or home paths is EXTREMELY DANGEROUS. This command will NOT be executed. "
             + "Ask the user to run it manually if truly needed."
         let match = RuleMatch(ruleID: ruleID, severity: .critical, reason: reason)
         return EvaluationResult(outcome: .deny(Deny(ruleID: ruleID, reason: reason), matched: match))
     }
 
-    /// The four stops: a minted unlock with a safer command, a stop the
-    /// pack's `who_acts` routes, an unfinished check, and a timed-out rvd;
-    /// then the same rule stopping commands that carry a credential.
+    /// The four stops: an ask-tier stop with a safer command (no way
+    /// back, so a plain stop), a stop with nothing to do, an unfinished
+    /// check, and a timed-out rvd; then the same rule stopping commands
+    /// that carry a credential.
     static func stops(_ codec: any HostCodec) throws -> [(name: String, wire: HookWire)] {
-        let code = try #require(AllowOnceUnlockCode(validating: "a7c835"))
-        return [
+        [
             (
-                "reset-hard, minted code",
+                "reset-hard, ask tier",
                 hookWire(
                     from: resetHard(), command: ShellCommand(rawValue: "git reset --hard origin/main"),
-                    using: codec, intent: .firstCall(verdict: .ask, unlockCode: .code(code)), voice: voice)
+                    using: codec, intent: .firstCall(verdict: .ask, unlockCode: nil), voice: voice)
             ),
             (
                 "rm -rf home, who_acts",
@@ -126,38 +126,35 @@ struct StopShapeGoldenTests {
         }
     }
 
-    /// The shape, checked apart from the bytes: every stop's text has the
-    /// verdict line with its rule id, one why under ten words, at most one
-    /// safer line, exactly one who line asking the owner by name, and no
-    /// line telling the agent to run an unlock.
+    /// The shape, checked apart from the bytes: every stop's agent text
+    /// opens with the plain verdict line (no rule id), keeps the why under
+    /// ten words, has at most one safer line, ends with one sentence that
+    /// names the owner, and never offers a code, an ask or `--always`.
     @Test(arguments: HookHost.allCases)
     func everyStopHasTheShape(_ host: HookHost) throws {
         let codec = productionHostCodec(host)
-        let code = try #require(AllowOnceUnlockCode(validating: "a7c835"))
+        let card = stopCard(
+            command: ShellCommand(rawValue: "git reset --hard origin/main"),
+            deny: Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "x destroys things."),
+            voice: Self.voice)
         let notices = [
-            stopNotice(
-                command: ShellCommand(rawValue: "git reset --hard origin/main"),
-                deny: Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "x destroys things."),
-                kind: .ask(recorded: true), unlock: .code(code), voice: Self.voice),
             indeterminateStopNotice(.commandTooLarge, command: nil, voice: Self.voice),
             hookCallStopNotice(.timedOut, voice: Self.voice),
         ]
-        for notice in notices {
-            let lines = notice.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-            #expect(lines.first?.hasPrefix("✕ Stopped   ") == true)
-            #expect(lines.first?.hasSuffix("(\(notice.rule))") == true)
-            #expect(lines.filter { $0.hasPrefix("why     ") }.count == 1)
-            #expect(notice.why.split(separator: " ").count <= stopWhyWordLimit)
-            #expect(lines.filter { $0.hasPrefix("safer   ") }.count <= 1)
-            #expect(lines.filter { $0.hasPrefix("who     ") }.count == 1)
-            #expect(lines.last?.hasPrefix("who     ask Chris ") == true)
-            #expect(notice.text.contains("\u{1B}") == false)
-            // The agent is never the one told to unlock.
-            for line in lines where line.hasPrefix("who     ") == false {
-                #expect(line.contains("allow-once") == false)
-                #expect(line.contains(" unlock") == false)
-            }
-            let wire = codec.encodeDeny(HookDenyPresentation(reason: notice.text, nextText: notice.who))
+        let texts = [(card.agentText, card.rule.rawValue, card.headline)]
+            + notices.map { ($0.text, $0.rule, $0.why) }
+        for (text, rule, why) in texts {
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            #expect(lines.first?.hasPrefix("✕ rv stopped this · ") == true, "\(text)")
+            #expect(text.contains(rule) == false, "\(text)")
+            #expect(why.split(separator: " ").count <= stopWhyWordLimit)
+            #expect(lines.filter { $0.hasPrefix("  Safer  ") }.count <= 1)
+            #expect(lines.last?.contains("Chris") == true, "\(text)")
+            #expect(text.contains("\u{1B}") == false)
+            #expect(text.contains("unlock") == false)
+            #expect(text.contains("allow-once") == false)
+            #expect(text.contains("--always") == false)
+            let wire = codec.encodeDeny(HookDenyPresentation(reason: text, nextText: meantItLine))
             #expect(wire.stdout.contains("\u{1B}") == false, "\(host)")
             #expect(wire.stderr.contains("\u{1B}") == false, "\(host)")
         }

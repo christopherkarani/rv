@@ -20,11 +20,6 @@ public enum CageLocalPorts {
         /// The local address part: `127.0.0.1`, `::1`, `*`, `192.168.1.4`.
         public var address: String
         public var port: UInt16
-
-        public init(address: String, port: UInt16) {
-            self.address = address
-            self.port = port
-        }
     }
 
     /// What a well-known port usually is. Ports are a guess at what

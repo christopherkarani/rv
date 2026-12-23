@@ -41,10 +41,15 @@ struct BoxRunClient {
             report(line)
             return MicroVMExit.couldNotEstablish
         }
+        // This start's own reason, if it fails before the agent runs, is
+        // the only one rv shows (``BoxStartFailureNote``).
+        let noteDirectory = BoxProjectVMLayout(stateRoot: options.layout.root.path, project: box.id).directory
+        BoxStartFailureNote.remove(directory: noteDirectory)
         let fd: Int32
         switch connectOrStartHolder() {
         case .failure(let error):
             report(error.description)
+            BoxStartFailureNote.write([error.description], directory: noteDirectory)
             return MicroVMExit.couldNotEstablish
         case .success(let value):
             fd = value
@@ -57,6 +62,7 @@ struct BoxRunClient {
         let session = BoxClientSession(fd: fd, terminal: terminal, handshake: options.handshake)
         guard session.send(.request(Array(body))) else {
             report("the box holder closed the connection")
+            BoxStartFailureNote.write(["the box holder closed the connection"], directory: noteDirectory)
             close(fd)
             return MicroVMExit.couldNotEstablish
         }
@@ -70,6 +76,9 @@ struct BoxRunClient {
         defer { forwarder.cancel() }
         let status = await session.run()
         session.restoreTerminal()
+        if let words = session.failureWords() {
+            BoxStartFailureNote.write(words, directory: noteDirectory)
+        }
         return status
     }
 
@@ -173,7 +182,7 @@ struct BoxRunClient {
             "--cpus", String(options.cpus),
             "--memory-mib", String(options.memoryMiB),
             "--ready-fd", "3",
-        ]
+        ] + options.addons.flatMap { ["--addon", $0.argument] }
         var environment = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
         if let home = hostEnvironment["HOME"], home.hasPrefix("/"), !home.contains("\0") {
             environment.append("HOME=\(home)")
@@ -233,6 +242,10 @@ final class BoxClientSession: Sendable {
         var savedTerminal: termios?
         /// The agent's terminal modes, so stepping away turns them off.
         var modes = BoxTerminalModes()
+        /// What the holder and this run said before the agent started:
+        /// the reason a start that never got going gives rv.
+        var said: [String] = []
+        var gaveUp = false
     }
 
     private let state = Mutex(State())
@@ -287,6 +300,27 @@ final class BoxClientSession: Sendable {
         return status
     }
 
+    /// The lines that explain a start that ended before the agent ran;
+    /// nil once the agent started.
+    func failureWords() -> [String]? {
+        state.withLock { $0.started || $0.gaveUp == false ? nil : Array($0.said.suffix(3)) }
+    }
+
+    /// Reports `line` and keeps it while the agent has not started.
+    private func say(_ line: String) {
+        report(line)
+        state.withLock { state in
+            guard state.started == false else { return }
+            state.said.append(line)
+            if state.said.count > 8 { state.said.removeFirst() }
+        }
+    }
+
+    private func giveUp() {
+        state.withLock { if $0.started == false { $0.gaveUp = true } }
+        finished.signal(MicroVMExit.couldNotEstablish)
+    }
+
     func restoreTerminal() {
         guard var saved = state.withLock({ $0.savedTerminal }) else { return }
         _ = tcsetattr(STDIN_FILENO, TCSANOW, &saved)
@@ -311,16 +345,21 @@ final class BoxClientSession: Sendable {
                     // The joining agent's start line reads as rv's own.
                     if BoxSeatLines.isStartLine(text) {
                         try? FileHandle.standardError.write(contentsOf: Data("\(text)\n".utf8))
-                    } else {
-                        report(text)
+                    } else if state.withLock({ $0.started }) == false {
+                        say(text)
                     }
+                    // Once the agent runs, the screen is the agent's: a later
+                    // note (a box port opening, which the Mac's own Allow
+                    // window already announced and the browser opens) is not
+                    // written over it (23 Dec 2026: "rv-microvm: box port
+                    // 4173 is open" landed in OpenCode's input box).
                 case .refused(let line):
-                    report(BoxGuestInitOutput.printable(String(decoding: line, as: UTF8.self), keepingNewlines: true))
-                    finished.signal(MicroVMExit.couldNotEstablish)
+                    say(BoxGuestInitOutput.printable(String(decoding: line, as: UTF8.self), keepingNewlines: true))
+                    giveUp()
                     return
                 case .started:
                     guard writeHandshake() else {
-                        finished.signal(MicroVMExit.couldNotEstablish)
+                        giveUp()
                         return
                     }
                     beginRelaying()
@@ -361,8 +400,12 @@ final class BoxClientSession: Sendable {
         }
         // The holder went away: nothing ran, or the guest died with the VM.
         let started = state.withLock { $0.started }
-        if !started { report("the box holder closed the connection before the guest command started") }
-        finished.signal(started ? 128 + SIGKILL : MicroVMExit.couldNotEstablish)
+        if !started {
+            say("the box holder closed the connection before the guest command started")
+            giveUp()
+            return
+        }
+        finished.signal(128 + SIGKILL)
     }
 
     /// Tells the supervisor the guest command is about to run.
@@ -374,7 +417,7 @@ final class BoxClientSession: Sendable {
         guard first, let handshake else { return true }
         let ok = writeAll(handshake.descriptor, Array(handshake.nonce.utf8))
         close(handshake.descriptor)
-        if !ok { report("cannot write handshake: \(String(cString: strerror(errno)))") }
+        if !ok { say("cannot write handshake: \(String(cString: strerror(errno)))") }
         return ok
     }
 

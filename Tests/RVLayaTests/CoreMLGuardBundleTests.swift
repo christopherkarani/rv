@@ -28,7 +28,7 @@ struct CoreMLGuardBundleTests {
         defer { try? FileManager.default.removeItem(at: compiled) }
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         try #require(confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0)
-        let userTemp = URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path
+        let userTemp = URL(fileURLWithPath: String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)).resolvingSymlinksInPath().path
         let parent = compiled.deletingLastPathComponent().resolvingSymlinksInPath().path
         #expect(parent == userTemp)
         #expect(parent != state.path)

@@ -201,18 +201,13 @@ struct UnixSocketListenerTests {
             "HOME": home.path,
             "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "",
         ]
-        process.standardError = Pipe()
+        let stderr = Pipe()
+        process.standardError = stderr
         process.standardOutput = Pipe()
         try process.run()
-        defer {
-            process.terminate()
-            if process.isRunning {
-                _ = Darwin.kill(process.processIdentifier, SIGKILL)
-            }
-            process.waitUntilExit()
-        }
+        defer { end(process) }
 
-        let client = try retryDarwinConnect(path: socketURL.path, attempts: 80)
+        let client = try connectOnceUp(process, stderr: stderr, path: socketURL.path)
         defer { client.close() }
         let ack = try IPCJSON.decode(HelloAck.self, from: await client.exchange(body: try IPCJSON.encode(Hello())))
         #expect(ack.status == .ok)
@@ -230,6 +225,40 @@ struct UnixSocketListenerTests {
         }
         #expect(deny.ruleID.rawValue == "core.git:reset-hard")
         #expect(try UnixSocketPath.posixMode(of: socketURL) & 0o777 == 0o600)
+    }
+
+    /// Kills a started rvd and waits a bounded time for it to be gone.
+    /// Never `Process.waitUntilExit`: it waits on this thread's run loop,
+    /// which after an `await` need not be the thread that started the child.
+    /// It held a CI run until its time limit, the child already gone, as it
+    /// did a local one (`FileLockHolder`).
+    private func end(_ process: Process) {
+        guard process.isRunning else { return }
+        _ = Darwin.kill(process.processIdentifier, SIGKILL)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while process.isRunning, ContinuousClock.now < deadline {
+            Darwin.usleep(20_000)
+        }
+    }
+
+    /// Connects once the rvd that was just started listens. A slow Mac needs
+    /// seconds to check and load a freshly copied binary, so this waits as
+    /// long as rvd is alive, up to a minute. An rvd that exits instead fails
+    /// at once, with what it wrote to stderr.
+    private func connectOnceUp(_ process: Process, stderr: Pipe, path: String) throws -> DarwinEvaluateClient {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while true {
+            do {
+                return try retryDarwinConnect(path: path, attempts: 1)
+            } catch {
+                if process.isRunning == false {
+                    let said = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    Issue.record("rvd exited with \(process.terminationStatus) before it listened; stderr: \(said)")
+                    throw error
+                }
+                guard ContinuousClock.now < deadline else { throw error }
+            }
+        }
     }
 
     @Test func rvdProcessWithUnsetHomeExitsOne() async throws {
@@ -338,17 +367,13 @@ struct UnixSocketListenerTests {
             "HOME": home.path,
             "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "",
         ]
-        process.standardError = Pipe()
+        let stderr = Pipe()
+        process.standardError = stderr
         process.standardOutput = Pipe()
         try process.run()
-        defer {
-            if process.isRunning {
-                _ = Darwin.kill(process.processIdentifier, SIGKILL)
-            }
-            process.waitUntilExit()
-        }
+        defer { end(process) }
 
-        let first = try retryDarwinConnect(path: socketURL.path, attempts: 80)
+        let first = try connectOnceUp(process, stderr: stderr, path: socketURL.path)
         defer { first.close() }
         let ack = try IPCJSON.decode(HelloAck.self, from: await first.exchange(body: try IPCJSON.encode(Hello())))
         #expect(ack.status == .skew(.corePacksUnavailable))

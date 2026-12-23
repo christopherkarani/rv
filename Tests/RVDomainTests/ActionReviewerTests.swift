@@ -203,7 +203,7 @@ struct ActionReviewerTests {
 
     @Test func mandatoryHuman_isNotLiftedByStubAllow() async throws {
         let ask = Deny(
-            ruleID: RuleID(pack: PackID(rawValue: "core.git"), pattern: "force-push"),
+            ruleID: RuleID(pack: PackID(unchecked: "core.git"), pattern: "force-push"),
             reason: "Shared-branch mutation needs a human."
         )
         let reviewer = StubActionReviewer(
@@ -503,5 +503,13 @@ struct ActionReviewerTests {
             ReviewBind.apply(hardDecision: eligible, review: .success(unaligned))
                 == .mandatoryHuman(ActionReviewerFixtures.fallbackDeny)
         )
+    }
+}
+
+extension ActionReview {
+    /// The body is `.conflicting`: production switches on `body` directly.
+    var hasConflictingRationale: Bool {
+        if case .conflicting = body { return true }
+        return false
     }
 }

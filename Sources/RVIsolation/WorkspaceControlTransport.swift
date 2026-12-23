@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import enum RVDomain.PathText
 
 enum WorkspaceSocketError: Error, Equatable {
     case socket
@@ -83,7 +84,7 @@ enum WorkspaceControlSocket {
 
     static func openListener(path: String) -> Result<(Int32, WorkspaceSocketIdentity), WorkspaceSocketError> {
         guard fits(path) else { return .failure(.pathTooLong) }
-        let parent = (path as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(path)
         guard prepareDirectory(parent) else { return .failure(.permission) }
         if FileManager.default.fileExists(atPath: path) {
             guard unlinkOwnedSocket(path) else { return .failure(.permission) }

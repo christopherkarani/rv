@@ -82,7 +82,7 @@ enum HostModeRun {
             var unpaused = config
             unpaused.pause = nil
             let guardMode = GuardModeResolution.resolve(
-                unpaused, host: nil, environment: ProcessInfo.processInfo.environment)
+                unpaused, host: nil, environment: ProcessInfo.processInfo.environment, now: now)
             let shown = HookHost.allCases
                 .filter { only == nil || $0 == only }
                 .sorted { $0.rawValue < $1.rawValue }
@@ -114,6 +114,9 @@ enum HostModeRun {
             if let pause {
                 lines.append(PauseRun.pausedLine(pause, now: now, timeZone: timeZone))
             }
+            if env.observing.everything {
+                lines.append("rv observe is on, so every agent's command runs, whatever its mode (rv observe off)")
+            }
             lines += zip(shown, rows).map { host, row in
                 let until = blocks[host].map { "  until \(ClockText.hourMinute($0.until, timeZone: timeZone))" } ?? ""
                 return "\(row.host)  \(row.mode)  \(row.wiring)\(until)"
@@ -135,7 +138,7 @@ enum HostModeRun {
         } catch let error as SetupError {
             return failure(error, command: .hostList)
         } catch {
-            return SetupOutcome(stdout: "", stderr: "rv host list failed: \(error)\n", exitCode: EX_SOFTWARE)
+            return SetupOutcome(stdout: "", stderr: CLIErrorLine.text("could not list the agents' hooks", detail: ["\(error)"]), exitCode: EX_SOFTWARE)
         }
     }
 
@@ -151,6 +154,8 @@ enum HostModeRun {
     /// permanent; without one it is what `HostTighten.unconfirmedBlock`
     /// says (a block that ends on its own after an hour, or a proposal the
     /// owner types). Ending an agent's open block early is a loosening.
+    /// `blockNeedsOwner: false` (`rv hooks <agent> on`): at a terminal the
+    /// block is permanent with no check, because it only tightens.
     static func setMode(
         _ mode: HostMode,
         for host: HookHost,
@@ -160,14 +165,15 @@ enum HostModeRun {
         now: Date = Date(),
         timeZone: TimeZone = .current,
         proposals: any HostModeProposalSink = UnstoredHostModeProposals(),
-        authenticate: () async throws -> Void
+        blockNeedsOwner: Bool = true,
+        authenticate: () async throws -> OwnerApproval
     ) async -> SetupOutcome {
         do {
             try SetupRun.requireInstalledCopy(env)
             if mode == .off, env.managedEnforce(env.home) {
                 return SetupOutcome(
                     stdout: "",
-                    stderr: "rv host mode failed: organization policy requires rv on \(host.rawValue)\n",
+                    stderr: CLIErrorLine.text("organization policy requires rv on \(host.rawValue)"),
                     exitCode: EX_NOPERM)
             }
             let store = store(env)
@@ -181,16 +187,18 @@ enum HostModeRun {
             let wiredFrom = stored.mode(for: host, ifUnreadable: .off)
             let config = store.readGuardConfig()
             let openBlock = config?.temporaryBlock(for: host, at: now)
-            var authorization: String?
+            var authority = ChangeAuthority.notAsked
             if mode == .block {
                 // Unreadable reads as enforcing: the save below refuses it.
                 let storedMode = config.map {
                     effectiveMode(stored: $0.hosts[host], guardMode: GuardModeResolution.resolveStored($0, host: nil))
                 } ?? .block
-                if storedMode != .block, requester.atTerminal {
+                if storedMode != .block, requester.atTerminal, blockNeedsOwner == false {
+                    // Permanent, recorded with no owner check: it only tightens.
+                    authority = .tightening("permanent block")
+                } else if storedMode != .block, requester.atTerminal {
                     do {
-                        try await authenticate()
-                        authorization = "owner (permanent block)"
+                        authority = .owner(try await authenticate())
                     } catch {
                         throw SetupError.ownerAuthenticationRequired
                     }
@@ -205,9 +213,7 @@ enum HostModeRun {
                             host: host, window: window, restores: storedMode, env: env, json: json,
                             already: true, timeZone: timeZone)
                     case .temporary(let window):
-                        try ConfigChangeAudit.$authorization.withValue(nil) {
-                            try store.saveTemporaryBlock(for: host, window: window)
-                        }
+                        try store.saveTemporaryBlock(for: host, window: window)
                         return temporaryOutcome(
                             host: host, window: window, restores: storedMode, env: env, json: json,
                             already: false, timeZone: timeZone)
@@ -220,8 +226,7 @@ enum HostModeRun {
                 // Only loosening asks the owner; tightening needs no check.
                 // An agent's open block counts: ending it early loosens.
                 do {
-                    try await authenticate()
-                    authorization = "owner (loosening check)"
+                    authority = .owner(try await authenticate())
                 } catch {
                     throw SetupError.ownerAuthenticationRequired
                 }
@@ -244,33 +249,33 @@ enum HostModeRun {
             // The owner's permanent block replaces the agent's record; the
             // owner ending an open one early keeps it, ended now, so the
             // cooldown counts from here. An ended record is left alone.
-            let clearsAgentBlock = authorization != nil && mode == .block && config?.temporaryBlocks[host] != nil
-            let endsAgentBlock = authorization != nil && mode != .block ? openBlock : nil
+            let approved = authority.isOwner
+            let clearsAgentBlock = (approved || (blockNeedsOwner == false && requester.atTerminal))
+                && mode == .block && config?.temporaryBlocks[host] != nil
+            let endsAgentBlock = approved && mode != .block ? openBlock : nil
             do {
-                try await ConfigChangeAudit.$authorization.withValue(authorization) {
-                    try store.save(mode, for: host) {
-                        if mode == .off { try applyWiring(from: wiredFrom, to: mode, host: host, env: env) }
-                    }
-                    if clearsAgentBlock {
-                        try store.clearTemporaryBlock(for: host, direction: .tightening)
-                    }
-                    if let endsAgentBlock {
-                        try store.endTemporaryBlock(for: host, window: endsAgentBlock, at: now)
-                    }
+                try store.save(mode, for: host, by: authority) {
+                    if mode == .off { try applyWiring(from: wiredFrom, to: mode, host: host, env: env) }
+                }
+                if clearsAgentBlock {
+                    try store.clearTemporaryBlock(for: host, direction: .tightening, by: authority)
+                }
+                if let endsAgentBlock {
+                    try store.endTemporaryBlock(for: host, window: endsAgentBlock, at: now, by: authority)
                 }
             } catch let error as SetupError {
                 return failure(error, command: .hostMode)
             } catch OwnerConfigWriteError.unreadable {
                 return SetupOutcome(
-                    stdout: "", stderr: ConfigUnreadableRefusal.message(prefix: "rv host mode failed"),
+                    stdout: "", stderr: ConfigUnreadableRefusal.message,
                     exitCode: ConfigUnreadableRefusal.exitCode)
             } catch let unrecorded as ConfigChangeUnrecorded {
                 return SetupOutcome(
                     stdout: "", stderr: ConfigChangeRefusal.message(command: "host mode", unrecorded),
-                    exitCode: ConfigChangeRefusal.exitCode)
+                    exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason))
             } catch {
                 return SetupOutcome(
-                    stdout: "", stderr: "rv host mode failed: unable to write config.json\n",
+                    stdout: "", stderr: CLIErrorLine.text("could not write config.json; the mode is unchanged"),
                     exitCode: EX_CANTCREAT)
             }
             if mode != .off {
@@ -287,14 +292,14 @@ enum HostModeRun {
             return failure(error, command: .hostMode)
         } catch OwnerConfigWriteError.unreadable {
             return SetupOutcome(
-                stdout: "", stderr: ConfigUnreadableRefusal.message(prefix: "rv host mode failed"),
+                stdout: "", stderr: ConfigUnreadableRefusal.message,
                 exitCode: ConfigUnreadableRefusal.exitCode)
         } catch let unrecorded as ConfigChangeUnrecorded {
             return SetupOutcome(
                 stdout: "", stderr: ConfigChangeRefusal.message(command: "host mode", unrecorded),
-                exitCode: ConfigChangeRefusal.exitCode)
+                exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason))
         } catch {
-            return SetupOutcome(stdout: "", stderr: "rv host mode failed: \(error)\n", exitCode: EX_SOFTWARE)
+            return SetupOutcome(stdout: "", stderr: CLIErrorLine.text("could not change the mode", detail: ["\(error)"]), exitCode: EX_SOFTWARE)
         }
     }
 
@@ -321,9 +326,7 @@ enum HostModeRun {
             stdout: [
                 "\(host.rawValue)  block  \(wiring)  until \(until)",
                 why,
-                "  To keep it blocked, you type:",
-                "\(CommandVocabulary.Glyph.next.rawValue) \(keep)",
-            ].joined(separator: "\n") + "\n",
+            ].joined(separator: "\n") + "\n" + OwnerNext.line("To keep it blocked", command: keep),
             exitCode: 0)
     }
 
@@ -357,9 +360,7 @@ enum HostModeRun {
             stdout: [
                 "\(CommandVocabulary.Glyph.ask.rawValue) asks  \(proposal.mode.rawValue) \(host): you decide",
                 "  \(why)",
-                "  To do it, you type:",
-                "\(CommandVocabulary.Glyph.next.rawValue) \(command)",
-            ].joined(separator: "\n") + "\n",
+            ].joined(separator: "\n") + "\n" + OwnerNext.line("To do it", command: command),
             exitCode: EX_NOPERM)
     }
 

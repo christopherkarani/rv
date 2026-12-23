@@ -12,6 +12,30 @@ of that commit). Every behavioural claim below carries a tag such as
 **[C12]**. [Appendix A](#appendix-a-claims-to-source) maps each tag to
 `file:line` at that commit.
 
+**Changed since that commit.** These differ in rv 0.3.3 and win over the
+sections below where they disagree:
+
+- **`rv observe on` has no floor.** While it is on, every hook call runs,
+  including reads of secret files, changes to rv's own files and commands
+  that stop `rvd`; a call `rvd` does not answer, or answers late or
+  unreadably, runs unchecked. Would-be stops are recorded
+  (`command.observed`); unchecked calls are only noted for `rv doctor`.
+  Turning it on needs the owner check at a terminal. It counts only in a
+  `config.json` that is a regular file, owned by the user and not writable
+  by group or others, and never while an organization policy directory
+  exists. "Observe mode" below means one host on observe
+  (`rv host mode <host> observe`), which keeps the floor
+  (`Sources/RVService/ObserveAll.swift`,
+  `Sources/RVPolicy/ObserveAllSwitch.swift`, `Sources/rv-c/rv.c`
+  `observe_all_run`).
+- **No unlock codes.** Stops print no code, and `rv unlock` and
+  `rv allow-once` only say so. A person who meant a stopped command runs it
+  in their own terminal (`Sources/RVCLI/Commands/NoCodes.swift`). The
+  allow-once machinery in section 3.3 is still in `rvd`, but no command
+  redeems a code.
+- **`rv setup --observe` installs rv guarding.** It loosens nothing, so it
+  is no longer an owner action.
+
 **How it was checked.** Source and tests were read on Linux. Nothing below
 was measured on a machine for this document. Behaviour marked
 **(macOS, source only)** comes from macOS code paths (XPC, Keychain,
@@ -217,7 +241,8 @@ stopping or asking.
   `packs disable`, `allowlist add`, allow-once, `policy apply`,
   `mcp approve`, secrets writes, `host mode` other than block, …) becomes
   indeterminate **[C37]**. Observe mode keeps self-protection, the
-  rv-config and Secret Service rules and the wiring guard enforced; other
+  rv-config, Secret Service and secret-store rules and the wiring guard
+  enforced; other
   secret-path denies are only recorded there **[C53]**.
 - Then the package-script gate, the judge, and the policy gate run in that
   order **[C38]**.
@@ -234,7 +259,9 @@ stopping or asking.
   only pack-allowed calls, can
   raise but never lower a verdict, and a judge block cannot be overridden
   **[C43]**. While a live judge loads, when its queue (12) is full, or when
-  a prediction fails, the call goes to review (ask) **[C44]**. It runs a local
+  a prediction fails, is late or is circuit-broken, the call goes to review
+  (ask) under `guard.stops: full` **[C44]**; on the default lean stop list
+  it runs, and its log rows name `core.judge:not-read`. It runs a local
   CoreML model; no networking code was found in the judge module **[C23]**.
 - **Policy gate override ladder**: rebase recovery, pinned check,
   allowlist, allow-once, contained delete (only `rm -rf` variants at the
@@ -464,7 +491,9 @@ own `mcp.json` or approving its own calls.
   bytes of `A-Z a-z 0-9 _ . -`; others are neither listed nor callable
   **[C105]**. A pin store that cannot be read or verified pins nothing, so
   every tool asks **[C106]**.
-- An `ask` reaches a human through the MCP client's own prompt
+- The owner's own `ask` rule runs the call and logs it (policy `ask`, no
+  approval); an `ask` from an unpinned tool, an untrusted config file or
+  an organization policy reaches a person. Such an `ask` reaches a human through the MCP client's own prompt
   (elicitation), which must show the full arguments, or through
   `rv mcp approve <id>` with a confirmation code **[C107]**.
 - The "signatures" are HMAC-SHA256 with a 32-byte key held by the
@@ -633,12 +662,32 @@ check is a stub that always passes **[C150]**.
 
 ## 4. Fail-closed behaviour
 
-Since the lean-defaults release, a daemon the hook cannot use stops the
-call by default. An agent can cause a daemon failure (stop or overload
-`rvd`), so a fallback to the agent's own prompt would let it launder its
-own approvals. `RV_HOOK_WHEN_DOWN=ask` restores the native prompt, and
-only for an *absent* `rvd`; a slow or dropped connection always stops.
-The rest of this section describes that opt-in.
+Since build 29 ("Packs are the stop list"), `rvd` not running (absent,
+or stopped) is not a stop: the hook allows the call with the host's
+allow wire and writes a miss note (`~/.config/rv/hook-misses.jsonl`:
+time, agent, `rv.hook/<class>`, never the command), whatever
+`guard.mode` is, so rv can show how long it was not checking. This is a
+deliberate residual: an agent that can stop `rvd` runs its commands
+unchecked until rvd is back; the miss notes record the gap. rv doctor's
+proof call still gets a stop.
+
+`rvd` running but not answering (slow, or the connection drops after
+it was reached, or the hook cannot tell it is absent) stops. rvd itself
+answers every hook call within its 7 s budget: a command it is still
+reading then gets a stop ("rv couldn't finish reading this in time"),
+so a command padded to be slow to read never outlasts the hook's 8 s
+wait. The agent wrappers (Claude Code, Codex, Cursor, Antigravity,
+Hermes, OpenCode, OpenClaw, Pi) run a call only when rv answers allow: a
+missing rv binary, an rv that cannot start or one past their own timeout
+stops, as before build 29. A daemon that fails its identity check, a
+malformed reply and unreadable hook input deny.
+
+`RV_HOOK_WHEN_DOWN` can only make this stricter. The default is already
+the loosest rendering, so a value an agent writes into project-scoped
+host config gains nothing. `RV_HOOK_WHEN_DOWN=deny` stops an absent
+`rvd` too. `RV_HOOK_WHEN_DOWN=ask` restores the native prompt, and only for
+an *absent* `rvd`; a slow or dropped connection stops. The rest of this
+section describes that opt-in.
 
 "Ask" means the host's native confirmation prompt where the host has one
 (Claude Code and Cursor), and the host's deny otherwise **[C151]**. The
@@ -699,14 +748,14 @@ gives the hook no signal for auto-run, background agents or
 
 | Situation | Enforce mode | Observe mode |
 | --- | --- | --- |
-| `rvd` absent. macOS: the XPC connection is invalid (service not registered; an `rvd` that launchd is restarting is not absent). Linux: `ENOENT`/`ECONNREFUSED` on the uid-derived socket path **[C152]** | Deny (stop) by default. Only `RV_HOOK_WHEN_DOWN=ask` turns it into the host's native prompt (Claude Code, Cursor); no value allows **[C153]** | The call runs unchecked and unlogged, only if the owner's config selects observe for that host, the config file passes ownership checks, no organization policy directory exists, `RV_HOOK_WHEN_DOWN` is not `deny`, and the rvd state marker (`~/.config/rv/rvd-state`) is absent (rvd never ran) or announces a restart due within 120 s. Once `rvd` has run, a stop or crash leaves the marker `armed` and the hook asks or denies as in enforce **[C154]** |
-| `rvd` slow or the connection drops (hook timeouts: 3 s per hello, 8 s for the evaluation, request never sent after 5 s, one retry before sending) **[C155]** | Deny (stop), whatever `RV_HOOK_WHEN_DOWN` says: a slow or dropped `rvd` never falls back to the agent's prompt | Same as enforce (observe never steps aside for a slow or dropped `rvd`) **[C153]** |
+| `rvd` absent. macOS: the XPC connection is invalid (service not registered; an `rvd` that launchd is restarting is not absent). Linux: `ENOENT`/`ECONNREFUSED` on the uid-derived socket path **[C152]** | Allow, with a miss note, by default. `RV_HOOK_WHEN_DOWN=ask` turns it into the host's native prompt (Claude Code, Cursor, Pi, OpenCode; deny elsewhere); `RV_HOOK_WHEN_DOWN=deny` denies **[C153]** | Same as enforce by default. Under `RV_HOOK_WHEN_DOWN=ask` the call runs unchecked and unlogged instead of prompting, only if the owner's config selects observe for that host, the config file passes ownership checks, no organization policy directory exists, and the rvd state marker (`~/.config/rv/rvd-state`) is absent (rvd never ran) or announces a restart due within 120 s; once `rvd` has run, a stop or crash leaves the marker `armed` and the hook denies **[C154]** |
+| `rvd` slow or the connection drops (hook timeouts: 3 s per hello, 8 s for the evaluation, request never sent after 5 s, one retry before sending) **[C155]** | Deny (stop), with a miss note, whatever `RV_HOOK_WHEN_DOWN` says: a running `rvd` that does not answer is not "rvd down", and never falls back to the agent's prompt | Same as enforce (observe never steps aside for a slow or dropped `rvd`) **[C153]** |
 | `rvd` fails its identity check, sends a malformed reply, or skews in major version; hook input invalid | Deny **[C153]** | Deny |
 | `rvd` exceeds its own 7 s budget | Side effects attempted after 7 s are skipped and the reply becomes a timeout deny, unless an allow-once grant was already spent (its allow is sent); a slow reply that attempted no side effect is returned as computed **[C156]** | Same |
 | Pattern budget exhausted, command over 64 KiB, core packs missing | Indeterminate (not overridable) **[C39] [C40] [C41]** | Same |
-| Judge loading, queue full, or prediction failed (macOS) | With `judge.mode` `live`: ask **[C44]**. In shadow: packs-only, logged. Judge off (the default): never reached | Live: recorded as observed. Shadow: packs-only, logged. Off: never reached |
+| Judge loading, queue full, late, circuit open, or prediction failed (macOS) | With `judge.mode` `live`: ask under `guard.stops: full` **[C44]**; on the lean stop list (the default) it runs, logged `core.judge:not-read`. In shadow: packs-only, logged. Judge off (the default): never reached | Live: recorded as observed. Shadow: packs-only, logged. Off: never reached |
 | Judge bundle dir absent; Linux; judge off | Packs-only evaluation, not fail-closed **[C50]** | Same |
-| Judge bundle present but unloadable (macOS) | With `judge.mode` `live`: review (`judge-refused`). In shadow: packs-only, logged. Judge off (the default): never reached | Live: recorded as observed. Shadow: packs-only, logged. Off: never reached |
+| Judge bundle present but unloadable (macOS) | With `judge.mode` `live`: review (`judge-refused`) under `guard.stops: full`; on the lean stop list it runs, logged `core.judge:not-read`. In shadow: packs-only, logged. Judge off (the default): never reached | Live: recorded as observed. Shadow: packs-only, logged. Off: never reached |
 | Audit append fails: deny | Deny stands; its record is lost; one stderr line per kind per minute **[C157]** | — |
 | Audit append fails: override (allow-once, allowlist, rebase recovery, contained delete) | Override not applied; command stays denied **[C158]** | — |
 | Audit append fails: owner approval | Approval refused; no grant **[C62]** | — |
@@ -726,9 +775,11 @@ gives the hook no signal for auto-run, background agents or
 | Installer: checksum mismatch | Install refused **[C164]** | — |
 | Installer: no release signature pinned | Linux warns **[C165]**; macOS warns on unsigned, ad-hoc and Developer ID files, refuses invalid signatures and non-Developer-ID signatures **[C199]** | — |
 
-Two allow paths exist by design and are worth naming: the observe-mode
-step-aside above, and "foreign" tool payloads, which are allowed without
-evaluation **[C48]**.
+Three allow paths exist by design and are worth naming: the observe-mode
+step-aside above; "foreign" tool payloads, which are allowed without
+evaluation **[C48]**; and `rv observe on`, under which every row above that
+a hook call can reach ends in the call running
+(`Sources/rv-c/rv.c` `fail_hook`).
 
 ---
 
@@ -761,7 +812,7 @@ evaluation **[C48]**.
 
 | Destination | What | When |
 | --- | --- | --- |
-| PostHog (`https://us.i.posthog.com`) | A random install UUID, rv version, OS version and build, daily allow/deny/indeterminate counts, enabled pack ids, which host agents are wired **[C179]** | The preference defaults to on (`analytics.enabled: false` opts out; no environment opt-out) **[C180]**, but the API key compiled into this tree is empty and an empty key disables sending; a key can be supplied with `RV_POSTHOG_API_KEY` **[C181]**. No release script that injects a key was found. Whether published binaries carry a key: not verified. |
+| PostHog (`https://us.i.posthog.com`) | A random install UUID, rv version, OS version and build, daily allow/deny/indeterminate counts, enabled pack ids, which host agents are wired **[C179]** | The preference defaults to on (`analytics.enabled: false` opts out; no environment opt-out) **[C180]**, but the API key compiled into this tree is empty and an empty key disables sending; a key can be supplied with `RV_POSTHOG_API_KEY` **[C181]**. Since 0.3.3 the release workflow writes the project key into the released macOS and Linux binaries (`Scripts/bundle-posthog-key.sh`, run by `.github/workflows/release.yml` from the `RV_POSTHOG_API_KEY` secret; without the secret the release sends nothing). So a published binary sends unless the user opts out; a build from source does not. `rv uninstall` at a terminal also sends the one digit pressed as the reason for leaving, if any. |
 | The organization's or user's audit sink | Events from `audit.jsonl` and six other local ledgers (denials, egress denials, runtime admission, workspace and runtime sessions, agent instances), as rv JSON or OCSF; OCSF includes the device hostname. Only `audit.jsonl` is hash-chained **[C182]** | Only when `rv audit forward` runs: by hand, or on macOS as a LaunchAgent installed with `--install` (on Linux `--install` only prints a cron hint). `audit.forward` in organization policy supplies the default destination and headers. HTTPS, or HTTP to localhost only; no redirects **[C183]** |
 | Secret upstreams, Vault, OAuth token endpoints, provider CLIs | Requests with the real credential | When a placeholder is spent or a secret is read **[C77] [C73]** |
 | Remote MCP servers and their OAuth endpoints | MCP traffic | As configured in `mcp.json` |
@@ -897,7 +948,8 @@ commit.
    calls unchecked while `rvd` is absent before it first ran or during an
    announced restart. The agent runs as the same user, so one opaque
    command that stops `rvd` and rewrites the marker still gets through
-   **[C53] [C154]**.
+   **[C53] [C154]**. `rv observe on` has no floor: while the owner has it
+   on, rv stops nothing and protects nothing.
 9. A missing judge bundle dir degrades to packs-only **[C50]** (a broken
    one goes to review).
 10. Searches without a path can match inside secret files **[C56]**.

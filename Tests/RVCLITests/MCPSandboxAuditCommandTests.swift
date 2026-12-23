@@ -132,7 +132,7 @@ struct MCPSandboxAuditCommandTests {
         let report = MCPRun.report(
             environment, project: nil, configuration: try MCPRun.configuration(environment).get(), rvExecutable: "")
         #expect(report.sandboxAudit == ["gh"])
-        for text in [MCPRun.listText(report, home: fixture.home), MCPRun.checkText(report, home: fixture.home)] {
+        for text in [MCPRun.listText(report, home: fixture.home), MCPReview.checkText(report, home: fixture.home)] {
             #expect(text.contains("warning: gh sandbox.hosts is in audit mode"))
             #expect(text.contains("rv audit tail --kind egress.observed"))
         }
@@ -186,17 +186,17 @@ struct MCPSandboxAuditCommandTests {
             Issue.record("an unrecordable audit mode was trusted")
             return
         }
-        #expect(failure.exitCode == ConfigChangeRefusal.exitCode)
+        #expect(failure.exitCode == ConfigChangeRefusal.exitCode(.logUnavailable))
         #expect(failure.message.contains("the audit log could not record the mcp.sandbox.enforcement change"))
         #expect(fixture.environment().integrity.isTrusted == false)
     }
 
     @Test func trustReviewShowsAuditMode() {
         let configuration = Self.auditing(.audit)
-        let review = MCPRun.trustReview(configuration)
+        let review = MCPReview.trustReview(configuration)
         #expect(review.contains("    sandbox enforcement audit"))
-        #expect(MCPRun.trustReviewShowsEveryLiteral(configuration, review))
+        #expect(MCPReview.trustReviewShowsEveryLiteral(configuration, review))
         let without = review.replacingOccurrences(of: "    sandbox enforcement audit", with: "")
-        #expect(MCPRun.trustReviewShowsEveryLiteral(configuration, without) == false)
+        #expect(MCPReview.trustReviewShowsEveryLiteral(configuration, without) == false)
     }
 }

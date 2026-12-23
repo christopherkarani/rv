@@ -157,32 +157,35 @@ enum HookProofProcess {
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
         #else
-        var actions = posix_spawn_file_actions_t()
+        // unsafe: `&` passes pointers to locals (`actions`, `attributes`, `pid`, `status`) that outlive each
+        // call; argv/env are strdup'd, NUL-terminated by the trailing nil, and freed once in the defer after
+        // posix_spawn has copied them; write/read use each buffer's own count inside its closure.
+        var actions = unsafe posix_spawn_file_actions_t()
         var attributes = posix_spawnattr_t()
         #endif
-        posix_spawn_file_actions_init(&actions)
-        posix_spawnattr_init(&attributes)
+        unsafe posix_spawn_file_actions_init(&actions)
+        unsafe posix_spawnattr_init(&attributes)
         defer {
-            posix_spawn_file_actions_destroy(&actions)
-            posix_spawnattr_destroy(&attributes)
+            unsafe posix_spawn_file_actions_destroy(&actions)
+            unsafe posix_spawnattr_destroy(&attributes)
         }
-        posix_spawn_file_actions_adddup2(&actions, input[0], 0)
-        posix_spawn_file_actions_adddup2(&actions, output[1], 1)
-        posix_spawn_file_actions_adddup2(&actions, errors[1], 2)
-        posix_spawnattr_setpgroup(&attributes, 0)
+        unsafe posix_spawn_file_actions_adddup2(&actions, input[0], 0)
+        unsafe posix_spawn_file_actions_adddup2(&actions, output[1], 1)
+        unsafe posix_spawn_file_actions_adddup2(&actions, errors[1], 2)
+        unsafe posix_spawnattr_setpgroup(&attributes, 0)
         #if canImport(Darwin)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
         #else
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+        unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
         #endif
-        let cArgs = argv.map { strdup($0) } + [nil]
-        let cEnv = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        let cArgs = unsafe argv.map { unsafe strdup($0) } + [nil]
+        let cEnv = unsafe environment.map { unsafe strdup("\($0.key)=\($0.value)") } + [nil]
         defer {
-            for pointer in cArgs { free(pointer) }
-            for pointer in cEnv { free(pointer) }
+            for unsafe pointer in unsafe cArgs { unsafe free(pointer) }
+            for unsafe pointer in unsafe cEnv { unsafe free(pointer) }
         }
         var pid: pid_t = 0
-        let spawned = posix_spawn(&pid, argv[0], &actions, &attributes, cArgs, cEnv)
+        let spawned = unsafe posix_spawn(&pid, argv[0], &actions, &attributes, cArgs, cEnv)
         unlock()
         close(input[0])
         close(output[1])
@@ -199,7 +202,8 @@ enum HookProofProcess {
         let bytes = Array(stdin.utf8)
         var written = 0
         while written < bytes.count {
-            let count = bytes[written...].withUnsafeBytes { write(input[1], $0.baseAddress, $0.count) }
+            // unsafe: same reason as above in this function.
+            let count = bytes[written...].withUnsafeBytes { unsafe write(input[1], $0.baseAddress, $0.count) }
             if count <= 0 { break }
             written += count
         }
@@ -218,11 +222,11 @@ enum HookProofProcess {
             var fds = open.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
             let waitMs = Int32(max(1, min(1000, left.components.seconds * 1000
                 + left.components.attoseconds / 1_000_000_000_000_000)))
-            let ready = poll(&fds, nfds_t(fds.count), waitMs)
+            let ready = unsafe poll(&fds, nfds_t(fds.count), waitMs)
             if ready < 0, errno == EINTR { continue }
             if ready <= 0 { continue }
             for entry in fds where entry.revents != 0 {
-                let count = buffer.withUnsafeMutableBytes { read(entry.fd, $0.baseAddress, $0.count) }
+                let count = buffer.withUnsafeMutableBytes { unsafe read(entry.fd, $0.baseAddress, $0.count) }
                 if count <= 0 {
                     close(entry.fd)
                     open.removeAll { $0 == entry.fd }
@@ -238,19 +242,20 @@ enum HookProofProcess {
         if timedOut {
             kill(-pid, SIGKILL)
             kill(pid, SIGKILL)
-            _ = waitpid(pid, &status, 0)
+            // unsafe: same reason as above in this function.
+            _ = unsafe waitpid(pid, &status, 0)
             return HookProver.Run(end: .timedOut)
         }
         // Both pipes closed: the hook is done or about to be; it still has
         // to exit before the deadline.
         while true {
-            let reaped = waitpid(pid, &status, WNOHANG)
+            let reaped = unsafe waitpid(pid, &status, WNOHANG)
             if reaped == pid { break }
             if reaped < 0, errno != EINTR { return HookProver.Run(end: .failedToStart) }
             if ContinuousClock.now >= deadline {
                 kill(-pid, SIGKILL)
                 kill(pid, SIGKILL)
-                _ = waitpid(pid, &status, 0)
+                _ = unsafe waitpid(pid, &status, 0)
                 return HookProver.Run(end: .timedOut)
             }
             usleep(2000)
@@ -270,7 +275,11 @@ enum HookProofProcess {
     private static let spawnLock = NSLock()
 
     private static func closeOnExecPipe(_ fds: inout [Int32]) -> Bool {
-        guard pipe(&fds) == 0 else { return false }
+        // pipe(2) writes two descriptors; a shorter array would overflow.
+        guard fds.count == 2 else { return false }
+        // unsafe: `&fds` hands pipe(2) the array's storage for the call; the guard above makes it hold the two
+        // Int32s pipe writes.
+        guard unsafe pipe(&fds) == 0 else { return false }
         _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
         _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
         return true

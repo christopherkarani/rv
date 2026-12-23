@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Dispatch
 import Foundation
+import RVIsolationCore
 
 #if os(macOS) || os(Linux)
 /// libc under names the types below do not shadow with their own methods.

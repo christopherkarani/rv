@@ -23,11 +23,11 @@ import Foundation
 /// The deny is `core.mcp`, not pinned: the owner may approve one through
 /// allow-once.
 func mcpHostConfigDeny(pack: EvaluationResult, analysis: SemanticAnalysis) -> EvaluationResult {
-    EvaluationResult(
+    VerdictFloor.hold(pack, EvaluationResult(
         outcome: .deny(Deny(ruleID: MCPHostConfigPaths.ruleID, reason: MCPHostConfigPaths.reason), matched: nil),
         matchingView: pack.matchingView,
         analysis: analysis
-    )
+    ))
 }
 
 /// `world` with the guard attached while rv's MCP gateway is in use (`nil`:
@@ -112,7 +112,8 @@ func mcpHostConfigUnmodeledWrite(
     reads: inout HostTextReads
 ) -> Bool {
     let launched = launchedCommandHeads(raw)
-    reads.commandsArePlain = commandsMayBeRedefined(raw, launched) == false
+    let plainLine = commandsMayBeRedefined(raw, launched) == false
+    reads.commandsArePlain = plainLine
     if launchedRunHostMCPMutation(launched, reads: &reads) { return true }
     // Input the launcher parser stopped following, or a segment the splitter
     // could not scan (`{claude,zzqx} mcp add`), may hide a host CLI.
@@ -131,13 +132,26 @@ func mcpHostConfigUnmodeledWrite(
     if carriesHostMCPText(launched, reads: &reads, line: raw) { return true }
     if hostMCPTextNamesMutation(raw, reads: &reads) { return true }
     if launched.contains(where: hasOptionAfterOperand) { return true }
-    let argvMentions = launched.reduce(0) { total, command in
+    // The words `rv why|test|explain` judges are a command it prints a
+    // verdict for (pack fix 4): a name there is no file anything opens.
+    let trustedRV = plainLine && rvHeadIsTrusted(raw)
+    let judged = trustedRV ? launched.filter(judgesWordsOnly) : []
+    var unjudged = raw
+    for command in judged {
+        for word in command.guardArgv.dropFirst(2) where word.isEmpty == false {
+            unjudged = unjudged.replacingOccurrences(of: word, with: " ")
+        }
+    }
+    let opening = launched.filter { trustedRV == false || judgesWordsOnly($0) == false }
+    let argvMentions = opening.reduce(0) { total, command in
         total + (command.argv.dropFirst() + command.assignments).reduce(0) { $0 + mentionCount($1) }
     }
-    guard mentionCount(raw) > 0 || argvMentions > 0 else { return false }
-    // No working directory (or no probe, `attachingMCPHostConfigGuard`):
-    // a relative name cannot be placed, so no name is known to be read only.
-    guard context.workingDirectory != nil else { return true }
+    guard mentionCount(unjudged) > 0 || argvMentions > 0 else { return false }
+    // No working directory (or no probe, `attachingMCPHostConfigGuard`): a
+    // relative name cannot be placed, so no copy is known to only read it.
+    // A known reader reads wherever the name is (pack fix 2, Chris 21 Dec
+    // 2026: reads of MCP config files run, edits stop).
+    let placed = context.workingDirectory != nil
     let copyIsPlain = launched.contains(where: mayShadowOrMoveCopy) == false && mayDefineCommands(raw) == false
     var unknown = false
     for command in launched {
@@ -152,13 +166,15 @@ func mcpHostConfigUnmodeledWrite(
         {
             return true
         }
-        switch classify(command) {
+        switch trustedRV && judgesWordsOnly(command) ? .reader : classify(command) {
         case .reader, .modeled:
             continue
         case .consumer:
             return true
         case .copy:
-            if named, copyIsPlain == false || plainCopyOnlyReads(command, guard: guarded, context: context) == false {
+            if named, placed == false || copyIsPlain == false
+                || plainCopyOnlyReads(command, guard: guarded, context: context) == false
+            {
                 return true
             }
         case .unknown:
@@ -405,6 +421,15 @@ private enum MCPCommandClass {
     case unknown
 }
 
+/// `rv why|test|explain '…'`, rv's own head plainly named: it prints a
+/// verdict for the words it is given and runs none of them (pack fix 4).
+private func judgesWordsOnly(_ command: LaunchedCommand) -> Bool {
+    guard command.headIsDynamic == false, command.assignments.isEmpty, isLiteralRVHead(command.head),
+          let sub = command.guardArgv.dropFirst().first
+    else { return false }
+    return isRVCommandReadingSubcommand(sub)
+}
+
 private func classify(_ command: LaunchedCommand) -> MCPCommandClass {
     // `LESSOPEN=… less`, `GIT_PAGER=… git log`, `PATH=… cp`: the
     // environment may make any program run code.
@@ -414,7 +439,9 @@ private func classify(_ command: LaunchedCommand) -> MCPCommandClass {
     if name == "git" { return gitClass(command) }
     if name == "find" {
         let acting = ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]
-        return operands.contains(where: acting.contains) ? .unknown : .reader
+        // `-exec ls -l {} +` only lists what it found (`findOnlyLists`).
+        guard operands.contains(where: acting.contains) else { return .reader }
+        return SecretPathGuard.findOnlyLists(operands) ? .reader : .unknown
     }
     if name == "rg", operands.contains(where: { $0 == "--pre" || $0.hasPrefix("--pre=") }) { return .unknown }
     if name == "less" || name == "more", operands.contains(where: lessRunsCode) { return .unknown }

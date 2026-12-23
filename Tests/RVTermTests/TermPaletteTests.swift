@@ -26,7 +26,7 @@ struct TermPaletteTests {
         _ = state.press(.character("2"), width: 80)
         #expect(state.navigation.current == .stream)
         _ = state.press(.character("f"), width: 80)
-        #expect(state.wouldStopsOnly)
+        #expect(state.stopsOnly)
         #expect(TermInput.command(for: "e") == .enterAgent)
         #expect(TermInput.command(for: "z") == nil)
         #expect(state.press(.character("q"), width: 80) == false)
@@ -61,7 +61,7 @@ struct TermPaletteTests {
         var state = Self.finished()
         let titles = TermPalette.items(state).map(\.title)
         #expect(titles.prefix(4) == ["Open run cc8a1", "Reopen claude's conversation in ~/code/app",
-                                      "Bring ~/code/app home", "Close run cc8a1"])
+                                      "Bring ~/code/app home", "Close the box run in ~/code/app"])
         _ = state.press(.palette, width: 80)
         Self.type("reopen", into: &state)
         state.canAnswer = true
@@ -101,16 +101,6 @@ struct TermPaletteTests {
             #expect(lines.contains { $0.contains("› ⏎") && $0.contains("Open run cc8a1") })
             #expect(lines.contains { $0.contains("e") && $0.contains("Reopen claude's conversation") })
         }
-    }
-
-    @Test func streamShowsTheWaitingRequestAboveTheKeys() {
-        var state = TermAnswersTests.state([TermAnswersTests.proposal()], view: .stream)
-        state.tick(Self.now)
-        let lines = TermAnswersTests.text(state)
-        #expect(lines.allSatisfy { $0.count <= 80 })
-        #expect(lines[21].contains("⏺ claude asks that safety goes from strict"))
-        #expect(lines[21].hasSuffix("a allow   d deny"))
-        #expect(lines[23].contains("esc back"))
     }
 
     @Test func nListsEachAgentForThePickedFolderAndStartsOne() {

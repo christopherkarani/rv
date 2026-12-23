@@ -128,7 +128,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: transfer,
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         #expect(result == .failure(.opened(.cancelled)))
     }
@@ -261,7 +261,7 @@ struct HTTPEgressTests {
         let receipt = try HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/a").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         ).get()
         #expect(receipt.status == 200)
         #expect(receipt.body == Data("hi-ok".utf8))
@@ -277,7 +277,7 @@ struct HTTPEgressTests {
         _ = try HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: first.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         ).get()
         let second = ScriptedTransfer(chunks: [
             .bytes(Data("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".utf8))
@@ -285,7 +285,7 @@ struct HTTPEgressTests {
         _ = try HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/next").destination,
             transfer: second.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         ).get()
         let written = String(decoding: second.written, as: UTF8.self)
         #expect(written.contains("Cookie") == false)
@@ -301,7 +301,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/start").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         guard case .failure(.opened(.redirect(let status, let location))) = result else {
             Issue.record("expected a redirect failure, got \(result)")
@@ -322,7 +322,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         guard case .failure(.opened(.redirect(_, let location))) = result else {
             Issue.record("expected redirect, got \(result)")
@@ -340,7 +340,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         #expect(result == .failure(.opened(.responseTooLarge)))
         #expect(script.reads == 1)
@@ -365,7 +365,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         #expect(result == .failure(.opened(.responseTooLarge)))
         #expect(script.stopped)
@@ -391,7 +391,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/").destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(5),
+            deadline: Date().addingTimeInterval(5), now: { Date() },
             shouldStop: gate.shouldStop
         )
         #expect(result == .failure(.opened(.cancelled)))
@@ -406,7 +406,7 @@ struct HTTPEgressTests {
         let result = HTTPExchange.perform(
             destination: destination,
             transfer: script.transfer(),
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         )
         #expect(result == .failure(.notOpened(.forbiddenDestination)))
         #expect(script.written.isEmpty)
@@ -423,7 +423,7 @@ struct HTTPEgressTests {
             action: .http(method: "GET", url: "https://example.com/")
         )
         let encoded = try RuntimeAdmissionCodec.encodeRequest(ok).get()
-        var body = encoded.dropFirst(4)
+        let body = encoded.dropFirst(4)
         let decoded = try RuntimeAdmissionCodec.decodeRequest(Data(body)).get()
         #expect(decoded.action == ok.action)
         let extra = Data(
@@ -448,14 +448,14 @@ struct HTTPEgressTests {
             }
         )
         #expect(decision.execute != nil)
-        #expect(decision.event.httpMethod == "GET")
-        #expect(decision.event.httpDestination == "https://example.com:443/a")
-        #expect(decision.event.httpAddress == "1.1.1.1")
-        #expect(decision.event.httpQueryPresent == true)
-        #expect(decision.event.httpDestination?.contains("secret") == false)
+        #expect(decision.event.http?.method == "GET")
+        #expect(decision.event.http?.destination == "https://example.com:443/a")
+        #expect(decision.event.http?.address == "1.1.1.1")
+        #expect(decision.event.http?.queryPresent == true)
+        #expect(decision.event.http?.destination.contains("secret") == false)
         #expect(decision.event.fingerprint?.contains("secret") == false)
         let sameID = frame
-        var bindingReplay: RuntimeChannelBinding? = binding
+        let bindingReplay: RuntimeChannelBinding? = binding
         _ = bindingReplay
         let replay = RuntimeAdmissionGate.submitLegacy(
             binding: &binding,
@@ -463,7 +463,7 @@ struct HTTPEgressTests {
         ) { fixture.propose($0) }
         #expect(replay.execute == nil)
         #expect(replay.response == .rejected(.replay))
-        var fresh: RuntimeChannelBinding? = fixture.binding
+        let fresh: RuntimeChannelBinding? = fixture.binding
         _ = fresh
         let repeatedID = RuntimeAdmissionGate.submitLegacy(
             binding: &binding,
@@ -524,7 +524,7 @@ struct HTTPEgressTests {
         let receipt = try HTTPExchange.perform(
             destination: try httpAction(url: "https://example.com/fixture").destination,
             transfer: transfer,
-            deadline: Date().addingTimeInterval(2)
+            deadline: Date().addingTimeInterval(2), now: { Date() }
         ).get()
         #expect(receipt.status == 204)
         #expect(receipt.body.isEmpty)

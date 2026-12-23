@@ -163,6 +163,8 @@ variables clients read, and optionally `binaries`. `rv secrets set NAME
 | `github` (`git`) | `https://github.com` | `github-clone` (no push) |
 | `npm` | `https://registry.npmjs.org` | `PUT /*`: publish one unscoped package |
 | `pypi` | `https://upload.pypi.org/legacy` | `POST /legacy/`: an upload |
+| `linear` | `https://api.linear.app` | `POST /graphql`: reads and writes look the same |
+| `notion`, `sentry`, `slack`, `twilio`, `sendgrid`, `elevenlabs`, `supabase` | the service API | the calls that only read; none that answer with another key |
 
 The profile is the ceiling. `--surface` must list surfaces the endpoint
 lists, and each `--allow` rule must fall inside one of its rules: methods a
@@ -1030,7 +1032,12 @@ makes the gateway sign instead:
   the AWS CLI resolves them. The output must be version 1 JSON with
   `AccessKeyId` and `SecretAccessKey`; `SessionToken` and `Expiration` are
   optional. Anything else fails the launch with a message that never quotes
-  the output. The two kinds only pair with each other.
+  the output. An `awsProfile` source pairs only with `awsSigV4` delivery.
+- `rv keys add aws` keeps a lasting key (`AKIA…`) instead: both halves are
+  one Keychain item under service `rv.secrets`, in that same version 1 JSON,
+  with `awsSigV4` delivery for the one service and region its owner picked.
+  No other source pairs with `awsSigV4`, and neither pairing is ever released
+  outside the gateway (`gatewayOnly`).
 - The cage gets `AWS_ACCESS_KEY_ID` set to a placeholder, a random
   `AWS_SECRET_ACCESS_KEY` that signs nothing upstream, `AWS_REGION`, and
   `endpointEnv` set to `http://127.0.0.1:<port>/s/<NAME>`. No

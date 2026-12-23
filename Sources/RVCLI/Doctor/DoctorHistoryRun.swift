@@ -40,13 +40,14 @@ enum DoctorHistoryRun {
     }
 
     /// Every story of the last week: rv's history, rvd's health log, and
-    /// the hook stops rvd caused for costs.
+    /// the hook stops rvd caused for costs (a command `rv observe on` let
+    /// run unchecked was no stop).
     static func stories(configDirectory: URL, home: String, now: Int64) -> [DoctorHistoryStory] {
         let events = DoctorHistoryLog.read(url: DoctorHistoryLog.url(configDirectory: configDirectory), now: now)
         let health = DoctorHistoryLog.ownedRead(healthLog(home: home), limit: 256 * 1024)
             .map { DoctorHealthLog.events(String(decoding: $0, as: UTF8.self), now: now) } ?? []
         let stops = HookMissNotes.read(url: HookMissNotes.url(configDirectory: configDirectory), now: now)
-            .filter { $0.kind != .untrusted }.map(\.at)
+            .filter { $0.kind != .untrusted && $0.reason != HookMissNote.observeRan }.map(\.at)
         return DoctorHistoryStories.stories(events + health, stops: stops)
     }
 

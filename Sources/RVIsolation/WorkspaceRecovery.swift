@@ -34,10 +34,6 @@ public struct WorkspaceRecoveryFault: Equatable, Sendable {
     }
 
     public var boundary: Boundary
-
-    public init(boundary: Boundary) {
-        self.boundary = boundary
-    }
 }
 
 public enum WorkspaceRecoveryAssessment: Equatable, Sendable {
@@ -144,6 +140,7 @@ enum WorkspaceRecovery {
 
 #if os(macOS)
 import Darwin
+import RVIsolationCore
 
 extension WorkspaceRecovery {
     /// Read-only classification. Does not kill, unmount, or create a workspace.
@@ -1021,11 +1018,11 @@ extension WorkspaceRecovery {
         original: String,
         identity: WorkspaceDurableIdentity
     ) -> Bool {
-        let parent = (original as NSString).deletingLastPathComponent
-        let savedParent = (identity.savedPath as NSString).deletingLastPathComponent
-        let savedName = (identity.savedPath as NSString).lastPathComponent
-        let quarantineParent = (identity.quarantinePath as NSString).deletingLastPathComponent
-        let quarantineName = (identity.quarantinePath as NSString).lastPathComponent
+        let parent = PathText.deletingLastComponent(original)
+        let savedParent = PathText.deletingLastComponent(identity.savedPath)
+        let savedName = PathText.lastComponent(identity.savedPath)
+        let quarantineParent = PathText.deletingLastComponent(identity.quarantinePath)
+        let quarantineName = PathText.lastComponent(identity.quarantinePath)
         return parent == savedParent
             && parent == quarantineParent
             && savedName.hasPrefix(".rv-saved-")

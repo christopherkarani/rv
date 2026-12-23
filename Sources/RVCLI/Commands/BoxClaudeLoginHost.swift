@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 
 /// The Mac side of Claude's own login in boxes (`BoxClaudeLogin`). Claude
@@ -69,7 +70,9 @@ enum BoxClaudeLoginHost {
         guard case .success(let configuration) = SecretsRun.configuration(environment),
             let definition = configuration.secret(named: BoxAgentLogin.claude.recipe.secretName), isHeldToken(definition)
         else { return .success(false) }
-        return SecretsRun.remove(name: definition.name, environment: environment).map { _ in true }
+        return SecretsRun.remove(
+            name: definition.name, environment: environment, by: .tightening("sign-in removed")
+        ).map { _ in true }
     }
 
     /// `rv auth claude logout`: the shared login and any token an earlier

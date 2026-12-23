@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 
 /// Claude's own exit lines, `Resume this session with:` and the
 /// `claude --resume <id>` under it, name a command that runs Claude unboxed
@@ -105,7 +106,7 @@ public struct ClaudeResumeHint: Sendable, Equatable {
     static func codexSession(_ line: Data) -> String? {
         let words = text(line).split(whereSeparator: \.isWhitespace).map(String.init)
         for index in words.indices.dropLast(2)
-        where (words[index] as NSString).lastPathComponent == "codex" && words[index + 1] == "resume" {
+        where PathText.lastComponent(words[index]) == "codex" && words[index + 1] == "resume" {
             let value = words[index + 2].trimmingCharacters(in: CharacterSet(charactersIn: "`'\".,"))
             if let id = UUID(uuidString: value) { return id.uuidString.lowercased() }
         }
@@ -123,7 +124,7 @@ public struct ClaudeResumeHint: Sendable, Equatable {
     /// The id in `claude … --resume <id>` (or `-r <id>`).
     static func resumedSession(_ line: Data) -> String? {
         let words = text(line).split(whereSeparator: \.isWhitespace).map(String.init)
-        guard words.contains(where: { ($0 as NSString).lastPathComponent == "claude" }) else { return nil }
+        guard words.contains(where: { PathText.lastComponent($0) == "claude" }) else { return nil }
         for (index, word) in words.enumerated() {
             let value: String?
             if word == "--resume" || word == "-r" {

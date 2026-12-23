@@ -1,4 +1,5 @@
 import Foundation
+import RVPolicy
 import RVDomain
 #if os(macOS)
 import Darwin
@@ -118,7 +119,7 @@ enum RuntimeSpawnFault: Equatable, Sendable {
 /// Prepared launch. Not established. Production construction is `prepare`.
 public struct IsolatedLaunchRequest: Sendable, Equatable {
     enum Launch: Sendable, Equatable {
-        case seatbelt(SeatbeltProfile)
+        case seatbelt(SealedSeatbeltProfile)
         case landlock(LandlockRuleset)
         case microvm(MicroVMProfile)
         case unsandboxed
@@ -147,7 +148,7 @@ public struct IsolatedLaunchRequest: Sendable, Equatable {
     /// where the spawn body resolves itself.
     let productive: ProductiveWorkspaceResolution?
 
-    var seatbeltProfile: SeatbeltProfile? {
+    var seatbeltProfile: SealedSeatbeltProfile? {
         switch launch {
         case .seatbelt(let profile):
             return profile
@@ -608,7 +609,7 @@ func resolveSeatbeltFacts(
     let agentBinDirectory = legacyAgentIntegration ? AgentBin.installedDirectory() : nil
     let agentBin: AgentBinResolution?
     if let directory = agentBinDirectory,
-        let home = ProcessInfo.processInfo.environment["HOME"]
+        let home = HomeDirectory.processEnvironment()["HOME"]
     {
         agentBin = AgentBin.resolve(
             binDirectory: directory, home: home, credentialDelivery: credentialDelivery
@@ -689,18 +690,17 @@ func compileSeatbeltRequest(
     if let agentBin = facts.agentBin {
         profile = profile.allowingAgentBin(agentBin)
     }
-    profile = profile.allowingProductiveWorkspace(facts.productive)
-    // Last on purpose: SBPL is last-match, so the control-path deny must
-    // follow every write allow above (ISO-06).
-    profile = profile.denyingWorkspaceControlPaths()
-    guard profile.workspacePath == facts.resolvedWorkspace else {
+    let sealed = profile
+        .allowingProductiveWorkspace(facts.productive)
+        .denyingWorkspaceControlPaths()
+    guard sealed.workspacePath == facts.resolvedWorkspace else {
         return .failure(.workspacePathUnresolvable)
     }
     guard
         let request = IsolatedLaunchRequest(
             plan: plan,
             command: command,
-            launch: .seatbelt(profile),
+            launch: .seatbelt(sealed),
             resources: facts.resources,
             productive: facts.productive,
             legacyAgentIntegration: legacyAgentIntegration,

@@ -49,6 +49,8 @@ struct KeeperActions {
     var stopHelpers: ([DoctorBoxHelper]) -> KeeperOutcome
     var restartJudge: () -> KeeperOutcome
     var detachVolume: (String) -> KeeperOutcome
+    var stopVMs: ([DoctorVMOn]) -> KeeperOutcome = { _ in .skipped }
+    var clearTestLeftovers: () -> KeeperOutcome = { .skipped }
 }
 
 /// `rv doctor --heal`: run doctor's checks, apply only the heals, write
@@ -83,6 +85,8 @@ enum KeeperRun {
             case .stopHelpers(let helpers): outcome = actions.stopHelpers(helpers)
             case .restartJudge: outcome = actions.restartJudge()
             case .detachVolume(let device): outcome = actions.detachVolume(device)
+            case .stopVMs(let vms): outcome = actions.stopVMs(vms)
+            case .clearTestLeftovers: outcome = actions.clearTestLeftovers()
             }
             results.append((item, outcome))
         }
@@ -93,7 +97,7 @@ enum KeeperRun {
     static func run(environment: [String: String] = CLIProcess.environment()) async -> Int32 {
         // Guardrail 8: an agent gets doctor's report, never its fixes.
         guard AgentHostMarkers.underAnAgent(in: environment) == false else {
-            CommandContext.writeStderr("rv: rv doctor --heal runs from rv's keeper, never inside an agent\n")
+            CommandContext.writeStderr(CLIErrorLine.text("rv doctor --heal runs from rv's keeper, never inside an agent"))
             return 2
         }
         alarm(hardStopSeconds)
@@ -110,8 +114,10 @@ enum KeeperRun {
             let model = outcome.model
         else { return 0 }
         let context = KeeperContext.live(home: home)
+        let left = leftBehind(home: home)
         let items = KeeperPlan.items(
-            model, remembered: context.remembered, offHosts: context.offHosts, stranded: strandedVolumes())
+            model, remembered: context.remembered, offHosts: context.offHosts, stranded: left.volumes,
+            testLeftovers: left.tests)
         let results = await apply(
             items, actions: live(home: home, client: client), timeLeft: { clock.now.duration(to: deadline) })
         let now = Int64(Date().timeIntervalSince1970)
@@ -131,14 +137,43 @@ enum KeeperRun {
             Date(timeIntervalSince1970: TimeInterval(a)), inSameDayAs: Date(timeIntervalSince1970: TimeInterval(b)))
     }
 
-    /// Box volumes mounted with no box (macOS).
-    static func strandedVolumes() -> [KeeperStrandedVolume] {
+    /// How long rv's own test leftovers stay before the keeper clears them.
+    static let testLeftoverAge: TimeInterval = 3_600
+
+    /// Box volumes mounted with no box, and how many folders rv's own tests
+    /// left; a test's volume counts only as the second (macOS).
+    static func leftBehind(home: HomeDirectory) -> (volumes: [KeeperStrandedVolume], tests: Int) {
         #if os(macOS)
-        BoxRun.strandedMounts().map { KeeperStrandedVolume(device: $0.device, restoresOnStart: $0.restoresOnStart) }
+        let stranded = BoxRun.strandedMounts()
+        let volumes = stranded.filter { BoxOwnTestFolder($0.folder) == nil }.map {
+            KeeperStrandedVolume(device: $0.device, restoresOnStart: $0.restoresOnStart)
+        }
+        let tests = testLeftovers(home: home, stranded: stranded)
+        return (volumes, Set(tests.boxes.map(\.project) + tests.mounts.map(\.folder)).count)
         #else
-        []
+        return ([], 0)
         #endif
     }
+
+    #if os(macOS)
+    /// What no test can still be using: its folder untouched for an hour.
+    private static func testLeftovers(
+        home: HomeDirectory, stranded: [StrandedBoxMount]
+    ) -> (boxes: [BoxListing], mounts: [StrandedBoxMount]) {
+        let now = Date()
+        let rows = BoxRows.rows(BoxRun.listings(home: home, memory: false), stranded: stranded, now: now)
+        guard case .leftovers(let boxes, let mounts)? = rows.last else { return ([], []) }
+        func isOld(_ folder: String) -> Bool {
+            guard let root = BoxOwnTestFolder(folder)?.root else { return false }
+            var info = stat()
+            guard lstat(root, &info) == 0 else { return false }
+            return now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > testLeftoverAge
+        }
+        // A few each hour: the run has `hardStopSeconds` for everything.
+        return (Array(boxes.filter { isOld($0.project) && now.timeIntervalSince($0.lastActive) > testLeftoverAge }.prefix(4)),
+                Array(mounts.filter { isOld($0.folder) }.prefix(4)))
+    }
+    #endif
 
     // MARK: - Live heals
 
@@ -172,6 +207,27 @@ enum KeeperRun {
             detachVolume: { device in
                 #if os(macOS)
                 return BoxTidyRun.detach(device) ? .healed : .failed("it is still in use")
+                #else
+                return .skipped
+                #endif
+            },
+            stopVMs: { vms in
+                #if os(macOS)
+                let left = vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace) == false }
+                return left.isEmpty ? .healed : .failed("a box VM is still on")
+                #else
+                return .skipped
+                #endif
+            },
+            clearTestLeftovers: {
+                #if os(macOS)
+                let left = testLeftovers(home: home, stranded: BoxRun.strandedMounts())
+                let outcome = BoxCloseRun.clear(
+                    left.boxes, left.mounts, now: Date(), configDirectory: DoctorHistoryRun.configDirectory(home: home))
+                // One a test still uses is not the person's to fix: the
+                // next run tries again.
+                if case .tidied = outcome { return .healed }
+                return .skipped
                 #else
                 return .skipped
                 #endif
@@ -212,6 +268,7 @@ enum KeeperRun {
             return .failed("rv couldn't read it back")
         }
         let proofs = await DoctorHookEntrypoints.prove(after, paths: layout, fileManager: env.fileManager)
+        HookProofTimes(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true)).record(proofs)
         guard proofs.first(where: { $0.host == host })?.isProved == true else {
             return .failed("put back, but it didn't pass the proof")
         }

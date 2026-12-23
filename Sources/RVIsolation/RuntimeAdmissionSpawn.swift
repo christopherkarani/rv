@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVFileStore
+import RVIsolationCore
 
 enum RuntimeAdmissionDescriptors {
     /// Child writes admission requests here. The handshake pipe stays on fd 3

@@ -318,8 +318,8 @@ struct RuntimeAdmissionIsolationTests {
         #expect(FileManager.default.fileExists(atPath: marker.path))
         // One allowed shell and one allowed GET. A second shell still fails.
         let attempted = evidence.snapshot().filter(\.executionAttempted)
-        let shells = attempted.filter { $0.httpMethod == nil }
-        let transfers = attempted.filter { $0.httpMethod != nil }
+        let shells = attempted.filter { $0.http?.method == nil }
+        let transfers = attempted.filter { $0.http?.method != nil }
         #expect(shells.count == 1)
         #expect(shells.first?.authorization == .allowed)
         #expect(shells.first?.result.wire == "exit:0")

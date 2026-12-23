@@ -90,21 +90,21 @@ public struct PolicyCeiling: Sendable, Equatable {
     /// Containment of the rules evaluation enforces (`deny`, `ask`) in one
     /// layer. Rules the document leaves out, and its `allow` rules (a no-op
     /// at evaluation), never exceed.
-    public func check(_ document: PolicyDocument) -> PolicyContainmentResult {
-        let enforced = document.typedRules(origin: .repo).filter { $0.verdict != .allow }
+    public func check(_ document: PolicyDocument, at now: Date) -> PolicyContainmentResult {
+        let enforced = document.typedRules(origin: .repo, at: now).filter { $0.verdict != .allow }
         return PolicyContainment.check(candidate: enforced, ceiling: typedRules)
     }
 
     /// The layer's `allow` rules against the ceiling. An exceeding witness
     /// here is advisory: evaluation ignores the allow and the ceiling holds.
-    public func advisory(_ document: PolicyDocument) -> PolicyContainmentResult {
-        let allows = document.typedRules(origin: .repo).filter { $0.verdict == .allow }
+    public func advisory(_ document: PolicyDocument, at now: Date) -> PolicyContainmentResult {
+        let allows = document.typedRules(origin: .repo, at: now).filter { $0.verdict == .allow }
         return PolicyContainment.check(candidate: allows, ceiling: typedRules)
     }
 
     /// Throws `exceeds` or `indeterminate` unless `document` is contained.
-    public func requireContained(_ document: PolicyDocument) throws {
-        switch check(document) {
+    public func requireContained(_ document: PolicyDocument, at now: Date) throws {
+        switch check(document, at: now) {
         case .contained:
             return
         case .exceeds(let witness):
@@ -175,7 +175,10 @@ public enum PolicyCeilingTOML {
                 schemaVersion = PolicyCeiling.currentSchemaVersion
             case "egress.hosts":
                 guard egressHosts == nil else { throw PolicyCeilingError.invalidFile }
-                guard let values = try? PolicyDocumentTOML.parseTOMLStringArray(raw) else {
+                let values: [String]
+                do {
+                    values = try PolicyDocumentTOML.parseTOMLStringArray(raw)
+                } catch {
                     throw PolicyCeilingError.invalidFile
                 }
                 egressHosts = try values.map(canonicalHostPattern)
@@ -231,7 +234,7 @@ public enum PolicyCeilingDiff {
                 lines.append("drops \(rule.verdict.rawValue) rule \(id) (\(predicate))")
                 continue
             }
-            if PolicyDiffRisk.restrictionRank(kept.verdict) < PolicyDiffRisk.restrictionRank(rule.verdict) {
+            if kept.verdict < rule.verdict {
                 lines.append("downgrades rule \(id) (\(predicate)) from \(rule.verdict.rawValue) to \(kept.verdict.rawValue)")
             }
         }
@@ -338,8 +341,11 @@ public struct PolicyCeilingStore: Sendable {
             return (.invalid, "unreadable")
         }
         guard let text else { return (.missing, ConfigChangeAudit.unset) }
-        guard let ceiling = try? PolicyCeilingTOML.parse(text) else { return (.invalid, Self.sha256(text)) }
-        return (.ceiling(ceiling), Self.sha256(text))
+        do {
+            return (.ceiling(try PolicyCeilingTOML.parse(text)), Self.sha256(text))
+        } catch {
+            return (.invalid, Self.sha256(text))
+        }
     }
 
     /// Records `config.changed` (`policy.ceiling`: prior and new content
@@ -353,7 +359,9 @@ public struct PolicyCeilingStore: Sendable {
     /// `PolicyWorkspace.replaceCeiling` is the one caller. Every write
     /// failure throws `writeFailed`; a failed rename after the append
     /// leaves one line for a ceiling that never took effect.
-    func commitLocked(_ ceiling: PolicyCeiling, recordedAt: Date) throws {
+    func commitLocked(
+        _ ceiling: PolicyCeiling, recordedAt: Date, by authority: borrowing ChangeAuthority
+    ) throws {
         let text = PolicyCeilingTOML.render(ceiling)
         guard text.utf8.count <= PolicyCeiling.maximumBytes else {
             throw PolicyCeilingError.writeFailed("ceiling.toml would be larger than 256 KiB; nothing was written")
@@ -375,7 +383,7 @@ public struct PolicyCeilingStore: Sendable {
                 "egress_hosts": ceiling.egressHosts.map { String($0.count) } ?? "unbounded",
             ],
             time: recordedAt)
-        try ConfigChangeAudit.commit(event, configDirectory: configDirectory) {
+        try ConfigChangeAudit.commit(event, by: authority, configDirectory: configDirectory) {
             try writeLocked(text: text, line: line)
         }
     }

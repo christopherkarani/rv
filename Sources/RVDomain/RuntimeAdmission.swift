@@ -222,61 +222,34 @@ public enum RuntimeAdmissionAuthorization: String, Sendable, Equatable, Codable 
     case executorFailed
 }
 
-/// Structured evidence for one admission attempt. Not the denial ledger.
-public struct RuntimeAdmissionEvent: Sendable, Equatable, Codable {
-    public var session: String?
-    public var requestID: String?
-    public var fingerprint: String?
-    public var authorization: RuntimeAdmissionAuthorization
-    public var executionAttempted: Bool
-    public var result: RuntimeAdmissionResult
-    /// Present for an HTTP attempt. The query string is not stored.
-    public var httpMethod: String?
-    public var httpDestination: String?
-    public var httpAddress: String?
-    public var httpQueryPresent: Bool?
-    public var httpStatus: Int?
-    /// Parent workspace RV recorded for this runtime. The agent does not supply it.
-    public var workspace: String?
-    /// Agent Instance this attempt was attributed to: the trusted context's
-    /// instance when one was presented, else the RV-held channel binding.
-    /// Descriptive only; possessing it grants nothing.
-    public var agentInstance: String?
-    /// Agent Definition of the presented trusted context, when any.
-    public var agentDefinition: String?
-    /// Unix seconds, stamped by the file writer so in-memory evidence stays comparable.
-    public var recordedAt: Double?
+/// What an HTTP admission attempt records: the request, never its query
+/// string, and the status once one came back. All of it or none of it: an
+/// event either is an HTTP attempt or is not.
+public struct RuntimeHTTPEvidence: Sendable, Equatable {
+    public var method: String
+    /// The query-stripped resource (`HTTPDestination.auditedResource`).
+    public var destination: String
+    public var address: String?
+    public var queryPresent: Bool
+    /// Set when a response (or a refused redirect) came back.
+    public var status: Int?
 
-    public init(
-        session: String?,
-        requestID: String?,
-        fingerprint: String?,
-        authorization: RuntimeAdmissionAuthorization,
-        executionAttempted: Bool,
-        result: RuntimeAdmissionResult,
-        httpMethod: String? = nil,
-        httpDestination: String? = nil,
-        httpAddress: String? = nil,
-        httpQueryPresent: Bool? = nil,
-        httpStatus: Int? = nil,
-        workspace: String? = nil,
-        agentInstance: String? = nil,
-        agentDefinition: String? = nil
-    ) {
-        self.session = session
-        self.requestID = requestID
-        self.fingerprint = fingerprint
-        self.authorization = authorization
-        self.executionAttempted = executionAttempted
-        self.result = result
-        self.httpMethod = httpMethod
-        self.httpDestination = httpDestination
-        self.httpAddress = httpAddress
-        self.httpQueryPresent = httpQueryPresent
-        self.httpStatus = httpStatus
-        self.workspace = workspace
-        self.agentInstance = agentInstance
-        self.agentDefinition = agentDefinition
+    public init(method: String, destination: String, address: String?, queryPresent: Bool, status: Int? = nil) {
+        self.method = method
+        self.destination = destination
+        self.address = address
+        self.queryPresent = queryPresent
+        self.status = status
+    }
+
+    /// The evidence an HTTP action carries; nil for any other action.
+    public init?(of action: ProposedAction) {
+        guard case .http(let http) = action else { return nil }
+        self.init(
+            method: http.method.rawValue,
+            destination: http.destination.auditedResource,
+            address: http.destination.address?.presentation,
+            queryPresent: http.destination.query != nil)
     }
 }
 
@@ -614,7 +587,7 @@ public enum RuntimeAdmissionGate {
         case .success(let proposed):
             action = proposed
         }
-        let http = httpAudit(of: action)
+        let http = RuntimeHTTPEvidence(of: action)
         let authorization = AgentAuthorization.decide(
             action: action,
             policy: policy
@@ -674,16 +647,6 @@ public enum RuntimeAdmissionGate {
         }
     }
 
-    private static func httpAudit(of action: ProposedAction) -> HTTPAuditStamp? {
-        guard case .http(let http) = action else { return nil }
-        return HTTPAuditStamp(
-            method: http.method.rawValue,
-            destination: http.destination.auditedResource,
-            address: http.destination.address?.presentation,
-            queryPresent: http.destination.query != nil
-        )
-    }
-
     /// Attributes the attempt to the presented principal only when the
     /// RV-held binding names that same instance (verified identity: the
     /// context matched the channel). A presented context the binding does
@@ -727,7 +690,7 @@ public enum RuntimeAdmissionGate {
         fingerprint: String?,
         outcome: RuntimeAdmissionOutcome,
         result: RuntimeAdmissionResult,
-        http: HTTPAuditStamp? = nil
+        http: RuntimeHTTPEvidence? = nil
     ) -> RuntimeAdmissionDecision {
         RuntimeAdmissionDecision(
             binding: binding,
@@ -739,21 +702,11 @@ public enum RuntimeAdmissionGate {
                 authorization: outcome.authorization,
                 executionAttempted: false,
                 result: result,
-                httpMethod: http?.method,
-                httpDestination: http?.destination,
-                httpAddress: http?.address,
-                httpQueryPresent: http?.queryPresent,
+                http: http,
                 workspace: binding?.session.workspaceSessionID.rawValue.uuidString
             )
         )
     }
-}
-
-private struct HTTPAuditStamp {
-    var method: String
-    var destination: String
-    var address: String?
-    var queryPresent: Bool
 }
 
 private extension Result {

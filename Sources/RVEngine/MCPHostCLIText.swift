@@ -262,11 +262,13 @@ private func judgedSpellingMayName(_ word: String, budget: inout SpellingBudget)
     return false
 }
 
-/// The heads `launchedCommandHeads` reports for `unscannableSegment`, which
+/// The heads `launchedCommandHeads` reports for `unscannableSegment` (and
+/// `unknownArithmeticSegment`), which
 /// the segment splitter puts in place of a segment it could not scan: a
 /// head still `{`/`(` that does not peel (`{claude,zzqx} mcp add`), or
 /// reserved-word stripping that never settled. That segment's words are gone.
-private let unscannedHeads: Set<String> = Set(launchedCommandHeads(unscannableSegment).map(\.head))
+private let unscannedHeads: Set<String> = Set(
+    (launchedCommandHeads(unscannableSegment) + launchedCommandHeads(unknownArithmeticSegment)).map(\.head))
 
 /// Whether `command` stands for a segment the splitter could not scan.
 func isUnscannedLaunch(_ command: LaunchedCommand) -> Bool {
@@ -534,13 +536,37 @@ private func decodedLayersMayName(_ text: String, _ test: (String) -> Bool) -> B
     for _ in 0..<HostTextReads.maxDepth + 2 {
         let plain = String(layer.filter { "'\"\\\n".contains($0) == false })
         for candidate in [plain, percentDecoded(plain)] {
-            if test(candidate.folding(options: .caseInsensitive, locale: nil)) { return true }
+            if test(droppingAgentScratch(candidate.folding(options: .caseInsensitive, locale: nil))) { return true }
         }
         let next = decodingAnsiCEscapes(layer)
         if next == layer { return false }
         layer = next
     }
     return true
+}
+
+/// `folded` with Claude Code's own scratch folder (`/tmp/claude-501/`,
+/// `/private/tmp/claude-501/`: the agent's per-user temp folder, in nearly
+/// every command it writes) spelled as a plain folder name: a path through
+/// it names no host CLI. Only the folder between `/tmp/` and the next `/`
+/// goes; a program in it (`/tmp/claude-501/x/claude mcp add`) still names
+/// one.
+func droppingAgentScratch(_ folded: String) -> String {
+    guard folded.contains("/tmp/claude-") else { return folded }
+    var out = ""
+    var rest = Substring(folded)
+    while let found = rest.range(of: "/tmp/claude-") {
+        let digits = rest[found.upperBound...].prefix(while: \.isASCII).prefix(while: \.isNumber)
+        let end = digits.endIndex
+        guard digits.isEmpty == false, end < rest.endIndex, rest[end] == "/" else {
+            out += rest[..<found.upperBound]
+            rest = rest[found.upperBound...]
+            continue
+        }
+        out += String(rest[..<found.lowerBound]) + "/tmp/scratch"
+        rest = rest[end...]
+    }
+    return out + rest
 }
 
 let hostMCPStems = ["claude", "code", "gemini", "cursor", "windsurf", "mcp", "smithery", "plugin", "config", "extensions"]

@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+@_spi(OwnerCheck) import RVHistory
 import RVPolicy
 import RVService
 import RVIPC
@@ -82,26 +83,26 @@ struct DaemonDownOwnerConfirmation: Sendable {
     }
 
     static let daemonDownNotice =
-        "rv: rvd is not running, so your password cannot be checked by rvd. Confirming locally instead."
+        "rvd is not running, so your password cannot be checked by rvd. Confirming locally instead."
 
     static func notATerminalMessage(_ action: Action) -> String {
-        "rv: \(action.summary) needs you at an interactive terminal while rvd is down "
+        "To \(action.summary), rv needs you at an interactive terminal while rvd is down "
             + "(stdin and stdout must both be a terminal). Run it yourself in a terminal, "
             + "or repair rvd with `rv setup`."
     }
 
     static func rejectedMessage(_ action: Action) -> String {
-        "rv: owner check failed or was cancelled; \(action.summary) was not done."
+        "Owner check failed or was cancelled; \(action.summary) was not done."
     }
 
     static func notConfirmedDownMessage(_ action: Action) -> String {
-        "rv: rvd did not answer but is not confirmed stopped (busy, slow, or failing its identity check), "
+        "rvd did not answer but is not confirmed stopped (busy, slow, or failing its identity check), "
             + "so \(action.summary) cannot be confirmed without it and was not done. "
             + "Retry; if it persists run `rv doctor` or `rv service restart`."
     }
 
     static func noLocalVerifierMessage(_ action: Action) -> String {
-        "rv: this account has no owner check that works without rvd (no login password or passcode, "
+        "This account has no owner check that works without rvd (no login password or passcode, "
             + "or no unix_chkpwd), so \(action.summary) was not done. Start rvd with `rv setup` and retry, "
             + "or remove rv by hand: its hooks, `~/.config/rv`, its service, and the rv files in ~/.local/bin."
     }
@@ -186,7 +187,7 @@ extension DaemonDownOwnerConfirmation {
         // answer fails `unix_chkpwd` and is refused; one `passwd -S` shows
         // locked is told so instead of being prompted.
         if let locked = OwnerAccountPassword.refusalIfLocked() {
-            FileHandle.standardError.write(Data("rv: \(locked)\n".utf8))
+            FileHandle.standardError.write(Data(CLIErrorLine.text(locked).utf8))
             return .unavailable
         }
         guard let password = OwnerConfirmation.readOwnerPassword(
@@ -210,8 +211,9 @@ extension CLIOwnerAuth {
     /// password on macOS) or, with rvd down, by the local confirmation.
     @discardableResult
     static func requireAuthenticatedOrLocalWhenDaemonDown(
-        reason: String, action: DaemonDownOwnerConfirmation.Action
-    ) async throws -> OwnerCheckedBy {
+        reason: String, action: DaemonDownOwnerConfirmation.Action,
+        beforeDaemonAsk: () -> Void = {}
+    ) async throws -> OwnerCheck {
         let seams: DaemonDownOwnerConfirmation.Seams
         if let context = CLIProcess.context {
             seams = context.daemonDownConfirmation ?? .daemonAssumedReachable
@@ -220,10 +222,12 @@ extension CLIOwnerAuth {
         }
         switch await DaemonDownOwnerConfirmation.decide(action, reason: reason, seams: seams) {
         case .useDaemonPath:
-            try await requireAuthenticated(reason: reason)
-            return .daemon
+            beforeDaemonAsk()
+            return OwnerCheck(approval: try await requireAuthenticated(reason: reason), by: .daemon)
         case .proceed:
-            return .localConfirmation
+            return OwnerCheck(
+                approval: OwnerApproval(checked: "owner (confirmed at the terminal while rvd was down)"),
+                by: .localConfirmation)
         case .refused(let message):
             seams.notice(message)
             throw AllowOnceAuthError.required
@@ -231,7 +235,13 @@ extension CLIOwnerAuth {
     }
 }
 
-/// How `requireAuthenticatedOrLocalWhenDaemonDown` checked the owner.
+/// The owner's approval and how `requireAuthenticatedOrLocalWhenDaemonDown`
+/// got it.
+struct OwnerCheck: ~Copyable, Sendable {
+    let approval: OwnerApproval
+    let by: OwnerCheckedBy
+}
+
 enum OwnerCheckedBy: Equatable, Sendable {
     case daemon
     case localConfirmation

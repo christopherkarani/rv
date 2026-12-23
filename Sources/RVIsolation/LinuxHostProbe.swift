@@ -18,34 +18,18 @@ import Glibc
 public enum LinuxHostProbe {
     public struct Reads: Sendable {
         /// The contents of a small file (`/proc/sys/...`), or nil.
-        public var file: @Sendable (String) -> String?
+        public let file: @Sendable (String) -> String?
         /// What opening `/dev/kvm` read-write did.
         public var openKVM: @Sendable () -> LinuxHostFacts.KVM
         /// Whether a path is an executable file.
         public var isExecutable: @Sendable (String) -> Bool
         /// `rv-isolation-exec --landlock-abi`'s output, or nil when the
         /// helper is missing or failed.
-        public var landlockReport: @Sendable () -> String?
+        public let landlockReport: @Sendable () -> String?
         /// Whether a caged `/bin/true` with a connector ran (the
         /// connector's own check passed).
-        public var connectorRuns: @Sendable () -> Bool
+        public var connectorRuns: @Sendable () -> Bool = { true }
         public var path: String
-
-        public init(
-            file: @escaping @Sendable (String) -> String?,
-            openKVM: @escaping @Sendable () -> LinuxHostFacts.KVM,
-            isExecutable: @escaping @Sendable (String) -> Bool,
-            landlockReport: @escaping @Sendable () -> String?,
-            connectorRuns: @escaping @Sendable () -> Bool = { true },
-            path: String
-        ) {
-            self.file = file
-            self.openKVM = openKVM
-            self.isExecutable = isExecutable
-            self.landlockReport = landlockReport
-            self.connectorRuns = connectorRuns
-            self.path = path
-        }
     }
 
     public static func facts(_ reads: Reads) -> LinuxHostFacts {

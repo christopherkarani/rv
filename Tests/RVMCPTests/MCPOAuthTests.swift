@@ -144,10 +144,56 @@ struct MCPOAuthTests {
         ]
     }
 
-    private func connect(_ flow: MCPOAuthFlow) -> String? {
+    private func outcome(_ flow: MCPOAuthFlow) -> Result<MCPOAuthTokens, MCPOAuthError> {
         let launch = MCPRemoteLaunch(server: "a", url: URL(string: "https://a.example/mcp")!)
-        guard case .failure(let error) = flow.connect(server: "a", launch: launch, clientID: nil, scope: nil) else { return nil }
-        return error.message
+        return flow.connect(server: "a", launch: launch, clientID: nil, scope: nil)
+    }
+
+    private func failure(_ flow: MCPOAuthFlow) -> MCPOAuthError? {
+        guard case .failure(let error) = outcome(flow) else { return nil }
+        return error
+    }
+
+    private func connect(_ flow: MCPOAuthFlow) -> String? { failure(flow)?.message }
+
+    /// Signs in at once, answering rv's redirect with `extra` added.
+    private func signingIn(_ answers: [String: MCPHTTPResponse], extra: String = "") -> MCPOAuthFlow {
+        flow(answers) { url in
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let value = { (name: String) in items.first { $0.name == name }?.value ?? "" }
+            followInBrowser(URL(string: value("redirect_uri") + "?code=c0de&state=" + value("state") + extra)!)
+        }
+    }
+
+    /// RevenueCat: `mcp.revenuecat.ai` is its own authorization server and
+    /// signs people in on `api.revenuecat.com` (Chris, 22 Dec 2026).
+    @Test func signInMayLiveOnAnotherHostThanItsMetadata() throws {
+        var answers = protected
+        answers["/token"] = json(200, #"{"access_token":"at","token_type":"Bearer","refresh_token":"rt"}"#)
+        for registration in ["https://auth.example/register", "https://api.example/register"] {
+            answers["/.well-known/oauth-authorization-server"] = json(200, #"{"issuer":"https://auth.example","authorization_endpoint":"https://api.example/authorize","token_endpoint":"https://api.example/token","registration_endpoint":"\#(registration)","code_challenge_methods_supported":["S256"]}"#)
+            #expect(try outcome(signingIn(answers)).get().tokenEndpoint.absoluteString == "https://api.example/token")
+        }
+    }
+
+    /// What RevenueCat published on 22 Dec 2026, scopes trimmed.
+    @Test func revenueCatsOwnMetadataIsAccepted() throws {
+        let issuer = try #require(URL(string: "https://mcp.revenuecat.ai"))
+        let answers = ["/.well-known/oauth-authorization-server": json(200, #"{"issuer":"https://mcp.revenuecat.ai","authorization_endpoint":"https://api.revenuecat.com/oauth2/authorize","token_endpoint":"https://api.revenuecat.com/oauth2/token","registration_endpoint":"https://api.revenuecat.com/oauth2/register","code_challenge_methods_supported":["S256","plain"]}"#)]
+        let found = try flow(answers).authorizationServer(issuer, server: issuer.appendingPathComponent("mcp")).get()
+        #expect(found.authorizationEndpoint.absoluteString == "https://api.revenuecat.com/oauth2/authorize")
+        #expect(found.sendsIssuer == false)
+    }
+
+    /// RFC 9207: the redirect names who answered, and rv checks it.
+    @Test func aRedirectFromAnotherAuthorizationServerStoresNothing() throws {
+        var answers = protected
+        answers["/token"] = json(200, #"{"access_token":"at","token_type":"Bearer"}"#)
+        #expect(throws: Never.self) { try outcome(signingIn(answers, extra: "&iss=https%3A%2F%2Fauth.example")).get() }
+        #expect(connect(signingIn(answers, extra: "&iss=https%3A%2F%2Fhonest.example"))?.contains("another authorization server") == true)
+
+        answers["/.well-known/oauth-authorization-server"] = json(200, #"{"issuer":"https://auth.example","authorization_endpoint":"https://auth.example/authorize","token_endpoint":"https://auth.example/token","registration_endpoint":"https://auth.example/register","code_challenge_methods_supported":["S256"],"authorization_response_iss_parameter_supported":true}"#)
+        #expect(connect(signingIn(answers))?.contains("does not name its authorization server") == true)
     }
 
     @Test func flowRefusesWhatTheSpecForbids() {
@@ -206,6 +252,25 @@ struct MCPOAuthTests {
         answers = protected
         answers["/.well-known/oauth-authorization-server"] = json(200, #"{"issuer":"https://auth.example","authorization_endpoint":"https://auth.example/authorize","token_endpoint":"https://evil.example/token","registration_endpoint":"https://evil.example/register","code_challenge_methods_supported":["S256"]}"#)
         #expect(connect(flow(answers))?.contains("token endpoint is not on the authorization server's origin") == true)
+
+        // Figma's shape: a sign-in page on one host, the code sent to another.
+        answers = protected
+        answers["/.well-known/oauth-authorization-server"] = json(200, #"{"issuer":"https://auth.example","authorization_endpoint":"https://www.example/authorize","token_endpoint":"https://auth.example/token","code_challenge_methods_supported":["S256"]}"#)
+        #expect(failure(flow(answers))?.cause == .splitSignIn(page: "www.example", sentTo: "auth.example"))
+
+        // A page on the server's own host with registration somewhere else.
+        answers = protected
+        answers["/.well-known/oauth-authorization-server"] = json(200, #"{"issuer":"https://auth.example","authorization_endpoint":"https://api.example/authorize","token_endpoint":"https://api.example/token","registration_endpoint":"https://evil.example/register","code_challenge_methods_supported":["S256"]}"#)
+        #expect(connect(flow(answers))?.contains("registration endpoint is not on") == true)
+
+        // Endpoints off the issuer still may not point at this machine.
+        answers = protected
+        answers["/.well-known/oauth-authorization-server"] = json(200, #"{"issuer":"https://auth.example","authorization_endpoint":"http://127.0.0.1:9/authorize","token_endpoint":"http://127.0.0.1:9/token","code_challenge_methods_supported":["S256"]}"#)
+        #expect(connect(flow(answers))?.contains("loopback but the MCP server is not") == true)
+
+        answers = protected
+        answers["/register"] = json(403, "{}")
+        #expect(failure(flow(answers))?.cause == .needsClientID)
 
         answers = protected
         answers["/.well-known/oauth-protected-resource/mcp"] = json(200, #"{"resource":"https://a.example/mcp","authorization_servers":["http://127.0.0.1:9"]}"#)

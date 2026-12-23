@@ -27,18 +27,37 @@ enum BoxClaudeMCPConfig {
     /// names a missing file (an empty server list when there is none).
     static func file(over home: BoxHomeStagingPlan, bridge: BoxMCPBridge.Endpoint?) -> BoxHomeFile? {
         var servers = home.file(".claude.json").map { macServers($0.contents) } ?? [:]
-        if let bridge {
-            for name in bridge.servers where BoxMCPBridge.isServerName(name) {
-                servers[name] = .object([
-                    "command": .string("python3"),
-                    "args": .array(BoxMCPBridge.standInArguments(name, bridge).map(JSONValue.string)),
-                ])
-            }
-        }
+        if let bridge { servers.merge(standIns(bridge)) { $1 } }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(JSONValue.object(["mcpServers": .object(servers)])) else { return nil }
         return BoxHomeFile(path: path, contents: data)
+    }
+
+    /// `.claude.json` with the stand-ins beside the user's servers, for the
+    /// Mac cage: its home is new every launch, so no file on the command
+    /// line is needed. Nil when the staged file does not read as an object.
+    static func state(over home: BoxHomeStagingPlan, bridge: BoxMCPBridge.Endpoint) -> BoxHomeFile? {
+        let path = ".claude.json"
+        guard let staged = home.file(path), case .object(var state)? = try? JSONDecoder().decode(JSONValue.self, from: staged.contents)
+        else { return nil }
+        var servers: [String: JSONValue] = [:]
+        if case .object(let own)? = state["mcpServers"] { servers = own }
+        state["mcpServers"] = .object(servers.merging(standIns(bridge)) { $1 })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(JSONValue.object(state))).map { BoxHomeFile(path: path, contents: $0) }
+    }
+
+    private static func standIns(_ bridge: BoxMCPBridge.Endpoint) -> [String: JSONValue] {
+        var servers: [String: JSONValue] = [:]
+        for name in bridge.servers where BoxMCPBridge.isServerName(name) {
+            servers[name] = .object([
+                "command": .string("python3"),
+                "args": .array(BoxMCPBridge.standInArguments(name, bridge).map(JSONValue.string)),
+            ])
+        }
+        return servers
     }
 
     /// The user servers of a staged (already filtered) `.claude.json`.

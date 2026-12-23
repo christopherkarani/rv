@@ -190,7 +190,8 @@ public enum SecretDelivery: Sendable, Equatable {
     case gateway(SecretGatewayBinding)
     /// Real value in the cage environment. Explicit opt-in; weaker.
     case environment
-    /// AWS SigV4 re-signing by the gateway. Requires an `awsProfile` source.
+    /// AWS SigV4 re-signing by the gateway. Requires an `awsProfile` source or
+    /// both halves of a key in rv's own store.
     case awsSigV4(AWSSigningBinding)
 }
 
@@ -250,13 +251,18 @@ public struct SecretsConfiguration: Sendable, Equatable {
     }
 }
 
-public enum SecretsConfigurationError: Error, Sendable, Equatable {
+public enum SecretsConfigurationError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case unreadable
     case unsafeFile(String)
     case oversized
     case invalid(String)
     /// The audit log could not record the change, so secrets.json was not written.
     case unrecorded
+    /// The change loosens and no owner approved it. Nothing was written.
+    case ownerNotAsked
 
     public var message: String {
         switch self {
@@ -265,6 +271,7 @@ public enum SecretsConfigurationError: Error, Sendable, Equatable {
         case .oversized: "secrets.json is larger than 256 KiB"
         case .invalid(let why): "secrets.json is invalid: \(why)"
         case .unrecorded: "the audit log could not record the change, so secrets.json was not written"
+        case .ownerNotAsked: "the change needs the owner, who was not asked, so secrets.json was not written"
         }
     }
 }

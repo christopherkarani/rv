@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVPolicy
+import RVTheme
 
 /// `rv pause 10m` (H4, v3 Everyday Magic "Pause, with a seatbelt."): the
 /// owner, at a terminal, with the owner check, watches every host instead
@@ -59,8 +60,7 @@ enum PauseRun {
     private static var next: String { CommandVocabulary.Glyph.next.rawValue }
     private static var rvGlyph: String { CommandVocabulary.Glyph.rv.rawValue }
 
-    /// Pauses for `seconds`. `authenticate` is the owner check (it returns
-    /// how the owner was checked, for the audit event); it runs only at a
+    /// Pauses for `seconds`. `authenticate` is the owner check; it runs only at a
     /// terminal and only after every refusal that needs no owner.
     static func pause(
         for seconds: TimeInterval,
@@ -68,15 +68,15 @@ enum PauseRun {
         requester: HostModeRequester,
         now: () -> Date = Date.init,
         timeZone: TimeZone = .current,
-        authenticate: (String) async throws -> String
+        authenticate: (String) async throws -> OwnerApproval
     ) async -> SetupOutcome {
         do {
             try SetupRun.requireInstalledCopy(env)
         } catch {
-            return failure("rv pause failed: run the installed rv (\(env.rvPath)), not this copy\n", exitCode: EX_USAGE)
+            return failure(CLIErrorLine.text("rv was not paused: run the installed rv (\(env.rvPath)), not this copy"), exitCode: EX_USAGE)
         }
         if env.managedEnforce(env.home) {
-            return failure("rv pause failed: organization policy keeps rv guarding this Mac\n", exitCode: EX_NOPERM)
+            return failure(CLIErrorLine.text("Organization policy keeps rv guarding this Mac, so it was not paused"), exitCode: EX_NOPERM)
         }
         guard requester.atTerminal else {
             return failure(
@@ -86,21 +86,19 @@ enum PauseRun {
         let store = HostModeStore(configDirectory: RVPolicyPaths.configDirectory(home: env.home))
         // Refuse a file no writer may rewrite before asking the owner.
         guard store.readGuardConfig() != nil else {
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv pause failed"), exitCode: ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         }
-        let authorization: String
+        let approval: OwnerApproval
         do {
-            authorization = try await authenticate("pause rv for \(spoken(seconds))")
+            approval = try await authenticate("pause rv for \(spoken(seconds))")
         } catch {
-            return failure("rv pause failed: device-owner authentication required; rv was not paused\n", exitCode: EX_NOPERM)
+            return failure(CLIErrorLine.text("Device-owner authentication required; rv was not paused"), exitCode: EX_NOPERM)
         }
         // The window starts after the owner answered, so a slow prompt
         // never eats into the pause.
         let window = GuardWindow(startingAt: now(), lasting: seconds)
         do {
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try store.savePause(window)
-            }
+            try store.savePause(window, by: .owner(approval))
         } catch {
             return writeFailure(error)
         }
@@ -116,7 +114,11 @@ enum PauseRun {
 
     /// Bare `rv pause`: a question, not a change. The countdown while
     /// paused, else that rv is guarding.
-    static func status(_ env: SetupEnvironment, json: Bool, now: Date = Date(), timeZone: TimeZone = .current) -> SetupOutcome {
+    static func status(
+        _ env: SetupEnvironment, json: Bool, now: Date = Date(), timeZone: TimeZone = .current,
+        ink: Ink = Ink(colorOffPalette), width: Int = 80
+    ) -> SetupOutcome {
+        let word = CommandVocabulary.Command.pause.rawValue
         let config = GuardConfig.read(home: env.home)
         let open = config.activePause(at: now)
         if json {
@@ -124,20 +126,29 @@ enum PauseRun {
             return SetupOutcome(stdout: ((try? RobotJSON.encode(document)) ?? "") + "\n", exitCode: 0)
         }
         if let open {
-            return SetupOutcome(
-                stdout: pausedLine(open, now: now, timeZone: timeZone) + "\n"
-                    + "  rv comes back on its own. To come back now:\n"
-                    + "\(next) \(endCommand)\n",
-                exitCode: 0)
+            let until = ClockText.hourMinute(open.until, timeZone: timeZone)
+            let screen = Screen([
+                .header(word, pill: .watching, right: "until \(until) · " + ClockText.minutesLeft(open.secondsLeft(at: now))),
+                .gap,
+                .result(.watching, "Paused until \(until). rv comes back on its own."),
+                .gap,
+                .next("Come back now", command: endCommand),
+            ])
+            return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
         }
+        let standing = env.observing.isMachineWide ? "rv is observing" : "rv is guarding"
         if let ended = config.pause, ended.until <= now, ended.isOpen(at: ended.from, limit: GuardWindow.pauseLimit) {
-            return SetupOutcome(
-                stdout: "\(rvGlyph) rv is back. It was paused until \(ClockText.hourMinute(ended.until, timeZone: timeZone)).\n",
-                exitCode: 0)
+            let screen = Screen([
+                .header(word, pill: .off, right: standing), .gap,
+                .result(.done, "rv is back. It was paused until \(ClockText.hourMinute(ended.until, timeZone: timeZone))."),
+            ])
+            return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
         }
-        return SetupOutcome(
-            stdout: "\(rvGlyph) rv is guarding.\n  To pause it for ten minutes, you type:\n\(next) \(pauseCommand)\n",
-            exitCode: 0)
+        let screen = Screen([
+            .header(word, pill: .off, right: standing), .gap,
+            .next("Pause it for ten minutes", command: pauseCommand, owner: true),
+        ])
+        return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
     }
 
     /// `rv pause --end`: back now. A tightening, so no owner check; any
@@ -146,15 +157,13 @@ enum PauseRun {
         let back = (try? RobotJSON.encode(StatusDocument(paused: false))).map { $0 + "\n" } ?? ""
         let store = HostModeStore(configDirectory: RVPolicyPaths.configDirectory(home: env.home))
         guard let config = store.readGuardConfig() else {
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv pause failed"), exitCode: ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         }
         guard config.pause != nil else {
             return SetupOutcome(stdout: json ? back : "\(rvGlyph) rv is guarding.\n", exitCode: 0)
         }
         do {
-            try ConfigChangeAudit.$authorization.withValue(nil) {
-                try store.clearPause()
-            }
+            try store.clearPause()
         } catch {
             return writeFailure(error)
         }
@@ -165,11 +174,11 @@ enum PauseRun {
     private static func writeFailure(_ error: Error) -> SetupOutcome {
         switch error {
         case OwnerConfigWriteError.unreadable:
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv pause failed"), exitCode: ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         case let unrecorded as ConfigChangeUnrecorded:
-            return failure(ConfigChangeRefusal.message(command: "pause", unrecorded), exitCode: ConfigChangeRefusal.exitCode)
+            return failure(ConfigChangeRefusal.message(command: "pause", unrecorded), exitCode: ConfigChangeRefusal.exitCode(unrecorded.reason))
         default:
-            return failure("rv pause failed: unable to write config.json\n", exitCode: EX_CANTCREAT)
+            return failure(CLIErrorLine.text("rv could not write config.json, so it was not paused"), exitCode: EX_CANTCREAT)
         }
     }
 

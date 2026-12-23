@@ -188,13 +188,14 @@ func claudeDecode_fileToolsExtractPath(_ file: String, kind: FileToolKind, path:
     #expect(parsed.permissionDecisionReason == resetHardAgentText)
     #expect(parsed.systemMessage != parsed.permissionDecisionReason)
     #expect(parsed.systemMessage.hasPrefix("Error:") == false)
-    #expect(parsed.systemMessage.components(separatedBy: "✕ Stopped").count == 2)
-    #expect(parsed.permissionDecisionReason.contains("✕") == false)
+    #expect(parsed.systemMessage.components(separatedBy: "✕ rv stopped this").count == 2)
+    // The agent reads the same card head, then one sentence.
+    #expect(parsed.permissionDecisionReason.hasPrefix("✕ rv stopped this · "))
     assertHookDenyHasNoBypassOrEssay(wire.stdout)
 }
 
 @Test func claudeEncodeDeny_indeterminateUsesPlanSentence() throws {
-    let wire = codec.encodeDeny(reason: incompleteEvalSentence, rule: nil, next: .none)
+    let wire = codec.encodeDeny(reason: incompleteEvalSentence, rule: nil)
     let expected = try claudeExpected("deny-indeterminate-oversize")
     #expect(wire.stdout == expected.stdout)
     #expect(wire.exitCode == expected.exit)
@@ -206,8 +207,7 @@ func claudeDecode_fileToolsExtractPath(_ file: String, kind: FileToolKind, path:
 @Test func claudeEncodeDeny_withRuleStillClaudeDenyEnvelope() throws {
     let wire = codec.encodeDeny(
         reason: hostDenyLine(command: resetHard, deny: Deny(ruleID: resetHardMatch.ruleID, reason: resetHardMatch.reason)),
-        rule: resetHardMatch.ruleID,
-        next: .ttyHint
+        rule: resetHardMatch.ruleID
     )
     #expect(wire.exitCode == 0)
     #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))

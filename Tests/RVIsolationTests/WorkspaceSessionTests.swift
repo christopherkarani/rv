@@ -676,7 +676,7 @@ private func fileMode(_ path: String) -> mode_t? {
 /// can: from a trusted definition. Raw strings are unrepresentable.
 private func stagingTag(_ tag: String) -> DefinitionStagingTag {
     DefinitionStagingTag(AgentDefinition(
-        id: AgentDefinitionID(rawValue: "test"),
+        id: AgentDefinitionID(unchecked: "test"),
         displayName: "Test",
         blurb: "",
         executableRequirement: ExecutableRequirement(allowsUnsigned: true),

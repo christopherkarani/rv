@@ -5,6 +5,7 @@ import RVDomain
 import RVPolicy
 import RVTerm
 @testable import RVCLI
+import RVHistory
 
 /// H4 `rv pause 10m`: owner check, a visible countdown, back on its own,
 /// and never by an agent.
@@ -23,10 +24,10 @@ struct PauseCommandTests {
             self.allow = allow
         }
 
-        func check(_ summary: String) async throws -> String {
+        func check(_ summary: String) async throws -> OwnerApproval {
             summaries.append(summary)
             guard allow else { throw AllowOnceAuthError.required }
-            return OwnerConfirmation.testAuthorization
+            return OwnerApproval.test
         }
     }
 
@@ -84,7 +85,7 @@ struct PauseCommandTests {
                     authenticate: { try await CLIOwnerAuth.requireAuthenticated(reason: $0) })
             }
             #expect(outcome.exitCode == 77)
-            #expect(outcome.stderr == "rv pause failed: device-owner authentication required; rv was not paused\n")
+            #expect(outcome.stderr == "✕ Device-owner authentication required; rv was not paused.\n")
             #expect(store(home).readGuardConfig()?.pause == nil)
         }
     }
@@ -102,15 +103,17 @@ struct PauseCommandTests {
                 ◐ Paused until 14:22.
                   still stopped   rm -rf ~ and /, secret files (.env, keys), rv's own files
                   rv comes back on its own. To come back now:
-                → rv pause --end
+                > rv pause --end
 
                 """)
 
             let during = PauseRun.status(environment, json: false, now: Self.t0.addingTimeInterval(121), timeZone: Self.utc)
             #expect(during.stdout == """
-                ◐ Paused until 14:22 · 8 min left
-                  rv comes back on its own. To come back now:
-                → rv pause --end
+                ◆ rv pause · watching · until 14:22 · 8 min left
+
+                ◐ Paused until 14:22. rv comes back on its own.
+
+                > Come back now: rv pause --end
 
                 """)
             let json = PauseRun.status(environment, json: true, now: Self.t0.addingTimeInterval(121))
@@ -130,7 +133,7 @@ struct PauseCommandTests {
             let back = Self.t0.addingTimeInterval(600)
             #expect(GuardModeResolution.resolve(config, host: .claude, environment: [:], now: back) == .enforce)
             #expect(PauseRun.status(environment, json: false, now: back, timeZone: Self.utc).stdout
-                == "◆ rv is back. It was paused until 14:22.\n")
+                == "◆ rv pause · off · rv is guarding\n\n✓ rv is back. It was paused until 14:22.\n")
             #expect(PauseRun.status(environment, json: true, now: back).stdout
                 == #"{"paused":false,"schema":"rv.pause.v1"}"# + "\n")
         }
@@ -204,9 +207,9 @@ struct PauseCommandTests {
             #expect(endJSON.stdout == #"{"paused":false,"schema":"rv.pause.v1"}"# + "\n")
             #expect(store(home).readGuardConfig()?.pause == nil)
             #expect(PauseRun.status(environment, json: false, now: Self.t0).stdout == """
-                ◆ rv is guarding.
-                  To pause it for ten minutes, you type:
-                → rv pause 10m
+                ◆ rv pause · off · rv is guarding
+
+                > Pause it for ten minutes: rv pause 10m · you, with Touch ID
 
                 """)
         }
@@ -220,7 +223,7 @@ struct PauseCommandTests {
             let outcome = await PauseRun.pause(
                 for: 600, env: environment, requester: Self.owner, now: { Self.t0 }, authenticate: probe.check)
             #expect(outcome.exitCode == 77)
-            #expect(outcome.stderr == "rv pause failed: organization policy keeps rv guarding this Mac\n")
+            #expect(outcome.stderr == "✕ Organization policy keeps rv guarding this Mac, so it was not paused.\n")
             #expect(probe.summaries.isEmpty)
             #expect(store(home).readGuardConfig()?.pause == nil)
         }
@@ -236,7 +239,7 @@ struct PauseCommandTests {
             let outcome = await PauseRun.pause(
                 for: 600, env: environment, requester: Self.owner, now: { Self.t0 }, authenticate: probe.check)
             #expect(outcome.exitCode == EX_DATAERR)
-            #expect(outcome.stderr.hasPrefix("rv pause failed: config.json cannot be rewritten safely"))
+            #expect(outcome.stderr.hasPrefix("✕ config.json cannot be rewritten safely"))
             #expect(probe.summaries.isEmpty)
             #expect(try Data(contentsOf: file) == text)
         }

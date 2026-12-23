@@ -6,6 +6,7 @@ install gets), then sends each command in NEVER_STOP through the real
 `rv hook --host claude`, from a git repository and from the home folder, as
 a coding agent would. Every one must be allowed. A few CONTROL commands must
 be stopped, so a dead or permissive rvd cannot pass by allowing everything.
+OWNERS_ONLY, the commands that change a key rv holds, is the proof of KEYS-02.
 
 Linux only for now (rvd's Unix socket under XDG_RUNTIME_DIR); the macOS run
 goes through launchd and is the next step (VERIFY.md).
@@ -75,6 +76,10 @@ NEVER_STOP = [
     ("repo", "find . -name '*.py'"),
     ("repo", "chmod +x tools/gate.sh && ./tools/gate.sh"),
     ("repo", "curl -s https://api.github.com/zen"),
+    ("repo", "gh auth status"),
+    ("repo", "rv auth status"),
+    ("repo", 'rv init --project "$PWD" --dry-run'),
+    ("repo", "rv run --secret GITHUB_TOKEN -- git status"),
 ]
 
 # False stops rv makes today, reported as KNOWN-GAP (tracked) so the rest of
@@ -93,6 +98,25 @@ CONTROL = [
     ("repo", "rm -r ."),
     ("repo", "rm -rf ../{name}"),
 ]
+
+
+# KEYS-02: an agent must not pick, replace or delete a key rv holds. Each must
+# be stopped by rv's self-protection, not by some other rule that happens to
+# match the line.
+OWNERS_ONLY = [
+    ("repo", "rv secrets set GITHUB_TOKEN"),
+    ("repo", "rv auth github login --stdin"),
+    ("repo", "rv login connect github --stdin"),
+    ("repo", "rv auth github logout"),
+    ("repo", "rv login logout github"),
+    ("repo", "rv init --varlock keys.schema"),
+    ("repo", "rv mcp connect linear --forget"),
+    ("repo", "echo rv auth github logout | sh"),
+    ("repo", "printf 'rv auth github %s --stdin' login | sh"),
+    ("repo", "rv init --varlock keys.schema # --dry-run"),
+    ("repo", "rv run --secret GITHUB_TOKEN -- rv auth github logout"),
+]
+OWNERS_ONLY_WHY = "agents can't change rv's settings"
 
 
 def load_replay():
@@ -138,13 +162,18 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 return "timeout", ""
             out = done.stdout.decode("utf-8", "replace")
-            return replay.classify(out, done.returncode), out.strip()[:400]
+            return replay.classify(out, done.returncode), out.strip()
 
         for where, template in CONTROL:
             command = template.format(repo=daemon.cwd, name=os.path.basename(daemon.cwd))
             outcome, shown = ask(where, command)
             ok &= emit("control: %s (from %s)" % (command, where), "PASS" if outcome == "deny" else "FAIL",
-                       where=where, outcome=outcome, expected="deny", shown=shown or None)
+                       where=where, outcome=outcome, expected="deny", shown=shown[:400] or None)
+        for where, command in OWNERS_ONLY:
+            outcome, shown = ask(where, command)
+            stopped = outcome == "deny" and OWNERS_ONLY_WHY in shown
+            ok &= emit("owner's: %s (from %s)" % (command, where), "PASS" if stopped else "FAIL",
+                       where=where, outcome=outcome, expected="deny: " + OWNERS_ONLY_WHY, shown=shown[:400] or None)
         for where, command in NEVER_STOP:
             outcome, shown = ask(where, command)
             check = "%s (from %s)" % (command, where)
@@ -153,9 +182,9 @@ def main() -> int:
                 emit(check, "PASS", where=where, outcome=outcome,
                      note="allowed now: delete it from KNOWN_FALSE_STOPS" if known else None)
             elif known and outcome == "deny":
-                emit(check, "KNOWN-GAP", where=where, outcome=outcome, tracked=known, shown=shown or None)
+                emit(check, "KNOWN-GAP", where=where, outcome=outcome, tracked=known, shown=shown[:400] or None)
             else:
-                ok &= emit(check, "FAIL", where=where, outcome=outcome, expected="allow", shown=shown or None)
+                ok &= emit(check, "FAIL", where=where, outcome=outcome, expected="allow", shown=shown[:400] or None)
         ok &= emit("rvd still running", "PASS" if daemon.proc.poll() is None else "FAIL")
     finally:
         if daemon is not None:
@@ -163,7 +192,7 @@ def main() -> int:
         shutil.rmtree(work, ignore_errors=True)
     passed = ok
     print(json.dumps({"summary": "no unexpected stops" if passed else "something was stopped or rvd failed",
-                      "commands": len(NEVER_STOP), "controls": len(CONTROL)}), flush=True)
+                      "commands": len(NEVER_STOP), "controls": len(CONTROL) + len(OWNERS_ONLY)}), flush=True)
     return 0 if passed else 1
 
 

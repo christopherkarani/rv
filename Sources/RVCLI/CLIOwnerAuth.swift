@@ -1,4 +1,5 @@
 import Foundation
+@_spi(OwnerCheck) import RVHistory
 import RVIPC
 
 #if canImport(LocalAuthentication)
@@ -33,25 +34,25 @@ enum CLIOwnerAuth {
     /// macOS: runs LocalAuthentication. Linux: the owner's login password,
     /// verified by rvd (`OwnerConfirmation`), never just read and trusted
     /// here: a password this process merely reads proves nothing.
-    /// Returns how the owner was checked, for the change's audit event.
+    /// Returns the owner's approval, which the change's store asks for.
     @discardableResult
-    static func requireAuthenticated(reason: String) async throws -> String {
+    static func requireAuthenticated(reason: String) async throws -> OwnerApproval {
         if let context = CLIProcess.context {
             guard context.ownerAuthOutcome == .authenticated else {
                 throw AllowOnceAuthError.required
             }
-            return OwnerConfirmation.testAuthorization
+            return OwnerApproval(checked: OwnerConfirmation.testAuthorization)
         }
         #if canImport(LocalAuthentication)
         guard await liveOutcome(reason: reason) == .authenticated else {
             throw AllowOnceAuthError.required
         }
-        return "owner (Touch ID or password)"
+        return OwnerApproval(checked: "owner (Touch ID or password)")
         #else
         do {
             return try await OwnerConfirmation.check(reason)
         } catch {
-            CommandContext.writeStderr("\(error)\n")
+            CommandContext.writeStderr(OwnerConfirmation.refusalText(error))
             throw AllowOnceAuthError.required
         }
         #endif
@@ -83,14 +84,14 @@ enum CLIOwnerAuth {
     }
 
     static let mintPromptNotice =
-        "rv allow-once mint: approve only the Touch ID or password prompt that names this exact command "
-        + "(\"pre-arm a code to allow once …\"); decline any other"
+        "Approve only the Touch ID or password prompt that names this exact command "
+        + "(\"pre-arm a code to allow once …\"); decline any other."
 
     /// The agent holds the code too and can raise rvd's prompt itself, so
     /// the owner is told which prompt is theirs.
     static func redeemPromptNotice(code: String) -> String {
-        "rv allow-once: approve only the Touch ID or password prompt for code \(code) "
-            + "(it names the full command); decline any other"
+        "Approve only the Touch ID or password prompt for code \(code) "
+            + "(it names the full command); decline any other."
     }
 
     /// Owner proof for allow-once redeem on Linux, asked for once rvd has
@@ -109,7 +110,7 @@ enum CLIOwnerAuth {
         return nil
         #else
         if let locked = OwnerConfirmation.refusalIfAccountLocked() {
-            FileHandle.standardError.write(Data("rv: \(locked)\n".utf8))
+            FileHandle.standardError.write(Data(CLIErrorLine.text(locked).utf8))
             throw AllowOnceAuthError.required
         }
         guard let password = OwnerConfirmation.ownerPasswordForRvd(

@@ -96,7 +96,8 @@ package struct OwnerPromptCallers: Sendable {
     /// rvd's own signing identity, from its running code.
     private static func runningIdentity() -> PeerCodeIdentity? {
         var code: SecCode?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+        // unsafe: `&` passes pointers to locals (`code`) that outlive the call.
+        guard unsafe SecCodeCopySelf([], &code) == errSecSuccess, let code,
               let evidence = try? MacOSPeerCodeVerifier.capture(
                 code: code, processID: getpid(), effectiveUserID: geteuid())
         else { return nil }

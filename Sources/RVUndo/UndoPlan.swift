@@ -69,10 +69,17 @@ public struct UndoRequest: Sendable, Equatable {
     /// time spent before the keep starts counts). Nil: `budget` from when
     /// the keep starts.
     public var deadline: ContinuousClock.Instant?
+    /// Set when rv could not read the command (`LeanStops.cantCheck`): what
+    /// it may change. A `gitWorkingTree` or `gitUntracked` copy then also
+    /// covers, or names in a note, what git leaves out (ignored files,
+    /// submodules), and is counted apart in the store: such commands run
+    /// all day and must not push out copies kept before a destructive one.
+    public var unread: UnreadWrites?
 
     public init(
         target: UndoTarget, cwd: String, command: String, host: String, reason: UndoReason,
-        budget: Duration = UndoLimits.defaultBudget, deadline: ContinuousClock.Instant? = nil
+        budget: Duration = UndoLimits.defaultBudget, deadline: ContinuousClock.Instant? = nil,
+        unread: UnreadWrites? = nil
     ) {
         self.target = target
         self.cwd = cwd
@@ -81,13 +88,14 @@ public struct UndoRequest: Sendable, Equatable {
         self.reason = reason
         self.budget = budget
         self.deadline = deadline
+        self.unread = unread
     }
 
     /// What is asked, not when: two requests for the same copy are equal
     /// whenever they were made.
     public static func == (lhs: UndoRequest, rhs: UndoRequest) -> Bool {
         lhs.target == rhs.target && lhs.cwd == rhs.cwd && lhs.command == rhs.command && lhs.host == rhs.host
-            && lhs.reason == rhs.reason && lhs.budget == rhs.budget
+            && lhs.reason == rhs.reason && lhs.budget == rhs.budget && lhs.unread == rhs.unread
     }
 }
 
@@ -105,6 +113,10 @@ public enum UndoLimits {
     /// go first.
     public static let storeMaxCopies = 50
     public static let storeMaxBytes: UInt64 = 2 * 1024 * 1024 * 1024
+    /// The same, apart, for copies kept before commands rv cannot read:
+    /// two a command.
+    public static let unreadMaxCopies = 20
+    public static let unreadMaxBytes: UInt64 = 512 * 1024 * 1024
     /// Free space a copy must leave on the disk.
     public static let freeSpaceFloor: UInt64 = 1024 * 1024 * 1024
     /// The longest a copy may take on the hook path.
@@ -141,7 +153,7 @@ public enum UndoPlan {
             guard isOutside(destination), let into = path(for: destination, cwd: cwd) else { return nil }
             paths = [into]
             for source in sources {
-                let name = (UndoPlan.lexicallyNormalized(source.apparent) as NSString).lastPathComponent
+                let name = PathText.lastComponent(UndoPlan.lexicallyNormalized(source.apparent))
                 guard name.isEmpty == false, name != "/", name.contains("$") == false else { continue }
                 paths.append(UndoPath(path: into.path == "/" ? "/" + name : into.path + "/" + name, isSecret: into.isSecret))
             }

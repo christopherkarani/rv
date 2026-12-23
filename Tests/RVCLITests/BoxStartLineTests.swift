@@ -1,6 +1,7 @@
 import Foundation
 import RVIsolation
 import RVMCP
+import RVTheme
 import Testing
 @testable import RVCLI
 import RVTheme
@@ -45,7 +46,7 @@ struct BoxStartLineTests {
         let text = BoxStartLine.text(
             summary, wall: .linux, keys: 3, seconds: 0.62, firstStart: true, next: nil, palette: plain)
         #expect(text == """
-            ◆ rv claude ~/code/app
+            ◆ rv claude · ~/code/app
             ✓ Box       micro-VM [0.6s]
             ✓ Keys      OPENAI_API_KEY, 2 project keys as stand-ins
             ✓ MCP       wax, linear, gh through rv
@@ -62,7 +63,7 @@ struct BoxStartLineTests {
         let text = BoxStartLine.text(
             summary, wall: .cage, keys: 0, seconds: 14.2, firstStart: false, next: nil, palette: plain)
         #expect(text == """
-            ◆ rv codex ~/mono
+            ◆ rv codex · ~/mono
             ✓ Box       Mac cage [14s]
               Ready. rv undo rewinds a turn
 
@@ -81,7 +82,7 @@ struct BoxStartLineTests {
         #expect(text.contains("rv undo can't take back pushes, API calls or uploads"))
         #expect(BoxStartLine.text(summary, wall: .cage, keys: 1, seconds: 1, firstStart: false, next: nil, palette: plain)
             .contains("rv undo") == false)
-        #expect(text.hasSuffix("→ rv auth claude login\n"))
+        #expect(text.hasSuffix("> rv auth claude login\n"))
     }
 
     /// Started below the project, the line names the folder it boxed.
@@ -147,6 +148,26 @@ struct BoxStartLineTests {
             == "OPENAI_API_KEY, 2 project keys as stand-ins · the real ones stay here")
         #expect(BoxStartLine.keysDetail(BoxStartSummary(agent: "claude"), keys: 0) == "none needed")
         #expect(BoxStartLine.keysDetail(one, keys: 3, short: true) == "3 keys as stand-ins")
+    }
+
+    /// The approved page's box start: `4 ready · Resend missing`.
+    @Test func theKeysStepCountsTheProjectsKeysAndNamesTheMissing() {
+        var summary = BoxStartSummary(agent: "claude")
+        summary.projectKeys = 4
+        #expect(BoxStartLine.keysDetail(summary, keys: 4) == "4 ready")
+        summary.missingKeys = ["Resend"]
+        #expect(BoxStartLine.keysDetail(summary, keys: 4) == "4 ready · Resend missing")
+        summary.missingKeys = ["Resend", "Exa", "Stripe", "Groq"]
+        #expect(BoxStartLine.missingWords(summary) == "Resend, Exa and 2 more missing")
+        summary.projectKeys = 0
+        summary.missingKeys = ["Resend"]
+        #expect(BoxStartLine.keysDetail(summary, keys: 0) == "Resend missing")
+        let row = InkLanded(
+            "Keys", "4 ready · Resend missing", seconds: 0.1, note: "claude starts either way", amber: "Resend missing")
+        #expect(row.text(columns: 80, ink: Ink(plain)).hasPrefix("✓ Keys      4 ready · Resend missing "))
+        #expect(row.text(columns: 80, ink: Ink(plain)).hasSuffix(" claude starts either way"))
+        let many = BoxStartSummary(agent: "claude", servers: (1...16).map { "s\($0)" })
+        #expect(BoxStartLine.serversDetail(many, wall: .linux) == "16 servers")
     }
 
     @Test func theMCPStepNamesWhatTheBoxReachesThroughRv() {

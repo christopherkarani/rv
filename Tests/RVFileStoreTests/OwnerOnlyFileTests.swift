@@ -39,6 +39,18 @@ struct OwnerOnlyFileTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["state.json"])
     }
 
+    @Test func removeLeftovers_takesOnlyThisFilesTemporaries() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("log.jsonl")
+        let kept = ["log.jsonl", ".log.jsonl.lock", ".other.jsonl.\(UUID().uuidString)"]
+        for name in kept + [".log.jsonl.\(UUID().uuidString)", ".log.jsonl.\(UUID().uuidString)"] {
+            try Data("x".utf8).write(to: directory.appendingPathComponent(name))
+        }
+        OwnerOnlyFile.removeLeftovers(of: file)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == kept.sorted())
+    }
+
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-owner-only-\(UUID().uuidString)", isDirectory: true)

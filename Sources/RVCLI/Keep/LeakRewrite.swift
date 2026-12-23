@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.PathText
 
 /// The languages the commit check can rewrite a leaked key's line in.
 /// Any other file gets no offer and today's stop.
@@ -11,8 +12,8 @@ enum LeakLanguage: Sendable, Equatable {
     case swift
 
     init?(path: String) {
-        let file = (path as NSString).lastPathComponent
-        let ext = (file as NSString).pathExtension.lowercased()
+        let file = PathText.lastComponent(path)
+        let ext = PathText.pathExtension(file).lowercased()
         if file == ".env" || file.hasPrefix(".env.") || ext == "env" {
             self = .dotenv
             return

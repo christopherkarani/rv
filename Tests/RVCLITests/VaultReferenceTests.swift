@@ -101,7 +101,7 @@ struct SecretsFromTests {
         #expect(outcome == KeepRun.Outcome(text: """
             ✓ STRIPE_KEY stays in 1Password · checked live (200)
               sends to api.stripe.com · read-only
-            → rv run --secret STRIPE_KEY -- <command>
+            > Use it: rv run --secret STRIPE_KEY -- <command>
 
             """, code: 0))
         let secret = try #require(try SecretsRun.configuration(fixture.environment()).get().secret(named: "STRIPE_KEY"))
@@ -167,7 +167,7 @@ struct SecretsFromTests {
         #expect(outcome.text == """
             ✓ ACME_KEY stays in 1Password · read it
               sends to api.acme.example · any method and path
-            → rv run --secret ACME_KEY -- <command>
+            > Use it: rv run --secret ACME_KEY -- <command>
 
             """)
         let again = await SecretsFromRun.run(
@@ -207,7 +207,7 @@ struct SecretsFromTests {
         let asked = Mutex<[String]>([])
         let refusing = KeepOwnerCheck { summary in
             asked.withLock { $0.append(summary) }
-            return "rv: owner check refused"
+            return .refused("rv: owner check refused")
         }
         let outcome = await SecretsFromRun.run(
             name: "DB_PASSWORD", reference: "op://Prod/DB/password",
@@ -243,7 +243,7 @@ struct SecretsFromTests {
         }
         let owner = KeepOwnerCheck { _ in
             asked.withLock { $0 += 1 }
-            return nil
+            return .approved(.test)
         }
         let forbidding = ManagedPolicyState.active(ManagedPolicyBundle(
             policy: try ManagedPolicy.decode(Data(#"{"version":1,"secrets":{"allowedSources":["keychain"]}}"#.utf8)).get(),

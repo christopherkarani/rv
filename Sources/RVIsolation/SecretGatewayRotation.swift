@@ -5,14 +5,8 @@ import RVDomain
 /// A provider's current value for a gateway entry, plus the expiry now on file.
 public struct SecretRefreshed: Sendable {
     public var value: SecretValue
-    public var fingerprint: String?
-    public var expires: Date?
-
-    public init(value: SecretValue, fingerprint: String?, expires: Date?) {
-        self.value = value
-        self.fingerprint = fingerprint
-        self.expires = expires
-    }
+    public let fingerprint: String?
+    public let expires: Date?
 }
 
 /// How a gateway entry's value stays current while its runtime lives.

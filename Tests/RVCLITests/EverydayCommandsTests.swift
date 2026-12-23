@@ -98,7 +98,7 @@ struct CheckCommandTests {
         #expect(text.contains("  ✓ npm test\n"))
         #expect(text.contains("  ✕ git push --force origin main   rewrites main"))
         #expect(text.contains("  ◐ rm -rf build") && text.contains("would stop · runs in watch mode · deletes files"))
-        #expect(text.contains("→ rv why 'git push --force origin main'"))
+        #expect(text.contains("> rv why 'git push --force origin main'"))
         #expect(text.contains("rv check approves nothing"))
     }
 
@@ -178,6 +178,15 @@ struct PromptCommandTests {
         #expect(PromptPosture(config: GuardConfig(hosts: [.claude: .off])) == .off([.claude]))
         #expect(PromptPosture(config: GuardConfig(mode: .observe, hosts: [.grok: .off, .claude: .off]))
             == .off([.claude, .grok]))
+    }
+
+    /// `rv observe on` lives in `guard.observe`, not `guard.mode`.
+    @Test(.enabled(if: noPolicyInstalled)) func observeOnWatches() async throws {
+        let home = try isolatedHome()
+        try writeGuardConfig(home, #"{"guard":{"observe":"all"}}"#)
+        #expect(await PromptRun.state(home: home, liveness: { .up }) == .watching(today: 0))
+        try writeGuardConfig(home, #"{"guard":{"observe":"none"}}"#)
+        #expect(await PromptRun.state(home: home, liveness: { .up }) == .guarding)
     }
 
     @Test("an off host is never shown as ◆: it takes the stop glyph and stop ink")
@@ -315,7 +324,7 @@ struct NewsCommandTests {
         #expect(text.contains("  ◆ Watch mode keeps a record · 7 this week"))
         #expect(text.contains("  ◆ Plain note\n"))
         #expect(text.contains("refused") == false)
-        #expect(text.contains("→ rv blocks"))
+        #expect(text.contains("> rv blocks"))
     }
 
     @Test("numbers group the same on every locale")

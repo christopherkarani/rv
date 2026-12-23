@@ -57,6 +57,23 @@ struct ShellFunctionsTests {
             "false && rm(){ echo hi; }; rm -rf /Users/a",
             "false || rm(){ echo hi; }; rm -rf /Users/a",
             "true | rm(){ echo hi; }; rm -rf /Users/a",
+            // The name in quotes still calls it, with or without a plain call.
+            "c(){ rm -rf \"$1\"; }; \"c\" ~",
+            "c(){ rm -rf \"$1\"; }; 'c' /tmp/x",
+            "c(){ rm -rf \"$1\"; }; c /tmp/x; \"c\" ~",
+            "cc(){ rm -rf \"$1\"; }; cc /tmp/x; c\"c\" ~",
+            "cc(){ rm -rf \"$1\"; }; cc /tmp/x; c\\c ~",
+            "c(){ rm -rf \"$1\"; }; c /tmp/x; $'c' ~",
+            "c(){ cat ~/.ssh/id_rsa; }; \"c\"",
+            // So does a head the shell expands first.
+            "c(){ rm -rf \"$1\"; }; c /tmp/x; X='c'; $X ~",
+            "c(){ rm -rf \"$1\"; }; c /tmp/x; $(printf 'c') ~",
+            "c(){ rm -rf \"$1\"; }; c /tmp/x; {'c',~}",
+            // Never called in the text, or called by the shell itself.
+            "c(){ rm -rf \"$1\"; }; ls",
+            "command_not_found_handle(){ rm -rf ~/x; }; asdfqq",
+            "command_not_found_handle(){ rm -rf ~/x; }; command_not_found_handle; asdfqq",
+            "set -a; c(){ rm -rf \"$1\"; }; c /tmp/x; bash -c 'c ~'",
         ]
     )
     func staysAsWritten(raw: String) {

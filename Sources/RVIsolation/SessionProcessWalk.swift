@@ -1,5 +1,6 @@
 #if os(macOS)
 import Darwin
+import RVIsolationCore
 
 /// Every process a Seatbelt run's watch can see: the leader's descendants,
 /// followed into sessions of their own, and the leader's group. The watch
@@ -19,25 +20,6 @@ func visibleSessionPIDs(root: pid_t) -> Set<pid_t> {
         found.insert(member)
     }
     return found
-}
-
-/// `proc_listchildpids` and `proc_listpgrppids` return a pid count, not
-/// bytes like `proc_listpids`.
-func listedPIDs(
-    _ call: (pid_t, UnsafeMutableRawPointer?, Int32) -> Int32,
-    _ pid: pid_t
-) -> [pid_t] {
-    let capacity = 512
-    var buffer = [Int32](repeating: 0, count: capacity)
-    let listed = buffer.withUnsafeMutableBytes { raw -> Int32 in
-        guard let base = raw.baseAddress else { return -1 }
-        return call(pid, base, Int32(raw.count))
-    }
-    guard listed > 0 else { return [] }
-    let count = min(Int(listed), capacity)
-    return buffer.prefix(count).compactMap { value in
-        value > 1 ? pid_t(value) : nil
-    }
 }
 #endif
 
@@ -113,13 +95,17 @@ final class SessionWatchWaiter {
     }
 
     /// Sleeps until an event or `limit` seconds (``cap`` at most), but
-    /// never returns sooner than ``floor`` after the last pass.
-    func wait(upTo limit: Double = SessionWatchWaiter.cap) {
+    /// never returns sooner than ``floor`` after the last pass. True when an
+    /// event ended the sleep, false when the time ran out.
+    @discardableResult
+    func wait(upTo limit: Double = SessionWatchWaiter.cap) -> Bool {
         let bound = max(0, min(limit, Self.cap))
+        var woken = false
         if queue >= 0 {
             var events = Array(repeating: kevent(), count: 16)
             var timeout = timespec(tv_sec: Int(bound), tv_nsec: Int((bound - Double(Int(bound))) * 1e9))
             let count = kevent(queue, nil, 0, &events, Int32(events.count), &timeout)
+            woken = count > 0
             if count > 0, events.prefix(Int(count)).contains(where: { $0.filter == Int16(EVFILT_PROC) }) {
                 processEvent = true
             }
@@ -134,6 +120,7 @@ final class SessionWatchWaiter {
             usleep(UInt32(max(0, rest.components.attoseconds / 1_000_000_000_000)))
         }
         lastPass = ContinuousClock.now
+        return woken
     }
 
     /// Whether this pass walks the process tree: after a fork, exec or

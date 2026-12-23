@@ -234,15 +234,14 @@ public struct WeekTally: Sendable, Equatable {
     /// floor reason.
     static func isHabitRule(_ rule: String) -> Bool {
         guard let id = RuleID(rawValue: rule) else { return false }
-        let pack = id.pack.rawValue
-        return id.pack != .coreJudge && pack.hasPrefix("rv.") == false && pack != floorPack
+        return id.pack != .coreJudge && id.pack.isRVOwned == false && id.pack.rawValue != floorPack
     }
 
     /// A real stop by a pack rule, judge and self-protection aside, with
     /// the command or path the row kept.
     private static func call(_ record: DecisionRecord, rule: String?, home: HomePath?) -> Call? {
         guard record.verdict == .denied, let rule, let id = RuleID(rawValue: rule),
-              id.pack != .coreJudge, id.pack.rawValue.hasPrefix("rv.") == false
+              id.pack != .coreJudge, id.pack.isRVOwned == false
         else { return nil }
         let what = record.command.map { DecisionRedaction.command($0, home: home) }
             ?? record.path.map { "\(record.tool.rawValue) \(DecisionRedaction.path($0, home: home))" }

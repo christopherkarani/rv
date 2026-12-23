@@ -11,10 +11,12 @@ import RVEngine
 /// - a plain `git push` (no force, no `+refspec`, no delete, no `--mirror`,
 ///   `--all` or `--prune`, no `-c`/`--config-env`/`GIT_CONFIG_*` that can
 ///   rewrite what it pushes);
-/// - a shell write outside the repository that deletes nothing (`cp`,
-///   `mkdir`, `> /tmp/x`), also when there is no repository to measure
-///   against (an agent started in `~`); protected paths have their own
-///   rule and stop;
+/// - a write or delete outside the repository (`out-of-repo-write`,
+///   `unresolved-path`) that lands on no kept place
+///   (`HostStopList.isKeptPlace`: `/`, home or a folder above it or the
+///   repository, home's dotfiles and dot-folders, system folders), also
+///   when there is no repository to measure against (an agent started in
+///   `~`); protected paths have their own rule and stop;
 /// - cleanup inside the repository (`rm -rf ./build`, `unlink`, `truncate`,
 ///   `shred`, `dd of=`, `tar --remove-files`) when every target is resolved,
 ///   inside the repository, below the working directory's repository root,
@@ -51,6 +53,13 @@ enum LeanStops {
         "dd-overwrite-general",
     ].map { RuleID(pack: .coreFilesystem, pattern: $0) })
 
+    /// The pack's recursive deletes of a root or home path, each sparing
+    /// `/tmp` and `/private/tmp` in its own text: in macOS's per-user temp
+    /// they go as in `/tmp` (`isCut`).
+    static let userTemporaryDeleteRules: Set<RuleID> = Set([
+        "rm-rf-root-home", "rm-r-f-separate-root-home", "rm-recursive-force-root-home",
+    ].map { RuleID(pack: .coreFilesystem, pattern: $0) })
+
     /// `mv` of a folder or file in the home folder to another place in it
     /// (`mv ~/proj/a ~/proj/old/a`): cut when every path is spelled out,
     /// unprotected, not `.git`, the sources at least two levels below home
@@ -79,6 +88,13 @@ enum LeanStops {
         _ result: EvaluationResult, command: String, cwd: WorkingDirectory?, home: HomePath? = nil
     ) -> Bool {
         guard case .deny(let deny) = result.decision else { return false }
+        // An agent launched with its prompts off is asked about even when
+        // something else stopped the line first: no cut lifts that ask.
+        if NestedAgentLaunch.launchesUnprompted(command) { return false }
+        // A verdict read on a resolved spelling or a `$( )` body is cut,
+        // or not, on that text: the written one may not show what it does.
+        let command = result.judgedText?.rawValue ?? command
+        if NestedAgentLaunch.launchesUnprompted(command) { return false }
         if result.analysis.innermost == .unwrapLimited { return false }
         if movesWithinHomeRules.contains(deny.ruleID) {
             guard let home, case .move(let sources, let destination)? = result.analysis.filesystemAction
@@ -95,51 +111,36 @@ enum LeanStops {
             guard let action = result.analysis.filesystemAction else { return false }
             return cleansInsideRepository(action, cwd: cwd) || cleansTemporary(action, cwd: cwd)
         }
-        if result.analysis == .unknown, isWriteRule(deny.ruleID) {
-            // A compound segment (`kill $(cat f)`, `a 'x|y' > log`) carries
-            // no whole analysis: read every action it is made of instead.
-            guard let cwd else { return false }
-            let context = FilesystemAnalysisContext(
-                workingDirectory: cwd,
-                repositoryRoot: FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue))
-            let actions = directoryTrackedFilesystemActions(ShellCommand(rawValue: command), context: context)
-            // A dynamic command head the reader claims as a write
-            // (`flock f -c 'true; $(printf rm) -rf ~'`) is a program rv
-            // cannot name, never a write to cut.
-            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
-            return actions.isEmpty == false
-                && actions.allSatisfy { action in
-                    action.targets.contains(where: { heads.contains($0.apparent) }) == false
-                        && (readsOnly(action) || cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd))
-                }
+        if userTemporaryDeleteRules.contains(deny.ruleID) {
+            // The pack spares `/tmp` and `/private/tmp`; macOS's per-user
+            // temp (`/var/folders/<a>/<b>/T`) is the same kind of place, so
+            // a delete there goes as one in `/tmp` does: it stops only on a
+            // kept place (`HostStopList.isKeptPlace`, the temp root itself).
+            guard case .delete? = result.analysis.filesystemAction,
+                  let targets = result.analysis.filesystemAction?.targets, targets.isEmpty == false,
+                  targets.allSatisfy({ target in
+                      target.apparent.hasPrefix("/")
+                          && isBelowUserTemporaryRoot(LexicalPath.normalized(target.apparent))
+                          && isBelowUserTemporaryRoot(LexicalPath.normalized(target.canonical))
+                  })
+            else { return false }
+            let reader = HostStopList.Reader(cwd: cwd, home: home, segmentVerdict: nil)
+            return HostStopList.writesKeptPlace(result, part: command, reader: reader) == false
         }
         switch BuiltinRule(deny.ruleID) {
         case .remoteBranchMutation?:
             guard case .push(_, let refspec, .none)? = result.analysis.gitAction else { return false }
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?, .unresolvedPath?:
-            guard let action = result.analysis.filesystemAction else { return false }
-            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
-            return action.targets.contains(where: { heads.contains($0.apparent) }) == false
-                && cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
+            // Outside the repository a write or delete stops only on a
+            // kept place (`HostStopList.isKeptPlace`): `/`, home or above,
+            // home's dotfiles, system folders. A compound segment carries
+            // no whole analysis: each action it is made of is read.
+            let reader = HostStopList.Reader(cwd: cwd, home: home, segmentVerdict: nil)
+            return HostStopList.writesKeptPlace(result, part: command, reader: reader) == false
         default:
             return false
         }
-    }
-
-    /// Whether one filesystem action under an out-of-repo write or an
-    /// unresolved-path deny is on the cut list.
-    private static func cutsAction(_ action: FilesystemAction, rule: BuiltinRule?, cwd: WorkingDirectory?) -> Bool {
-        if rule == .outOfRepoWrite {
-            return writesWithoutDeleting(action) || cleansTemporary(action, cwd: cwd)
-        }
-        // No repository to measure against (an agent started in `~` or
-        // a fresh folder): a write that deletes nothing, to a path rv
-        // can spell, is the out-of-repo write above.
-        // A read deletes and writes nothing, wherever it is (secret
-        // files and rv's own stop on their own rules first).
-        return (writesWithoutDeleting(action) && action.targets.allSatisfy(isSpelledOut))
-            || readsOnly(action) || cleansTemporary(action, cwd: cwd)
     }
 
     /// What lean needs to let `result` run, when it is cut, and every command it is
@@ -161,11 +162,21 @@ enum LeanStops {
         _ result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?,
         segmentVerdict: ((ShellCommand) -> EvaluationResult)?
     ) -> [CopyFirst]? {
-        guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID) else { return nil }
+        guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID),
+              NestedAgentLaunch.launchesUnprompted(command.rawValue) == false
+        else { return nil }
+        // A verdict read on a resolved spelling or a `$( )` body is cut on
+        // that text, segments and copies included (`isCut`).
+        let command = result.judgedText ?? command
+        guard NestedAgentLaunch.launchesUnprompted(command.rawValue) == false else { return nil }
         var copies: [CopyFirst] = []
         var wholeCut = isCut(result, command: command.rawValue, cwd: cwd, home: home)
         if wholeCut, deny.ruleID == homeRedirectRule {
-            copies += homeRedirectCopies(command.rawValue, cwd: cwd, home: home)
+            // Every file the command replaces, the writes beside the
+            // redirect too (`cp … ~/Documents/x > ~/logs/a.log`), is copied
+            // first; when rv can't list them, the cut doesn't hold.
+            guard let kept = homeRedirectCut(command.rawValue, cwd: cwd, home: home, verdict: nil) else { return nil }
+            copies += kept
         }
         if let target = copyFirstTarget(result, segment: command.rawValue) {
             guard let cwd else { return nil }
@@ -185,10 +196,15 @@ enum LeanStops {
             && (result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout, .xargs].contains($0) }
                 || result.analysis.wrappers.allSatisfy { [.python, .node, .ruby, .perl].contains($0) })
         if compound == false, wholeCut == false { return nil }
+        // rv's verdict words carried on to a shell or another program
+        // (`rv why 'rm -rf ~' | $SHELL`) are a command only on the whole
+        // line: its parts, read alone, read them as data.
+        if wholeCut == false, RVFolderReadGate.carriesRVVerdict(command.rawValue) { return nil }
         guard let segmentVerdict else { return nil }
         // A data heredoc's lines (`<?xml …?>`) are no segments of their own.
         let masked = ShellCommand(rawValue: maskNonExecutingHeredocBodies(command.rawValue))
-        let segments = ObserveFloor.catastropheSegments(masked, inTime: { true }) ?? []
+        guard let segments = ObserveFloor.catastropheSegments(masked, inTime: { HookCutoff.passed == false })
+        else { return nil }
         let chain = ChainPlaces(command: command, cwd: cwd, home: home)
         // A `cd` moves every later segment away from the folder it is read
         // in, so a segment read on its own means little: a segment's
@@ -210,6 +226,7 @@ enum LeanStops {
             cutSegment = cutSegment || (tracked && (result.analysis == .unknown || compound) && isWriteRule(deny.ruleID))
         }
         for segment in segments {
+            if HookCutoff.passed { return nil }
             if temporary.contains(where: { $0.segment == segment }) {
                 cutSegment = true
                 continue
@@ -344,11 +361,24 @@ enum LeanStops {
     /// Whether `segment` may move the shell: any word is a directory verb
     /// (`cd ~`, `command cd ~`, `time pushd x`), or its head is one the
     /// shell expands first (`$(echo cd)`, `c\d`, `[c]d`). Erring wide only
-    /// reads more commands in the folder the move leaves.
-    private static func changesDirectory(_ segment: String) -> Bool {
-        if ShellPipeline.tokenize(segment).contains(where: { directoryVerbs.contains($0.lexeme) }) { return true }
+    /// reads more commands in the folder the move leaves. Plain `NAME=value`
+    /// words alone run no command in this shell, whatever the value: a
+    /// `$(…)` in it runs in a subshell (`T=$(mktemp -d)`), and the commands
+    /// inside are segments of their own.
+    static func changesDirectory(_ segment: String) -> Bool {
+        let words = ShellPipeline.tokenize(segment)
+        if words.contains(where: { directoryVerbs.contains($0.lexeme) }) { return true }
+        if words.isEmpty == false, words.allSatisfy(isPlainAssignment) { return false }
         guard let head = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first else { return false }
         return head.contains(where: { "$`\\*?[{'\"".contains($0) })
+    }
+
+    /// An unquoted `NAME=value` word.
+    private static func isPlainAssignment(_ word: ShellPipeline.Token) -> Bool {
+        guard word.wasQuoted == false, let equals = word.lexeme.firstIndex(of: "=") else { return false }
+        let name = word.lexeme[..<equals]
+        guard let first = name.first, first == "_" || (first.isASCII && first.isLetter) else { return false }
+        return name.allSatisfy { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
     }
 
     /// A target rv can name for sure: an absolute path from no variable,
@@ -359,10 +389,11 @@ enum LeanStops {
     }
 
     /// The rule alone is one lean can cut (its targets still decide).
-    private static func isCuttableRule(_ ruleID: RuleID) -> Bool {
+    static func isCuttableRule(_ ruleID: RuleID) -> Bool {
         if ruleID.pack == .systemDisk { return benignDiskRules.contains(ruleID) }
         if inRepoCleanupRules.contains(ruleID) || copyFirstRules.contains(ruleID)
-            || movesWithinHomeRules.contains(ruleID) || ruleID == homeRedirectRule { return true }
+            || movesWithinHomeRules.contains(ruleID) || userTemporaryDeleteRules.contains(ruleID)
+            || ruleID == homeRedirectRule { return true }
         return BuiltinRule(ruleID) == .remoteBranchMutation || isWriteRule(ruleID)
     }
 
@@ -504,7 +535,8 @@ enum LeanStops {
     /// in the parent repository, so deleting it is still cleanup.
     private static func holdsGitDirectory(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path + "/.git", isDirectory: &isDirectory) && isDirectory.boolValue
+        // unsafe: `&` passes pointers to locals (`isDirectory`) that outlive the call.
+        return unsafe FileManager.default.fileExists(atPath: path + "/.git", isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     private static let temporaryRoots = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"]
@@ -515,10 +547,39 @@ enum LeanStops {
         if temporaryRoots.contains(where: { path.hasPrefix($0 + "/") && path.count > $0.count + 1 }) {
             return true
         }
-        // macOS per-user temp: /var/folders/<2>/<random>/T/<name>
+        return isBelowUserTemporaryRoot(path)
+    }
+
+    /// Below macOS's per-user temp, either spelling:
+    /// `/var/folders/<a>/<b>/T/<name>`, `/private/var/folders/…/T/<name>`.
+    static func isBelowUserTemporaryRoot(_ path: String) -> Bool {
+        guard let parts = userTemporaryParts(path) else { return false }
+        return parts.count >= 6
+    }
+
+    /// A system temp root itself, as a normalized path spells it (compared
+    /// without case): `/tmp`, `/private/tmp`, `/var/tmp`,
+    /// `/private/var/tmp`, macOS's per-user `/var/folders/<a>/<b>/T` (either
+    /// spelling), and this process's own temp folder (`$TMPDIR`).
+    static func isTemporaryRoot(_ path: String) -> Bool {
+        let lowered = path.lowercased()
+        if temporaryRoots.contains(lowered) { return true }
+        if let parts = userTemporaryParts(path), parts.count == 5 { return true }
+        let own = LexicalPath.normalized(FileManager.default.temporaryDirectory.path)
+        return own != "/" && own.lowercased() == lowered
+    }
+
+    /// `path`'s parts, without a leading `private`, when it is at or below
+    /// a per-user temp root (`var/folders/<a>/<b>/T`) whose two middle
+    /// names are spelled out.
+    private static func userTemporaryParts(_ path: String) -> [String]? {
         var parts = path.split(separator: "/").map(String.init)
-        if parts.first == "private" { parts.removeFirst() }
-        return parts.count >= 6 && parts[0] == "var" && parts[1] == "folders" && parts[4] == "T"
+        if parts.first?.lowercased() == "private" { parts.removeFirst() }
+        guard parts.count >= 5, parts[0].lowercased() == "var", parts[1].lowercased() == "folders",
+              parts[4].lowercased() == "t",
+              parts[2...3].allSatisfy({ $0.contains(where: { "$`*?[]{}".contains($0) }) == false })
+        else { return nil }
+        return parts
     }
 
     private static func isGitPath(_ target: FilesystemTarget) -> Bool {

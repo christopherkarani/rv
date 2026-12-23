@@ -17,6 +17,8 @@ by deleting the code it mutates. See docs/mutation-testing.md.
   Scripts/mutate.py list   [--module RVEngine]          mutants, no build
   Scripts/mutate.py run    [--module RVEngine] [options] build and test them
   Scripts/mutate.py merge  shard*.json --out all.json    combine CI shard reports
+  Scripts/mutate.py gate   shard*.json --planned N --out check.json
+                                                       one verdict for a PR
 
 Selection options (list and run):
   --module M         RVEngine (default), RVPacks or RVPolicy; see MODULES
@@ -32,7 +34,25 @@ Run options:
   --summary FILE     append a Markdown summary (CI passes $GITHUB_STEP_SUMMARY)
   --swift BIN        swift executable (default: swift on PATH)
   --budget-minutes M stop starting new mutants after M minutes (default none)
-  --fail-on-survivor exit 1 when any mutant survives (default: report only)
+  --stop-at EPOCH    start no mutant that would likely end after this Unix
+                     time (estimate: the slowest mutant so far, or the
+                     baseline test time plus a build); for a job time cap
+  --known-survivors R  an earlier report from main, newest first (repeatable):
+                     the first one that judged a mutant's text says whether
+                     main already had that gap. See "Whose survivor" below
+  --fail-on-survivor exit 1 when a new survivor is found, 3 when none is but
+                     some mutants were not judged (default: report only)
+  --annotate         print a GitHub annotation at each new survivor, and for
+                     the mutants nothing judged
+
+Whose survivor (its `origin` in the report):
+  new      with --changed-since: the change adds this text (more copies of it
+           than the base has, counted over the module's changed files, so a
+           moved guard is not new), or every copy on main was killed.
+           Without it: no known report lists it
+  known    a known report lists it as a survivor; each listed survivor
+           excuses one mutant, not every copy of the same text
+  unknown  the text was already on the base, and no report judged it
 
 The JSON report (schema 1) lists every mutant with file, line, column,
 operator, the original and mutated text, its status and the tests that
@@ -41,8 +61,10 @@ lists tests that ran against every mutant and failed none (only when the
 run covered every selected mutant, since a sample cannot show that).
 
 Exit status: 0 done (survivors are reported, not failed, unless
---fail-on-survivor); 1 survivors with --fail-on-survivor; 2 the unmutated
-baseline failed to build or pass, so nothing was measured.
+--fail-on-survivor); 1 new survivors with --fail-on-survivor; 2 the unmutated
+baseline failed to build or pass, so nothing was measured; 3 no new survivor,
+but some mutants were never judged (time cap, or they did not compile), with
+--fail-on-survivor.
 Stdlib only, Python 3.8+.
 """
 from __future__ import annotations
@@ -61,6 +83,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -101,6 +124,15 @@ class Mutant:
     status: str = "pending"
     killedBy: list = field(default_factory=list)
     seconds: float = 0.0
+    origin: str = ""     # of a survivor: new, known or unknown
+    skip: str = ""       # the reason on its line's `// mutate:skip: reason`
+
+    def key(self) -> tuple:
+        return (self.file, self.operator, self.original, self.mutated)
+
+    def text(self) -> tuple:
+        """The key without the file, so code moved between files matches."""
+        return self.key()[1:]
 
     def public(self) -> dict:
         d = asdict(self)
@@ -121,6 +153,13 @@ OPERATORS = {
     "and-or": "`&&` becomes `||` and back",
     "flip-equality": "`==` becomes `!=` and back",
 }
+
+# A mutant that turns a stop into an allow is never equivalent to the original,
+# so `mutate:skip` does not apply to it.
+NEVER_SKIPPED = {"deny-to-allow", "indeterminate-to-allow"}
+# The rest of a line after its last `}`: nothing, or a comment.
+_EOL = r"[ \t]*(?://[^\n]*)?$"
+_SKIP = re.compile(r"//.*\bmutate:skip:[ \t]*(\w.*\S)")
 
 # Conditions a negation can wrap without breaking Swift syntax: no optional
 # binding, pattern match, condition list, availability check or closure.
@@ -289,21 +328,21 @@ def find_mutants(rel: str, text: str) -> list[Mutant]:
                 continue
             add(op, m.start(), close, _allow_for(text, m.start()), anchor=m.start())
 
-    for m in re.finditer(r"^[ \t]*(?:\}[ \t]*else[ \t]+)?if[ \t]+(.+?)[ \t]*\{[ \t]*return\b[^\n]*\}[ \t]*$",
+    for m in re.finditer(r"^[ \t]*(?:\}[ \t]*else[ \t]+)?if[ \t]+(.+?)[ \t]*\{[ \t]*return\b[^\n]*\}" + _EOL,
                          text, re.M):
         cond_s, cond_e = m.span(1)
         # A bound name (`if let x = y { return x }`) is used in the body, so
         # replacing the condition cannot compile; skip it rather than spend a build.
         if _balanced(m.group(1)) and not re.search(r"\b(let|var|case)\b", m.group(1)):
             add("drop-early-return", cond_s, cond_e, "false", anchor=_kw(text, m))
-    for m in re.finditer(r"^[ \t]*guard[ \t]+(.+?)[ \t]+else[ \t]*\{[ \t]*return\b[^\n]*\}[ \t]*$",
+    for m in re.finditer(r"^[ \t]*guard[ \t]+(.+?)[ \t]+else[ \t]*\{[ \t]*return\b[^\n]*\}" + _EOL,
                          text, re.M):
         cond_s, cond_e = m.span(1)
         cond = m.group(1)
         if _balanced(cond) and not _UNWRAPPABLE.search(cond):
             add("drop-early-return", cond_s, cond_e, "true", anchor=_kw(text, m))
 
-    for m in re.finditer(r"^[ \t]*(?:\}[ \t]*else[ \t]+)?if[ \t]+(.+?)[ \t]*\{[ \t]*(?:$|[^\n]*\}[ \t]*$)",
+    for m in re.finditer(r"^[ \t]*(?:\}[ \t]*else[ \t]+)?if[ \t]+(.+?)[ \t]*\{[ \t]*(?:$|[^\n]*\}" + _EOL + ")",
                          text, re.M):
         cond_s, cond_e = m.span(1)
         cond = m.group(1)
@@ -323,9 +362,11 @@ def find_mutants(rel: str, text: str) -> list[Mutant]:
         s = m.start(1)
         add("flip-bool-return", s, m.end(1), "false" if m.group(1) == "true" else "true")
 
-    # Skip lines that opt out, e.g. logging or debug-only code:  // mutate:skip
-    skip_lines = {i + 1 for i, ln in enumerate(text.splitlines()) if "mutate:skip" in ln}
-    out = [mu for mu in out if mu.line not in skip_lines]
+    # Lines that opt out say why:  // mutate:skip: <reason>. No reason, no skip.
+    reasons = {i + 1: m.group(1) for i, ln in enumerate(text.splitlines()) if (m := _SKIP.search(ln))}
+    for mu in out:
+        if mu.operator not in NEVER_SKIPPED:
+            mu.skip = reasons.get(mu.line, "")
     for mu in out:
         key = f"{mu.file}:{mu.line}:{mu.column}:{mu.operator}:{mu.original}"
         mu.id = hashlib.sha1(key.encode()).hexdigest()[:10]
@@ -353,7 +394,34 @@ def changed_lines(ref: str, paths: list[str]) -> dict[str, set[int]]:
     return out
 
 
-def select(args) -> tuple[dict, list[Mutant]]:
+def added_copies(ref: str, source_dir: str) -> Counter:
+    """How many more mutants with each key the change has than its base
+    (negative: fewer). Files the change leaves alone cancel out."""
+    def git(*cmd: str) -> str:
+        return subprocess.run(["git", *cmd], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+
+    base = git("merge-base", ref, "HEAD").strip()
+    net: Counter = Counter()
+    for entry in git("diff", "--name-status", "--no-renames", base, "HEAD", "--", source_dir).splitlines():
+        status, path = entry.split("\t", 1)
+        if not path.endswith(".swift"):
+            continue
+        if status != "D":
+            net.update(m.key() for m in find_mutants(path, git("show", f"HEAD:{path}")) if not m.skip)
+        if status != "A":
+            net.subtract(m.key() for m in find_mutants(path, git("show", f"{base}:{path}")))
+    return net
+
+
+def by_text(net: Counter) -> Counter:
+    out: Counter = Counter()
+    for key, n in net.items():
+        out[key[1:]] += n
+    return out
+
+
+def select(args) -> tuple[dict, list[Mutant], list[Mutant]]:
+    """(module, mutants to judge, mutants skipped with a reason)."""
     module = MODULES[args.module]
     src = ROOT / module["sources"]
     files = sorted(p for p in src.rglob("*.swift"))
@@ -370,6 +438,8 @@ def select(args) -> tuple[dict, list[Mutant]]:
     if args.changed_since:
         touched = changed_lines(args.changed_since, [module["sources"]])
         mutants = [m for m in mutants if m.line in touched.get(m.file, set())]
+    skipped = [m for m in mutants if m.skip]
+    mutants = [m for m in mutants if not m.skip]
     if args.shard:
         k, n = (int(x) for x in args.shard.split("/"))
         if not 1 <= k <= n:
@@ -379,7 +449,7 @@ def select(args) -> tuple[dict, list[Mutant]]:
         rng = random.Random(args.seed)
         keep = set(id(m) for m in rng.sample(mutants, args.max_mutants))
         mutants = [m for m in mutants if id(m) in keep]
-    return module, mutants
+    return module, mutants, skipped
 
 
 # ─── Running ─────────────────────────────────────────────────────────────────
@@ -411,9 +481,20 @@ def _run(cmd: list[str], timeout: float, log: Path) -> tuple[int | None, float]:
     return code, time.monotonic() - started
 
 
+def _timing_tests() -> list[str]:
+    """Scripts/ci-timing-tests.txt: wall-clock tests a loaded runner can miss
+    while the code is fine. They neither redden the baseline nor kill a mutant."""
+    path = ROOT / "Scripts" / "ci-timing-tests.txt"
+    if not path.exists():
+        return []
+    lines = (ln.strip() for ln in path.read_text().splitlines())
+    return [ln for ln in lines if ln and not ln.startswith("#")]
+
+
 def _test_cmd(swift: str, module: dict, xunit: Path) -> list[str]:
     pattern = "|".join(f"{t}\\." for t in module["filter"])
-    return [swift, "test", "--skip-build", "--filter", pattern, "--xunit-output", str(xunit)]
+    skip = ["--skip", "|".join(timing)] if (timing := _timing_tests()) else []
+    return [swift, "test", "--skip-build", "--filter", pattern, *skip, "--xunit-output", str(xunit)]
 
 
 def _xunit_results(xunit: Path) -> tuple[set[str], set[str]] | None:
@@ -448,6 +529,14 @@ def _stdout_failures(log: Path) -> set[str]:
     return out
 
 
+def _print_failures(log: Path) -> None:
+    """The failing tests and the log's tail, so a CI run that keeps no
+    work directory still says why the baseline is red."""
+    lines = log.read_text(errors="replace").splitlines()
+    failing = [ln for ln in lines if _STDOUT_FAIL.search(ln) or "recorded an issue" in ln]
+    print("mutate: baseline failures:", *(failing[:40] or lines[-40:]), sep="\n  ", file=sys.stderr)
+
+
 def _stdout_test_count(log: Path) -> int:
     text = log.read_text(errors="replace")
     counts = [int(n) for n in re.findall(r"Test run with (\d+) tests?\b", text)]
@@ -456,9 +545,12 @@ def _stdout_test_count(log: Path) -> int:
 
 
 def run(args) -> int:
-    module, mutants = select(args)
+    module, mutants, skipped = select(args)
+    net = added_copies(args.changed_since, module["sources"]) if args.changed_since else None
+    added = by_text(net) if net is not None else Counter()
     priority = {op: i for i, op in enumerate(OPERATORS)}
-    mutants.sort(key=lambda m: (priority[m.operator], m.file, m.line, m.column))
+    # Code the change adds comes before code it only moved or reformatted.
+    mutants.sort(key=lambda m: (added[m.text()] <= 0, priority[m.operator], m.file, m.line, m.column))
     swift = args.swift
     work = Path(tempfile.mkdtemp(prefix=f"rv-mutate-{args.module}-"))
     out_path = Path(args.out) if args.out else ROOT / ".build" / "mutation" / f"{args.module}.json"
@@ -490,6 +582,7 @@ def run(args) -> int:
     code, test_s = _run(_test_cmd(swift, module, xunit), args.build_timeout, work / "baseline-test.log")
     if code != 0:
         print(f"mutate: baseline tests are red; nothing can be measured. See {work/'baseline-test.log'}", file=sys.stderr)
+        _print_failures(work / "baseline-test.log")
         return 2
     baseline = _xunit_results(xunit)
     universe = baseline[0] if baseline else set()
@@ -504,11 +597,16 @@ def run(args) -> int:
     print(f"mutate: baseline green: {len(universe)} tests in {test_s:.0f}s; per-mutant test timeout {test_timeout:.0f}s", flush=True)
 
     deadline = time.monotonic() + args.budget_minutes * 60 if args.budget_minutes else None
+    if args.stop_at:
+        # Wall-clock cap: the next mutant must be expected to finish by then.
+        cap = time.monotonic() + (args.stop_at - time.time())
+        deadline = min(deadline, cap) if deadline else cap
+    estimate = test_s + 60.0  # one incremental build plus the filtered tests
     killers: set[str] = set()
     originals: dict[str, str] = {}
     try:
         for i, mu in enumerate(mutants, 1):
-            if deadline and time.monotonic() > deadline:
+            if deadline and time.monotonic() + (estimate if args.stop_at else 0) > deadline:
                 mu.status = "not-run"
                 continue
             path = ROOT / mu.file
@@ -542,6 +640,7 @@ def run(args) -> int:
             finally:
                 path.write_text(original, encoding="utf-8")
             mu.seconds = round(time.monotonic() - started, 1)
+            estimate = max(estimate, mu.seconds)
             mark = {"killed": "✓", "survived": "✗ SURVIVED"}.get(mu.status, mu.status)
             print(f"[{i}/{len(mutants)}] {mark}  {mu.file}:{mu.line}:{mu.column} {mu.operator}  "
                   f"{mu.original!r} -> {mu.mutated!r}", flush=True)
@@ -553,13 +652,17 @@ def run(args) -> int:
         for rel, text in originals.items():
             (ROOT / rel).write_text(text, encoding="utf-8")
 
+    attribute([m for m in mutants if m.status == "survived"], net, main_records(args.known_survivors or []))
     counts: dict[str, int] = {}
     for m in mutants:
         counts[m.status] = counts.get(m.status, 0) + 1
     judged = counts.get("killed", 0) + counts.get("survived", 0)
+    unjudged = [m for m in mutants if m.status not in ("killed", "survived")]
     report["totals"] = {"mutants": len(mutants), **counts}
     report["score"] = round(counts.get("killed", 0) / judged, 4) if judged else None
     report["survivors"] = [m.public() for m in mutants if m.status == "survived"]
+    report["newSurvivors"] = [m.public() for m in mutants if m.origin == "new"]
+    report["skipped"] = [m.public() for m in skipped]
     complete = (counts.get("not-run", 0) == 0 and not args.shard and args.max_mutants is None
                 and not args.changed_since and not args.files and not args.operators)
     # A shard covers its slice completely when nothing in it was sampled
@@ -576,13 +679,152 @@ def run(args) -> int:
     out_path.write_text(json.dumps(report, indent=2) + "\n")
 
     survivors = report["survivors"]
-    print(f"\nmutate: {judged} judged, {counts.get('killed', 0)} killed, {len(survivors)} survived, "
+    print(f"\nmutate: {judged} of {len(mutants)} judged, {counts.get('killed', 0)} killed, {len(survivors)} survived, "
           f"{counts.get('unviable', 0)} unviable; score {report['score']}; report {out_path}")
     for s in survivors:
-        print(f"  SURVIVED {s['file']}:{s['line']}:{s['column']} {s['operator']}: {s['original']!r} -> {s['mutated']!r}")
+        print(f"  SURVIVED ({s['origin']}) {s['file']}:{s['line']}:{s['column']} {s['operator']}: {s['original']!r} -> {s['mutated']!r}")
+    for m in skipped:
+        print(f"  skipped {m.file}:{m.line} {m.operator}: {m.skip}")
+    fresh = report["newSurvivors"]
+    if args.annotate:
+        annotate(report, unjudged)
     if args.summary:
         write_summary(Path(args.summary), report)
-    return 1 if survivors and args.fail_on_survivor else 0
+    if not args.fail_on_survivor:
+        return 0
+    return 1 if fresh else 3 if unjudged else 0
+
+
+def annotate(report: dict, unjudged: list[Mutant]) -> None:
+    for s in report["newSurvivors"]:
+        change = f"{s['original']} -> {s['mutated']}".replace("\n", " ")[:160]
+        print(f"::error file={s['file']},line={s['line']},col={s['column']},title=mutant survived ({s['operator']})::"
+              f"No {' or '.join(report['testFilter'])} test fails when this changes: {change}. "
+              "Add a test or corpus row that kills it (docs/mutation-testing.md).")
+    for s in report["survivors"]:
+        if s["origin"] == "unknown":
+            print(f"::warning file={s['file']},line={s['line']},title=mutant survived, already on main ({s['operator']})::"
+                  "This text was on main before this change and no nightly run has judged it, so it does not fail the check.")
+    for status in sorted({m.status for m in unjudged}):
+        them = [m for m in unjudged if m.status == status]
+        where = ", ".join(f"{m.file}:{m.line}" for m in them[:10]) + (", ..." if len(them) > 10 else "")
+        why = {"not-run": "not run before the time cap", "unviable": "did not compile"}.get(status, status)
+        print(f"::warning title={len(them)} mutant(s) not judged ({status})::{why}: {where}. No test result covers them; "
+              "`Scripts/mutate.py run --changed-since origin/main` judges them locally.")
+
+
+def main_records(paths: list[str]) -> list[dict[tuple, Counter]]:
+    """Per report, in the order given: mutant key (with and without its file)
+    to how many copies survived, were killed, or were not judged. A kill by
+    timeout alone may be a loaded runner, so it is not counted as judged."""
+    records = []
+    for p in paths:
+        try:
+            mutants = json.loads(Path(p).read_text())["mutants"]
+            record: dict[tuple, Counter] = {}
+            for m in mutants:
+                status = m["status"]
+                if status not in ("survived", "killed") or m.get("killedBy") == ["<timeout>"]:
+                    status = "unjudged"
+                text = (m["operator"], m["original"], m["mutated"])
+                for key in ((m["file"], *text), text):
+                    record.setdefault(key, Counter())[status] += 1
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            print(f"mutate: ignoring known-survivors report {p}: {err!r}", file=sys.stderr)
+            continue
+        records.append(record)
+    return records
+
+
+def on_main(records: list[dict[tuple, Counter]], mu: Mutant) -> tuple[tuple, Counter]:
+    """What the first report that judged this mutant's text says of it. The
+    same file comes first; a file no report has seen is matched by text."""
+    for key in (mu.key(), mu.text()):
+        seen = [r[key] for r in records if key in r]
+        for counts in seen:
+            if counts["survived"] or counts["killed"]:
+                return key, counts
+        if seen:
+            return key, seen[0]
+    return mu.key(), Counter()
+
+
+def attribute(survivors: list[Mutant], net: Counter | None, records: list[dict[tuple, Counter]]) -> None:
+    """Sets each survivor's origin; the module docstring says what each means."""
+    added = by_text(net) if net is not None else Counter()
+    excused: Counter = Counter()
+    # Copies in a file that gained some, then later lines, are taken as the
+    # added ones: which of two identical guards is new cannot be told apart.
+    for mu in sorted(survivors, key=lambda m: (-(net or Counter())[m.key()], m.file, -m.line, -m.column)):
+        if added[mu.text()] > 0:
+            added[mu.text()] -= 1
+            mu.origin = "new"
+            continue
+        key, main = on_main(records, mu)
+        if excused[key] < main["survived"]:
+            excused[key] += 1
+            mu.origin = "known"
+        elif net is None or (main["killed"] and not main["unjudged"]):
+            mu.origin = "new"
+        else:
+            mu.origin = "unknown"
+
+
+def gate_cmd(args) -> int:
+    """One verdict over a PR's shard reports, as a check-run body. Success
+    needs every planned mutant judged; what nothing judged, or a survivor of
+    unknown origin, is neutral, never success."""
+    mutants, skipped = [], []
+    for f in args.reports:
+        report = json.loads(Path(f).read_text())
+        mutants += report["mutants"]
+        skipped += [m for m in report.get("skipped") or [] if m not in skipped]
+    survivors = [m for m in mutants if m["status"] == "survived"]
+    judged = len(survivors) + sum(m["status"] == "killed" for m in mutants)
+    new, unknown = ([m for m in survivors if m["origin"] == o] for o in ("new", "unknown"))
+    unviable = sum(m["status"] == "unviable" for m in mutants)
+    if new:
+        conclusion = "failure"
+    elif judged < args.planned or unknown:
+        conclusion = "neutral"
+    else:
+        conclusion = "success"
+    title = f"{judged} of {args.planned} mutants judged"
+    if args.planned == 0:
+        title = "no fail-closed mutant to judge on the changed lines"
+    if new:
+        title += f", {len(new)} new survivor(s)"
+    if unknown:
+        title += f", {len(unknown)} survivor(s) already on main"
+    if unviable:
+        title += f", {unviable} did not compile"
+    if skipped:
+        title += f", {len(skipped)} skipped by comment"
+
+    lines = [title + ".", ""]
+    if judged < args.planned:
+        lines += [f"{args.planned - judged} mutant(s) on the changed lines have no result, so this check does not "
+                  "pass or fail them. To judge them: `Scripts/mutate.py run --changed-since origin/main "
+                  "--operators deny-to-allow,indeterminate-to-allow,drop-early-return,negate-guard`.", ""]
+    for heading, rows in (("New survivors", new), ("Survivors already on main, never judged there", unknown),
+                          ("Known survivors", [m for m in survivors if m["origin"] == "known"]),
+                          ("Not judged", [m for m in mutants if m["status"] not in ("killed", "survived")]),
+                          ("Skipped by `mutate:skip`", skipped)):
+        if rows:
+            lines += [f"### {heading}", ""]
+            lines += [f"- `{m['file']}:{m['line']}` {m['operator']}" + (f": {m['skip']}" if m.get("skip") else "")
+                      + (f" ({m['status']})" if heading == "Not judged" else "") for m in rows[:100]]
+            lines.append("")
+    body = {"name": "mutation verdict", "status": "completed", "conclusion": conclusion,
+            "output": {"title": title, "summary": "\n".join(lines)[:60000]}}
+    if args.head_sha:
+        body["head_sha"] = args.head_sha
+    Path(args.out).write_text(json.dumps(body, indent=2) + "\n")
+    if args.summary:
+        with open(args.summary, "a") as fh:
+            fh.write(f"## Mutation verdict: {conclusion}\n\n" + "\n".join(lines) + "\n")
+    print(f"mutate: {conclusion}: {title}")
+    return 1 if conclusion == "failure" else 0
 
 
 def write_summary(path: Path, report: dict) -> None:
@@ -647,15 +889,17 @@ def merge_cmd(args) -> int:
 
 
 def list_cmd(args) -> int:
-    _, mutants = select(args)
+    _, mutants, skipped = select(args)
     if args.json:
-        print(json.dumps([m.public() for m in mutants], indent=2))
+        print(json.dumps([m.public() for m in mutants + skipped], indent=2))
         return 0
     by_op: dict[str, int] = {}
     for m in mutants:
         by_op[m.operator] = by_op.get(m.operator, 0) + 1
         orig = m.original if len(m.original) < 70 else m.original[:67] + "..."
         print(f"{m.id}  {m.file}:{m.line}:{m.column}  {m.operator}  {orig!r} -> {m.mutated!r}")
+    if skipped:
+        print(f"{len(skipped)} skipped by `mutate:skip`", file=sys.stderr)
     print(f"\n{len(mutants)} mutants: " + ", ".join(f"{k} {v}" for k, v in sorted(by_op.items())), file=sys.stderr)
     return 0
 
@@ -667,6 +911,12 @@ def main(argv: list[str]) -> int:
     mp.add_argument("reports", nargs="+")
     mp.add_argument("--out", required=True)
     mp.add_argument("--summary")
+    gp = sub.add_parser("gate", help="one check verdict from a PR's shard reports")
+    gp.add_argument("reports", nargs="*")
+    gp.add_argument("--planned", type=int, required=True)
+    gp.add_argument("--out", required=True)
+    gp.add_argument("--head-sha")
+    gp.add_argument("--summary")
     for name in ("list", "run"):
         p = sub.add_parser(name)
         p.add_argument("--module", default="RVEngine", choices=sorted(MODULES))
@@ -686,8 +936,11 @@ def main(argv: list[str]) -> int:
             p.add_argument("--build-timeout", type=float, default=1800)
             p.add_argument("--timeout-factor", type=float, default=3.0)
             p.add_argument("--fail-on-survivor", action="store_true")
+            p.add_argument("--stop-at", type=float)
+            p.add_argument("--known-survivors", action="append")
+            p.add_argument("--annotate", action="store_true")
     args = ap.parse_args(argv)
-    return {"list": list_cmd, "run": run, "merge": merge_cmd}[args.cmd](args)
+    return {"list": list_cmd, "run": run, "merge": merge_cmd, "gate": gate_cmd}[args.cmd](args)
 
 
 if __name__ == "__main__":

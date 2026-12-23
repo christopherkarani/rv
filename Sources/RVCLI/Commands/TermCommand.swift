@@ -17,18 +17,17 @@ import Synchronization
 /// `rv term`: the full-screen view of what rv is doing (v5c, "the cut").
 ///
 /// It reads what rvd and the hook write (the audit log, the local decision
-/// log, the requests waiting and the guard mode) and never writes any of
-/// them. Glance, Stream and Needs you; keys 1 to 3, space, tab, f, esc, ?
-/// and q. `a` and `d` answer the first request only by running the rv
-/// command a person would type for it, at the owner's terminal, with that
-/// command's own owner check (`TermAsks`); otherwise they show the command.
+/// log and the guard mode) and never writes any of them. Glance and
+/// Stream; keys 1 and 2, space, tab, f, esc, ? and q. rv asks nothing in
+/// the free product (the plain stop, 18 Dec): a stop is a red line in
+/// Stream with its card under it, and there is no allow or deny key.
 struct Term: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "term",
         abstract: "Watch what rv is doing, full screen."
     )
 
-    @Option(name: .long, help: "Open on glance, stream or needs-you.")
+    @Option(name: .long, help: "Open on glance or stream.")
     var view: String?
 
     @Argument(help: "A box run to open (its short id, like cc8a1), or box for the newest running one.")
@@ -41,29 +40,32 @@ struct Term: AsyncParsableCommand {
         var start = TermView.glance
         if let view {
             guard let named = TermView(deepLinkName: view) else {
-                throw ValidationError("rv term: no view named \(view). Try glance, stream or needs-you.")
+                throw CLIUsageError("No view named \(view).", examples: ["rv term --view glance", "rv term --view stream"])
             }
             start = named
         }
         guard let home = CLIProcess.home() else {
-            throw ValidationError("rv term: HOME is not set, so there is no rv folder to read.")
+            throw ValidationError("HOME is not set, so there is no rv folder to read.")
         }
         var sources = TermSources(home: home)
         var state = TermState(now: Date(), mode: sources.mode(), start: start)
         state.pausedUntil = sources.pausedUntil()
         state.closedRuns = sources.closedRuns()
         // v5b's Watched lives on as Stream's would-stop filter.
-        if view?.lowercased() == "watched" { state.wouldStopsOnly = true }
+        if view?.lowercased() == "watched" { state.stopsOnly = true }
         state.hostName = Self.hostName()
         state.folder = FileManager.default.currentDirectoryPath
-        sources.refresh(&state, askBoxes: true)
+        let interactive = !once && isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
+        // On a terminal the first frame does not wait for the boxes: their
+        // helpers can take seconds each, and the loop asks them right after
+        // it draws. A printed frame (and a run page opened by id) asks first.
+        sources.refresh(&state, askBoxes: !interactive || run != nil)
         if let run {
             let id = run.lowercased() == "box" ? (state.runs.first(where: \.isRunning) ?? state.runs.first)?.id : run
             guard let id, state.open(run: id) else {
-                throw ValidationError("rv term: no box run \(run). Running ones show on Glance.")
+                throw ValidationError("No box run \(run). Running ones show on Glance.")
             }
         }
-        let interactive = !once && isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
         let depth = ColorDepth(environment: CLIProcess.environment(), stdoutIsTTY: isatty(STDOUT_FILENO) == 1)
         let palette = TermPaint.Palette(
             depth: depth,
@@ -72,6 +74,12 @@ struct Term: AsyncParsableCommand {
         state.canAnswer = Self.canAnswer(
             interactive: interactive, ownerTerminal: LoosenRoute.isOwnerTerminal(), environment: CLIProcess.environment())
         guard interactive else {
+            // A pipe or an agent asked for rv term: the status lines, not
+            // screen frames (the one look). `--once` still prints a frame.
+            if once == false, isatty(STDOUT_FILENO) != 1, run == nil {
+                await BareStatus.run()
+                return
+            }
             let size = TermTerminal.size() ?? (columns: 80, rows: 24)
             let frame = TermScreen.render(state, width: size.columns, height: size.rows)
             FileHandle.standardOutput.write(Data(TermPaint.frame(frame, palette: palette, raw: false).utf8))
@@ -80,10 +88,6 @@ struct Term: AsyncParsableCommand {
         try await TermLoop.run(state: state, sources: sources, palette: palette)
     }
 
-    /// Whether `a` and `d` may run a proposal's command here: a person at
-    /// the owner's terminal (stdin and stdout, not CI), and no agent's
-    /// marker in the environment. An agent holding a pseudo-terminal
-    /// (`script`, `expect`) gets the command to type instead.
     /// This Mac's short name, for the breadcrumb.
     static func hostName() -> String? {
         let name = ProcessInfo.processInfo.hostName
@@ -91,6 +95,10 @@ struct Term: AsyncParsableCommand {
         return short.isEmpty || short == "localhost" ? nil : short
     }
 
+    /// Whether `h`, `e`, `n` and the box keys may run their rv command
+    /// here: a person at the owner's terminal (stdin and stdout, not CI),
+    /// and no agent's marker in the environment. An agent holding a
+    /// pseudo-terminal (`script`, `expect`) gets the command to type instead.
     static func canAnswer(interactive: Bool, ownerTerminal: Bool, environment: [String: String]) -> Bool {
         interactive && ownerTerminal && AgentHostMarkers.underAnAgent(in: environment) == false
     }
@@ -103,10 +111,12 @@ struct TermSources: Sendable {
     private var auditCursor = AuditCursor()
     private var decisionCursor: DecisionLogCursor?
     private var sawDecisionLog = false
+    private var steps: TermStepsReader
 
     init(home: HomeDirectory) {
         self.home = home
         self.configDirectory = RVPolicyPaths.configDirectory(home: home)
+        steps = TermStepsReader(home: home.path, configDirectory: configDirectory)
     }
 
     /// Runs closed with `x`, one runtime id a line, newest last.
@@ -124,10 +134,12 @@ struct TermSources: Sendable {
         try? Data(lines.utf8).write(to: closedRunsFile, options: .atomic)
     }
 
-    /// Watching while paused, else the stored machine-wide mode.
+    /// Watching while paused or observing, else guarding.
     func mode(now: Date = Date()) -> TermMode {
-        let config = GuardConfig.read(home: home)
-        return config.activePause(at: now) != nil || config.machineMode == .observe ? .watching : .guarding
+        // Observing for any agent counts: the header must not say rv is
+        // guarding.
+        let paused = GuardConfig.read(home: home).activePause(at: now) != nil
+        return paused || ObservingState.current(home: home).isOn ? .watching : .guarding
     }
 
     /// When the owner's `rv pause` ends, while one is open.
@@ -159,7 +171,8 @@ struct TermSources: Sendable {
             state.absorb(decisions: read.records.filter { $0.time >= now.addingTimeInterval(-TermTally.weekWindow) }, now: now)
         }
         state.absorb(audit: audit, now: now)
-        state.asks = TermAsks.read(configDirectory: configDirectory, rows: state.rows, now: now)
+        steps.refresh(&state)
+        state.describeStops(TermStopCards.card)
         // The interactive loop asks boxes itself, off its thread.
         if askBoxes { TermBox.refresh(&state) }
     }
@@ -184,7 +197,7 @@ enum TermLoop {
 
     static func run(state initial: TermState, sources initialSources: TermSources, palette: TermPaint.Palette) async throws {
         guard TermTerminal.engage() else {
-            throw ValidationError("rv term: could not take over this terminal.")
+            throw ValidationError("Could not take over this terminal.")
         }
         defer { TermTerminal.restore() }
         var sources = initialSources
@@ -238,11 +251,20 @@ enum TermLoop {
         }
         var state = initial
         draw(state, palette: palette)
+        askBoxes(state)
         for await input in inputs {
             switch input {
             case .tick:
                 sources.refresh(&state)
-                if Date().timeIntervalSince(askedBoxes) >= TermBox.askEvery { askBoxes(state) }
+                // Every few seconds while an agent works; boxes where every
+                // agent waits (or rests) are asked far less, so rv term does
+                // not keep their VMs busy.
+                let busy = state.runs.contains { run in
+                    run.isRunning && (run.status == .working || run.status == .running
+                        || run.steps.last.map { Date().timeIntervalSince($0.time) < 30 } == true)
+                }
+                let every = busy ? TermBox.askEvery : TermBox.askQuiet
+                if Date().timeIntervalSince(askedBoxes) >= every { askBoxes(state) }
             case .frame:
                 guard state.animating else { continue }
                 state.tick(Date())
@@ -263,11 +285,6 @@ enum TermLoop {
                 let closed = state.closedRuns
                 guard state.press(key, width: width) else { return }
                 if state.closedRuns != closed { sources.saveClosedRuns(state.closedRuns) }
-                if let request = state.takeRequest() {
-                    let outcome = await answer(request)
-                    state.finish(request, ok: outcome.ok, line: outcome.line)
-                    sources.refresh(&state)
-                }
                 if let home = state.takeHome() {
                     let outcome = await bringHome(home)
                     state.finishHome(ok: outcome.ok, line: outcome.line)
@@ -297,28 +314,6 @@ enum TermLoop {
             }
             draw(state, palette: palette)
         }
-    }
-
-    /// Runs one request on the normal screen, where the command's own
-    /// prompts (rvd's Touch ID, the login password) and words appear, then
-    /// takes the screen back. A refusal stays up until the person has read
-    /// it.
-    static func answer(_ request: TermRequest) async -> TermAnswerRun.Outcome {
-        await TermTerminal.pauseKeys()
-        TermTerminal.restore()
-        TermTerminal.write("\(CommandVocabulary.Glyph.rv.rawValue) rv term  \(request.command)\n\n")
-        let outcome = await TermAnswerRun.perform(request)
-        if !outcome.ok {
-            TermTerminal.write("\n\(CommandVocabulary.Glyph.stopped.rawValue) \(outcome.line)\n"
-                + "\(CommandVocabulary.Glyph.next.rawValue) press return to go back to rv term\n")
-            await TermTerminal.waitForReturn()
-        }
-        _ = TermTerminal.engage()
-        // Keys pressed before or during the command (a second `a`, a `d`)
-        // must not answer the next request.
-        TermTerminal.dropTypedAhead()
-        TermTerminal.resumeKeys()
-        return outcome
     }
 
     /// Runs `rv box done` in a finished run's folder on the normal
@@ -352,7 +347,7 @@ enum TermLoop {
         TermTerminal.handingOver.withLock { $0 = true }
         let status = TermBox.runAgent(request)
         TermTerminal.handingOver.withLock { $0 = false }
-        let folder = (request.project as NSString).lastPathComponent
+        let folder = PathText.lastComponent(request.project)
         let ok = status != nil
         let line = ok ? "Back from \(request.agent) in \(folder)" : "Could not start rv \(request.agent) in \(request.project)"
         if !ok {
@@ -446,6 +441,7 @@ enum TermPaint {
             case .ok: return (RGB24(hex: light ? 0x0E7A50 : 0x6EE7B7), light ? 2 : 10)
             case .go: return (RGB24(hex: light ? 0x0A66C2 : 0x7CC4FF), light ? 4 : 12)
             case .agent: return (RGB24(hex: light ? 0xA3329C : 0xF0A6FF), light ? 6 : 14)
+            case .back: return (RGB24(hex: light ? 0x4F5BD5 : 0x8EA2FF), light ? 4 : 12)
             }
         }
 

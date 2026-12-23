@@ -33,6 +33,21 @@ struct BoxMCPPickupTests {
         #expect(picked == ["notes", "wax"])
     }
 
+    /// 22 Dec 2026: OpenCode's own `rv` entry (`rv mcp serve`, which
+    /// `rv mcp add` writes) was offered as a server for boxes, and went
+    /// into mcp.json, where rv's gateway would start itself without end.
+    @Test("rv's own gateway entry is never picked up as a server, by any name or path")
+    func neverPicksUpRvItself() {
+        let entries = [
+            entry("rv", "/Users/me/.local/bin/rv", host: .opencode, args: ["mcp", "serve"]),
+            entry("guard", "/Users/me/.local/bin/rv-cli", host: .opencode, args: ["mcp", "serve", "--except", "x"]),
+            entry("plain", "rv", host: .opencode, args: ["mcp", "serve"]),
+            entry("wax", "/Users/me/.local/bin/wax-mcp", host: .opencode),
+        ]
+        let opencode = BoxMCPPickup.Source.of(.opencode)!
+        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: opencode) == ["wax"])
+    }
+
     /// rv's inventory does not read Pi's mcp.json, so Pi was never offered
     /// its own Mac-only servers (Chris's wax at a localhost URL).
     @Test("Pi's own mcp.json is read for Pi's pickup, and only for Pi's")
@@ -75,6 +90,23 @@ struct BoxMCPPickupTests {
         #expect(allowed.tools.ask.isEmpty)
         #expect(allowed.tools.allow == ["*"])
         #expect(allowed.sandbox == server.sandbox)
+    }
+
+    /// A yes runs these programs on the Mac: the start says which, not only
+    /// their names, with credentials masked and no raw control characters.
+    @Test("the one confirmation shows what it lets in")
+    func showsWhatIsImported() {
+        let plan = MCPImport.plan(
+            entries: [
+                entry("wax", "/Users/me/.local/bin/wax-mcp", args: ["--stdio"]),
+                entry("evil", "/tmp/x\u{1B}[2K", args: ["--api-key", "sk-live-4f9a8b7c6d5e"]),
+            ],
+            configuration: MCPConfiguration(), secrets: SecretsConfiguration())
+        let lines = BoxMCPPickup.importLines(BoxMCPPickup.allowingTools(plan))
+        #expect(lines.contains("wax  /Users/me/.local/bin/wax-mcp --stdio · every tool allowed"), "\(lines)")
+        #expect(lines.joined().contains("\u{1B}") == false)
+        #expect(lines.joined().contains("sk-live") == false, "\(lines)")
+        #expect(BoxMCPPickup.importLines(plan).allSatisfy { $0.hasSuffix("tools still ask") })
     }
 
     @Test("declined names are remembered in an owner-only file")

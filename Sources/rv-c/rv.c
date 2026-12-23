@@ -74,8 +74,20 @@ extern char **environ;
 #define RV_STDIN_XPC_MAX 1048576
 /* Hello covers launchd (re)starting rvd; hookEvaluate covers a
  * cold judge load (the daemon enforces its own shorter deadline). */
+/* Set once, before rvd is asked, when the owner turned on `rv observe on`
+ * (observe_gate.h): no call is ever stopped, so rvd gets short budgets and
+ * a call it cannot answer in time runs unchecked, with a miss note. */
+static int rv_observe_all = 0;
+
+/* rv doctor's proof call (a top-level "rv_proof" in the hook input): it
+ * proves the hook stops, so rvd down or hung renders the deny shape for it
+ * instead of the default allow, as under `rv observe on`. */
+static int rv_proof_call = 0;
 #define RV_HELLO_TIMEOUT_MS 3000
 #define RV_EVALUATE_TIMEOUT_MS 8000
+#define RV_OBSERVE_ALL_HELLO_TIMEOUT_MS 1000
+#define RV_OBSERVE_ALL_EVALUATE_TIMEOUT_MS 2500
+#define RV_OBSERVE_ALL_SEND_CUTOFF_MS 1500
 #define RV_HOOK_RETRY_DELAY_MS 200
 /* The evaluate request is never sent later than this after the process
  * started. rvd's own budget (HookDeadline, 7 s) runs from when the request
@@ -85,6 +97,10 @@ extern char **environ;
  * allow-once grant after the host had already given up. Past the cutoff the
  * hook fails closed without sending anything. */
 #define RV_EVALUATE_SEND_CUTOFF_MS 5000
+/* The budgets in force: shorter while observing every call. */
+#define HELLO_MS (rv_observe_all ? RV_OBSERVE_ALL_HELLO_TIMEOUT_MS : RV_HELLO_TIMEOUT_MS)
+#define EVALUATE_MS (rv_observe_all ? RV_OBSERVE_ALL_EVALUATE_TIMEOUT_MS : RV_EVALUATE_TIMEOUT_MS)
+#define SEND_CUTOFF_MS (rv_observe_all ? RV_OBSERVE_ALL_SEND_CUTOFF_MS : RV_EVALUATE_SEND_CUTOFF_MS)
 /* The hook-local door runs only after rvd failed to answer, and only when
  * its whole RV_LOCAL_DEADLINE_MS still ends this long after the process
  * started: inside the 15 s host shim with a margin for the reply. A door
@@ -104,14 +120,6 @@ enum BufferReadResult {
     BUF_READ_OK = 0,
     BUF_READ_LIMIT = 1
 };
-
-static void buf_free(struct ByteBuf *b) {
-    free(b->p);
-    b->p = NULL;
-    b->len = 0;
-    b->cap = 0;
-    b->has_nul = 0;
-}
 
 static int buf_grow_to(struct ByteBuf *b, size_t add, size_t max_cap) {
     size_t need;
@@ -218,6 +226,154 @@ static int write_all(int fd, const void *p, size_t n) {
     return 0;
 }
 
+/* `--adapter <python> <adapter>` (AdapterCommand.renderThroughRv): the host
+ * runs rv first and its Python adapter only when there is something to say.
+ * An allow (exit 0, no output) for input rv's strict JSON reader accepts
+ * ends here, without starting Python. Every other answer goes to the
+ * adapter with the host's own input (hand_over), so each stop, ask, odd
+ * reply and refused input reads exactly as when Python asked rv itself.
+ * Off (NULL) for a plain `rv hook`. */
+static const char *rv_adapter_python = NULL;
+static const char *rv_adapter_path = NULL;
+
+/* What rv would have printed, held for the adapter (rv_adapter_python). */
+static struct ByteBuf rv_held_out;
+/* The host's input as read so far, for the adapter to read again. */
+static const struct ByteBuf *rv_held_in = NULL;
+#define RV_HELD_OUT_MAX (8 * 1048576)
+/* Longer than every rvd budget above and the local door (14 s), and the
+ * same 15 s the Python adapter gives rv: SIGALRM ends rv, and the hook
+ * command's `||` half reports the timeout as a stop. */
+#define RV_ADAPTER_LIMIT_S 15
+#define RV_ANSWER_FD 3
+
+static int hook_write_out(const void *p, size_t n) {
+    if (rv_adapter_python == NULL) {
+        return write_all(STDOUT_FILENO, p, n);
+    }
+    if (n == 0) {
+        return 0;
+    }
+    if (buf_grow_to(&rv_held_out, n, RV_HELD_OUT_MAX) != 0) {
+        return -1;
+    }
+    memcpy(rv_held_out.p + rv_held_out.len, p, n);
+    rv_held_out.len += n;
+    return 0;
+}
+
+/* The adapter says what broke itself; Python never showed rv's stderr. */
+static void hook_write_err(const void *p, size_t n) {
+    if (rv_adapter_python == NULL) {
+        (void)write_all(STDERR_FILENO, p, n);
+    }
+}
+
+/* A pipe whose ends are both above RV_ANSWER_FD, so neither is lost when
+ * the read ends move to 0 and 3. */
+static int pipe_above(int fds[2]) {
+    int low[2];
+    if (pipe(low) != 0) {
+        return -1;
+    }
+    fds[0] = fcntl(low[0], F_DUPFD, RV_ANSWER_FD + 1);
+    fds[1] = fcntl(low[1], F_DUPFD, RV_ANSWER_FD + 1);
+    close(low[0]);
+    close(low[1]);
+    return fds[0] < 0 || fds[1] < 0 ? -1 : 0;
+}
+
+/* Becomes the Python adapter. `code` >= 0 passes rv's answer: its output on
+ * fd 3 and its exit code. -1 passes none, and the adapter asks rv itself.
+ * `rest` >= 0 is a host input not read to its end: the writer copies it on.
+ * A child writes the pipes (the input can be larger than a pipe holds): it
+ * only writes, copies and exits, so nothing that dislikes fork runs in it.
+ * Any failure exits non-zero, and the hook command's `||` half stops the
+ * call. */
+static void hand_over(int code, int rest) {
+    int in[2];
+    int out[2];
+    char number[16];
+    char *plain[] = {(char *)rv_adapter_python, "-I", "-S", (char *)rv_adapter_path, NULL, NULL, NULL};
+    pid_t writer;
+
+    (void)alarm(0);
+    if (pipe_above(in) != 0 || pipe_above(out) != 0) {
+        _exit(1);
+    }
+    writer = fork();
+    if (writer < 0) {
+        _exit(1);
+    }
+    if (writer == 0) {
+        int source = rest >= 0 ? fcntl(rest, F_DUPFD, RV_ANSWER_FD + 1) : -1;
+        /* Never hold the host's pipes open: it waits for their end. */
+        close(STDIN_FILENO);
+        close(STDOUT_FILENO);
+        close(STDERR_FILENO);
+        close(in[0]);
+        close(out[0]);
+        /* The adapter reads its input to the end before the answer. */
+        if (rv_held_in == NULL || write_all(in[1], rv_held_in->p, rv_held_in->len) == 0) {
+            char chunk[4096];
+            while (source >= 0) {
+                ssize_t n = read(source, chunk, sizeof chunk);
+                if (n < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (n <= 0 || write_all(in[1], chunk, (size_t)n) != 0) {
+                    break;
+                }
+            }
+        }
+        close(in[1]);
+        (void)write_all(out[1], rv_held_out.p, rv_held_out.len);
+        _exit(0);
+    }
+    if (dup2(in[0], STDIN_FILENO) < 0 || dup2(out[0], RV_ANSWER_FD) < 0) {
+        _exit(1);
+    }
+    close(in[0]);
+    close(in[1]);
+    close(out[0]);
+    close(out[1]);
+    if (code >= 0) {
+        (void)snprintf(number, sizeof number, "%d", code);
+        plain[4] = "--answered";
+        plain[5] = number;
+    } else {
+        close(RV_ANSWER_FD);
+    }
+    /* A disposition of ignored survives exec; Python sets its own. */
+    signal(SIGPIPE, SIG_DFL);
+    execv(rv_adapter_python, plain);
+    _exit(1);
+}
+
+/* Ends the hook. With an adapter, only a plain allow ends here. */
+static void hook_exit(int code) {
+    if (rv_adapter_python == NULL) {
+        _exit(code);
+    }
+    if (code == 0 && rv_held_out.len == 0 && rv_held_in != NULL && !rv_held_in->has_nul
+        && rv_json_strict_object((const char *)rv_held_in->p, rv_held_in->len))
+    {
+        _exit(0);
+    }
+    hand_over(code & 0xff, -1);
+}
+
+static int bytes_contain(const struct ByteBuf *b, const char *needle) {
+    size_t n = strlen(needle);
+    size_t i;
+    for (i = 0; i + n <= b->len; i++) {
+        if (b->p[i] == (unsigned char)needle[0] && memcmp(b->p + i, needle, n) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int is_help_flag(const char *s) {
     return strcmp(s, "-h") == 0 || strcmp(s, "--help") == 0;
 }
@@ -261,9 +417,20 @@ static int parse_hook_argv(int argc, char **argv, const char **host_out) {
             host = a + 7;
             continue;
         }
+        if (strcmp(a, "--adapter") == 0) {
+            if (i + 2 >= argc || argv[i + 1][0] != '/' || argv[i + 2][0] != '/') {
+                return 1;
+            }
+            rv_adapter_python = argv[i + 1];
+            rv_adapter_path = argv[i + 2];
+            i += 2;
+            continue;
+        }
         return 1;
     }
-    if (!is_valid_host(host)) {
+    /* Only Claude reads an empty exit 0 as allow and has an adapter that
+     * takes rv's answer (`--answered`). */
+    if (!is_valid_host(host) || (rv_adapter_python != NULL && strcmp(host, "claude") != 0)) {
         return 1;
     }
     *host_out = host;
@@ -346,6 +513,26 @@ static int owner_chose_observe(const char *host) {
 #endif
 }
 
+/* The owner's `rv observe on` (observe_gate.h), read from config.json
+ * under the passwd home, never the environment. */
+static int owner_observes_all(void) {
+#ifdef RV_HOOK_OBSERVE_CONFIG_PATH
+    return rv_observe_all_gate_applies(RV_HOOK_OBSERVE_CONFIG_PATH, RV_HOOK_MANAGED_POLICY_DIR);
+#else
+    char path[PATH_MAX];
+    struct passwd *pw = getpwuid(getuid());
+    int n;
+    if (pw == NULL || pw->pw_dir == NULL || pw->pw_dir[0] != '/') {
+        return 0;
+    }
+    n = snprintf(path, sizeof path, "%s/.config/rv/config.json", pw->pw_dir);
+    if (n <= 0 || (size_t)n >= sizeof path) {
+        return 0;
+    }
+    return rv_observe_all_gate_applies(path, RV_HOOK_MANAGED_POLICY_DIR);
+#endif
+}
+
 /* Whether the rvd state marker (rvd_state.h) lets observe mode step aside:
  * rvd never ran here, or a restart was announced and is still due. Same
  * passwd-home derivation as owner_chose_observe. */
@@ -389,11 +576,11 @@ static long long monotonic_ms(void);
  * rule id only, never the request. Best effort and bounded; the stop is
  * rendered the same whether or not the note lands. A test build that pins
  * the rvd state marker writes notes only to its own pinned path. */
-static void note_hook_miss(const char *host, enum RvHookFailure failure) {
+static void note_hook_miss_rule(const char *host, const char *rule) {
     char line[RV_HOOK_MISS_LINE_MAX];
     long long now = (long long)time(NULL);
     long long waited = rv_started_ms < 0 ? -1 : monotonic_ms() - rv_started_ms;
-    if (rv_hook_miss_line(now, host, rv_hook_failure_rule(failure), waited, line, sizeof line) != 0) {
+    if (rv_hook_miss_line(now, host, rule, waited, line, sizeof line) != 0) {
         return;
     }
 #if defined(RV_HOOK_MISS_PATH)
@@ -417,19 +604,47 @@ static void note_hook_miss(const char *host, enum RvHookFailure failure) {
 #endif
 }
 
-/* No CLI replay: neither a transport failure nor malformed input grants
- * authority. Renders the classified fallback (hook_fallback.h): input
- * failures always deny; daemon-unavailable classes follow
- * RV_HOOK_WHEN_DOWN (stop by default), except that an unreachable daemon
- * steps aside when the owner chose observe mode, RV_HOOK_WHEN_DOWN is not
- * deny, and the rvd state marker allows it. */
+static void note_hook_miss(const char *host, enum RvHookFailure failure) {
+    note_hook_miss_rule(host, rv_hook_failure_rule(failure));
+}
+
+/* `rv observe on`: the call runs. The host's allow wire is written first,
+ * then the miss note (`rule`: why it ran without rvd's allow). Exits 0. */
+static void observe_all_run(const char *host, int rvd_answered, const char *rule) {
+    struct RvHookFallback fallback;
+    if (rv_hook_observe_all_render(host, rvd_answered, &fallback) != 0) {
+        hook_exit(0);
+    }
+    (void)hook_write_out(fallback.out, strlen(fallback.out));
+    hook_write_err(fallback.err, strlen(fallback.err));
+    note_hook_miss_rule(host, rule);
+    hook_exit(0);
+}
+
+/* No CLI replay. Renders the classified fallback (hook_fallback.h): input,
+ * untrusted and protocol failures always deny; rvd down or hung
+ * (unreachable, timeout, connection, stopped) follows RV_HOOK_WHEN_DOWN:
+ * by default the call runs and leaves a miss note (SPEC build 29). Under
+ * the owner's opt-in "ask", an unreachable daemon steps aside when the
+ * owner chose observe mode and the rvd state marker allows it. rv doctor's
+ * proof call keeps guarding (it proves the hook stops), as under
+ * `rv observe on`. */
 static void fail_hook(const char *host, enum RvHookFailure failure) {
     struct RvHookFallback fallback;
     char owner[RV_OWNER_NAME_MAX + 1];
-    enum RvWhenDown mode = rv_when_down_parse(getenv(RV_HOOK_WHEN_DOWN_ENV));
+    enum RvWhenDown mode;
+    /* The owner chose that nothing stops: every class runs, noted. */
+    if (rv_observe_all) {
+        observe_all_run(host, 0, rv_hook_failure_rule(failure));
+    }
+    mode = rv_when_down_parse(getenv(RV_HOOK_WHEN_DOWN_ENV));
+    if (mode == RV_WHEN_DOWN_ALLOW && rv_proof_call) {
+        mode = RV_WHEN_DOWN_DENY;
+    }
     /* Only an absent daemon (a slow one would still enforce rv's
-     * self-protection); an explicit RV_HOOK_WHEN_DOWN=deny is stricter and wins. */
-    if (mode != RV_WHEN_DOWN_DENY && failure == RV_HOOK_FAIL_UNREACHABLE
+     * self-protection), and only under the opt-in ask: the default already
+     * runs the call, and an explicit deny is stricter and wins. */
+    if (mode == RV_WHEN_DOWN_ASK && failure == RV_HOOK_FAIL_UNREACHABLE
         && owner_chose_observe(host)) {
         /* ... and only when rvd never ran here or announced its restart:
          * an rvd that was stopped or crashed keeps the ask/deny fallback,
@@ -443,17 +658,17 @@ static void fail_hook(const char *host, enum RvHookFailure failure) {
     owner_first_name(owner, sizeof owner);
     if (rv_hook_fallback_render_for(host, failure, mode, owner[0] != '\0' ? owner : NULL, &fallback) != 0) {
         /* Unreachable for valid hosts; exit 2 blocks on Claude and Codex. */
-        _exit(2);
+        hook_exit(2);
     }
-    (void)write_all(STDOUT_FILENO, fallback.out, strlen(fallback.out));
-    (void)write_all(STDERR_FILENO, fallback.err, strlen(fallback.err));
+    (void)hook_write_out(fallback.out, strlen(fallback.out));
+    hook_write_err(fallback.err, strlen(fallback.err));
     /* The stop is written before the note's file I/O (security review S5):
      * a hung filesystem under rv's config dir can delay the exit, never
      * the stop the host already has. */
     if (rv_hook_fallback_notes_miss(host, failure, mode)) {
         note_hook_miss(host, failure);
     }
-    _exit(fallback.exit_code);
+    hook_exit(fallback.exit_code);
 }
 
 static long long monotonic_ms(void) {
@@ -470,7 +685,7 @@ static int past_evaluate_send_cutoff(void) {
     if (rv_started_ms < 0) {
         return 0;
     }
-    return monotonic_ms() - rv_started_ms > RV_EVALUATE_SEND_CUTOFF_MS;
+    return monotonic_ms() - rv_started_ms > SEND_CUTOFF_MS;
 }
 
 static void sleep_ms(long ms) {
@@ -821,7 +1036,7 @@ static int xpc_hook_evaluate(
 
     reply = xpc_exchange(
         discovery, kHelloJson, sizeof kHelloJson - 1, NULL, 0,
-        RV_HELLO_TIMEOUT_MS, 1, &failure, retryable);
+        HELLO_MS, 1, &failure, retryable);
     if (reply == NULL) {
         goto out;
     }
@@ -856,7 +1071,7 @@ static int xpc_hook_evaluate(
 
     reply = xpc_exchange(
         actions, kHelloJson, sizeof kHelloJson - 1, NULL, 0,
-        RV_HELLO_TIMEOUT_MS, 0, &failure, retryable);
+        HELLO_MS, 0, &failure, retryable);
     if (reply == NULL) {
         goto out;
     }
@@ -881,7 +1096,7 @@ static int xpc_hook_evaluate(
     }
     /* Point of no return: from here on nothing is retried. */
     reply = xpc_exchange(actions, json, json_len, stdin_bytes, stdin_len,
-                         RV_EVALUATE_TIMEOUT_MS, 0, &failure, retryable);
+                         EVALUATE_MS, 0, &failure, retryable);
     *retryable = 0;
     if (reply == NULL) {
         goto out;
@@ -926,13 +1141,13 @@ out:
 static long remaining_send_ms(void) {
     long long left;
     if (rv_started_ms < 0) {
-        return RV_EVALUATE_TIMEOUT_MS;
+        return EVALUATE_MS;
     }
-    left = RV_EVALUATE_SEND_CUTOFF_MS - (monotonic_ms() - rv_started_ms);
+    left = SEND_CUTOFF_MS - (monotonic_ms() - rv_started_ms);
     if (left < 1) {
         return 1;
     }
-    return left > RV_EVALUATE_TIMEOUT_MS ? RV_EVALUATE_TIMEOUT_MS : (long)left;
+    return left > EVALUATE_MS ? EVALUATE_MS : (long)left;
 }
 
 /* Sends all of `p`, or fails with EAGAIN once the send cutoff passes: the
@@ -1082,7 +1297,7 @@ static int unix_hook_evaluate(
     if (fd < 0) {
         return RV_HOOK_FAIL_CONNECTION;
     }
-    set_socket_timeouts(fd, RV_HELLO_TIMEOUT_MS);
+    set_socket_timeouts(fd, HELLO_MS);
 
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
@@ -1125,7 +1340,7 @@ static int unix_hook_evaluate(
         close(fd);
         return failure;
     }
-    set_socket_timeouts(fd, RV_EVALUATE_TIMEOUT_MS);
+    set_socket_timeouts(fd, EVALUATE_MS);
     if (recv_exact(fd, header, 4) != 0) {
         failure = io_failure();
         close(fd);
@@ -1159,7 +1374,11 @@ static int unix_hook_evaluate(
  * left this process (launchd (re)starting rvd, an exit race). A daemon that
  * answered the first attempt in any way (untrusted, interrupted, slow) was
  * live, so a retry that then finds none is not proof of absence: the first
- * such failure is reported instead of UNREACHABLE. */
+ * such failure is reported instead of UNREACHABLE. Something that failed
+ * the identity check (UNTRUSTED) or sent an unreadable reply (PROTOCOL)
+ * keeps that class whatever the retry finds: rvd down or hung runs by
+ * default, so an impostor that answers once and then vanishes must not
+ * turn into a down rvd. */
 static int hook_evaluate(
     const char *request,
     size_t request_len,
@@ -1182,6 +1401,9 @@ static int hook_evaluate(
             request, request_len, reply_json, reply_len, &retryable);
 #endif
         if (failure == RV_HOOK_FAIL_UNREACHABLE && seen_live != 0) {
+            failure = seen_live;
+        } else if (failure != 0
+                   && (seen_live == RV_HOOK_FAIL_UNTRUSTED || seen_live == RV_HOOK_FAIL_PROTOCOL)) {
             failure = seen_live;
         } else if (failure != 0 && failure != RV_HOOK_FAIL_UNREACHABLE && seen_live == 0) {
             seen_live = failure;
@@ -1221,19 +1443,25 @@ static int accept_reply(
 }
 
 /* Writes an accepted reply's host wire and exits with its code. */
-static void deliver_reply(const char *host, struct RvHookReply *reply, struct ByteBuf *stdin_buf) {
+static void deliver_reply(const char *host, struct RvHookReply *reply) {
     int32_t code;
-    if (write_all(STDOUT_FILENO, reply->stdout_bytes, reply->stdout_len) != 0) {
+    /* `rv observe on`: rvd decides as it would guarding and lets a stop
+     * run itself; a stop it still sends (the budget stop, an older build,
+     * its own deadline, a full queue) is overruled here, with a note. */
+    if (rv_observe_all && rv_hook_reply_stops(reply->stdout_bytes, reply->stdout_len, reply->exit_code)) {
         rv_hook_reply_free(reply);
-        buf_free(stdin_buf);
+        observe_all_run(host, 1, "rv.observe/ran");
+    }
+    if (hook_write_out(reply->stdout_bytes, reply->stdout_len) != 0) {
+        rv_hook_reply_free(reply);
+        rv_held_out.len = 0;
         /* A verdict the host could not receive must never degrade to
          * allow-mode silence: the always-deny class keeps the deny exit. */
         fail_hook(host, RV_HOOK_FAIL_INPUT);
     }
     code = reply->exit_code;
     rv_hook_reply_free(reply);
-    buf_free(stdin_buf);
-    exit((int)code);
+    hook_exit((int)code);
 }
 
 /* 1 when rvd's failure class is one the hook-local door may answer for:
@@ -1289,7 +1517,7 @@ static void try_local_door(const char *host, const char *request_id, struct Byte
         return;
     }
     free(json);
-    deliver_reply(host, &reply, stdin_buf);
+    deliver_reply(host, &reply);
 }
 
 int main(int argc, char **argv) {
@@ -1310,18 +1538,30 @@ int main(int argc, char **argv) {
     if (parse_hook_argv(argc, argv, &host) != 0) {
         exec_same_argv(argv);
     }
+    if (rv_adapter_python != NULL) {
+        (void)alarm(RV_ADAPTER_LIMIT_S);
+    }
+    rv_observe_all = owner_observes_all();
 
     /* Action bytes go only to a verified daemon: Darwin verifies every
      * reply's sender in xpc_exchange, Linux verifies the connected peer
      * in unix_hook_evaluate (daemon_trust.h). Every failure below exits
-     * through fail_hook with its class: malformed input always denies;
-     * an unavailable, slow, untrusted or skewed daemon renders per
-     * RV_HOOK_WHEN_DOWN (hook_fallback.h). Nothing replays to rv-cli. */
+     * through fail_hook with its class: malformed input, an untrusted
+     * daemon and a garbled reply always deny; an unavailable or slow
+     * daemon renders per RV_HOOK_WHEN_DOWN (hook_fallback.h; runs, noted,
+     * by default). Nothing replays to rv-cli. */
 
     memset(&stdin_buf, 0, sizeof stdin_buf);
     int stdin_read = buf_read_fd_limited(&stdin_buf, STDIN_FILENO, RV_STDIN_XPC_MAX);
+    rv_held_in = &stdin_buf;
+    if (rv_adapter_python != NULL && stdin_read != BUF_READ_ERROR
+        && (stdin_read == BUF_READ_LIMIT || bytes_contain(&stdin_buf, "\"SessionStart\"")))
+    {
+        /* The session hello has its own 2 s limit in the adapter, and an
+         * input over rv's limit is still the adapter's to read whole. */
+        hand_over(-1, stdin_read == BUF_READ_LIMIT ? STDIN_FILENO : -1);
+    }
     if (stdin_read == BUF_READ_ERROR) {
-        buf_free(&stdin_buf);
         fail_hook(host, RV_HOOK_FAIL_INPUT);
     }
 
@@ -1336,6 +1576,14 @@ int main(int argc, char **argv) {
         fail_hook(host, RV_HOOK_FAIL_INPUT);
     }
 
+    /* rv doctor's proof call (HookProof.markerKey at the top level, which
+     * only rv writes) is checked as guarding: it proves the hook would
+     * stop, and a stop is never the unsafe direction. */
+    rv_proof_call = rv_json_has_top_level_string((const char *)stdin_buf.p, stdin_buf.len, "rv_proof");
+    if (rv_observe_all && rv_proof_call) {
+        rv_observe_all = 0;
+    }
+
     request = build_request(host, stdin_buf.p, stdin_buf.len, &request_len, request_id);
     if (request == NULL) {
         fail_hook(host, RV_HOOK_FAIL_INPUT);
@@ -1347,7 +1595,7 @@ int main(int argc, char **argv) {
         /* rvd did not answer. The hook-local door decides with rvd's own
          * code when it can (it exits with that verdict); what it cannot
          * decide still takes rvd's fallback below. */
-        if (local_door_covers(failure)) {
+        if (local_door_covers(failure) && !rv_observe_all) {
             try_local_door(host, request_id, &stdin_buf);
         }
         fail_hook(host, (enum RvHookFailure)failure);
@@ -1358,5 +1606,5 @@ int main(int argc, char **argv) {
         fail_hook(host, RV_HOOK_FAIL_PROTOCOL);
     }
     free(reply_json);
-    deliver_reply(host, &reply, &stdin_buf);
+    deliver_reply(host, &reply);
 }

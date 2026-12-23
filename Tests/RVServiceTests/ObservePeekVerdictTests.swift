@@ -107,7 +107,9 @@ struct ObservePeekVerdictTests {
     @Test("observe, no judge bundle: an inline program's would-be is enforce's indeterminate")
     func observeFloorsUnscoredInlineProgram() async throws {
         let observeHome = try guardHome(mode: "observe")
-        let enforceHome = try guardHome(mode: nil)
+        // Build 29: the host's lean list runs what rv cannot read, so the
+        // honest enforce verdict is the full list's.
+        let enforceHome = try guardHome(mode: nil, stops: "full")
         defer { remove(observeHome); remove(enforceHome) }
         let enforce = await Self.plainPeek(Self.inlineProgram, home: enforceHome)
         #expect(enforce.decision == .indeterminate(.inlineProgramNeedsJudge))
@@ -234,7 +236,7 @@ struct ObservePeekVerdictTests {
     func plainPeekSkipsPreview() async throws {
         let home = try guardHome(mode: "observe")
         defer { remove(home) }
-        let calls = UnfairLock(0)
+        let calls = Locked(0)
         let counting: @Sendable () -> AllowlistSnapshot = {
             calls.withLock { $0 += 1 }
             return AllowlistSnapshot(entries: [])

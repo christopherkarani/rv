@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 
 public enum PolicyDocumentLayer: Sendable, Equatable {
     case machine
@@ -62,11 +63,11 @@ public struct PolicyWorkspace: Sendable {
         return try repoStore(workspace: workspace).loadRepoDocument(workspace: workspace)
     }
 
-    public func loadLayers(builtin: [TypedRule] = []) throws -> ShowSnapshot {
+    public func loadLayers(builtin: [TypedRule] = [], now: Date) throws -> ShowSnapshot {
         ShowSnapshot(
             builtin: builtin,
-            machine: try loadMachineDocument().typedRules(origin: .machine),
-            repo: try loadRepoDocument().typedRules(origin: .repo)
+            machine: try loadMachineDocument().typedRules(origin: .machine, at: now),
+            repo: try loadRepoDocument().typedRules(origin: .repo, at: now)
         )
     }
 
@@ -91,15 +92,17 @@ public struct PolicyWorkspace: Sendable {
     /// layers say, at O(rules) per action. An unreadable or invalid ceiling
     /// throws `PolicyCeilingError.invalidFile`, so the door fails closed as
     /// for an invalid `policy.toml`.
-    public func loadEffectiveRules(builtin: [TypedRule] = []) throws -> [TypedRule] {
-        try loadEffective(builtin: builtin).rules
+    public func loadEffectiveRules(builtin: [TypedRule] = [], now: Date) throws -> [TypedRule] {
+        try loadEffective(builtin: builtin, now: now).rules
     }
 
     /// `loadEffectiveRules`, with the organization's shell rules (the signed
     /// managed policy's `shell.rules`, F5) merged last beside the ceiling:
     /// restrict-only, so no machine or repo rule can loosen one.
-    public func loadEffectiveRules(builtin: [TypedRule] = [], organization: [TypedRule]) throws -> [TypedRule] {
-        try loadEffective(builtin: builtin, organization: organization).rules
+    public func loadEffectiveRules(
+        builtin: [TypedRule] = [], organization: [TypedRule], now: Date
+    ) throws -> [TypedRule] {
+        try loadEffective(builtin: builtin, organization: organization, now: now).rules
     }
 
     /// One step of `loadEffective`, in the order it runs.
@@ -121,6 +124,7 @@ public struct PolicyWorkspace: Sendable {
     func loadEffective(
         builtin: [TypedRule] = [],
         organization: [TypedRule] = [],
+        now: Date,
         entering: (LoadStep) -> Void = { _ in }
     ) throws -> EffectiveLoad {
         entering(.machine)
@@ -131,8 +135,8 @@ public struct PolicyWorkspace: Sendable {
         let ceiling = try loadCeiling()
         let rules = TypedRuleStore.merge(
             builtin: builtin,
-            machine: machine.typedRules(origin: .machine),
-            repo: repo.typedRules(origin: .repo),
+            machine: machine.typedRules(origin: .machine, at: now),
+            repo: repo.typedRules(origin: .repo, at: now),
             ceiling: (ceiling?.typedRules ?? []) + organization.filter { $0.verdict != .allow }
         )
         return EffectiveLoad(machine: machine, repo: repo, ceiling: ceiling, rules: rules)
@@ -155,34 +159,34 @@ public struct PolicyWorkspace: Sendable {
     /// Reads only; takes no lock and never consults the revision log
     /// (evaluation does not either). A failed load is reported, never
     /// replaced by an earlier policy: evaluation fails closed on it.
-    public func loadStatus() -> PolicyLoadStatus {
+    public func loadStatus(now: Date) -> PolicyLoadStatus {
         var step = LoadStep.machine
         let location = (configDirectory: machineDirectory?.path, workspace: workspace?.path)
         let load: EffectiveLoad
         do {
-            load = try loadEffective { step = $0 }
+            load = try loadEffective(now: now) { step = $0 }
         } catch {
             let failure: PolicyLoadStatus.Failure = switch step {
             case .machine: .machineInvalid
             case .repo: .repoInvalid
             case .ceiling: .ceilingInvalid
             }
-            return PolicyLoadStatus(
-                state: .failed, failure: failure, problem: problem(at: step),
+            return .failed(
+                failure, problem: problem(at: step),
                 configDirectory: location.configDirectory, workspace: location.workspace)
         }
         func layer(_ document: PolicyDocument) -> PolicyLoadStatus.Layer {
             PolicyLoadStatus.Layer(
                 hash: PolicyRevisionIdentity.hash(document),
                 ruleCount: document.rules.count,
-                exceedsCeiling: load.ceiling.map { $0.check(document).isContained == false } ?? false)
+                exceedsCeiling: load.ceiling.map { $0.check(document, at: now).isContained == false } ?? false)
         }
-        return PolicyLoadStatus(
-            state: .loaded,
-            machine: machineDirectory == nil ? nil : layer(load.machine),
-            repo: workspace == nil ? nil : layer(load.repo),
-            ceilingRuleCount: load.ceiling?.rules.count,
-            effectiveRuleCount: load.rules.count,
+        return .loaded(
+            PolicyLoadStatus.Loaded(
+                machine: machineDirectory == nil ? nil : layer(load.machine),
+                repo: workspace == nil ? nil : layer(load.repo),
+                ceilingRuleCount: load.ceiling?.rules.count,
+                effectiveRuleCount: load.rules.count),
             configDirectory: location.configDirectory,
             workspace: location.workspace)
     }
@@ -190,15 +194,17 @@ public struct PolicyWorkspace: Sendable {
     /// Replaces the owner's ceiling. Under the machine policy locks, the
     /// live machine layer is re-checked against the new ceiling (a layer
     /// that asks where it denies is refused with the witness), then
-    /// `ceiling.toml` is written and one revision line appended. Callers
-    /// confirm the device owner first, as for a machine `policy.toml` save.
-    public func replaceCeiling(_ ceiling: PolicyCeiling) throws {
+    /// `ceiling.toml` is written and one revision line appended.
+    public func replaceCeiling(
+        _ ceiling: PolicyCeiling, now: Date, by authority: borrowing ChangeAuthority
+    ) throws {
         guard let directory = machineDirectory else {
             throw PolicyWorkspaceError.missingLayer(.machine)
         }
         try TypedRuleStore(baseDirectory: directory).withMachineLocked { machine in
-            try ceiling.requireContained(machine)
-            try PolicyCeilingStore(configDirectory: directory).commitLocked(ceiling, recordedAt: Date())
+            try ceiling.requireContained(machine, at: now)
+            try PolicyCeilingStore(configDirectory: directory).commitLocked(
+                ceiling, recordedAt: now, by: authority)
         }
     }
 
@@ -211,9 +217,12 @@ public struct PolicyWorkspace: Sendable {
     }
 
     /// Machine + repo **document** fields only. Does not read `config.json`.
+    /// A layer that does not load adds no level: the overlay degrades
+    /// (`OptionalOverlayDegradeTests`), and the same invalid file already
+    /// fails evaluation closed (`GatedEvaluateTypedRuleLoadTests`).
     public func documentSafetyLevel() -> SafetyLevel? {
-        let machine = (try? loadMachineDocument())?.safetyLevel
-        let repo = (try? loadRepoDocument())?.safetyLevel
+        let machine = (try? loadMachineDocument())?.safetyLevel // swallow: see above
+        let repo = (try? loadRepoDocument())?.safetyLevel // swallow: see above
         if machine == .strict || repo == .strict {
             return .strict
         }
@@ -225,7 +234,9 @@ public struct PolicyWorkspace: Sendable {
 
     /// Machine + repo **document** `secret.allow_paths` only. Does not read `config.json`.
     public func documentAllowPaths() -> SecretAllowPathSet {
+        // swallow: a layer that does not load adds no allow paths, so fewer secrets are allowed
         let machine = (try? loadMachineDocument())?.allowPaths ?? []
+        // swallow: as above
         let repo = (try? loadRepoDocument())?.allowPaths ?? []
         return SecretAllowPaths.merge(machine: machine, repo: repo)
     }
@@ -263,27 +274,30 @@ public struct PolicyWorkspace: Sendable {
     public func rollback(
         layer: PolicyDocumentLayer,
         to revision: Int,
-        expected: PolicyRollbackBinding
+        expected: PolicyRollbackBinding,
+        now: Date,
+        by authority: borrowing ChangeAuthority
     ) throws -> PolicyRevision {
+        let admit = { (document: PolicyDocument) in try admitWithinCeiling(document, at: now) }
         switch layer {
         case .machine:
             guard let directory = machineDirectory else {
                 throw PolicyWorkspaceError.missingLayer(.machine)
             }
             return try TypedRuleStore(baseDirectory: directory)
-                .rollbackMachine(to: revision, expected: expected, admit: admitWithinCeiling)
+                .rollbackMachine(to: revision, expected: expected, admit: admit, by: authority)
         case .repo:
             guard let workspace else {
                 throw PolicyWorkspaceError.missingLayer(.repo)
             }
             return try revisionRepoStore(workspace: workspace)
-                .rollbackRepo(to: revision, workspace: workspace, expected: expected, admit: admitWithinCeiling)
+                .rollbackRepo(to: revision, workspace: workspace, expected: expected, admit: admit, by: authority)
         }
     }
 
     /// The ceiling check `mergeIncoming` runs on a save, for rollback.
-    private func admitWithinCeiling(_ document: PolicyDocument) throws {
-        try loadCeiling()?.requireContained(document)
+    private func admitWithinCeiling(_ document: PolicyDocument, at now: Date) throws {
+        try loadCeiling()?.requireContained(document, at: now)
     }
 
     /// A layer rollback preview plus the effective rules before and after.
@@ -316,7 +330,8 @@ public struct PolicyWorkspace: Sendable {
     public func previewRollback(
         layer: PolicyDocumentLayer,
         to revision: Int,
-        builtin: [TypedRule] = []
+        builtin: [TypedRule] = [],
+        now: Date
     ) throws -> RollbackPreview {
         let preview: PolicyRollbackPreview
         switch layer {
@@ -332,13 +347,13 @@ public struct PolicyWorkspace: Sendable {
             preview = try revisionRepoStore(workspace: workspace)
                 .previewRepoRollback(to: revision, workspace: workspace)
         }
-        let restoredRules = preview.target.document.typedRules(origin: layer == .machine ? .machine : .repo)
+        let restoredRules = preview.target.document.typedRules(origin: layer == .machine ? .machine : .repo, at: now)
         let otherRules: [TypedRule]?
         switch layer {
         case .machine:
-            otherRules = try Self.nilWhenUnparseable { try loadRepoDocument().typedRules(origin: .repo) }
+            otherRules = try Self.nilWhenUnparseable { try loadRepoDocument().typedRules(origin: .repo, at: now) }
         case .repo:
-            otherRules = try Self.nilWhenUnparseable { try loadMachineDocument().typedRules(origin: .machine) }
+            otherRules = try Self.nilWhenUnparseable { try loadMachineDocument().typedRules(origin: .machine, at: now) }
         }
         // An invalid ceiling.toml leaves both effective sets unavailable
         // and refuses the save, as for an unparseable layer.
@@ -351,7 +366,7 @@ public struct PolicyWorkspace: Sendable {
         }
         if let ceiling {
             do {
-                try ceiling.requireContained(preview.target.document)
+                try ceiling.requireContained(preview.target.document, at: now)
             } catch let error as PolicyCeilingError {
                 ceilingRefusal = error
             }
@@ -370,7 +385,7 @@ public struct PolicyWorkspace: Sendable {
             liveParses: preview.live != nil,
             liveHash: preview.live.map(PolicyRevisionIdentity.hash),
             risk: preview.risk,
-            currentEffective: try Self.nilWhenUnparseable { try loadEffectiveRules(builtin: builtin) },
+            currentEffective: try Self.nilWhenUnparseable { try loadEffectiveRules(builtin: builtin, now: now) },
             restoredEffective: restoredEffective,
             ceilingRefusal: ceilingRefusal
         )
@@ -383,45 +398,49 @@ public struct PolicyWorkspace: Sendable {
         do {
             return try load()
         } catch TypedRuleStoreError.invalidFile {
-            return nil
+            return nil // swallow: the preview reports nil as unavailable, never as no rules
         } catch PolicyCeilingError.invalidFile {
-            return nil
+            return nil // swallow: as above
         }
     }
 
     /// Returns the saved layer document.
     @discardableResult
-    public func upsert(_ rule: PolicyDocumentRule, layer: PolicyDocumentLayer) throws -> PolicyDocument {
-        try mergeIncoming(PolicyDocument(rules: [rule]), layer: layer, save: true)
+    public func upsert(
+        _ rule: PolicyDocumentRule, layer: PolicyDocumentLayer, now: Date, by authority: borrowing ChangeAuthority
+    ) throws -> PolicyDocument {
+        try mergeIncoming(PolicyDocument(rules: [rule]), layer: layer, now: now, by: authority)
     }
 
-    /// Merges `incoming` rules into the layer. With `save`, the load, merge,
+    /// The layer as `mergeIncoming` would leave it now. Writes nothing.
+    public func previewMerge(
+        _ incoming: PolicyDocument, layer: PolicyDocumentLayer, now: Date
+    ) throws -> PolicyDocument {
+        Self.merge(incoming, into: try loadWritableDocument(layer), now: now)
+    }
+
+    /// Merges `incoming` rules into the layer and saves it. The load, merge,
     /// and write run under the store's save locks, so concurrent merges on
     /// one layer serialize and none is lost.
     public func mergeIncoming(
-        _ incoming: PolicyDocument,
-        layer: PolicyDocumentLayer,
-        save: Bool
+        _ incoming: PolicyDocument, layer: PolicyDocumentLayer, now: Date, by authority: borrowing ChangeAuthority
     ) throws -> PolicyDocument {
-        let merge = { (existing: PolicyDocument) -> PolicyDocument in
-            var merged = existing
-            merged.rules = PolicyDocumentTOML.mergeLayer(
-                existing: existing.rules,
-                incoming: incoming.rules
-            )
-            return merged
-        }
-        guard save else {
-            return merge(try loadWritableDocument(layer))
-        }
         // A save that would leave the layer asking where the ceiling denies
         // writes nothing. The ceiling is read under the save lock, so a
         // machine save serializes with `replaceCeiling`.
-        return try updateDocument(layer: layer) { existing in
-            let merged = merge(existing)
-            try loadCeiling()?.requireContained(merged)
+        try updateDocument(layer: layer, by: authority) { existing in
+            let merged = Self.merge(incoming, into: existing, now: now)
+            try loadCeiling()?.requireContained(merged, at: now)
             return merged
         }
+    }
+
+    private static func merge(
+        _ incoming: PolicyDocument, into existing: PolicyDocument, now: Date
+    ) -> PolicyDocument {
+        var merged = existing
+        merged.rules = PolicyDocumentTOML.mergeLayer(existing: existing.rules, incoming: incoming.rules, now: now)
+        return merged
     }
 
     private var machineDirectory: URL? {
@@ -452,25 +471,37 @@ public struct PolicyWorkspace: Sendable {
     /// so the rule it displaced is the one the write replaced. A plan that
     /// saves nothing writes nothing. Returns what happened, with the
     /// revision the save created when the log names it (nil when another
-    /// save got in first, so no undo can be tied to it).
+    /// save got in first, so no undo can be tied to it). Only the owner's
+    /// word saves the rule for good; on any other it is an agent's rule,
+    /// which ends on its own.
     public func saveRule(
-        _ rule: PolicyDocumentRule, layer: PolicyDocumentLayer, confirmed: Bool, now: Date = Date()
+        _ rule: PolicyDocumentRule, layer: PolicyDocumentLayer, now: Date, by authority: borrowing ChangeAuthority
     ) throws -> RuleSaveResult {
+        let confirmed = authority.isOwner
         var planned: RuleSavePlan = .alreadyOn
         // The other layer, for the cooldown only: an agent's rule that
-        // ended there counts as well. Missing or unreadable reads as empty.
-        let elsewhere = confirmed
-            ? []
-            : (try? loadWritableDocument(layer == .machine ? .repo : .machine).rules) ?? []
+        // ended there counts as well. A missing layer reads as empty; one
+        // that does not load throws, so an agent's save never skips a
+        // cooldown rv cannot see.
+        let elsewhere: [PolicyDocumentRule]
+        if confirmed {
+            elsewhere = []
+        } else {
+            do {
+                elsewhere = try loadWritableDocument(layer == .machine ? .repo : .machine).rules
+            } catch PolicyWorkspaceError.missingLayer {
+                elsewhere = []
+            }
+        }
         let saved: PolicyDocument
         do {
-            saved = try updateDocument(layer: layer) { existing in
+            saved = try updateDocument(layer: layer, by: authority) { existing in
                 planned = RuleSaving.plan(
                     rule, into: existing.rules, elsewhere: elsewhere, confirmed: confirmed, now: now)
                 guard case .save(let rules, _, _) = planned else { throw RuleSaveStop() }
                 var next = existing
                 next.rules = rules
-                try loadCeiling()?.requireContained(next)
+                try loadCeiling()?.requireContained(next, at: now)
                 return next
             }
         } catch is RuleSaveStop {
@@ -482,31 +513,54 @@ public struct PolicyWorkspace: Sendable {
         }
         guard case .save(_, let savedRule, let displaced) = planned else { return .alreadyOn }
         let hash = PolicyRevisionIdentity.hash(saved)
+        // swallow: the revision number is display only; nil prints none
         let head = try? revisions(layer).last
         let revision = head.flatMap { $0.hash == hash ? $0.revision : nil }
         return .saved(RuleSaveResult.Saved(
             rule: savedRule, displaced: displaced, document: saved, revision: revision, hash: hash))
     }
 
-    /// `rv rule keep <id>`: the owner makes an agent's rule that would end
-    /// on its own permanent. Nil when no live rule `id` is waiting to end
-    /// (nothing is written then).
-    public func keepRule(_ id: RuleID, layer: PolicyDocumentLayer, now: Date = Date()) throws -> PolicyDocumentRule? {
-        var kept: PolicyDocumentRule?
+    /// What the owner does to one live rule of theirs: `rv rule keep <id>`
+    /// makes an agent's rule that would end on its own permanent;
+    /// `rv protect "<sentence>" off` takes back the live rule with that
+    /// predicate and verdict (a stop or an ask, never an allow, which
+    /// removing would tighten through another door).
+    public enum LiveRuleChange: Sendable, Equatable {
+        case keep(RuleID)
+        case remove(predicate: PolicyPredicate, verdict: TypedRuleVerdict)
+    }
+
+    /// Applies `change` to the layer. Nil when no live rule matches
+    /// (nothing is written then). Both changes loosen what an agent's rule
+    /// promised, so they need the owner.
+    public func changeLiveRule(
+        _ change: LiveRuleChange, layer: PolicyDocumentLayer, now: Date, by authority: borrowing ChangeAuthority
+    ) throws -> PolicyDocumentRule? {
+        if case .remove(_, .allow) = change { return nil }
+        var changed: PolicyDocumentRule?
         do {
-            _ = try updateDocument(layer: layer) { existing in
-                guard let index = existing.rules.firstIndex(where: {
-                    $0.id == id && $0.expiresAt != nil && $0.isLive(at: now)
-                }) else { throw RuleSaveStop() }
+            _ = try updateDocument(layer: layer, by: authority) { existing in
                 var next = existing
-                next.rules[index].expiresAt = nil
-                kept = next.rules[index]
+                switch change {
+                case .keep(let id):
+                    guard let index = existing.rules.firstIndex(where: {
+                        $0.id == id && $0.expiresAt != nil && $0.isLive(at: now)
+                    }) else { throw RuleSaveStop() }
+                    next.rules[index].expiresAt = nil
+                    changed = next.rules[index]
+                case .remove(let predicate, let verdict):
+                    guard let index = existing.rules.firstIndex(where: {
+                        $0.predicate == predicate && $0.verdict == verdict && $0.isLive(at: now)
+                    }) else { throw RuleSaveStop() }
+                    changed = next.rules.remove(at: index)
+                    try loadCeiling()?.requireContained(next, at: now)
+                }
                 return next
             }
         } catch is RuleSaveStop {
-            return nil
+            return nil // swallow: thrown above when no live rule matched; nothing was written
         }
-        return kept
+        return changed
     }
 
     /// What `rv rule undo` would do, read from the layer's revision log,
@@ -515,7 +569,7 @@ public struct PolicyWorkspace: Sendable {
     /// one before it and changed nothing else. The rule it displaced comes
     /// from the earlier revision; an allow is never put back.
     public func planRuleUndo(
-        _ rule: PolicyDocumentRule, revision: Int, hash: String, layer: PolicyDocumentLayer, now: Date = Date()
+        _ rule: PolicyDocumentRule, revision: Int, hash: String, layer: PolicyDocumentLayer, now: Date
     ) throws -> RuleUndoPlan {
         let history = try revisions(layer)
         guard let head = history.last, head.revision == revision, head.hash == hash else {
@@ -535,8 +589,10 @@ public struct PolicyWorkspace: Sendable {
     /// Applies `plan` under the save lock, only while the layer still
     /// hashes to the revision the plan read.
     @discardableResult
-    public func applyRuleUndo(_ plan: RuleUndoPlan, layer: PolicyDocumentLayer) throws -> PolicyDocument {
-        try updateDocument(layer: layer) { existing in
+    public func applyRuleUndo(
+        _ plan: RuleUndoPlan, layer: PolicyDocumentLayer, by authority: borrowing ChangeAuthority
+    ) throws -> PolicyDocument {
+        try updateDocument(layer: layer, by: authority) { existing in
             guard PolicyRevisionIdentity.hash(existing) == plan.hash,
                   let index = existing.rules.firstIndex(of: plan.rule)
             else { throw RuleUndoRefusal.notTheLastSave }
@@ -578,6 +634,7 @@ public struct PolicyWorkspace: Sendable {
 
     private func updateDocument(
         layer: PolicyDocumentLayer,
+        by authority: borrowing ChangeAuthority,
         _ transform: (PolicyDocument) throws -> PolicyDocument
     ) throws -> PolicyDocument {
         switch layer {
@@ -585,13 +642,13 @@ public struct PolicyWorkspace: Sendable {
             guard let directory = machineDirectory else {
                 throw PolicyWorkspaceError.missingLayer(.machine)
             }
-            return try TypedRuleStore(baseDirectory: directory).updateMachine(transform)
+            return try TypedRuleStore(baseDirectory: directory).updateMachine(by: authority, transform)
         case .repo:
             guard let workspace else {
                 throw PolicyWorkspaceError.missingLayer(.repo)
             }
             return try revisionRepoStore(workspace: workspace)
-                .updateRepo(workspace: workspace, transform)
+                .updateRepo(workspace: workspace, by: authority, transform)
         }
     }
 }

@@ -139,7 +139,7 @@ public func explainViewModel(
         fact = observed == .stoppedInObserve ? observeOnlyStopSentence : indeterminateSentence(reason)
         next = nil
     }
-    // A watched verdict ran: no "run it in Terminal, or rv unlock"
+    // A watched verdict ran: no "run it yourself, in your terminal"
     // advice for a command observe already let through.
     let watched: Bool
     if case .watched = observed, result.decision != .allow { watched = true } else { watched = false }
@@ -329,7 +329,8 @@ public struct DecisionStory: Equatable, Sendable {
             self.who = Self.personInTerminal
             self.holdsInEveryMode = entry.stopped
         case .rule:
-            self.why = facts.reason.map(DisplayedText.field) ?? "a rule in \(DisplayedText.field(Self.pack(of: entry.rule))) matched"
+            self.why = facts.reason.map(DisplayedText.field) ?? Self.builtinWhy(rule: entry.rule)
+                ?? "a rule in \(DisplayedText.field(Self.pack(of: entry.rule))) matched"
             self.safer = facts.saferCommand
             self.who = facts.whoActs ?? (facts.saferCommand == nil ? Self.personInTerminal : nil)
             self.holdsInEveryMode = false
@@ -342,7 +343,9 @@ public struct DecisionStory: Equatable, Sendable {
     static let personInTerminal = "a person, in their own terminal"
 
     static func source(rule: String) -> Source {
-        if rule == selfProtectionRule || rule.hasSuffix(":home-rv-config") || rule.hasPrefix("rv.self") {
+        if rule == selfProtectionRule || rule.hasSuffix(":home-rv-config") || rule.hasSuffix(":rvd-stop")
+            || rule.hasPrefix("rv.self")
+        {
             return .selfProtection
         }
         if rule.hasPrefix(indeterminatePrefix) || rule.hasPrefix("observe.floor:") || rule == "rv.timeout" {
@@ -355,9 +358,20 @@ public struct DecisionStory: Equatable, Sendable {
     static let selfProtectionRule = indeterminatePrefix + "selfProtection"
 
     private static func selfProtectionWhy(rule: String) -> String {
-        rule.hasSuffix(":home-rv-config")
-            ? "rv protects itself: agents can't read or change rv's own files"
-            : "rv protects itself: an agent can't loosen rv, unlock itself or change rv's settings"
+        if rule.hasSuffix(":home-rv-config") {
+            return "rv protects itself: agents can't change rv's own files or read its keys and logins"
+        }
+        if rule.hasSuffix(":rvd-stop") {
+            return "rv protects itself: an agent can't stop rv's service, which checks every command"
+        }
+        return "rv protects itself: an agent can't loosen rv, unlock itself or change rv's settings"
+    }
+
+    /// Why, for rv's own rules no pack JSON carries.
+    private static func builtinWhy(rule: String) -> String? {
+        rule.hasSuffix(":program-reads-secret")
+            ? "a program named your keys or logins, and once read they can't be taken back"
+            : nil
     }
 
     private static func selfProtectionSafer(rule: String) -> String? {

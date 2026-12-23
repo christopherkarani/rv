@@ -75,7 +75,7 @@ struct PolicyF1CommandTests {
                 english: english, save: false, robot: false, home: home, workspace: workspace,
                 compiler: PlainEnglishRuleCompiler(), palette: palette)
             #expect(result.text.hasPrefix("  " + ink + glyph + palette.reset + " "), "\(english)")
-            #expect(result.text.contains(palette.muted + "→" + palette.reset))
+            #expect(result.text.contains(palette.silver + "→" + palette.reset))
         }
     }
 
@@ -89,12 +89,12 @@ struct PolicyF1CommandTests {
         let (home, workspace) = try scratch()
         defer { cleanup(home, workspace) }
         let result = try await PolicyDraftRun.execute(
-            english: "never npm publish", save: false, robot: false, home: home, workspace: workspace,
+            english: "never delete branches", save: false, robot: false, home: home, workspace: workspace,
             compiler: PlainEnglishRuleCompiler())
         #expect(result.outcome == .refuse(.unsupportedPredicate))
         #expect(result.text == """
-              ✕ a rule can't cover npm yet
-              → drafts cover git push, reset, clean and restore, and deleting or moving files
+              ✕ a rule can't cover deleting branches yet
+              > try: rv policy draft "never force-push to main"
             """)
     }
 
@@ -103,19 +103,19 @@ struct PolicyF1CommandTests {
     @Test(arguments: [
         ("never force push to m\u{0430}in", """
               ✕ can't read that: branch name has non-ASCII characters (m\u{0430}in)
-              → type it in plain ASCII
+              > type it in plain ASCII
             """),
         ("be careful in prod", """
               ✕ can't read that: no never, ask or allow at the start
-              → start with never, ask before, or allow, like "never force-push to main"
+              > start with never, ask before, or allow, like "never force-push to main"
             """),
         ("", """
               ✕ nothing to draft
-              → say a rule, like "never force-push to main"
+              > say a rule, like "never force-push to main"
             """),
         ("never delete branches", """
               ✕ a rule can't cover deleting branches yet
-              → try: rv policy draft "never force-push to main"
+              > try: rv policy draft "never force-push to main"
             """),
     ])
     func draft_refusalText(english: String, expected: String) async throws {
@@ -127,9 +127,9 @@ struct PolicyF1CommandTests {
         #expect(result.text == expected)
     }
 
-    /// Every refusal ends with a → line, and the ✕ is red in colour.
+    /// Every refusal ends with a > line, and the ✕ is red in colour.
     @Test(arguments: [
-        "never npm publish", "never force push to main on fridays", "never push and reset", "never push tags",
+        "ask before npm publish", "never force push to main on fridays", "never push and reset", "never push tags",
         "never push except to feature", "never force push to", "never push to release/*", "never delete the project",
         "allow rm -rf outside the repo", "never delete outside of node_modules", "never git clean -n",
         "never push --force --force-with-lease to main", "never be careful", "",
@@ -144,7 +144,7 @@ struct PolicyF1CommandTests {
         let lines = plain.text.split(separator: "\n").map(String.init)
         #expect(lines.count == 2, "\(plain.text)")
         #expect(lines.first?.hasPrefix("  ✕ ") == true, "\(plain.text)")
-        #expect(lines.last?.hasPrefix("  → ") == true, "\(plain.text)")
+        #expect(lines.last?.hasPrefix("  > ") == true, "\(plain.text)")
         let coloured = try await PolicyDraftRun.execute(
             english: english, save: false, robot: false, home: home, workspace: workspace,
             compiler: PlainEnglishRuleCompiler(), palette: palette)
@@ -163,13 +163,13 @@ struct PolicyF1CommandTests {
         let (home, workspace) = try scratch()
         defer { cleanup(home, workspace) }
         let result = try await PolicyDraftRun.execute(
-            english: "never npm publish", save: false, robot: true, home: home, workspace: workspace,
+            english: "never delete branches", save: false, robot: true, home: home, workspace: workspace,
             compiler: EnglishCompileChain(
                 primary: FakeEnglishCompiler(), fallback: FakeEnglishCompiler(), phrases: PlainEnglishRuleCompiler()))
         let object = try #require(
             try JSONSerialization.jsonObject(with: Data(result.text.utf8)) as? [String: String], "\(result.text)")
         #expect(object["refuse"] == "unsupportedPredicate")
-        #expect(object["reason"]?.hasPrefix("a rule can't cover npm yet") == true, "\(result.text)")
+        #expect(object["reason"]?.hasPrefix("a rule can't cover deleting branches yet") == true, "\(result.text)")
     }
 
     @Test func draft_modelRuleThatDisagrees_saysWhy() async throws {
@@ -195,7 +195,7 @@ struct PolicyF1CommandTests {
         let result = try await PolicyDraftRun.execute(
             english: "be careful in prod", save: false, robot: false, home: home, workspace: workspace,
             compiler: FakeEnglishCompiler())
-        #expect(result.text.hasPrefix("  ✕ can't read that: no never, ask or allow at the start\n  → start with never"))
+        #expect(result.text.hasPrefix("  ✕ can't read that: no never, ask or allow at the start\n  > start with never"))
     }
 
     @Test func draft_outsideTheRepo_isAlreadyOn() async throws {
@@ -240,20 +240,20 @@ struct PolicyF1CommandTests {
         try "schema_version = 1\n[[rule]]\nid = \"typed.git:x\"\nverdict = \"block\"\npredicate = \"gitPush\"\n"
             .write(to: file, atomically: true, encoding: .utf8)
         let out = CLIOutputCapture()
-        try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            await #expect(throws: ExitCode(2)) {
+        try withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
+            #expect(throws: ExitCode(2)) {
                 try Policy.Validate.parse([file.path]).run()
             }
         }
-        #expect(out.stderr == "  ✕ \(file.path):4  verdict \"block\" is not a verdict\n  → use one of: deny, ask, allow\n")
+        #expect(out.stderr == "  ✕ \(file.path):4  verdict \"block\" is not a verdict\n  > use one of: deny, ask, allow\n")
     }
 
     @Test func validate_missingFile_exit2() async throws {
         let (home, workspace) = try scratch()
         defer { cleanup(home, workspace) }
         let out = CLIOutputCapture()
-        try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            await #expect(throws: ExitCode(2)) {
+        try withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
+            #expect(throws: ExitCode(2)) {
                 try Policy.Validate.parse(["nope.toml"]).run()
             }
         }
@@ -268,13 +268,13 @@ struct PolicyF1CommandTests {
             at: store.machineFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "schema_version = 1\nsafety.level = \"high\"\n".write(to: store.machineFileURL, atomically: true, encoding: .utf8)
         let out = CLIOutputCapture()
-        try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            await #expect(throws: ExitCode(2)) {
+        try withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
+            #expect(throws: ExitCode(2)) {
                 try Policy.Validate.parse([]).run()
             }
         }
         #expect(out.stderr.contains("~/.config/rv/policy.toml:2  safety.level \"high\" is not a level"), "\(out.stderr)")
-        #expect(out.stderr.contains("→ use one of: normal, strict"), "\(out.stderr)")
+        #expect(out.stderr.contains("> use one of: normal, strict"), "\(out.stderr)")
     }
 
     @Test func apply_missingFile_saysNoFile() async throws {
@@ -296,7 +296,7 @@ struct PolicyF1CommandTests {
         try "schema_version = 1\n[[rule]]\nverdict = \"deny\"\n".write(to: file, atomically: true, encoding: .utf8)
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            var check = try PolicyCheck.parse(["--ceiling", file.path])
+            let check = try PolicyCheck.parse(["--ceiling", file.path])
             await #expect(throws: ExitCode(2)) { try await check.run() }
         }
         #expect(out.stderr.contains(":2  this [[rule]] has no id"), "\(out.stderr)")
@@ -368,7 +368,7 @@ struct PolicyF1CommandTests {
             jsonFlag: json, robotFlag: false, plainFlag: json == false, noColorFlag: true,
             stdinIsTTY: true, stdoutIsTTY: true, environment: ["TERM": "xterm"])
         let result = try await CommandRun.run(
-            kind: .explain, command: "git push --force origin main", probe: probe,
+            kind: json ? .explain : .explainAll, command: "git push --force origin main", probe: probe,
             requested: .automatic, cwd: workspace.path, allowOnceDirectory: allowOnce, home: home)
         return result.stdout
     }

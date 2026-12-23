@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import Synchronization
+import RVIsolationCore
 
 /// Seatbelt launch: persist the session, spawn into an RV process group,
 /// read a handshake byte string that only the in-sandbox wrapper can write,
@@ -245,18 +246,6 @@ final class LiveSeatbeltChild: Sendable {
         terminal.withLock { $0 = error }
     }
 
-    /// Spawn succeeded and then the runtime was not registered. Stop the
-    /// reader, close the master once, and drop the admission pipes. The
-    /// watch thread is not running, so nothing else will do this.
-    func releaseAbandoned() {
-        pty?.finish(status: nil)
-        let fd = takeHandshakeRead()
-        if fd >= 0 {
-            close(fd)
-        }
-        admission.finish()
-    }
-
     /// Takes the handshake fd exactly once, so concurrent teardown paths
     /// cannot close the same descriptor twice.
     func takeHandshakeRead() -> Int32 {
@@ -365,39 +354,18 @@ final class LiveSeatbeltChild: Sendable {
 }
 
 func spawnSeatbeltProcess(
-    _ request: IsolatedLaunchRequest,
-    workspace: String,
-    profile: SeatbeltProfile?,
+    _ spec: LaunchSpec,
+    bindings: LaunchBindings,
     boundary: WorkspaceInodeBoundary,
     started: RuntimeSession,
-    admission: RuntimeAdmissionConfiguration,
-    egressProxyPort: Int? = nil,
-    egressProxyCredential: EgressProxyCredential? = nil,
-    secretGatewayPort: Int? = nil,
-    host: HookHost? = nil,
-    stagingAgent: DefinitionStagingTag? = nil,
-    keychain: [(name: String, value: String)] = [],
-    preparedEnvironment: [String]? = nil,
-    cwdVerification: CwdCommitVerification? = nil,
-    limits: CageProcessLimits = .standard
+    admission: RuntimeAdmissionConfiguration
 ) -> Result<LiveSeatbeltChild, IsolationApplyError> {
-    let first = spawnSeatbeltProcessBody(
-        request,
-        workspace: workspace,
-        profile: profile,
-        boundary: boundary,
-        started: started,
-        admission: admission,
-        egressProxyPort: egressProxyPort,
-        egressProxyCredential: egressProxyCredential,
-        secretGatewayPort: secretGatewayPort,
-        host: host,
-        stagingAgent: stagingAgent,
-        keychain: keychain,
-        preparedEnvironment: preparedEnvironment,
-        cwdVerification: cwdVerification,
-        limits: limits
-    )
+    func attempt() -> Result<LiveSeatbeltChild, IsolationApplyError> {
+        spawnSeatbeltProcessBody(
+            spec, bindings: bindings, boundary: boundary, started: started, admission: admission
+        )
+    }
+    let first = attempt()
     guard case .failure(.processSpawnFailed) = first else { return first }
     if blockingWorkIsCancelled() { return first }
     // One retry: pipe/fork pressure under parallel load fails a spawn a
@@ -406,23 +374,7 @@ func spawnSeatbeltProcess(
     // deterministic failures fail twice with the same error.
     usleep(100_000)
     if blockingWorkIsCancelled() { return first }
-    return spawnSeatbeltProcessBody(
-        request,
-        workspace: workspace,
-        profile: profile,
-        boundary: boundary,
-        started: started,
-        admission: admission,
-        egressProxyPort: egressProxyPort,
-        egressProxyCredential: egressProxyCredential,
-        secretGatewayPort: secretGatewayPort,
-        host: host,
-        stagingAgent: stagingAgent,
-        keychain: keychain,
-        preparedEnvironment: preparedEnvironment,
-        cwdVerification: cwdVerification,
-        limits: limits
-    )
+    return attempt()
 }
 
 /// Map a request-scoped launch fault to the PTY-open stage it fails.
@@ -443,45 +395,18 @@ func terminalOpenFault(for fault: RuntimeSpawnFault?) -> TerminalOpenFault? {
 }
 
 func spawnSeatbeltProcessBody(
-    _ request: IsolatedLaunchRequest,
-    workspace: String,
-    profile: SeatbeltProfile?,
+    _ spec: LaunchSpec,
+    bindings: LaunchBindings,
     boundary: WorkspaceInodeBoundary,
     started: RuntimeSession,
-    admission: RuntimeAdmissionConfiguration,
-    egressProxyPort: Int? = nil,
-    egressProxyCredential: EgressProxyCredential? = nil,
-    secretGatewayPort: Int? = nil,
-    host: HookHost? = nil,
-    stagingAgent: DefinitionStagingTag? = nil,
-    keychain: [(name: String, value: String)] = [],
-    preparedEnvironment: [String]? = nil,
-    cwdVerification: CwdCommitVerification? = nil,
-    limits: CageProcessLimits = .standard
+    admission: RuntimeAdmissionConfiguration
 ) -> Result<LiveSeatbeltChild, IsolationApplyError> {
-    // Exactly one backend: a compiler-provenanced Seatbelt profile, or a
-    // micro-VM launch. Provenance rides the profile value, not a text scan
-    // (same gate as `superviseSeatbelt` above).
-    let microVM = request.microVMProfile
-    switch (profile, microVM) {
-    case (let profile?, nil):
-        guard profile.isContainedCompilerOutput else {
-            return .failure(.seatbeltNotEstablished)
-        }
-    case (nil, let microVM?):
-        // A prepared environment is a Seatbelt cage environment; a micro-VM
-        // launch builds its own.
-        guard microVM.workspacePath == workspace, preparedEnvironment == nil else {
-            return .failure(.backendMismatch)
-        }
-        // Cage limits and the deadline watchdog ride the Seatbelt leader;
-        // a VM is sized by its own options. Refuse rather than run a
-        // requested deadline that nothing outside this host would enforce.
-        guard limits.timeoutSeconds == nil else {
-            return .failure(.backendMismatch)
-        }
-    default:
-        return .failure(.backendMismatch)
+    let request = spec.request
+    let workspace = spec.workspacePath
+    // Provenance rides the profile value, not a text scan (same gate as
+    // `superviseSeatbelt` above).
+    if let profile = spec.seatbeltProfile, profile.isContainedCompilerOutput == false {
+        return .failure(.seatbeltNotEstablished)
     }
     guard boundary.remainsEstablished() else {
         return .failure(.workspaceInodeBoundaryFailed)
@@ -619,7 +544,8 @@ func spawnSeatbeltProcessBody(
     var placeholdersHeld = false
     defer { if placeholdersHeld { MicroVMControlPlaceholders.shared.release(workspace: workspace) } }
     var boxHolderHelper: String?
-    if let microVM {
+    switch spec.wall {
+    case .microVM(let microVM):
         // The guest sees only the shared workspace: no host staging, no
         // agent homes, no host cage environment. Guest values ride
         // rv-microvm's environment and are forwarded by name.
@@ -640,12 +566,12 @@ func spawnSeatbeltProcessBody(
         guard let home = hostEnvironment["HOME"], home.hasPrefix("/") else {
             return .failure(.lifetimeBoundaryFailed)
         }
-        let guest = microVMRuntimeEnvironment(
+        var guest = microVMRuntimeEnvironment(
             hostEnvironment: hostEnvironment,
             resources: request.resources,
-            egressProxyPort: egressProxyPort,
-            egressProxyCredential: egressProxyCredential,
-            keychain: keychain
+            egressProxyPort: bindings.egressPort,
+            egressProxyCredential: bindings.egressCredential,
+            keychain: bindings.keychain, answersSites: guestKind == .linux && microVMBoxSeat(profile: microVM, command: request.command) != nil
         )
         // No placeholders for a macOS guest (Seatbelt inside) or a box seat
         // (a copy: stubs would fake a `.git`; the way home guards it).
@@ -670,10 +596,11 @@ func spawnSeatbeltProcessBody(
             let layout = BoxProjectVMLayout(
                 stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind), project: seat.id)
             (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
-                agent: agent, lease: keychain, layout: layout, workspace: workspace, hostHome: home,
-                egressPort: egressProxyPort, gatewayPort: secretGatewayPort)
+                agent: agent, lease: bindings.keychain, layout: layout, workspace: workspace, hostHome: home,
+                egressPort: bindings.egressPort, gatewayPort: bindings.gatewayPort, keys: bindings.boxKeys)
+            if bindings.boxKeys != nil, let homeStage { guest = guest.adding(BoxKeyDesk.shellEnvironment(token: homeStage)) }
         }
-        let relayPorts = [egressProxyPort, secretGatewayPort, mcpBridge?.port].compactMap { $0 }
+        let relayPorts = [bindings.egressPort, bindings.gatewayPort, mcpBridge?.port].compactMap { $0 }
         let command = microVMSpawnCommand(
             helper: helper,
             claim: claim,
@@ -684,25 +611,16 @@ func spawnSeatbeltProcessBody(
             nonce: nonce,
             command: BoxMCPBridge.command(request.command, configPath: homeStage.flatMap(BoxClaudeMCPConfig.guestPath(token:))),
             homeStage: homeStage,
-            gatewayPort: secretGatewayPort
+            gatewayPort: bindings.gatewayPort,
+            addons: guestKind == .linux ? BoxAddons.wanted(project: workspace) : []
         )
         spawnPath = command.path
         arguments = command.arguments
         environment = microVMHelperEnvironment(guest.environment, profile: microVM)
         productive = nil
-    } else if let profile {
+    case .seatbelt(let profile, let limits):
         let seatbelt = seatbeltSpawnSetup(
-            request,
-            workspace: workspace,
-            profile: profile,
-            terminal: terminal,
-            nonce: nonce,
-            egressProxyPort: egressProxyPort,
-            egressProxyCredential: egressProxyCredential,
-            stagingAgent: stagingAgent,
-            keychain: keychain,
-            preparedEnvironment: preparedEnvironment,
-            limits: limits
+            spec, profile: profile, limits: limits, bindings: bindings, terminal: terminal, nonce: nonce
         )
         switch seatbelt {
         case .failure(let error):
@@ -713,8 +631,6 @@ func spawnSeatbeltProcessBody(
             environment = setup.environment
             productive = setup.productive
         }
-    } else {
-        return .failure(.backendMismatch)
     }
     var resourceStageHandedOff = false
     defer { if !resourceStageHandedOff { request.resources?.removeReportingFailure() } }
@@ -736,7 +652,7 @@ func spawnSeatbeltProcessBody(
     // side effect sits between this check and the spawn, so a swap here
     // must win blind at microsecond precision — and must also win the
     // post-spawn check below to survive.
-    if let cwdVerification,
+    if let cwdVerification = spec.cwdVerification,
         verifyLiveCwdIdentity(
             policyWorkspacePath: cwdVerification.policyWorkspacePath,
             expected: cwdVerification.expected
@@ -786,7 +702,7 @@ func spawnSeatbeltProcessBody(
     // swap-back both landing inside this blind microsecond sandwich can
     // pass — the residual this path-based chdir cannot close without an
     // FD-pinned spawn, which remains future hardening work.
-    if let cwdVerification,
+    if let cwdVerification = spec.cwdVerification,
         verifyLiveCwdIdentity(
             policyWorkspacePath: cwdVerification.policyWorkspacePath,
             expected: cwdVerification.expected
@@ -833,13 +749,13 @@ func spawnSeatbeltProcessBody(
                 workspace: request.plan.workspace ?? running.workspace,
                 repositoryRoot: request.plan.repositoryRoot
             ),
-            profileSource: profile?.source ?? "",
-            profileIsContainedCompilerOutput: profile?.isContainedCompilerOutput ?? false,
+            profileSource: spec.seatbeltProfile?.source ?? "",
+            profileIsContainedCompilerOutput: spec.seatbeltProfile?.isContainedCompilerOutput ?? false,
             workspacePath: workspace,
             sessionLeader: pid,
-            egressProxyPort: egressProxyPort,
+            egressProxyPort: bindings.egressPort,
             productive: productive,
-            processLimits: limits.withoutDeadline
+            processLimits: spec.limits.withoutDeadline
         ),
         requestRead: parentRead,
         responseWrite: parentWrite
@@ -861,7 +777,7 @@ func spawnSeatbeltProcessBody(
         terminal: terminal,
         resources: request.resources,
         placeholderWorkspace: placeholdersHeld ? workspace : nil,
-        timeoutSeconds: limits.timeoutSeconds,
+        timeoutSeconds: spec.limits.timeoutSeconds,
         boxHolderHelper: boxHolderHelper
     )
     handedOff = true
@@ -880,18 +796,15 @@ private struct SeatbeltSpawnSetup {
 /// Seatbelt argv, resource staging, agent homes and cage environment for
 /// one spawn. On failure nothing stays staged.
 private func seatbeltSpawnSetup(
-    _ request: IsolatedLaunchRequest,
-    workspace: String,
-    profile: SeatbeltProfile,
+    _ spec: LaunchSpec,
+    profile: SealedSeatbeltProfile,
+    limits: CageProcessLimits,
+    bindings: LaunchBindings,
     terminal: RuntimeTerminal?,
-    nonce: String,
-    egressProxyPort: Int?,
-    egressProxyCredential: EgressProxyCredential?,
-    stagingAgent: DefinitionStagingTag?,
-    keychain: [(name: String, value: String)],
-    preparedEnvironment: [String]?,
-    limits: CageProcessLimits
+    nonce: String
 ) -> Result<SeatbeltSpawnSetup, IsolationApplyError> {
+    let request = spec.request
+    let workspace = profile.workspacePath
     // Missing helper fails closed. Do not spawn sandbox-exec directly: the
     // helper is where the leader gets its resource limits (posix_spawn
     // cannot set rlimits) and its deadline watchdog, and for a PTY the
@@ -923,7 +836,8 @@ private func seatbeltSpawnSetup(
     // Step 8 (F2): only the definition-derived staging tag selects
     // credentials. `host` is routing/metadata and never falls back into
     // selection — a nil tag stages unfiltered entries only.
-    let agentName = stagingAgent?.rawValue
+    let agentName = spec.stagingAgent?.rawValue
+    var shellStartup: [String] = []
     if let resources = request.resources {
         switch resources.stage(forAgent: agentName) {
         case .success:
@@ -936,9 +850,9 @@ private func seatbeltSpawnSetup(
         if let agent = BoxAgentLaunchStaging.agent(
             executable: request.command.executable, arguments: request.command.arguments)
         {
-            BoxAgentLaunchStaging.stage(
-                agent: agent, lease: keychain, boxHome: resources.privateHome, workspace: workspace,
-                projectPathInBox: workspace)
+            shellStartup = BoxAgentLaunchStaging.stageCage(
+                agent: agent, lease: bindings.keychain, boxHome: resources.privateHome, workspace: workspace,
+                keys: bindings.boxKeys)
         }
     } else if case .pseudoTerminal = request.io {
         // Profile-less PTY shells point TMPDIR at the workspace-local cage
@@ -974,9 +888,9 @@ private func seatbeltSpawnSetup(
     // (`restampEgressProxyVariables`, GUD-2-6). Nil preserves the legacy
     // behavior of resolving live at spawn.
     let environment: [String]
-    if let frozen = preparedEnvironment {
+    if let frozen = spec.retained?.environment {
         environment = restampEgressProxyVariables(
-            frozen, port: egressProxyPort, credential: egressProxyCredential
+            frozen, port: bindings.egressPort, credential: bindings.egressCredential
         )
     } else {
         environment = containedRuntimeEnvironment(
@@ -984,12 +898,12 @@ private func seatbeltSpawnSetup(
             io: request.io,
             agentBin: agentBin,
             resources: request.resources,
-            egressProxyPort: egressProxyPort,
-            egressProxyCredential: egressProxyCredential,
-            keychain: keychain,
+            egressProxyPort: bindings.egressPort,
+            egressProxyCredential: bindings.egressCredential,
+            keychain: bindings.keychain,
             productive: productive,
             credentialDelivery: request.credentialDelivery
-        )
+        ) + shellStartup
     }
     return .success(SeatbeltSpawnSetup(
         path: spawnPath,
@@ -1556,23 +1470,6 @@ private func waitForSeatbeltSession(
     }
 }
 
-/// What the watch finds when a runtime's deadline arrives.
-enum SeatbeltDeadlineCheck: Equatable {
-    /// The leader had already exited, with this status; it was reaped here.
-    case exited(Int32)
-    /// The leader is still running: the deadline stops it.
-    case running
-}
-
-/// Reaps the leader if it exited before the deadline check, so a runtime
-/// that ended on its own at the deadline's edge keeps its status instead
-/// of being reported as stopped by the deadline.
-func seatbeltDeadlineCheck(root: pid_t) -> SeatbeltDeadlineCheck {
-    var status: Int32 = 0
-    guard waitpid(root, &status, WNOHANG) == root else { return .running }
-    return .exited(exitStatus(status))
-}
-
 /// Grants stdio and the handshake write end. Admission fds are added by the
 /// caller after this returns, so a `/dev/null` close cannot drop them.
 /// The handshake is installed first so a later `/dev/null` dup cannot overwrite
@@ -2012,17 +1909,6 @@ func usableHelperPath(_ path: String, named name: String, workspacePath: String)
         return nil
     }
     return resolved
-}
-
-private func exitStatus(_ status: Int32) -> Int32 {
-    let waited = status & 0o177
-    if waited == 0 {
-        return (status >> 8) & 0xff
-    }
-    if waited != 0o177 {
-        return waited
-    }
-    return status
 }
 
 #endif

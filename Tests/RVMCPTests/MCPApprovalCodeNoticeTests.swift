@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 import Testing
 @testable import RVMCP
 
@@ -32,7 +33,8 @@ struct MCPApprovalCodeNoticeTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-mcp-code-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = MCPApprovalStore(configDirectory: directory, signing: .file(configDirectory: directory))
-        let configuration = MCPConfiguration(servers: [MCPGatewayCoreTests.github])
+        var configuration = MCPConfiguration(servers: [MCPGatewayCoreTests.github])
+        configuration.askRoute = .person  // the approval path a person answers
         var core = MCPGatewayCore(
             configuration: configuration,
             upstreams: configuration.servers.map { MCPGatewayCore.Upstream(definition: $0, secretValues: []) },
@@ -86,7 +88,7 @@ struct MCPApprovalCodeNoticeTests {
             close(master)
             close(terminalEnd)
         }
-        let name = String(cString: path)
+        let name = String(nulTerminated: path)
         #expect(MCPPersonTerminal.post("approval 1 for s tool t: confirmation code ABCDE-FGHJK", path: name))
         var buffer = [UInt8](repeating: 0, count: 512)
         var poll = pollfd(fd: master, events: Int16(POLLIN), revents: 0)

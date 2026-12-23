@@ -132,8 +132,8 @@ public enum PacksFacade {
     }
 
     /// What a `[packs]` line may name without being a mistake:
-    /// `knownSelections` plus the names rv has retired, which read as
-    /// nothing (`PackIndex.retiredSelections`).
+    /// `knownSelections` plus the names rv has retired
+    /// (`PackIndex.retiredSelections`).
     static func configSelections(library: PackLibrary) -> [String] {
         Array(Set(knownSelections(library: library)).union(PackIndex.retiredSelections)).sorted()
     }
@@ -167,7 +167,7 @@ public enum PacksFacade {
     public static func preflight(home: HomeDirectory, ids: [String], enabling: Bool = true) throws {
         let library = try PackLibraries.current(home: home)
         let known = knownSelections(library: library)
-        let knownSet = Set(known)
+        let knownSet = enabling ? Set(known) : Set(known).union(PackIndex.retiredPresets.keys)
         if enabling, let refused = ids.lazy.compactMap({ PackID(validating: $0).flatMap(library.custom.problem(for:)) }).first {
             throw PacksCommandError.customPackRefused(refused)
         }
@@ -185,7 +185,7 @@ public enum PacksFacade {
 
     /// Verb-argument / XPC boundary: raw operator strings become tokens here.
     public static func enable(home: HomeDirectory, ids: [String]) throws -> PacksMutationResult {
-        try mutate(home: home, ids: ids, enabling: true)
+        try mutate(home: home, ids: ids, enabling: true, by: .notAsked)
     }
 
     /// `enable` for a caller that ran no owner check (`rv protect <tool>`,
@@ -195,24 +195,38 @@ public enum PacksFacade {
         let library = try PackLibraries.current(home: home)
         return try mutate(
             home: home, selections: selectionTokens(ids, index: library.index), enabling: true, library: library,
-            requireTightening: true)
+            requireTightening: true, by: .notAsked)
     }
 
-    public static func disable(home: HomeDirectory, ids: [String]) throws -> PacksMutationResult {
-        try mutate(home: home, ids: ids, enabling: false)
+    public static func disable(
+        home: HomeDirectory, ids: [String], by authority: borrowing ChangeAuthority
+    ) throws -> PacksMutationResult {
+        try mutate(home: home, ids: ids, enabling: false, by: authority)
     }
 
     /// Enables the packs, categories, and presets named by `selections`.
     public static func enable(home: HomeDirectory, selections: [SelectionToken]) throws -> PacksMutationResult {
-        try mutate(home: home, selections: selections, enabling: true)
+        try mutate(home: home, selections: selections, enabling: true, by: .notAsked)
     }
 
     /// Disables the packs, categories, and presets named by `selections`.
-    public static func disable(home: HomeDirectory, selections: [SelectionToken]) throws -> PacksMutationResult {
-        try mutate(home: home, selections: selections, enabling: false)
+    public static func disable(
+        home: HomeDirectory, selections: [SelectionToken], by authority: borrowing ChangeAuthority
+    ) throws -> PacksMutationResult {
+        try mutate(home: home, selections: selections, enabling: false, by: authority)
     }
 
-    public static func effectiveIDs(home: HomeDirectory) throws -> [PackID] {
+    /// The packs in force at `now`: `[packs]`, less the ones the owner
+    /// turned off for now (`guard.packs_off`). A `config.json` rv can't
+    /// read turns nothing off.
+    public static func effectiveIDs(home: HomeDirectory, now: Date = Date()) throws -> [PackID] {
+        let off = GuardConfig.read(home: home).packsOff(at: now)
+        let configured = try configuredIDs(home: home)
+        return off.isEmpty ? configured : configured.filter { off[$0] == nil }
+    }
+
+    /// The packs `[packs]` turns on, whatever is off for now.
+    public static func configuredIDs(home: HomeDirectory) throws -> [PackID] {
         // Only a definitely-absent file means day-one; a stat failure such as
         // EACCES on a parent directory takes the fail-closed branch below.
         if PacksConfigStore.isAbsent(home: home) {
@@ -232,8 +246,8 @@ public enum PacksFacade {
             return PackSet.order(Set(index.packIDs), index: index)
         }
         return try PackSet.effectiveOrdered(
-            enabled: selectionTokens(config.enabled, index: index),
-            disabled: selectionTokens(config.disabled, index: index),
+            enabled: configTokens(config.enabled, index: index),
+            disabled: configTokens(config.disabled, index: index),
             index: index
         )
     }
@@ -252,22 +266,28 @@ public enum PacksFacade {
         guard planned.isSuperset(of: before) else { throw PacksCommandError.wouldLoosen }
     }
 
-    private static func mutate(home: HomeDirectory, ids: [String], enabling: Bool) throws -> PacksMutationResult {
+    private static func mutate(
+        home: HomeDirectory, ids: [String], enabling: Bool, by authority: borrowing ChangeAuthority
+    ) throws -> PacksMutationResult {
         let library = try PackLibraries.current(home: home)
         return try mutate(
             home: home,
-            selections: selectionTokens(ids, index: library.index),
+            selections: enabling ? selectionTokens(ids, index: library.index) : configTokens(ids, index: library.index),
             enabling: enabling,
-            library: library
+            library: library,
+            by: authority
         )
     }
 
     private static func mutate(
         home: HomeDirectory,
         selections: [SelectionToken],
-        enabling: Bool
+        enabling: Bool,
+        by authority: borrowing ChangeAuthority
     ) throws -> PacksMutationResult {
-        try mutate(home: home, selections: selections, enabling: enabling, library: PackLibraries.current(home: home))
+        try mutate(
+            home: home, selections: selections, enabling: enabling, library: PackLibraries.current(home: home),
+            by: authority)
     }
 
     private static func mutate(
@@ -275,7 +295,8 @@ public enum PacksFacade {
         selections: [SelectionToken],
         enabling: Bool,
         library: PackLibrary,
-        requireTightening: Bool = false
+        requireTightening: Bool = false,
+        by authority: borrowing ChangeAuthority
     ) throws -> PacksMutationResult {
         let index = library.index
         let expansion: Set<PackID>
@@ -299,8 +320,8 @@ public enum PacksFacade {
         if problems.isEmpty == false { throw PacksCommandError.configInvalid(problems) }
         let before = Set(
             try PackSet.effectiveOrdered(
-                enabled: selectionTokens(config.enabled, index: index),
-                disabled: selectionTokens(config.disabled, index: index),
+                enabled: configTokens(config.enabled, index: index),
+                disabled: configTokens(config.disabled, index: index),
                 index: index
             )
         )
@@ -309,11 +330,19 @@ public enum PacksFacade {
             // PLAN #16 / phase-2: critical/high ICU miss → typed error, no config write.
             try PackEnableCompileGate.assertBlockingPatternsCompile(packIDs: expansion, library: library)
 
+            // On means on now: a pack off for an hour comes back too.
+            do {
+                try PackPauseStore(home: home).clear(expansion)
+            } catch ProtectionWriteError.unrecorded(let refusal) {
+                throw refusal
+            } catch {
+                throw PacksCommandError.configUnwritable
+            }
             // Persist operator tokens (pack / category / preset); expand at read time.
             config.enabled = mergeUnique(config.enabled, selections.map(\.rawValue))
             config.disabled = config.disabled.filter { token in
                 let tokenExpansion =
-                    (try? PackSet.expand(selectionTokens([token], index: index), index: index))
+                    (try? PackSet.expand(configTokens([token], index: index), index: index))
                     ?? []
                 return tokenExpansion.isDisjoint(with: expansion)
             }
@@ -327,8 +356,8 @@ public enum PacksFacade {
         if requireTightening {
             let planned = Set(
                 try PackSet.effectiveOrdered(
-                    enabled: selectionTokens(config.enabled, index: index),
-                    disabled: selectionTokens(config.disabled, index: index),
+                    enabled: configTokens(config.enabled, index: index),
+                    disabled: configTokens(config.disabled, index: index),
                     index: index
                 )
             )
@@ -336,7 +365,7 @@ public enum PacksFacade {
         }
 
         do {
-            try PacksConfigStore.save(config, home: home)
+            try PacksConfigStore.save(config, home: home, by: authority)
         } catch let unrecorded as ConfigChangeUnrecorded {
             throw unrecorded
         } catch OwnerConfigWriteError.unreadable {
@@ -346,8 +375,8 @@ public enum PacksFacade {
         }
 
         let after = try PackSet.effectiveOrdered(
-            enabled: selectionTokens(config.enabled, index: index),
-            disabled: selectionTokens(config.disabled, index: index),
+            enabled: configTokens(config.enabled, index: index),
+            disabled: configTokens(config.disabled, index: index),
             index: index
         )
         let afterSet = Set(after)
@@ -373,11 +402,19 @@ public enum PacksFacade {
         let index = try PackLibraries.current(home: home).index
         let expansion: Set<PackID>
         do {
-            expansion = try PackSet.expand(selectionTokens(names, index: index), index: index, rejectUnknown: true)
+            expansion = try PackSet.expand(configTokens(names, index: index), index: index, rejectUnknown: true)
         } catch PackSetError.unknownID(let token) {
             throw PacksCommandError.unknownID(token)
         }
         return PackSet.order(expansion, index: index)
+    }
+
+    /// `[packs]` names, and those `rv packs disable` takes: a retired preset
+    /// reads as the packs it held (`PackIndex.retiredPresets`).
+    private static func configTokens(_ raws: [String], index: PackIndex) -> [SelectionToken] {
+        raws.flatMap { raw in
+            PackIndex.retiredPresets[raw]?.map(SelectionToken.id) ?? SelectionToken.tokens(from: raw, index: index)
+        }
     }
 
     private static func selectionTokens(_ raws: [String], index: PackIndex) -> [SelectionToken] {

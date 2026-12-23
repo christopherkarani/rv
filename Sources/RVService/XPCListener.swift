@@ -4,7 +4,9 @@ import RVIPC
 import RVIsolation
 import Synchronization
 import RVXPC
-@preconcurrency import XPC
+// unsafe: libxpc predates Sendable annotations; xpc objects are reference-counted and safe to
+// use from any thread, which is all the preconcurrency import assumes.
+@unsafe @preconcurrency import XPC
 
 /// Raw libxpc listener on `dev.rv.evaluate`. C and Swift share `rv.ipc` xpc_data.
 public final class XPCEvaluateListener: Sendable {
@@ -57,13 +59,16 @@ public final class XPCEvaluateListener: Sendable {
         // Anonymous endpoint connections cannot rediscover a replacement daemon.
         let actions = xpc_connection_create(nil, nil)
         xpc_connection_set_event_handler(actions) { [weak self] event in
-            if xpc_get_type(event) == XPC_TYPE_CONNECTION {
+            // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns
+            // an opaque type tag only compared for identity; xpc objects are retained by Swift for as long as
+            // they are used.
+            if unsafe xpc_get_type(event) == XPC_TYPE_CONNECTION {
                 self?.accept(event, discoveryOnly: false)
             }
         }
         actionListener.withLock { $0 = actions }
         xpc_connection_resume(actions)
-        let connection = xpc_connection_create_mach_service(
+        let connection = unsafe xpc_connection_create_mach_service(
             serviceName,
             nil,
             UInt64(XPC_CONNECTION_MACH_SERVICE_LISTENER)
@@ -93,11 +98,14 @@ public final class XPCEvaluateListener: Sendable {
     }
 
     private func handleListenerEvent(_ event: xpc_object_t) {
-        let type = xpc_get_type(event)
-        if type == XPC_TYPE_ERROR {
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        let type = unsafe xpc_get_type(event)
+        if unsafe type == XPC_TYPE_ERROR {
             return
         }
-        if type == XPC_TYPE_CONNECTION {
+        if unsafe type == XPC_TYPE_CONNECTION {
             accept(event, discoveryOnly: true)
         }
     }
@@ -166,8 +174,11 @@ final class XPCPeerSession: Sendable {
 
     @discardableResult
     func handle(_ event: xpc_object_t) -> Task<Void, Never>? {
-        let type = xpc_get_type(event)
-        if type == XPC_TYPE_ERROR {
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        let type = unsafe xpc_get_type(event)
+        if unsafe type == XPC_TYPE_ERROR {
             hostLiveness.disconnect()
             let registry = hostRegistry
             let sessions = uiSessions
@@ -190,7 +201,7 @@ final class XPCPeerSession: Sendable {
                 }
             }
         }
-        guard type == XPC_TYPE_DICTIONARY else {
+        guard unsafe type == XPC_TYPE_DICTIONARY else {
             return nil
         }
         // Admission is synchronous and shares the idle-exit lock: once rvd
@@ -213,7 +224,9 @@ final class XPCPeerSession: Sendable {
         }
         beginTransaction()
         let held = XPCHeld(event)
-        return Task {
+        // On the message's own lane: a busy cooperative pool must not hold
+        // a hook's reply past its deadline (`HookLane`).
+        return Task(executorPreference: HookLane("rv.xpc.serve")) {
             defer {
                 self.endTransaction()
                 self.watchdog.endRequest()
@@ -274,7 +287,10 @@ final class XPCPeerSession: Sendable {
             }
             XPCIPCWire.set(incomingReply.frame, on: reply)
             if isHello && incomingReply.handshakeAccepted, let endpoint = self.actionEndpoint {
-                xpc_dictionary_set_value(reply, XPCIPCWire.actionEndpointKey, endpoint.object)
+                // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type
+                // returns an opaque type tag only compared for identity; xpc objects are retained by Swift
+                // for as long as they are used.
+                unsafe xpc_dictionary_set_value(reply, XPCIPCWire.actionEndpointKey, endpoint.object)
             }
             if let peer = xpc_dictionary_get_remote_connection(message) {
                 xpc_connection_send_message(peer, reply)

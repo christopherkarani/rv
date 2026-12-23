@@ -139,6 +139,9 @@ struct Run: AsyncParsableCommand {
     @Option(help: "Boxed agent run: rv's secret gateway port (also a --relay-port); gh in the guest reaches GitHub's API through it.")
     var gatewayPort: Int?
 
+    @Option(help: "Boxed agent run: an add-on toolchain the VM attaches read-only when this run boots it, /opt/rv/<name>=<prepared image> (repeatable).")
+    var addon: [String] = []
+
     @Option(help: "Handshake nonce.")
     var nonce: String?
 
@@ -163,7 +166,8 @@ struct Run: AsyncParsableCommand {
             boxAgent: boxAgent,
             publishPorts: publishPort,
             boxHomeStage: boxHomeStage,
-            gatewayPort: gatewayPort
+            gatewayPort: gatewayPort,
+            addons: addon
         )
         let options: RunOptions
         switch validated {
@@ -207,6 +211,9 @@ struct Hold: AsyncParsableCommand {
     @Option(name: .customLong("memory-mib"), help: "Guest memory in MiB.")
     var memoryMiB: Int = RunOptions.defaultMemoryMiB
 
+    @Option(help: "Add-on toolchain to attach read-only, /opt/rv/<name>=<prepared image> (repeatable).")
+    var addon: [String] = []
+
     @Option(help: "Descriptor that receives one line: ready, busy or error: <why>.")
     var readyFd: Int32?
 
@@ -217,14 +224,14 @@ struct Hold: AsyncParsableCommand {
             relayPorts: [], forwardedEnvironment: [], command: ["/bin/true"], handshakeDescriptor: nil, nonce: nil,
             hostCPUs: ProcessInfo.processInfo.activeProcessorCount,
             hostMemoryMiB: Int(ProcessInfo.processInfo.physicalMemory / 1_048_576),
-            boxID: boxId, boxAgent: "holder")
+            boxID: boxId, boxAgent: "holder", addons: addon)
         guard case .success(let options) = validated, let box = options.box, readyFd.map({ $0 >= 3 }) ?? true else {
             if case .failure(let error) = validated { report(error.description) }
             throw ExitCode(MicroVMExit.usage)
         }
         let hold = BoxHoldOptions(
             layout: options.layout, image: options.image, project: box.project, id: box.id, cpus: options.cpus,
-            memoryMiB: options.memoryMiB)
+            memoryMiB: options.memoryMiB, addons: options.addons)
         throw ExitCode(await BoxHolderMain(options: hold, readyDescriptor: readyFd).run())
     }
 }

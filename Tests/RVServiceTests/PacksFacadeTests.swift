@@ -23,7 +23,7 @@ import RVPacks
         let enabled = try PacksFacade.enable(home: home, ids: ["database"])
         #expect(enabled.enabledCount == dayOnePackIDs.count + 8)
 
-        let afterRedis = try PacksFacade.disable(home: home, ids: ["database.redis"])
+        let afterRedis = try PacksFacade.disable(home: home, ids: ["database.redis"], by: .testOwner)
         #expect(afterRedis.enabledCount == dayOnePackIDs.count + 7)
         let snapshot = try PacksFacade.list(home: home, enabledOnly: true)
         let ids = Set(snapshot.packs.map(\.id.rawValue))
@@ -47,7 +47,7 @@ import RVPacks
         #expect(throws: PacksCommandError.unknownID(.id(PackID(rawValue: "windows.filesystem")))) {
             _ = try PacksFacade.enable(home: home, ids: ["windows.filesystem"])
         }
-        #expect(throws: PacksCommandError.unknownID(.id(PackID(rawValue: "paranoid")))) {
+        #expect(throws: PacksCommandError.unknownID(.id(PackID(unchecked: "paranoid")))) {
             _ = try PacksFacade.enable(home: home, ids: ["paranoid"])
         }
         let after = try PacksConfigStore.load(home: home)
@@ -57,7 +57,7 @@ import RVPacks
     @Test func disableAlreadyOffExtraIsNoOp() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
-        let result = try PacksFacade.disable(home: home, ids: ["database.sqlite"])
+        let result = try PacksFacade.disable(home: home, ids: ["database.sqlite"], by: .testOwner)
         #expect(result.changed.isEmpty)
         #expect(result.enabledCount == dayOnePackIDs.count)
     }
@@ -153,7 +153,7 @@ import RVPacks
         try bytes.write(to: url)
 
         #expect(throws: PacksCommandError.configUnreadable) {
-            _ = try PacksFacade.disable(home: home, ids: ["core.git"])
+            _ = try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         }
         #expect(throws: PacksCommandError.configUnreadable) {
             _ = try PacksFacade.enable(home: home, ids: ["database.sqlite"])
@@ -170,7 +170,7 @@ import RVPacks
         )
         let ids = try PacksFacade.effectiveIDs(home: home)
         #expect(Set(dayOnePackIDs).isSubset(of: Set(ids)))
-        #expect(ids.contains(PackID(rawValue: "database.sqlite")))
+        #expect(ids.contains(PackID(unchecked: "database.sqlite")))
     }
 
     @Test func tokenRoundTrip_persistsOperatorStringsVerbatim() throws {
@@ -183,7 +183,7 @@ import RVPacks
             .category("database"),
             .id(PackID(rawValue: "strict_git")),
         ])
-        _ = try PacksFacade.disable(home: home, selections: [.id(PackID(rawValue: "core.git"))])
+        _ = try PacksFacade.disable(home: home, selections: [.id(PackID(unchecked: "core.git"))], by: .testOwner)
 
         let text = try String(contentsOf: url, encoding: .utf8)
         let config = PacksConfigStore.parse(text)
@@ -205,27 +205,35 @@ import RVPacks
         #expect(snapshot.totalCount == 89)
     }
 
-    /// An old `[packs]` line naming the retired Windows preset or a pack
-    /// of it reads as nothing: no problem reported, every other change
-    /// still goes through, and the rest of the line still applies.
-    @Test func retiredWindowsNamesInConfigAreIgnoredQuietly() throws {
+    /// An old `[packs]` line naming a retired Windows pack reads as
+    /// nothing, and one naming the preset still turns on the packs it held:
+    /// no problem reported, every other change still goes through, and the
+    /// rest of the line still applies.
+    @Test func retiredWindowsPresetInConfigKeepsItsOtherPacks() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         try PacksConfigStore.save(
             PacksConfig(
-                enabled: ["careful_company_running_windows", "careful_company_running_windows.chat", "cloud.aws"],
+                enabled: ["careful_company_running_windows", "careful_company_running_windows.chat", "infrastructure.terraform"],
                 disabled: ["careful_company_running_windows.upload"]
             ),
             home: home
         )
         #expect(try PacksFacade.configProblems(home: home).isEmpty)
         let ids = Set(try PacksFacade.effectiveIDs(home: home).map(\.rawValue))
-        #expect(ids.contains("cloud.aws"))
+        #expect(ids.contains("infrastructure.terraform"))
         #expect(ids.contains { $0.hasPrefix("careful_company_running_windows") } == false)
-        #expect(ids.contains("backup.borg") == false)
-        let changed = try PacksFacade.enable(home: home, ids: ["database.sqlite"])
-        #expect(changed.enabledCount == dayOnePackIDs.count + 2)
+        for id in ["cloud.aws", "database.postgresql", "secrets.vault", "backup.borg"] { #expect(ids.contains(id), "\(id)") }
+        #expect(ids.count == dayOnePackIDs.count + 26 + 1)
+        let changed = try PacksFacade.enable(home: home, ids: ["kubernetes.helm"])
+        #expect(changed.enabledCount == dayOnePackIDs.count + 26 + 2)
         try PacksFacade.preflight(home: home, ids: ["database.redis"])
+        // The owner can still turn it off by its name.
+        try PacksFacade.preflight(home: home, ids: ["careful_company_running_windows"], enabling: false)
+        let off = try PacksFacade.disable(home: home, ids: ["careful_company_running_windows"], by: .testOwner)
+        #expect(off.changed.count == 26)
+        #expect(off.enabledCount == dayOnePackIDs.count + 2)
+        #expect(try PacksFacade.configProblems(home: home).isEmpty)
     }
 
     @Test func stringVerbArgsAndTokenArgsAgree() throws {

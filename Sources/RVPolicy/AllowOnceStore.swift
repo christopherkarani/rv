@@ -36,16 +36,6 @@ public actor AllowOnceStore {
         AllowOnceStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
     }
 
-    /// Production config dir: `$HOME/.config/rv` only. Does not read `XDG_CONFIG_HOME`.
-    nonisolated public static func processHomeConfigDirectory() -> URL? {
-        guard let home = HomeDirectory.process() else {
-            return nil
-        }
-        return URL(fileURLWithPath: home.rawValue, isDirectory: true)
-            .appendingPathComponent(".config", isDirectory: true)
-            .appendingPathComponent("rv", isDirectory: true)
-    }
-
     public func mint(
         matchingView: MatchingView,
         cwd: WorkingDirectory,
@@ -194,6 +184,7 @@ public actor AllowOnceStore {
             do {
                 code = try generateAllowOnceCode()
             } catch {
+                // swallow: no code is issued, so nothing can be unlocked
                 return nil
             }
             let hash = sha256Hex(code.rawValue)
@@ -238,6 +229,7 @@ public actor AllowOnceStore {
             } catch let error as AllowOnceError where error == .collision {
                 continue
             } catch {
+                // swallow: no code is issued, so nothing can be unlocked
                 return nil
             }
         }
@@ -295,6 +287,7 @@ public actor AllowOnceStore {
         let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard AllowOnceUnlockCode(validating: normalized) != nil else { return nil }
         let hash = sha256Hex(normalized)
+        // swallow: a lock or read failure validates no code, so nothing is granted
         return (try? withFileLock {
             AllowOnceLedger.pendingRow(in: loadRecords(), codeHash: hash, now: now)
         }).flatMap { record in
@@ -350,6 +343,7 @@ public actor AllowOnceStore {
                     return true
                 }
             } catch AllowOnceError.lockFailed where attempt < attempts {
+                // swallow: a cancelled pause only retries sooner; the attempt count still bounds it
                 try? await Task.sleep(for: pause)
             } catch {
                 return false
@@ -400,20 +394,13 @@ public actor AllowOnceStore {
             payloadDigest: maskedSegments.map(maskedPayloadContentDigest),
             invocationDisplay: invocationDisplay
         )
+        // swallow: an unstored record has no code that validates, so it grants nothing
         try? withFileLock(nonBlocking: true) {
             var records = loadRecords()
             records.append(record)
             let written = try writeRecords(records)
             pruneLiveUnlockCodes(against: written, now: now)
         }
-    }
-
-    /// Live codes rvd issued on a deny (not ones armed ahead with
-    /// `rv unlock mint`), read without the lock and without writing. For
-    /// a viewer (`rv term`); never authority (see the type's note).
-    nonisolated public func stopsWaitingSnapshot(now: Date) -> [AllowOnceListRow] {
-        AllowOnceLedger.rows(records: store.load().filter { $0.schemaVersion == 1 }, now: now)
-            .filter { $0.kind == .pending && $0.ruleID != nil }
     }
 
     public func list(now: Date) async -> [AllowOnceListRow] {
@@ -670,12 +657,16 @@ public actor AllowOnceStore {
         do {
             return try withFileLock {
                 var previous: String?
+                // swallow: display only (never authority); an unreadable file is a first sighting
                 if let data = try? Data(contentsOf: url) {
+                    // swallow: as above
                     previous = try? JSONDecoder().decode(String.self, from: data)
                 }
+                // swallow: display only; a failed write is retried at the next sighting
                 try? FileManager.default.createDirectory(
                     at: baseDirectory, withIntermediateDirectories: true
                 )
+                // swallow: as above
                 try? JSONEncoder().encode(epoch).write(to: url, options: .atomic)
                 guard let previous, previous.isEmpty == false else { return false }
                 return previous != epoch
@@ -691,7 +682,9 @@ public actor AllowOnceStore {
         do {
             return try withFileLock {
                 var stamps: [TimeInterval] = []
+                // swallow: an unreadable budget starts empty; it bounds prompts, it grants nothing
                 if let data = try? Data(contentsOf: url),
+                    // swallow: as above
                     let decoded = try? JSONDecoder().decode([TimeInterval].self, from: data)
                 {
                     stamps = decoded
@@ -699,11 +692,15 @@ public actor AllowOnceStore {
                 stamps = stamps.filter { $0 >= cutoff }
                 guard stamps.count < Self.maxLAPromptsPerWindow else { return false }
                 stamps.append(now.timeIntervalSince1970)
+                // swallow: a missing directory fails the write below, which refuses the prompt
                 try? FileManager.default.createDirectory(
                     at: baseDirectory, withIntermediateDirectories: true
                 )
-                guard (try? JSONEncoder().encode(stamps).write(to: url, options: .atomic)) != nil
-                else { return false }
+                do {
+                    try JSONEncoder().encode(stamps).write(to: url, options: .atomic)
+                } catch {
+                    return false
+                }
                 return true
             }
         } catch {

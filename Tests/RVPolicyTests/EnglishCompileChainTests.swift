@@ -106,8 +106,12 @@ struct EnglishCompileChainTests {
         // The model's rule, under the grammar's own title.
         #expect(model.rule.id == RuleID(pack: .typedGit, pattern: "force-push-main"))
         #expect(model.sentence == "Always block force-push to main")
-        // Unsupported tools are the grammar's answer, not the model's.
-        #expect(try await chain.compile("never npm publish") == .refuse(.unsupportedPredicate))
+        // A command spelled out is the grammar's rule, not the model's.
+        guard case .preview(let command) = try await chain.compile("never npm publish") else {
+            Issue.record("expected the grammar's rule")
+            return
+        }
+        #expect(command.rule.predicate == .command(words: ["npm", "publish"]))
     }
 
     /// Review of #669: a sentence the grammar read and refused (a leftover

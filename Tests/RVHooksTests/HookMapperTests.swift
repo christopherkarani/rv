@@ -33,26 +33,18 @@ import RVDomain
 @Test func grokEncodeDeny_typedRuleAndNextStaySlashAndExistingSentences() throws {
     let rule = RuleID(pack: .coreGit, pattern: "reset-hard")
     let codec = GrokHostCodec()
-    let short = codec.encodeDeny(reason: resetHardHostDeny, rule: nil, next: .none)
+    let short = codec.encodeDeny(reason: resetHardHostDeny, rule: nil)
     #expect(
         short.stdout
             == "{\"decision\":\"deny\",\"reason\":\(jsonQuoted(resetHardHostDeny))}\n"
     )
 
     let withVoice = codec.encodeDeny(
-        reason: resetHardHostDeny,
-        rule: rule,
-        next: .ttyHint
-    )
+        HookDenyPresentation(reason: resetHardHostDeny, rule: rule, nextText: resetHardNext))
     let json = try #require(JSONSerialization.jsonObject(with: Data(withVoice.stdout.utf8)) as? [String: Any])
     #expect(json["rule"] as? String == "core.git/reset-hard")
-    #expect(json["next"] as? String == ownTerminalLine())
+    #expect(json["next"] as? String == resetHardNext)
     #expect(withVoice.stdout.contains("core.git:reset-hard") == false)
-
-    let code = try mintedUnlock()
-    let minted = codec.encodeDeny(reason: resetHardHostDeny, rule: rule, next: .minted(code))
-    let mintedJSON = try #require(JSONSerialization.jsonObject(with: Data(minted.stdout.utf8)) as? [String: Any])
-    #expect(mintedJSON["next"] as? String == unlockLine(for: code))
 }
 
 @Test func hookWire_invalidUnlockCodeOffersNoCode() throws {
@@ -75,7 +67,7 @@ import RVDomain
     let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
     #expect(json["next"] as? String == resetHardNext)
     #expect(json["reason"] as? String == resetHardHostDeny)
-    #expect(allowOnceUnlockCode(in: wire.stdout) == nil)
+    #expect(wire.stdout.contains("unlock") == false)
 }
 
 @Test(arguments: [HookHost.grok, .pi, .opencode, .openclaw, .hermes, .claude, .codex, .cursor, .antigravity, .muse])
@@ -281,7 +273,7 @@ func hookWire_samePathHosts_resetHardIsShortDeny(_ host: HookHost) throws {
     #expect(json["decision"] as? String == "deny")
     #expect(json["reason"] as? String == indeterminateStopNotice(.commandTooLarge, command: ShellCommand(rawValue: "x")).text)
     #expect(json["rule"] == nil)
-    #expect(json["next"] as? String == ownTerminalLine())
+    #expect(json["next"] as? String == meantItLine)
 }
 
 @Test func hookWire_denyAndIndeterminateCallEncodeDeny() {
@@ -301,7 +293,7 @@ func hookWire_samePathHosts_resetHardIsShortDeny(_ host: HookHost) throws {
     #expect(denyWire.exitCode == 9)
     #expect(denyCodec.denyCalls.count == 1)
     #expect(denyCodec.denyCalls[0].rule == RuleID(pack: .coreGit, pattern: "reset-hard"))
-    #expect(denyCodec.denyCalls[0].next == .none)
+    #expect(denyCodec.denyCalls[0].nextText == meantItLine)
 
     let incompleteCodec = EncodeDenySpy()
     let incompleteWire = hookWire(
@@ -314,7 +306,7 @@ func hookWire_samePathHosts_resetHardIsShortDeny(_ host: HookHost) throws {
     #expect(incompleteCodec.denyCalls.count == 1)
     #expect(incompleteCodec.denyCalls[0].reason == indeterminateStopNotice(.commandTooLarge, command: ShellCommand(rawValue: "x")).text)
     #expect(incompleteCodec.denyCalls[0].rule == nil)
-    #expect(incompleteCodec.denyCalls[0].next == .none)
+    #expect(incompleteCodec.denyCalls[0].nextText == meantItLine)
 }
 
 @Test func hookWire_forcedAskIsAskDenyWithGuidance() {
@@ -331,9 +323,10 @@ func hookWire_samePathHosts_resetHardIsShortDeny(_ host: HookHost) throws {
     #expect(hasOwnerStep(spy.denyCalls[0].reason))
 }
 
-@Test func hookWire_mintedUnlockCodePassesTypedNext() throws {
+/// rv no longer offers codes: a code handed to the wire is never shown.
+@Test func hookWire_unlockCodeIsNeverShown() throws {
     let denyCodec = EncodeDenySpy()
-    let code: AllowOnceUnlockCode = try mintedUnlock()
+    let code = try #require(AllowOnceUnlockCode(validating: "a1b2c3"))
     _ = hookWire(
         from: EvaluationResult(
             outcome: .deny(
@@ -343,30 +336,15 @@ func hookWire_samePathHosts_resetHardIsShortDeny(_ host: HookHost) throws {
         ),
         command: ShellCommand(rawValue: "git reset --hard"),
         using: denyCodec,
-        intent: .firstCall(verdict: .deny, unlockCode: .code(code))
+        intent: .firstCall(verdict: .ask, unlockCode: .code(code))
     )
     #expect(denyCodec.denyCalls.count == 1)
     #expect(denyCodec.denyCalls[0].rule == RuleID(pack: .coreGit, pattern: "reset-hard"))
-    #expect(denyCodec.denyCalls[0].next == .minted(code))
-    // hookWire(..., unlockCode: "ABC") does not compile.
-}
-
-@Test func hookWire_invalidUnlockCodePassesNone() {
-    #expect(AllowOnceUnlockCode(validating: "abcde") == nil)
-    let denyCodec = EncodeDenySpy()
-    _ = hookWire(
-        from: EvaluationResult(
-            outcome: .deny(
-                Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "x"),
-                matched: nil
-            )
-        ),
-        command: ShellCommand(rawValue: "git reset --hard"),
-        using: denyCodec,
-        intent: .firstCall(verdict: .deny, unlockCode: nil)
-    )
-    #expect(denyCodec.denyCalls.count == 1)
-    #expect(denyCodec.denyCalls[0].next == .none)
+    #expect(denyCodec.denyCalls[0].nextText == meantItLine)
+    for text in [denyCodec.denyCalls[0].reason, denyCodec.denyCalls[0].agentText, denyCodec.denyCalls[0].personText] {
+        #expect(text.contains("a1b2c3") == false)
+        #expect(text.contains("unlock") == false)
+    }
 }
 
 private final class EncodeDenySpy: HostCodec {
@@ -451,7 +429,7 @@ private final class EncodeDoorSpy: HostCodec {
 
 @Test func hookWire_boundMandatoryHumanPiEncodesAskDeny() {
     let deny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     let spy = EncodeDoorSpy(host: .pi)
@@ -472,7 +450,7 @@ private final class EncodeDoorSpy: HostCodec {
 
 @Test func hookWire_boundMandatoryHumanClaudeEncodesAskDeny() {
     let deny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     let spy = EncodeDoorSpy(host: .claude)
@@ -528,7 +506,7 @@ private final class EncodeDoorSpy: HostCodec {
     // hookWire(..., afterSpend: true) does not compile.
 }
 
-@Test func hookWire_mintedUnlockCodeOnGrokDeny() throws {
+@Test func hookWire_askTierOnGrokIsThePlainStop() throws {
     let result = EvaluationResult(
         outcome: .deny(
             Deny(
@@ -543,19 +521,18 @@ private final class EncodeDoorSpy: HostCodec {
         from: result,
         command: ShellCommand(rawValue: "git reset --hard"),
         using: GrokHostCodec(),
-        intent: .firstCall(verdict: .deny, unlockCode: .code(try mintedUnlock()))
+        intent: .firstCall(verdict: .ask, unlockCode: nil)
     )
     let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
     #expect(json["decision"] as? String == "deny")
     let reason = try #require(json["reason"] as? String)
-    let unlock = try mintedUnlock()
-    #expect(reason == mintedResetHardHostDeny(unlock))
-    #expect(json["next"] as? String == mintedResetHardNext(unlock))
+    #expect(reason == resetHardHostDeny)
+    #expect(json["next"] as? String == resetHardNext)
     #expect(json["rule"] as? String == "core.git/reset-hard")
-    _ = try assertMintedHookUnlock(reason)
+    assertHookDenyHasNoBypassOrEssay(reason)
 }
 
-@Test func hookWire_mintedUnlockCodeOnClaudeCodexCursorDeny() throws {
+@Test func hookWire_askTierOnClaudeCodexCursorIsThePlainStop() throws {
     let match = RuleMatch(
         ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
         severity: .critical,
@@ -570,9 +547,7 @@ private final class EncodeDoorSpy: HostCodec {
         matchingView: "git reset --hard"
     )
     let command = ShellCommand(rawValue: "git reset --hard")
-    let unlock = try mintedUnlock()
-    let expected = mintedResetHardHostDeny(unlock)
-    let intent = HookWireIntent.firstCall(verdict: .deny, unlockCode: .code(unlock))
+    let intent = HookWireIntent.firstCall(verdict: .ask, unlockCode: nil)
 
     let claude = hookWire(
         from: result,
@@ -581,8 +556,8 @@ private final class EncodeDoorSpy: HostCodec {
         intent: intent
     )
     #expect(claude.stdout.contains("\"permissionDecision\":\"deny\""))
-    #expect(claude.stdout.contains(jsonQuoted(mintedResetHardPersonText(unlock))))
-    #expect(claude.stdout.contains(jsonQuoted(mintedResetHardAgentText(unlock))))
+    #expect(claude.stdout.contains(jsonQuoted(resetHardPersonText)))
+    #expect(claude.stdout.contains(jsonQuoted(resetHardAgentText)))
     #expect(claude.stdout.contains("\"permissionDecision\":\"ask\"") == false)
 
     let codex = hookWire(
@@ -593,8 +568,8 @@ private final class EncodeDoorSpy: HostCodec {
     )
     let codexJSON = try #require(JSONSerialization.jsonObject(with: Data(codex.stdout.utf8)) as? [String: Any])
     #expect(codexJSON["decision"] as? String == "block")
-    #expect(codexJSON["reason"] as? String == expected)
-    #expect(codex.stderr.trimmingCharacters(in: .whitespacesAndNewlines) == expected)
+    #expect(codexJSON["reason"] as? String == resetHardHostDeny)
+    #expect(codex.stderr.trimmingCharacters(in: .whitespacesAndNewlines) == resetHardHostDeny)
     #expect(codex.exitCode == 2)
 
     let cursor = hookWire(
@@ -605,27 +580,9 @@ private final class EncodeDoorSpy: HostCodec {
     )
     let cursorJSON = try #require(JSONSerialization.jsonObject(with: Data(cursor.stdout.utf8)) as? [String: Any])
     #expect(cursorJSON["permission"] as? String == "deny")
-    #expect(cursorJSON["user_message"] as? String == mintedResetHardPersonText(unlock))
-    #expect(cursorJSON["agent_message"] as? String == mintedResetHardAgentText(unlock))
+    #expect(cursorJSON["user_message"] as? String == resetHardPersonText)
+    #expect(cursorJSON["agent_message"] as? String == resetHardAgentText)
     #expect(cursor.exitCode == 0)
-}
-
-@Test func hookWire_askCarriesMintedCodeAndGuidance() throws {
-    let deny = Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "x")
-    let code = try mintedUnlock()
-    let wire = hookWire(
-        from: EvaluationResult(
-            outcome: .deny(deny, matched: nil),
-            matchingView: MatchingView("git reset --hard")
-        ),
-        command: ShellCommand(rawValue: "git reset --hard"),
-        using: PiHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: .code(code))
-    )
-    let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
-    #expect(json["decision"] as? String == "deny")
-    #expect(allowOnceUnlockCode(in: wire.stdout) == code)
-    #expect(hasOwnerStep(wire.stdout))
 }
 
 @Test func hookWire_firstCallIntentAskEncodesAskDenyOnPackDeny() {

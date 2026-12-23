@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVIsolation
 import Testing
 @testable import RVCLI
 
@@ -63,7 +64,7 @@ struct BoxStartFailureTests {
     ]
 
     /// Each known message has its own entry (never the fallback), and
-    /// every refusal is exactly two lines: `✕` or `◐` why, `→` fix.
+    /// every refusal is exactly two lines: `✕` or `◐` why, `>` fix.
     @Test(arguments: hostMessages)
     func eachKnownFailureIsOneLineAndOneFix(_ message: String) {
         let refusal = BoxStartFailure.refusal(message)
@@ -84,7 +85,7 @@ struct BoxStartFailureTests {
         let refusal = BoxStartFailure.refusal(Self.hostMessages[0])
         #expect(refusal.text == """
             ✕ Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.
-              → see the fix (it needs an administrator): rv doctor
+              > see the fix (it needs an administrator): rv doctor
 
             """)
     }
@@ -93,7 +94,7 @@ struct BoxStartFailureTests {
         let refusal = BoxStartFailure.refusal(Self.hostMessages[4])
         #expect(refusal.text == """
             ◐ The box is still starting in the background.
-              → run rv box again once it is ready: rv workspace status
+              > run rv box again once it is ready: rv workspace status
 
             """)
     }
@@ -138,7 +139,7 @@ struct BoxStartFailureTests {
     }
 
     @Test func anUnknownMessageNeverEchoesTheHost() {
-        let generic = "✕ The box could not start.\n  → rv doctor\n"
+        let generic = "✕ The box could not start.\n  > rv doctor\n"
         for message in ["the moon is in the way; run 'rv workspace abandon --workspace /Users/chris/secret'",
                         "weird — nothing else", "", "line one\nline two; 'rv x\ny'"] {
             let refusal = BoxStartFailure.refusal(message)
@@ -177,7 +178,7 @@ struct BoxStartFailureTests {
         let expected = BoxStartFailure.staleHost(pid: 4242)
         #expect(expected.text == """
             ✕ A box helper from before your last rv update is still running for this folder.
-              → stop it, then try again: kill 4242
+              > stop it, then try again: kill 4242
 
             """)
         Self.expectOneLineOneFix(expected)
@@ -215,7 +216,10 @@ struct BoxStartFailureTests {
     /// missed its handshake, and the screen said the helper "did not
     /// understand this start → rv doctor". It is a start to try again.
     @Test func aBoxThatMissedItsHandshakeIsStartedAgainNotDoctored() {
-        let message = "invalid workspace request: apply(RVIsolation.IsolationApplyError.seatbeltNotEstablished)"
+        // What the host sends (`workspaceControlDetail`), and what an older one did.
+        #expect(BoxStartFailure.neverCheckedIn(
+            "invalid workspace request: apply(RVIsolation.IsolationApplyError.seatbeltNotEstablished)"))
+        let message = "invalid workspace request: apply(seatbeltNotEstablished)"
         let refusal = BoxStartFailure.refusal(message)
         #expect(refusal == BoxStartFailure.notReadyInTime)
         Self.expectOneLineOneFix(refusal)
@@ -225,6 +229,69 @@ struct BoxStartFailureTests {
         // Any other apply failure is still the helper's.
         #expect(BoxStartFailure.refusal("invalid workspace request: apply(RVIsolation.IsolationApplyError.backendMismatch)")
             .why == "The box helper did not understand this start.")
+    }
+
+    /// 21 Dec: the Swift box booted and stopped 6 s later, and the screen
+    /// guessed "your Mac was busy". With the box's own note, rv says the
+    /// box stopped and shows the box's words; a holder that never answered
+    /// is still a start to try again.
+    @Test func aBoxThatStoppedWhileStartingSaysWhatTheBoxSaid() {
+        let stopped = BoxStartFailure.stoppedWhileStarting("cannot mount /opt/rv/swift: invalid argument")
+        Self.expectOneLineOneFix(stopped.refusal)
+        #expect(stopped.refusal.why == "The box stopped while it was starting.")
+        #expect(stopped.detail == "  box said: cannot mount /opt/rv/swift: invalid argument\n")
+        let said = BoxStartFailure.said(stopped.refusal, again: "rv claude", agentStarted: false, agent: "Claude")
+        #expect(said.fix == "start it again: rv claude")
+        let slow = BoxStartFailure.stoppedWhileStarting("the box holder for /p did not answer on /tmp/rvbox-501/x.sock")
+        #expect(slow.refusal == BoxStartFailure.notReadyInTime && slow.detail.isEmpty)
+        #expect(BoxStartFailure.notReadyInTime.why.contains("busy") == false)
+    }
+
+    /// 22 Dec 2026: `rv opencode` said only "The box helper quit while the
+    /// box was starting." Its own last words now follow on a line.
+    @Test func aHelperThatQuitSaysWhy() {
+        let message = "workspace host failed: workspace host failed: apply(cancelled)"
+        #if os(macOS)
+        #expect(WorkspaceCommandRun.text(WorkspaceHostFailure.hostExited(1, said: "workspace host failed: apply(cancelled)")) == message)
+        #expect(WorkspaceCommandRun.text(WorkspaceHostFailure.hostExited(1)) == "workspace host failed")
+        #endif
+        #expect(BoxStartFailure.refusal(message).why == "The box helper quit while the box was starting.")
+        #expect(BoxStartFailure.helperSaid(message) == "  box helper said: workspace host failed: apply(cancelled)\n")
+        #expect(BoxStartFailure.helperSaid("workspace host failed") == nil)
+        #expect(BoxStartFailure.helperSaid("workspace host failed to start") == nil)
+        let refused = "invalid workspace request: apply(runtimeLaunchFailed)"
+        #expect(BoxStartFailure.refusal(refused).why == "The box helper did not understand this start.")
+        #expect(BoxStartFailure.helperSaid(refused) == "  box helper said: apply(runtimeLaunchFailed)\n")
+        #expect(BoxStartFailure.helperSaid("invalid workspace request") == nil)
+    }
+
+    /// 22 Dec 2026, Pantaa_Website: a Claude whose window was gone kept the
+    /// box busy, and each new start gave up as "did not understand".
+    @Test func aStartThatCouldNotJoinSaysWhoHoldsTheBox() {
+        let cancelled = "invalid workspace request: apply(RVIsolation.IsolationApplyError.cancelled)"
+        #expect(BoxStartFailure.couldNotJoin(cancelled))
+        #expect(BoxStartFailure.couldNotJoin("invalid workspace request: apply(RVIsolation.IsolationApplyError.seatbeltNotEstablished)"))
+        #expect(BoxStartFailure.couldNotJoin("workspace host disconnected") == false)
+        let gone = BoxStartFailure.busyBox(windowless: ["claude"], elsewhere: [("pi", "ttys004")])
+        #expect(gone?.why == "This folder's box still runs claude from a window that's gone, so this start couldn't get in.")
+        #expect(gone?.fix == "end it, its work lands: rv box done")
+        let busy = BoxStartFailure.busyBox(windowless: [], elsewhere: [("claude", "ttys004"), ("claude", nil)])
+        #expect(busy?.why == "This folder's box is busy with claude in ttys004, so this start couldn't get in.")
+        #expect(BoxStartFailure.busyBox(windowless: [], elsewhere: []) == nil)
+    }
+
+    @Test func aStartFailureNoteKeepsItsLastLinesAndOnlyThisStartsOne() throws {
+        #expect(BoxStartFailureNote.text([]) == nil)
+        #expect(BoxStartFailureNote.text(["a", " ", "b\u{1b}[31m", "c", "d"]) == "b[31m · c · d")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let before = Date()
+        BoxStartFailureNote.write(["vm stopped: boot failed"], directory: directory)
+        #expect(BoxStartFailureNote.read(directory: directory, since: before) == "vm stopped: boot failed")
+        #expect(BoxStartFailureNote.read(directory: directory, since: before.addingTimeInterval(60)) == nil)
+        BoxStartFailureNote.remove(directory: directory)
+        #expect(BoxStartFailureNote.read(directory: directory, since: before) == nil)
     }
 
     /// Every refusal the box front door itself can give, too.
@@ -240,7 +307,7 @@ struct BoxStartFailureTests {
         let lines = refusal.text.split(separator: "\n", omittingEmptySubsequences: false)
         #expect(lines.count == 3 && lines[2].isEmpty, "\(refusal.text)", sourceLocation: sourceLocation)
         #expect(lines.first.map { $0.hasPrefix("✕ ") || $0.hasPrefix("◐ ") } == true, sourceLocation: sourceLocation)
-        #expect(lines.dropFirst().first?.hasPrefix("  → ") == true, sourceLocation: sourceLocation)
+        #expect(lines.dropFirst().first?.hasPrefix("  > ") == true, sourceLocation: sourceLocation)
         #expect(refusal.why.contains(";") == false, "two ideas: \(refusal.why)", sourceLocation: sourceLocation)
         let fix = refusal.fix ?? ""
         let command = fix.components(separatedBy: ": ").last ?? fix

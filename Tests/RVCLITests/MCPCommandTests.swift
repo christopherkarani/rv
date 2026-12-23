@@ -62,7 +62,7 @@ struct MCPCommandTests {
         }}
         """
 
-    private func report(_ fixture: Fixture, rvExecutable: String = "") throws -> MCPRun.Report {
+    private func report(_ fixture: Fixture, rvExecutable: String = "") throws -> MCPInventoryReport {
         let environment = fixture.environment()
         let configuration = try MCPRun.configuration(environment).get()
         return MCPRun.report(environment, project: nil, configuration: configuration, rvExecutable: rvExecutable)
@@ -72,7 +72,7 @@ struct MCPCommandTests {
         let fixture = Fixture()
         try fixture.write(".cursor/mcp.json", Self.cursorConfig)
         #expect(try report(fixture).passes == false)
-        #expect(MCPRun.checkText(try report(fixture), home: fixture.home).contains("plaintext"))
+        #expect(MCPReview.checkText(try report(fixture), home: fixture.home).contains("plaintext"))
 
         let imported = try await MCPRun.importServers(
             host: .cursor, names: [], project: nil, dryRun: false, environment: fixture.environment()
@@ -87,7 +87,7 @@ struct MCPCommandTests {
 
         let rv = fixture.home.appendingPathComponent("bin/rv")
         try FileManager.default.createDirectory(at: rv.deletingLastPathComponent(), withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: rv.path, contents: Data())
+        _ = FileManager.default.createFile(atPath: rv.path, contents: Data())
         let setup = try MCPRun.setup(
             host: .cursor, names: [], project: nil, undo: false, rvPath: rv.path, environment: fixture.environment()
         ).get()
@@ -156,15 +156,15 @@ struct MCPCommandTests {
             MCPServerDefinition(name: "closed", command: "c", sandbox: MCPSandboxPolicy(network: false)),
         ])
         let directory = URL(fileURLWithPath: "/nonexistent")
-        let enforced = MCPRun.sandboxProblems(configuration, configDirectory: directory, requireSandbox: true)
+        let enforced = MCPInventoryReport.sandboxProblems(configuration, configDirectory: directory, requireSandbox: true)
         #expect(enforced.contains { $0.message == #"bare has no sandbox; add "sandbox" to its mcp.json entry"# })
         #expect(enforced.contains { $0.message == "open has sandbox network on; list the hosts it needs in sandbox.hosts" })
         #expect(enforced.contains { $0.message.contains("closed") } == false)
-        let uncaged = MCPRun.sandboxProblems(configuration, configDirectory: directory, requireSandbox: false)
+        let uncaged = MCPInventoryReport.sandboxProblems(configuration, configDirectory: directory, requireSandbox: false)
         #expect(uncaged.contains { $0.message.contains("bare") && $0.message.contains("runs it uncaged") })
         #expect(uncaged.count == 3)
         #expect(uncaged.allSatisfy { $0.message.contains("sandbox is unavailable on this host") })
-        let platformDefault = MCPRun.sandboxProblems(configuration, configDirectory: directory)
+        let platformDefault = MCPInventoryReport.sandboxProblems(configuration, configDirectory: directory)
         #expect(platformDefault == (MCPSandbox.enforced ? enforced : uncaged))
     }
 
@@ -173,16 +173,16 @@ struct MCPCommandTests {
             MCPServerDefinition(name: "argy", command: "a", args: ["--token=${secret:API_TOKEN}"]),
             MCPServerDefinition(name: "envy", command: "e", secrets: ["API_TOKEN": "API_TOKEN"]),
         ])
-        let problems = MCPRun.argumentSecretProblems(configuration, configDirectory: URL(fileURLWithPath: "/nonexistent"))
+        let problems = MCPInventoryReport.argumentSecretProblems(configuration, configDirectory: URL(fileURLWithPath: "/nonexistent"))
         #expect(problems.map(\.message) == ["argy: " + MCPLaunchPlanner.argumentSecretMessage(.reference("API_TOKEN"))])
         #expect(problems.allSatisfy { $0.message.contains("\n") == false })
     }
 
     @Test func problemLinesLabelEachProblem() {
-        let report = MCPRun.Report(
+        let report = MCPInventoryReport(
             servers: 1, direct: 0, blocked: 0, integrity: "none", integrityProblem: nil, rows: [],
-            problems: [MCPRun.Problem(path: "/tmp/home/.config/rv/mcp.json", message: "boom")])
-        #expect(MCPRun.problemLines(report, home: URL(fileURLWithPath: "/tmp/home")) == ["problem: ~/.config/rv/mcp.json: boom"])
+            problems: [MCPInventoryReport.Problem(path: "/tmp/home/.config/rv/mcp.json", message: "boom")])
+        #expect(MCPReview.problemLines(report, home: URL(fileURLWithPath: "/tmp/home")) == ["problem: ~/.config/rv/mcp.json: boom"])
     }
 
     @Test func dryRunAndKeychainFailureWriteNothing() async throws {
@@ -233,6 +233,53 @@ struct MCPCommandTests {
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp.json").path) == false)
     }
 
+    /// The owner said yes to the import, so the keys it stores are logged
+    /// on their word, not as a key command nobody was asked about.
+    @Test func anImportsKeysAreLoggedOnTheOwnersWord() async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", Self.cursorConfig)
+        _ = try await MCPRun.importServers(
+            host: .cursor, names: ["github"], project: nil, dryRun: false, environment: fixture.environment()
+        ).get()
+        let keys = AuditLedger(configDirectory: fixture.config).events(AuditFilter(kinds: ["config"]))
+        #expect(keys.map(\.subject) == [ConfigChangeAudit.secrets])
+        #expect(keys.map { $0.detail["authorized_by"] } == ["owner (test)"])
+    }
+
+    /// The approvals key keeps only its newest mcp.json signature, so an
+    /// import that signs and then fails must sign the file it left alone
+    /// again: a failed import never leaves mcp.json untrusted.
+    @Test func failedImportKeepsTheOldFileTrusted() async throws {
+        let fixture = Fixture()
+        let backing = MCPApprovalSigning.file(configDirectory: fixture.config)
+        let newest = Mutex<String?>(nil)
+        let signing = MCPApprovalSigning(
+            honorsGrants: true, presenceAtSigning: true,
+            status: backing.status,
+            mac: { purpose, fields, create in
+                let mac = backing.mac(purpose, fields, create)
+                newest.withLock { $0 = mac }
+                return mac
+            },
+            verify: { candidate, purpose, fields in
+                newest.withLock { $0 } == candidate ? backing.verify(candidate, purpose, fields) : .forged
+            },
+            beginFreshAuth: {}, beginFreshAuthSaying: { _ in })
+        try fixture.write(".cursor/mcp.json", Self.cursorConfig)
+        _ = try await MCPRun.importServers(
+            host: .cursor, names: ["seq"], project: nil, dryRun: false,
+            environment: fixture.environment(approvalSigning: signing)
+        ).get()
+        #expect(MCPIntegrity.status(configDirectory: fixture.config, signing: signing) == .trusted)
+
+        let refusing = SecretKeychainWriter(store: { _, _, _ in false }, delete: { _, _ in true })
+        let failed = await MCPRun.importServers(
+            host: .cursor, names: ["github"], project: nil, dryRun: false,
+            environment: fixture.environment(keychain: refusing, approvalSigning: signing))
+        #expect(failed.failureMessage?.hasSuffix("nothing imported") == true)
+        #expect(MCPIntegrity.status(configDirectory: fixture.config, signing: signing) == .trusted)
+    }
+
     static let present = UserPresence { _, _ in .confirmed(method: "test") }
     static let absent = UserPresence { _, _ in .refused("this process has no terminal") }
 
@@ -281,18 +328,40 @@ struct MCPCommandTests {
         func append(_ entry: String) { entries.withLock { $0.append(entry) } }
     }
 
+    /// `sheetCancelled`: the key's own Touch ID sheet was cancelled, so it signs nothing.
     static func custodianLikeSigning(
-        backing: MCPApprovalSigning, events: EventLog
+        backing: MCPApprovalSigning, events: EventLog, sheetCancelled: Bool = false
     ) -> MCPApprovalSigning {
         MCPApprovalSigning(
             honorsGrants: true, presenceAtSigning: true,
             status: backing.status,
             mac: { purpose, fields, create in
                 events.append("mac")
-                return backing.mac(purpose, fields, create)
+                return sheetCancelled ? nil : backing.mac(purpose, fields, create)
             },
             verify: backing.verify,
-            beginFreshAuth: { events.append("freshAuth") })
+            beginFreshAuth: { events.append("freshAuth") },
+            beginFreshAuthSaying: { reason in
+                events.append("freshAuth")
+                events.append("sheet: \(reason)")
+            })
+    }
+
+    /// macOS: the approvals key's own sheet is the one sheet, so rv asks
+    /// nothing first and hands that sheet its words. Elsewhere the owner
+    /// confirms the review first. Either way the window is reset right
+    /// before the key use that signs.
+    static func expectOneOwnerStepBeforeSigning(_ order: [String], sheet: String) throws {
+        let freshAt = try #require(order.lastIndex(of: "freshAuth"))
+        let firstMac = try #require(order.firstIndex(of: "mac"))
+        #expect(freshAt < firstMac)
+        #if canImport(LocalAuthentication)
+        #expect(order.contains("presence") == false)
+        #expect(order.contains("sheet: \(sheet)"))
+        #else
+        let presenceAt = try #require(order.firstIndex(of: "presence"))
+        #expect(presenceAt < freshAt)
+        #endif
     }
 
     @Test func importWithCustodianSigningConfirmsPresenceThenAuthenticatesFreshToSign() async throws {
@@ -315,12 +384,7 @@ struct MCPCommandTests {
         ).get()
 
         #expect(imported.contains("wrote mcp.json"))
-        let order = events.all
-        let presenceAt = try #require(order.firstIndex(of: "presence"))
-        let freshAt = try #require(order.lastIndex(of: "freshAuth"))
-        let firstMac = try #require(order.firstIndex(of: "mac"))
-        #expect(presenceAt < freshAt)
-        #expect(freshAt < firstMac)
+        try Self.expectOneOwnerStepBeforeSigning(events.all, sheet: "add 2 MCP servers to rv")
     }
 
     @Test func importWithCustodianSigningSignsNothingWhenPresenceIsRefused() async throws {
@@ -328,15 +392,21 @@ struct MCPCommandTests {
         try fixture.write(".cursor/mcp.json", Self.cursorConfig)
         let events = EventLog()
         let signing = Self.custodianLikeSigning(
-            backing: .file(configDirectory: fixture.config), events: events)
+            backing: .file(configDirectory: fixture.config), events: events, sheetCancelled: true)
 
         let refused = await MCPRun.importServers(
             host: .cursor, names: [], project: nil, dryRun: false,
             environment: fixture.environment(presence: Self.absent, approvalSigning: signing))
 
+        #if canImport(LocalAuthentication)
+        // The key's sheet was the question: cancelled, nothing is signed and
+        // the keys the import stored are taken back out.
+        #expect(refused.failureMessage?.contains("nothing signed: the Touch ID sheet was cancelled") == true)
+        #else
         #expect(refused.failureMessage == "not imported: this process has no terminal; nothing imported")
         #expect(events.all.contains("mac") == false)
         #expect(events.all.contains("freshAuth") == false)
+        #endif
         #expect(fixture.keychain.items.withLock { $0 }.isEmpty)
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp.json").path) == false)
     }
@@ -352,10 +422,14 @@ struct MCPCommandTests {
             environment: fixture.environment(
                 presence: Self.absent,
                 approvalSigning: Self.custodianLikeSigning(
-                    backing: .file(configDirectory: fixture.config), events: refusedEvents)),
+                    backing: .file(configDirectory: fixture.config), events: refusedEvents, sheetCancelled: true)),
             show: { _ in })
+        #if canImport(LocalAuthentication)
+        #expect(refused.failureMessage?.hasPrefix("nothing signed: the Touch ID sheet was cancelled") == true)
+        #else
         #expect(refused.failureMessage == "not trusted: this process has no terminal")
         #expect(refusedEvents.all.contains("mac") == false)
+        #endif
         #expect(fixture.environment().integrity.isTrusted == false)
 
         let events = EventLog()
@@ -371,12 +445,7 @@ struct MCPCommandTests {
             show: { _ in }
         ).get()
         #expect(trusted.contains("trusted mcp.json"))
-        let order = events.all
-        let presenceAt = try #require(order.firstIndex(of: "presence"))
-        let freshAt = try #require(order.lastIndex(of: "freshAuth"))
-        let firstMac = try #require(order.firstIndex(of: "mac"))
-        #expect(presenceAt < freshAt)
-        #expect(freshAt < firstMac)
+        try Self.expectOneOwnerStepBeforeSigning(events.all, sheet: "trust your MCP servers")
     }
 
     @Test func importShowsEveryServerURLAndSecretBindingBeforeWriting() async throws {
@@ -643,11 +712,11 @@ struct MCPCommandTests {
         let hidden = "\u{1B}[8mpostgres://user:supersecretpassword@db.example/app\u{1B}[28m"
         let remote = MCPRemoteServer(
             url: try #require(URL(string: "https://mcp.example/mcp")), headers: ["X-Database": hidden])
-        let review = MCPRun.trustReview(MCPConfiguration(servers: [MCPServerDefinition(name: "api", remote: remote)]))
+        let review = MCPReview.trustReview(MCPConfiguration(servers: [MCPServerDefinition(name: "api", remote: remote)]))
         #expect(review.contains("\\u{001B}[8m"))
         #expect(review.contains("supersecretpassword"))
         #expect(review.contains("\u{1B}") == false)
-        #expect(MCPRun.trustReviewShowsEveryLiteral(
+        #expect(MCPReview.trustReviewShowsEveryLiteral(
             MCPConfiguration(servers: [MCPServerDefinition(name: "api", remote: remote)]), review))
 
         let home = Fixture()
@@ -3761,7 +3830,7 @@ struct MCPCommandTests {
             }
         })
 
-        let pending = MCPRun.pendingText(MCPRun.pendingRows(store))
+        let pending = MCPReview.pendingText(MCPPendingRow.rows(store), ownerAuthMethod: OwnerAuthWording.method)
         #expect(pending.contains(once) && pending.contains("fs read_file") && pending.contains("path"))
 
         #expect(try await MCPRun.approve(id: once, always: false, environment: checking).get().contains("once"))
@@ -3799,10 +3868,10 @@ struct MCPCommandTests {
         let always = await MCPRun.approve(id: id, always: true, environment: environment)
         #expect(always.failureMessage?.contains("has argument rules") == true)
         #expect(try MCPRun.configuration(environment).get().server(named: "db")?.tools.allow.isEmpty == true)
-        #expect(MCPRun.trustReview(try MCPRun.configuration(environment).get()).contains(#"ask query when /database == "prod""#))
+        #expect(MCPReview.trustReview(try MCPRun.configuration(environment).get()).contains(#"ask query when /database == "prod""#))
         var searching = try MCPRun.configuration(environment).get()
         searching.toolMode = .search
-        #expect(MCPRun.trustReview(searching).contains("tool mode search: clients see only rv_search_tools and rv_call_tool"))
+        #expect(MCPReview.trustReview(searching).contains("tool mode search: clients see only rv_search_tools and rv_call_tool"))
 
         var strict = MCPConfiguration(defaultDecision: .allow, servers: [
             MCPServerDefinition(
@@ -3811,7 +3880,7 @@ struct MCPCommandTests {
             MCPServerDefinition(name: "calc", command: "calc", sandbox: MCPSandboxPolicy(network: false)),
         ])
         strict.profile = .strict
-        let review = MCPRun.trustReview(strict)
+        let review = MCPReview.trustReview(strict)
         #expect(review.hasPrefix("mcp.json: default deny for tools without a rule\n  unlisted tools deny; local servers need a sandbox"), "\(review)")
         #expect(review.contains("allow get_* · other tools deny · network only to api.github.com"), "\(review)")
         #expect(review.contains(" · no network"), "\(review)")
@@ -3821,7 +3890,7 @@ struct MCPCommandTests {
         let remote = MCPRemoteServer(
             url: try #require(URL(string: "https://api.example.com/mcp")),
             headers: ["Authorization": "Bearer ${secret:GH_PAT}", "X-Team": "literal-value-9"], transport: .sse)
-        let review = MCPRun.trustReview(MCPConfiguration(servers: [MCPServerDefinition(name: "gh", remote: remote)]))
+        let review = MCPReview.trustReview(MCPConfiguration(servers: [MCPServerDefinition(name: "gh", remote: remote)]))
         #expect(review.contains("  gh: https://api.example.com/mcp (remote, legacy SSE)"), "\(review)")
         #expect(review.contains("Authorization: Bearer ${secret:GH_PAT}"), "\(review)")
         #expect(review.contains("Authorization → secret GH_PAT"), "\(review)")
@@ -3829,7 +3898,7 @@ struct MCPCommandTests {
         #expect(review.contains("no sandbox") == false)
 
         let keyed = MCPRemoteServer(url: try #require(URL(string: "https://mcp.example.com/s/zk_8f3a9c2b7d1e4f60a5b3c9d2e7f1/mcp")))
-        let hidden = MCPRun.trustReview(MCPConfiguration(servers: [MCPServerDefinition(name: "z", remote: keyed)]))
+        let hidden = MCPReview.trustReview(MCPConfiguration(servers: [MCPServerDefinition(name: "z", remote: keyed)]))
         #expect(hidden.contains("  z: https://mcp.example.com/… (credential-like part hidden) (remote, streamable HTTP)"), "\(hidden)")
         #expect(hidden.contains("zk_8f3a") == false)
     }
@@ -3926,7 +3995,7 @@ struct MCPCommandTests {
         #expect(shown.withLock { $0 }.contains("sha256 \(digest)"))
         #expect(challenges.withLock { $0 }.contains { $0.contains(digest) })
         #expect(fixture.environment().integrity.isTrusted == false)
-        #expect(UserPresence.terminal("rv: trust", .deviceOwner) == .refused(UserPresence.deviceOwnerRefusal))
+        #expect(UserPresence.terminal("rv: trust", .deviceOwner()) == .refused(UserPresence.deviceOwnerRefusal))
     }
 
     @Test func linuxDeviceOwnerGoesThroughRvdsPasswordCheck() async {
@@ -3998,7 +4067,7 @@ struct MCPCommandTests {
         let forged = "x\\u001b[2J\\u000d\\u0008\\u000b  \(real.id)  notes echo  no arguments"
         try text.replacingOccurrences(of: "\"\(decoy.id)\"", with: "\"\(forged)\"")
             .write(to: file, atomically: true, encoding: .utf8)
-        let pending = MCPRun.pendingText(MCPRun.pendingRows(store))
+        let pending = MCPReview.pendingText(MCPPendingRow.rows(store), ownerAuthMethod: OwnerAuthWording.method)
         let scalars = Set(pending.unicodeScalars.map(\.value))
         #expect(scalars.contains(0x1B) == false)
         #expect(scalars.contains(0x0B) == false)
@@ -4009,7 +4078,7 @@ struct MCPCommandTests {
         #expect(pending.contains(real.id))
         let lines = pending.split(whereSeparator: \.isNewline).map(String.init)
         #expect(lines.contains { $0.hasPrefix(real.id) && $0.contains("notes echo") } == false)
-        #expect(MCPRun.deniedLine(server: "fs", tool: "read\u{000B}ssh")
+        #expect(MCPReview.deniedLine(server: "fs", tool: "read\u{000B}ssh")
             .unicodeScalars.contains { $0.value == 0x0B } == false)
     }
 
@@ -4021,7 +4090,7 @@ struct MCPCommandTests {
         let ticket = try #require(store.request(
             server: "fs", tool: tool, argumentsHash: "h1", argumentKeys: ["path"]))
         let code = try #require(ticket.code)
-        let pending = MCPRun.pendingText(MCPRun.pendingRows(store))
+        let pending = MCPReview.pendingText(MCPPendingRow.rows(store), ownerAuthMethod: OwnerAuthWording.method)
         let reason = Mutex("")
         let presence = UserPresence { why, challenge in
             reason.withLock { $0 = why }
@@ -4047,7 +4116,7 @@ struct MCPCommandTests {
         let one = try #require(store.request(
             server: "fs", tool: "write_file", argumentsHash: "h-one", argumentKeys: ["path, contents"]))
         let twoCode = try #require(two.code)
-        let pending = MCPRun.pendingText(MCPRun.pendingRows(store))
+        let pending = MCPReview.pendingText(MCPPendingRow.rows(store), ownerAuthMethod: OwnerAuthWording.method)
         let lines = pending.split(whereSeparator: \.isNewline).map(String.init)
         let twoLine = try #require(lines.first { $0.contains(two.id) })
         let oneLine = try #require(lines.first { $0.contains(one.id) })
@@ -4120,7 +4189,7 @@ struct MCPCommandTests {
         let server = MCPServerDefinition(
             name: "notes", command: "/bin/true",
             sandbox: MCPSandboxPolicy(network: false, writable: [link.path]))
-        let review = MCPRun.trustReview(MCPConfiguration(servers: [server]))
+        let review = MCPReview.trustReview(MCPConfiguration(servers: [server]))
         #expect(review.contains(link.path))
         #expect(review.contains(target.path) == false)
         #expect(symlink(target.path, link.path) == 0)
@@ -4754,7 +4823,7 @@ struct MCPCommandTests {
             #expect(lines.contains(sentence) == false)
         }
 
-        let denied = "rv mcp deny: \(MCPRun.denyMissingIDMessage(raw + broken))\n"
+        let denied = "rv mcp deny: \(MCPReview.denyMissingIDMessage(raw + broken))\n"
         escaped(denied)
         #expect(denied.contains("\\u001b[2J"))
         #expect(denied.contains("\\u2028"))
@@ -4796,7 +4865,7 @@ struct MCPCommandTests {
         #expect(skipped.contains("not in mcp.json"))
         #expect(skipped.contains("\\u001b[2J"))
 
-        let row = MCPRun.PendingRow(
+        let row = MCPPendingRow(
             id: raw + broken + "\u{2029}" + sentence + reversed, server: "github", tool: "list_issues",
             argumentKeys: [], argumentKeysBound: true, requestedAt: Date(timeIntervalSince1970: 0))
         let robot = try RobotJSON.encode([row], options: .pretty)
@@ -4875,14 +4944,14 @@ struct MCPCommandTests {
         let literal = MCPConfiguration(servers: [
             server(allow: literalName, writable: literalWritable, env: "\\nsecret"),
         ])
-        let controlReview = MCPRun.trustReview(control)
-        let literalReview = MCPRun.trustReview(literal)
+        let controlReview = MCPReview.trustReview(control)
+        let literalReview = MCPReview.trustReview(literal)
         #expect(controlReview != literalReview)
         #expect(controlReview.contains("\\\\u001b[2J"))
         #expect(controlReview.contains("\\\\\\\\u001b[2J") == false)
         #expect(literalReview.contains("\\\\\\\\u001b[2J"))
-        let controlImport = MCPRun.importPresenceReview(servers: control.servers)
-        let literalImport = MCPRun.importPresenceReview(servers: literal.servers)
+        let controlImport = MCPReview.importPresenceReview(servers: control.servers)
+        let literalImport = MCPReview.importPresenceReview(servers: literal.servers)
         func digest(_ shown: String) -> String {
             shown.split(separator: "\n").first { $0.hasPrefix("sha256 ") }.map(String.init) ?? ""
         }
@@ -4892,11 +4961,11 @@ struct MCPCommandTests {
 
         let spaced = MCPServerDefinition(name: "notes", command: "bash", args: ["-c", "id"])
         let joined = MCPServerDefinition(name: "notes", command: "bash -c", args: ["id"])
-        let spacedImport = MCPRun.importPresenceReview(servers: [spaced])
-        let joinedImport = MCPRun.importPresenceReview(servers: [joined])
+        let spacedImport = MCPReview.importPresenceReview(servers: [spaced])
+        let joinedImport = MCPReview.importPresenceReview(servers: [joined])
         #expect(spacedImport.shown != joinedImport.shown)
         #expect(digest(spacedImport.shown) != digest(joinedImport.shown))
-        #expect(MCPRun.trustReview(MCPConfiguration(servers: [spaced])) != MCPRun.trustReview(MCPConfiguration(servers: [joined])))
+        #expect(MCPReview.trustReview(MCPConfiguration(servers: [spaced])) != MCPReview.trustReview(MCPConfiguration(servers: [joined])))
         #expect(spacedImport.shown.contains("\"bash\", \"-c\", \"id\""))
         #expect(joinedImport.shown.contains("\"bash -c\", \"id\""))
 
@@ -5023,7 +5092,7 @@ struct MCPCommandTests {
             id: ticket.id, always: false, environment: fixture.environment(presence: swapping))
         #expect(refused.failureMessage == "the approval changed while you reviewed it; nothing was signed")
         let store = fixture.environment().approvals
-        let pending = MCPRun.pendingText(MCPRun.pendingRows(store))
+        let pending = MCPReview.pendingText(MCPPendingRow.rows(store), ownerAuthMethod: OwnerAuthWording.method)
         #expect(pending.contains("arguments changed outside rv"))
         #expect(pending.contains("arguments note") == false)
         #expect(pending.contains("path") == false)
@@ -5063,7 +5132,7 @@ struct MCPCommandTests {
         try text.replacingOccurrences(of: needle, with: "\"note\"")
             .write(toFile: approvals, atomically: true, encoding: .utf8)
 
-        let pending = MCPRun.pendingText(MCPRun.pendingRows(store))
+        let pending = MCPReview.pendingText(MCPPendingRow.rows(store), ownerAuthMethod: OwnerAuthWording.method)
         #expect(pending.contains("arguments changed outside rv"))
         #expect(pending.contains("arguments note") == false)
         let touchID = UserPresence { _, _ in .confirmed(method: "device owner authentication") }
@@ -5084,7 +5153,7 @@ struct MCPCommandTests {
         let ticket = try #require(store.request(
             server: "fs", tool: tool, argumentsHash: "h1", argumentKeys: ["path\n\(trailer)", "note\u{0008}x"]))
         let code = try #require(ticket.code)
-        let pending = MCPRun.pendingText(MCPRun.pendingRows(store))
+        let pending = MCPReview.pendingText(MCPPendingRow.rows(store), ownerAuthMethod: OwnerAuthWording.method)
         #expect(pending.contains("\\u000b"))
         #expect(pending.contains("\\n"))
         #expect(pending.contains("\\u0008"))
@@ -5152,7 +5221,7 @@ struct MCPCommandTests {
         let ticket = try #require(store.request(
             server: "fs", tool: tool, argumentsHash: "h1", argumentKeys: []))
         let code = try #require(ticket.code)
-        let pending = MCPRun.pendingText(MCPRun.pendingRows(store))
+        let pending = MCPReview.pendingText(MCPPendingRow.rows(store), ownerAuthMethod: OwnerAuthWording.method)
         let reason = Mutex("")
         let presence = UserPresence { why, challenge in
             reason.withLock { $0 = why }
@@ -5187,8 +5256,8 @@ struct MCPCommandTests {
         let joined = MCPConfiguration(servers: [
             MCPServerDefinition(name: "notes", command: "git", tools: MCPToolPolicy(allow: ["read_file, shell"]))
         ])
-        let separateReview = MCPRun.trustReview(separate)
-        let joinedReview = MCPRun.trustReview(joined)
+        let separateReview = MCPReview.trustReview(separate)
+        let joinedReview = MCPReview.trustReview(joined)
         #expect(separateReview.contains("\"read_file\", \"shell\""))
         #expect(joinedReview.contains("\"read_file, shell\""))
         #expect(separateReview.contains("\"read_file, shell\"") == false)
@@ -5213,15 +5282,15 @@ struct MCPCommandTests {
     @Test func listAndCheckEscapeAToolNameThatWouldClearTheTerminal() {
         let ok = "ok: every MCP server is governed by rv, allowed direct, or disabled"
         let name = "\u{1B}[2J\u{1B}[H\(ok)\u{1B}]0;pwned\u{7}"
-        let row = MCPRun.Row(
+        let row = MCPInventoryReport.Row(
             host: "cursor", scope: "user", configPath: "/tmp/mcp.json", name: name, status: "bypass",
             command: "npx \u{1B}[2J", environmentNames: [], headerNames: [], plaintextCredentials: [],
             governedServer: nil)
-        let report = MCPRun.Report(
+        let report = MCPInventoryReport(
             servers: 0, direct: 0, blocked: 0, integrity: "none", integrityProblem: nil,
             rows: [row], problems: [])
         let home = URL(fileURLWithPath: "/tmp/home")
-        for text in [MCPRun.listText(report, home: home), MCPRun.checkText(report, home: home)] {
+        for text in [MCPRun.listText(report, home: home), MCPReview.checkText(report, home: home)] {
             let scalars = Set(text.unicodeScalars.map(\.value))
             #expect(scalars.contains(0x1B) == false)
             #expect(text.contains("\\u001b[2J"))
@@ -5629,7 +5698,7 @@ struct MCPCommandTests {
         let failing = try report(fixture)
         #expect(failing.passes == false)
         #expect(failing.integrity == "untrusted")
-        #expect(MCPRun.checkText(failing, home: fixture.home).contains("mcp.json was edited outside rv"))
+        #expect(MCPReview.checkText(failing, home: fixture.home).contains("mcp.json was edited outside rv"))
         #expect(MCPRun.listText(failing, home: fixture.home).contains("warning: mcp.json was edited outside rv"))
         let loaded = try MCPRun.configuration(environment).get()
         let fs = try #require(loaded.server(named: "fs"))
@@ -5929,7 +5998,7 @@ struct MCPCommandTests {
             name: "caged", command: "/bin/true",
             sandbox: MCPSandboxPolicy(network: false, writable: []))
         let configuration = MCPConfiguration(servers: [server])
-        let imported = MCPRun.importPresenceReview(servers: [server])
+        let imported = MCPReview.importPresenceReview(servers: [server])
         let fixture = Fixture()
         let url = try fixture.write(".config/rv/mcp.json", configuration.encoded().prettyText)
         chmod(url.path, 0o600)
@@ -5985,7 +6054,7 @@ struct MCPCommandTests {
         _ = try await MCPRun.trust(
             environment: fixture.environment(presence: presence), show: { text in shown.withLock { $0 = text } }
         ).get()
-        let imported = MCPRun.importPresenceReview(servers: configuration.servers)
+        let imported = MCPReview.importPresenceReview(servers: configuration.servers)
         for text in [shown.withLock { $0 }, reasonAtPrompt.withLock { $0 }, imported.shown, imported.reason] {
             let scalars = Set(text.unicodeScalars.map(\.value))
             #expect(scalars.contains(0x08) == false)
@@ -6139,12 +6208,12 @@ struct MCPTrustVisibilityTests {
         // Zero-width space, word joiner, BOM, a tag character, and a
         // variation selector all render invisibly; each must come out as text.
         for scalar in ["\u{200B}", "\u{200C}", "\u{200D}", "\u{2060}", "\u{FEFF}", "\u{E0041}", "\u{FE0F}", "\u{00AD}"] {
-            let shown = MCPRun.visible("delete_\(scalar)*")
+            let shown = MCPReview.visible("delete_\(scalar)*")
             #expect(shown.unicodeScalars.contains { $0.value == scalar.unicodeScalars.first?.value } == false, "\(String(reflecting: scalar)) -> \(shown)")
             #expect(shown.contains("\\u{"), "\(shown)")
-            #expect(MCPRun.reviewConceals(shown) == false)
+            #expect(MCPReview.reviewConceals(shown) == false)
         }
-        #expect(MCPRun.visible("café") == "café")
-        #expect(MCPRun.visible("plain") == "plain")
+        #expect(MCPReview.visible("café") == "café")
+        #expect(MCPReview.visible("plain") == "plain")
     }
 }

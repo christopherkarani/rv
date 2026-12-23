@@ -8,10 +8,10 @@ import RVTheme
 enum BoxFrontDoorLines {
     private typealias Glyph = CommandVocabulary.Glyph
 
-    /// `◆ rv claude  ~/rv_test`
+    /// `◆ rv claude  ~/rv_test` (colour off: `◆ rv claude · ~/rv_test`).
     static func header(agent: String, project: String, home: String?, palette: Palette) -> String {
         let place = DisplayedText.field(BoxPlan.displayPath(project, home: home))
-        return "\(palette.heading)\(Glyph.rv.rawValue)\(palette.reset) rv \(agent)  \(dim(place, palette))\n"
+        return Ink(palette).header(agent, note: place) + "\n"
     }
 
     /// What the wall is called on the ready line.
@@ -36,26 +36,26 @@ enum BoxFrontDoorLines {
     ) -> String {
         var detail = wallName(wall)
         if firstStart { detail += " · your folder stays untouched until you keep changes" }
-        var text = "\(palette.allow)\(Glyph.done.rawValue)\(palette.reset) Box ready  "
+        var text = "\(Ink(palette).done) Box ready  "
             + dim("\(detail)  \(timing(seconds))", palette) + "\n"
         if firstStart, wall == .linux {
             text += "  " + dim("Ctrl-] d steps away and leaves it running", palette) + "\n"
         }
         // Said once, on the first start: what rv undo can't take back.
         if firstStart { text += "  " + dim(HelpCatalog.undoLimit, palette) + "\n" }
-        if let next { text += "  \(palette.trace)\(Glyph.next.rawValue)\(palette.reset) \(next)\n" }
+        if let next { text += "  " + Ink(palette).hint(next) + "\n" }
         return text
     }
 
     /// `✓ Signed in to Claude  [14s]`
     static func signedInLine(_ name: String, seconds: Double, palette: Palette) -> String {
-        "\(palette.allow)\(Glyph.done.rawValue)\(palette.reset) Signed in to \(name)  \(dim(timing(seconds), palette))\n"
+        "\(Ink(palette).done) Signed in to \(name)  \(dim(timing(seconds), palette))\n"
     }
 
     /// `◐ Not signed in to Claude: why` and the command for later.
     static func notSignedInLines(_ name: String, why: String, later: String, palette: Palette) -> String {
-        "\(palette.mark)\(Glyph.watched.rawValue)\(palette.reset) Not signed in to \(name): \(why)\n"
-            + "  \(palette.trace)\(Glyph.next.rawValue)\(palette.reset) the box starts without it; later: \(later)\n"
+        "\(Ink(palette).watched) Not signed in to \(name): \(why)\n"
+            + "  " + Ink(palette).hint("the box starts without it; later: \(later)") + "\n"
     }
 
     /// The spinner's text while the box starts.
@@ -72,7 +72,7 @@ enum BoxFrontDoorLines {
     }
 
     private static func dim(_ text: String, _ palette: Palette) -> String {
-        palette.colorsEnabled ? "\(palette.muted)\(text)\(palette.reset)" : text
+        Ink(palette).detail(text)
     }
 }
 

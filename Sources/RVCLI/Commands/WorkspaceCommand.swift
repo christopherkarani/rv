@@ -273,7 +273,7 @@ enum WorkspaceCommandRun {
     /// keyless runs (local models, `--help`) keep working. The remedy names
     /// the flag, the file that defines the IDs, and `rv init`, which writes one.
     static let missingProfileWarning =
-        "rv workspace run: no --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
+        "No --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
 
     /// Failed connect after `WorkspaceHosts.ensure` (`start`, `run`, and the
     /// workspace shell's first connect). Ensure may already have published
@@ -614,8 +614,10 @@ enum WorkspaceCommandRun {
     #endif
 
     static func abandon(_ raw: String?) async throws {
+        let folder = raw ?? CLIProcess.workspacePath()
         try await OwnerConfirmation.require(
-            "abandon the blocked workspace for \(raw ?? CLIProcess.workspacePath()), restoring the saved tree; its unpublished changes leave the project and are kept only in a detached disk image")
+            "abandon the blocked workspace for \(folder), restoring the saved tree; its unpublished changes leave the project and are kept only in a detached disk image",
+            sheet: "restore \(DisplayedText.field(URL(fileURLWithPath: folder).lastPathComponent)) from its saved copy")
         try abandonBlockedWorkspace(raw)
     }
 
@@ -978,8 +980,8 @@ enum WorkspaceCommandRun {
             "the workspace host is still mounting or recovering"
         case .timedOutAndStopped:
             "workspace host did not become ready and was stopped"
-        case .hostExited:
-            "workspace host failed"
+        case .hostExited(_, let said):
+            "workspace host failed" + (said.map { ": " + $0 } ?? "")
         case .control(let failure):
             text(failure)
         case .strandedMount(let image):

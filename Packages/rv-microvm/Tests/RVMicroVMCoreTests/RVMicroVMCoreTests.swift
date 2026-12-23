@@ -29,6 +29,15 @@ private func failure(_ result: Result<RunOptions, MicroVMOptionError>) -> MicroV
 
 @Suite("RunOptions")
 struct RunOptionsTests {
+    @Test("the guest programs get the VM's memory less a reserve, never Containerization's 1 GiB")
+    func guestMemoryIsTheVMs() {
+        // 23 Dec 2026: a 2048 MiB box held its programs to 1023 MiB and froze.
+        #expect(RunOptions.guestMemoryBytes(vmMiB: 2048) == UInt64(1792) << 20)
+        #expect(RunOptions.guestMemoryBytes(vmMiB: 4096) == UInt64(3840) << 20)
+        #expect(RunOptions.guestMemoryBytes(vmMiB: RunOptions.minimumMemoryMiB) == UInt64(128) << 20)
+        #expect(RunOptions.guestMemoryBytes(vmMiB: RunOptions.defaultMemoryMiB) > UInt64(1024) << 20)
+    }
+
     @Test("accepts a complete request and normalizes the image")
     func acceptsComplete() throws {
         let options = try validate(

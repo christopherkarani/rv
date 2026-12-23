@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 import RVDomain
+import RVHistory
 import RVIPC
 import RVPacks
 import RVPolicy
@@ -12,7 +13,7 @@ import RVPolicy
 /// uncovered rebuild, and post-`setPackEnabled` visibility live behind
 /// that one interface.
 struct LiveCompileSetTests {
-    private let sqlite = PackID(rawValue: "database.sqlite")
+    private let sqlite = PackID(unchecked: "database.sqlite")
 
     @Test func uncoveredWantedRebuildsBeforeDoorIsUsed() async throws {
         let home = try compileSetHome()
@@ -84,7 +85,7 @@ struct LiveCompileSetTests {
             home: home,
             uptimeNanoseconds: { uptime.now }
         )
-        let missing = PackID(rawValue: "nope.missing")
+        let missing = PackID(unchecked: "nope.missing")
 
         // First uncovered ask attempts a rebuild (catalog reload).
         _ = set.readyDoor(wanted: WalkedPackIDs(ids: [missing]))
@@ -120,7 +121,7 @@ struct LiveCompileSetTests {
 
         // The single mutation entry rebuilds at once: the next ready
         // door inside the same throttle window already covers sqlite.
-        try set.setPackEnabled(sqlite, enabled: true)
+        try set.setPackEnabled(sqlite, enabled: true, by: .notAsked)
         #expect(set.compiledPackIDs.contains(sqlite))
         let world = set.readyWorld(
             wanted: WalkedPackIDs(ids: dayOnePackIDs + [sqlite]),
@@ -140,7 +141,7 @@ struct LiveCompileSetTests {
             return
         }
 
-        try set.setPackEnabled(sqlite, enabled: false)
+        try set.setPackEnabled(sqlite, enabled: false, by: .testOwner)
         #expect(set.compiledPackIDs == dayOnePackIDs)
     }
 

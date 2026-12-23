@@ -50,9 +50,20 @@ struct DoctorBoxHelpersTests {
     @Test func aHelperWithAnAgentOrAnUnknownAttachmentIsNeverInTheBatch() {
         let view = DoctorBoxHelpersView.checked(
             [Self.helper(1, attached: true), Self.helper(2, attached: nil), Self.helper(3, stale: false)], unreadable: 0)
-        #expect(DoctorRepairPlan.plan(Self.model(view)) == nil)
+        let plan = DoctorRepairPlan.plan(Self.model(view))
+        #expect(plan?.stopHelpers.isEmpty == true)
+        #expect(plan?.count == 0)
+        // Their own question, never the one yes.
+        #expect(plan?.closeHelpers.map(\.pid) == [1, 2])
         #expect(view.needPerson.map(\.pid) == [1, 2])
+        #expect(BoxHelperWords.closeQuestion([Self.helper(1)])
+            == "Close rv_test's box (its files are kept) and stop the old helper?")
         #expect(DoctorRepairPlan.plan(Self.model(.unknown("no list"))) == nil)
+        // The mockup's words while the yes runs and after it.
+        #expect(BoxHelperWords.closing([Self.helper(1)]) == "Closing rv_test's box")
+        #expect(BoxHelperWords.closed([Self.helper(1)]) == "Closed rv_test's box · its changes are kept for review")
+        #expect(BoxHelperWords.closed([Self.helper(1), Self.helper(2, place: "site")])
+            == "Closed the boxes in rv_test and site · their changes are kept for review")
     }
 
     @Test func theServiceRepairAndTheStopShareOneYes() throws {

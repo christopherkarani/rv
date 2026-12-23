@@ -39,6 +39,10 @@ struct SetupIntent {
     var installStartedAt: Date? = nil
     /// Uninstall at a terminal: asks `Delete these too? [y/N]`; true deletes.
     var askDelete: (@Sendable () -> Bool)? = nil
+    /// Uninstall at a terminal, never for an agent: the one-key reason.
+    var askReason: (@Sendable () -> Int?)? = nil
+    /// Uninstall: what the command printed above the steps.
+    var uninstallOpened: UninstallOpened? = nil
     /// Uninstall: when the command started, for its last line's time.
     var startedAt: Date? = nil
     /// Explicit `--json` / `--robot`: stdout is one `rv.setup.v1` document.
@@ -101,7 +105,7 @@ struct SetupFlow {
     ) async -> SetupOutcome {
         nonisolated(unsafe) let flow = self
         nonisolated(unsafe) let env = env
-        nonisolated(unsafe) let clock = clock
+        let clock = clock
         // A task-local does not cross into a Thread: carry the test seam over.
         let context = CLIProcess.context
         return await withCheckedContinuation { continuation in
@@ -145,6 +149,8 @@ struct SetupFlow {
                 animate: intent.animate,
                 write: write,
                 askDelete: intent.askDelete,
+                askReason: intent.askReason,
+                opened: intent.uninstallOpened,
                 startedAt: intent.startedAt
             )
         }
@@ -188,6 +194,11 @@ extension SetupEnvironment {
         setup.serviceAnswers = ServiceReadiness.live(home: home)
         setup.serviceAnswersNow = ServiceReadiness.liveOnce(home: home)
         setup.currentRvdAnswers = ServiceReadiness.liveCurrent(home: home, rvdPath: setup.rvdPath)
+        let captured = environment
+        setup.found = { SetupFound.live(home: home, environment: captured) }
+        setup.parked = { UninstallParked.live(home: home) }
+        setup.rvdStillRunning = SetupRun.rvdStillRunning
+        setup.leaveAnalytics = SetupRun.liveLeaveAnalytics
         if setup.managesService {
             setup.proof = SetupProof.live(home: home)
             setup.watchesAgents = true
@@ -220,6 +231,8 @@ extension SetupEnvironment {
         setup.resolveInterpreter = { AdapterRuntime.chooseRunnable($0, pathEntries: pathEntries) }
         setup.judgeBundleInstalled = { JudgeRuntime.selectsBundle(home: $0) }
         setup.keeperService = SetupRun.liveKeeperService
+        let counted = setup
+        setup.takeBackCount = { TakeBackPlan.make(.live(env: counted, includeBoxes: false)).count }
         return setup
     }
 }

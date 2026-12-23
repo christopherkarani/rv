@@ -63,15 +63,15 @@ struct SafetyCommandTests {
             let log = AuditLog.fileURL(configDirectory: config)
             try FileManager.default.removeItem(at: log)
             try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
-            var command = try Safety.parse(["normal"])
+            let command = try Safety.parse(["normal"])
             do {
                 try await command.run()
                 Issue.record("an unrecordable loosening was stored")
             } catch let exit as ExitCode {
-                #expect(exit.rawValue == ConfigChangeRefusal.exitCode)
+                #expect(exit.rawValue == ConfigChangeRefusal.exitCode(.logUnavailable))
             }
         }
-        #expect(output.stderr.hasPrefix("rv safety: the audit log could not record the safety.level change"))
+        #expect(output.stderr.hasPrefix("✕ The audit log could not record the safety.level change"))
         #expect(SafetyRun.show(home: home, workspace: nil) == "strict")
     }
 

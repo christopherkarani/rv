@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import Testing
+import RVAnalytics
 import RVDomain
 import RVIsolation
 import RVPolicy
@@ -120,7 +121,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl))
             #expect(outcome.exitCode == 0)
             #expect(exists(layout.modelsDirectory + "/laya-ft-v2-coreml/weights.bin"))
-            #expect(outcome.stderr.contains("kept judge weights at \(layout.modelsDirectory)"))
+            #expect(outcome.stderr.contains("Kept judge weights at \(layout.modelsDirectory)"))
             #expect(outcome.stderr.contains("rv uninstall --remove-models"))
         }
     }
@@ -132,7 +133,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             #expect(outcome.exitCode == 0)
             #expect(exists(layout.modelsDirectory) == false)
             #expect(exists(layout.configDirectory) == false)
-            #expect(outcome.stderr.contains("kept judge weights") == false)
+            #expect(outcome.stderr.contains("Kept judge weights") == false)
         }
     }
 
@@ -393,7 +394,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             let outcome = SetupRun.uninstall(environment, purge: true)
 
             #expect(outcome.exitCode == EX_SOFTWARE, "\(outcome.stderr)")
-            #expect(outcome.stderr.contains("owned path still exists"), "\(outcome.stderr)")
+            #expect(outcome.stderr.contains("Owned path still exists"), "\(outcome.stderr)")
             #expect(outcome.stderr.contains("GH_TOKEN"), "\(outcome.stderr)")
         }
     }
@@ -580,6 +581,46 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             #expect(outcome.stdout.contains("with everything it kept") == false, "\(outcome.stdout)")
             #expect(outcome.stdout.contains("◐ Couldn't delete all of it"), "\(outcome.stdout)")
             #expect(outcome.stderr.contains("GH_TOKEN"), "\(outcome.stderr)")
+        }
+    }
+
+    /// The one-key reason goes out as the person who was here, or not at
+    /// all: analytics is read before a purge takes the opt-out and the id
+    /// away, and nothing is written back into the folder it deleted.
+    @Test(arguments: [true, false])
+    func theLeaveReasonAfterAPurgeRespectsTheOptOutAndLeavesNothing(enabled: Bool) async throws {
+        let sink = LeaveSink()
+        try withTempHome { home, layout, launchctl in
+            try writeUserData(layout)
+            let config = URL(fileURLWithPath: layout.configDirectory, isDirectory: true)
+            try Data(#"{"analytics":{"enabled":\#(enabled)}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+            let paths = AnalyticsPaths(configDirectory: config)
+            try Data("the-id\n".utf8).write(to: paths.identityFile)
+            var environment = env(home: home, launchctl: launchctl)
+            environment.secretKeychain = RecordingSecretStore().writer
+            environment.leaveAnalytics = { home in
+                AnalyticsBootstrap.makeLive(
+                    productVersion: "0", sink: sink, createsIdentity: false, environment: ["HOME": home.rawValue])
+            }
+
+            let outcome = SetupRun.uninstall(
+                environment, purge: true, appearance: .pretty(colorOffPalette), askReason: { 2 })
+
+            #expect(outcome.exitCode == 0, "\(outcome.stdout)")
+            #expect(exists(layout.configDirectory) == false)
+        }
+        // Uninstall waits 5 s for the send; a busy test pool may need more.
+        for _ in 0..<300 where enabled && sink.ids.value.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(sink.ids.value == (enabled ? ["the-id"] : []))
+    }
+
+    /// No id on this machine: none is made to say goodbye with.
+    @Test func leavingNeverMakesAnAnalyticsID() throws {
+        try withTempHome { home, layout, _ in
+            let made = AnalyticsBootstrap.makeLive(
+                productVersion: "0", sink: LeaveSink(), createsIdentity: false, environment: ["HOME": home.path])
+            #expect(made == nil)
+            #expect(exists(layout.configDirectory) == false)
         }
     }
 
@@ -848,5 +889,14 @@ private func writeUserData(configDirectory: String) throws {
         #expect(script.contains("RVApprovals.app"))
         #expect(script.contains("_RVPacks.bundle"))
         #expect(script.contains("$HOME/.config/rv/models"))
+    }
+}
+
+/// The ids a leave reason was sent as.
+private struct LeaveSink: AnalyticsSink {
+    let ids = Locked<[String]>([])
+    func capture(_ payload: AnalyticsPayload) async -> AnalyticsDelivery {
+        ids.withLock { $0.append(payload.distinctID) }
+        return .accepted
     }
 }

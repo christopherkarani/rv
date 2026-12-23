@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// What `RVDHealthLog` says about one window of time: how often rvd was
 /// down, stalled or slow. `rv doctor` prints `line`.
@@ -27,18 +28,24 @@ public struct RVDHealthSummary: Equatable, Sendable {
 
     public static func make(_ events: [RVDHealthEvent], since: Date) -> RVDHealthSummary {
         var summary = RVDHealthSummary()
+        // Down time is the union of these spans, so overlapping ones count
+        // once (18 Dec: kill tests read as 58 min unanswered; it was ~11).
+        // A crash-loop wait is inside start-to-serving, so it adds nothing
+        // of its own: a wait cut short by a kill ends at the next start's
+        // gap instead.
+        var down: [(Date, Date)] = []
         for event in events where event.at >= since {
             switch event.event {
             case .start:
                 summary.starts += 1
                 if event.previous == .unclean {
                     summary.uncleanEnds += 1
-                    summary.downSeconds += max(0, event.goneSeconds ?? 0)
+                    down.append((event.at.addingTimeInterval(-Double(max(0, event.goneSeconds ?? 0))), event.at))
                 }
             case .backoffWait:
-                summary.downSeconds += max(0, event.ms ?? 0) / 1000
+                break
             case .serving:
-                summary.downSeconds += max(0, event.ms ?? 0) / 1000
+                down.append((event.at.addingTimeInterval(-Double(max(0, event.ms ?? 0)) / 1000), event.at))
             case .stop:
                 break
             case .stall:
@@ -46,7 +53,7 @@ public struct RVDHealthSummary: Equatable, Sendable {
                 summary.longestStallMs = max(summary.longestStallMs, event.ms ?? 0)
             case .hangExit:
                 summary.hangExits += 1
-                summary.downSeconds += max(0, event.ms ?? 0) / 1000
+                down.append((event.at.addingTimeInterval(-Double(max(0, event.ms ?? 0)) / 1000), event.at))
             case .calls:
                 summary.calls += max(0, event.count ?? 0)
                 summary.slowCalls += max(0, event.slow ?? 0)
@@ -55,7 +62,25 @@ public struct RVDHealthSummary: Equatable, Sendable {
                 summary.ownerRestarts += 1
             }
         }
+        summary.downSeconds = Int(unionSeconds(down, from: since).rounded(.down))
         return summary
+    }
+
+    /// The seconds covered by `spans`, each clipped to start at `from`,
+    /// overlapping spans counted once.
+    static func unionSeconds(_ spans: [(Date, Date)], from: Date) -> Double {
+        var total = 0.0
+        var current: (Date, Date)?
+        for (start, end) in spans.map({ (max($0.0, from), $0.1) }).filter({ $0.1 > $0.0 }).sorted(by: { $0.0 < $1.0 }) {
+            if let open = current, start <= open.1 {
+                current = (open.0, max(open.1, end))
+            } else {
+                if let open = current { total += open.1.timeIntervalSince(open.0) }
+                current = (start, end)
+            }
+        }
+        if let open = current { total += open.1.timeIntervalSince(open.0) }
+        return total
     }
 
     /// How the last run ended, judged from the log before this start:
@@ -80,7 +105,7 @@ public struct RVDHealthSummary: Equatable, Sendable {
         if uncleanEnds > 0 { parts.append(Self.count(uncleanEnds, "unexpected exit")) }
         if hangExits > 0 { parts.append(Self.count(hangExits, "hang") + " (restarted itself)") }
         if stalls > 0 {
-            let longest = String(format: "%.1f", Double(longestStallMs) / 1000)
+            let longest = (Double(longestStallMs) / 1000).formatted(c: "%.1f")
             parts.append(Self.count(stalls, "stall") + " (longest \(longest) s)")
         }
         if ownerRestarts > 0 { parts.append(Self.count(ownerRestarts, "restart") + " by you") }

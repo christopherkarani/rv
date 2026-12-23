@@ -1,53 +1,45 @@
 import RVDomain
 import Foundation
 
-// MARK: - Self-protection says its name (North Star B2, S3)
+// MARK: - Self-protection, in the card's shape
 //
 // A command that would weaken rv (`rv uninstall`, `rv secrets set`, `rv
-// host mode claude observe`, ...) is not a crash and not "rv could not
-// finish". It is rv protecting itself, and the stop says so, in the same
-// shape as every other stop:
+// host mode claude observe`, ...) is rv protecting itself:
 //
-//     ✕ rv protects itself   rv secrets set STRIPE_KEY (rv.indeterminate/selfProtection)
-//     cause   content · runs rv secrets set STRIPE_KEY
-//     why     agents can't change rv's own settings
-//     safer   rv secrets set --help
-//     who     ask Chris to run  rv secrets set STRIPE_KEY
+//     ✕ rv stopped this · agents can't change rv's settings
+//       rv secrets set STRIPE_KEY
 //
-// The `who` line names the human's command, the one the agent tried, only
-// when it is a plain `rv` invocation that cannot weaken rv (storing a key,
-// turning a guard up, `ownerPasteable`); anything else (an uninstall, a
-// watch mode, a pipe, a script) asks them to run it in their own terminal.
-// The safer command is that verb's help page (`rvHelpPageVerbs`), which
-// self-protection lets through and the hook door checks is allowed before
-// it shows it, so the agent can read about the command without the judge
-// in the way.
+//       You    run it yourself:  rv secrets set STRIPE_KEY
+//
+// The `You` line names the person's command, the one the agent tried,
+// only when it is a plain `rv` invocation that cannot weaken rv (storing a
+// key, turning a guard up, `ownerPasteable`); anything else asks them to
+// run it in their own terminal. The safer command is that verb's help page
+// (`rvHelpPageVerbs`), which self-protection lets through and the hook
+// door checks is allowed before it shows it.
 
-/// The verdict word self-protection uses in place of `Stopped`.
-public let selfProtectionVerdict = "rv protects itself"
+public let selfProtectionWhy = "agents can't change rv's settings"
 
-/// Why, in under ten words.
-public let selfProtectionWhy = "agents can't change rv's own settings"
-
-/// The stop for a command self-protection floored.
 public func selfProtectionStopNotice(
     command: ShellCommand?, cause: StopCause? = nil, voice: StopVoice = .plain
 ) -> StopNotice {
-    let words = command.flatMap(plainRVInvocation)
+    if let command, keyAskedFor(command) != nil { return keyAskStopNotice(command: command, voice: voice) }
+    let pasteable = command.flatMap(plainRVInvocation).flatMap(ownerPasteable)
+    let name = voice.owner.spoken
+    let subject = command.map(hookDenyCommandPreview)
     return StopNotice(
-        verdict: selfProtectionVerdict,
-        subject: command.map(hookDenyCommandPreview),
+        subject: subject,
         rule: indeterminateStopRule(.selfProtection),
         why: selfProtectionWhy,
         safer: voice.offersSelfProtectionHelp ? command.flatMap(selfProtectionSaferCommand) : nil,
-        who: words.flatMap(ownerPasteable).map { ownerRunsLine($0, owner: voice.owner) }
-            ?? ownTerminalLine(owner: voice.owner),
+        who: pasteable.map { "\(dontRetrySentence) Only \(name) can run it: ask them to run\(commandGap)\($0)." }
+            ?? asOneCommand(ownTerminalLine(owner: voice.owner)),
+        you: pasteable.map { "run it yourself:\(commandGap)\($0)" } ?? meantItLine,
         again: stopStreakNote(voice.streak),
-        cause: cause?.line
+        cause: cause.flatMap { causeFact($0, subject: subject) }
     )
 }
 
-/// The help page a self-protection stop of `command` offers, or nil.
 public func selfProtectionSaferCommand(_ command: ShellCommand) -> String? {
     plainRVInvocation(command).flatMap(rvHelpCommand)
 }
@@ -70,8 +62,9 @@ func plainRVInvocation(_ command: ShellCommand) -> [String]? {
 /// weaken rv: storing a key (`rv secrets set NAME ...`) or turning a
 /// host's guard up (`rv host mode <host> enforce|block`). rv never asks
 /// the owner, in its own voice, to run an uninstall, a watch mode, a
-/// pause, an allowlist entry or an unlock the agent picked; those get the
-/// own-terminal line.
+/// pause, an allowlist entry or an unlock the agent picked, nor a sign-in:
+/// `rv auth vercel login` takes the token already in vercel's own file,
+/// which the agent can write. Those get the own-terminal line.
 func ownerPasteable(_ words: [String]) -> String? {
     let verbs = Array(words.dropFirst())
     let secrets = CommandVocabulary.Command.secrets.rawValue
@@ -95,7 +88,7 @@ func ownerPasteable(_ words: [String]) -> String? {
 /// `prompt`, `hook`, `term`), and the unlock verbs are left out.
 public let rvHelpPageVerbs: [CommandVocabulary.Command] = [
     .wait, .news, .week, .tune, .packs, .protect, .policy, .scan, .service, .setup, .initialize, .uninstall, .doctor,
-    .egress, .safety, .blocks, .log, .host, .pause, .audit, .secrets, .login, .managed, .report,
+    .egress, .safety, .blocks, .log, .host, .pause, .observe, .audit, .secrets, .login, .managed, .report,
 ]
 
 /// `rv <verb> [<sub>] --help` for a plain rv invocation: the verb (one of
@@ -121,6 +114,17 @@ private func isHelpWord(_ word: String) -> Bool {
 public func builtinStopAdvice(_ rule: RuleID) -> StopAdvice? {
     if rule.rawValue == "core.secrets:home-rv-config" {
         return StopAdvice(saferCommand: CommandVocabulary.Command.secrets.invocation + " list")
+    }
+    if rule.rawValue == "core.secrets:secret-store-read" {
+        return StopAdvice(
+            saferCommand: CommandVocabulary.program + " run <command>",
+            harm: "shows the agent a key from your Keychain or password manager")
+    }
+    if rule.rawValue == "core.secrets:rvd-stop" {
+        return StopAdvice(whoActs: "you, in your own terminal", harm: "stops rv's service, so nothing checks the agent")
+    }
+    if rule.rawValue == "core.secrets:program-reads-secret" {
+        return StopAdvice(whoActs: "you, in your own terminal", harm: "reads your keys or logins")
     }
     guard let builtin = BuiltinRule(rule), let harm = builtinHarm(builtin) else { return nil }
     return StopAdvice(harm: harm)

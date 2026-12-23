@@ -1,0 +1,35 @@
+# the one look: rv: prefixes, → marks, raw escapes, palette slots (docs/cli-style.md)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+errors Sources/RVCLI/Commands/BoxMCPToolTrust.swift 1
+errors Sources/RVCLI/Commands/MCPAdd.swift 1
+errors Sources/RVCLI/Commands/MCPCustodianCommand.swift 1
+errors Sources/RVCLI/Commands/MCPRun+Approve.swift 1
+errors Sources/RVCLI/Commands/MCPRun+Trust.swift 2
+errors Sources/RVCLI/Commands/NewsCommand.swift 1
+errors Sources/RVCLI/Commands/UserPresence.swift 3
+errors Sources/RVCLI/Doctor/AdminScript.swift 1
+errors Sources/RVCLI/ExitStatus.swift 2
+errors Sources/RVCLI/Setup/AdapterRuntime.swift 1
+errors Sources/RVCLI/Setup/SetupRun.swift 1
+errors Sources/RVCLI/Setup/SetupScreenRun.swift 2
+errors Sources/RVIsolation/BoxProjectVM.swift 1
+errors Sources/RVIsolation/BoxSharedSeat.swift 1
+errors Sources/RVIsolation/SecretServiceStore.swift 1
+errors Sources/RVMCP/MCPReview+Trust.swift 1
+escapes Sources/RVCLI/Commands/BoxCloseRun.swift 2
+escapes Sources/RVCLI/Commands/BoxEnd.swift 2
+escapes Sources/RVCLI/Commands/BoxStartGuards.swift 1
+escapes Sources/RVCLI/Commands/MCPAdoptQuestions.swift 4
+escapes Sources/RVCLI/Commands/PromptCommand.swift 2
+escapes Sources/RVCLI/Commands/TermCommand.swift 10
+escapes Sources/RVCLI/Doctor/DoctorMotion.swift 2
+escapes Sources/RVCLI/Setup/AutoProgress.swift 7
+escapes Sources/RVCLI/Setup/SetupCeremonyPlayer.swift 2
+escapes Sources/RVIsolation/BoxVMBoot.swift 6
+escapes Sources/RVIsolation/LocalTerminalMode.swift 12
+next-mark Sources/RVCLI/Commands/BoxDoneRender.swift 1
+next-mark Sources/RVCLI/Commands/MCPRun+Import.swift 1
+next-mark Sources/RVCLI/Keys/SecretsEdit.swift 1
+next-mark Sources/RVIsolation/SecretStore.swift 2
+next-mark Sources/RVMCP/MCPReview+Trust.swift 6
+next-mark Sources/RVTUI/ExplainRenderer.swift 1

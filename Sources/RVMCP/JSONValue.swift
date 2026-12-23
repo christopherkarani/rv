@@ -97,7 +97,7 @@ public enum JSONParseError: Error, Sendable, Equatable {
 extension JSONValue {
     /// Strict RFC 8259 by default. `lenient` accepts `//` and `/* */`
     /// comments and trailing commas (JSONC: VS Code, OpenCode). Parsing is
-    /// the `JSONSpellingParser` module in RVPolicy; this adapter keeps the
+    /// `RVDomain.JSONSpellingParser`; this adapter keeps the
     /// ordered-enum interface and maps its typed errors.
     public static func parse(_ data: Data, maximumDepth: Int = 64, lenient: Bool = false) throws(JSONParseError) -> JSONValue {
         do throws(JSONSpellingParseError) {
@@ -194,9 +194,9 @@ extension JSONValue {
             case "\u{2069}": output += "\\u2069"
             default:
                 if scalar.value < 0x20 {
-                    output += String(format: "\\u%04x", scalar.value)
+                    output += "\\u" + scalar.value.paddedDigits(width: 4, radix: 16)
                 } else if scalar.value >= 0x7F, DisplayedText.needsEscape(scalar) {
-                    for unit in String(scalar).utf16 { output += String(format: "\\u%04x", unit) }
+                    for unit in String(scalar).utf16 { output += "\\u" + unit.paddedDigits(width: 4, radix: 16) }
                 } else {
                     output.unicodeScalars.append(scalar)
                 }

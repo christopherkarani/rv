@@ -36,7 +36,7 @@ import RVPacks
 /// Run: `tools/gate.sh --quiet RVCorpusTests --filter RuleGuidance`
 @Suite("Rule guidance")
 struct RuleGuidanceTests {
-    static let strictGit = PackID(rawValue: "strict_git")
+    static let strictGit = PackID(unchecked: "strict_git")
     static let unreachablePlaceholderCount = 52
     /// The 89 keywordless rules were the Windows egress packs, which rv no
     /// longer ships (it does not run on Windows).
@@ -323,7 +323,6 @@ struct RuleGuidanceTests {
         "core.filesystem:shred-general": "you, in your own terminal",
         "core.filesystem:dd-overwrite-general": "you, in your own terminal",
         "core.filesystem:mv-dynamic-path": "you, with the paths written out",
-        "core.filesystem:redirect-truncate-dynamic-path": "you, with the path written out",
         "core.filesystem:cp-sensitive-then-delete": ownOrSystem,
         "core.filesystem:ln-symlink-sensitive-then-delete": ownOrSystem,
         "core.filesystem:rsync-sensitive-then-delete": ownOrSystem,

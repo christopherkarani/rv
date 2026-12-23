@@ -39,15 +39,6 @@ public struct PlatformPeerEvidence: Sendable, Equatable {
     public let auditToken: Data?
     public let codeIdentity: PeerCodeIdentity
     public let componentRole: TrustedRVComponentRole?
-
-    init(processID: Int32, effectiveUserID: UInt32, auditToken: Data?,
-         codeIdentity: PeerCodeIdentity, componentRole: TrustedRVComponentRole?) {
-        self.processID = processID
-        self.effectiveUserID = effectiveUserID
-        self.auditToken = auditToken
-        self.codeIdentity = codeIdentity
-        self.componentRole = componentRole
-    }
 }
 
 public enum PeerAuthenticationError: Error, Sendable, Equatable {
@@ -91,6 +82,7 @@ extension PlatformPeerEvidence {
 #if os(macOS)
 import Darwin
 import Security
+import enum RVDomain.PathText
 
 /// No environment variable or user-owned file can add a component role.
 /// An administrator installs this manifest and its artifacts under protected paths.
@@ -358,7 +350,7 @@ public struct ProtectedPeerTrustConfiguration: Sendable {
             guard lstat(current, &info) == 0, safe(info), hasNoAllowACL(path: current),
                   (info.st_mode & S_IFMT) == (first && file ? S_IFREG : S_IFDIR) else { return false }
             if current == "/" { return true }
-            current = (current as NSString).deletingLastPathComponent
+            current = PathText.deletingLastComponent(current)
             first = false
         }
     }

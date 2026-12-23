@@ -449,7 +449,7 @@ struct ActionPolicyEngineTests {
                 == ActionPolicyEngine.Builtin.inRepository
         )
         let overlayDeny = Deny(
-            ruleID: RuleID(pack: PackID(rawValue: "repo.policy"), pattern: "no-source-writes"),
+            ruleID: RuleID(pack: PackID(unchecked: "repo.policy"), pattern: "no-source-writes"),
             reason: "Repository policy forbids source writes."
         )
         let tightened = ActionPolicyEngine.evaluate(
@@ -515,7 +515,7 @@ struct ActionPolicyEngineTests {
         #expect(allowed.decision == .hardAllow)
         #expect(allowed.explanation.ruleID == ActionPolicyEngine.Builtin.outsideRepositoryRead)
         let overlayDeny = Deny(
-            ruleID: RuleID(pack: PackID(rawValue: "repo.policy"), pattern: "no-outside-reads"),
+            ruleID: RuleID(pack: PackID(unchecked: "repo.policy"), pattern: "no-outside-reads"),
             reason: "Repository policy forbids outside reads."
         )
         let tightened = ActionPolicyEngine.evaluate(
@@ -567,7 +567,7 @@ struct ActionPolicyEngineTests {
             supportingCommand: "git checkout -b feature"
         )
         let overlayDeny = Deny(
-            ruleID: RuleID(pack: PackID(rawValue: "repo.policy"), pattern: "no-branches"),
+            ruleID: RuleID(pack: PackID(unchecked: "repo.policy"), pattern: "no-branches"),
             reason: "Repository policy forbids new branches."
         )
         let verdict = ActionPolicyEngine.evaluate(

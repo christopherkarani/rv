@@ -3,11 +3,12 @@ import Foundation
 /// A stretch of wall-clock time a guard change holds for, stored in
 /// `config.json` as whole Unix seconds: `{"from": 1764250000, "until": 1764253600}`.
 ///
-/// Two changes use one: an agent's block of a host that expires on its own
-/// (`guard.temporary_blocks.<host>`), and the owner's `rv pause`
-/// (`guard.pause`). Neither ever overwrites the mode it covers, so when the
-/// window closes nothing has to be restored: the stored mode was there all
-/// along. The window is open only from `from` up to `until` and only when it
+/// An agent's block of a host that expires on its own
+/// (`guard.temporary_blocks.<host>`), the owner's `rv pause`
+/// (`guard.pause`) and timed watch of one host, and a pack the owner turned
+/// off for now (`guard.packs_off.<pack>`) each use one. None ever overwrites the setting it covers, so when the
+/// window closes nothing has to be restored: the stored setting was there
+/// all along. The window is open only from `from` up to `until` and only when it
 /// is no longer than its kind allows: a clock set back before `from`, or a
 /// record stretched past the limit, reads as closed, so a block can never
 /// stick and a pause can never last longer than the owner asked.
@@ -22,6 +23,9 @@ public struct GuardWindow: Sendable, Equatable {
     public static let temporaryBlockCooldown: TimeInterval = 6 * 60 * 60
     /// The longest `rv pause` lasts.
     public static let pauseLimit: TimeInterval = 60 * 60
+    /// The longest a pack stays off with an end (`rv protect <tool> off
+    /// today`). Longer is off until the owner turns it on, in `[packs]`.
+    public static let packOffLimit: TimeInterval = 24 * 60 * 60
 
     public init(from: Date, until: Date) {
         self.from = from

@@ -6,6 +6,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
 import RVTheme
@@ -68,6 +69,8 @@ enum SecretsRun {
             surfaces: Set<GatewaySurface> = GatewaySurface.defaults, allow: [GatewayAllowance] = [],
             binaries: [String]? = nil)
         case environment
+        /// Both halves of an AWS key; the gateway signs with them.
+        case aws(AWSSigningBinding)
     }
 
     /// `--expires`: nil keeps what is on file, `none` clears it.
@@ -188,12 +191,6 @@ enum SecretsRun {
         SecretsConfiguration.load(configDirectory: environment.configDirectory).mapError { CommandFailure($0.message) }
     }
 
-    /// A secrets.json write failure; one the audit log refused exits as
-    /// every refused gate change does.
-    static func failure(_ error: SecretsConfigurationError) -> CommandFailure {
-        CommandFailure(error.message, exitCode: error == .unrecorded ? ConfigChangeRefusal.exitCode : 1)
-    }
-
     static func profiles(_ environment: SecretsEnvironment) -> [RuntimeResourceProfile] {
         guard case .success(let policy) = RuntimeResourcePolicyStore.load(from: environment.configDirectory) else {
             return []
@@ -247,8 +244,7 @@ enum SecretsRun {
     static func listText(_ report: ListReport) -> String {
         guard report.secrets.isEmpty == false || report.warnings.isEmpty == false else {
             // The short form: `rv secrets add --help` keeps the flags.
-            return "No secrets configured. Add one with:\n"
-                + "\(CommandVocabulary.Glyph.next.rawValue) \(CommandVocabulary.Alias.secretsAdd.invocation) NAME\n"
+            return "\(CommandVocabulary.Glyph.next.rawValue) Nothing here yet. Add one: \(CommandVocabulary.Alias.secretsAdd.invocation) NAME\n"
         }
         let width = report.secrets.map(\.name.count).max() ?? 0
         var lines = report.secrets.map { row -> String in
@@ -354,7 +350,7 @@ enum SecretsRun {
     static func set(
         name: String, value: Data, definition: Definition?, agents: [String], description: String?,
         environment: SecretsEnvironment, expires: Date?? = nil, refresh: SecretRefreshInterval?? = nil,
-        now: Date = Date()
+        now: Date = Date(), by authority: borrowing ChangeAuthority
     ) -> Result<String, CommandFailure> {
         guard value.isEmpty == false, value.count <= SecretValue.maximumBytes, value.contains(0) == false else {
             return .failure("the value must be 1 byte to 16 KiB with no NUL bytes")
@@ -423,7 +419,7 @@ enum SecretsRun {
             // If the value then fails to store, the definition resolves
             // whatever the keychain already holds under that name (normally
             // nothing, so launches fail closed) until a retry stores it.
-            if case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+            if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: authority) {
                 return .failure(SecretsRun.failure(error))
             }
             guard environment.keychain.store(SecretKeychain.service, name, value) else {
@@ -437,8 +433,15 @@ enum SecretsRun {
             // fails leaves the old value under its old expiry and refresh,
             // and a definition change the audit log then refuses leaves the
             // new value under the old (never later) expiry.
-            guard environment.keychain.store(SecretKeychain.service, name, value) else { return .failure(storeFailure) }
-            if updated != current, case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+            let item = SecretKeychainItem(service: SecretKeychain.service, account: name)
+            if case .failure(let failure) = KeySwap.store(
+                value, for: name, item: item, environment: environment, by: authority, notStored: storeFailure)
+            {
+                return .failure(failure)
+            }
+            if updated != current,
+                case .failure(let error) = updated.write(configDirectory: environment.configDirectory, by: authority)
+            {
                 let failure = SecretsRun.failure(error)
                 return .failure(CommandFailure(
                     "stored the new value of \(DisplayedText.field(name)), but secrets.json was not updated: "
@@ -446,6 +449,7 @@ enum SecretsRun {
             }
         }
         guard let secret = updated.secret(named: name) else { return .failure("\(DisplayedText.field(name)) was not saved") }
+        KeyFacts.stored(name, value: value, environment.configDirectory, now: environment.now())
         var text = "✓ Stored \(DisplayedText.field(name)) in \(SecretKeychain.storeName) (\(SecretKeychain.service)).\n"
         text += "  \(deliveryLine(secret.delivery))\n"
         let users = profiles(environment).filter { $0.secrets.contains(name) }.map(\.id)
@@ -467,6 +471,8 @@ enum SecretsRun {
         switch definition {
         case .environment:
             delivery = .environment
+        case .aws(let binding):
+            delivery = .awsSigV4(binding)
         case .gateway(let upstream, let baseURLEnv, let prefix, let surfaces, let allow, let binaries):
             guard let url = URL(string: upstream) else { return .failure("--gateway must be an https URL") }
             delivery = .gateway(SecretGatewayBinding(
@@ -501,42 +507,6 @@ enum SecretsRun {
             case .success(let rerun) = SecretsConfiguration.decode(candidate.encoded())
         else { return false }
         return rerun == stored
-    }
-
-    static func remove(name: String, environment: SecretsEnvironment) -> Result<String, CommandFailure> {
-        let current: SecretsConfiguration
-        switch configuration(environment) {
-        case .failure(let failure): return .failure(failure)
-        case .success(let loaded): current = loaded
-        }
-        let ownSource = SecretSource.keychain(service: SecretKeychain.service, account: name)
-        let existing = current.secret(named: name)
-        var lines: [String] = []
-        // The definition goes first (and is recorded): a write the audit log
-        // refuses leaves the value in the keychain.
-        if existing != nil {
-            var updated = current
-            updated.secrets.removeAll { $0.name == name }
-            if case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
-                return .failure(SecretsRun.failure(error))
-            }
-        }
-        if existing == nil || existing?.source == ownSource {
-            guard environment.keychain.delete(SecretKeychain.service, name) else {
-                return .failure(CommandFailure("could not delete \(DisplayedText.field(name)) from \(SecretKeychain.storeName)"))
-            }
-            lines.append("Deleted \(DisplayedText.field(name)) from \(SecretKeychain.storeName) (\(SecretKeychain.service)).")
-        } else if let existing {
-            lines.append("Left the value in place at \(existing.source.locator).")
-        }
-        if existing != nil {
-            lines.append("Removed \(DisplayedText.field(name)) from secrets.json.")
-        }
-        let users = profiles(environment).filter { $0.secrets.contains(name) }.map(\.id)
-        if users.isEmpty == false {
-            lines.append("warning: profiles \(users.joined(separator: ", ")) still list \(DisplayedText.field(name)); their launches will fail until you remove it.")
-        }
-        return .success(lines.joined(separator: "\n") + "\n")
     }
 
     /// Lifts the block rv keeps against an `oauth` secret's refresh token. Touches only the
@@ -627,19 +597,6 @@ enum SecretsRun {
         case .unusableCredentials: secret.unusableCredentials
         case .gatewayOnly, .expired, .unusableToken, .unusableEnvironmentValue, .notText, .lineBreak: nil
         }
-    }
-
-    /// Human refusal when `rv secrets scan` is pointed at a file, not a directory.
-    static func scanNotADirectory(_ path: String) -> String {
-        "\(DisplayedText.field(path)) is not a directory"
-    }
-
-    static func scanText(_ report: ScanReport) -> String {
-        var lines = report.findings.map { "\(DisplayedText.field($0.path)):\($0.line)  \($0.secret)" }
-        if report.findings.isEmpty { lines.append("No secrets found.") }
-        lines += report.tooLarge.map(notScanned)
-        lines += report.skipped.map { "could not check \($0)" }
-        return lines.joined(separator: "\n") + "\n"
     }
 
     /// A file the scanner did not read. A warning, not a finding.
@@ -779,7 +736,7 @@ enum SecretsRun {
         }
         var updated = pending.current
         updated.secrets += pending.fresh
-        switch updated.write(configDirectory: environment.configDirectory) {
+        switch updated.write(configDirectory: environment.configDirectory, by: .unasked(.keyCommand)) {
         case .failure(let error): return .failure(SecretsRun.failure(error))
         case .success:
             let count = pending.fresh.count
@@ -850,7 +807,8 @@ enum SecretsRun {
         let findings = report.findings
         // `✕ path:line  rule` per finding (never the value), the fix last,
         // never the off switch: whoever commits may be an agent.
-        let stopped = paint(CommandVocabulary.Glyph.stopped.rawValue, palette.deny, palette)
+        let ink = Ink(palette)
+        let stopped = ink.stopped
         var lines = findings.map { "\(stopped) \(DisplayedText.field($0.path)):\($0.line)  \($0.secret)" }
         let gaps = report.tooLarge.isEmpty == false || skipped.isEmpty == false
         if findings.isEmpty {
@@ -859,14 +817,9 @@ enum SecretsRun {
         lines += report.tooLarge.map(notScanned)
         lines += skipped
         if gaps { lines.append(hookGapSummary(files: report.tooLarge.count, secrets: skipped.count)) }
-        let next = paint(CommandVocabulary.Glyph.next.rawValue, palette.trace, palette)
+        let next = ink.hintMark
         lines += hookNextSteps(findings, defined: Set(configuration.secrets.map(\.name))).map { "\(next) \($0)" }
         return .success((lines.joined(separator: "\n") + "\n", findings.isEmpty == false))
-    }
-
-    /// Colour only the glyph, as the policy refusals do; off palettes pass the text through.
-    static func paint(_ text: String, _ ink: String, _ palette: Palette) -> String {
-        palette.colorsEnabled && ink.isEmpty == false ? ink + text + palette.reset : text
     }
 
     /// The hook's last lines, before their `→`, one per distinct name, in finding order. A
@@ -941,12 +894,12 @@ enum SecretsRun {
     /// is used through a runtime profile.
     static func nextStep(_ secret: SecretDefinition, inProfile: Bool) -> String {
         let name = DisplayedText.field(secret.name)
-        if runsWithRVRun(secret) { return "→ rv run --secret \(name) -- <command>\n" }
+        if runsWithRVRun(secret) { return "> Use it: rv run --secret \(name) -- <command>\n" }
         return inProfile ? "" : profileStep(name)
     }
 
     static func profileStep(_ displayedName: String) -> String {
-        "→ add \"\(displayedName)\" to a profile's \"secrets\" in runtime-resources.json\n"
+        "> Use it: add \"\(displayedName)\" to a profile's \"secrets\" in runtime-resources.json\n"
     }
 
     /// What `rv run --secret` accepts: a stand-in delivery and no agents filter.
@@ -958,7 +911,7 @@ enum SecretsRun {
     /// `text` with `lines` put before its last line, the next step, which
     /// stays last.
     static func insertingBeforeNextStep(_ lines: String, into text: String) -> String {
-        guard lines.isEmpty == false, let range = text.range(of: "\n→ ", options: .backwards) else {
+        guard lines.isEmpty == false, let range = text.range(of: "\n\(CommandVocabulary.Glyph.next.rawValue) ", options: .backwards) else {
             return text + lines
         }
         let split = text.index(after: range.lowerBound)
@@ -1011,12 +964,16 @@ struct SecretsList: AsyncParsableCommand {
 
     @OptionGroup var format: FormatFlags
 
-    func run() throws {
+    func run() async throws {
         let ctx = CommandContext.current(command: "secrets list", format: format)
+        // At a terminal this is `rv keys`; a pipe or --json keeps the list.
+        if MCPGlanceRun.showsGlance(tty: ctx.tty, explicitRobot: ctx.explicitRobot) {
+            return try await KeysWordsRun.run([], format: format)
+        }
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv secrets list: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = SecretsRun.list(configuration, profiles: SecretsRun.profiles(environment))
             ctx.writeStdout(
@@ -1042,7 +999,7 @@ struct SecretsCheck: AsyncParsableCommand {
         switch SecretsRun.configuration(environment).flatMap({
             SecretsRun.check($0, names: names, environment: environment)
         }) {
-        case .failure(let failure): try ctx.fail("rv secrets check: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let checked): rows = checked
         }
         let text = ctx.explicitRobot
@@ -1132,7 +1089,7 @@ struct SecretsSet: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let configuration: SecretsConfiguration
         switch SecretsRun.configuration(environment) {
-        case .failure(let failure): try ctx.fail("rv secrets set: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let loaded): configuration = loaded
         }
         let isNew = configuration.secret(named: name) == nil
@@ -1147,7 +1104,7 @@ struct SecretsSet: AsyncParsableCommand {
                 provider, name: name, baseURLEnv: baseURLEnv, placeholderPrefix: placeholderPrefix,
                 surfaces: try SecretsRun.surfaces(surfaces).get(), allow: try SecretsRun.allowances(allow).get())
             {
-            case .failure(let failure): try ctx.fail("rv secrets set: \(failure.message)\n")
+            case .failure(let failure): try ctx.failError("\(failure.message)")
             case .success(let expanded): resolved = (expanded.definition, expanded.note)
             }
         } else {
@@ -1160,7 +1117,7 @@ struct SecretsSet: AsyncParsableCommand {
         let definition = resolved.definition
         if let from { try await SecretsFromRun.finish(ctx, name: name, from: from, definition: definition, description: description, environment: environment) }
         if let failure = SecretsRun.brokenCatalogFailure(name: name, isNew: isNew, definition: definition) {
-            try ctx.fail("rv secrets set: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         }
         if let redirect = SecretsEditRun.setRedirect(
             name: name, allow: allow, configuration: configuration, definition: definition, agents: agents,
@@ -1169,32 +1126,31 @@ struct SecretsSet: AsyncParsableCommand {
             try ctx.fail(redirect)
         }
         if surfaces.isEmpty == false || allow.isEmpty == false, definition == nil, isNew == false {
-            try ctx.fail(
-                "rv secrets set: \(DisplayedText.field(name)) is already defined; `\(CommandVocabulary.Alias.secretsAdd.invocation) \(DisplayedText.field(name))` "
+            try ctx.failError(
+                "\(DisplayedText.field(name)) is already defined; `\(CommandVocabulary.Alias.secretsAdd.invocation) \(DisplayedText.field(name))` "
                     + "with no flags other than --expires, --refresh or --resource-profile replaces its value; "
-                    + "edit secrets.json to change its surfaces or allow rules\n")
+                    + "edit secrets.json to change its surfaces or allow rules")
         }
         let inferredNote = resolved.note
         if let profile {
             switch RuntimeResourcePolicyStore.load(from: environment.configDirectory) {
             case .failure(let error):
-                try ctx.fail("rv secrets set: \(RuntimeResourcePolicyFile.message(error))\n")
+                try ctx.failError("\(RuntimeResourcePolicyFile.message(error))")
             case .success(let policy):
                 if policy.profiles.contains(where: { $0.id == profile }) == false {
-                    try ctx.fail(
-                        "rv secrets set: profile \(DisplayedText.field(profile)) does not exist; run `rv init` to create it\n")
+                    try ctx.failError("profile \(DisplayedText.field(profile)) does not exist; run `rv init` to create it")
                 }
             }
         }
         guard let value = SecretsRun.readValue(name: name, stdinIsTTY: isatty(STDIN_FILENO) == 1) else {
-            try ctx.fail("rv secrets set: no value read\n")
+            try ctx.failError("no value read")
         }
         switch SecretsRun.set(
             name: name, value: value, definition: definition, agents: agents, description: description,
             environment: environment, expires: try? SecretsRun.expiry(expires).get(),
-            refresh: try? SecretsRun.refresh(refresh).get())
+            refresh: try? SecretsRun.refresh(refresh).get(), by: .unasked(.keyCommand))
         {
-        case .failure(let failure): try ctx.fail("rv secrets set: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(var text):
             // Only a new secret's definition is written; a re-run applies no defaults.
             if isNew, let inferredNote { text = inferredNote + text }
@@ -1228,8 +1184,9 @@ struct SecretsRemove: AsyncParsableCommand {
         if let typo = SecretsRemoveCheck.refusal(name: name, environment: .live(home: try ctx.requireHome())) {
             try ctx.fail(typo, exitCode: KeyNames.notFoundExitCode)
         }
-        switch SecretsRun.remove(name: name, environment: .live(home: try ctx.requireHome())) {
-        case .failure(let failure): try ctx.fail("rv secrets remove: \(failure.message)\n", exitCode: failure.exitCode)
+        switch SecretsRun.remove(
+            name: name, environment: .live(home: try ctx.requireHome()), by: .tightening("key removed")) {
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1245,7 +1202,7 @@ struct SecretsOAuthReset: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "secrets oauth-reset", json: false, robot: false, plain: true, noColor: true)
         switch SecretsRun.oauthReset(name: name, environment: .live(home: try ctx.requireHome())) {
-        case .failure(let failure): try ctx.fail("rv secrets oauth-reset: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1273,7 +1230,7 @@ struct SecretsDescribe: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets describe", format: format)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
-        case .failure(let failure): try ctx.fail("rv secrets describe: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let configuration):
             ctx.writeStdout(SecretsRun.describeOutput(SecretsRun.describe(configuration), robot: ctx.explicitRobot))
         }
@@ -1295,7 +1252,7 @@ struct SecretsImport: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let path = URL(fileURLWithPath: varlock).standardizedFileURL
         switch SecretsRun.importVarlock(path: path, dryRun: dryRun, profile: profile, environment: environment) {
-        case .failure(let failure): try ctx.fail("rv secrets import: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1316,7 +1273,7 @@ struct SecretsHookInstall: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets hook install", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         switch SecretGitHook.install(workTree: workTree, rvPath: SecretsRun.rvPath()) {
-        case .failure(let error): try ctx.fail("rv secrets hook install: \(error.message)\n")
+        case .failure(let error): try ctx.failError(error.message)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1330,7 +1287,7 @@ struct SecretsHookUninstall: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets hook uninstall", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         switch SecretGitHook.uninstall(workTree: workTree) {
-        case .failure(let error): try ctx.fail("rv secrets hook uninstall: \(error.message)\n")
+        case .failure(let error): try ctx.failError(error.message)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1355,7 +1312,7 @@ struct SecretsHookRun: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try Self.passwdHome() ?? ctx.requireHome())
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         switch await LeakKeep.hookRun(secrets: environment, seams: .live(workTree: workTree, secrets: environment, palette: palette)) {
-        case .failure(let failure): try ctx.fail("rv secrets hook run: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError(failure.message)
         case .success(let result):
             if result.failed { try ctx.emit(stdout: result.text, exitCode: 1) }
             else { ctx.writeStdout(result.text) }
@@ -1368,20 +1325,5 @@ struct SecretsHookRun: AsyncParsableCommand {
         let home = String(cString: directory)
         guard home.hasPrefix("/") else { return nil }
         return HomeDirectory(validating: home)
-    }
-}
-
-struct CommandFailure: Error, Equatable, ExpressibleByStringInterpolation {
-    let message: String
-    /// 1, or `ConfigChangeRefusal.exitCode` when the audit log refused the change.
-    var exitCode: Int32 = 1
-
-    init(_ message: String, exitCode: Int32 = 1) {
-        self.message = message
-        self.exitCode = exitCode
-    }
-
-    init(stringLiteral value: String) {
-        message = value
     }
 }

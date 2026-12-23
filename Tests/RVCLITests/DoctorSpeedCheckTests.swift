@@ -66,6 +66,33 @@ struct DoctorSpeedCheckTests {
         #expect(DoctorSpeedCheck.misses(Array(notes.prefix(2)), now: now, calendar: calendar).recent == false)
     }
 
+    /// `rv observe on`: notes from its start on are commands that ran, and
+    /// an overruled stop (`rv.observe/ran`) is rvd not finishing a check,
+    /// never "too slow" or "stopped".
+    @Test func observingNotesRanUnchecked() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let since = Date(timeIntervalSince1970: 1_800_000_000 - 3_600)
+        let notes = [
+            HookMissNote(at: 1_800_000_000 - 7_200, agent: "claude", reason: "rv.hook/timeout"),
+            HookMissNote(at: 1_800_000_000 - 1_200, agent: "claude", reason: "rv.hook/unreachable"),
+            HookMissNote(at: 1_800_000_000 - 600, agent: "codex", reason: HookMissNote.observeRan),
+            HookMissNote(at: 1_800_000_000 - 300, agent: "codex", reason: HookMissNote.observeRan),
+            HookMissNote(at: 1_800_000_000 - 200, agent: "claude", reason: "rv.hook/rv-missing"),
+        ]
+        let view = DoctorSpeedCheck.view(
+            timing: nil, notes: notes, instances: nil, now: now, calendar: calendar, observingSince: since)
+        // rv.hook/rv-missing is a wrapper's note (6f3bfd80): the call ran
+        // unchecked, like an overruled stop.
+        #expect(view.missesToday.map(\.kind) == [.slow, .down, .unchecked, .unchecked, .unchecked])
+        #expect(view.missesToday.map(\.ran) == [false, true, true, true, true])
+        let lines = view.findings.map(\.what)
+        // Doctor shows one miss line (68ff21dd); its detail tells the kinds apart.
+        #expect(lines.count == 1, "\(lines)")
+        #expect(view.findings.first?.body == ["1 too slow, 1 not running, 3 not fully checked · last at 07:56"])
+    }
+
     // MARK: Two rvds or a stale socket
 
     final class FakeProcesses: Sendable {
@@ -185,7 +212,8 @@ struct DoctorSpeedCheckTests {
         let fast = DoctorSpeedTiming(answeredMs: Array(repeating: 9, count: 19) + [31], sent: 20)
         let lines = await Self.fix(timing: fast, sampled: sampled).perform(.restart, ink: Ink(colorOffPalette))
         #expect(lines.count == 1)
-        #expect(lines[0].hasPrefix("✓ Restarted rvd · 20 of 20 answered under 50 ms ["))
+        // The fake restart takes no time: under 100 ms no time is shown.
+        #expect(lines[0] == "✓ Restarted rvd · 20 of 20 answered under 50 ms")
         #expect(sampled.items.withLock { $0 }.isEmpty)
         #expect(DoctorSpeedFix.resultLines(fast, seconds: 1.4, ink: Ink(colorOffPalette))
             == ["✓ Restarted rvd · 20 of 20 answered under 50 ms [1.4s]"])
@@ -229,10 +257,15 @@ struct DoctorSpeedCheckTests {
         var client = try isolatedClient(transport: nil)
         client.missNotes = { note in notes.withLock { $0.append(note) } }
         let stdin = #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf ~/secret"}}"#
-        let wire = await client.hookEvaluate(host: .codex, stdin: stdin, whenDown: .stop)
+        let wire = await client.hookEvaluate(host: .codex, stdin: stdin, whenDown: .deny)
         #expect(wire.exitCode == 2)
+        // No transport proves nothing about rvd (`.connection`): the
+        // default stops it too, and notes it the same way.
+        let ran = await client.hookEvaluate(host: .codex, stdin: stdin, whenDown: .allow)
+        #expect(ran.exitCode == 2)
         let noted = notes.withLock { $0 }
-        #expect(noted.count == 1)
+        #expect(noted.count == 2)
+        #expect(noted.last?.reason == "rv.hook/connection")
         #expect(noted.first?.agent == "codex")
         #expect(noted.first?.reason == "rv.hook/connection")
         let line = try #require(noted.first.flatMap(HookMissNotes.line))
@@ -240,10 +273,12 @@ struct DoctorSpeedCheckTests {
     }
 
     @Test func observeAndTheNativeAskLeaveNoNote() {
-        #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .unreachable, mode: .stop, ownerObserves: true) == false)
+        #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .unreachable, mode: .allow, ownerObserves: true) == false)
         #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .unreachable, mode: .ask, ownerObserves: false) == false)
         #expect(HookDaemonFallback.notesMiss(host: .codex, failure: .unreachable, mode: .ask, ownerObserves: false))
-        for failure in HookDaemonFailure.allCases where failure != .unreachable {
+        #expect(HookDaemonFallback.notesMiss(host: .claude, failure: .stopped, mode: .ask, ownerObserves: true) == false)
+        #expect(HookDaemonFallback.notesMiss(host: .codex, failure: .stopped, mode: .ask, ownerObserves: true))
+        for failure in HookDaemonFailure.allCases where failure != .unreachable && failure != .stopped {
             #expect(HookDaemonFallback.notesMiss(host: .claude, failure: failure, mode: .ask, ownerObserves: true))
         }
     }
@@ -253,8 +288,8 @@ struct DoctorSpeedCheckTests {
         noting.missNotes = { _ in }
         let quiet = try isolatedClient(transport: nil)
         for host in HookHost.allCases {
-            let a = await noting.hookEvaluate(host: host, stdin: "{}", whenDown: .stop)
-            let b = await quiet.hookEvaluate(host: host, stdin: "{}", whenDown: .stop)
+            let a = await noting.hookEvaluate(host: host, stdin: "{}", whenDown: .allow)
+            let b = await quiet.hookEvaluate(host: host, stdin: "{}", whenDown: .allow)
             #expect(a == b, "\(host)")
         }
     }

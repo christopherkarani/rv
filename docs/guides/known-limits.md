@@ -9,7 +9,7 @@ measurements; they were not run for these guides.
 
 ## Releases and platforms
 
-- **Signed releases.** The newest release, v0.3.2, is signed and notarized
+- **Signed releases.** The newest release, v0.3.3, is signed and notarized
   on macOS, and the installer checks `SHA256SUMS` against rv's release key.
   See [Install](install.md#release-status-read-this-first).
 - **Linux needs glibc 2.35 or later** (Ubuntu 22.04+, Debian 12+, Fedora
@@ -52,6 +52,23 @@ measurements; they were not run for these guides.
   approver for `rv run` or an MCP server, so requests an `approve` rule
   matches are refused under `rv run`, and an MCP placeholder server with
   such a secret is refused.
+- **Some libraries can't use a placeholder in a box.** Stripe's Python
+  library ships its own list of certificate authorities, so it refuses the
+  box's certificate (its Ruby and PHP libraries most likely do the same;
+  not run). Twilio's Node library sends everything to the proxy whatever
+  `NO_PROXY` says. Their calls fail with a certificate or proxy error; the
+  key is not exposed.
+- **In the Mac cage no Stripe or Twilio library can use a placeholder.**
+  The VM answers for those two sites itself; the cage shares your Mac's
+  network and can't.
+- **rv stops the command that reads a key store, not every way to read
+  one.** `security`, `op` and `varlock` asked for a value stop, and so does
+  a one-line or piped program (`python3 -c`, `node -e`, a heredoc) that
+  names a file rv knows holds keys, `.env` included. A script file that
+  reads one, a program that builds the path from pieces, and `printenv`
+  run. In a box there is no real key to find.
+- **Database passwords have no placeholder.** An agent's `rv run` and a box
+  go without a key like `DATABASE_URL`, and rv says so.
 - **`secrets.json` is not signed.** The `mcp.json` signature does not
   cover it, so a later change to a secret's upstream changes what an MCP
   server's placeholder is spent on without a new review. Serve writes the
@@ -264,6 +281,11 @@ characters where it may run, such as a long JSON body given to `curl
 - **Search tools:** a search with no explicit path (Claude `Grep`/`Glob`,
   Cursor `Grep`) scans the working directory and can match inside
   non-ignored secret files there; rv does not read file contents.
+- **`rv observe on` protects nothing.** While it is on every command runs,
+  including ones that read your secret files, change rv's own files or stop
+  `rvd`, and commands run unchecked when `rvd` does not answer in time. Only
+  you can turn it on (Touch ID or password). The next items are about one
+  agent on observe (`rv host mode <host> observe`), which keeps a floor.
 - **Observe mode's protection of `rvd` is lexical.** It raises the bar on
   stopping or replacing `rvd` but does not catch `kill` by a numeric pid,
   interpreter or script forms, or a renamed `launchctl`. A command whose
@@ -397,8 +419,8 @@ characters where it may run, such as a long JSON body given to `curl
   `Rscript`, `tclsh`, `pwsh`).
   Once `rvd` is absent, an observe host lets calls run unchecked, rv's
   config and wiring included. Running `rvd` in the system domain, where a
-  process running as you cannot stop it, is future work; use enforce
-  where that matters.
+  process running as you cannot stop it, is future work; keep the host on
+  `block` where that matters.
 - **Observe sends some everyday commands to Terminal.** The floor above
   cannot tell a tool's generated setup code from an attacker's, so
   `eval "$(tool …)"` always goes to Terminal, and so does any other

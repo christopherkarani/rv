@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVFileStore
 
 /// Homecoming from the box VM (plan 1.8 with 2.x). The agent edits the
 /// project copy on the VM's own disk; when an agent session ends the
@@ -56,7 +57,10 @@ enum BoxVMHomecoming {
         var offset: UInt64
     }
 
-    enum Failure: Error, Equatable, Sendable {
+    enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
+        /// `"\(error)"` prints `message`, never the case name.
+        var description: String { message }
+
         case unreadable
         case malformed(String)
         case unsafeName(String)
@@ -273,21 +277,7 @@ enum BoxVMHomecoming {
         let temporary = path + ".\(getpid()).\(UUID().uuidString).new"
         let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return false }
-        let bytes = [UInt8](data)
-        var done = 0
-        var ok = true
-        while done < bytes.count {
-            let wrote = bytes.withUnsafeBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                return write(fd, base + done, bytes.count - done)
-            }
-            if wrote < 0, errno == EINTR { continue }
-            guard wrote > 0 else {
-                ok = false
-                break
-            }
-            done += wrote
-        }
+        var ok = writeAll(fd, data)
         if close(fd) != 0 { ok = false }
         guard ok, rename(temporary, path) == 0 else {
             unlink(temporary)
@@ -381,21 +371,53 @@ enum BoxVMHomecoming {
     /// Brings the archive the holder left (if any) into `boxRoot`. Nil when
     /// there was none; else the line for the owner. The archive is claimed
     /// first (renamed), so a newer one the holder writes meanwhile waits for
-    /// the next homecoming.
+    /// the next homecoming. One at a time: a landing waits for it
+    /// (``finish(configDirectory:project:boxRoot:)``).
     static func bringHome(layout: BoxProjectVMLayout, boxRoot: String) -> String? {
+        guard access(layout.homecoming, F_OK) == 0 else { return nil }
+        guard let lock = homeLock(layout) else {
+            return "rv could not bring the box's changes home (another rv is at it); they stay in the box"
+        }
+        defer { lock.release() }
+        return bringHomeLocked(layout: layout, boxRoot: boxRoot)
+    }
+
+    /// Before a landing reads the box volume: waits out a homecoming under
+    /// way, and brings home an archive still waiting. False when another one
+    /// does not end; what came home then can't be told. Whether all of it
+    /// did is ``BoxHomeProof``'s to say.
+    static func finish(configDirectory: URL, project: String, boxRoot: String) -> Bool {
+        guard let layout = layout(configDirectory: configDirectory, workspace: project),
+            access(layout.homecoming, F_OK) == 0
+        else { return true }
+        guard let lock = homeLock(layout) else { return false }
+        defer { lock.release() }
+        _ = bringHomeLocked(layout: layout, boxRoot: boxRoot)
+        return true
+    }
+
+    private static func homeLock(_ layout: BoxProjectVMLayout) -> BoxLandingLock? {
+        BoxLandingLock.acquire(
+            in: URL(fileURLWithPath: layout.homecoming, isDirectory: true), named: "home.lock",
+            waiting: BoxLanding.lockWait)
+    }
+
+    private static func bringHomeLocked(layout: BoxProjectVMLayout, boxRoot: String) -> String? {
+        let covered = BoxHomeProof.claimExported(layout: layout)
         let claimed = layout.homecoming + "/tree.\(UUID().uuidString).claimed"
         guard rename(layout.homecomingArchive, claimed) == 0 else { return nil }
         defer { unlink(claimed) }
         let fd = open(claimed, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return "rv: " + Failure.unreadable.message + "; its changes stay in the box" }
+        guard fd >= 0 else { return "rv could not bring the box's changes home (" + Failure.unreadable.message + "); they stay in the box" }
         defer { close(fd) }
         switch apply(archive: fd, boxRoot: boxRoot, baseline: readBaseline(layout.homecomingBaseline)) {
         case .failure(let failure):
-            return "rv: " + failure.message + "; the box's changes did not all come home"
+            return "rv could not bring all the box's changes home (" + failure.message + ")"
         case .success(let result):
             _ = writeBaseline(result.baseline, to: layout.homecomingBaseline)
+            if let covered { BoxHomeProof.cameHome(layout: layout, session: covered) }
             let count = result.plan.writes.count + result.plan.removals.count
-            return count == 0 ? nil : "rv: brought the box's changes home for review (rv review)"
+            return count == 0 ? nil : "rv brought the box's changes home for review (rv review)"
         }
     }
 
@@ -495,20 +517,7 @@ enum BoxVMHomecoming {
         let temporary = BoxHomecomingApply.unfinishedPrefix + UUID().uuidString
         let output = openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard output >= 0 else { return false }
-        var ok = true
-        var done = 0
-        while done < bytes.count {
-            let wrote = bytes.withUnsafeBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                return write(output, base + done, bytes.count - done)
-            }
-            if wrote < 0, errno == EINTR { continue }
-            guard wrote > 0 else {
-                ok = false
-                break
-            }
-            done += wrote
-        }
+        var ok = writeAll(output, bytes)
         if fchmod(output, mode_t(mode)) != 0 { ok = false }
         if close(output) != 0 { ok = false }
         if ok, exists, existingKind == S_IFDIR, removeEntry(name, in: folder) == false { ok = false }
@@ -562,22 +571,13 @@ enum BoxVMHomecoming {
 
     private static func copyRange(_ source: Int32, offset: UInt64, size: UInt64, to output: Int32) -> Bool {
         var done: UInt64 = 0
-        var buffer = [UInt8](repeating: 0, count: 1 << 16)
+        var buffer = ContiguousArray<UInt8>(repeating: 0, count: 1 << 16)
         while done < size {
             let want = Int(min(UInt64(buffer.count), size - done))
             let got = buffer.withUnsafeMutableBytes { pread(source, $0.baseAddress, want, off_t(offset + done)) }
             if got < 0, errno == EINTR { continue }
             guard got > 0 else { return false }
-            var written = 0
-            while written < got {
-                let wrote = buffer.withUnsafeBytes { raw -> Int in
-                    guard let base = raw.baseAddress else { return -1 }
-                    return write(output, base + written, got - written)
-                }
-                if wrote < 0, errno == EINTR { continue }
-                guard wrote > 0 else { return false }
-                written += wrote
-            }
+            guard writeAll(output, buffer.span.bytes.extracting(first: got)) else { return false }
             done += UInt64(got)
         }
         return true
@@ -601,16 +601,19 @@ enum BoxVMHomecoming {
 
     /// Leaves ``BoxProjectVMLayout/homecomingLanded`` for `project`'s box
     /// once a landing closed it, so its next boot records the box's tree
-    /// as what the Mac gave (``BoxLandedSettle``). False when it could not.
+    /// as what the Mac gave (``BoxLandedSettle``). Only when all the agents
+    /// did there came home (``BoxHomeProof``). False when it is not left.
     @discardableResult
     package static func markLanded(configDirectory: URL, project: String) -> Bool {
         guard let layout = layout(configDirectory: configDirectory, workspace: project),
-            ensurePrivateFolder(layout.homecoming)
+            ensurePrivateFolder(layout.homecoming), let session = BoxHomeProof.home(layout: layout)
         else { return false }
-        let fd = open(layout.homecomingLanded, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return false }
-        close(fd)
-        return true
+        return BoxHomeProof.write(session, to: layout.homecomingLanded)
+    }
+
+    /// Whether an agent's work in `project`'s box is not known to be home.
+    static func isOutstanding(configDirectory: URL, project: String) -> Bool {
+        layout(configDirectory: configDirectory, workspace: project).map(BoxHomeProof.isOutstanding) ?? false
     }
 
     private static func ensurePrivateFolder(_ path: String) -> Bool {

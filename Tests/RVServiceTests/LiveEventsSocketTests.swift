@@ -111,7 +111,12 @@ struct LiveEventsSocketTests {
         defer { try? FileManager.default.removeItem(at: xdg) }
         let socketURL = try UnixSocketPath.resolve(xdgRuntimeDir: xdg.path)
         let listener = UnixEvaluateListener(
-            runtime: try isolatedRuntime(), watchdog: IdleWatchdog(seconds: 300), socketURL: socketURL)
+            runtime: try isolatedRuntime(), watchdog: IdleWatchdog(seconds: 300), socketURL: socketURL,
+            // The subscriber is silent while the first hook compiles packs. On
+            // a loaded runner that outlasts the 30 s a silent peer is given
+            // (UnixSocketListenerTests covers that), and rvd hangs up on it.
+            limits: UnixConnectionLimits(
+                maxConnections: UnixConnectionLimits.defaultMaxConnections, receiveTimeoutSeconds: 600))
         try listener.start()
         defer { listener.stop() }
 

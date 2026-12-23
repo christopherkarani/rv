@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 
 public struct RulePinStore: Sendable {
     public var baseDirectory: URL
@@ -19,7 +20,8 @@ public struct RulePinStore: Sendable {
         draft: String,
         now: Date,
         matchingView: MatchingView? = nil,
-        maskedSegments: [String]? = nil
+        maskedSegments: [String]? = nil,
+        by authority: borrowing ChangeAuthority
     ) throws -> RuleSaveOutcome {
         let expected = RulePinning.draft(record: record, polarity: polarity)
         if draft != expected {
@@ -36,7 +38,8 @@ public struct RulePinStore: Sendable {
                     predicate: predicate,
                     verdict: polarity == .block ? .deny : .allow,
                     origin: .machine
-                )
+                ),
+                now: now, by: authority
             )
             return RuleSaveOutcome(ruleID: ruleID)
         }
@@ -52,7 +55,8 @@ public struct RulePinStore: Sendable {
                     reason: "Always-allow pin",
                     addedAt: now,
                     maskedPayloadDigest: maskedSegments.map(maskedPayloadContentDigest)
-                )
+                ),
+                by: authority
             )
         case .block:
             try DenylistStore(baseDirectory: baseDirectory).pin(
@@ -82,18 +86,23 @@ public struct RulePinStore: Sendable {
             }
             return body.predicate
         } catch {
+            // swallow: not a v2 draft; the v1 path needs a matching view or throws
             return nil
         }
     }
 
-    private func persistTypedRule(_ rule: TypedRule) throws {
+    private func persistTypedRule(
+        _ rule: TypedRule, now: Date, by authority: borrowing ChangeAuthority
+    ) throws {
         try PolicyWorkspace(configDirectory: baseDirectory).upsert(
             PolicyDocumentRule(
                 id: rule.id,
                 verdict: rule.verdict,
                 predicate: rule.predicate
             ),
-            layer: .machine
+            layer: .machine,
+            now: now,
+            by: authority
         )
     }
 }

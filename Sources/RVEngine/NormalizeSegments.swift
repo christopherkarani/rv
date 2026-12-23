@@ -23,6 +23,13 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
         return (text, [])
     }
     guard let range = heredoc.bodyRange else {
+        // The body stays visible, but a client escape's command sits
+        // after a client word there (`system rm -rf ~`): add it as well.
+        if let escapes = heredocClientEscapeLines(
+            header: heredoc.header, body: heredoc.body, delimiterQuoted: heredoc.delimiterQuoted), escapes.isEmpty == false
+        {
+            return (text + "\n" + escapes.joined(separator: "\n"), [])
+        }
         return (text, [])
     }
     // A script the command writes and then runs (`cat > x.sh <<EOF … EOF
@@ -41,7 +48,14 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     // (`cat <<EOF` with `$(cat ~/.ssh/id_rsa)` inside): each one becomes
     // its own `: $(...)` line, so it splits into segments like any other
     // substitution while the body's data never sits in command position.
-    let blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(body)
+    var blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(body)
+    // A database client's own shell escapes in the body (`system rm -rf ~`)
+    // are commands: each comes back as a line of its own.
+    if let escapes = heredocClientEscapeLines(
+        header: heredoc.header, body: body, delimiterQuoted: heredoc.delimiterQuoted), escapes.isEmpty == false
+    {
+        blanked += "\n" + escapes.joined(separator: "\n")
+    }
     return (text.replacingCharacters(in: range, with: blanked), [body])
 }
 
@@ -60,7 +74,7 @@ private func pythonProgramOnlyReads(_ body: String) -> Bool {
     // Every line that mentions `import` must be a plain import of a data
     // module: `__import__`, `importlib` or an import after `;` keeps it shell.
     for line in body.split(separator: "\n") where line.contains("import") {
-        let text = line.trimmingCharacters(in: .whitespaces)
+        let text = line.trimmed(.whitespaces)
         let names: [Substring]
         if text.hasPrefix("from "), let range = text.range(of: " import ") {
             names = [text[text.index(text.startIndex, offsetBy: 5)..<range.lowerBound]]
@@ -70,9 +84,9 @@ private func pythonProgramOnlyReads(_ body: String) -> Bool {
             return false
         }
         for name in names {
-            let module = name.trimmingCharacters(in: .whitespaces)
+            let module = name.trimmed(.whitespaces)
             let head = module.split(separator: " ").first.map(String.init) ?? ""
-            let rest = module.dropFirst(head.count).trimmingCharacters(in: .whitespaces)
+            let rest = module.dropFirst(head.count).trimmed(.whitespaces)
             guard writtenScriptReaderModules.contains(head), rest.isEmpty || rest.hasPrefix("as ") else { return false }
         }
     }
@@ -191,7 +205,7 @@ func heredocSubstitutionLines(_ body: String) -> String {
 /// Bash drops an unescaped `\<newline>` in an unquoted heredoc body
 /// before it expands (`$\` + newline + `(cmd)` runs `cmd`). An escaped
 /// backslash (`\\`) is text and never starts one.
-private func joiningLineContinuations(_ chars: [Character]) -> [Character] {
+func joiningLineContinuations(_ chars: [Character]) -> [Character] {
     var out: [Character] = []
     out.reserveCapacity(chars.count)
     var index = 0
@@ -361,7 +375,7 @@ private func splitTopLevelEvents(_ text: String) -> (prefix: String, parts: [Top
         // Trim bounds must match `trimmingCharacters(in: .whitespaces)`
         // exactly (space/tab plus exotic unicode spaces, never newlines —
         // newlines always flush, quoted or trailing alike).
-        let trimmed = text[segmentStart..<end].trimmingCharacters(in: .whitespaces)
+        let trimmed = text[segmentStart..<end].trimmed(.whitespaces)
         guard !trimmed.isEmpty else { return }
         var contentStart = segmentStart
         while contentStart < end,
@@ -587,14 +601,14 @@ private func indexSkippingEscape(_ utf8: String.UTF8View, at index: String.Index
 }
 
 private func startsWithGroupOpener(_ segment: String) -> Bool {
-    let first = segment.trimmingCharacters(in: .whitespaces).first
+    let first = segment.trimmed(.whitespaces).first
     return first == "(" || first == "{"
 }
 
 /// `( cmd ) > file` / `{ cmd; } 2>&1`: the group's inner text and the
 /// redirect tail, when only redirects follow the closing bracket.
 private func groupingWithRedirectTail(_ segment: String) -> (inner: String, redirect: String)? {
-    let trimmed = segment.trimmingCharacters(in: .whitespaces)
+    let trimmed = segment.trimmed(.whitespaces)
     guard startsWithGroupOpener(trimmed) else { return nil }
     var depth = 0
     var quote: Character?
@@ -610,12 +624,12 @@ private func groupingWithRedirectTail(_ segment: String) -> (inner: String, redi
         } else if char == ")" || char == "}" {
             depth -= 1
             if depth == 0 {
-                let rest = trimmed[trimmed.index(after: index)...].trimmingCharacters(in: .whitespaces)
+                let rest = trimmed[trimmed.index(after: index)...].trimmed(.whitespaces)
                 guard let lead = rest.first, lead == ">" || lead == "<" || lead == "&" || lead.isNumber else {
                     return nil
                 }
                 let inner = trimmed[trimmed.index(after: trimmed.startIndex)..<index]
-                return (String(inner).trimmingCharacters(in: .whitespaces), rest)
+                return (String(inner).trimmed(.whitespaces), rest)
             }
         }
         trimmed.formIndex(after: &index)
@@ -628,7 +642,7 @@ private func groupingWithRedirectTail(_ segment: String) -> (inner: String, redi
 /// closers peel too — the shell errors on those, so evaluating the
 /// inner text can only fail closed or allow a broken command.
 private func peelGrouping(_ segment: String) -> String? {
-    let trimmed = segment.trimmingCharacters(in: .whitespaces)
+    let trimmed = segment.trimmed(.whitespaces)
     guard let first = trimmed.first, first == "(" || first == "{" else {
         return nil
     }
@@ -648,9 +662,9 @@ private func peelGrouping(_ segment: String) -> String? {
             if depth == 0 {
                 let inner = trimmed[trimmed.index(after: trimmed.startIndex)..<index]
                 let rest = trimmed[trimmed.index(after: index)...]
-                    .trimmingCharacters(in: .whitespaces)
+                    .trimmed(.whitespaces)
                 guard rest.isEmpty else { return nil }
-                return String(inner).trimmingCharacters(in: .whitespaces)
+                return String(inner).trimmed(.whitespaces)
             }
         }
         trimmed.formIndex(after: &index)
@@ -735,7 +749,7 @@ private func substitutionInners(_ segment: String, numbers: Set<String>) -> [Str
                 // name fails closed.
                 if let body = arithmeticBody(inner) {
                     inners.append(contentsOf: substitutionInners(body, numbers: numbers))
-                    if arithmeticIsStatic(body, numbers: numbers) == false { inners.append(unscannableSegment) }
+                    if arithmeticIsStatic(body, numbers: numbers) == false { inners.append(unknownArithmeticSegment) }
                 } else {
                     inners.append(inner)
                 }
@@ -788,7 +802,7 @@ private func isEscaped(_ chars: [Character], at index: Int) -> Bool {
 
 /// Matches `$(` at `open` (index of `(`) to its closer, skipping quoted
 /// and backtick regions. Returns the inner text and the index past `)`.
-private func matchDollarParen(
+func matchDollarParen(
     _ chars: [Character],
     open: Int
 ) -> (inner: String, next: Int)? {
@@ -837,7 +851,7 @@ private func matchDollarParen(
 }
 
 /// Matches an opening backtick to the first unescaped backtick.
-private func matchBacktick(
+func matchBacktick(
     _ chars: [Character],
     open: Int
 ) -> (inner: String, next: Int)? {

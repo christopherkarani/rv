@@ -17,11 +17,12 @@ import RVUndo
 /// A variable, glob, substitution or quoted `>` in a redirect, a target at
 /// home itself, in `/etc`, `/usr` or `/`, and anything rv cannot place keep
 /// the stop. A file the redirect replaces is copied first
-/// (`homeRedirectCopies`): no whole copy, no run.
+/// (`homeRedirectCut`): no whole copy, no run.
 ///
-/// A new plist in `~/Library/LaunchAgents` (a login item) runs too, as the
-/// owner decided; it is logged as a would-stop under this rule like every
-/// cut, so `rv blocks` shows it. rv's own `dev.rv.*` agents stay protected.
+/// A kept place (`HostStopList.isKeptPlace`: a dotfile or dot-folder
+/// directly in home, `~/Library/LaunchAgents`, a system folder) is never
+/// cut: `> ~/Library/LaunchAgents/x.plist` and `> ~/.config/fish/conf.d/x.fish`
+/// stop (SPEC stop list item 3; review of build 29).
 extension LeanStops {
     static let homeRedirectRule = RuleID(pack: .coreFilesystem, pattern: "redirect-truncate-root-home")
 
@@ -70,7 +71,9 @@ extension LeanStops {
         // A data heredoc's lines (`<?xml …?>`) are no commands.
         let read = ShellCommand(rawValue: maskNonExecutingHeredocBodies(command))
         let actions = directoryTrackedFilesystemActions(read, context: context)
-        let heads = dynamicSegmentHeads(read)
+        // A `$( )` body's dynamic heads count too: a body that may be
+        // missing leaves the write uncut.
+        guard let heads = dynamicHeadsWithBodies(read) else { return nil }
         var written: [String] = []
         for action in actions {
             guard action.targets.contains(where: { heads.contains($0.apparent) }) == false else { return nil }
@@ -84,6 +87,10 @@ extension LeanStops {
                 written.append(path)
             }
         }
+        // A kept place (`HostStopList.isKeptPlace`: home's dotfiles and
+        // dot-folders, LaunchAgents, system folders, ...) is on the stop
+        // list: this cut never covers one (SPEC item 3, review of build 29).
+        if (targets + written).contains(where: { HostStopList.isKeptPlace($0, home: home, cwd: cwd) }) { return nil }
         let base = LexicalPath.normalized(home.rawValue)
         // macOS spells a temp home both ways (`/var/…`, `/private/var/…`).
         let bases = [base, "/private" + base, UndoKeeper.realPath(base) ?? base]
@@ -95,18 +102,6 @@ extension LeanStops {
             kept.append(path)
         }
         let paths = kept.map { UndoPath(path: $0, isSecret: false) }
-        return paths.isEmpty ? [] : [CopyFirst(cwd: cwd.rawValue, target: .outsidePaths(paths))]
-    }
-
-    /// The files the redirects in `command` replace, copied before it runs
-    /// (`UndoTarget.outsidePaths` keeps only the ones that exist). Empty
-    /// when every target is a device or below a temp folder.
-    static func homeRedirectCopies(_ command: String, cwd: WorkingDirectory?, home: HomePath?) -> [CopyFirst] {
-        guard let cwd, let home,
-              let targets = homeRedirectTargets(command, cwd: cwd.rawValue, home: home.rawValue)
-        else { return [] }
-        let paths = targets.filter { $0.hasPrefix("/dev/") == false && isBelowTemporaryRoot($0) == false }
-            .map { UndoPath(path: $0, isSecret: false) }
         return paths.isEmpty ? [] : [CopyFirst(cwd: cwd.rawValue, target: .outsidePaths(paths))]
     }
 
@@ -296,11 +291,11 @@ extension LeanStops {
     static func homeRedirectPath(_ word: String, cwd: String, home: String) -> String? {
         guard let path = lexicalHomeRedirectPath(word, cwd: cwd, home: home) else { return nil }
         if path.hasPrefix("/dev/") { return path }
-        var parent = (path as NSString).deletingLastPathComponent
-        var rest = [(path as NSString).lastPathComponent]
+        var parent = PathText.deletingLastComponent(path)
+        var rest = [PathText.lastComponent(path)]
         while parent != "/", FileManager.default.fileExists(atPath: parent) == false {
-            rest.insert((parent as NSString).lastPathComponent, at: 0)
-            parent = (parent as NSString).deletingLastPathComponent
+            rest.insert(PathText.lastComponent(parent), at: 0)
+            parent = PathText.deletingLastComponent(parent)
         }
         guard let real = UndoKeeper.realPath(parent) else { return nil }
         let reached = LexicalPath.normalized(real + "/" + rest.joined(separator: "/"))

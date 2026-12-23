@@ -234,24 +234,36 @@ package struct BoxSeatRoster: Codable, Equatable, Sendable {
     /// When the box's VM began resting (``BoxRest``), seconds since 1970;
     /// nil while it is awake. Older holders never write it.
     package var restingSince: Double? = nil
+    /// Box ports open on this Mac now (`http://localhost:<port>`), for
+    /// `rv box list` and the line when the box ends (Chris, 23 Dec 2026:
+    /// there, never over the agent's screen). Older holders never write it.
+    package var ports: [Int]? = nil
 
-    package init(holderPID: Int32, seats: [Seat], restingSince: Double? = nil) {
+    package init(holderPID: Int32, seats: [Seat], restingSince: Double? = nil, ports: [Int]? = nil) {
         self.holderPID = holderPID
         self.seats = seats
         self.restingSince = restingSince
+        self.ports = ports
+    }
+
+    /// The open ports worth naming: real port numbers, once each, in order.
+    package var openPorts: [Int] {
+        Array(Set((ports ?? []).filter { (1...65535).contains($0) })).sorted()
     }
 
     /// The holder's sessions as seats, by ordinal. `branches` maps a
     /// session id to the branch its worktree is on.
     package static func of(
-        _ holder: BoxWarmHolder, branches: [Int: String], holderPID: Int32, restingSince: Double? = nil
+        _ holder: BoxWarmHolder, branches: [Int: String], holderPID: Int32, restingSince: Double? = nil,
+        ports: [Int] = []
     ) -> BoxSeatRoster {
         BoxSeatRoster(
             holderPID: holderPID,
             seats: holder.sessions.sorted { $0.ordinal < $1.ordinal }.map {
                 Seat(agent: $0.agent, ordinal: $0.ordinal, branch: branches[$0.id], detached: $0.detached)
             },
-            restingSince: restingSince.flatMap { $0.isFinite && $0 > 0 ? $0 : nil })
+            restingSince: restingSince.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
+            ports: ports.isEmpty ? nil : ports.sorted())
     }
 
     /// Only the seats whose names rv would have made; nil for another schema.
@@ -265,7 +277,10 @@ package struct BoxSeatRoster: Codable, Equatable, Sendable {
             return BoxAgentSeat.isSeatBranch(branch)
         }
         let since = restingSince.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        return BoxSeatRoster(holderPID: holderPID, seats: kept, restingSince: kept.isEmpty ? nil : since)
+        let open = openPorts
+        return BoxSeatRoster(
+            holderPID: holderPID, seats: kept, restingSince: kept.isEmpty ? nil : since,
+            ports: kept.isEmpty || open.isEmpty ? nil : open)
     }
 }
 
@@ -291,6 +306,66 @@ package enum BoxSeatLines {
 
     /// Lines the run prints as they are, without its own prefix.
     package static func isStartLine(_ line: String) -> Bool { line.hasPrefix("joined · ") }
+}
+
+// MARK: - One VM on one box's disks
+
+/// The holder's one VM: never two on a box's disks. ``BoxWarmHolder`` says
+/// what the agents need (its VM is cold as soon as the last one leaves, a
+/// boot under way included); this says what is really there, so a new boot
+/// waits until the one everybody left has ended and its VM stopped.
+package struct BoxVMSlot: Equatable, Sendable {
+    private enum State: Equatable, Sendable {
+        case empty
+        case booting(Int)
+        case up
+        case stopping
+    }
+
+    private var state = State.empty
+    private var boots = 0
+
+    package init() {}
+
+    /// A boot begins: its number, or nil while a VM is up, booting or
+    /// stopping here.
+    package mutating func begin() -> Int? {
+        guard state == .empty else { return nil }
+        boots += 1
+        state = .booting(boots)
+        return boots
+    }
+
+    /// `boot` finished: true when its VM is the box's now, false when
+    /// everybody left meanwhile (whoever called ``vacate()`` stops it).
+    package mutating func booted(_ boot: Int) -> Bool {
+        guard state == .booting(boot) else { return false }
+        state = .up
+        return true
+    }
+
+    /// `boot` failed and left nothing. False when it was given up already.
+    package mutating func failed(_ boot: Int) -> Bool {
+        guard state == .booting(boot) else { return false }
+        state = .empty
+        return true
+    }
+
+    /// Nobody needs the VM: true when the caller has one to stop, up or
+    /// still booting.
+    package mutating func vacate() -> Bool {
+        switch state {
+        case .empty, .stopping: return false
+        case .booting, .up:
+            state = .stopping
+            return true
+        }
+    }
+
+    /// The VM ``vacate()`` handed over is gone.
+    package mutating func stopped() {
+        if state == .stopping { state = .empty }
+    }
 }
 
 // MARK: - The warm holder (1.6)

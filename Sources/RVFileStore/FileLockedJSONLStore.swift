@@ -203,9 +203,7 @@ public struct FileLockedJSONLStore<Record: Codable & Sendable>: Sendable {
             return open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         }
         guard fd >= 0 else { throw FileLockedJSONLStoreError.ioFailed }
-        let written = Data((line + "\n").utf8).withUnsafeBytes { raw in
-            writeAll(fd: fd, bytes: raw)
-        }
+        let written = writeAll(fd, (line + "\n").utf8)
         let closed = close(fd) == 0
         guard written, closed else { throw FileLockedJSONLStoreError.ioFailed }
     }
@@ -227,9 +225,7 @@ public struct FileLockedJSONLStore<Record: Codable & Sendable>: Sendable {
             try? FileManager.default.removeItem(at: temp)
             throw FileLockedJSONLStoreError.ioFailed
         }
-        let written = Data(body.utf8).withUnsafeBytes { raw in
-            writeAll(fd: fd, bytes: raw)
-        }
+        let written = writeAll(fd, body.utf8)
         let closed = close(fd) == 0
         guard written, closed else {
             try? FileManager.default.removeItem(at: temp)
@@ -351,22 +347,6 @@ private struct TimedBodyError: Error {
 /// instead of mapping it to `FileLockedJSONLStoreError.lockFailed`.
 private struct BodyLockError: Error {
     let error: ExclusiveFileLock.LockError
-}
-
-/// Full `write(2)` loop with `EINTR` retry; `false` on short write or error.
-private func writeAll(fd: Int32, bytes: UnsafeRawBufferPointer) -> Bool {
-    var offset = 0
-    while offset < bytes.count {
-        guard let base = bytes.baseAddress else { return false }
-        let written = write(fd, base.advanced(by: offset), bytes.count - offset)
-        if written < 0 {
-            if errno == EINTR { continue }
-            return false
-        }
-        if written == 0 { return false }
-        offset += written
-    }
-    return true
 }
 
 /// What `FileLockedJSONLStore.stamp()` reports about the rows file. Two

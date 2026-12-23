@@ -10,10 +10,9 @@ import Glibc
 #endif
 
 /// What bare `rv` does (Q3, Chris). On a terminal a person is at, it opens
-/// rv term (J3: rv term can act). Everyone else keeps what they got: a
-/// pipe, a script or anything without a terminal gets the command list,
-/// and a terminal under an agent (its markers in the environment), CI or
-/// a dumb terminal gets the four-line status, which is also `rv status`.
+/// rv term (J3: rv term can act). Everyone else (a pipe, a script, a
+/// terminal under an agent, CI, a dumb terminal) gets the status lines,
+/// which are also `rv status` (the one look, 2026-12-20).
 public enum BareRV {
     public enum Route: Equatable, Sendable {
         /// `rv --help`'s page.
@@ -25,7 +24,9 @@ public enum BareRV {
     }
 
     public static func route(stdinIsTTY: Bool, stdoutIsTTY: Bool, environment: [String: String]) -> Route {
-        guard stdinIsTTY, stdoutIsTTY else { return .help }
+        // Off a terminal (a pipe, a script, an agent) bare rv prints the
+        // status lines, the same words a person sees (the one look).
+        guard stdinIsTTY, stdoutIsTTY else { return .status }
         if AgentHostMarkers.underAnAgent(in: environment) { return .status }
         if let ci = environment["CI"], ci.isEmpty == false, ci != "0", ci != "false" { return .status }
         if environment["TERM"] == "dumb" { return .status }
@@ -78,7 +79,10 @@ struct StatusSummary: AsyncParsableCommand {
         abstract: "Am I safe? Who rv covers, today, the last stop, in four lines."
     )
 
+    @Flag(name: .long, help: "The same facts as JSON, with the next step.")
+    var json = false
+
     func run() async throws {
-        await BareStatus.run()
+        await BareStatus.run(json: json)
     }
 }

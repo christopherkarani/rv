@@ -144,7 +144,7 @@ struct SaferCommandModeTests {
         let reset = try await stop("git reset --hard")
         #expect(reset.contains("\"ruleId\":\"core.git:reset-hard\""), "\(reset)")
         #expect(reset.contains("\\n  Safer  git stash\\n"), "\(reset)")
-        #expect(reset.contains("Do now:  git stash  ("), "\(reset)")
+        #expect(reset.contains("Do now:") == false, "\(reset)")
     }
 
     @Test func liveVoiceReadsTheBundledAdvice() throws {
@@ -156,8 +156,8 @@ struct SaferCommandModeTests {
         #expect(StopVoice.live.advice(ActionPolicyEngine.Builtin.remoteBranchAsk.ruleID)?.saferCommand == nil)
         #expect(StopVoice.live.advice(ActionPolicyEngine.Builtin.remoteBranchAsk.ruleID)?.harm != nil)
         // An indeterminate id or an unknown pack has none.
-        #expect(StopVoice.live.advice(RuleID(pack: PackID(rawValue: "no.such-pack"), pattern: "x")) == nil)
-        #expect(StopVoice.live.advice(RuleID(pack: PackID(rawValue: "../core.git"), pattern: "reset-hard")) == nil)
+        #expect(StopVoice.live.advice(RuleID(pack: PackID(unchecked: "no.such-pack"), pattern: "x")) == nil)
+        #expect(StopVoice.live.advice(RuleID(pack: PackID(unchecked: "../core.git"), pattern: "reset-hard")) == nil)
     }
 
     /// Every bundled rule's stop says why in under ten words, one line,
@@ -177,20 +177,22 @@ struct SaferCommandModeTests {
     @Test func everyBundledSaferCommandPrintsAsOneLine() throws {
         for (rule, command) in try Self.saferCommands() {
             let id = try #require(RuleID(rawValue: rule))
-            let notice = stopNotice(
+            let card = stopCard(
                 command: ShellCommand(rawValue: "x"),
                 deny: Deny(ruleID: id, reason: "x"),
                 voice: StopVoice(owner: .unknown, advice: { _ in StopAdvice(saferCommand: command) })
             )
-            #expect(notice.safer == command, "\(rule)")
-            #expect(notice.text.split(separator: "\n").count == 4, "\(rule)")
+            #expect(card.safer == command, "\(rule)")
+            let saferLines = card.agentText.split(separator: "\n").filter { $0.contains("Safer") }
+            #expect(saferLines.count == 1, "\(rule)")
+            #expect(saferLines.first?.contains(command) == true, "\(rule)")
         }
     }
 }
 
 /// A judge that counts its calls and answers unavailable.
 private final class CountingJudge: JudgePort, Sendable {
-    private let count = UnfairLock(0)
+    private let count = Locked(0)
     var calls: Int { count.withLock { $0 } }
 
     func judge(_ call: JudgeCall) -> JudgeRuntime.JudgeRun {

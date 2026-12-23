@@ -26,18 +26,18 @@ struct EvaluateWorldTests {
         let home = try isolatedHome()
         _ = try PacksFacade.enable(home: home, ids: ["database"])
         let walked = EvaluationWorld.walkedPackIDs(home: home)
-        #expect(walked.ids.contains(PackID(rawValue: "database.sqlite")))
+        #expect(walked.ids.contains(PackID(unchecked: "database.sqlite")))
         #expect(walked.ids.count == dayOnePackIDs.count + 8)
     }
 
     @Test func disabledDayOneStaysOffWalkAndOnCompile() throws {
         let home = try isolatedHome()
-        _ = try PacksFacade.disable(home: home, ids: ["core.git"])
+        _ = try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         let walked = EvaluationWorld.walkedPackIDs(home: home)
-        #expect(walked.ids.contains(PackID(rawValue: "core.git")) == false)
+        #expect(walked.ids.contains(PackID(unchecked: "core.git")) == false)
         let coverage = PackCoverage.unioningDayOne(walked)
-        #expect(coverage.walked.ids.contains(PackID(rawValue: "core.git")) == false)
-        #expect(coverage.compiled.ids.contains(PackID(rawValue: "core.git")))
+        #expect(coverage.walked.ids.contains(PackID(unchecked: "core.git")) == false)
+        #expect(coverage.compiled.ids.contains(PackID(unchecked: "core.git")))
     }
 
     @Test func emptyCatalogFallsBackToDayOneCompileSet() throws {

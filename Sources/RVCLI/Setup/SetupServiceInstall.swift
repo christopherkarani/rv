@@ -59,7 +59,7 @@ extension SetupRun {
 
     /// The judge pool supervisor, `rv-judge` beside rvd (rvd pins it there).
     static func judgeExecutable(rvdPath: String) -> String {
-        (rvdPath as NSString).deletingLastPathComponent + "/rv-judge"
+        PathText.deletingLastComponent(rvdPath) + "/rv-judge"
     }
 
     /// Registers `dev.rv.judge` when `rv-judge` is installed beside rvd,

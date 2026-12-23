@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVAnalytics
 import RVDomain
 import RVHistory
 import RVIsolation
@@ -51,8 +52,38 @@ extension SetupRun {
         // Motion only for a person at a terminal (`InkMotion.allowed`): the
         // caller says stdout is one; CI, RV_NO_MOTION and a dumb TERM say no.
         let moves = animate && streams && InkMotion.allowed(environment: CLIProcess.environment(), isTerminal: true)
-        let steps = InkSteps(palette: palette, animate: moves, write: write ?? { _ in })
+        var steps = InkSteps(palette: palette, animate: moves, write: write ?? { _ in })
+        if moves {
+            steps.columns = terminalColumns(isTerminal: true)
+            steps.screenRows = terminalRows(isTerminal: true)
+        } else if streams, isatty(STDOUT_FILENO) == 1 {
+            // No motion, but a terminal still has a width lines must fit.
+            steps.columns = terminalColumns(isTerminal: true)
+        }
+        // install.sh drew the bold header (B13): its steps indent two, so
+        // rv's do too, in a pipe as on a terminal.
+        var installPainted: InstallPainted? = nil
+        switch story {
+        case .fresh:
+            installPainted = InstallPainted.fromEnvironment(CLIProcess.environment(), columns: steps.columns)
+        case .upgrade(let from):
+            // An upgrade's header: ` rv   upgrade  0.3.0 → 0.3.3`.
+            if var painted = InstallPainted.fromEnvironment(CLIProcess.environment(), columns: steps.columns) {
+                painted.word = "upgrade"
+                if let from { painted.note = "\(from) → \(ProductVersion.semver)" }
+                installPainted = painted
+            }
+        case .repair, .check:
+            break
+        }
+        if installPainted != nil { steps.margin = "  " }
         var screen = SetupScreen(steps: steps, story: story, version: ProductVersion.semver)
+        screen.fromInstaller = installPainted != nil
+        screen.installSteps = installPainted?.priorSteps ?? 0
+        screen.changedAnswers = installPainted?.changed ?? 0
+        // A plain uninstall kept the data and left a note: coming back (B12).
+        if story == .fresh { screen.returning = LeftNote.read(configDirectory: layout.configDirectory) }
+        if moves { screen.painted = installPainted }
         let tail = env.rvdLogTail
         screen.rvdSaid = tail
 
@@ -71,9 +102,13 @@ extension SetupRun {
         }
 
         let report = performed.report
-        let findings = SetupFindings.make(
+        var findings = SetupFindings.make(
             before: performed.before, report: report, recorded: recorded, story: story, layout: layout,
             hookFiles: hookFiles, now: Date())
+        let hookFilesAfter = SetupFindings.hookFiles(layout: layout, files: files)
+        findings.changedOnDisk = findings.wrote.filter { host in
+            performed.before.state(for: host) != .wired || hookFiles[host] != hookFilesAfter[host]
+        }
         let summary: String? = if case .upgrade = story {
             SetupSummary.line(agents: findings.guarded.count, layout: layout, files: files, now: Date())
         } else {
@@ -83,23 +118,51 @@ extension SetupRun {
         let watchModeGone = performed.retiredWatchMode || guardRequest == .observe
         if screen.agentsFound(findings, summary: summary) {
             if watchModeGone { screen.watchModeGone() }
+            if env.observing.everything { screen.stillObserving() }
         } else {
             var proven = true
             if story.runsTestStop, let proof = env.proof {
                 proven = screen.testStop(
-                    observing: GuardConfig.read(home: env.home).machineMode == .observe, proof)
+                    observing: env.observing.isMachineWide, proof)
             }
-            if proven {
+            let analyticsPaths = AnalyticsPaths(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true))
+            screen.analyticsNote = (story == .fresh || screen.fromInstaller)
+                && AnalyticsNotice.setupNoteDue(paths: analyticsPaths, environment: CLIProcess.environment())
+            if proven, story == .fresh {
+                // Fresh install (bold pass): the proof folds into the
+                // verdict, then what was found, the promise, one next step.
+                screen.freshVerdict(findings)
+                if watchModeGone { screen.watchModeGone() }
+                if env.observing.everything { screen.stillObserving() }
+                if let parts = InstallBoxParts.fromEnvironment(CLIProcess.environment()) {
+                    screen.boxParts(parts)
+                }
+                let painted = screen.painted ?? InstallPainted.fromEnvironment(CLIProcess.environment(), columns: 0)
+                InstallRecord.add(nil, configDirectory: layout.configDirectory)
+                if screen.returning != nil { LeftNote.remove(configDirectory: layout.configDirectory) }
+                screen.freshEnd(
+                    found: env.found(), things: env.takeBackCount(), newTab: painted?.pathAdded ?? false,
+                    findings: findings)
+            } else if proven, case .upgrade = story, screen.fromInstaller {
+                // Upgrade (bold pass B13): install.sh's steps and rv's fold
+                // into one verdict; the one next step is the way back.
+                screen.upgradeVerdict(findings, summary: summary)
+                if watchModeGone { screen.watchModeGone() }
+                screen.analyticsNoteLine()
+                screen.after(findings)
+            } else if proven {
                 screen.verdict(findings, seconds: Date().timeIntervalSince(startedAt ?? began))
                 if watchModeGone { screen.watchModeGone() }
+                if env.observing.everything { screen.stillObserving() }
                 screen.after(findings)
             } else {
                 exitCode = EX_SOFTWARE
             }
+            if screen.analyticsNoteShown { AnalyticsNotice.markShown(paths: analyticsPaths) }
         }
         GuardedAgents.write(Set(findings.guarded), layout: layout, files: files)
 
-        let observing = GuardConfig.read(home: env.home).machineMode == .observe
+        let observing = env.observing.isMachineWide
         let direct = report.serviceStartedDirectly
             ? DirectRvd.notice(command: "setup", rvPath: env.rvPath, rvdPath: env.rvdPath, observing: observing)
             : ""

@@ -42,16 +42,17 @@ one-shot door used by tests and the executor.
 
 | Area | Files | What it owns |
 |---|---|---|
-| Plans and backends | `IsolationApply` (`IsolationBackendFamily`), `SeatbeltProfile`, `LandlockApply`, `LandlockRuleset`, `landlock_apply.c`, `landlock_confine.c`, `socket_filter.c`, `proxy_connector.c` (the MCP server cage, compiled into `rv-isolation-exec`), `MicroVMLaunch` (`MicroVMGuest`), `MicroVMPlaceholders` (`MicroVMControlLayout`), `ProtectedWorkspacePaths` (the protected workspace path catalog, symlinked into `Packages/rv-microvm`) | Turning an `IsolationPlan` (RVDomain) into OS rules and starting the process. Landlock compiles but Linux launches refuse before exec. |
+| Plans and backends | `IsolationApply` (`IsolationBackendFamily`), `SeatbeltProfile`, `SealedSeatbeltProfile` (what a launch accepts: the profile with the control-path deny last), `LandlockApply`, `LandlockRuleset`, `landlock_apply.c`, `landlock_confine.c`, `socket_filter.c`, `proxy_connector.c` (the MCP server cage, compiled into `rv-isolation-exec`), `MicroVMLaunch` (`MicroVMGuest`), `MicroVMPlaceholders` (`MicroVMControlLayout`), `ProtectedWorkspacePaths` (the protected workspace path catalog, symlinked into `Packages/rv-microvm`) | Turning an `IsolationPlan` (RVDomain) into OS rules and starting the process. Landlock compiles but Linux launches refuse before exec. |
 | Linux box | `LinuxWallChoice` (pure: facts to wall), `LinuxHostProbe` (KVM, Landlock ABI, user namespaces), `LinuxAgentCage` (pure: the agent profile of the `--confine` cage), `LinuxAgentCageLaunch`, `FirecrackerMachine` (pure: `--config-file` JSON, no network card), `FirecrackerProcess` | Which wall a Linux machine gets (`rv doctor`'s Box line) and the two Linux walls. The workspace host does not launch them yet (piece 8.1). |
-| Spawning | `SessionSupervisor` (free functions, not a type), `SpawnPrimitives`, `ProcessGroupRecovery`, `RuntimeTerminal`, `LocalTerminalMode`, `TerminalStream`, `ProcessTable` (`LibprocProcessTable`, `ProcFSProcessTable`, pure `ProcFSParse`) | `posix_spawn` under Seatbelt, process-group cleanup, ptys, the contained environment. Kernel process reads for group recovery and the gateway's peer check: libproc on macOS, `/proc` on Linux. |
+| Process primitives (`Sources/RVIsolationCore`) | `SpawnPrimitives`, `ProcessGroupRecovery` (`PidFD`), `ProcessTable` (`LibprocProcessTable`, `ListedPIDs`, `ProcFSProcessTable`, pure `ProcFSParse`), `GatewayPeer`, `SecretGatewayBinary`, `ActionApprovalAsk`, `FileDigest`, `DirectHTTP`, `StderrWriter` | A module of its own that RVIsolation imports; it never imports RVIsolation. Descriptor and spawn helpers, process-group cleanup, and kernel process reads for group recovery and the gateway's peer check: libproc on macOS, `/proc` on Linux. Also which client holds a gateway connection, the approval interface a caged process's request goes through, digests, and `DirectHTTP`, which sends one synchronous request with no cookies, cache or redirects, and returns the first status (audit forwarding, OAuth). |
+| Spawning | `LaunchSpec` (pure: one launch, decided), `SessionSupervisor` (free functions, not a type), `RuntimeTerminal`, `LocalTerminalMode`, `TerminalStream` | `posix_spawn` under Seatbelt, ending the run's process group, ptys, the contained environment. |
 | Workspace session | `WorkspaceSessionSupervisor`, `WorkspaceCloseState`, `WorkspaceSessionLifecycle`, `WorkspaceLifecycleLog`, `WorkspaceOwnerLock`, `PreparedWorkspaceLaunch`, `WorkspaceTerminalSession` | One open workspace: runtimes in it, close, abandon. |
 | Private copy (macOS) | `WorkspaceInodeBoundary`, `WorkspaceBoundaryEstablish`, `WorkspaceTreeCopy`, `WorkspacePublishPlan`, `DiskImage*`, `WorkspaceDisk*`, `WorkspaceMountFacts`, `WorkspaceFilesystemMetadata` | The disk-image volume the agent writes to, and publishing it back. |
 | Box review (L5) | `BoxHomecoming` (pure: classify, group, plan), `BoxLineDiff`, `BoxHomecomingScan`, `BoxHomecomingApply`, `BoxHomecomingSource`, `BoxTrash.makeEntry` | `rv box done`: the saved tree against the volume, in numbers, and the edits a keep/pick/drop choice makes to the volume before close publishes it. Portable; tested on Linux with plain folders. |
 | Box micro-VM (M1) | `BoxIdentityWall` (pure: which wall an approved launch runs behind), `BoxAgentImage` (the agent image manifest; equals `Packages/rv-microvm/image/agent-image.json`), `BoxProjectVM` (pure, symlinked into `Packages/rv-microvm`: per-project disks, guest mount plan, warm lifecycle, agent seats, port grants), `BoxPreflight` (the one line before the first start) | Running agents in rv's Linux micro-VM. The image recipe and guest init (`rv-box-init`) live in `Packages/rv-microvm/image/`. |
 | Recovery | `WorkspaceRecovery`, `WorkspaceRecoveryPlan`, `WorkspaceAbandon`, `WorkspaceLeftovers` | Finishing a close that a crash interrupted; listing leftover images. |
 | Host process and wire | `WorkspaceHostServer`, `WorkspaceHostClient`, `WorkspaceHost*Handler`, `WorkspaceHostProcess`, `WorkspaceHostEndpoint`, `WorkspaceControl*` | The `rv-workspace-host` daemon and its RPC. |
-| Admission | `RuntimeAdmission`, `RuntimeAdmissionSpawn`, `ExecutableAction`, `ActionApprovalAsk`, `LocalExecutor` | A caged process asking rv to run one command or one HTTPS GET. Pure gate: `RuntimeAdmissionGate` in RVDomain. |
+| Admission | `RuntimeAdmission`, `RuntimeAdmissionSpawn`, `ExecutableAction`, `LocalExecutor` | A caged process asking rv to run one command or one HTTPS GET. Pure gate: `RuntimeAdmissionGate` in RVDomain. |
 | Egress | `EgressProxy`, `EgressWire`, `EgressAdmission`, `EgressBinaryPinCache`, `NetworkReviewQueue`, `TransparentHTTPS`, `HTTPDirectConnector` | The per-runtime loopback proxy every outbound request goes through. `EgressProxy` does the I/O. Pure parsing (CONNECT targets, ClientHello SNI, host names, public addresses): `EgressWire`. Pure policy: `EgressAdmission.decide`, and `EgressHostPolicy` in RVDomain (`EgressPolicy.swift`). Refusal bytes (status, `Proxy-Status`, `rv.egress.denied.v1` body, oracle collapse): `EgressDenialResponse`. Allowlist audit mode (pass and record a would-be block, deny if the record fails): `EgressAuditMode`. |
 | Secrets | `Secret*`, `SecretGateway*`, `SecretsConfiguration`, `VarlockSchema`, `EnvSpec`, `KeychainReader`, `KnownSecretDefaults`, `ProviderProfile` (`ProviderCatalog`, `Resources/providers`), `ProviderExpansion` | Releasing secrets and swapping placeholders for real values on the way out. Every read of a user secret goes through `SecretRelease.release(_:to:)`; rv's own Keychain items (the MCP OAuth token store) are read through `OwnedKeychain`. Box edge rules (GitHub, publish, AWS verdicts; pure tables in RVDomain): `SecretGatewayEdge`. |
 | Box logins (M3) | `AgentLogin` (`BoxAgentLogin`, `AgentLoginRecipe`, `BoxLoginStage`), `CodexChatGPTLogin`, `BoxGitAccess` (`GitHubRemote`) | Agent logins rv holds: each recipe's own sign-in, provider profile, value check and allow rules; the box files that point a CLI at the gateway; git in the box scoped to the project's GitHub remote. Pure. Research: `docs/plans/box-logins-spike.md`. |
@@ -59,7 +60,7 @@ one-shot door used by tests and the executor.
 | Peer identity | `WorkspacePeerAuthenticator`, `MacOSPeerAuthenticator`, `AuthenticatedPeer`, `WorkspacePrincipalAuthority`, `DaemonTrustVerdict` | Who is on the other end of a socket. |
 | Agent identity | `AgentInstanceRegistry`, `AgentInstanceJournal`, `AgentTurn` | Per-agent instances and their journal. |
 | Developer home | `WorkspaceDeveloperHome`, `BoxHomeStaging` | The per-workspace `$HOME`, cache and `$TMPDIR` under `~/.config/rv/workspaces/<identity>`, outside the project. Created owner-only before spawn. Seeds only a commit-identity `.gitconfig`; no host dotfiles. `BoxHomeStaging` plans the box home for an agent: an allowlist of settings, memory files, skills and MCP config, credential entries dropped, any file with a secret-shaped value left out. |
-| Shared plumbing | `FileDigest`, `ManagedSerialStore`, `RuntimeSessionLog`, `RuntimeResource*`, `ContainedEnvironmentPolicy`, `DirectHTTP` | Digests, resource grants, the contained environment. `DirectHTTP` sends one synchronous request with no cookies, cache or redirects, and returns the first status (audit forwarding, OAuth). |
+| Shared plumbing | `ManagedSerialStore`, `RuntimeSessionLog`, `RuntimeResource*`, `ContainedEnvironmentPolicy` | Resource grants, the contained environment. |
 
 About a quarter of the files are wrapped whole in `#if os(macOS)`: the
 disk image, the Seatbelt spawn, the host server and client, and peer
@@ -79,6 +80,14 @@ Seatbelt base profile in `SeatbeltProfile.swift` (the `(deny default)`
 source literal).
 Micro-VM launches refuse host-path grants (`MicroVMLaunch.prepareMicroVM`).
 Update the grants paragraph in `runtime-boundary.md`.
+
+**Give a launch something new.** A fact decided before the launch is a
+field of `LaunchSpec`, or a payload of its `Wall` or `Provenance` case when
+it only makes sense there (a deadline exists only behind Seatbelt). A value
+minted for one runtime (port, credential, leased secrets) goes in
+`LaunchBindings`. Do not add a parameter to `spawn` or
+`spawnSeatbeltProcess`. A new Seatbelt grant is another `allowing…` step
+before `denyingWorkspaceControlPaths()` in `compileSeatbeltRequest`.
 
 **Protect another workspace path a host tool runs later** (a new agent's
 hook file). Add it to `runLaterFiles` or `runLaterTrees` (and
@@ -106,7 +115,10 @@ keyed per allowlisted host in `EgressHostPolicy`; the verdict carries them and
 the client call in `WorkspaceHostClient`, and a case in
 `WorkspaceOperationAuthorization.operationClass`. Give a new op a class
 there, a row in `docs/security/box-permits.md`, and a line in
-`WorkspaceOperationAuthorizationTests`. If clients need to
+`WorkspaceOperationAuthorizationTests`. A payload struct's properties are
+the wire keys. A new field goes in that struct and, with its limit, in
+`WorkspaceControlEnvelope`, or every frame that carries it is refused; add
+its row to `WorkspaceControlFieldTests`. If clients need to
 know the host supports it, add a name to `WorkspaceControlFeature`
 (`WorkspaceControlProtocol.swift`) and advertise it.
 

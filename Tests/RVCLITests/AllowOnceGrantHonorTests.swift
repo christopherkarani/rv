@@ -155,7 +155,7 @@ struct AllowOnceGrantHonorTests {
         """
         let wire = await client.hookEvaluate(host: .grok, stdin: stdin, whenDown: .deny)
         #expect(wire == HookDaemonFallback.wire(host: .grok, failure: .connection, mode: .deny, owner: .unknown))
-        #expect(allowOnceUnlockCode(in: wire.stdout) == nil)
+        #expect(wire.stdout.contains("rv unlock") == false)
         #expect((await AllowOnceStore(baseDirectory: directory).list(now: now)).isEmpty)
 
         let store = AllowOnceStore(baseDirectory: directory)
@@ -206,7 +206,7 @@ struct AllowOnceGrantHonorTests {
         let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
         #expect(json["permission"] as? String == "deny")
         #expect(json["agent_message"] as? String == json["user_message"] as? String)
-        #expect(allowOnceUnlockCode(in: wire.stdout) == nil)
+        #expect(wire.stdout.contains("rv unlock") == false)
         #expect((await AllowOnceStore(baseDirectory: directory).list(now: now)).isEmpty)
     }
 
@@ -223,10 +223,10 @@ struct AllowOnceGrantHonorTests {
         let stdin = """
         {"hookEventName":"pre_tool_use","toolName":"run_terminal_command","toolInput":{"command":"git reset --hard"}}
         """
-        let wire = await client.hookEvaluate(host: .grok, stdin: stdin)
+        let wire = await client.hookEvaluate(host: .grok, stdin: stdin, whenDown: .deny)
         let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
         #expect(json["decision"] as? String == "deny")
-        #expect(allowOnceUnlockCode(in: wire.stdout) == nil)
+        #expect(wire.stdout.contains("rv unlock") == false)
         #expect(json["next"] == nil)
         #expect((await AllowOnceStore(baseDirectory: directory).list(now: now)).isEmpty)
     }
@@ -244,10 +244,10 @@ struct AllowOnceGrantHonorTests {
         let stdin = """
         {"hookEventName":"pre_tool_use","cwd":"/tmp/ws","toolName":"run_terminal_command","toolInput":{"command":"git reset --hard"}}
         """
-        let wire = await client.hookEvaluate(host: .grok, stdin: stdin)
+        let wire = await client.hookEvaluate(host: .grok, stdin: stdin, whenDown: .deny)
         let json = try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
         #expect(json["decision"] as? String == "deny")
-        #expect(allowOnceUnlockCode(in: wire.stdout) == nil)
+        #expect(wire.stdout.contains("rv unlock") == false)
         #expect(json["next"] == nil)
         #expect((await AllowOnceStore(baseDirectory: directory).list(now: now)).isEmpty)
     }

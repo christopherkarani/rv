@@ -5,6 +5,7 @@ import RVDomain
 import Testing
 @testable import RVIsolation
 @testable import RVPolicy
+@testable import RVIsolationCore
 
 private func preparedSupervisor(_ tree: ContainmentTree) throws -> WorkspaceSessionSupervisor {
     try WorkspaceSessionSupervisor.open(
@@ -37,7 +38,7 @@ private func preparedDefinition(
     keychain: [RuntimeResourceProfile.KeychainEntry] = []
 ) -> AgentDefinition {
     AgentDefinition(
-        id: AgentDefinitionID(rawValue: id),
+        id: AgentDefinitionID(unchecked: id),
         displayName: "Prepared agent",
         blurb: "",
         executableRequirement: requirement,
@@ -697,7 +698,7 @@ struct PreparedWorkspaceLaunchTests {
         // Mutate every source: proposal argv, definition source, live host
         // state, and the selection value itself.
         argv.append("three")
-        var changed = preparedDefinition(target: "/bin/false", projects: [tree.workspaceURL.path])
+        let changed = preparedDefinition(target: "/bin/false", projects: [tree.workspaceURL.path])
         _ = changed
         let liveChanged = preparedNamedSelection(
             preparedDefinition(target: "/bin/false", projects: [tree.workspaceURL.path])

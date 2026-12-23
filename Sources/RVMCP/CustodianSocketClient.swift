@@ -1,6 +1,7 @@
 #if os(Linux)
 import Foundation
 import Glibc
+import RVDomain
 import RVIsolation
 import Synchronization
 
@@ -27,16 +28,19 @@ public struct MCPCustodianTerminal: Sendable {
 
     /// The terminal at `path`, or nil when it cannot be opened.
     static func terminal(at path: String) -> MCPCustodianTerminal? {
-        let probe = open(path, O_RDWR | O_NOCTTY | O_CLOEXEC)
+        // unsafe: C calls on a descriptor this closure opened and closes. Strings pass as C strings that live
+        // for the call; tcgetattr/tcsetattr/read get pointers to locals (`original`, `quiet`, one `byte`);
+        // write is given the strlen of the C string it was handed.
+        let probe = unsafe open(path, O_RDWR | O_NOCTTY | O_CLOEXEC)
         guard probe >= 0 else { return nil }
         close(probe)
         return MCPCustodianTerminal(
             ask: { text, secret in
-                let fd = open(path, O_RDWR | O_NOCTTY | O_CLOEXEC)
+                let fd = unsafe open(path, O_RDWR | O_NOCTTY | O_CLOEXEC)
                 guard fd >= 0 else { return nil }
                 defer { close(fd) }
                 var original = termios()
-                guard tcgetattr(fd, &original) == 0 else { return nil }
+                guard unsafe tcgetattr(fd, &original) == 0 else { return nil }
                 // Echo goes off before the prompt appears, so nothing typed
                 // once the prompt is visible is ever shown; what was typed
                 // before it is discarded (TCSAFLUSH). The interrupt keys
@@ -48,13 +52,17 @@ public struct MCPCustodianTerminal: Sendable {
                     quiet.c_lflag &= ~tcflag_t(ECHO)
                     quiet.c_lflag |= tcflag_t(ECHONL)
                 }
-                guard tcsetattr(fd, TCSAFLUSH, &quiet) == 0 else { return nil }
-                defer { _ = tcsetattr(fd, TCSAFLUSH, &original) }
-                _ = text.withCString { write(fd, $0, strlen($0)) }
+                guard unsafe tcsetattr(fd, TCSAFLUSH, &quiet) == 0 else { return nil }
+                defer { _ = unsafe tcsetattr(fd, TCSAFLUSH, &original) }
+                _ = text.withCString { unsafe write(fd, $0, strlen($0)) }
                 var bytes: [UInt8] = []
                 var byte: UInt8 = 0
                 while true {
-                    let count = read(fd, &byte, 1)
+                    // unsafe: C calls on a descriptor this closure opened and closes. Strings pass as C
+                    // strings that live for the call; tcgetattr/tcsetattr/read get pointers to locals
+                    // (`original`, `quiet`, one `byte`); write is given the strlen of the C string it was
+                    // handed.
+                    let count = unsafe read(fd, &byte, 1)
                     if count < 0, errno == EINTR { continue }
                     guard count == 1 else { return nil }
                     if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") { break }
@@ -66,10 +74,13 @@ public struct MCPCustodianTerminal: Sendable {
                 return String(decoding: bytes, as: UTF8.self)
             },
             show: { text in
-                let fd = open(path, O_WRONLY | O_NOCTTY | O_CLOEXEC)
+                // unsafe: C calls on a descriptor this closure opened and closes. Strings pass as C strings
+                // that live for the call; tcgetattr/tcsetattr/read get pointers to locals (`original`,
+                // `quiet`, one `byte`); write is given the strlen of the C string it was handed.
+                let fd = unsafe open(path, O_WRONLY | O_NOCTTY | O_CLOEXEC)
                 guard fd >= 0 else { return }
                 defer { close(fd) }
-                _ = (text + "\n").withCString { write(fd, $0, strlen($0)) }
+                _ = (text + "\n").withCString { unsafe write(fd, $0, strlen($0)) }
             })
     }
 }
@@ -113,8 +124,7 @@ public final class MCPCustodianSocketClient: Sendable {
     }
 
     static func accountUID(_ name: String) -> uid_t? {
-        guard let entry = getpwnam(name) else { return nil }
-        return entry.pointee.pw_uid
+        UserRecord(named: name).map { uid_t($0.uid) }
     }
 
     /// Whether a custodian is installed on this host: its socket is there,
@@ -123,8 +133,10 @@ public final class MCPCustodianSocketClient: Sendable {
     /// `unavailable`, never a reason to fall back to a key file.
     public var isInstalled: Bool {
         var info = stat()
-        if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { return true }
-        return lstat(installedBinary, &info) == 0
+        // unsafe: lstat gets the path as a C string and a pointer to the local `info`, both live for the
+        // call.
+        if unsafe lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { return true }
+        return unsafe lstat(installedBinary, &info) == 0
     }
 
     /// A connected stream socket whose peer is `uid`, or -1.
@@ -133,18 +145,21 @@ public final class MCPCustodianSocketClient: Sendable {
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return -1 }
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        // unsafe: sun_path is filled from `bytes`, checked shorter than sun_path above. The sockaddr_un is
+        // rebound to sockaddr only for connect, with its own size; setsockopt reads the local `limit`, `size`
+        // bytes.
+        withUnsafeMutableBytes(of: &address.sun_path) { unsafe $0.copyBytes(from: bytes) }
         let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue), 0)
         guard fd >= 0 else { return -1 }
         var limit = timeval(tv_sec: timeout, tv_usec: 0)
         let size = socklen_t(MemoryLayout<timeval>.size)
         let connected = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+            unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                unsafe Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
             }
         }
-        guard connected, setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, size) == 0,
-            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, size) == 0, MCPCustodianPeer(socket: fd)?.uid == uid
+        guard connected, unsafe setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, size) == 0,
+            unsafe setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, size) == 0, MCPCustodianPeer(socket: fd)?.uid == uid
         else {
             close(fd)
             return -1
@@ -259,10 +274,10 @@ public final class MCPCustodianSocketClient: Sendable {
             if case .beginFreshAuth = request { asked = .status }
             var response = exchange(.key(scope: scope, request: asked))
             if case .presenceRequired? = response {
-                switch provePresence(reason: "rv: your login password is needed to sign this", terminal: terminal()) {
+                switch provePresence(reason: "rv needs your login password to sign this.", terminal: terminal()) {
                 case .proved: response = exchange(.key(scope: scope, request: asked))
                 case .refused(let why):
-                    FileHandle.standardError.write(Data("rv: nothing was signed: \(why)\n".utf8))
+                    FileHandle.standardError.write(Data("✕ Nothing was signed: \(why).\n".utf8))
                     return nil
                 }
             }

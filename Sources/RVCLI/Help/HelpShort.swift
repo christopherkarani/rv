@@ -1,5 +1,7 @@
 import RVDomain
+import RVPolicy
 import RVPresentation
+import RVService
 import Foundation
 
 /// rv help, round two (Chris, 2026-12-11): each front-door word's own page
@@ -31,7 +33,9 @@ enum HelpShort {
         case .keys:
             Spec(word: "keys", blurb: "Keys your agents use but never see", jobs: [
                 ("Keep the key you just copied", "rv keys add"),
-                ("Stop agents using Stripe", "rv keys forget STRIPE_KEY"),
+                ("Get one from Stripe and keep it", "rv keys add stripe"),
+                ("See what agents can do with it", "rv keys stripe"),
+                ("Bring in the keys in your .env files", "rv keys find"),
                 ("Sign in to GitHub instead of a key", "rv auth github login"),
             ])
         case .log:
@@ -45,16 +49,19 @@ enum HelpShort {
                 ("Ask about a command", "rv why 'git reset --hard'"),
             ])
         case .protect:
-            Spec(word: "protect", blurb: "Rules for a tool, or one in your own words", jobs: [
+            Spec(word: "protect", blurb: "What rv guards: tools, and rules in your own words", jobs: [
+                ("See what's protected", "rv protect"),
                 ("Never let terraform destroy", "rv protect terraform"),
                 ("A rule in your words", "rv protect \"never force-push to main\""),
                 ("Turn a tool's rules off", "rv protect redis off"),
             ])
         case .mcp:
             Spec(word: "mcp", blurb: "MCP servers, through rv", jobs: [
-                ("Bring in the servers your apps have", "rv mcp add"),
-                ("See every server", "rv mcp"),
-                ("Put an app back as it was", "rv mcp remove cursor"),
+                ("See what your agents use", "rv mcp"),
+                ("Add one by name, or copy it first", "rv mcp add linear"),
+                ("Take one away", "rv mcp remove linear"),
+                ("Turn one off for an app", "rv mcp playwright off codex"),
+                ("Sign in again, and fix what can't start", "rv mcp fix"),
             ])
         case .doctor:
             Spec(word: "doctor", blurb: "Check rv, and fix what it can", jobs: [
@@ -71,9 +78,58 @@ enum HelpShort {
                 ("Pause for ten minutes", "rv pause 10m"),
                 ("End the pause", "rv pause --end"),
             ])
+        case .observe:
+            Spec(word: "observe", blurb: "Let everything run, and log what rv would stop", jobs: [
+                ("Start observing", "rv observe on"),
+                ("See the would-stops", "rv observe"),
+                ("Guard again", "rv observe off"),
+            ])
+        case .analytics:
+            Spec(word: "analytics", blurb: "Turn rv's anonymized usage counts off or on", jobs: [
+                ("See if it's on", "rv analytics"),
+                ("Opt out", "rv analytics off"),
+                ("Turn it back on", "rv analytics on"),
+            ])
+        case .hooks:
+            Spec(word: "hooks", blurb: "See each agent's hook, and turn stopping on or off", jobs: [
+                ("Every agent", "rv hooks"),
+                ("Only watch one for a while", "rv hooks codex watch 30m"),
+                ("Stop again", "rv hooks codex on"),
+            ])
+        case .auto:
+            Spec(word: "auto", blurb: "Let rv's on-device model also stop risky commands", jobs: [
+                ("Turn it on", "rv auto on"),
+                ("See what it stopped", "rv auto"),
+                ("Turn it off", "rv auto off"),
+            ])
+        case .usage:
+            Spec(word: "usage", blurb: "See what your agents spent today, and draw a daily line", jobs: [
+                ("Draw a line", "rv usage 20 a day"),
+                ("See today", "rv usage"),
+                ("Raise it once", "rv usage +10 today"),
+            ])
         case .try:
             Spec(word: "try", blurb: "Watch rv stop a fake agent, in 30 seconds", jobs: [("Try it", "rv try")])
-        // uninstall keeps its full page: no pasteable teardown.
+        case .test:
+            Spec(word: "test", blurb: "The verdict and the rule for a command, in one screen", jobs: [
+                ("Would rv stop this?", "rv test 'git reset --hard'"),
+                ("Every step rv took", "rv test --explain 'rm -rf /tmp/x'"),
+            ])
+        case .term:
+            Spec(word: "term", blurb: "Your agents live: what needs you, what ran, what rv stopped", jobs: [
+                ("Open the glance", "rv term"),
+                ("The newest box run", "rv term box"),
+                ("One frame, then exit", "rv term --once"),
+            ])
+        case .setup:
+            Spec(word: "setup", blurb: "Wire your agents to rv", jobs: [
+                ("Set up this machine", "rv setup"),
+                ("See what it would write first", "rv setup --dry-run"),
+                ("Keep the keys your agents can read", "rv setup keys"),
+            ])
+        // No jobs: uninstall's page shows no pasteable teardown.
+        case .uninstall:
+            Spec(word: "uninstall", blurb: "Remove rv from this machine", jobs: [])
         default:
             nil
         }
@@ -113,10 +169,13 @@ enum HelpStandingProbe {
         let pathEntries = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         let agents = StatusRun.wiredAgents(
             home: home, paths: OwnedPaths(home: home), pathEntries: pathEntries, fileManager: .default)
-        return standing(agents: agents.count)
+        // `wiredAgents` shows every agent watched while `rv observe on` holds.
+        let observing = agents.isEmpty == false && ObservingState.current(home: home).everything
+        return standing(agents: agents.count, observing: observing)
     }
 
-    static func standing(agents: Int) -> HelpStanding {
-        agents > 0 ? .covered(agents: agents) : .notSetUp(start: "\(CommandVocabulary.program) claude")
+    static func standing(agents: Int, observing: Bool = false) -> HelpStanding {
+        guard agents > 0 else { return .notSetUp(start: "\(CommandVocabulary.program) claude") }
+        return observing ? .observing(agents: agents) : .covered(agents: agents)
     }
 }

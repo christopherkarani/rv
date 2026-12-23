@@ -28,7 +28,7 @@ struct HostAskHookTests {
         } else if host == .cursor {
             #expect(json["permission"] as? String == "deny")
             #expect(json["agent_message"] as? String != json["user_message"] as? String)
-            #expect((json["agent_message"] as? String)?.hasPrefix("rv stopped this") == true)
+            #expect((json["agent_message"] as? String)?.hasSuffix("in their own terminal.") == true)
         } else if host == .claude {
             let specific = json["hookSpecificOutput"] as? [String: Any]
             #expect(specific?["permissionDecision"] as? String == "deny")
@@ -114,7 +114,7 @@ struct HostAskHookTests {
         #expect(wire.exitCode == 0)
         #expect(hasOwnerStep(wire.stdout))
         let text = json["reason"] as? String ?? ""
-        #expect(text.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
+        #expect(text.hasPrefix("✕ rv stopped this · destroys uncommitted changes\n"))
         #expect(text.contains("Terminal") == false)
     }
 
@@ -129,7 +129,7 @@ struct HostAskHookTests {
         )
         #expect(json["decision"] as? String == "deny")
         #expect(json["rule"] as? String == "core.secrets/env-exfil")
-        #expect(wire.stdout.contains(approveInRVLine()) == false)
+        #expect(wire.stdout.contains("approve it in RV") == false)
         #expect((wire.stdout.contains("rv allow-once") || wire.stdout.contains("rv unlock")) == false)
         #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
         #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
@@ -160,7 +160,7 @@ struct HostAskHookTests {
             JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
         )
         #expect(json["decision"] as? String == "deny")
-        #expect(wire.stdout.contains(approveInRVLine()) == false)
+        #expect(wire.stdout.contains("approve it in RV") == false)
         #expect((wire.stdout.contains("rv allow-once") || wire.stdout.contains("rv unlock")) == false)
         #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
         #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)

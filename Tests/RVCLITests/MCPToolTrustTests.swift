@@ -87,7 +87,7 @@ struct MCPToolTrustTests {
         #expect(review.contains(#""readOnlyHint":true"#))
         #expect(review.contains(#""vendor":"x""#))
         #expect(review.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x202E || $0.value == 0xE0041 } == false)
-        #expect(MCPRun.reviewConceals(review) == false)
+        #expect(MCPReview.reviewConceals(review) == false)
         #expect(try store.load().get() == ["github": ["push": MCPToolPinStore.hash(rich)]])
     }
 
@@ -106,7 +106,7 @@ struct MCPToolTrustTests {
         let review = shown.withLock { $0 }
         let hiding: Set<UInt32> = [0x09, 0x1B, 0x202E, 0x2028, 0xE0041]
         #expect(review.unicodeScalars.contains { hiding.contains($0.value) } == false)
-        #expect(MCPRun.reviewConceals(review) == false)
+        #expect(MCPReview.reviewConceals(review) == false)
         let schema = try #require(review.split(separator: "\n").first { $0.hasPrefix("    inputSchema: ") })
         for escape in ["\\t", "\\u202e", "\\u001b", "\\u2028", "\\udb40\\udc41"] {
             #expect(schema.contains(escape), "\(escape) missing from \(schema)")

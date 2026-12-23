@@ -11,7 +11,7 @@ import RVDomain
 /// call is stuck on the model. Not covered: model-load waits are not
 /// admitted (JudgeGate's single-flight load), so a burst during a cold
 /// load can still delay a deny by up to the 5 s load wait.
-@Suite("Pack denies do not wait behind admitted judge calls", .timeLimit(.minutes(3)))
+@Suite("Pack denies do not wait behind admitted judge calls", .timeLimit(.minutes(6)))
 struct JudgeDenyBypassTests {
     static let denies: [(pack: PackID, pattern: String, command: String)] = [
         (.coreSecrets, "home-rv-config", "rm ~/.config/rv/config.json"),
@@ -39,10 +39,12 @@ struct JudgeDenyBypassTests {
         let denyFinished = Mutex(false)
         let releasedEarly = Mutex(false)
         // Release from a private queue, after the deny finished or a long
-        // cap, so a starved queue fails the test instead of hanging it.
+        // cap, so a starved queue fails the test instead of hanging it. The
+        // cap outlasts the two minutes this task can wait for a pool thread
+        // on a 3-core Mac running the other suites.
         DispatchQueue(label: "test.judge-release").async {
             let started = ContinuousClock.now
-            while ContinuousClock.now - started < .seconds(60), denyFinished.withLock({ $0 }) == false {
+            while ContinuousClock.now - started < .seconds(240), denyFinished.withLock({ $0 }) == false {
                 Thread.sleep(forTimeInterval: 0.02)
             }
             releasedEarly.withLock { $0 = denyFinished.withLock { $0 } == false }

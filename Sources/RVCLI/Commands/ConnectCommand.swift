@@ -9,9 +9,11 @@ import Foundation
 import FoundationNetworking
 #endif
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVIsolationCore
 
 /// `rv connect [<console url>]`: device-code sign-in, then forwarding.
 ///
@@ -41,10 +43,10 @@ struct ConnectLink: AsyncParsableCommand {
         let command = CommandVocabulary.Command.connect.rawValue
         let ctx = CommandContext.current(command: command, json: false, robot: false, plain: true, noColor: true)
         guard LoosenRoute.isOwnerTerminal() else {
-            try ctx.fail("rv \(command): \(OwnerGateRefusal.ttyRequired.text(subject: .allowlistEntry))\n", exitCode: OwnerGateRefusal.ttyRequired.exitCode)
+            try ctx.fail(OwnerGateRefusal.ttyRequired.message(command: command, subject: .allowlistEntry), exitCode: OwnerGateRefusal.ttyRequired.exitCode)
         }
         guard format.json == false, format.robot == false else {
-            try ctx.fail("rv \(command): \(OwnerGateRefusal.robotRefused.text(subject: .allowlistEntry))\n", exitCode: OwnerGateRefusal.robotRefused.exitCode)
+            try ctx.fail(OwnerGateRefusal.robotRefused.message(command: command, subject: .allowlistEntry), exitCode: OwnerGateRefusal.robotRefused.exitCode)
         }
         let home = try ctx.requireHome()
         let configDirectory = RVPolicyPaths.configDirectory(home: home)
@@ -53,24 +55,25 @@ struct ConnectLink: AsyncParsableCommand {
         switch ConnectRun.Console.choose(
             typed: console, environment: CLIProcess.environment(), previous: ConsoleConnection.load(configDirectory)?.console)
         {
-        case .failure(let failure): try ctx.fail("rv \(command): \(failure.message)\n")
+        case .failure(let failure): try ctx.failError(failure.message)
         case .success(let chosen): target = chosen
         }
         guard let device = ConnectRun.deviceName(hostName: ProcessInfo.processInfo.hostName) else {
-            try ctx.fail("rv \(command): this machine's host name is not one the console accepts; set one in System Settings > General > Sharing\n")
+            try ctx.failError("This machine's host name is not one the console accepts; set one in System Settings > General > Sharing")
         }
         let homeURL = URL(fileURLWithPath: home.rawValue, isDirectory: true)
         if let failure = ConnectFlow.precheck(console: target, home: homeURL, secrets: secrets) {
-            try ctx.fail("rv \(command): \(failure.message)\n")
+            try ctx.failError(failure.message)
         }
         let io = ConnectFlow.IO.live(animate: CLIProcess.stdoutIsTTY())
         let grant: ConnectRun.Grant
         switch ConnectFlow.authorize(console: target, deviceName: device, io: io) {
-        case .failure(let failure): try ctx.fail("rv \(command): \(failure.message)\n")
+        case .failure(let failure):
+            try ctx.failError(failure.message, label: "Check your network, then try again:", commands: ["rv connect"])
         case .success(let granted): grant = granted
         }
         guard let userName = AuditForwardInstall.accountName() else {
-            try ctx.fail("rv \(command): could not read the account name from the passwd entry\n")
+            try ctx.failError("Could not read the account name from the passwd entry")
         }
         let plan = AuditForwardInstall.Plan(
             home: homeURL, rvExecutable: MCPExecutable.currentPath(), userID: getuid(), userName: userName,
@@ -304,7 +307,7 @@ enum ConnectFlow {
         return SecretsRun.set(
             name: ConnectRun.tokenSecret, value: value, definition: existing ? nil : .environment, agents: [],
             description: existing ? nil : "rv Console ingest token for this machine (rv connect)",
-            environment: secrets
+            environment: secrets, by: .unasked(.keyCommand)
         ).map { _ in () }
     }
 

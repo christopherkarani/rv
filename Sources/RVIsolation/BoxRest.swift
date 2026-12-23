@@ -10,6 +10,11 @@
 /// - the guest's programs used under ``busyShareOfCore`` of one core over
 ///   the readings taken in that time (a test run or build with no output).
 ///
+/// It never rests while an agent in it waits on no person
+/// (``waitsForPerson(terminal:typed:command:)``): a print run or a piped one
+/// can sit as quietly on a timer (`sleep 600`, then check the deploy), a
+/// paused guest's timers stop, and nobody is there to press a key.
+///
 /// Anything that cannot be read (no reading, a counter that went back)
 /// keeps the box awake: resting is a saving, never a risk to work.
 ///
@@ -43,6 +48,8 @@ package enum BoxRest {
     package struct Look: Equatable, Sendable {
         /// Agents in the box (attached or stepped away).
         package var agents: Int
+        /// Those of them that wait on no person.
+        package var unattended: Int
         /// A VM is up and not starting, stopping or already resting.
         package var awake: Bool
         /// The last key, output or port byte, on the holder's clock.
@@ -50,8 +57,9 @@ package enum BoxRest {
         /// CPU readings, oldest first.
         package var readings: [CPUReading]
 
-        package init(agents: Int, awake: Bool, lastActivity: Double, readings: [CPUReading]) {
+        package init(agents: Int, unattended: Int, awake: Bool, lastActivity: Double, readings: [CPUReading]) {
             self.agents = agents
+            self.unattended = unattended
             self.awake = awake
             self.lastActivity = lastActivity
             self.readings = readings
@@ -60,7 +68,9 @@ package enum BoxRest {
 
     /// Whether the box rests now.
     package static func shouldRest(_ look: Look, now: Double) -> Bool {
-        guard look.agents > 0, look.awake, now - look.lastActivity >= quietSeconds else { return false }
+        guard look.agents > 0, look.unattended == 0, look.awake, now - look.lastActivity >= quietSeconds else {
+            return false
+        }
         // Only readings taken after the last activity speak for the quiet.
         let quiet = look.readings.filter { $0.at >= look.lastActivity && $0.at <= now }
         guard let first = quiet.first, let last = quiet.last else { return false }
@@ -72,6 +82,27 @@ package enum BoxRest {
         }
         let used = Double(last.usedMicros - first.usedMicros) / 1_000_000
         return used / window < busyShareOfCore
+    }
+
+    /// Whether an agent's run, once quiet, waits on the person at its
+    /// terminal, who wakes the box by typing. Not one with no terminal, not
+    /// one that prints its answer and ends, and not one whose terminal never
+    /// sent a byte (`typed`): an agent's screen asks the terminal about
+    /// itself as it opens, a program that only prints does not.
+    package static func waitsForPerson(terminal: Bool, typed: Bool, command: [String]) -> Bool {
+        terminal && typed && printsAndEnds(command) == false
+    }
+
+    /// `claude -p`, `pi -p`, `codex exec`, `opencode run`: the runs rv's
+    /// start row treats the same way (`BoxPrintRun` in RVCLI).
+    static func printsAndEnds(_ command: [String]) -> Bool {
+        let words = command.dropFirst()
+        switch command.first?.split(separator: "/").last {
+        case "claude", "pi": return words.contains { $0 == "-p" || $0 == "--print" }
+        case "codex": return words.first == "exec" || words.first == "e"
+        case "opencode": return words.first == "run"
+        default: return false
+        }
     }
 
     /// The readings worth keeping: those inside the longest window a
@@ -101,7 +132,7 @@ extension BoxRest {
     /// must not wake the box. Anything that changes the tree wakes it.
     package static func answersFromCache(_ verb: BoxTurnVerb) -> Bool {
         switch verb {
-        case .list, .now, .log, .runs, .diff, .stat, .preview: true
+        case .list, .now, .log, .runs, .steps, .diff, .stat, .preview: true
         case .undo, .start, .restore, .rewind, .redo: false
         }
     }

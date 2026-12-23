@@ -4,7 +4,8 @@ import RVDomain
 import Testing
 
 /// B5: rv notices the third try. From the third stop of one rule in a row
-/// in one session, the stop carries one calm `again` line before `who`.
+/// in one session, the stop carries one calm `Again:` line before the
+/// agent's sentence.
 struct StopStreakTests {
     private static let rule = RuleID(pack: .coreGit, pattern: "reset-hard")
     private static let deny = EvaluationResult(outcome: .deny(
@@ -28,13 +29,13 @@ struct StopStreakTests {
     @Test func thirdStop_saysSoCalmlyBeforeWho() throws {
         let text = try #require(Self.text(streak: 3))
         let lines = text.split(separator: "\n").map(String.init)
-        // The card: headline, the agent's first line, then the note.
-        #expect(lines[2] == "Again:   3 tries stopped by this rule. Rephrasing won't get through.")
-        #expect(text.contains("\nYou:     "))
-        #expect(try #require(Self.text(streak: 7)).contains("Again:   7 tries stopped by this rule."))
+        // The card: headline, command, then the note, then the sentence.
+        #expect(lines[2] == "Again: 3 tries stopped by this rule. Rephrasing won't get through.")
+        #expect(lines.last?.hasPrefix("Don't retry it") == true)
+        #expect(try #require(Self.text(streak: 7)).contains("Again: 7 tries stopped by this rule."))
     }
 
-    /// Acceptance: still one instruction, the rule id, and no way past.
+    /// Acceptance: still one instruction, and no way past.
     @Test(arguments: [
         deny,
         EvaluationResult(outcome: .indeterminate(.selfProtection)),
@@ -42,11 +43,8 @@ struct StopStreakTests {
     ])
     func noteAddsNoSecondInstruction(_ result: EvaluationResult) throws {
         let text = try #require(Self.text(streak: 3, result: result, command: "rv uninstall"))
-        // A rule's stop is a card (one `You:` line); an unfinished check
-        // keeps one `who` line.
-        let steps = text.components(separatedBy: "\nwho ").count + text.components(separatedBy: "\nYou:  ").count
-        #expect(steps == 3)
-        #expect(text.contains("\nagain ") || text.contains("\nAgain:  "))
+        #expect(text.components(separatedBy: "Don't retry").count == 2)
+        #expect(text.contains("\nAgain: "))
         let again = try #require(text.split(separator: "\n").first { $0.lowercased().hasPrefix("again") })
         #expect(again.contains("rv ") == false)
         #expect(again.contains("allow-once") == false && again.contains("unlock") == false)
@@ -57,7 +55,7 @@ struct StopStreakTests {
             path: FileToolPath(rawValue: "/Users/c/.ssh/id_ed25519"),
             deny: Deny(ruleID: RuleID(pack: .coreSecrets, pattern: "ssh-key"), reason: "x"),
             voice: StopVoice(owner: .unknown, streak: 4))
-        #expect(text.contains("\nAgain:   4 tries stopped by this rule."))
+        #expect(text.contains("\nAgain: 4 tries stopped by this rule."))
     }
 
     // MARK: - Counting through the hook door

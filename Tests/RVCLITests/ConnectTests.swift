@@ -13,6 +13,7 @@ import RVIsolation
 import Synchronization
 import Testing
 @testable import RVCLI
+import RVIsolationCore
 
 /// A console that answers rv connect's two endpoints from a script.
 final class FakeConsole: @unchecked Sendable {
@@ -206,7 +207,7 @@ struct ConnectTests {
               ✓ Connected to Acme as chris-mbp
               ● events flowing, every 5 min
 
-              → rv connect status   last sent, lag, errors
+              > rv connect status   last sent, lag, errors
 
             """)
 
@@ -254,8 +255,9 @@ struct ConnectTests {
         }
         let sent = ConnectFlow.forwardOnce(
             ingest: console.ingest, configDirectory: fixture.directory, secrets: secrets, hostName: "chris-mbp", transport: transport)
-        // The three calls, and the audit event that defining RV_CONSOLE_TOKEN wrote.
-        #expect(sent == .success("forwarded 4 events in 1 batch to https://console.example.com/api/v1/ingest\n"))
+        // The three calls, and what storing RV_CONSOLE_TOKEN wrote: its
+        // definition, then its new value.
+        #expect(sent == .success("forwarded 5 events in 1 batch to https://console.example.com/api/v1/ingest\n"))
         #expect(headers.withLock { $0 } == ["Authorization": "Bearer rvc_second"])
         #expect(bodies.withLock { $0 }.allSatisfy { String(decoding: $0, as: UTF8.self).contains("rvc_") == false })
 
@@ -267,7 +269,7 @@ struct ConnectTests {
         let lastSent = try #require(report.destinations.first?.status?.lastSentAt)
         #expect(report.text(now: lastSent.addingTimeInterval(180)) == """
             ◆ Connected to Acme as chris-mbp · console.example.com
-              ✓ last sent 3 min ago (4 events)
+              ✓ last sent 3 min ago (5 events)
               ✓ lag none, nothing waiting
               ✓ no errors
 
@@ -304,7 +306,7 @@ struct ConnectTests {
               ✕ lag 2 events waiting, oldest 1 h ago
               ✕ last error 4 min ago: header secret RV_CONSOLE_TOKEN: not found
               ✕ not scheduled: the forward LaunchAgent is missing
-              → rv connect   sign this machine in again
+              > rv connect   sign this machine in again
 
             """)
         #expect(report.robot.destinations.first?.waiting == 2)
@@ -313,7 +315,7 @@ struct ConnectTests {
         defer { empty.tearDown() }
         #expect(ConnectStatusReport.read(configDirectory: empty.directory, scheduled: nil).text(now: now) == """
             ◆ Not connected to a console
-              → rv connect   link this machine with a code
+              > rv connect   link this machine with a code
 
             """)
     }

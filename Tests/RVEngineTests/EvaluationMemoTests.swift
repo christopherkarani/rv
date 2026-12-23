@@ -19,7 +19,7 @@ struct EvaluationMemoTests {
 
     @Test func aSpentBudgetIsNeverRemembered() throws {
         var memo = EvaluationMemo()
-        let spent = try door("git status", budget: PatternBudget(totalCPU: .zero), memo: &memo)
+        let spent = try door("git status", budget: PatternBudget(totalWork: 0), memo: &memo)
         #expect(spent.decision == .indeterminate(.budgetExhausted))
         #expect(memo.packScans.isEmpty)
         let fresh = try door("git status", memo: &memo)

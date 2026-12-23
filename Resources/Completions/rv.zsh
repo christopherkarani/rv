@@ -14,10 +14,14 @@ _rv() {
     'test:Evaluate a command'
     'try:Watch rv stop a fake agent in a throwaway repo'
     'term:Watch what rv is doing, full screen'
-    'wait:Wait for the answer to a stop'
     'why:Why rv stopped a command, or let it run'
     'undo:Restore what a reset or delete removed'
+    'review:Have Opus 5.5 review a box finished code'
     'pause:Pause rv for a while (owner only)'
+    'observe:Let everything run, log would-stops (owner only)'
+    'analytics:Turn anonymized usage counts off or on'
+    'auto:On-device model also stops risky commands'
+    'usage:What agents spent today; a daily line'
     'explain:Explain a decision'
     'check:Check a plan before an agent runs it'
     'prompt:One glyph for your shell prompt'
@@ -28,14 +32,13 @@ _rv() {
     'policy:Typed rules'
     'rule:Plain English in, a tested rule out'
     'scan:Session forensics'
-    'unlock:Run a stopped command once, with its code'
-    'allow-once:Mint and redeem single-use unlock codes'
     'allowlist:Manage permanent user-layer exceptions'
     'service:Service status'
     'hook:Host hook child'
     'setup:Install hooks'
     'init:Generate a runtime resource profile'
     'uninstall:Remove rv-owned files'
+    'upgrade:Get the newest rv, rehearsed on your last 7 days'
     'doctor:Read-only health'
     'safety:Show or set normal or strict'
     'proposals:Approve or decline loosen proposals'
@@ -43,6 +46,8 @@ _rv() {
     'log:What rv stopped or would stop'
     'guard:Guard an agent (host mode block)'
     'watch:Watch an agent (host mode observe)'
+    'hooks:Each agent, its hook, and on, watch or off'
+    'agents:Same as rv hooks'
     'host:Per-host mode: block, observe, or off'
     'audit:Unified audit trail'
     'keep:Keep the key on your clipboard'
@@ -71,11 +76,6 @@ _rv() {
           local -a ws
           ws=('start:Start or attach' 'attach:Attach until stdin closes' 'status:Show the live host' 'close:Close the workspace')
           _describe -t commands 'workspace' ws
-          ;;
-        unlock|allow-once)
-          local -a ao
-          ao=('mint:Mint a code' 'list:List rows' 'clear:Clear rows')
-          _describe -t commands 'allow-once' ao
           ;;
         allowlist)
           local -a al

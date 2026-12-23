@@ -1,3 +1,4 @@
+import RVTestLaws
 import Testing
 import RVDomain
 import RVEngine
@@ -35,7 +36,7 @@ struct GrantKeyFreezeTests {
             "]", "(", "=", "-", "--", "commit", "-m", "checkout", "--", ".", "find", "-delete", "xargs", "\u{00A0}",
             "é", "\r\n",
         ]
-        var random = FuzzRandom(seed: 0x6EA7_0001)
+        var random = SplitMix64(seed: 0x6EA7_0001)
         var out: [String] = []
         out.reserveCapacity(20_000)
         for _ in 0..<20_000 {

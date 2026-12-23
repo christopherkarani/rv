@@ -77,13 +77,13 @@ public struct PolicyRevision: Sendable, Equatable, Codable {
     }
 
     /// Verified-record convenience: metadata is derived from the document,
-    /// which is already parsed. Only the recorded time is new.
-    public init(revision: Int, toml: String, document: PolicyDocument) {
+    /// which is already parsed.
+    public init(revision: Int, toml: String, document: PolicyDocument, recordedAt: Date) {
         self.init(
             revision: revision,
             hash: PolicyRevisionIdentity.hash(document),
             ruleCount: document.rules.count,
-            recordedAt: Date(),
+            recordedAt: recordedAt,
             toml: toml,
             document: document
         )
@@ -128,70 +128,6 @@ public struct PolicyRevision: Sendable, Equatable, Codable {
     }
 }
 
-/// Order-independent policy identity, mirroring OpenShell's
-/// `canonical_rule_bytes` + `deterministic_policy_hash`. Rules are encoded to a
-/// canonical string each, then sorted, so rule order never changes the hash.
-/// `english` is provenance, not a matcher, and is excluded.
-public enum PolicyRevisionIdentity {
-    public static func hash(_ document: PolicyDocument) -> String {
-        RVDigest.sha256Hex(canonicalBytes(document))
-    }
-
-    public static func canonicalBytes(_ document: PolicyDocument) -> [UInt8] {
-        var bytes: [UInt8] = []
-        func field(_ text: String) {
-            bytes.append(contentsOf: text.utf8)
-            bytes.append(0)
-        }
-        field("rv.policy.v1")
-        field(String(document.schemaVersion))
-        for rule in document.rules.map(canonicalRule).sorted() {
-            field(rule)
-        }
-        field(document.safetyLevel?.rawValue ?? "-")
-        for path in document.allowPaths.sorted() {
-            field(path)
-        }
-        return bytes
-    }
-
-    /// A rule with an end adds it, so a permanent rule hashes as before.
-    public static func canonicalRule(_ rule: PolicyDocumentRule) -> String {
-        let base = "\(rule.id.rawValue)\u{0}\(rule.verdict.rawValue)\u{0}\(canonicalPredicate(rule.predicate))"
-        guard let expiresAt = rule.expiresAt else { return base }
-        return base + "\u{0}expires:\(Int64(expiresAt.timeIntervalSince1970))"
-    }
-
-    public static func canonicalPredicate(_ predicate: PolicyPredicate) -> String {
-        switch predicate {
-        case .gitPush(let force, let branch):
-            let forceText: String
-            switch force {
-            case .any:
-                forceText = "any"
-            case .exactly(let value):
-                forceText = value.rawValue
-            }
-            return "gitPush:\(forceText):\(branch ?? "-")"
-        case .gitDiscardWorktree(let pathspec):
-            return "gitDiscardWorktree:\(pathspec ?? "-")"
-        case .gitReset(let mode):
-            return "gitReset:\(mode?.rawValue ?? "-")"
-        case .gitClean(let force, let directories):
-            return "gitClean:\(flag(force)):\(flag(directories))"
-        case .filesystemDelete(let recursive, let force):
-            return "filesystemDelete:\(flag(recursive)):\(flag(force))"
-        case .filesystemMove:
-            return "filesystemMove"
-        }
-    }
-
-    private static func flag(_ value: Bool?) -> String {
-        guard let value else { return "-" }
-        return value ? "true" : "false"
-    }
-}
-
 /// Test hooks for the rollbacks. Both closures run on the calling
 /// thread while `.policy.lock` is held: `beforeLiveRead` before the
 /// live file is loaded, `beforeWrite` after the gate and before the
@@ -223,7 +159,7 @@ public struct TypedRuleStore: Sendable {
     private let now: @Sendable () -> Date
 
     public init(baseDirectory: URL) {
-        self.init(baseDirectory: baseDirectory, now: Date.init)
+        self.init(baseDirectory: baseDirectory, now: Date.init) // wall-clock seam: revision timestamps; tests use init(baseDirectory:now:)
     }
 
     init(baseDirectory: URL, now: @escaping @Sendable () -> Date) {
@@ -239,9 +175,9 @@ public struct TypedRuleStore: Sendable {
         RVPolicyPaths.typedRulesFile(inConfigDir: baseDirectory)
     }
 
-    public func loadMachine() throws -> [TypedRule] {
+    public func loadMachine(now: Date) throws -> [TypedRule] {
         try loadDocument(toml: machineFileURL, json: machineLegacyJSONURL)
-            .typedRules(origin: .machine)
+            .typedRules(origin: .machine, at: now)
     }
 
     public func loadMachineDocument() throws -> PolicyDocument {
@@ -251,15 +187,16 @@ public struct TypedRuleStore: Sendable {
     /// Replaces the rules and keeps the live schema version, safety level,
     /// and allow paths. The live document is read under the save locks, so
     /// a concurrent save of those fields is never clobbered by a stale read.
-    public func saveMachine(_ rules: [TypedRule]) throws {
-        try commitMachine {
-            let existing = (try? loadMachineDocument()) ?? PolicyDocument()
-            return Self.replacingRules(of: existing, with: rules)
+    public func saveMachine(_ rules: [TypedRule], by authority: borrowing ChangeAuthority) throws {
+        try commitMachine(by: authority) {
+            // A missing file loads as empty; one that does not load throws,
+            // so its safety level and allow paths are never reset to defaults.
+            Self.replacingRules(of: try loadMachineDocument(), with: rules)
         }
     }
 
-    public func saveMachine(_ document: PolicyDocument) throws {
-        try commitMachine { document }
+    public func saveMachine(_ document: PolicyDocument, by authority: borrowing ChangeAuthority) throws {
+        try commitMachine(by: authority) { document }
     }
 
     /// Read-modify-write of machine `policy.toml` as one critical section:
@@ -271,9 +208,10 @@ public struct TypedRuleStore: Sendable {
     /// flock-based locks are not reentrant and would self-deadlock.
     @discardableResult
     func updateMachine(
+        by authority: borrowing ChangeAuthority,
         _ transform: (PolicyDocument) throws -> PolicyDocument
     ) throws -> PolicyDocument {
-        try commitMachine { try transform(try loadMachineDocument()) }
+        try commitMachine(by: authority) { try transform(try loadMachineDocument()) }
     }
 
     /// Runs `body` with the live machine document under both machine save
@@ -299,19 +237,21 @@ public struct TypedRuleStore: Sendable {
     /// cross-check.
     @discardableResult
     private func commitMachine(
+        by authority: borrowing ChangeAuthority,
         _ next: () throws -> PolicyDocument
     ) throws -> PolicyDocument {
         try withFileLock(at: machineLogLockURL) {
             let chain = try reconcileInterruptedSave(verified: try loadVerifiedChain())
             let recordedAtMs = currentMs()
             let document = try withFileLock(at: machineLockURL) {
-                let replacing = try? loadMachineDocument()
+                let replacing = try? loadMachineDocument() // swallow: audit context; unloadable prior = unknown
                 let document = try next()
                 try saveUnlocked(
                     document,
                     to: machineFileURL,
                     revisionsURL: machineRevisionsURL,
-                    change: PolicyChange(layer: .machine, change: "save", replacing: replacing),
+                    change: PolicyChange(layer: .machine, change: .save, replacing: replacing),
+                    by: authority,
                     sealed: chain,
                     recordedAtMs: recordedAtMs
                 )
@@ -382,7 +322,8 @@ public struct TypedRuleStore: Sendable {
         toRevision target: Int,
         expected: PolicyRollbackBinding?,
         admit: ((PolicyDocument) throws -> Void)? = nil,
-        interlock: RollbackInterlock?
+        interlock: RollbackInterlock?,
+        by authority: borrowing ChangeAuthority
     ) throws -> PolicyRevision {
         try withFileLock(at: machineLogLockURL) {
             let verified = try loadVerifiedChain()
@@ -435,21 +376,11 @@ public struct TypedRuleStore: Sendable {
                     recordedAtMs: recordedAtMs
                 )
                 interlock?.beforeWrite?()
-                let write: () throws -> Void = {
-                    try writeFileBytes(data, to: machineFileURL)
-                    if let pending {
-                        try appendRevisionLine(pending.line, to: machineRevisionsURL)
-                    }
-                }
-                if let pending {
-                    let change = PolicyChange(layer: .machine, change: "rollback", replacing: live, target: target)
-                    try ConfigChangeAudit.commit(
-                        change.event(pending, to: match.document, configDirectory: baseDirectory),
-                        configDirectory: baseDirectory, write)
-                    newHeadRevision = display.count + 1
-                } else {
-                    try write()
-                }
+                try write(
+                    data, to: machineFileURL, pending, revisionsURL: machineRevisionsURL, document: match.document,
+                    change: PolicyChange(layer: .machine, change: .rollback(to: target), replacing: live),
+                    by: authority)
+                if pending.line != nil { newHeadRevision = display.count + 1 }
             }
             let head = try seal(
                 toml: match.toml, at: recordedAtMs, after: chain
@@ -470,7 +401,7 @@ public struct TypedRuleStore: Sendable {
     /// r1. The on-disk document must parse; unparseable state fails closed
     /// with `invalidFile` instead of sealing garbage. This is the only path
     /// that re-mints a log after deletion — saves never do it silently.
-    public func reinitializeMachineLog() throws {
+    public func reinitializeMachineLog(by authority: borrowing ChangeAuthority) throws {
         try withFileLock(at: machineLogLockURL) {
             let document = try loadMachineDocument()
             let toml = PolicyDocumentTOML.render(document)
@@ -481,7 +412,7 @@ public struct TypedRuleStore: Sendable {
                 layer: PolicyChange.Layer.machine.rawValue, change: "reinitialize", revision: 1,
                 hash: PolicyRevisionIdentity.hash(document), ruleCount: document.rules.count, prior: nil,
                 direction: .loosening)
-            try ConfigChangeAudit.commit(event, configDirectory: baseDirectory) {
+            try ConfigChangeAudit.commit(event, by: authority, configDirectory: baseDirectory) {
                 try seal(toml: toml, at: recordedAtMs, after: .fresh)
                 // Reconcile the display log to the same single generation: the
                 // old lines are unverifiable against the fresh key, so keeping
@@ -528,8 +459,8 @@ public struct TypedRuleStore: Sendable {
             .appendingPathComponent("typed-rules.json", isDirectory: false)
     }
 
-    public func loadRepo(workspace: URL) throws -> [TypedRule] {
-        try loadRepoDocument(workspace: workspace).typedRules(origin: .repo)
+    public func loadRepo(workspace: URL, now: Date) throws -> [TypedRule] {
+        try loadRepoDocument(workspace: workspace).typedRules(origin: .repo, at: now)
     }
 
     public func loadRepoDocument(workspace: URL) throws -> PolicyDocument {
@@ -541,15 +472,19 @@ public struct TypedRuleStore: Sendable {
 
     /// Replaces the rules and keeps the live schema version, safety level,
     /// and allow paths, read under the repo `.policy.lock`.
-    public func saveRepo(_ rules: [TypedRule], workspace: URL) throws {
-        try commitRepo(workspace: workspace) {
-            let existing = (try? loadRepoDocument(workspace: workspace)) ?? PolicyDocument()
-            return Self.replacingRules(of: existing, with: rules)
+    public func saveRepo(
+        _ rules: [TypedRule], workspace: URL, by authority: borrowing ChangeAuthority
+    ) throws {
+        try commitRepo(workspace: workspace, by: authority) {
+            // As `saveMachine(_:)`: a repo file that does not load throws.
+            Self.replacingRules(of: try loadRepoDocument(workspace: workspace), with: rules)
         }
     }
 
-    public func saveRepo(_ document: PolicyDocument, workspace: URL) throws {
-        try commitRepo(workspace: workspace) { document }
+    public func saveRepo(
+        _ document: PolicyDocument, workspace: URL, by authority: borrowing ChangeAuthority
+    ) throws {
+        try commitRepo(workspace: workspace, by: authority) { document }
     }
 
     /// Read-modify-write of repo `.rv/policy.toml` under one `.policy.lock`
@@ -557,9 +492,10 @@ public struct TypedRuleStore: Sendable {
     @discardableResult
     func updateRepo(
         workspace: URL,
+        by authority: borrowing ChangeAuthority,
         _ transform: (PolicyDocument) throws -> PolicyDocument
     ) throws -> PolicyDocument {
-        try commitRepo(workspace: workspace) {
+        try commitRepo(workspace: workspace, by: authority) {
             try transform(try loadRepoDocument(workspace: workspace))
         }
     }
@@ -569,19 +505,21 @@ public struct TypedRuleStore: Sendable {
     @discardableResult
     private func commitRepo(
         workspace: URL,
+        by authority: borrowing ChangeAuthority,
         _ next: () throws -> PolicyDocument
     ) throws -> PolicyDocument {
         let file = Self.repoFileURL(workspace: workspace)
         let lock = file.deletingLastPathComponent()
             .appendingPathComponent(".policy.lock", isDirectory: false)
         return try withFileLock(at: lock) {
-            let replacing = try? loadRepoDocument(workspace: workspace)
+            let replacing = try? loadRepoDocument(workspace: workspace) // swallow: audit context, as above
             let document = try next()
             try saveUnlocked(
                 document,
                 to: file,
                 revisionsURL: repoRevisionsURL(workspace: workspace),
-                change: PolicyChange(layer: .repo, change: "save", replacing: replacing, workspace: workspace)
+                change: PolicyChange(layer: .repo, change: .save, replacing: replacing, workspace: workspace),
+                by: authority
             )
             return document
         }
@@ -647,9 +585,10 @@ public struct TypedRuleStore: Sendable {
     public func rollbackMachine(
         to revision: Int,
         expected: PolicyRollbackBinding,
-        admit: ((PolicyDocument) throws -> Void)? = nil
+        admit: ((PolicyDocument) throws -> Void)? = nil,
+        by authority: borrowing ChangeAuthority
     ) throws -> PolicyRevision {
-        try rollbackMachine(to: revision, binding: expected, admit: admit)
+        try rollbackMachine(to: revision, binding: expected, admit: admit, by: authority)
     }
 
     /// `rollbackMachine(to:expected:)` with an optional binding, for tests
@@ -657,14 +596,15 @@ public struct TypedRuleStore: Sendable {
     func rollbackMachine(
         to revision: Int,
         binding: PolicyRollbackBinding?,
-        admit: ((PolicyDocument) throws -> Void)? = nil
+        admit: ((PolicyDocument) throws -> Void)? = nil,
+        by authority: borrowing ChangeAuthority
     ) throws -> PolicyRevision {
         // One implementation: the sealed, byte-exact, single-lock path.
         // Public revisions are generations in both spellings (see
         // `machineHistory()`), so this is a forwarder, not a second
         // rollback with its own numbering and lock discipline.
         do {
-            return try rollbackMachine(toRevision: revision, expected: binding, admit: admit, interlock: nil)
+            return try rollbackMachine(toRevision: revision, expected: binding, admit: admit, interlock: nil, by: authority)
         } catch TypedRuleStoreError.revisionNotFound {
             throw TypedRuleStoreError.unknownRevision
         }
@@ -685,9 +625,10 @@ public struct TypedRuleStore: Sendable {
         to revision: Int,
         workspace: URL,
         expected: PolicyRollbackBinding,
-        admit: ((PolicyDocument) throws -> Void)? = nil
+        admit: ((PolicyDocument) throws -> Void)? = nil,
+        by authority: borrowing ChangeAuthority
     ) throws -> PolicyRevision {
-        try rollbackRepo(to: revision, workspace: workspace, expected: expected, admit: admit, interlock: nil)
+        try rollbackRepo(to: revision, workspace: workspace, expected: expected, admit: admit, interlock: nil, by: authority)
     }
 
     /// `expected` nil (no binding) is for tests of the gate only.
@@ -696,7 +637,8 @@ public struct TypedRuleStore: Sendable {
         workspace: URL,
         expected: PolicyRollbackBinding?,
         admit: ((PolicyDocument) throws -> Void)? = nil,
-        interlock: RollbackInterlock?
+        interlock: RollbackInterlock?,
+        by authority: borrowing ChangeAuthority
     ) throws -> PolicyRevision {
         let file = Self.repoFileURL(workspace: workspace)
         let lock = file.deletingLastPathComponent()
@@ -733,7 +675,8 @@ public struct TypedRuleStore: Sendable {
                 to: file,
                 revisionsURL: revisionsURL,
                 change: PolicyChange(
-                    layer: .repo, change: "rollback", replacing: live, workspace: workspace, target: revision)
+                    layer: .repo, change: .rollback(to: revision), replacing: live, workspace: workspace),
+                by: authority
             )
         }
         let newHead = try listRepoRevisions(workspace: workspace).last
@@ -821,8 +764,8 @@ public struct TypedRuleStore: Sendable {
         target: Int,
         chain: MachineRevisionLog.VerifiedChain
     ) throws {
-        guard let display = try? readRevisions(from: machineRevisionsURL) else { return }
-        if (try? MachineRevisionLog.checkDisplay(chain, matches: display)) == nil {
+        guard let display = try? readRevisions(from: machineRevisionsURL) else { return } // swallow: see above
+        if (try? MachineRevisionLog.checkDisplay(chain, matches: display)) == nil { // swallow: a mismatch is the case
             let liveText = liveMachineText()
             guard case .sealTail = MachineRevisionLog.reconcile(chain, display: display, liveTOML: liveText) else {
                 return
@@ -926,7 +869,7 @@ public struct TypedRuleStore: Sendable {
         do {
             return try load()
         } catch TypedRuleStoreError.invalidFile {
-            return nil
+            return nil // swallow: documented above; the gate then judges by the head alone
         }
     }
 
@@ -960,7 +903,7 @@ public struct TypedRuleStore: Sendable {
                 origin: origin
             )
             if let index = merged.firstIndex(where: { $0.predicate == stamped.predicate }) {
-                if PolicyDiffRisk.restrictionRank(stamped.verdict) > PolicyDiffRisk.restrictionRank(merged[index].verdict) {
+                if stamped.verdict > merged[index].verdict {
                     merged[index] = stamped
                 }
             } else {
@@ -1069,7 +1012,7 @@ public struct TypedRuleStore: Sendable {
     /// (reconcile, rollback binding), read like a load: nil when it is
     /// absent or refused, never a blocking read.
     private func liveMachineText() -> String? {
-        try? Self.readPolicyFile(
+        try? Self.readPolicyFile( // swallow: nil (absent or refused) is documented above
             machineFileURL, as: { String(validating: $0, as: UTF8.self) }, else: .notUTF8)
     }
 
@@ -1110,15 +1053,17 @@ public struct TypedRuleStore: Sendable {
     /// live re-read, the gate, and the rename share one `.policy.lock`
     /// hold. `commitMachine` / `commitRepo` are the paths that acquire it.
     ///
-    /// A new revision is recorded write-ahead (`policy.changed`): the audit
-    /// event lands before the file moves, so a revision the audit log
-    /// cannot hold is not saved. An identical re-save mints no revision and
-    /// records nothing.
+    /// A change is recorded write-ahead (`policy.changed`): the audit event
+    /// lands before the file moves, so a change the audit log cannot hold is
+    /// not saved. Putting the head revision back over a file edited by hand
+    /// mints no revision but is a change all the same; a re-save of what the
+    /// file already says is not, and records nothing.
     private func saveUnlocked(
         _ document: PolicyDocument,
         to url: URL,
         revisionsURL: URL,
         change: PolicyChange,
+        by authority: borrowing ChangeAuthority,
         sealed: MachineRevisionLog.VerifiedChain? = nil,
         recordedAtMs: Int64? = nil
     ) throws {
@@ -1144,16 +1089,25 @@ public struct TypedRuleStore: Sendable {
             let display = try readRevisions(from: revisionsURL)
             try MachineRevisionLog.checkDisplay(sealed, matches: display)
         }
+        try write(data, to: url, pending, revisionsURL: revisionsURL, document: document, change: change, by: authority)
+    }
+
+    /// The document file and then its revision line, weighed and recorded
+    /// unless the file already says `document`.
+    private func write(
+        _ data: Data, to url: URL, _ pending: PendingRevision, revisionsURL: URL,
+        document: PolicyDocument, change: PolicyChange, by authority: borrowing ChangeAuthority
+    ) throws {
         let write: () throws -> Void = {
             try writeFileBytes(data, to: url)
-            if let pending {
-                try appendRevisionLine(pending.line, to: revisionsURL)
+            if let line = pending.line {
+                try appendRevisionLine(line, to: revisionsURL)
             }
         }
-        guard let revision = pending else { return try write() }
+        guard pending.line != nil || change.changes(to: document) else { return try write() }
         try ConfigChangeAudit.commit(
-            change.event(revision, to: document, configDirectory: baseDirectory),
-            configDirectory: baseDirectory, write)
+            change.event(pending, to: document, configDirectory: baseDirectory, now: now()),
+            by: authority, configDirectory: baseDirectory, write)
     }
 
     private func revisionDocument(_ revision: PolicyRevision) throws -> PolicyDocument {
@@ -1182,9 +1136,9 @@ public struct TypedRuleStore: Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return []
         }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            throw TypedRuleStoreError.invalidFile
-        }
+        guard let data = FileManager.default.contents(atPath: url.path),
+            let text = String(data: data, encoding: .utf8)
+        else { throw TypedRuleStoreError.invalidFile }
         var entries: [PolicyRevision] = []
         for (offset, line) in text.split(separator: "\n", omittingEmptySubsequences: true).enumerated() {
             guard let data = String(line).data(using: .utf8) else {
@@ -1227,20 +1181,20 @@ public struct TypedRuleStore: Sendable {
         return entries
     }
 
-    /// Reads and validates the existing log and encodes the pending line, or
-    /// nil when the head hash already matches: the head already is this
-    /// document, so no new generation exists. Runs before the document file
-    /// is mutated so a corrupt log fails closed without moving the file.
+    /// Reads and validates the existing log and encodes the pending line,
+    /// with none when the head hash already matches: the head already is
+    /// this document, so no new generation exists. Runs before the document
+    /// file is mutated so a corrupt log fails closed without moving the file.
     private func preparedRevisionLine(
         document: PolicyDocument,
         text: String,
         revisionsURL: URL,
         recordedAtMs: Int64? = nil
-    ) throws -> PendingRevision? {
+    ) throws -> PendingRevision {
         let entries = try readRevisions(from: revisionsURL)
         let hash = PolicyRevisionIdentity.hash(document)
-        if entries.last?.hash == hash {
-            return nil
+        if let head = entries.last, head.hash == hash {
+            return PendingRevision(line: nil, entry: head, previous: head)
         }
         // Machine callers pass the same instant they seal, so display and
         // sealed timestamps agree by construction. Repo saves have no
@@ -1278,10 +1232,8 @@ public struct TypedRuleStore: Sendable {
         to url: URL
     ) throws {
         if FileManager.default.fileExists(atPath: url.path) {
-            guard let handle = try? FileHandle(forWritingTo: url) else {
-                throw TypedRuleStoreError.invalidFile
-            }
             do {
+                let handle = try FileHandle(forWritingTo: url)
                 try handle.seekToEnd()
                 try handle.write(contentsOf: lineData)
                 try handle.close()
@@ -1384,9 +1336,10 @@ public struct TypedRuleStore: Sendable {
             )
         }
         return try MachineRevisionLog.verify(
+            // swallow: an unreadable file reads as missing, which verify refuses as logCorrupted
             logBytes: try? Data(contentsOf: machineLogFileURL),
-            tipBytes: try? Data(contentsOf: machineLogTipFileURL),
-            keyBytes: try? Data(contentsOf: machineLogKeyFileURL)
+            tipBytes: try? Data(contentsOf: machineLogTipFileURL), // swallow: as above
+            keyBytes: try? Data(contentsOf: machineLogKeyFileURL) // swallow: as above
         )
     }
 
@@ -1398,7 +1351,7 @@ public struct TypedRuleStore: Sendable {
     private func reconcileInterruptedSave(
         verified chain: MachineRevisionLog.VerifiedChain
     ) throws -> MachineRevisionLog.VerifiedChain {
-        let entries = (try? readRevisions(from: machineRevisionsURL)) ?? []
+        let entries = (try? readRevisions(from: machineRevisionsURL)) ?? [] // swallow: documented above
         let liveText = liveMachineText()
         switch MachineRevisionLog.reconcile(chain, display: entries, liveTOML: liveText) {
         case .unchanged:
@@ -1448,57 +1401,4 @@ private struct TypedRulesDocument: Codable, Sendable, Equatable {
 
     var schemaVersion: Int
     var rules: [TypedRule]
-}
-
-/// A revision line ready to append, with the head it follows.
-private struct PendingRevision {
-    let line: Data
-    let entry: PolicyRevision
-    let previous: PolicyRevision?
-}
-
-/// Which policy layer a save writes and why, for its `policy.changed` event.
-private struct PolicyChange {
-    enum Layer: String {
-        case machine
-        case repo
-    }
-
-    var layer: Layer
-    /// `save` or `rollback`.
-    var change: String
-    /// The live document this write replaces, read under the save lock;
-    /// nil when it could not be read, so the change cannot be classified.
-    var replacing: PolicyDocument?
-    var workspace: URL? = nil
-    /// The revision a rollback restored.
-    var target: Int? = nil
-
-    /// The event for writing `document` as `pending`. The workspace path
-    /// is shown with the home directory as `~`.
-    func event(_ pending: PendingRevision, to document: PolicyDocument, configDirectory: URL) -> AuditEvent {
-        var event = ConfigChangeAudit.policy(
-            layer: layer.rawValue, change: change, revision: pending.entry.revision, hash: pending.entry.hash,
-            ruleCount: pending.entry.ruleCount,
-            prior: pending.previous.map { ($0.revision, $0.hash, $0.ruleCount) },
-            direction: direction(to: document),
-            workspace: workspace.map { ConfigChangeAudit.redacted($0.path, configDirectory: configDirectory) })
-        if let target { event.detail["rollback_to"] = String(target) }
-        return event
-    }
-
-    /// Tightening only when `PolicyDiffRisk` finds nothing at all in the
-    /// replacement (no removed or relaxed deny or ask, no new allow, no
-    /// safety downgrade, no new exemption); an unreadable live file is
-    /// unclassified. A new or changed rule that is not a deny also loosens:
-    /// an `ask` over an action a pack denies can relax it, and
-    /// `PolicyDiffRisk` does not see packs.
-    func direction(to document: PolicyDocument) -> ConfigChangeAudit.Direction {
-        guard let replacing else { return .loosening }
-        let added = document.rules.filter { replacing.rules.contains($0) == false }
-        guard added.allSatisfy({ $0.verdict == .deny }) else { return .loosening }
-        let report = PolicyDiffRisk.evaluateReplacement(
-            existing: replacing, incoming: document, secretExemptionSeverity: .blocking)
-        return report.findings.isEmpty ? .tightening : .loosening
-    }
 }

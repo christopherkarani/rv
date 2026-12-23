@@ -1,32 +1,3 @@
-/// Unquoted `\n` / `\r\n` / `\r` width. Quoted newlines stay inside the token.
-func newlineWidth(_ utf8: String.UTF8View, at index: String.Index) -> Int? {
-    guard index < utf8.endIndex else { return nil }
-    let byte = utf8[index]
-    if byte == UInt8(ascii: "\n") { return 1 }
-    if byte == UInt8(ascii: "\r") {
-        let next = utf8.index(after: index)
-        if next < utf8.endIndex, utf8[next] == UInt8(ascii: "\n") {
-            return 2
-        }
-        return 1
-    }
-    return nil
-}
-
-func whitespaceLength(_ utf8: String.UTF8View, at index: String.Index) -> Int {
-    let byte = utf8[index]
-    if byte < 0x80 {
-        switch byte {
-        case 9, 10, 11, 12, 13, 32:
-            return 1
-        default:
-            return 0
-        }
-    }
-    guard let (scalar, width) = decodeScalar(utf8, at: index) else { return 0 }
-    return Character(scalar).isWhitespace ? width : 0
-}
-
 func nextScalarIndex(_ utf8: String.UTF8View, _ index: String.Index) -> String.Index {
     if utf8[index] < 0x80 {
         return utf8.index(after: index)

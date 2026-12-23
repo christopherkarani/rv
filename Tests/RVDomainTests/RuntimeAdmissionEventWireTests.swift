@@ -59,11 +59,8 @@ struct RuntimeAdmissionEventWireTests {
 
     @Test func httpRowKeepsEveryFieldByteIdentical() throws {
         var event = Self.event("http:200")
-        event.httpMethod = "GET"
-        event.httpDestination = "example.com/x"
-        event.httpAddress = "93.184.216.34"
-        event.httpQueryPresent = false
-        event.httpStatus = 200
+        event.http = RuntimeHTTPEvidence(
+            method: "GET", destination: "example.com/x", address: "93.184.216.34", queryPresent: false, status: 200)
         event.workspace = "ws"
         event.agentInstance = "inst"
         event.agentDefinition = "def"
@@ -77,6 +74,18 @@ struct RuntimeAdmissionEventWireTests {
         #expect(try Self.encode(event) == golden)
         let decoded = try JSONDecoder().decode(RuntimeAdmissionEvent.self, from: Data(golden.utf8))
         #expect(decoded == event)
+    }
+
+    @Test(arguments: [
+        #","httpMethod":"GET"}"#,
+        #","httpStatus":200}"#,
+        #","httpDestination":"example.com","httpQueryPresent":false}"#,
+    ])
+    func partialHTTPRowFailsToDecode(fields: String) {
+        let row = String(Self.golden("http:200").dropLast()) + fields + "}"
+        #expect(throws: DecodingError.self) {
+            _ = try JSONDecoder().decode(RuntimeAdmissionEvent.self, from: Data(row.utf8))
+        }
     }
 
     // MARK: Decode ambiguity is wire-stable

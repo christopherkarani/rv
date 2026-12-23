@@ -8,116 +8,55 @@ import Synchronization
 @testable import RVCLI
 
 struct AllowOnceCommandRunTests {
-    @Test func redeem_missingCodePrintsUsage() async throws {
-        try await withCLIProcess(environment: [:]) {
-            var command = try AllowOnceRedeem.parse([])
-            await #expect(throws: ExitCode(ExitStatus.usage.rawValue)) {
-                try await command.run()
+    /// rv stops print no codes (plain stop, 18 Dec): `rv unlock <code>`,
+    /// `--always` and `mint` each print one line and exit 1, from a
+    /// terminal or an agent, and touch nothing.
+    @Test(arguments: [[], ["abcdef"], ["abcdef", "--always"], ["--json", "abcdef"]])
+    func redeem_printsNoCodesLine(_ arguments: [String]) async throws {
+        let home = try isolatedHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        for tty in [true, false] {
+            let out = CLIOutputCapture()
+            try await withCLIProcess(home: home, stdinIsTTY: tty, stdoutIsTTY: tty, output: out) {
+                let command = try AllowOnceRedeem.parse(arguments)
+                await #expect(throws: ExitCode(1)) {
+                    try await command.run()
+                }
             }
+            #expect(out.stdout.isEmpty)
+            #expect(out.stderr == NoCodes.line + "\n")
         }
+        #expect(await AllowOnceCLI.store(home: home).list(now: Date()).isEmpty)
     }
 
-    @Test func redeem_missingHome() async throws {
-        try await withCLIProcess(environment: [:], stdinIsTTY: true, stdoutIsTTY: true) {
-            var command = try AllowOnceRedeem.parse(["abcdef"])
+    @Test func mint_printsNoCodesLineAndWritesNoCode() async throws {
+        let home = try isolatedHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        let out = CLIOutputCapture()
+        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, output: out) {
+            let command = try AllowOnceMint.parse(["git", "status"])
             await #expect(throws: ExitCode(1)) {
                 try await command.run()
             }
         }
+        #expect(out.stderr == NoCodes.line + "\n")
+        #expect(await AllowOnceCLI.store(home: home).list(now: Date()).isEmpty)
     }
 
-    @Test func redeem_requiresTTY() async throws {
-        let home = try isolatedHome()
-        let out = CLIOutputCapture()
-        try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: out) {
-            var command = try AllowOnceRedeem.parse(["abcdef"])
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
-        #expect(out.stderr == "rv allow-once: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
+    @Test func subcommands_routeWithoutPositionalShadow() throws {
+        // B-F6: list/clear/mint route to their subcommands; bare
+        // `rv allow-once <code>` rides the redeem default.
+        #expect(AllowOnceCommand.configuration.defaultSubcommand?.configuration.commandName == "redeem")
+        let redeem = try AllowOnceRedeem.parse(["a1b2c3"])
+        #expect(redeem.code == "a1b2c3")
+        _ = try AllowOnceList.parse([])
+        _ = try AllowOnceClear.parse([])
+        _ = try AllowOnceMint.parse(["git", "status"])
     }
 
-    @Test func redeem_robotRefused() async throws {
-        let home = try isolatedHome()
-        let out = CLIOutputCapture()
-        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, output: out) {
-            var command = try AllowOnceRedeem.parse(["--json", "abcdef"])
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-            var robot = try AllowOnceRedeem.parse(["--robot", "abcdef"])
-            await #expect(throws: ExitCode(2)) {
-                try await robot.run()
-            }
-        }
-        #expect(out.stderr == String(repeating: "rv allow-once: --json/--robot refused\n", count: 2))
-    }
-
-    @Test func redeem_unknownCode() async throws {
-        let home = try isolatedHome()
-        try await withCLIProcess(
-            home: home, stdinIsTTY: true, stdoutIsTTY: true,
-            ownerAuthOutcome: .authenticated
-        ) {
-            var command = try AllowOnceRedeem.parse(["ffffff"])
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
-    }
-
-    @Test func redeem_expiredCode() async throws {
-        let home = try isolatedHome()
-        let store = AllowOnceCLI.store(home: home)
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let code = try await store.mint(
-            matchingView: "git reset --hard",
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            tty: tty,
-            now: now
-        )
-        try await withCLIProcess(
-            home: home, stdinIsTTY: true, stdoutIsTTY: true,
-            ownerAuthOutcome: .authenticated
-        ) {
-            var command = try AllowOnceRedeem.parse([code.rawValue])
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
-    }
-
-    @Test func redeem_runWithoutDaemonFailsClosedAndKeepsPending() async throws {
-        // Step 8B.1: `rv allow-once <code>` without a reachable daemon
-        // fails closed at run() level. The pending row stays live for a
-        // later retry; nothing flips and nothing spends.
-        let home = try isolatedHome()
-        let store = AllowOnceCLI.store(home: home)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let code = try await store.mint(
-            matchingView: "git reset --hard",
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            tty: tty,
-            now: Date()
-        )
-        try await withCLIProcess(
-            home: home, stdinIsTTY: true, stdoutIsTTY: true,
-            ownerAuthOutcome: .authenticated
-        ) {
-            var first = try AllowOnceRedeem.parse([code.rawValue])
-            await #expect(throws: ExitCode(2)) {
-                try await first.run()
-            }
-            var second = try AllowOnceRedeem.parse([code.rawValue])
-            await #expect(throws: ExitCode(2)) {
-                try await second.run()
-            }
-        }
-        #expect(await store.list(now: Date()).contains { $0.kind == .pending })
+    @Test func unlockAndWaitAreHiddenFromHelp() {
+        #expect(AllowOnceCommand.configuration.shouldDisplay == false)
+        #expect(Wait.configuration.shouldDisplay == false)
     }
 
     @Test func redeem_scriptedAttestGrantsOnceThenAlreadySpent() async throws {
@@ -255,134 +194,12 @@ struct AllowOnceCommandRunTests {
         #expect((await store.list(now: now)).contains { $0.kind == .granted })
     }
 
-    @Test func redeem_whitespaceCodeIsNotRedeemable() async throws {
-        let home = try isolatedHome()
-        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            var command = try AllowOnceRedeem.parse(["   "])
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
-    }
-
-    @Test func mintAndClear_missingHome() async throws {
-        try await withCLIProcess(environment: [:], stdinIsTTY: true, stdoutIsTTY: true) {
-            var mint = try AllowOnceMint.parse(["git", "status"])
-            await #expect(throws: ExitCode(1)) {
-                try await mint.run()
-            }
-            var clear = try AllowOnceClear.parse([])
-            await #expect(throws: ExitCode(1)) {
-                try await clear.run()
-            }
-        }
-    }
-
-    @Test func redeem_storeUnavailable() async throws {
-        let home = try isolatedHome()
-        let lock = allowOnceLockURL(home: home)
-        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
-        let out = CLIOutputCapture()
-        try await withCLIProcess(
-            home: home, stdinIsTTY: true, stdoutIsTTY: true,
-            ownerAuthOutcome: .authenticated, output: out
-        ) {
-            var command = try AllowOnceRedeem.parse(["abcdef"])
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
-        #expect(out.stderr == "rv allow-once: store unavailable\n")
-    }
-
-    @Test func mint_missingCommand() async throws {
-        let home = try isolatedHome()
-        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            var command = try AllowOnceMint.parse([])
-            await #expect(throws: ExitCode(ExitStatus.usage.rawValue)) {
-                try await command.run()
-            }
-        }
-    }
-
-    @Test func mint_requiresTTYAndRefusesRobot() async throws {
-        let home = try isolatedHome()
-        let ttyOut = CLIOutputCapture()
-        try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: ttyOut) {
-            var tty = try AllowOnceMint.parse(["git", "status"])
-            await #expect(throws: ExitCode(2)) {
-                try await tty.run()
-            }
-        }
-        #expect(ttyOut.stderr == "rv allow-once mint: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
-        let robotOut = CLIOutputCapture()
-        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, output: robotOut) {
-            var robot = try AllowOnceMint.parse(["--robot", "git", "status"])
-            await #expect(throws: ExitCode(2)) {
-                try await robot.run()
-            }
-        }
-        #expect(robotOut.stderr == "rv allow-once mint: --json/--robot refused\n")
-    }
-
-    @Test func mint_withoutRvdFailsOnTTYAndWritesNoCode() async throws {
-        // Only rvd mints: with no rvd reachable there is no local code.
-        let home = try isolatedHome()
-        try await withCLIProcess(
-            home: home, stdinIsTTY: true, stdoutIsTTY: true,
-            ownerAuthOutcome: .authenticated
-        ) {
-            var command = try AllowOnceMint.parse(["git", "status"])
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
-        #expect(await AllowOnceCLI.store(home: home).list(now: Date()).isEmpty)
-    }
-
-    @Test func mint_tooLongToShowRefusesThroughTheGateTable() async throws {
-        // #566's notShowable refusal, worded by OwnerGateRefusal for mint.
-        let home = try isolatedHome()
-        let out = CLIOutputCapture()
-        let long = "echo " + String(repeating: "a", count: AllowOncePromptText.maxCommandScalars + 1)
-        try await withCLIProcess(
-            home: home, stdinIsTTY: true, stdoutIsTTY: true,
-            ownerAuthOutcome: .authenticated, output: out
-        ) {
-            var command = try AllowOnceMint.parse(long.split(separator: " ").map(String.init))
-            await #expect(throws: ExitCode(2)) {
-                try await command.run()
-            }
-        }
-        #expect(out.stderr == "rv allow-once mint: \(AllowOnceCLI.notShowableMessage)\n")
-        #expect(out.stdout.isEmpty)
-    }
-
-    @Test func mint_storeUnavailable() async throws {
-        let home = try isolatedHome()
-        let lock = allowOnceLockURL(home: home)
-        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
-        let out = CLIOutputCapture()
-        try await withCLIProcess(
-            home: home, stdinIsTTY: true, stdoutIsTTY: true,
-            ownerAuthOutcome: .authenticated, output: out
-        ) {
-            var command = try AllowOnceMint.parse(["git", "status"])
-            await #expect(throws: ExitCode(EX_NOPERM)) {
-                try await command.run()
-            }
-        }
-        // The LA-prompt reservation runs before the mint write and fails
-        // closed on the broken lock, so the refusal reads as throttled.
-        #expect(out.stderr == "rv allow-once mint: too many authentication prompts; wait and retry\n")
-    }
-
     @Test func list_emptyPrettyAndRobot() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home) {
-            var pretty = try AllowOnceList.parse([])
+            let pretty = try AllowOnceList.parse([])
             try await pretty.run()
-            var robot = try AllowOnceList.parse(["--json"])
+            let robot = try AllowOnceList.parse(["--json"])
             try await robot.run()
         }
     }
@@ -399,16 +216,16 @@ struct AllowOnceCommandRunTests {
             now: Date()
         )
         try await withCLIProcess(home: home) {
-            var pretty = try AllowOnceList.parse([])
+            let pretty = try AllowOnceList.parse([])
             try await pretty.run()
-            var robot = try AllowOnceList.parse(["--robot"])
+            let robot = try AllowOnceList.parse(["--robot"])
             try await robot.run()
         }
     }
 
     @Test func list_missingHome() async throws {
         try await withCLIProcess(environment: [:]) {
-            var command = try AllowOnceList.parse([])
+            let command = try AllowOnceList.parse([])
             await #expect(throws: ExitCode(1)) {
                 try await command.run()
             }
@@ -419,14 +236,14 @@ struct AllowOnceCommandRunTests {
         let home = try isolatedHome()
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: out) {
-            var tty = try AllowOnceClear.parse([])
-            await #expect(throws: ExitCode(2)) {
+            let tty = try AllowOnceClear.parse([])
+            await #expect(throws: ExitCode(77)) {
                 try await tty.run()
             }
         }
-        #expect(out.stderr == "rv allow-once clear: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
+        #expect(out.stderr == "✕ Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal.\n")
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            var ok = try AllowOnceClear.parse([])
+            let ok = try AllowOnceClear.parse([])
             try await ok.run()
         }
     }
@@ -437,78 +254,12 @@ struct AllowOnceCommandRunTests {
         try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, output: out) {
-            var command = try AllowOnceClear.parse([])
+            let command = try AllowOnceClear.parse([])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allow-once clear: store unavailable\n")
-    }
-
-    @Test func redeem_authenticationCancelledRefusesWithoutGrant() async throws {
-        let home = try isolatedHome()
-        let store = AllowOnceCLI.store(home: home)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let code = try await store.mint(
-            matchingView: "git reset --hard",
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            tty: tty,
-            now: Date()
-        )
-        let out = CLIOutputCapture()
-        try await withCLIProcess(
-            home: home, stdinIsTTY: true, stdoutIsTTY: true,
-            ownerAuthOutcome: .cancelled, output: out
-        ) {
-            var command = try AllowOnceRedeem.parse([code.rawValue])
-            await #expect(throws: ExitCode(EX_NOPERM)) {
-                try await command.run()
-            }
-        }
-        #expect(out.stderr == "rv allow-once: device-owner authentication required\n")
-        let rows = await store.list(now: Date())
-        #expect(rows.allSatisfy { $0.kind != .granted })
-    }
-
-    @Test func redeem_noAuthOverrideFailsClosed() async throws {
-        // A seamed process without an explicit outcome never reaches live
-        // LocalAuthentication: it fails closed deterministically.
-        let home = try isolatedHome()
-        let store = AllowOnceCLI.store(home: home)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let code = try await store.mint(
-            matchingView: "git reset --hard",
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            tty: tty,
-            now: Date()
-        )
-        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            var command = try AllowOnceRedeem.parse([code.rawValue])
-            await #expect(throws: ExitCode(EX_NOPERM)) {
-                try await command.run()
-            }
-        }
-        let rows = await store.list(now: Date())
-        #expect(rows.allSatisfy { $0.kind != .granted })
-    }
-
-    @Test func mint_authenticationFailedWritesNoRow() async throws {
-        let home = try isolatedHome()
-        let out = CLIOutputCapture()
-        try await withCLIProcess(
-            home: home, stdinIsTTY: true, stdoutIsTTY: true,
-            ownerAuthOutcome: .failed, output: out
-        ) {
-            var command = try AllowOnceMint.parse(["git", "status"])
-            await #expect(throws: ExitCode(EX_NOPERM)) {
-                try await command.run()
-            }
-        }
-        #expect(out.stderr == "rv allow-once mint: device-owner authentication required\n")
-        let rows = await AllowOnceCLI.store(home: home).list(now: Date())
-        #expect(rows.isEmpty)
+        #expect(out.stderr == "✕ Store unavailable.\n")
     }
 
     @Test func interactiveTTY_ciIsForbid() throws {
@@ -521,28 +272,6 @@ struct AllowOnceCommandRunTests {
             AllowOnceCLI.interactiveTTY(json: true, robot: false, plain: false, noColor: false)
         }
         #expect(robot.robot)
-    }
-
-    @Test func subcommands_routeWithoutPositionalShadow() throws {
-        // B-F6: the parent holds no code positional, so list/clear/mint
-        // route to their subcommands; bare `rv allow-once <code>` rides
-        // the redeem default.
-        let names = AllowOnceCommand.configuration.subcommands.map {
-            $0.configuration.commandName
-        }
-        #expect(names.contains("redeem"))
-        #expect(names.contains("mint"))
-        #expect(names.contains("list"))
-        #expect(names.contains("clear"))
-        #expect(
-            AllowOnceCommand.configuration.defaultSubcommand?.configuration.commandName
-                == "redeem"
-        )
-        let redeem = try AllowOnceRedeem.parse(["a1b2c3"])
-        #expect(redeem.code == "a1b2c3")
-        _ = try AllowOnceList.parse([])
-        _ = try AllowOnceClear.parse([])
-        _ = try AllowOnceMint.parse(["git", "status"])
     }
 
     @Test func listEscapesCwd() async throws {
@@ -566,7 +295,7 @@ struct AllowOnceCommandRunTests {
         #expect(parsed.contains { $0["cwd"] as? String == raw })
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) {
-            var command = try AllowOnceList.parse([])
+            let command = try AllowOnceList.parse([])
             try await command.run()
         }
         let text = capture.stdout
@@ -596,7 +325,7 @@ struct AllowOnceCommandRunTests {
             invocationDisplay: tag)
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) {
-            var command = try AllowOnceList.parse([])
+            let command = try AllowOnceList.parse([])
             try await command.run()
         }
         let text = capture.stdout
@@ -745,7 +474,7 @@ struct AllowOnceCommandRunTests {
 
     @Test func redeemNoticeNamesTheOnlyPromptToApprove() {
         let notice = CLIOwnerAuth.redeemPromptNotice(code: "abc123")
-        #expect(notice.contains("approve only the Touch ID or password prompt for code abc123"))
+        #expect(notice.contains("Approve only the Touch ID or password prompt for code abc123"))
         #expect(notice.contains("decline any other"))
     }
 

@@ -26,7 +26,9 @@ struct ExplainFilesystemSemanticsTests {
 
     @Test func explain_parentTraversal_isOutsideRepo() async throws {
         let repo = try makeExplainRepo()
-        let result = try await explain("rm ../outside-file", cwd: repo)
+        // Build 29: the lean list runs a write off the kept places; the
+        // full list's deny is the reference.
+        let result = try await explain("rm ../outside-file", cwd: repo, stops: "full")
         #expect(result.stdout.contains("Decision: DENY"))
         #expect(result.stdout.contains("outside repo"))
         #expect(result.stdout.contains("Action       delete"))
@@ -41,7 +43,9 @@ struct ExplainFilesystemSemanticsTests {
             atPath: repo.appendingPathComponent("escape-link").path,
             withDestinationPath: outside.path
         )
-        let result = try await explain("rm escape-link", cwd: repo)
+        // Build 29: the lean list runs a write off the kept places; the
+        // full list's deny is the reference.
+        let result = try await explain("rm escape-link", cwd: repo, stops: "full")
         #expect(result.stdout.contains("Decision: DENY"))
         #expect(result.stdout.contains("outside repo"))
         let pathChars = Set("/.-_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
@@ -63,7 +67,7 @@ struct ExplainFilesystemSemanticsTests {
             encoding: .utf8
         )
         let result = try await CommandRun.run(
-            kind: .explain,
+            kind: .explainAll,
             command: "echo leaked > ~/.ssh/config",
             probe: ThemeProbe(
                 stdinIsTTY: true,
@@ -110,9 +114,9 @@ struct ExplainFilesystemSemanticsTests {
     }
 }
 
-private func explain(_ command: String, cwd: URL) async throws -> CLIResult {
+private func explain(_ command: String, cwd: URL, stops: String? = nil) async throws -> CLIResult {
     try await CommandRun.run(
-        kind: .explain,
+        kind: .explainAll,
         command: command,
         probe: ThemeProbe(
             stdinIsTTY: true,
@@ -128,7 +132,7 @@ private func explain(_ command: String, cwd: URL) async throws -> CLIResult {
         requested: .automatic,
         cwd: cwd.path,
         allowOnceDirectory: try isolatedAllowOnceDirectory(),
-        home: try isolatedHome()
+        home: try stops.map(isolatedHome(stops:)) ?? isolatedHome()
     )
 }
 

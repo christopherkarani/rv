@@ -258,7 +258,7 @@ import RVDomain
             Issue.record("open failed")
             return
         }
-        defer { sqlite3_close(db) }
+        defer { _ = sqlite3_close(db) }
         guard sqlite3_exec(db, "CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('x'); INSERT INTO t VALUES ('y');", nil, nil, nil) == SQLITE_OK else {
             Issue.record("setup failed")
             return

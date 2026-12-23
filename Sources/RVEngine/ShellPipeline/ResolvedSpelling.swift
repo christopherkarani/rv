@@ -138,7 +138,7 @@ extension ShellPipeline {
             texts.append("~" + readings[0].dropFirst())
         }
         let payload = texts.joined(separator: " ")
-        return payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : payload
+        return payload.trimmed(.whitespacesAndNewlines).isEmpty ? nil : payload
     }
 
     /// A word part whose reading differs from how it is written.
@@ -257,6 +257,14 @@ extension ShellPipeline {
 /// `RuleMatch.searchText` is the resolved text, so explain shows what
 /// matched.
 func resolvingSpellings(
+    _ written: EvaluationResult,
+    command: ShellCommand,
+    judge: (ShellCommand) -> EvaluationResult
+) -> EvaluationResult {
+    VerdictFloor.hold(written, proposedResolvingSpellings(written, command: command, judge: judge))
+}
+
+private func proposedResolvingSpellings(
     _ written: EvaluationResult,
     command: ShellCommand,
     judge: (ShellCommand) -> EvaluationResult

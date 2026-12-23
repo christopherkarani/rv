@@ -5,8 +5,10 @@
 # As root: installs the custodian, makes a throwaway account with a
 # password, and runs Scripts/linux-custodian-e2e.py as that account. The
 # driver plays the owner at a terminal (who can type the password) and the
-# agent (same account, no password): trust, the gateway, an approval, a
-# replayed grant, a rolled-back mcp.json, and the audit log.
+# agent (same account, no password): trust, the gateway day to day (an `ask`
+# runs and is logged), then, under an organization policy this script puts
+# in /etc/rv/managed for the second phase, an approval, a replayed grant, a
+# rolled-back mcp.json, and the audit log.
 #
 # Where systemd is the init system (a CI runner, a real machine) it uses
 # the real `rv mcp custodian install`, so the units and their hardening
@@ -39,7 +41,7 @@ command -v patchelf >/dev/null || die "needs patchelf (apt-get install patchelf)
 # below removes what this run installs, keys included.
 [[ ! -S /run/rv-mcp-custodian/custodian.sock ]] || die "a custodian is already running on this host; not touching it"
 for existing in /var/lib/rv-mcp-custodian /run/rv-mcp-custodian /run/rv-mcp-presence /usr/local/libexec/rv \
-  /etc/pam.d/rv-mcp-custodian \
+  /etc/pam.d/rv-mcp-custodian /etc/rv/managed \
   /etc/systemd/system/rv-mcp-custodian.service /etc/systemd/system/rv-mcp-presence.service; do
   [[ ! -e "$existing" ]] || die "$existing exists: a custodian is installed on this host; not touching it"
 done
@@ -49,11 +51,18 @@ getent passwd "$OWNER" >/dev/null && die "the account $OWNER already exists; not
 SYSTEMD=0
 [[ -d /run/systemd/system ]] && SYSTEMD=1
 PIDS=()
+# The organization policy the driver's second phase runs under; /etc/rv
+# only if this run made it.
+MANAGED=/etc/rv/managed
+MADE_ETC_RV=0
+[[ -e /etc/rv ]] || MADE_ETC_RV=1
 STAGE="$(mktemp -d /var/tmp/rv-custodian-e2e.XXXXXX)"
 
 cleanup() {
   local status=$?
   set +e
+  rm -rf "$MANAGED"
+  [[ "$MADE_ETC_RV" == "1" ]] && rm -rf /etc/rv
   if [[ "$SYSTEMD" == "1" ]]; then
     "$STAGE/rv" mcp custodian uninstall --purge >/dev/null 2>&1
   else
@@ -190,12 +199,31 @@ log "driving rv as $OWNER"
 # gateway may depend on where it was started.
 install -d -m 0700 "$STAGE/elsewhere-only-root"
 status=0
-(
-  cd "$STAGE/elsewhere-only-root"
-  setpriv --reuid "$OWNER" --regid "$OWNER" --init-groups \
-    env -i HOME="/home/$OWNER" USER="$OWNER" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
-    RV_E2E_PASSWORD="$PASSWORD" python3 "$STAGE/linux-custodian-e2e.py" "$STAGE/rv"
-) || status=$?
+drive() {
+  (
+    cd "$STAGE/elsewhere-only-root"
+    setpriv --reuid "$OWNER" --regid "$OWNER" --init-groups \
+      env -i HOME="/home/$OWNER" USER="$OWNER" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+      RV_E2E_PASSWORD="$PASSWORD" python3 "$STAGE/linux-custodian-e2e.py" "$STAGE/rv" "$1"
+  )
+}
+# Day to day: the owner's own mcp.json, no organization over it. An `ask`
+# runs and is logged; nothing waits for a person.
+drive day || status=$?
+# Then under an organization policy, root's alone: it asks for
+# fx/write_note and, by an argument rule, for fx/echo. Those asks, and every
+# tool not pinned, go to a person: the code, `rv mcp approve`, the custodian.
+[[ -d /etc/rv ]] || install -d -m 0755 /etc/rv
+install -d -m 0755 "$MANAGED"
+cat > "$MANAGED/policy.json" <<'POLICY'
+{"version": 1, "organization": "rv e2e",
+ "mcp": {"ask": ["fx/write_note", {"tool": "fx/echo", "when": {"/text": {"in": ["loud"]}}}]}}
+POLICY
+chmod 0644 "$MANAGED/policy.json"
+drive org || status=$?
+# The proofs below run under the owner's own mcp.json alone.
+rm -rf "$MANAGED"
+[[ "$MADE_ETC_RV" == "1" ]] && rm -rf /etc/rv
 
 # The MCP proofs, as the same account. The phase 7 proof runs under the
 # account's own home (the cage needs it) and refuses an rv configuration

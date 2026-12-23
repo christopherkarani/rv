@@ -239,7 +239,8 @@ struct MicroVMSpawnCommand: Equatable {
 /// appear here: only their names (`--forward-env`). `homeStage` is the
 /// launch's ``BoxHomeStage`` token, passed only with a box seat, like
 /// `gatewayPort` (rv's secret gateway, which gh in the box reaches through
-/// ``BoxGitHubRelay``; passed only when it is also relayed).
+/// ``BoxGitHubRelay``; passed only when it is also relayed). `addons`
+/// (``BoxAddons``) are attached on a box seat only, and raise its memory.
 func microVMSpawnCommand(
     helper: String,
     claim: (path: String, slave: String)?,
@@ -250,7 +251,8 @@ func microVMSpawnCommand(
     nonce: String,
     command: IsolatedCommand,
     homeStage: String? = nil,
-    gatewayPort: Int? = nil
+    gatewayPort: Int? = nil,
+    addons: [BoxAgentImage.Addon] = []
 ) -> MicroVMSpawnCommand {
     var arguments: [String] = []
     let path: String
@@ -266,12 +268,18 @@ func microVMSpawnCommand(
         "--image", profile.options.image,
         "--workspace", profile.workspacePath,
     ]
+    let seat = microVMBoxSeat(profile: profile, command: command)
+    // Add-ons ride only on a box seat; they bring their own memory floor.
+    let attached = seat == nil ? [] : addons
     if let cpus = profile.options.cpus { arguments += ["--cpus", String(cpus)] }
-    if let memory = profile.options.memoryMiB { arguments += ["--memory-mib", String(memory)] }
-    if let seat = microVMBoxSeat(profile: profile, command: command) {
+    if let memory = BoxAddons.memoryMiB(base: profile.options.memoryMiB, addons: attached) {
+        arguments += ["--memory-mib", String(memory)]
+    }
+    if let seat {
         arguments += ["--box-id", seat.id.rawValue, "--box-agent", seat.agent]
         if let homeStage, BoxHomeStage.isToken(homeStage) { arguments += ["--box-home-stage", homeStage] }
         if let gatewayPort, relayPorts.contains(gatewayPort) { arguments += ["--gateway-port", String(gatewayPort)] }
+        for mount in BoxAddons.mounts(attached) { arguments += ["--addon", mount.argument] }
     }
     for port in relayPorts { arguments += ["--relay-port", String(port)] }
     for name in forwardedNames { arguments += ["--forward-env", name] }
@@ -295,6 +303,12 @@ func microVMBoxSeat(
     return (id, agent.command)
 }
 
+/// The agent a box seat runs; nil for any other launch.
+func boxSeatAgent(profile: MicroVMProfile?, command: IsolatedCommand) -> BoxAgentLogin? {
+    guard let profile, microVMBoxSeat(profile: profile, command: command) != nil else { return nil }
+    return BoxAgentLaunchStaging.agent(executable: command.executable, arguments: command.arguments)
+}
+
 /// Must match `GuestEnvironment.forwardedPrefix` in `Packages/rv-microvm`.
 let microVMForwardedPrefix = "RV_GUEST_"
 
@@ -304,6 +318,14 @@ struct MicroVMRuntimeEnvironment: Equatable {
     let environment: [String]
     /// Names `rv-microvm` copies into the guest.
     let forwardedNames: [String]
+
+    /// One more guest value; a name already there keeps its value.
+    func adding(_ entry: (name: String, value: String)) -> Self {
+        guard forwardedNames.contains(entry.name) == false else { return self }
+        return MicroVMRuntimeEnvironment(
+            environment: environment + ["\(microVMForwardedPrefix)\(entry.name)=\(entry.value)"],
+            forwardedNames: forwardedNames + [entry.name])
+    }
 }
 
 /// Environment for `rv-microvm`: its own minimal host environment plus the
@@ -313,14 +335,16 @@ struct MicroVMRuntimeEnvironment: Equatable {
 /// keychain/secret entry replaces a profile value of the same name, so the
 /// guest receives the staged value rather than a host copy. Runtime-managed
 /// names (PATH, HOME, ...) and other proxy names are never forwarded: the
-/// guest image defines them. Each guest value travels as
+/// guest image defines them. `answersSites`: a box, which answers for the
+/// sites in ``BoxLocalCertificate`` itself. Each guest value travels as
 /// `RV_GUEST_<NAME>` so it never configures the entitled helper itself.
 func microVMRuntimeEnvironment(
     hostEnvironment: [String: String],
     resources: RuntimeResourceManifest?,
     egressProxyPort: Int?,
     egressProxyCredential: EgressProxyCredential?,
-    keychain: [(name: String, value: String)]
+    keychain: [(name: String, value: String)],
+    answersSites: Bool = false
 ) -> MicroVMRuntimeEnvironment {
     var guest: [(String, String)] = []
     var profileNames = Set<String>()
@@ -356,8 +380,14 @@ func microVMRuntimeEnvironment(
         for name in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
             guest.append((name, proxy))
         }
-        guest.append(("NO_PROXY", "localhost,127.0.0.1,::1"))
-        guest.append(("no_proxy", "localhost,127.0.0.1,::1"))
+        let direct = answersSites ? BoxLocalCertificate.direct : "localhost,127.0.0.1,::1"
+        guest.append(("NO_PROXY", direct))
+        guest.append(("no_proxy", direct))
+    }
+    if answersSites {
+        for entry in BoxLocalCertificate.environment where guest.contains(where: { $0.0 == entry.name }) == false {
+            guest.append((entry.name, entry.value))
+        }
     }
     var environment = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
     if let home = hostEnvironment["HOME"], home.hasPrefix("/"), home.contains("\0") == false {

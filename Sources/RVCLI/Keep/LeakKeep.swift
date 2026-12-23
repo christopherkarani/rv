@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
 import RVTheme
@@ -182,8 +183,10 @@ enum LeakKeep {
         // Repo paths are untrusted text: escaped, as on the question line.
         let places = plan.offers.map { "\($0.key.phrase) at \(DisplayedText.field($0.path)):\($0.line)" }
             .joined(separator: ", ")
-        if let refused = await seams.owner.confirm(KeepOwnerCheck.summary(names, origin: places)) {
-            return .success((KeepScreen.ownerRefused(refused) + stopped.text, true))
+        let authority: ChangeAuthority
+        switch await seams.owner.confirm(KeepOwnerCheck.summary(names, origin: places)) {
+        case .approved(let approval): authority = .owner(approval)
+        case .refused(let why): return .success((KeepScreen.ownerRefused(why) + stopped.text, true))
         }
         var kept: Set<String> = []
         for offer in plan.offers where kept.contains(offer.name) == false {
@@ -193,12 +196,12 @@ enum LeakKeep {
             guard keep.definition != nil else { return .success((stopped.text, true)) }
             switch KeepCore.keep(
                 keep, value: offer.value, secrets: secrets, checker: seams.checker,
-                description: "kept by rv from \(offer.path):\(offer.line)")
+                description: "kept by rv from \(offer.path):\(offer.line)", by: authority)
             {
             case .kept: kept.insert(offer.name)
             case .rejected(let check):
                 return .success((KeepScreen.rejected(offer.key, check: check)
-                    .replacingOccurrences(of: "\n→ copy a fresh key, then rv keys add\n", with: "\n") + stopped.text, true))
+                    .replacingOccurrences(of: KeepScreen.rejectedNext, with: "\n") + stopped.text, true))
             case .failed(let reason):
                 return .success((KeepScreen.notStored(offer.name, reason: reason) + stopped.text, true))
             }

@@ -10,6 +10,7 @@ import Synchronization
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import RVIsolationCore
 
 /// What happened to one gateway request.
 public enum SecretGatewayActivity: String, Sendable, Equatable {
@@ -1189,7 +1190,7 @@ enum GatewaySocket {
     }
 
     static func plainResponse(status: Int, reason: String, retryAfter: Int? = nil) -> [UInt8] {
-        let body = "rv secret gateway: \(reason)\n"
+        let body = "rv's secret gateway refused this: \(reason)\n"
         let phrase = HTTPURLResponse.localizedString(forStatusCode: status).capitalized
         let retry = retryAfter.map { "Retry-After: \($0)\r\n" } ?? ""
         return Array(

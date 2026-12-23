@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVPolicy
+import RVIsolationCore
 
 /// The upload meter's lines, also as audit rows (`egress.upload`), so
 /// `rv box sent` can show what a box uploaded to sites rv hasn't seen. A

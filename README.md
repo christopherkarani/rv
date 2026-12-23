@@ -117,8 +117,9 @@ Secret files such as `.env`, SSH keys and cloud credentials are guarded
 too, in shell commands and, for Claude Code, Cursor and Grok, in the
 agent's own file tools.
 
-See what's on with `rv packs` (`rv packs --all` browses all 89) and
-protect another tool with `rv protect <tool>`. Packs read what a command *does*, not just its
+`rv packs` lists every tool rv knows: type a tool or a command you're
+worried about, and Enter turns it on. `rv protect` shows what's on, and
+`rv protect <tool>` protects one straight away. Packs read what a command *does*, not just its
 first word, so `npm test` can't hide a payload: rv checks the scripts in
 `package.json` that it would actually run.
 
@@ -172,15 +173,21 @@ audit log. `rv audit verify` proves nothing was edited out, and
 
 ## When rv stops something you meant
 
-Every stop shows a six-character code. Run it from your own terminal:
+Run the command yourself, in your own terminal. rv only stops agents, and
+it doesn't use codes. `rv why` says which rule stopped it:
 
 ```sh
-rv unlock a1b2c3   # lets that one command run once, in that directory
+rv why 'git reset --hard'
 ```
 
-It asks for Touch ID or your password, so an agent can't use it. The
-same check guards every command that loosens rv. For a permanent
-exception, use `rv allowlist add`.
+For a permanent exception, add the rule to your allowlist:
+
+```sh
+rv allowlist add core.git:reset-hard --reason 'I commit first'
+```
+
+That asks for Touch ID or your password, so an agent can't do it. The
+same check guards every command that loosens rv.
 
 If an agent is blocked and you don't know why, `rv doctor` finds what's
 wrong and offers to fix it. The
@@ -191,21 +198,26 @@ message rv can show.
 
 ```text
 agent ──▶ hook ──▶ rvd ──▶ rule packs ──▶ your policy ──▶ runs / stopped
-                   local     89 packs,      allowlist,
-                   daemon    safe first     unlock codes
+                   local     89 packs,      allowlist
+                   daemon    safe first
 ```
 
 Every shell and file-tool call from every agent goes to one local daemon,
 `rvd`, and through one pipeline. A few rules hold everywhere:
 
-- **Fail closed.** If rv can't decide (the daemon is down, slow, or not
-  the one it should be), the call is stopped, not quietly allowed.
+- **Stops are the stop list.** A call stops when a stop-list rule
+  matches it. If the daemon is not running, the call runs and rv notes
+  the gap (`rv doctor` shows how long it wasn't checking). If it is
+  running but doesn't answer in time, the call stops; so does a daemon
+  that isn't the one it should be, or a reply rv can't read.
 - **A stop is a floor.** Nothing later in the pipeline can turn a pack's
   stop into a yes. Only you can, with your own Touch ID or password.
 - **Nothing leaves your machine.** Commands are decided locally. The audit
   log records the rule and the agent, never your command text.
-- **rv protects itself.** Agents can't turn rv off, edit its rules, or
-  redeem their own codes, in observe mode too.
+- **rv protects itself.** Agents can't turn rv off or edit its rules, also
+  while `rv pause` is on. Only `rv observe on` lets everything run, rv's own
+  files and your secret files included; it takes your Touch ID or password
+  too.
 
 On macOS, an optional on-device model can add a second opinion. It can
 only make a verdict stricter, never looser.
@@ -244,11 +256,11 @@ rv try                # watch rv stop a fake agent in a throwaway repo
 ```
 
 A few more you may want: `rv test '<cmd>'` (would rv stop this?),
-`rv unlock <code>`, `rv auth <app> login` (app sign-ins), `rv scan`
-(what would rv have stopped in past agent sessions?), and
-`rv pause 10m`. `rv help all` lists everything. Every command speaks `--json` for scripts
-and agents. The old names (`rv explain`, `rv allow-once`, `rv host mode`)
-still work.
+`rv auth <app> login` (app sign-ins), `rv scan` (what would rv have
+stopped in past agent sessions?), and `rv observe on` (stop nothing, log
+what rv would have stopped). `rv help all` lists everything. Every command
+speaks `--json` for scripts and agents. The old names (`rv explain`,
+`rv host mode`) still work.
 
 <details>
 <summary><b>Platform support</b></summary>
@@ -273,7 +285,8 @@ rv decides everything on your machine and never sends your commands,
 paths or secrets anywhere. It does send anonymous usage counts: one event
 at install, then at most one a day with the rv and OS version, how many
 calls were allowed and stopped, which packs are on, and which agents are
-wired. Turn them off with `"analytics": {"enabled": false}` in
+wired. If you answer why you are leaving when you uninstall, it sends that
+one digit too. Turn them off with `"analytics": {"enabled": false}` in
 `~/.config/rv/config.json`.
 </details>
 
@@ -294,12 +307,11 @@ What's coming next, in the open:
 | ◐ would stop | rv logged it and let it run. |
 | ✓ ran | It ran. rv had no objection. |
 | ⏺ asks | It waits for a person to say yes. |
-| → next | The one command to type next. |
+| > next | The one command to type next. |
 | ◆ rv | rv speaking. |
 | guarding | rv's one posture: it stops what can't be taken back. |
 | rule | One pattern rv checks a command against. |
 | pack | A named set of rules, such as `core.git`. |
-| code | Six characters on a stop; a person runs it once with `rv unlock`. |
 | incomplete | rv could not finish checking, so it stops the command. |
 
 `rv why --help` prints the same list.

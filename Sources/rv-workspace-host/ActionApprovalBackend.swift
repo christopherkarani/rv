@@ -5,6 +5,7 @@ import RVIPC
 import RVIsolation
 import RVService
 import Synchronization
+import RVIsolationCore
 
 /// Live Step 6 approval driver: speaks to rvd over the host's authenticated
 /// principal bridge. All calls are synchronous and bounded (fail-closed on

@@ -39,7 +39,7 @@ struct SocketPeerAuthorizationTests {
     }
 
     private func packMethod() -> IPCMethod {
-        .setPackEnabled(SetPackEnabledParams(id: PackID(rawValue: "core.git"), enabled: true))
+        .setPackEnabled(SetPackEnabledParams(id: PackID(unchecked: "core.git"), enabled: true))
     }
 
     @Test func socketPeerMayConsultHooks() {
@@ -99,7 +99,7 @@ struct SocketPeerAuthorizationTests {
         let runtime = ServiceRuntime(allowOnceDirectory: try isolatedAllowOnceDirectory())
         let reply = await runtime.dispatch(
             IPCRequest(method: .setPackEnabled(
-                SetPackEnabledParams(id: PackID(rawValue: "core.git"), enabled: false))),
+                SetPackEnabledParams(id: PackID(unchecked: "core.git"), enabled: false))),
             context: socketContext(),
             sameUIDSocket: true
         )

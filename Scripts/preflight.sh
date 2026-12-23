@@ -52,6 +52,7 @@ Available checks:
   no-precondition-failure No preconditionFailure on production paths
   no-iuo                No implicitly unwrapped optionals on production paths
   no-exported-import    No @_exported import anywhere
+  diagnose-reason       Every @diagnose warning exception names a reason:
   evaluate-pure         RVEngine evaluate has no Date(), FileManager, or ProcessInfo
   no-bypass             No RV_BYPASS or env that skips evaluate
   no-ns-home             No NSHomeDirectory() in Sources or Tests
@@ -65,11 +66,14 @@ Available checks:
   corpus-landmines      near-miss.json retains required landmine commands
   corpus-structure      All corpus files have valid schema (cases array)
   test-target-isolation Only RVCorpusTests may list 3+ module deps
-  isolation-test-modules RVIsolationTests may depend on RVIsolation, rv-isolation-exec, and rv-pty-claim only
-  file-lines            No Sources Swift file over 1000 lines (ratchet: Scripts/agent-rules/)
+  isolation-test-modules RVIsolationTests may depend on RVIsolation*, rv-isolation-exec, and rv-pty-claim only
+  file-lines            No Sources Swift file over 800 lines (ratchet: Scripts/agent-rules/)
   unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
+  module-layers         Every Sources module imports only modules on a lower layer (Scripts/agent-rules.py MODULE_LAYERS)
   core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
+  no-run-output         No committed .log, or .txt/.json/.jsonl under docs/ (run output goes on the PR)
   core-purity           No Date()/FileManager/ProcessInfo in RVDomain/RVPacks (ratchet)
+  clock-injected        No Date()/Date.now in RVDomain or RVPolicy, default arguments included
   hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
   agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
@@ -78,6 +82,9 @@ Available checks:
   unsafe-total          Count of @unchecked Sendable/nonisolated(unsafe)/@preconcurrency only goes down
   test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
   disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
+  lock-body-length      withLock closures stay short; logic lives in the guarded value (ratchet)
+  rule-name-sniff       No substring tests on rule/pack names outside RuleEffect.swift (ratchet)
+  floor-shape           EvaluationResult -> EvaluationResult functions return VerdictFloor.hold (ratchet)
   silent-skips          No bare return or printed skip marker on an environment check in Tests
   concurrency-style     NSLock/NSCondition, queue.sync and @unchecked *Box classes only go down
   unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
@@ -85,10 +92,18 @@ Available checks:
   one-json-type         JSON value enums live in RVDomain only (ratchet)
   typed-throws          Decision-core files declare what they throw (ratchet; docs/swift.md)
   swallowed-errors      try? per decision-core file can't grow (ratchet; docs/swift.md)
+  engine-regex          rv's regexes go through EngineRegex; none reads a compile error as no match
   verdict-default       No default: arm in a switch over allow/deny/ask/indeterminate (ratchet)
   modern-idioms         filter{}.count and #expect(throws: any Error) only go down (docs/swift.md)
   memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
+  no-rank-int           Verdict/mode order is one Comparable, not Int rank tables
+  error-description     An Error with a computed message/reason/text property is CustomStringConvertible
+  owner-check-spi       Only the files that ask the owner can make an OwnerApproval
+  one-test-rng          Tests draw randomness from RVTestLaws.SplitMix64, no private copies
+  stringly-id           Stored String ids/sessions/digests in RVDomain/RVPolicy/RVEngine only go down
+  flag-soup             Functions with 4+ Bool state locals only go down (ratchet)
+  long-signatures       RVIsolation functions with 10+ parameters only go down (ratchet)
 EOF
 }
 
@@ -128,11 +143,13 @@ check_value_types() {
   #   class  — RVService/RVXPC (XPC/NSObject) and RVWorkspaceTUI/RVOperatorUI/
   #            RVGlanceUI (framework/session adapters).
   #   actor  — RVService, RVPolicy, RVAnalytics, and RVIsolation (LocalExecutor).
+  #   RVIsolation* — the modules split out of RVIsolation (RVIsolationCore, …)
+  #            keep its allowance: they own processes, sockets and kernel state.
   #            Domain/Engine/Packs/Presentation remain value-only.
   #   RVMCP/MCPGatewayRuntime.swift — owns upstream processes and reader
   #            threads; RVMCP/MCPRemoteUpstream.swift — URLSession delegates
   #            (NSObject subclasses); the rest of RVMCP stays value-only.
-  #   RVMCP/MCPSandbox.swift HeldDirectory — owns one directory fd and
+  #   RVMCP/MCPSandbox+PinnedScratch.swift HeldDirectory — owns one directory fd and
   #            closes it on deinit; arrays of held ancestors rely on that.
   #   RVMCPCustodianCore — the custodian service edge (XPC listener,
   #            idle watchdog), mirroring RVService; and
@@ -177,7 +194,7 @@ check_value_types() {
   local matches
   matches=$(grep -rnE "$pat" "$SOURCES" --include='*.swift' \
     | grep -v 'Sources/RVService/' | grep -v 'Sources/RVXPC/' | grep -v 'Sources/RVPolicy/' | grep -v 'Sources/RVAnalytics/' \
-    | grep -v 'Sources/RVIsolation/' | grep -v 'Sources/RVWorkspaceTUI/' | grep -v 'Sources/RVLaya/' \
+    | grep -vE 'Sources/RVIsolation[A-Za-z]*/' | grep -v 'Sources/RVWorkspaceTUI/' | grep -v 'Sources/RVLaya/' \
     | grep -v 'Sources/RVOperatorUI/' | grep -v 'Sources/RVGlanceUI/' | grep -v 'Sources/RVMCPCustodianCore/' | grep -v 'Sources/RVJudgePool/' \
     | grep -v 'Sources/RVMCP/MCPGatewayRuntime.swift:' \
     | grep -v 'Sources/RVMCP/MCPRemoteUpstream.swift:' \
@@ -197,7 +214,7 @@ check_value_types() {
     | grep -v 'Sources/rv-mcp-signal-probe/main.swift:.*final class Count' \
     | grep -v 'Sources/rv-mcp-probe/main.swift:.*final class GatewaySink: SecretResponseSink' \
     | grep -v 'Sources/RVMCP/CustodianSocketClient.swift:' \
-    | grep -v 'Sources/RVMCP/MCPSandbox.swift:.*final class HeldDirectory' || true)
+    | grep -v 'Sources/RVMCP/MCPSandbox+PinnedScratch.swift:.*final class HeldDirectory' || true)
   local count
   count=$(echo "$matches" | grep -c . || true)
   if [ "$count" -eq 0 ]; then
@@ -232,6 +249,40 @@ check_no_force_unwrap() {
     fail=1
   fi
   return $fail
+}
+
+check_diagnose_reason() {
+  # Every target treats warnings as errors (Package.swift). An exception is
+  # a @diagnose attribute on one declaration, and it must say why: a
+  # non-empty reason: "..." inside the attribute, which may span lines.
+  local matches count
+  matches=$(python3 -I - "$SOURCES" "$TESTS" "$ROOT/Fuzz" <<'PY'
+import os, re, sys
+attr = re.compile(r'@diagnose\s*\(((?:[^()"]|"(?:[^"\\]|\\.)*")*)\)')
+reason = re.compile(r'\breason\s*:\s*"(?:[^"\\]|\\.)+"')
+for root in sys.argv[1:]:
+    for folder, _, names in os.walk(root):
+        for name in names:
+            if not name.endswith(".swift"):
+                continue
+            path = os.path.join(folder, name)
+            text = open(path, encoding="utf-8", errors="replace").read()
+            # Blank out // comments, keeping offsets for line numbers.
+            code = re.sub(r'//[^\n]*', lambda m: " " * len(m.group(0)), text)
+            for match in attr.finditer(code):
+                if not reason.search(match.group(1)):
+                    line = code.count("\n", 0, match.start()) + 1
+                    print(f"{path}:{line}: {' '.join(match.group(0).split())}")
+PY
+)
+  count=$(echo "$matches" | grep -c . || true)
+  if [ "$count" -eq 0 ]; then
+    if [ "$QUIET" -eq 0 ]; then printf "  %b✓%b %s\n" "$GREEN" "$NC" "@diagnose names a reason"; fi
+    return 0
+  fi
+  printf "  %b✗ %s%b (%d)\n" "$RED" "@diagnose without reason: \"...\"" "$NC" "$count"
+  echo "$matches" | head -15 | indent
+  return 1
 }
 
 check_no_exported_import() {
@@ -688,6 +739,7 @@ ALL_CHECKS=(
   no-precondition-failure
   no-iuo
   no-exported-import
+  diagnose-reason
   evaluate-pure
   no-bypass
   no-ns-home
@@ -704,8 +756,11 @@ ALL_CHECKS=(
   isolation-test-modules
   file-lines
   unsafe-concurrency
+  module-layers
   core-imports
+  no-run-output
   core-purity
+  clock-injected
   hook-wire
   corpus-landmines-full
   agent-text-refs
@@ -713,6 +768,8 @@ ALL_CHECKS=(
   allow-sites
   unsafe-total
   test-force-unwrap
+  rule-name-sniff
+  floor-shape
   disabled-tests
   silent-skips
   concurrency-style
@@ -721,10 +778,19 @@ ALL_CHECKS=(
   one-json-type
   typed-throws
   swallowed-errors
+  engine-regex
   verdict-default
   modern-idioms
   memory-safety
   comparable-law
+  no-rank-int
+  error-description
+  owner-check-spi
+  lock-body-length
+  one-test-rng
+  stringly-id
+  flag-soup
+  long-signatures
 )
 
 run_check() {
@@ -737,6 +803,7 @@ run_check() {
     no-precondition-failure)  check_no_precondition_failure ;;
     no-iuo)                 check_no_iuo ;;
     no-exported-import)     check_no_exported_import ;;
+    diagnose-reason)        check_diagnose_reason ;;
     evaluate-pure)          check_evaluate_pure ;;
     no-bypass)              check_no_bypass ;;
     no-ns-home)             check_no_ns_home ;;
@@ -753,8 +820,11 @@ run_check() {
     isolation-test-modules) check_isolation_test_modules ;;
     file-lines) check_agent_rule file-lines ;;
     unsafe-concurrency) check_agent_rule unsafe-concurrency ;;
+    module-layers) check_agent_rule module-layers ;;
     core-imports) check_agent_rule core-imports ;;
+    no-run-output) check_agent_rule no-run-output ;;
     core-purity) check_agent_rule core-purity ;;
+    clock-injected) check_agent_rule clock-injected ;;
     hook-wire) check_agent_rule hook-wire ;;
     corpus-landmines-full) check_agent_rule corpus-landmines-full ;;
     agent-text-refs) check_agent_rule agent-text-refs ;;
@@ -762,18 +832,29 @@ run_check() {
     allow-sites) check_agent_rule allow-sites ;;
     unsafe-total) check_agent_rule unsafe-total ;;
     test-force-unwrap) check_agent_rule test-force-unwrap ;;
+    rule-name-sniff) check_agent_rule rule-name-sniff ;;
+    floor-shape) check_agent_rule floor-shape ;;
     disabled-tests) check_agent_rule disabled-tests ;;
     silent-skips) check_agent_rule silent-skips ;;
     concurrency-style) check_agent_rule concurrency-style ;;
     unsafe-kept) check_agent_rule unsafe-kept ;;
     untyped-json) check_agent_rule untyped-json ;;
     one-json-type) check_agent_rule one-json-type ;;
+    lock-body-length) check_agent_rule lock-body-length ;;
     typed-throws) check_agent_rule typed-throws ;;
     swallowed-errors) check_agent_rule swallowed-errors ;;
+    engine-regex) check_agent_rule engine-regex ;;
     verdict-default) check_agent_rule verdict-default ;;
     modern-idioms) check_agent_rule modern-idioms ;;
     memory-safety) check_agent_rule memory-safety ;;
     comparable-law) check_agent_rule comparable-law ;;
+    no-rank-int) check_agent_rule no-rank-int ;;
+    error-description) check_agent_rule error-description ;;
+    owner-check-spi) check_agent_rule owner-check-spi ;;
+    one-test-rng) check_agent_rule one-test-rng ;;
+    stringly-id) check_agent_rule stringly-id ;;
+    flag-soup) check_agent_rule flag-soup ;;
+    long-signatures) check_agent_rule long-signatures ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

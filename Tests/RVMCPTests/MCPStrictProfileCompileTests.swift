@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import RVTestLaws
 import Synchronization
 import Testing
 @testable import RVMCP
@@ -159,7 +160,7 @@ extension MCPStrictProfileTests {
     @Test(.timeLimit(.minutes(2)))
     func everyEntryOnACredentialPathInsideAWriteRootIsNamed() throws {
         for seed in UInt64(1)...40 {
-            var rng = FuzzRandom(seed: seed)
+            var rng = SplitMix64(seed: seed)
             let root = try MCPStrictProfileTests.resolvedTemporaryRoot("rv-entries-\(seed)")
             defer { try? FileManager.default.removeItem(at: root) }
             for name in ["tmp", "scratch", "home"] {

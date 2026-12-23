@@ -8,84 +8,69 @@ import RVPolicy
 import RVUndo
 
 extension GatedEvaluate {
-    /// The watched posture for a deny the lean stop list cuts
-    /// (`LeanStops`), or nil when it stops.
+    /// The host's lean route (`guard.stops: lean`): only the stop list
+    /// stops (`HostStopList`); everything else runs and is logged as a
+    /// would-stop, once rv has tried to keep a copy of what it may change.
     ///
-    /// The cut stops are only the packs' and semantics' verdicts. With them
-    /// read as allows, the command must still clear the rest of enforce:
-    /// the package-script screen, the packs-only floor over an inline
-    /// program no judge scored, and a live judge. Otherwise a cut first
-    /// segment would carry a program enforce refuses on its own
-    /// (`echo hi > /tmp/x; python3 -c 'import shutil; shutil.rmtree(…)'`).
-    func leanWatched(
+    /// A command the list lets through still clears the package-script
+    /// screen and a live judge, read as an allow; what they return stops
+    /// only when it is on the list too (a judge's block is: its rules are a
+    /// pack). An inline program no judge scored is text rv cannot read: it
+    /// runs. So does a call the judge could not read (failed, late, busy,
+    /// loading, circuit open, refused): its rows say not read
+    /// (`JudgeRule.notReadRuleID`; Chris, 21 Dec 2026).
+    ///
+    /// Copies are best effort (`UndoHookPoint.keepFirst`): a copy that
+    /// fails, runs out of time or is partial never stops the command; the
+    /// undo store's record of it says what was left out.
+    func leanPosture(
         _ result: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
-        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, host: LedgerHost, effects: inout [GatedEffect]
-    ) -> Posture? {
-        let door = Door.shell(request, inputs: inputs, isPeek: false)
-        let segments = segmentVerdict(door, cwd: cwd, home: home, now: now)
-        // A command rv cannot read through runs on the same terms, once the
-        // project's unsaved work is kept (`LeanStops.cantCheckCopies`).
-        func floorContext(unread: Bool) -> ObserveFloor.Context {
-            var context = ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segments)
-            context.runsUnread = unread
-            return context
+        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, host: LedgerHost,
+        effects: inout [GatedEffect]
+    ) -> Posture {
+        let reader = HostStopList.Reader(
+            cwd: cwd, home: home,
+            segmentVerdict: segmentVerdict(.shell(request, inputs: inputs, isPeek: false), cwd: cwd, home: home, now: now),
+            command: request.command.rawValue)
+        let copies: [CopyFirst]
+        switch HostStopList.ruling(result, command: request.command, reader: reader) {
+        case .stops(let stop):
+            return .enforced(stop)
+        case .runs(let kept):
+            copies = kept
         }
-        let unread = LeanStops.cantCheckCopies(
-            result, command: request.command, cwd: cwd, home: home, segmentVerdict: segments)
-        guard let copies = LeanStops.demotion(result, command: request.command, cwd: cwd, home: home, segmentVerdict: segments)
-                ?? unread,
-              case .observed = ObserveFloor.rule(
-                  result, door: door.observeFloor, context: floorContext(unread: unread != nil))
-        else { return nil }
-        var screenEffects: [GatedEffect] = []
+        // An allow goes on as it is (a quick reject stays one); a stop the
+        // list lets through is screened as the allow it runs as.
+        let running = result.decision == .allow ? result : result.observedAllow
         let screened = scriptScreen(
-            result.observedAllow, request: request, cwd: cwd, home: home, inputs: inputs, now: now,
-            effects: &screenEffects)
-        // An inline program the screen or judge cannot score runs on the
-        // same terms (scanned, project copied first), cut or not.
-        let stillUnread = { (read: EvaluationResult) in LeanStops.cantCheck(read, command: request.command.rawValue) }
-        guard screened.scriptDenied == false || stillUnread(screened.result) else { return nil }
+            running, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects)
+        let command = request.command.rawValue
+        if screened.scriptDenied, HostStopList.stops(screened.result, part: command, reader: reader) {
+            return .enforced(screened.result)
+        }
         let judged = JudgeRuntime.apply(
             to: screened.result, command: request.command,
             inputs: inputs, judge: judge, provenance: request.provenance, now: now,
-            cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
+            cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek, unread: .runs,
             lateLog: Self.lateJudgeLog(home: home))
         if let log = judged.log { effects.append(.judgeLog(log)) }
-        // A copy-first cut runs only once its copies are kept whole.
-        // A cut whose program the judge could not score keeps the project too.
-        var kept = copies
-        if judged.result.decision != .allow, unread == nil {
-            guard let cwd, let place = LeanStops.unreadPlace(request.command.rawValue, cwd: cwd, home: home) else { return nil }
-            kept += LeanStops.projectCopies(place)
+        if JudgeRuntime.isNotRead(judged.result) == false,
+           HostStopList.stops(judged.result, part: command, reader: reader) {
+            return .enforced(judged.result)
         }
-        guard judged.result.decision == .allow || stillUnread(judged.result),
-              UndoHookPoint.keepFirst(kept, command: request.command, host: host, home: home, isPeek: isPeek)
-        else { return nil }
-        return .observed(result.observedAllow, wouldBe: result, basis: .judged)
-    }
-
-    /// The lean stop list's run of an allowed command whose inline program
-    /// no judge could score (`python3 - <<'EOF'`, `node -e`): the packs-only
-    /// floor makes it `inlineProgramNeedsJudge`, and like every command rv
-    /// cannot read through (`LeanStops.cantCheck`) it runs once the text
-    /// scan finds nothing undo cannot take back, the observe floor lets it,
-    /// and the project's unsaved work is kept. Nil: it stops as enforce has it.
-    func leanUnreadProgram(
-        _ result: EvaluationResult, judged: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
-        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, host: LedgerHost
-    ) -> Posture? {
-        guard case .allow = result.decision, let cwd,
-              LeanStops.cantCheck(judged, command: request.command.rawValue),
-              let place = LeanStops.unreadPlace(request.command.rawValue, cwd: cwd, home: home)
-        else { return nil }
-        let door = Door.shell(request, inputs: inputs, isPeek: false)
-        var context = ObserveFloor.Context(
-            home: home, cwd: cwd, segmentVerdict: segmentVerdict(door, cwd: cwd, home: home, now: now))
-        context.runsUnread = true
-        guard case .observed = ObserveFloor.rule(result, door: door.observeFloor, context: context),
-              UndoHookPoint.keepFirst(
-                  LeanStops.projectCopies(place), command: request.command, host: host, home: home, isPeek: isPeek)
-        else { return nil }
-        return .observed(result.observedAllow, wouldBe: judged, basis: .judged)
+        if case .allow = result.decision, case .allow = judged.result.decision {
+            return .enforced(judged.result)
+        }
+        // What rv could not read keeps the project's unsaved work too, when
+        // rv can tell which project that is.
+        var kept = copies
+        if HostStopList.cantRead(result) || judged.result.decision != .allow,
+           let cwd, let place = LeanStops.unreadPlace(command, cwd: cwd, home: home)
+        {
+            kept += LeanStops.projectCopies(place, for: command, readings: judged.result.headReadings)
+        }
+        _ = UndoHookPoint.keepFirst(kept, command: request.command, host: host, home: home, isPeek: isPeek)
+        let wouldBe = result.decision == .allow ? judged.result : result
+        return .observed(result.observedAllow, wouldBe: wouldBe, basis: .judged)
     }
 }

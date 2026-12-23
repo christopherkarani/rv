@@ -15,7 +15,10 @@ import RVIsolation
 /// carry resolver or sandbox detail meant for the owner, and the agent's
 /// channel is the model's context. Server and secret names are the only
 /// configuration text the agent sees, escaped as every gateway field is.
-public struct MCPServeRefusal: Error, Sendable, Equatable {
+public struct MCPServeRefusal: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `reason`, never the case name.
+    public var description: String { reason }
+
     public enum Cause: Sendable, Equatable {
         /// mcp.json does not verify as what rv wrote or the owner trusted.
         case untrusted
@@ -33,6 +36,8 @@ public struct MCPServeRefusal: Error, Sendable, Equatable {
         /// `${secret:NAME}` is in this local server's args; rv never puts a
         /// secret value in a process's arguments.
         case secretInArguments(server: String, secret: MCPArgumentSecret)
+        /// This server runs rv's own gateway (``MCPGatewaySelf``).
+        case rvGateway(String)
         /// The cage is enforced here and this local server has no sandbox.
         case noSandbox(String)
         /// The cage is enforced here and its sandbox leaves the network open.
@@ -95,6 +100,7 @@ public struct MCPServeRefusal: Error, Sendable, Equatable {
         case .secretUndefined(_, let secret): "secret \(MCPDisplayedText.field(secret)) is not set up"
         case .secretUnavailable(_, let secret): "rv could not read secret \(MCPDisplayedText.field(secret))"
         case .secretInArguments(_, let found): found.reason
+        case .rvGateway: MCPGatewaySelfWords.reason
         case .noSandbox: "not sealed: it has no sandbox"
         case .openNetwork: "not sealed: its sandbox network is open"
         case .cageUnavailable: "rv can't seal it on this host"
@@ -121,6 +127,7 @@ public struct MCPServeRefusal: Error, Sendable, Equatable {
         case .secretUndefined(_, let secret): "\(CommandVocabulary.Alias.secretsAdd.invocation) \(MCPDisplayedText.field(secret))"
         case .secretUnavailable, .secretsUnusable: "rv secrets check"
         case .secretInArguments(_, let found): found.fix
+        case .rvGateway(let server): MCPGatewaySelfWords.fix(server)
         case .noSandbox(let server):
             "add \"sandbox\": {\"network\": false} to \(MCPDisplayedText.field(server)) in mcp.json, then rv mcp trust"
         case .openNetwork(let server):
@@ -144,7 +151,7 @@ public struct MCPServeRefusal: Error, Sendable, Equatable {
 
     /// The two lines the agent sees, in the v6 "off" frame's words.
     public var agentMessage: String {
-        "✕ \(subject) off · \(reason) · nothing ran\n→ ask your user: \(next)"
+        "✕ \(subject) off · \(reason) · nothing ran\n> Ask your user: \(next)"
     }
 
     /// JSON-RPC server error (implementation-defined range).
@@ -183,6 +190,7 @@ public struct MCPServeRefusal: Error, Sendable, Equatable {
             switch refusal {
             case .placeholder(let placeholder): first = cause(server: server, placeholders: placeholder)
             case .secretInArguments(let secret): first = .secretInArguments(server: server, secret: secret)
+            case .rvGateway: first = .rvGateway(server)
             case .sandbox:
                 // `MCPLaunchPlanner.sealRefusal` refuses one alone only for
                 // these two.
@@ -287,12 +295,14 @@ public enum MCPRefusalResponder {
             guard remaining > 0 else { return answered }
             var poller = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
             let wait = min(Int32(idleSeconds) * 1000, Int32(min(remaining * 1000, Double(Int32.max))) + 1)
-            let ready = poll(&poller, 1, wait)
+            // unsafe: poll uses the local `poller`; read fills at most raw.count bytes of `buffer`, inside
+            // its closure.
+            let ready = unsafe poll(&poller, 1, wait)
             if ready < 0, errno == EINTR { continue }
             guard ready > 0 else { return answered }
             let n = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return read(input, base, raw.count)
+                return unsafe read(input, base, raw.count)
             }
             if n < 0, errno == EINTR { continue }
             guard n > 0 else { break reading }
@@ -338,12 +348,14 @@ public enum MCPRefusalResponder {
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0 else { return false }
             var poller = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-            let ready = poll(&poller, 1, Int32(remaining * 1000) + 1)
+            // unsafe: poll uses the local `poller`; `base + written` stays inside `bytes` (loop runs while
+            // written < bytes.count) and write gets at most what is left.
+            let ready = unsafe poll(&poller, 1, Int32(remaining * 1000) + 1)
             if ready < 0, errno == EINTR { continue }
             guard ready > 0, poller.revents & Int16(POLLOUT) != 0 else { return false }
             let n = bytes.withUnsafeBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return write(fd, base + written, min(chunk, raw.count - written))
+                return unsafe write(fd, base + written, min(chunk, raw.count - written))
             }
             if n < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
             guard n > 0 else { return false }

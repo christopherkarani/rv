@@ -89,14 +89,14 @@ struct PolicyCeilingCommandTests {
         defer { cleanup(home, workspace) }
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, workspacePath: workspace.path, output: out) {
-            var within = try PolicyCheck.parse(["--ceiling"])
+            let within = try PolicyCheck.parse(["--ceiling"])
             try await within.run()
             try writeCeiling(ceilingText, home: home)
             try writeRepo(askForce, workspace: workspace)
-            var exceeds = try PolicyCheck.parse(["--ceiling"])
+            let exceeds = try PolicyCheck.parse(["--ceiling"])
             await #expect(throws: ExitCode(1)) { try await exceeds.run() }
             try writeCeiling("schema_version = 1\nbogus = 1\n", home: home)
-            var invalid = try PolicyCheck.parse(["--ceiling"])
+            let invalid = try PolicyCheck.parse(["--ceiling"])
             await #expect(throws: ExitCode(2)) { try await invalid.run() }
         }
     }
@@ -171,7 +171,7 @@ struct PolicyCeilingCommandTests {
             try ("schema_version = 1\n" + String(repeating: "#", count: PolicyCeiling.maximumBytes))
                 .write(to: file, atomically: true, encoding: .utf8)
             let outcome = try await PolicyCeilingRun.set(home: home, workspace: workspace, file: file)
-            #expect(outcome == .init(lines: ["rv policy ceiling set: invalid ceiling file"], saved: false))
+            #expect(outcome == .init(lines: ["✕ Invalid ceiling file."], saved: false))
             let directory = workspace.appendingPathComponent("dir.toml", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             let fromDirectory = try await PolicyCeilingRun.set(home: home, workspace: workspace, file: directory)
@@ -204,16 +204,16 @@ struct PolicyCeilingCommandTests {
         try await withCLIProcess(
             home: home, workspacePath: workspace.path, ownerAuthOutcome: .authenticated, output: output
         ) {
-            var command = try PolicyCeilingCommand.SetCeiling.parse([file.path])
+            let command = try PolicyCeilingCommand.SetCeiling.parse([file.path])
             do {
                 try await command.run()
                 Issue.record("an unrecordable loosening was stored")
             } catch let exit as ExitCode {
-                #expect(exit.rawValue == ConfigChangeRefusal.exitCode)
+                #expect(exit.rawValue == ConfigChangeRefusal.exitCode(.logUnavailable))
             }
         }
         #expect(output.stderr.hasPrefix(
-            "rv policy ceiling set: the audit log could not record the policy.ceiling change"), "\(output.stderr)")
+            "✕ The audit log could not record the policy.ceiling change"), "\(output.stderr)")
         let store = PolicyCeilingStore(configDirectory: config)
         #expect(try store.load()?.rules.count == 1)
     }
@@ -249,7 +249,8 @@ struct PolicyCeilingCommandTests {
             try writeCeiling(ceilingText, home: home)
             let session = PolicyWorkspace(home: home, workspace: workspace)
             do {
-                _ = try session.mergeIncoming(try PolicyDocumentTOML.parse(askForce), layer: .repo, save: true)
+                _ = try session.mergeIncoming(
+                    try PolicyDocumentTOML.parse(askForce), layer: .repo, now: Date(), by: .testOwner)
                 Issue.record("expected a ceiling refusal")
             } catch let error as PolicyCeilingError {
                 #expect(error.refusal.hasPrefix("git push --force origin main exceeds the policy ceiling"))

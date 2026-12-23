@@ -12,17 +12,22 @@ import RVService
 import RVXPC
 #endif
 
-/// `RV_HOOK_WHEN_DOWN`: how a hook renders when rvd is absent, slow or the
-/// connection failed (`.unreachable` / `.timeout` / `.connection`). Exactly
-/// `deny` is `.deny` (observe never steps aside), exactly `ask` is `.ask`
-/// (the agent's own prompt, for a daemon positively absent only); unset or
-/// any other value is `.stop`. A slow, dropped or stopped rvd may be
-/// mid-decision, so it never falls back to a prompt the requester answers.
-/// There is deliberately no allow/bypass value: the variable can reach the
-/// hook from project-scoped host config an agent can write. Identity and
-/// protocol failures always deny.
+/// `RV_HOOK_WHEN_DOWN`: how a hook renders when rvd is down or hung
+/// (`.unreachable` / `.timeout` / `.connection` / `.stopped`). Unset or any
+/// value but `ask` and `deny` is `.allow`, the default (SPEC build 29): when
+/// rvd is not running (`.unreachable`, `.stopped`) the call runs on the
+/// host's allow wire and leaves a miss note, so rv can show how long it
+/// wasn't checking; a running rvd that did not answer (`.timeout`,
+/// `.connection`) stops. That is the loosest rendering, so no
+/// value an agent writes into project-scoped host config loosens anything.
+/// The owner may opt into stricter: exactly `ask` is `.ask` (the agent's
+/// own prompt, for a daemon positively absent or known stopped, the two
+/// the default runs; a slow or dropped rvd may be mid-decision, so those
+/// stop), exactly `deny` is
+/// `.deny` (observe never steps aside). Input, identity and protocol
+/// failures always deny.
 public enum HookWhenDown: String, Sendable, Equatable {
-    case ask, deny, stop
+    case ask, deny, allow
 
     public static let environmentKey = "RV_HOOK_WHEN_DOWN"
 
@@ -30,7 +35,7 @@ public enum HookWhenDown: String, Sendable, Equatable {
         switch environmentValue {
         case "ask": self = .ask
         case "deny": self = .deny
-        default: self = .stop
+        default: self = .allow
         }
     }
 }
@@ -48,17 +53,23 @@ public enum HookWhenDown: String, Sendable, Equatable {
 /// requests while draining, and an agent can trigger that.
 ///
 /// `.stopped` is never classified from a transport error: it is
-/// `.unreachable` under owner observe mode when the rvd state marker says
-/// rvd ran and was stopped or crashed without announcing a restart
-/// (`RVDStateMarker`). It renders like `.unreachable` without observe.
+/// `.unreachable` under owner observe mode and `RV_HOOK_WHEN_DOWN=ask` when
+/// the rvd state marker says rvd ran and was stopped or crashed without
+/// announcing a restart (`RVDStateMarker`). It renders per the mode (the
+/// host's native ask under `ask`), never the observe step-aside.
 enum HookDaemonFailure: Sendable, Equatable, CaseIterable {
     case unreachable, timeout, untrusted, `protocol`, connection, stopped
 }
 
 /// Swift twin of `Sources/rv-c/hook_fallback.c` for daemon-unavailable
-/// hooks. Deny reuses each host codec's deny wire; only Claude and Cursor
-/// have a native ask, every other host falls back to its deny.
+/// hooks. Allow and deny reuse each host codec's wire; Claude, Cursor, Pi
+/// and OpenCode have a native ask, every other host falls back to its deny.
 enum HookDaemonFallback {
+    /// The stderr notice on the default allow when rvd is not running; the C
+    /// client prints the same (`kDownAllowMessage`).
+    static let downAllowMessage =
+        "rv did not check this: rvd is not running, so it ran unchecked. rv doctor shows why."
+
     /// The stop's rule id (`rv.hook/<class>`); the C client prints the same.
     static func rule(for failure: HookDaemonFailure) -> String {
         switch failure {
@@ -71,21 +82,21 @@ enum HookDaemonFallback {
         }
     }
 
-    /// Why, in under ten words; the C client prints the same.
+    /// Why, in plain words: the card's headline; the C client prints the same.
     static func why(for failure: HookDaemonFailure) -> String {
         switch failure {
-        case .unreachable: "rv's daemon was down, so this command was stopped."
-        case .timeout: "rv's daemon was slow, so this command was stopped."
-        case .untrusted: "rv's daemon failed its identity check"
-        case .protocol: "rv's daemon sent a reply rv cannot read"
-        case .connection: "rv lost its daemon before a verdict"
-        case .stopped: "rvd stopped or crashed after it last ran"
+        case .unreachable: "rv wasn't running, so nothing ran"
+        case .timeout: "rv was too slow to answer, so nothing ran"
+        case .untrusted: "rv's background service failed its identity check"
+        case .protocol: "rv's background service sent a reply rv can't read"
+        case .connection: "rv lost its connection before it answered"
+        case .stopped: "rv's background service stopped or crashed"
         }
     }
 
-    /// Down or slow only: the stop is temporary, so the agent retries
-    /// instead of giving up. Still a stop (fail closed); rvd's supervisor
-    /// restarts it. The C client prints the same (`kRetryAgain`).
+    /// Down or slow only, under the opt-in ask/deny: the stop is temporary,
+    /// so the agent retries instead of giving up; rvd's supervisor restarts
+    /// it. The C client prints the same (`kRetryAgain`).
     static func again(for failure: HookDaemonFailure) -> String? {
         switch failure {
         case .unreachable, .timeout: retryAgain
@@ -105,16 +116,16 @@ enum HookDaemonFallback {
         }
     }
 
-    /// The stop for `failure`, in the shape every stop has (B1): no command
-    /// (the hook never read one), the rule id, why, and the owner's step.
+    /// The stop for `failure`, in the card's shape: no command (the hook
+    /// never read one), why, and the agent's step (retry once for a down or
+    /// slow rvd, else the owner's fix). The rule id rides only in JSON.
     static func notice(for failure: HookDaemonFailure, owner: OwnerName) -> StopNotice {
-        StopNotice(
-            subject: nil,
-            rule: rule(for: failure),
-            why: why(for: failure),
-            who: ownerRunsLine(fix(for: failure), owner: owner),
-            again: again(for: failure)
-        )
+        let fix = fix(for: failure)
+        let who = again(for: failure).map { "\($0) If it stops again, ask \(owner.spoken) to run  \(fix)." }
+            ?? ownerRunsLine(fix, owner: owner)
+        return StopNotice(
+            subject: nil, rule: rule(for: failure), why: why(for: failure), who: who,
+            you: ownerRunsYouLine(fix))
     }
 
     /// The stop text for `failure`.
@@ -123,9 +134,12 @@ enum HookDaemonFallback {
     }
 
     /// `ownerObserves`: the owner's config file puts `host` in observe mode
-    /// (`HookObserveFallback`); an unreachable daemon then steps aside. A
-    /// slow or dropped one does not: it may be live and would still have
-    /// enforced rv's self-protection, and an agent can cause either.
+    /// (`HookObserveFallback`) and the client consulted it (only under
+    /// `.ask`); an unreachable daemon then steps aside. A slow or dropped one
+    /// does not: it may be live and would still have enforced rv's
+    /// self-protection, and an agent can cause either. Under `.allow` (the
+    /// default) `.unreachable` and `.stopped` run with `downAllowMessage`;
+    /// `.timeout` and `.connection` stop.
     static func wire(
         host: HookHost,
         failure: HookDaemonFailure,
@@ -140,23 +154,32 @@ enum HookDaemonFallback {
             return deny(host: host, message: message)
         }
         if ownerObserves, failure == .unreachable {
-            let allow = productionHostCodec(host).encodeAllow()
-            return HookWire(
-                stdout: allow.stdout, exitCode: allow.exitCode, stderr: HookObserveFallback.message + "\n")
+            return allow(host: host, notice: HookObserveFallback.message)
         }
-        guard mode == .ask, failure == .unreachable else {
+        // The default runs the call only when rvd is proven absent or known
+        // stopped. A running rvd that did not answer (a timeout, or a
+        // connection failure that proves nothing) stops: a command rv takes
+        // too long to read must not run because it was slow (padding
+        // attack, review of build 29).
+        if mode == .allow, failure == .unreachable || failure == .stopped {
+            return allow(host: host, notice: downAllowMessage)
+        }
+        // `ask` prompts for an rvd that is not running (absent or known
+        // stopped): the two the default lets run, so `ask` is never looser.
+        guard mode == .ask, failure == .unreachable || failure == .stopped else {
             return deny(host: host, message: message)
         }
         return ask(host: host, message: message) ?? deny(host: host, message: message)
     }
 
-    /// Whether this rendering is a stop rvd caused, and so leaves a miss
-    /// note (`HookMissNotes`): every class, unless observe steps aside or
-    /// the host's native ask hands the call to the person. Twin of
+    /// Whether this rendering is a stop or an unchecked run rvd caused, and
+    /// so leaves a miss note (`HookMissNotes`): every class, unless observe
+    /// steps aside or the host's native ask hands the call to the person.
+    /// The default down allow is always noted. Twin of
     /// `rv_hook_fallback_notes_miss`.
     static func notesMiss(host: HookHost, failure: HookDaemonFailure, mode: HookWhenDown, ownerObserves: Bool) -> Bool {
-        guard failure == .unreachable else { return true }
-        if ownerObserves { return false }
+        guard failure == .unreachable || failure == .stopped else { return true }
+        if ownerObserves, failure == .unreachable { return false }
         return mode != .ask || (host != .claude && host != .cursor)
     }
 
@@ -207,12 +230,17 @@ enum HookDaemonFallback {
         }
 #endif
         // Unrecognized failure: not proof rvd is absent, so never the observe
-        // step-aside. Ask/deny per RV_HOOK_WHEN_DOWN.
+        // step-aside. Rendered per RV_HOOK_WHEN_DOWN (runs, noted, by default).
         return .connection
     }
 
+    private static func allow(host: HookHost, notice: String) -> HookWire {
+        let allow = productionHostCodec(host).encodeAllow()
+        return HookWire(stdout: allow.stdout, exitCode: allow.exitCode, stderr: notice + "\n")
+    }
+
     private static func deny(host: HookHost, message: String) -> HookWire {
-        productionHostCodec(host).encodeDeny(reason: message, rule: nil, next: .none)
+        productionHostCodec(host).encodeDeny(reason: message, rule: nil)
     }
 
     private static func ask(host: HookHost, message: String) -> HookWire? {
@@ -228,43 +256,44 @@ enum HookDaemonFallback {
 /// symlink) owned by this uid, not group- or world-writable, at most
 /// `configMaxBytes`, and selects observe for `host`.
 enum HookObserveFallback {
-    static let configMaxBytes = 1024 * 1024
+    static let configMaxBytes = ObserveAllSwitch.configMaxBytes
 
     /// Same sentence as the C constant (pinned by HookDaemonFallbackTests).
     static let message =
         "RV observe mode: daemon unavailable, so this call was allowed without being checked or logged. Run `rv doctor`."
 
     @Sendable static func live(host: HookHost) -> Bool {
-        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { return false }
+        guard let data = ownerConfig() else { return false }
+        return applies(data, host: host)
+    }
+
+    /// The owner's config.json bytes under the passwd home, when every
+    /// file check holds; nil otherwise. Shared with `HookObserveAll`.
+    static func ownerConfig() -> Data? {
+        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { return nil }
         let home = String(cString: dir)
-        guard home.hasPrefix("/") else { return false }
-        return applies(
-            configFile: home + "/.config/rv/config.json",
-            managedDirectory: ManagedPolicyLocation.installedDirectory,
-            host: host
-        )
+        guard home.hasPrefix("/") else { return nil }
+        return ownerConfig(
+            configFile: home + "/.config/rv/config.json", managedDirectory: ManagedPolicyLocation.installedDirectory)
+    }
+
+    static func ownerConfig(configFile: String, managedDirectory: String) -> Data? {
+        ObserveAllSwitch.ownerConfig(configFile: configFile, managedDirectory: managedDirectory)
     }
 
     static func applies(configFile: String, managedDirectory: String, host: HookHost) -> Bool {
-        var info = stat()
-        guard lstat(managedDirectory, &info) != 0, errno == ENOENT else { return false }
-        let fd = open(configFile, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { return false }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        guard fstat(fd, &info) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              info.st_uid == getuid(),
-              (info.st_mode & mode_t(S_IWGRP | S_IWOTH)) == 0,
-              info.st_size >= 0, info.st_size <= configMaxBytes,
-              let data = try? handle.readToEnd(), data.count == Int(info.st_size)
-        else { return false }
+        guard let data = ownerConfig(configFile: configFile, managedDirectory: managedDirectory) else { return false }
+        return applies(data, host: host)
+    }
+
+    private static func applies(_ data: Data, host: HookHost) -> Bool {
         // A pause never steps the fallback aside: with rvd down there is no
         // ObserveFloor, so an agent could extend the pause or edit rv's
         // config unchecked. Agents' temporary blocks still apply (they only
         // tighten). rv.c ignores both and reads the stored mode.
         var config = GuardConfig(jsonData: data)
         config.pause = nil
-        return GuardModeResolution.resolve(config, host: host, environment: [:]) == .observe
+        return GuardModeResolution.resolve(config, host: host, environment: [:], now: Date()) == .observe
     }
 
     /// Twin of rv.c's `rvd_state_allows_observe`: the rvd state marker under

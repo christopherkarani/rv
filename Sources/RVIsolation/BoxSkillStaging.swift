@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// One skill folder in an agent's skills folder on the Mac: its name and
 /// its files, relative to the skill folder. A skill may be a link to a
@@ -177,7 +178,7 @@ public enum BoxSkillStaging {
         while path.isEmpty == false {
             var info = stat()
             guard lstat("\(hostHome)/\(path)", &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return false }
-            path = (path as NSString).deletingLastPathComponent
+            path = PathText.deletingLastComponent(path)
         }
         return true
     }

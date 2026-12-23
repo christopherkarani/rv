@@ -32,6 +32,12 @@ enum RVEntry {
             exit(gone.code)
         }
         let args = CommandAlias.expanded(typed)
+        let environment = ProcessInfo.processInfo.environment
+        // Each way out is counted by the command's name only (`CommandCounting`).
+        func finish(_ code: Int32) -> Never {
+            CommandCounting.record(arguments: args, exitCode: code, environment: environment)
+            exit(code)
+        }
         if args.isEmpty {
             // Piped or from a script, bare `rv` prints the command list:
             // pipes and scripts always get help (Q3). On a terminal a
@@ -40,6 +46,7 @@ enum RVEntry {
             await BareRV.run(
                 stdinIsTTY: isatty(STDIN_FILENO) == 1, stdoutIsTTY: isatty(STDOUT_FILENO) == 1,
                 environment: ProcessInfo.processInfo.environment)
+            CommandCounting.record(arguments: args, exitCode: 0, environment: environment)
             return
         }
         // `rv help nosuch` names no page: say so, as `rv nosuch` does,
@@ -48,15 +55,17 @@ enum RVEntry {
             arguments: args, environment: ProcessInfo.processInfo.environment, stderrIsTTY: isatty(STDERR_FILENO) == 1)
         {
             FileHandle.standardError.write(Data(unknown.utf8))
-            exit(ExitStatus.usage.rawValue)
+            finish(ExitStatus.usage.rawValue)
         }
         if HelpDispatch.tryEmit(arguments: args) {
+            CommandCounting.record(arguments: ["help"], exitCode: 0, environment: environment)
             return
         }
         if let unknown = UnknownCommand.message(
             arguments: args, environment: ProcessInfo.processInfo.environment, stderrIsTTY: isatty(STDERR_FILENO) == 1)
         {
             FileHandle.standardError.write(Data(unknown.utf8))
+            CommandCounting.record(arguments: args, exitCode: ExitStatus.usage.rawValue, environment: environment)
             exit(ExitStatus.usage.rawValue)
         }
         if HookDispatch.matches(args) {
@@ -65,13 +74,16 @@ enum RVEntry {
         }
         // A new name that fails to parse says so in the words typed
         // (`rv auth login`, not `rv login connect`).
-        if let refusal = CommandAlias.parseRefusal(typed: typed, expanded: args) {
+        if let refusal = CommandAlias.parseRefusal(
+            typed: typed, expanded: args, environment: ProcessInfo.processInfo.environment,
+            stderrIsTTY: isatty(STDERR_FILENO) == 1)
+        {
             let handle = refusal.code == 0 ? FileHandle.standardOutput : FileHandle.standardError
             if refusal.text.isEmpty == false { handle.write(Data((refusal.text + "\n").utf8)) }
-            exit(refusal.code)
+            finish(refusal.code)
         }
         let code = await CLIErrorRender.main(
             args, environment: ProcessInfo.processInfo.environment, stderrIsTTY: isatty(STDERR_FILENO) == 1)
-        exit(code)
+        finish(code)
     }
 }

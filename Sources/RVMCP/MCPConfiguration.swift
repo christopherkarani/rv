@@ -4,18 +4,22 @@ import RVFileStore
 import RVIsolation
 import RVPolicy
 
-public enum MCPToolDecision: String, Sendable, Equatable, CaseIterable {
+public enum MCPToolDecision: String, Sendable, Equatable, CaseIterable, Comparable {
     case allow
     case ask
     case deny
 
-    var strictness: Int {
+    /// The same three words as a typed rule verdict, so the order is
+    /// `TypedRuleVerdict`'s: allow < ask < deny.
+    var verdict: TypedRuleVerdict {
         switch self {
-        case .allow: 0
-        case .ask: 1
-        case .deny: 2
+        case .allow: .allow
+        case .ask: .ask
+        case .deny: .deny
         }
     }
+
+    public static func < (lhs: MCPToolDecision, rhs: MCPToolDecision) -> Bool { lhs.verdict < rhs.verdict }
 }
 
 /// The strictest matching glob or argument rule (deny > ask > allow), else
@@ -50,7 +54,7 @@ public struct MCPToolPolicy: Sendable, Equatable {
         if let arguments, let ruled = ToolArgumentRule.strictest(rules, tool: tool, arguments: arguments.domainValue) {
             matched.append(MCPToolDecision(ruled))
         }
-        return matched.max { $0.strictness < $1.strictness } ?? defaultDecision ?? fallback
+        return matched.max() ?? defaultDecision ?? fallback
     }
 
     public func hasArgumentRules(for tool: String) -> Bool {
@@ -66,6 +70,17 @@ extension MCPToolDecision {
         case .deny: self = .deny
         }
     }
+}
+
+/// Who answers a tool call whose policy is `ask`. Chris, 21 Dec 2026: day
+/// to day an `ask` runs and is logged; a Teams mode will route it to a
+/// person (Slack, the Mac dashboard) through `person`. Never encoded.
+public enum MCPAskRoute: String, Sendable, Equatable {
+    /// The free product: the call runs, and its `mcp.call` rows keep
+    /// policy `ask`, with no approval and `MCPAuditVocabulary.askRanUnasked`.
+    case runAndLog
+    /// A person approves it first: an elicitation prompt, or `rv mcp approve`.
+    case person
 }
 
 /// What the `sandbox.hosts` proxy does with any other host: refuse it
@@ -225,7 +240,10 @@ public struct MCPServerDefinition: Sendable, Equatable {
     }
 }
 
-public enum MCPConfigurationError: Error, Sendable, Equatable {
+public enum MCPConfigurationError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case unsafeFile(String)
     case unreadable
     case oversized
@@ -264,6 +282,8 @@ public struct MCPConfiguration: Sendable, Equatable {
     /// The file was not written or trusted through rv; never encoded. Its
     /// `allow` decisions become `ask`, so an outside edit can only tighten.
     public var untrusted = false
+    /// Who answers the owner's own `ask` rules (`asksPerson`); never encoded.
+    public var askRoute: MCPAskRoute = .runAndLog
 
     public init(
         defaultDecision: MCPToolDecision = .deny,
@@ -293,7 +313,16 @@ public struct MCPConfiguration: Sendable, Equatable {
         guard let organization = organizationDecision(server: server.name, tool: tool, arguments: arguments) else {
             return user
         }
-        return [user, organization].max { $0.strictness < $1.strictness } ?? user
+        return [user, organization].max() ?? user
+    }
+
+    /// Whether an `ask` for this call goes to a person. Only the owner's own
+    /// rule in a file rv trusts follows `askRoute`; an ask from an untrusted
+    /// file (an outside edit may only tighten) or from organization policy
+    /// always goes to a person. A `deny` never reaches here.
+    public func asksPerson(server: MCPServerDefinition, tool: String, arguments: JSONValue? = nil) -> Bool {
+        if askRoute == .person || untrusted { return true }
+        return organizationDecision(server: server.name, tool: tool, arguments: arguments) == .ask
     }
 
     public func organizationDecision(server: String, tool: String, arguments: JSONValue? = nil) -> MCPToolDecision? {
@@ -342,11 +371,25 @@ public struct MCPConfiguration: Sendable, Equatable {
     }
 
     /// Writes and signs mcp.json (`MCPIntegrity`), so `rv mcp check` knows rv wrote it.
+    /// Signed before anything is written: a cancelled Touch ID sheet
+    /// leaves the signed mcp.json there as it was.
     public func write(configDirectory: URL, signing: MCPApprovalSigning) -> Result<Void, MCPConfigurationError> {
+        signature(signing: signing).flatMap { write(configDirectory: configDirectory, signature: $0) }
+    }
+
+    /// The key's signature over the bytes `write` would write; nothing is written.
+    public func signature(signing: MCPApprovalSigning) -> Result<String, MCPConfigurationError> {
         let data = Data(encoded().prettyText.utf8)
         if case .failure(let error) = Self.decode(data) { return .failure(error) }
+        guard let mac = MCPIntegrity.signature(of: data, signing: signing) else { return .failure(.unreadable) }
+        return .success(mac)
+    }
+
+    /// Writes mcp.json with a signature `signature(signing:)` made over it.
+    public func write(configDirectory: URL, signature mac: String) -> Result<Void, MCPConfigurationError> {
+        let data = Data(encoded().prettyText.utf8)
         guard OwnerOnlyFile.write(data, to: Self.fileURL(configDirectory: configDirectory)),
-            MCPIntegrity.sign(data, configDirectory: configDirectory, signing: signing)
+            MCPIntegrity.save(mac, configDirectory: configDirectory)
         else {
             return .failure(.unreadable)
         }

@@ -250,3 +250,8 @@ enum UsageRow {
         "ref": "op://Prod/Stripe/secret",
     ]
 }
+
+extension CommandGrammar.Argument {
+    /// ArgumentParser's own `--help` / `-h`.
+    var isHelp: Bool { spellings.contains("--help") }
+}

@@ -12,7 +12,7 @@ struct OperatorCommandRunTests {
     @Test func testAndExplain_emptyAndAllowAndDeny() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home) {
-            var missing = try Test.parse([])
+            let missing = try Test.parse([])
             await #expect(throws: (any Error).self) {
                 try await missing.run()
             }
@@ -57,7 +57,7 @@ struct OperatorCommandRunTests {
                 try await Safety.parse([]).run()
             }
         }
-        #expect(missingHomeOutput.stderr == "rv safety: HOME is not set\n")
+        #expect(missingHomeOutput.stderr == "✕ HOME is not set, so rv cannot find its folder.\n")
         #expect(missingHomeOutput.stdout.isEmpty)
         let home = try isolatedHome()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
@@ -131,7 +131,7 @@ struct OperatorCommandRunTests {
 
     @Test func policyValidateExportApply_edges() async throws {
         try await withCLIProcess(environment: [:], ownerAuthOutcome: .authenticated) {
-            await #expect(throws: ExitCode(1)) {
+            #expect(throws: ExitCode(1)) {
                 try Policy.Validate.parse([]).run()
             }
             await #expect(throws: ExitCode(1)) {
@@ -151,7 +151,7 @@ struct OperatorCommandRunTests {
             try Policy.Validate.parse([]).run()
             let missingFile = workspace.appendingPathComponent("absent.toml")
             // A missing file is an error, never a pass (CI must not pass a typo).
-            await #expect(throws: ExitCode(2)) {
+            #expect(throws: ExitCode(2)) {
                 try Policy.Validate.parse([missingFile.path]).run()
             }
             try await Policy.Export.parse([]).run()
@@ -180,7 +180,7 @@ struct OperatorCommandRunTests {
         try FileManager.default.removeItem(at: machineLock)
         try "not-toml".write(to: workspace.appendingPathComponent("bad.toml"), atomically: true, encoding: .utf8)
         try await withCLIProcess(home: home, workspacePath: workspace.path, ownerAuthOutcome: .authenticated) {
-            await #expect(throws: ExitCode(2)) {
+            #expect(throws: ExitCode(2)) {
                 try Policy.Validate.parse([workspace.appendingPathComponent("bad.toml").path]).run()
             }
             await #expect(throws: ExitCode(1)) {
@@ -190,7 +190,7 @@ struct OperatorCommandRunTests {
         let machine = TypedRuleStore(baseDirectory: RVPolicyPaths.configDirectory(home: home)).machineFileURL
         try "not-json".write(to: machine, atomically: true, encoding: .utf8)
         try await withCLIProcess(home: home, workspacePath: workspace.path, ownerAuthOutcome: .authenticated) {
-            await #expect(throws: ExitCode(2)) {
+            #expect(throws: ExitCode(2)) {
                 try Policy.Validate.parse([]).run()
             }
             await #expect(throws: ExitCode(1)) {
@@ -313,7 +313,7 @@ struct OperatorCommandRunTests {
             }
             #expect(unknown?.message.hasPrefix("unknown pack id: ") == true)
             await #expect(throws: (any Error).self) {
-                var muse = try ScanSessions.parse(["--host", "muse"])
+                let muse = try ScanSessions.parse(["--host", "muse"])
                 try muse.validate()
                 try await muse.run()
             }
@@ -531,7 +531,8 @@ struct OperatorCommandRunTests {
 
     @Test func cliAppearance_liveResolver() throws {
         try withCLIProcess(environment: ["CI": "1"]) {
-            #expect(CLIAppearance.resolve(json: false, robot: false, plain: false, noColor: false) == .robot)
+            // The one look: CI gets words without colour, not JSON.
+            #expect(CLIAppearance.resolve(json: false, robot: false, plain: false, noColor: false) == .pretty(colorOffPalette))
         }
         try withCLIProcess(environment: [:], stdoutIsTTY: false) {
             _ = CLIAppearance.resolve(json: true, robot: false, plain: false, noColor: false)
@@ -608,7 +609,7 @@ struct OperatorCommandRunTests {
     @Test func hookRun_injectedStdinDoesNotReadLiveHOME() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home) {
-            var hook = try Hook.parse(["--host", "grok"])
+            let hook = try Hook.parse(["--host", "grok"])
             let outcome = await hook.run(
                 stdin: #"{"hookEventName":"pre_tool_use","toolName":"run_terminal_command","toolInput":{"command":"echo ok"}}"#,
                 client: ServiceClient(home: home)
@@ -617,12 +618,12 @@ struct OperatorCommandRunTests {
         }
         let stdin = #"{"hookEventName":"pre_tool_use","toolName":"run_terminal_command","toolInput":{"command":"echo ok"}}"#
         try await withCLIProcess(home: home, stdinText: stdin) {
-            var hook = try Hook.parse(["--host", "grok"])
+            let hook = try Hook.parse(["--host", "grok"])
             await #expect(throws: ExitCode.self) {
                 try await hook.run()
             }
             for host in ["pi", "claude", "cursor", "opencode", "openclaw", "hermes", "codex"] {
-                var named = try Hook.parse(["--host", host])
+                let named = try Hook.parse(["--host", host])
                 await #expect(throws: ExitCode.self) {
                     try await named.run()
                 }

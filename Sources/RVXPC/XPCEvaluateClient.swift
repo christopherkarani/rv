@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import Synchronization
+import RVDomain
 import RVIsolation
 import RVIPC
 @preconcurrency import XPC
@@ -49,8 +50,8 @@ public final class XPCEvaluateClient: Sendable {
         var capacity = UInt32(PATH_MAX)
         var buffer = [CChar](repeating: 0, count: Int(capacity))
         guard _NSGetExecutablePath(&buffer, &capacity) == 0 else { return nil }
-        let executable = String(cString: buffer)
-        let directory = (executable as NSString).deletingLastPathComponent
+        let executable = String(nulTerminated: buffer)
+        let directory = PathText.deletingLastComponent(executable)
         guard !directory.isEmpty else { return nil }
         return (directory as NSString).appendingPathComponent("rvd")
     }

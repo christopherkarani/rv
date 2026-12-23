@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Highest organization-policy serial accepted per policy directory (D21).
 /// Kept in the user's config, so it stops replay of an older signed bundle

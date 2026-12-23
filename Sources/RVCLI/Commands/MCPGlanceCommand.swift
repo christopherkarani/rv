@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
@@ -38,27 +39,42 @@ enum MCPGlanceRun {
     /// terminal; returns false, having printed nothing, everywhere else.
     static func runIfBare(
         project: String?, format: FormatFlags, arguments: [String] = Array(CommandLine.arguments.dropFirst())
-    ) throws -> Bool {
+    ) async throws -> Bool {
         let ctx = CommandContext.current(command: "mcp", format: format)
         guard showsGlance(tty: ctx.tty, explicitRobot: ctx.explicitRobot), namesList(arguments) == false else {
             return false
         }
-        let environment = MCPEnvironment.live(home: try ctx.requireHome())
-        switch gather(environment, project: MCPRun.projectURL(project), rvExecutable: MCPExecutable.currentPath()) {
+        let home = try ctx.requireHome()
+        let environment = MCPEnvironment.live(home: home)
+        let folder = MCPRun.projectURL(project), executable = MCPExecutable.currentPath()
+        switch gather(environment, project: folder, rvExecutable: executable) {
         case .failure(let failure):
-            try ctx.fail("rv mcp: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let input):
-            let palette = ctx.appearance == .robot ? colorOffPalette : ctx.appearance.palette
-            ctx.writeStdout(MCPGlance.text(MCPGlance.glance(input, home: environment.home), palette: palette))
+            let screen = ProtectScreen(ctx: ctx)
+            let gate = KeysGate.decide(
+                interactive: KeysTerminal.current().isInteractive(),
+                agents: AgentHostMarkers.callingHosts(in: CLIProcess.environment()), ci: ctx.tty.ci)
+            // At the person's own terminal the list stays open; else it prints.
+            if gate == .open, screen.animate, InkPicker.available(environment: CLIProcess.environment()) {
+                let code = await MCPOpen.run(
+                    input, home: home, environment: environment, project: folder, rvExecutable: executable, screen: screen)
+                if code != 0 { throw ExitCode(code) }
+                return true
+            }
+            var steps = screen.steps()
+            for line in MCPGlance.lines(
+                MCPGlance.glance(input, home: environment.home), ink: screen.ink, width: screen.width)
+            { steps.row(line) }
         }
         return true
     }
 
     /// Reads what the glance shows: the same report `rv mcp list` builds,
-    /// mcp.json's servers, serve's refusal for each routed server, the
-    /// verified tool pins and the waiting approvals. Starts nothing.
+    /// mcp.json's servers, serve's refusal for each one, a week of logged
+    /// calls and what a running gateway last saw. Starts nothing.
     static func gather(
-        _ environment: MCPEnvironment, project: URL?, rvExecutable: String
+        _ environment: MCPEnvironment, project: URL?, rvExecutable: String, now: Date = Date()
     ) -> Result<MCPGlance.Input, CommandFailure> {
         let bound: MCPRun.MCPBoundConfiguration
         switch MCPRun.boundConfiguration(environment) {
@@ -66,51 +82,41 @@ enum MCPGlanceRun {
         case .success(let loaded): bound = loaded
         }
         let configuration = bound.configuration
-        let mcpJSON = MCPConfiguration.fileURL(configDirectory: environment.configDirectory).path
+        let directory = environment.configDirectory
+        let mcpJSON = MCPConfiguration.fileURL(configDirectory: directory).path
         let report = MCPRun.report(
             environment, project: project, configuration: configuration, rvExecutable: rvExecutable)
-        let secrets = try? SecretsConfiguration.load(configDirectory: environment.configDirectory).get()
-        let routed = Set(report.rows.filter(MCPGlance.isRouted).compactMap(\.governedServer))
+        let secrets = try? SecretsConfiguration.load(configDirectory: directory).get()
         var refusals: [String: MCPServeRefusal.Cause] = [:]
-        for name in routed where configuration.server(named: name) != nil {
-            refusals[name] = MCPServeRefusal.cause(
-                serving: name, configuration: configuration, integrity: bound.integrity, secrets: secrets)
+        for server in configuration.servers {
+            refusals[server.name] = MCPServeRefusal.cause(
+                serving: server.name, configuration: configuration, integrity: bound.integrity, secrets: secrets)
         }
-        let pins = MCPToolPinStore(configDirectory: environment.configDirectory, signing: environment.approvalSigning)
-            .pinning().pinning.pins
         var waiting: [String: Int] = [:]
         // A look, never the locked read: a glance writes nothing.
         for request in environment.approvals.peekPending() { waiting[request.server, default: 0] += 1 }
+        let health = MCPHealthFile(configDirectory: directory).load()
         return .success(MCPGlance.Input(
             rows: report.rows,
-            servers: configuration.servers.map { server(
-                $0, enforcement: configuration.sandboxEnforcement(for: $0, integrity: bound.integrity)) },
+            servers: configuration.servers,
+            blocked: Set(configuration.servers.map(\.name).filter(configuration.isBlocked)),
             refusals: refusals,
-            pinnedTools: pins?.mapValues(\.count),
+            health: health,
+            activity: activity(directory, now: now),
+            switches: MCPSwitches.load(configDirectory: directory) ?? MCPSwitches(),
+            signedIn: Set(health.filter { $0.value == .signedOut }.keys.filter(environment.oauthTokens.holds)),
+            changedTools: MCPAcceptedTools(configDirectory: directory).contents().newer.mapValues(\.count),
             waiting: waiting,
             // Host files rv could not read; mcp.json's own problems already
-            // show on the server's row as serve's refusal.
-            problems: report.problems.filter { $0.path != mcpJSON },
-            keyStore: keyStore))
+            // show as serve's refusal.
+            problems: report.problems.filter { $0.path != mcpJSON }))
     }
 
-    static func server(_ definition: MCPServerDefinition, enforcement: MCPSandboxEnforcement) -> MCPGlance.Server {
-        let kind: MCPGlance.Server.Kind
-        if definition.remote != nil {
-            kind = .remote
-        } else if definition.sandbox == nil {
-            kind = .unsealed
-        } else {
-            kind = enforcement == .audit ? .auditing : .sealed
-        }
-        let usesKey = definition.secrets.isEmpty == false || definition.placeholders.isEmpty == false
-            || definition.remote?.secretNames.isEmpty == false
-        return MCPGlance.Server(name: definition.name, kind: kind, usesKey: usesKey)
-    }
-
-    /// `Keychain`, without the article the sentence form carries.
-    static var keyStore: String {
-        let name = SecretKeychain.storeName
-        return name.hasPrefix("the ") ? String(name.dropFirst(4)) : name
+    /// The last week's calls.
+    static func activity(_ configDirectory: URL, now: Date) -> MCPActivity {
+        MCPActivity.read(
+            AuditLedger(configDirectory: configDirectory).events(
+                AuditFilter(since: now.addingTimeInterval(-7 * 86_400), kinds: [AuditEventKind.mcpCall.rawValue])),
+            now: now)
     }
 }

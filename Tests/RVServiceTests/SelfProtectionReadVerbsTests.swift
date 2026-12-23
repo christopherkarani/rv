@@ -48,7 +48,7 @@ struct SelfProtectionReadVerbsTests {
         let stopped = await Self.peek(pair.0, home: home, cwd: cwd)
         #expect(stopped.decision == .indeterminate(.selfProtection), "\(pair.0) in \(mode)")
         let text = try #require(hostDenyText(from: stopped, command: ShellCommand(rawValue: pair.0)))
-        #expect(text.contains("\nsafer   \(pair.1)\n"))
+        #expect(text.contains("\n  Safer  \(pair.1)\n"), "\(text)")
         let safer = await Self.peek(pair.1, home: home, cwd: cwd)
         #expect(safer.decision == .allow, "\(pair.1) in \(mode)")
     }

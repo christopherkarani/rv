@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import Synchronization
+import RVIsolationCore
 
 /// Identity of one workspace name, captured before the contained process runs.
 struct WorkspaceInodeStamp: Equatable, Sendable {
@@ -729,8 +730,8 @@ final class WorkspaceInodeBoundary: Sendable {
     /// Host directory beside the saved tree that holds removed names until
     /// the publish commits. Deterministic, so a resumed publish purges it.
     private var rollbackPath: String {
-        let parent = (savedPath as NSString).deletingLastPathComponent
-        let name = (savedPath as NSString).lastPathComponent
+        let parent = PathText.deletingLastComponent(savedPath)
+        let name = PathText.lastComponent(savedPath)
         let token = name.hasPrefix(".rv-saved-") ? String(name.dropFirst(".rv-saved-".count)) : name
         return (parent as NSString).appendingPathComponent(".rv-rollback-\(token)")
     }
@@ -944,7 +945,7 @@ final class WorkspaceInodeBoundary: Sendable {
             return (false, [])
         }
         defer { close(parent.fd) }
-        let old = (origin as NSString).lastPathComponent
+        let old = PathText.lastComponent(origin)
         let new = parent.name
         guard let before = fstatatWithinCopyClock(parent.fd, old), acceptableSavedInode(captured, before),
             let alias = fstatatWithinCopyClock(parent.fd, new), sameInode(captured, alias)

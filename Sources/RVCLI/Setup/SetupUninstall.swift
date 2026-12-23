@@ -17,6 +17,10 @@ protocol UninstallPhases {
     /// `judge`: the judge pool's agent was stopped too. nil: it failed.
     mutating func serviceEnded(judge: Bool?)
     mutating func removingStarting()
+    /// rv's files are gone (before the PATH line is taken out).
+    mutating func filesRemoved(bin: String, home: String)
+    mutating func pathLinesStarting()
+    mutating func pathLinesEnded(removed: [String], kept: [String], home: String)
 }
 
 struct QuietUninstallPhases: UninstallPhases {
@@ -25,6 +29,9 @@ struct QuietUninstallPhases: UninstallPhases {
     mutating func serviceStarting() {}
     mutating func serviceEnded(judge: Bool?) {}
     mutating func removingStarting() {}
+    mutating func filesRemoved(bin: String, home: String) {}
+    mutating func pathLinesStarting() {}
+    mutating func pathLinesEnded(removed: [String], kept: [String], home: String) {}
 }
 
 /// What `uninstallPerform` did.
@@ -191,12 +198,13 @@ extension SetupRun {
 
         var configArtifacts: [URL] = []
         if entersConfig {
+            // Before the analytics id goes with the rest of rv's files.
+            env.installAnalytics.captureUninstall()
             configArtifacts =
                 AnalyticsPaths(configDirectory: configDir).uninstallArtifacts
                 + RVPolicyPaths.uninstallArtifacts(inConfigDir: configDir)
                 + RVPolicyPaths.repoRevisionLogs(inConfigDir: configDir)
                 + DenialLedgerPaths(configDirectory: configDir).uninstallArtifacts
-                + [DecisionLog(configDirectory: configDir).directory]
         }
         let configExisted = configArtifacts.contains { files.fileExists($0.path) }
         for artifact in configArtifacts {
@@ -206,7 +214,10 @@ extension SetupRun {
         for path in removedPaths {
             files.removeFile(atPath: path)
         }
+        phases.filesRemoved(bin: bin, home: home)
+        phases.pathLinesStarting()
         let pathLines = InstallerPathLine.remove(home: env.home.rawValue, environment: env.shellEnvironment, files: files)
+        phases.pathLinesEnded(removed: pathLines.removed, kept: pathLines.kept, home: home)
         if purge {
             if configRefusal == nil {
                 // secrets.json stays while it names a value still stored.
@@ -334,8 +345,8 @@ extension SetupRun {
     /// to fetch again); say where they are and how to drop them.
     static func keptModelsNote(layout: OwnedPaths, files: FileOps) -> String {
         guard files.fileExists(layout.modelsDirectory) else { return "" }
-        return "rv uninstall: kept judge weights at \(layout.modelsDirectory); "
-            + "run rv uninstall --remove-models to delete them\n"
+        return "\(CommandVocabulary.Glyph.watched.rawValue) Kept judge weights at \(layout.modelsDirectory).\n"
+            + "> Delete them: rv uninstall --remove-models\n"
     }
 
     /// Removes rv-fingerprinted Cursor handlers only. Returns whether anything changed.

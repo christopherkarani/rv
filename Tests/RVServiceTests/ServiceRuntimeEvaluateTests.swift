@@ -10,7 +10,7 @@ struct ServiceRuntimeEvaluateTests {
         let homeURL = try isolatedHomeDirectory()
         defer { try? FileManager.default.removeItem(at: homeURL) }
         let home = try #require(HomeDirectory(validating: homeURL.path))
-        _ = try PacksFacade.disable(home: home, ids: ["core.git"])
+        _ = try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         let runtime = ServiceRuntime(
             home: home,
             allowOnceDirectory: try isolatedAllowOnceDirectory()
@@ -52,14 +52,14 @@ struct ServiceRuntimeEvaluateTests {
         #expect(reply.result.decision == .allow)
         // The owner enabled database.sqlite, so even a day-one request
         // compiles it: callers cannot drop configured packs.
-        #expect(await runtime.compiledPackIDs.contains(PackID(rawValue: "database.sqlite")))
+        #expect(await runtime.compiledPackIDs.contains(PackID(unchecked: "database.sqlite")))
     }
 
     @Test func uncoveredRequestedPacksRebuildWarmSessionCoverage() async throws {
         let homeURL = try isolatedHomeDirectory()
         defer { try? FileManager.default.removeItem(at: homeURL) }
         let home = try #require(HomeDirectory(validating: homeURL.path))
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         let runtime = ServiceRuntime(
             home: home,
             allowOnceDirectory: try isolatedAllowOnceDirectory()
@@ -123,7 +123,7 @@ struct ServiceRuntimeEvaluateTests {
             home: home,
             allowOnceDirectory: try isolatedAllowOnceDirectory()
         )
-        _ = try PacksFacade.disable(home: home, ids: ["core.git"])
+        _ = try PacksFacade.disable(home: home, ids: ["core.git"], by: .testOwner)
         let denied = await runtime.dispatch(
             IPCRequest(
                 method: .setPackEnabled(SetPackEnabledParams(id: .coreGit, enabled: false))
@@ -148,7 +148,7 @@ struct ServiceRuntimeEvaluateTests {
         defer { try? FileManager.default.removeItem(at: homeURL) }
         let home = try #require(HomeDirectory(validating: homeURL.path))
         let runtime = ServiceRuntime(home: home, allowOnceDirectory: try isolatedAllowOnceDirectory())
-        try await runtime.insertGranted(matchingView: "git reset --hard", cwd: wd("/tmp/ws"))
+        _ = await runtime.insertGranted(matchingView: "git reset --hard", cwd: wd("/tmp/ws"))
         let request = EvaluationRequest(
             command: ShellCommand(rawValue: "git reset --hard"),
             enabledPacks: dayOnePackIDs

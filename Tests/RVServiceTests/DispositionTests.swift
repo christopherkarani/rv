@@ -92,7 +92,7 @@ struct DispositionTests {
             oldGuardMode: .enforce, oldPreviewed: false, oldObserveOnlyStop: false, expected: .enforced),
     ]
 
-    static let rule = RuleID(pack: PackID(rawValue: "core.git"), pattern: "force-push")
+    static let rule = RuleID(pack: PackID(unchecked: "core.git"), pattern: "force-push")
     static let deny = EvaluationResult(outcome: .deny(Deny(ruleID: rule, reason: "no"), matched: nil))
     static let results: [EvaluationResult] = [
         EvaluationResult(outcome: .plain), deny, EvaluationResult(outcome: .indeterminate(.budgetExhausted)),
@@ -186,7 +186,11 @@ struct DispositionTests {
         Wiring(command: "touch /etc/rv-watched", configured: .observe, stops: .full, intent: .apply,
                previewsWouldBe: false, expected: .observed(previewed: true), allows: true),
         // The observe floor took it: raised for what enforce lets run, plain for what it stops too.
+        // Build 29: stopping rvd is on the stop list (`core.secrets:rvd-stop`), so enforce
+        // stops `pkill rvd` too; a program's text naming it is what only observe floors.
         Wiring(command: "pkill rvd", configured: .observe, stops: .full, intent: .apply,
+               previewsWouldBe: false, expected: .observeFloored(.none), allows: false),
+        Wiring(command: "python3 -c \"print('pkill rvd')\"", configured: .observe, stops: .full, intent: .apply,
                previewsWouldBe: false, expected: .observeFloored(.raised), allows: false),
         Wiring(command: "rm -rf /", configured: .observe, stops: .full, intent: .apply,
                previewsWouldBe: false, expected: .observeFloored(.none), allows: false),

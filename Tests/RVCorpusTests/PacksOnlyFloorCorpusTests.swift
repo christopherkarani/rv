@@ -55,7 +55,6 @@ struct PacksOnlyFloorCorpusTests {
         let harness = try StressHarness.dayOne()
         for command in [
             "cat ~/.config/rv/policy-revisions.key",
-            "cat $HOME/.config/rv/policy.toml",
             "cp evil.toml ~/.config/rv/policy.toml",
             // The judge's verified model cache.
             "cp -R evil.mlmodelc ~/.config/rv/cache/laya/models/",
@@ -66,6 +65,9 @@ struct PacksOnlyFloorCorpusTests {
             }
             #expect(deny.ruleID.rawValue == "core.secrets:home-rv-config", "\(command)")
         }
+        // Pack fix 1 (Chris, 21 Dec 2026): a plain read of a file there that
+        // holds no key, token or login runs.
+        #expect(harness.pin("cat $HOME/.config/rv/policy.toml").decision == .allow)
     }
 
     /// Planting a judge model or resetting the Core ML crash marker denies,

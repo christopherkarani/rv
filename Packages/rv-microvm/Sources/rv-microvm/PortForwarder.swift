@@ -20,6 +20,7 @@ final class BoxPortForwarder: Sendable {
         var grants: BoxPortGrants
         var listeners: [Int: (fd: Int32, stop: ListenerStop)] = [:]
         var note: (@Sendable (String) -> Void)?
+        var changed: (@Sendable () -> Void)?
     }
 
     /// Busy: something happened in the box this recently.
@@ -66,6 +67,21 @@ final class BoxPortForwarder: Sendable {
     /// Where the one-line notes go (the attached sessions).
     func onNote(_ note: @escaping @Sendable (String) -> Void) {
         state.withLock { $0.note = note }
+    }
+
+    /// Called after a port opens or closes on the Mac (the roster names them).
+    func onChange(_ changed: @escaping @Sendable () -> Void) {
+        state.withLock { $0.changed = changed }
+    }
+
+    /// The box ports open on this Mac now that are worth visiting: an
+    /// ephemeral listener (a sign-in callback) is not named.
+    var openPorts: [Int] {
+        state.withLock { Array($0.listeners.keys) }.filter { BoxPortForward.isEphemeral($0) == false }.sorted()
+    }
+
+    private func changed() {
+        state.withLock { $0.changed }?()
     }
 
     /// A relay lane opened on `ports` (``BoxPortWatch/reserveLane(_:)``).
@@ -152,6 +168,7 @@ final class BoxPortForwarder: Sendable {
                 open(port, browse: browse)
             case .close(let port):
                 state.withLock { $0.listeners.removeValue(forKey: port) }?.stop.fire()
+                changed()
             case .note(let line):
                 note(line)
             }
@@ -206,9 +223,11 @@ final class BoxPortForwarder: Sendable {
         let stop = ListenerStop()
         state.withLock { $0.listeners[port] = (fd, stop) }
         Thread.detachNewThread { [self] in acceptLoop(port: port, listener: fd, stop: stop) }
-        // The line lands in the agent's screen. An ephemeral listener (an
-        // agent's own server, a sign-in callback) is nothing to visit, so
-        // it opens quietly.
+        changed()
+        // A session still starting shows the line; a running agent's screen
+        // never does (`rv box list` names the port). An ephemeral listener
+        // (an agent's own server, a sign-in callback) is nothing to visit,
+        // so it opens quietly.
         if BoxPortForward.isEphemeral(port) == false { note(BoxPortForward.openedLine(port: port)) }
         if browse {
             let browser = Process()

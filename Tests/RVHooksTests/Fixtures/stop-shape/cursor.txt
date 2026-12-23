@@ -1,31 +1,31 @@
-== reset-hard, minted code
+== reset-hard, ask tier
 exit 0
-stdout {"permission":"deny","user_message":"✕ Stopped · throws away changes you haven't committed\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    rv unlock a7c835  runs it once; rv keeps a copy first\n         no always for this one: it loses work","agent_message":"rv stopped this: it throws away changes you haven't committed.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nIf Chris wants it: ask them to run  rv unlock a7c835,\n         then wait with  rv wait a7c835  and run it once.\nNever ask for --always on this one."}
+stdout {"permission":"deny","user_message":"✕ rv stopped this · throws away changes you haven't committed\n  git reset --hard origin/main\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    meant it? run it yourself, in your terminal","agent_message":"✕ rv stopped this · throws away changes you haven't committed\n  git reset --hard origin/main\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal."}
 
 == rm -rf home, who_acts
 exit 0
-stdout {"permission":"deny","user_message":"✕ Stopped · deletes your home folder\n  nothing brings it back, so there's no unlock\n\n  You    nothing to do. rv tested this exact stop when it installed.","agent_message":"rv stopped this. Don't retry it or a variant of it.\nIf you meant a folder in the project, name it: rm -rf ./build\nDon't ask Chris to run this."}
+stdout {"permission":"deny","user_message":"✕ rv stopped this · deletes your home folder\n  rm -rf ~\n  nothing brings it back\n\n  You    nothing to do","agent_message":"✕ rv stopped this · deletes your home folder\n  rm -rf ~\n  nothing brings it back\nDon't retry it or reword it. If you meant a folder in the project, name it, like  rm -rf ./build. Don't ask Chris to run this."}
 
 == unresolved invocation
 exit 0
-stdout {"permission":"deny","user_message":"✕ Stopped   $TOOL --apply (rv.indeterminate/unresolvedInvocation)\nwhy     rv could not tell what program it runs\nwho     ask Chris to run it in their own terminal","agent_message":"✕ Stopped   $TOOL --apply (rv.indeterminate/unresolvedInvocation)\nwhy     rv could not tell what program it runs\nwho     ask Chris to run it in their own terminal"}
+stdout {"permission":"deny","user_message":"✕ rv stopped this · rv couldn't tell what program this runs\n  $TOOL --apply\n\n  You    meant it? run it yourself, in your terminal","agent_message":"✕ rv stopped this · rv couldn't tell what program this runs\n  $TOOL --apply\nDon't retry it or reword it. Only Chris can run it, in their own terminal."}
 
 == rvd timed out
 exit 0
-stdout {"permission":"deny","user_message":"✕ Stopped   (rv.timeout)\nwhy     rv timed out and committed nothing\nwho     ask Chris to run  rv doctor","agent_message":"✕ Stopped   (rv.timeout)\nwhy     rv timed out and committed nothing\nwho     ask Chris to run  rv doctor"}
+stdout {"permission":"deny","user_message":"✕ rv stopped this · rv didn't answer in time, so nothing ran\n\n  You    rv doctor  finds and fixes it","agent_message":"✕ rv stopped this · rv didn't answer in time, so nothing ran\nDon't retry it yet. Ask Chris to run  rv doctor."}
 
 == secret-bearing command 1
 exit 0
-stdout {"permission":"deny","user_message":"✕ Stopped · throws away changes you haven't committed\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    run it yourself, in your terminal\n         no unlock for this one · rv why","agent_message":"rv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal."}
+stdout {"permission":"deny","user_message":"✕ rv stopped this · throws away changes you haven't committed\n  git clone https://bob:[redacted]@github.com/acme/app.git\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    meant it? run it yourself, in your terminal","agent_message":"✕ rv stopped this · throws away changes you haven't committed\n  git clone https://bob:[redacted]@github.com/acme/app.git\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal."}
 
 == secret-bearing command 2
 exit 0
-stdout {"permission":"deny","user_message":"✕ Stopped · throws away changes you haven't committed\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    run it yourself, in your terminal\n         no unlock for this one · rv why","agent_message":"rv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal."}
+stdout {"permission":"deny","user_message":"✕ rv stopped this · throws away changes you haven't committed\n  GITHUB_TOKEN=[redacted] git reset --hard\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    meant it? run it yourself, in your terminal","agent_message":"✕ rv stopped this · throws away changes you haven't committed\n  GITHUB_TOKEN=[redacted] git reset --hard\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal."}
 
 == secret-bearing command 3
 exit 0
-stdout {"permission":"deny","user_message":"✕ Stopped · throws away changes you haven't committed\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    run it yourself, in your terminal\n         no unlock for this one · rv why","agent_message":"rv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal."}
+stdout {"permission":"deny","user_message":"✕ rv stopped this · throws away changes you haven't committed\n  curl -H 'Authorization: [redacted] [redacted]' https://api.github.com/user\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    meant it? run it yourself, in your terminal","agent_message":"✕ rv stopped this · throws away changes you haven't committed\n  curl -H 'Authorization: [redacted] [redacted]' https://api.github.com/user\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal."}
 
 == secret-bearing command 4
 exit 0
-stdout {"permission":"deny","user_message":"✕ Stopped · throws away changes you haven't committed\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    run it yourself, in your terminal\n         no unlock for this one · rv why","agent_message":"rv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal."}
+stdout {"permission":"deny","user_message":"✕ rv stopped this · throws away changes you haven't committed\n  rm -rf ~ # [redacted]\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    meant it? run it yourself, in your terminal","agent_message":"✕ rv stopped this · throws away changes you haven't committed\n  rm -rf ~ # [redacted]\n  Safer  git stash  (sets them aside; git stash pop brings them back)\nDon't retry it or reword it. Run the safer command, or tell Chris what you needed. Only Chris can run the original, in their own terminal."}

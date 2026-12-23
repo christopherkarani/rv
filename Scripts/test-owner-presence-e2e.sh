@@ -4,9 +4,10 @@
 #
 # Starts the build's real rvd with a password the script chose in its
 # environment, then drives the real rv as the owner (who knows it) and as an
-# agent (who does not): a hook deny, allow-once redeem on a pseudo-terminal
-# (wrong password, right password, the grant used once), an owner action
-# (`rv packs disable`), the lockout, the audit chain. Then the same password
+# agent (who does not): a hook stop, which carries no unlock code and which
+# no code lifts, an owner action (`rv packs disable`: a proposal without a
+# terminal; on a pseudo-terminal a wrong password, then the right one), the
+# lockout, the audit chain. Then the same password
 # sent by the test build's rv to rvd without it in its environment, and to
 # a normal rvd with it there: both must check the login password instead.
 # Linux only; any user, root included; no systemd, no session bus.
@@ -92,7 +93,8 @@ rv_plain() { # BUILD-DIR [NAME=VALUE...] -- ARGS...
   shift
   env -i "${env[@]}" setsid "$build/rv" "$@" </dev/null
 }
-# rv on a pseudo-terminal of its own (allow-once needs one).
+# rv on a pseudo-terminal of its own: rv asks the owner only there. Give it
+# RV_TEST_OWNER_PASSWORD for a command that asks, or it waits at the prompt.
 rv_tty() { # BUILD-DIR [NAME=VALUE...] -- ARGS...
   local build="$1"; shift
   local env=(HOME="$HOME" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" PATH=/usr/bin:/bin TERM=dumb)
@@ -107,10 +109,15 @@ hook() { # BUILD-DIR FIXTURE
     "$1/rv" hook --host claude <"$FIXTURES/$2"
 }
 # rvd, not the CLI, refused the password: only rvd's answers say these.
-# A CLI that refused locally ("needs your login password at an interactive
+# A CLI that refused locally ("needs your login password, typed in your own
 # terminal", "was not done: …") never asked rvd anything.
 rvd_checked_login_password() { # OUTPUT
-  [[ "$1" == *"rv: wrong password;"* || "$1" == *"rv: rvd could not check your login password"* ]]
+  [[ "$1" == *"Wrong password;"* || "$1" == *"rvd could not check your login password"* ]]
+}
+core_git_enabled() { # BUILD-DIR: prints True or False
+  rv_plain "$1" -- packs list --json | python3 -c '
+import json, sys
+print({p["id"]: p["enabled"] for p in json.load(sys.stdin)["packs"]}["core.git"])'
 }
 # Claude's hook prints nothing for an allow.
 decision() {
@@ -123,51 +130,46 @@ start_rvd "$BUILD" "$PASSWORD"
 grep -q "rv-test-owner-presence" "$WORK/rvd.err" || die "rvd did not say it uses the test owner check"
 pass "rvd says it is a test build and uses the test owner check"
 
-# 1. A destructive command is denied, with a code.
+# 1. A destructive command is stopped, and the stop offers no way past it.
 reply="$(hook "$BUILD" deny-git-reset-hard.json)"
 [[ "$(decision <<<"$reply")" == "deny" ]] || die "git reset --hard was not denied: $reply"
-code="$({ grep -oE 'rv (unlock|allow-once) [0-9a-f]{6}' <<<"$reply" || true; } | head -n 1 | awk '{print $3}')"
-[[ -n "$code" ]] || die "the deny carried no allow-once code: $reply"
-pass "hook denies git reset --hard with code $code"
+[[ "$reply" == *"Don't retry it"* ]] || die "the stop does not tell the agent not to retry: $reply"
+[[ "$reply" != *"rv unlock"* && "$reply" != *"allow-once"* && "$reply" != *"--always"* ]] \
+  || die "the stop still offers an unlock: $reply"
+pass "hook denies git reset --hard, with no unlock code"
 
-# 2. Redeem: no password (an agent), then a wrong one, then the right one.
-out="$(rv_tty "$BUILD" -- allow-once "$code" 2>&1 || true)"
-[[ "$out" != *granted* ]] || die "redeemed with no password: $out"
-out="$(rv_plain "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- allow-once "$code" 2>&1 || true)"
-[[ "$out" != *granted* ]] || die "redeemed with no terminal: $out"
-[[ "$out" == *"interactive TTY"* ]] || die "no terminal was refused for another reason: $out"
-out="$(rv_tty "$BUILD" RV_TEST_OWNER_PASSWORD="not-$PASSWORD" -- allow-once "$code" 2>&1 || true)"
-[[ "$out" != *granted* ]] || die "redeemed with a wrong password: $out"
-[[ "$out" == *"wrong password"* ]] || die "a wrong password was refused for another reason: $out"
-pass "redeem refused without a password, without a terminal, and with a wrong password"
-out="$(rv_tty "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- allow-once "$code" 2>&1)" \
-  || die "redeem with the right password failed: $out"
-[[ "$out" == *granted* ]] || die "redeem with the right password did not grant: $out"
-pass "redeem with the right password grants"
-[[ "$(hook "$BUILD" deny-git-reset-hard.json | decision)" == "allow" ]] || die "the grant did not allow the command"
-[[ "$(hook "$BUILD" deny-git-reset-hard.json | decision)" == "deny" ]] || die "the grant allowed the command twice"
-pass "the grant allows the command once, then it is denied again"
+# 2. The retired redeem words lift nothing, even for the owner.
+for word in unlock allow-once; do
+  out="$(rv_tty "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- "$word" a1b2c3 2>&1)" \
+    && die "rv $word a1b2c3 succeeded: $out"
+  [[ "$out" == *"rv doesn't use codes."* ]] || die "rv $word a1b2c3 did not say rv uses no codes: $out"
+done
+[[ "$(hook "$BUILD" deny-git-reset-hard.json | decision)" == "deny" ]] || die "rv unlock or allow-once lifted the stop"
+pass "rv unlock and rv allow-once say rv uses no codes; the command stays denied"
 
-# 3. An owner action, refused without the password and done with it.
-out="$(rv_plain "$BUILD" -- packs disable core.git 2>&1)" && die "packs disable ran with no password: $out"
-out="$(rv_plain "$BUILD" RV_TEST_OWNER_PASSWORD="wrong" -- packs disable core.git 2>&1)" \
+# 3. An owner action. Without a terminal it is only a proposal, whatever
+#    password comes with it; on one, rvd checks the password.
+out="$(rv_plain "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs disable core.git 2>&1)" \
+  || die "packs disable without a terminal did not file a proposal: $out"
+[[ "$out" == *"as proposal "* ]] || die "packs disable without a terminal filed no proposal: $out"
+[[ "$(core_git_enabled "$BUILD")" == "True" ]] || die "a proposal turned core.git off"
+out="$(rv_tty "$BUILD" RV_TEST_OWNER_PASSWORD="wrong" -- packs disable core.git 2>&1)" \
   && die "packs disable ran with a wrong password: $out"
-[[ "$out" == *"wrong password"* ]] || die "a wrong password was not reported as one: $out"
-rv_plain "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs disable core.git >/dev/null 2>&1 \
-  || die "packs disable with the right password failed"
-rv_plain "$BUILD" -- packs list --json | python3 -c '
-import json, sys
-packs = {p["id"]: p for p in json.load(sys.stdin)["packs"]}
-sys.exit(0 if packs["core.git"]["enabled"] is False else 1)' || die "core.git is still enabled"
-rv_plain "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs enable core.git >/dev/null 2>&1 \
-  || die "packs enable with the right password failed"
-pass "packs disable/enable: refused without or with a wrong password, done with the right one"
+[[ "$out" == *"Wrong password;"* ]] || die "a wrong password was not reported as one: $out"
+[[ "$(core_git_enabled "$BUILD")" == "True" ]] || die "a wrong password turned core.git off"
+out="$(rv_tty "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs disable core.git 2>&1)" \
+  || die "packs disable with the right password failed: $out"
+[[ "$(core_git_enabled "$BUILD")" == "False" ]] || die "core.git is still enabled"
+# Turning a pack on tightens: no owner check.
+rv_plain "$BUILD" -- packs enable core.git >/dev/null 2>&1 || die "packs enable failed"
+[[ "$(core_git_enabled "$BUILD")" == "True" ]] || die "core.git is still disabled"
+pass "packs disable: a proposal without a terminal, refused with a wrong password, done with the right one"
 
 # 4. Five wrong passwords lock owner checks, the right one included.
 for _ in 1 2 3 4 5; do
-  rv_plain "$BUILD" RV_TEST_OWNER_PASSWORD="wrong" -- packs disable core.git >/dev/null 2>&1 || true
+  rv_tty "$BUILD" RV_TEST_OWNER_PASSWORD="wrong" -- packs disable core.git >/dev/null 2>&1 || true
 done
-out="$(rv_plain "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs disable core.git 2>&1)" \
+out="$(rv_tty "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs disable core.git 2>&1)" \
   && die "the right password passed during a lockout: $out"
 [[ "$out" == *"locked"* ]] || die "the lockout was not reported: $out"
 pass "five wrong passwords lock owner checks, the right one included"
@@ -183,16 +185,15 @@ stop_rvd
 #    the password in the CLI's environment goes to unix_chkpwd.
 start_rvd "$BUILD"
 grep -q "rv-test-owner-presence" "$WORK/rvd.err" && die "rvd used the test check with no password set"
-out="$(rv_plain "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs disable core.git 2>&1)" \
+out="$(rv_tty "$BUILD" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs disable core.git 2>&1)" \
   && die "packs disable ran against an rvd with no test password: $out"
 rvd_checked_login_password "$out" || die "the refusal did not come from rvd's password check: $out"
-pass "with no test password, rvd checks the login password (refused: ${out##*rv: })"
+pass "with no test password, rvd checks the login password (refused: ${out//[$'\r\n']/ })"
 stop_rvd
 
 # 7. An rvd built without the feature ignores the variable. The test build's
 #    rv is the client, since it is the one that sends the password (a normal
-#    rv ignores the variable and, with no terminal, refuses before asking
-#    rvd). rv trusts only the rvd beside it (its /proc/<pid>/exe must be the
+#    rv ignores the variable and waits at its own password prompt). rv trusts only the rvd beside it (its /proc/<pid>/exe must be the
 #    sibling's real path), so both are copied into one directory, with the
 #    resource bundles both look up beside themselves (the same source's).
 if [[ -x "$NORMAL/rvd" ]] \
@@ -206,10 +207,10 @@ if [[ -x "$NORMAL/rvd" ]] \
   done
   start_rvd "$MIXED" "$PASSWORD"
   grep -q "rv-test-owner-presence" "$WORK/rvd.err" && die "a normal rvd used the test check"
-  out="$(rv_plain "$MIXED" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs disable core.git 2>&1)" \
+  out="$(rv_tty "$MIXED" RV_TEST_OWNER_PASSWORD="$PASSWORD" -- packs disable core.git 2>&1)" \
     && die "a normal rvd approved the test password: $out"
   rvd_checked_login_password "$out" || die "the normal rvd was not asked, or refused for another reason: $out"
-  pass "a normal rvd given the variable checks the login password instead (refused: ${out##*rv: })"
+  pass "a normal rvd given the variable checks the login password instead (refused: ${out//[$'\r\n']/ })"
   stop_rvd
 else
   log "SKIP the normal-rvd check: $NORMAL has no rvd built without the feature"

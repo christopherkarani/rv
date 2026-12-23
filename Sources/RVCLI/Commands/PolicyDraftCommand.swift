@@ -48,7 +48,7 @@ struct PolicyDraftCommand: AsyncParsableCommand, CommandUsage {
     func run() async throws {
         let ctx = CommandContext.current(command: "policy draft", format: format)
         guard save == false || english.isEmpty == false else {
-            try ctx.fail("rv policy draft: --save needs a sentence: rv policy draft \"never force-push to main\" --save\n")
+            try ctx.failError("--save needs a sentence: rv policy draft \"never force-push to main\" --save")
         }
         let home = try ctx.requireHome()
         let workspace = URL(
@@ -69,9 +69,9 @@ struct PolicyDraftCommand: AsyncParsableCommand, CommandUsage {
                 palette: ctx.appearance.palette
             )
         } catch let error as PolicyCeilingError {
-            try ctx.fail("rv policy draft: refused: \(error.refusal)\n")
+            try ctx.failError("refused: \(error.refusal)")
         } catch {
-            try ctx.fail("rv policy draft: failed\n")
+            try ctx.failError("failed")
         }
         ctx.writeStdout(result.text + "\n")
         switch result.outcome {
@@ -81,7 +81,7 @@ struct PolicyDraftCommand: AsyncParsableCommand, CommandUsage {
             }
             if let savedHash = result.savedHash {
                 try await PolicyLoadWait.confirm(
-                    command: "policy draft", layer: repo ? .repo : .machine, hash: savedHash,
+                    layer: repo ? .repo : .machine, hash: savedHash,
                     flags: waitFlags, robot: ctx.explicitRobot)
             }
         case .refuse(.alreadyBuiltIn) where result.alreadyOn:
@@ -142,14 +142,14 @@ enum PolicyDraftRun {
             var savedDocument: PolicyDocument?
             if save, preview.allowedToSave {
                 // The typed rule, never the model's words, goes in the prompt.
-                let authorization = try await OwnerConfirmation.require(
-                    "save the policy rule \(formatDocumentRule(preview.rule))")
-                savedDocument = try await ConfigChangeAudit.$authorization.withValue(authorization) {
-                    try PolicyWorkspace(home: home, workspace: workspace).upsert(
-                        preview.rule,
-                        layer: repo ? .repo : .machine
-                    )
-                }
+                let approval = try await OwnerConfirmation.require(
+                    "save the policy rule \(formatDocumentRule(preview.rule))", sheet: ruleSheet("save", preview.rule))
+                savedDocument = try PolicyWorkspace(home: home, workspace: workspace).upsert(
+                    preview.rule,
+                    layer: repo ? .repo : .machine,
+                    now: Date(),
+                    by: .owner(approval)
+                )
             }
             return PolicyDraftResult(
                 text: try render(
@@ -229,6 +229,14 @@ struct PolicyDraftRobotRefuse: Equatable, Sendable, Codable {
     var reason: String
 }
 
+/// rvd's Touch ID sheet for a rule change: "<verb> the rule <id>", or
+/// without the id when it is too long to fit on the sheet.
+func ruleSheet(_ verb: String, _ rule: PolicyDocumentRule, tail: String = "") -> String {
+    let id = DisplayedText.field(rule.id.rawValue)
+    let named = "\(verb) the rule \(id)\(tail)"
+    return named.count <= 60 ? named : "\(verb) a \(rule.verdict.rawValue) rule\(tail)"
+}
+
 func formatDocumentRule(_ rule: PolicyDocumentRule) -> String {
     "\(DisplayedText.field(rule.id.rawValue)) \(rule.verdict.rawValue) \(predicateText(rule.predicate))"
 }
@@ -255,5 +263,7 @@ func predicateText(_ predicate: PolicyPredicate) -> String {
         return "filesystemDelete recursive=\(recursive.map(String.init) ?? "-") force=\(force.map(String.init) ?? "-")"
     case .filesystemMove:
         return "filesystemMove"
+    case .command(let words):
+        return "command words=\(DisplayedText.field(words.joined(separator: " ")))"
     }
 }

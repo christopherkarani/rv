@@ -145,13 +145,8 @@ enum LoginPiSignIn {
             return false
         }
         let row = rows[index]
-        guard let data = SecretsRun.readValue(name: row.variable, stdinIsTTY: true, label: PiLines.pastePrompt(row.name)),
-            let text = String(data: data, encoding: .utf8), let value = BoxAgentLogin.pi.recipe.acceptedValue(text)
-        else {
-            say(PiLines.notStored(row.name, why: "that does not look like an API key; nothing was stored", palette: palette))
-            return false
-        }
-        return store([Found(variable: row.variable, name: row.name, value: Data(value.utf8))], from: "pasted")
+        return KeyFirstRun.live(
+            KeyFirstRun.Ask(pi: KeyBook.service(named: row.variable), name: row.name, variable: row.variable), environment: environment) != nil
     }
 }
 
@@ -177,7 +172,7 @@ enum PiLines {
     /// `✓ Pi keys  Anthropic, OpenAI · from your environment  [0.2s]`
     static func stored(_ names: [String], origin: String, seconds: Double, palette: Palette) -> String {
         Ink(palette).done + " Pi \(names.count == 1 ? "key" : "keys")  "
-            + grey("\(names.joined(separator: ", ")) · from \(origin)  \(Ink.timing(seconds))", palette) + "\n"
+            + grey("\(names.joined(separator: ", ")) · from \(origin)" + (Ink.worthTiming(seconds).map { "  " + $0 } ?? ""), palette) + "\n"
     }
 
     /// `◐ Anthropic key not stored: why`
@@ -205,6 +200,4 @@ enum PiLines {
         }
         return text + "  › "
     }
-
-    static func pastePrompt(_ name: String) -> String { "  \(name) API key (hidden): " }
 }

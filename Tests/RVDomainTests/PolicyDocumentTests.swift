@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import RVDomain
 
@@ -48,7 +49,7 @@ struct PolicyDocumentTests {
                 ),
             ]
         )
-        let rules = document.typedRules(origin: .repo)
+        let rules = document.typedRules(origin: .repo, at: Date(timeIntervalSince1970: 1_800_000_000))
         #expect(rules.count == 1)
         #expect(rules[0].origin == .repo)
         #expect(rules[0].predicate == .gitPush(force: .exactly(.force), branch: "main"))

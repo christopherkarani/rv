@@ -58,5 +58,6 @@ public struct AnalyticsPayload: Sendable, Equatable {
     }
 
     public static let installEvent = "install"
+    public static let leaveEvent = "uninstall_reason"
     public static let dailyActiveEvent = "daily_active"
 }

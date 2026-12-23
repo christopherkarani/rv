@@ -167,6 +167,11 @@ public enum ShellPipeline {
 /// `wasQuoted` (`hi>"/tmp/eve"`). Fully quoted `>` data (`"a>b"`,
 /// `$'a>b'`, `a\>b`) returns false and stays maskable.
 func rawWordCarriesUnquotedRedirectOut(_ raw: Substring) -> Bool {
+    // Every true answer below meets one of these ASCII characters as a
+    // whole `Character`, so a word without any of their bytes (most
+    // words) is false without building its characters: an 800-word
+    // command is tokenized a dozen times per call.
+    guard carriesRedirectStructureByte(raw) else { return false }
     let chars = Array(raw)
     var index = 0
     var singleQuoted = false
@@ -203,12 +208,33 @@ func rawWordCarriesUnquotedRedirectOut(_ raw: Substring) -> Bool {
     return false
 }
 
+/// Whether `raw` holds a byte of `>;|&()<`, the characters
+/// `rawWordCarriesUnquotedRedirectOut` reads as structure. A plain loop:
+/// it runs for every word of every tokenize.
+private func carriesRedirectStructureByte(_ raw: Substring) -> Bool {
+    for byte in raw.utf8 {
+        switch byte {
+        case UInt8(ascii: ">"), UInt8(ascii: ";"), UInt8(ascii: "|"), UInt8(ascii: "&"),
+             UInt8(ascii: "("), UInt8(ascii: ")"), UInt8(ascii: "<"):
+            return true
+        default:
+            continue
+        }
+    }
+    return false
+}
+
 /// True when the raw word is exactly one unquoted redirect-out operator
 /// whose file target is the next word: `>`, `>>`, `>|`, `>&`, `<>`,
 /// `&>`, `&>>`, each with optional fd digits (`2>`, `10>>`, `2>&`).
 /// Dup/close gluings (`>&2`, `2>&1`), quoted words, dynamic words, and
 /// input-only words (`<`, `<<`, `<&`) never match: no file target follows.
 func isBareRedirectOutWord(_ raw: Substring) -> Bool {
+    // Each operator below starts with a digit, `>`, `<` or `&`.
+    guard let first = raw.utf8.first,
+          (first >= UInt8(ascii: "0") && first <= UInt8(ascii: "9")) || first == UInt8(ascii: ">")
+            || first == UInt8(ascii: "<") || first == UInt8(ascii: "&")
+    else { return false }
     if raw.contains("'") || raw.contains("\"") || raw.contains("\\")
         || raw.contains("$") || raw.contains("`")
     {

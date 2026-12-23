@@ -4,6 +4,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// `WorkspaceHosts.ensure` with every process and socket effect injected:
 /// no host binary, no manifest, no real clock.
@@ -299,6 +300,33 @@ import Testing
         script.exits[4242] = 1 << 8
         #expect(Self.ensure(script) == .failure(.hostExited(1)))
         #expect(script.terminated.isEmpty)
+    }
+
+    /// 22 Dec 2026: on a very busy Mac hdiutil ran past its 45 s while
+    /// the host made the folder's disk. That host exits 77; the start
+    /// spawns one more with time of its own, and only once.
+    @Test func aDiskTimeoutGetsOneMoreHost() {
+        func run(_ attachments: [WorkspaceAttachment], exits: [Int32]) -> (Result<WorkspaceEndpoint, WorkspaceHostFailure>, Script) {
+            let script = Script(attachments: attachments, probes: [.success(true)])
+            var pending = exits
+            var seams = script.seams()
+            seams.reap = { _ in pending.isEmpty ? nil : pending.removeFirst() }
+            seams.said = { _ in nil }
+            let result = WorkspaceHosts.ensure(
+                project: "/p", executable: URL(fileURLWithPath: "/bin/rv-workspace-host"), timeout: 90,
+                homeDirectory: "/home", seams: seams)
+            return (result, script)
+        }
+        let timedOut = WorkspaceHostExit.diskTimedOut << 8
+        let (again, retried) = run([.absent, .absent, .live(Self.ownEndpoint)], exits: [timedOut])
+        #expect(again == .success(Self.ownEndpoint))
+        #expect(retried.spawned == [4242, 4242])
+        let (twice, gaveUp) = run([.absent], exits: [timedOut, timedOut])
+        #expect(twice == .failure(.hostExited(WorkspaceHostExit.diskTimedOut)))
+        #expect(gaveUp.spawned == [4242, 4242])
+        let (plain, once) = run([.absent], exits: [1 << 8])
+        #expect(plain == .failure(.hostExited(1)))
+        #expect(once.spawned == [4242])
     }
 
     /// A recovery block ends with the host exiting by itself; it is not

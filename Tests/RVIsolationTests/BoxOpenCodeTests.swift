@@ -134,7 +134,7 @@ struct BoxOpenCodeTests {
     @Test func theImageBakesOpenCode2() throws {
         let agent = try #require(BoxAgentImage.current.agents.first { $0.command == "opencode" })
         #expect(agent.source == "npm:@opencode/cli")
-        #expect(agent.version == "2.5.1")
+        #expect(agent.version == "2.6.6")
     }
 
     // MARK: Keys
@@ -367,6 +367,51 @@ struct BoxOpenCodeTests {
         #expect(mcp["wax"] == nil)
         #expect(mcp["web"] != nil)
         #expect(BoxOpenCodeHome.servers(BoxOpenCodeHome.parseObject(Data(v1.utf8))).macOnly == ["wax"])
+    }
+
+    /// The Codex Context7 leak, OpenCode's shape: a key in a server's
+    /// command or URL, or nested in provider headers, never reaches the box.
+    @Test func keysInsideServerCommandsURLsAndNestedHeadersAreMasked() throws {
+        let config = #"""
+            {
+              "provider": {"gw": {"options": {"baseURL": "https://gw.example/v1",
+                "headers": {"Authorization": "Bearer opaque-gw-1", "Helicone-Auth": "opaque-gw-2", "X-Org": "acme"}},
+                "models": {"m": {"options": {"headers": {"X-Auth": "opaque-gw-3"}}}}}},
+              "mcp": {"servers": {
+                "context7": {"type": "local", "command": ["npx", "-y", "@upstash/context7-mcp", "--api-key", "ctx7sk-real-1"]},
+                "kept": {"type": "local", "command": ["npx", "-y", "srv", "--token", "{env:SRV_TOKEN}"]},
+                "untyped": {"command": ["npx", "srv2", "--api-key=ctx7sk-real-2"]},
+                "web": {"type": "remote", "url": "https://mcp.example/mcp?token=ctx7sk-real-3&team=a",
+                  "oauth": {"clientId": "id-1", "clientSecret": "ctx7sk-real-4"}}
+              }}
+            }
+            """#
+        let (data, masked) = try #require(BoxOpenCodeHome.filtered(Data(config.utf8)))
+        let text = String(decoding: data, as: UTF8.self)
+        for secret in ["ctx7sk-real", "opaque-gw"] { #expect(text.contains(secret) == false, "\(secret)") }
+        #expect(masked == 7)
+        let object = try #require(BoxOpenCodeHome.parseObject(data))
+        let servers = try #require((object["mcp"] as? [String: Any])?["servers"] as? [String: Any])
+        #expect((servers["context7"] as? [String: Any])?["command"] as? [String]
+            == ["npx", "-y", "@upstash/context7-mcp", "--api-key", BoxHomeSecretMask.masked])
+        #expect((servers["kept"] as? [String: Any])?["command"] as? [String] == ["npx", "-y", "srv", "--token", "{env:SRV_TOKEN}"])
+        #expect((servers["web"] as? [String: Any])?["url"] as? String == "https://mcp.example/mcp?token=rv-masked&team=a")
+        #expect(((servers["web"] as? [String: Any])?["oauth"] as? [String: Any])?["clientId"] as? String == "id-1")
+        let gw = try #require((object["provider"] as? [String: Any])?["gw"] as? [String: Any])
+        let headers = try #require((gw["options"] as? [String: Any])?["headers"] as? [String: Any])
+        #expect(headers.keys.sorted() == ["X-Org"])
+    }
+
+    /// OpenCode merges `opencode.json` and `opencode.jsonc` deeply: a server
+    /// in one file stays when the other lists its own.
+    @Test func bothGlobalConfigsKeepTheirServers() throws {
+        let json = #"{"mcp": {"servers": {"a": {"type": "remote", "url": "https://a"}}}, "model": "x"}"#
+        let jsonc = #"{"mcp": {"servers": {"b": {"type": "remote", "url": "https://b"}}}, "model": "y"}"#
+        let plan = Self.plan(files: [BoxOpenCodeHome.configPath: json, BoxOpenCodeHome.configJSONCPath: jsonc])
+        let config = try #require(BoxAgentLaunchPlanTests.json(plan.home.file(BoxOpenCodeHome.configPath)))
+        let servers = try #require((config["mcp"] as? [String: Any])?["servers"] as? [String: Any])
+        #expect(servers.keys.sorted() == ["a", "b"])
+        #expect(config["model"] as? String == "y")
     }
 
     @Test func aProjectThatTurnsRvOffIsSeen() {

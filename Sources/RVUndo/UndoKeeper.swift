@@ -67,7 +67,8 @@ public enum UndoKeeper {
         switch request.target {
         case .gitWorkingTree:
             nothingUnsaved = keepGit(
-                into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
+                into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, unread: request.unread,
+                notes: &notes)
         case .gitPathspecs(let pathspecs, let source):
             if let skip = UndoPathspecs.problem(
                 pathspecs, source: source, cwd: request.cwd, root: root, git: git, deadline: deadline)
@@ -78,7 +79,9 @@ public enum UndoKeeper {
                     into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
             }
         case .gitUntracked:
-            keepUntracked(into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
+            nothingUnsaved = keepUntracked(
+                into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, unread: request.unread,
+                notes: &notes)
         case .paths(let paths):
             keepPaths(paths, into: &manifest, copy: copy, store: store, root: root, budget: budget, notes: &notes)
         case .gitBranch(let name):
@@ -87,6 +90,7 @@ public enum UndoKeeper {
             break
         }
         manifest.notes = capped(notes)
+        if request.unread != nil { manifest.unread = true }
         if nothingUnsaved {
             // A reset of a clean tree throws nothing away: nothing is
             // recorded, so such resets can never crowd real copies out.
@@ -95,8 +99,12 @@ public enum UndoKeeper {
         } else {
             do {
                 try store.writeManifest(manifest, in: copy)
+                store.removeSame(as: manifest, deadline: deadline)
             } catch {
+                // With no manifest `rv undo` never finds it: nothing is kept.
                 store.remove(id: id, deadline: deadline)
+                manifest.kind = .skipped
+                manifest.notes = capped(notes + [UndoSkip.io(UndoStore.manifestName, errno: EIO).note])
             }
         }
         // Pruning on the hook path is a short slice: what does not fit is
@@ -125,7 +133,7 @@ public enum UndoKeeper {
     /// Returns true when nothing was unsaved (nothing to record).
     private static func keepGit(
         into manifest: inout UndoManifest, copy: borrowing UndoFD, store: UndoStore, root: String, git: URL?,
-        budget: UndoBudget, notes: inout [String]
+        budget: UndoBudget, unread: UnreadWrites? = nil, notes: inout [String]
     ) -> Bool {
         guard let git else { notes.append(UndoSkip.gitUnavailable.note); return false }
         // Every object git writes lands in this copy's own folder; the
@@ -146,6 +154,10 @@ public enum UndoKeeper {
             let kept = try UndoGitCopy.keep(
                 runner: runner, root: root, copy: copy, copyPath: store.root.appendingPathComponent(manifest.id).path,
                 budget: budget, notes: &notes)
+            if let unread {
+                notes += UndoUnread.reached(kept.leftAlone, by: unread).map { UndoSkip.notCovered($0).note }
+                manifest.content = kept.head + " " + kept.trees
+            }
             // Nothing unsaved, and nothing left out: nothing to record.
             guard let stash = kept.stash else { return notes.isEmpty }
             manifest.kind = .git
@@ -194,31 +206,40 @@ public enum UndoKeeper {
 
     // MARK: File copies
 
+    /// Untracked files, and for a command rv could not read the ignored
+    /// ones it may change (`UndoUnread`). Returns true when there are none
+    /// (nothing to record).
     private static func keepUntracked(
         into manifest: inout UndoManifest, copy: borrowing UndoFD, store: UndoStore, root: String, git: URL?,
-        budget: UndoBudget, notes: inout [String]
-    ) {
-        guard let git else { notes.append(UndoSkip.gitUnavailable.note); return }
+        budget: UndoBudget, unread: UnreadWrites?, notes: inout [String]
+    ) -> Bool {
+        guard let git else { notes.append(UndoSkip.gitUnavailable.note); return false }
         let runner = UndoGit(executable: git, repository: root, deadline: budget.deadline)
         if let problem = UndoRepository.problem(root: root, runner: runner) {
             notes.append(UndoSkip.unsafeRepository(problem).note)
-            return
+            return false
         }
-        let listed: Data
+        var listed: Data
         do throws(UndoSkip) {
             let output = try runner.run(["ls-files", "--others", "--exclude-standard", "-z"])
             guard output.status == 0 else { throw UndoSkip.gitFailed("ls-files") }
             listed = output.stdout
+            if let unread {
+                for path in try UndoUnread.ignored(by: unread, runner: runner, root: root) { listed += Data(path.utf8) + [0] }
+                if let link = UndoUnread.leadingOut(unread, root: root) { throw .outsideRepository(link) }
+            }
         } catch {
             notes.append(error.note)
-            return
+            return false
         }
         // Count first: a listing past the entry limit is refused before
         // anything is split, placed or opened.
         let count = listed.reduce(0) { $1 == 0 ? $0 + 1 : $0 }
+        // A clean tree: nothing untracked to lose.
+        if count == 0 { return true }
         guard count <= budget.maxEntries else {
             notes.append(UndoSkip.tooManyFiles(count: budget.maxEntries).note)
-            return
+            return false
         }
         // git names them relative to the root; every directory on the way
         // is opened with O_NOFOLLOW later, so no realpath is needed here.
@@ -232,11 +253,17 @@ public enum UndoKeeper {
             }
             plan.append(components)
         }
-        guard plan.isEmpty == false else {
-            notes.append(UndoSkip.missing("untracked files").note)
-            return
+        guard plan.isEmpty == false else { return notes.isEmpty }
+        guard unread != nil else {
+            copyPlan(plan, into: &manifest, copy: copy, store: store, root: root, budget: budget, notes: &notes)
+            return false
         }
-        copyPlan(plan, into: &manifest, copy: copy, store: store, root: root, budget: budget, notes: &notes)
+        var fingerprint = UndoFingerprint()
+        var watched = budget
+        watched.onCopy = { fingerprint.add($0, $1) }
+        copyPlan(plan, into: &manifest, copy: copy, store: store, root: root, budget: watched, notes: &notes)
+        if manifest.kind == .files { manifest.content = fingerprint.text }
+        return false
     }
 
     private static func keepPaths(
@@ -370,8 +397,8 @@ public enum UndoKeeper {
         if path.isSecret { return .failure(.secret(path.path)) }
         let normalized = UndoPlan.lexicallyNormalized(path.path)
         guard let realRoot = realPath(root) else { return .failure(.notInRepository) }
-        let parentPath = (normalized as NSString).deletingLastPathComponent
-        let name = (normalized as NSString).lastPathComponent
+        let parentPath = PathText.deletingLastComponent(normalized)
+        let name = PathText.lastComponent(normalized)
         guard name.isEmpty == false, name != "/", let realParent = realPath(parentPath) else {
             return .failure(.missing(path.path))
         }

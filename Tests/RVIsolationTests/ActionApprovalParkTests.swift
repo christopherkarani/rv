@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVIPC
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// Scripted `ActionApprovalAsking`. No service, no XPC: drives the session
 /// park/waiter/resume machinery through its exact production seam.
@@ -44,7 +45,7 @@ final class FakeAskBackend: ActionApprovalAsking, Sendable {
     }
 
     func setConsumable(_ approvalID: UUID) {
-        state.withLock { $0.consumable.insert(approvalID) }
+        _ = state.withLock { $0.consumable.insert(approvalID) }
     }
 
     func setCreateDeclined(_ declined: Bool) {
@@ -175,7 +176,7 @@ struct ParkHarness {
             askBackend: backend
         )
         let definition = AgentDefinition(
-            id: AgentDefinitionID(rawValue: "park-agent"),
+            id: AgentDefinitionID(unchecked: "park-agent"),
             displayName: "Park",
             blurb: "",
             executableRequirement: ExecutableRequirement(allowsUnsigned: true),
@@ -457,6 +458,19 @@ struct ActionApprovalParkTests {
         let events = harness.evidence.snapshot()
         #expect(events.count == 2)
         #expect(events[1].authorization == .denied)
+    }
+
+    /// An answer can arrive the moment the wait starts, so the pending event
+    /// must be on record before it. Repeated, because the order was a race.
+    @Test func anInstantAnswerIsRecordedAfterThePendingEvent() async throws {
+        for _ in 0..<200 {
+            let harness = try ParkHarness()
+            defer { harness.cleanup() }
+            harness.backend.setStatusDefault(.denied)
+            _ = harness.session.submitLegacy(.success(harness.frame("echo hello")))
+            await waitFor("both events") { harness.evidence.snapshot().count == 2 }
+            #expect(harness.evidence.snapshot().map(\.authorization) == [.pending, .denied])
+        }
     }
 
     @Test func consumeRefusedExecutesZero() async throws {

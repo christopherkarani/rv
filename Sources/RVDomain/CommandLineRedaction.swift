@@ -42,9 +42,11 @@ package enum CommandLineRedaction {
         // quote is gone would run to the end. The scan does the sanitizer's
         // scheme rule itself (`Bearer x`, `Basic x`), on the words as
         // written. Known token prefixes go last, wherever they sit.
+        // Keys with no known prefix go very last (`randomStringsRedacted`).
         var scan = Scan()
-        let scanned = mapTokens(jsonSecretsRedacted(urlUserinfoRedacted(command))) { scan.next($0) }
-        return tokenPrefixesRedacted(ReviewSanitizer.redactCredentials(in: scanned, matchingValuePrefixes: false))
+        let scanned = mapTokens(jsonSecretsRedacted(formSecretsRedacted(urlUserinfoRedacted(command)))) { scan.next($0) }
+        return randomStringsRedacted(
+            tokenPrefixesRedacted(ReviewSanitizer.redactCredentials(in: scanned, matchingValuePrefixes: false)))
     }
 
     // MARK: - Token scan
@@ -127,7 +129,7 @@ package enum CommandLineRedaction {
             }
             let shown = Self.isFlag(quoted.body) ? flag(quoted, token: token) : token
             if Self.isFlag(quoted.body) == false {
-                words.insert((quoted.body as NSString).lastPathComponent)
+                words.insert(PathText.lastComponent(quoted.body))
             }
             if token.hasSuffix(";") || token.hasSuffix("&&") || token.hasSuffix("|") {
                 words = []
@@ -316,8 +318,9 @@ package enum CommandLineRedaction {
             "passwords", "passwds", "passphrases", "secrets", "keys", "apikeys", "privatekeys",
             "accesskeys", "secretkeys", "cookies", "signatures",
         ]
-        /// `<word> key` pairs that name a secret (`api_key`, `X-Access-Key`).
-        static let keyQualifiers: Set<String> = ["api", "access", "private", "secret", "signing", "encryption"]
+        /// `<word> key` pairs that name a secret (`api_key`, `X-Access-Key`,
+        /// Azure's `AccountKey`).
+        static let keyQualifiers: Set<String> = ["api", "access", "private", "secret", "signing", "encryption", "account"]
 
         /// A name's words, lowercased: split on `-`, `_`, `.` and spaces,
         /// and between camel-case words (`apiKey`, `XAuthToken`).
@@ -395,6 +398,8 @@ package enum CommandLineRedaction {
         /// key is random, a word is not.
         var needsDigit = false
         var needsLetter = false
+        /// The tail must hold a `.` (a JWT's three parts).
+        var needsDot = false
 
         func allows(_ character: Character) -> Bool {
             guard character.isASCII else { return false }
@@ -409,29 +414,70 @@ package enum CommandLineRedaction {
             tail.count >= minimumTail
                 && (needsDigit == false || tail.contains(where: \.isNumber))
                 && (needsLetter == false || tail.contains(where: \.isLetter))
+                && (needsDot == false || tail.contains("."))
         }
     }
 
     /// Words that start a known credential, wherever they sit: inside
-    /// quotes, after `=`, `:` or `/`.
+    /// quotes, after `=`, `:` or `/`. Shapes follow each issuer's
+    /// published token format; the open gitleaks rule list was the
+    /// checklist. A key whose issuer is not here is left to
+    /// `randomStringsRedacted`.
     static let tokenPrefixes: [TokenPrefix] = {
-        let github = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"].map {
-            TokenPrefix(prefix: $0, tail: .alphanumeric, minimumTail: 30)
+        let dashUnderscore: Set<Character> = ["-", "_"]
+        let dashUnderscoreDot: Set<Character> = ["-", "_", "."]
+        func entries(_ prefixes: [String], _ tail: TokenPrefix.Tail, _ minimum: Int, digit: Bool = false) -> [TokenPrefix] {
+            prefixes.map { TokenPrefix(prefix: $0, tail: tail, minimumTail: minimum, needsDigit: digit) }
         }
-        let stripe = ["sk_live_", "sk_test_", "rk_live_", "rk_test_"].map {
-            TokenPrefix(prefix: $0, tail: .alphanumeric, minimumTail: 16)
-        }
-        let slack = ["xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-", "xoxe-"].map {
-            TokenPrefix(prefix: $0, tail: .alphanumericAnd(["-"]), minimumTail: 10, needsDigit: true)
-        }
+        let github = entries(["ghp_", "gho_", "ghu_", "ghs_", "ghr_"], .alphanumeric, 30)
+        let stripe = entries(["sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_"], .alphanumeric, 16)
+        let slack = entries(["xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-", "xoxe-", "xapp-"], .alphanumericAnd(["-"]), 10, digit: true)
+        let gitlab = entries(
+            ["glpat-", "glptt-", "gldt-", "glrt-", "glcbt-", "glft-", "glimt-", "glsoat-", "GR1348941"],
+            .alphanumericAnd(dashUnderscore), 20)
+        let cloud = entries(["AKIA", "ASIA"], .upperAlphanumeric, 16)
+            + entries(["AIza"], .alphanumericAnd(dashUnderscore), 30)
+            + entries(["ya29."], .alphanumericAnd(dashUnderscoreDot), 30)
+            + entries(["dop_v1_", "doo_v1_", "dor_v1_"], .alphanumeric, 40)
+            + entries(["hvs.", "hvb.", "hvr."], .alphanumericAnd(dashUnderscore), 20)
+            + entries(["fo1_"], .alphanumericAnd(dashUnderscore), 30)
+            + entries(["sbp_"], .alphanumeric, 30)
+            + entries(["napi_"], .alphanumeric, 30)
+            + entries(["pscale_tkn_", "pscale_pw_", "pscale_oauth_"], .alphanumericAnd(dashUnderscoreDot), 30)
+            + entries(["nfp_"], .alphanumeric, 30)
+            + entries(["rnd_"], .alphanumeric, 25)
+            + entries(["tskey-"], .alphanumericAnd(["-"]), 20)
+            + entries(["dckr_pat_", "dckr_oat_"], .alphanumericAnd(dashUnderscore), 20)
+            + entries(["pul-"], .alphanumeric, 32)
+            + entries(["ops_"], .alphanumericAnd(dashUnderscoreDot), 40)
+        let ai = entries(["hf_"], .alphanumeric, 30)
+            + entries(["gsk_"], .alphanumeric, 40)
+            + entries(["r8_"], .alphanumeric, 30)
+            + entries(["pplx-"], .alphanumeric, 40)
+            + entries(["xai-"], .alphanumeric, 40)
+            + entries(["lsv2_pt_", "lsv2_sk_"], .alphanumericAnd(["_"]), 30)
+        let saas = entries(["SG."], .alphanumericAnd(dashUnderscoreDot), 60)
+            + entries(["shpat_", "shpss_", "shpca_", "shppa_"], .alphanumeric, 32)
+            + entries(["lin_api_", "lin_oauth_"], .alphanumeric, 32)
+            + entries(["ntn_"], .alphanumeric, 40)
+            + entries(["secret_"], .alphanumeric, 40, digit: true)
+            + entries(["PMAK-"], .alphanumericAnd(["-"]), 50)
+            + entries(["dapi"], .alphanumeric, 32, digit: true)
+            + entries(["sntrys_", "sntryu_"], .alphanumericAnd(["_", "=", "+", "/"]), 40)
+            + entries(["glc_", "glsa_"], .alphanumericAnd(["_", "=", "+", "/"]), 30)
+            + entries(["phx_"], .alphanumeric, 40)
+            + entries(["figd_"], .alphanumericAnd(dashUnderscore), 30)
+            + entries(["sq0atp-", "sq0csp-"], .alphanumericAnd(dashUnderscore), 22)
+            + entries(["EAAA"], .alphanumericAnd(dashUnderscore), 50)
+            + entries(["ATATT", "ATCTT"], .alphanumericAnd(["-", "_", "="]), 50)
+            + entries(["ATBB"], .alphanumeric, 28)
+            + entries(["AGE-SECRET-KEY-1"], .upperAlphanumeric, 50)
+            + entries(["npm_"], .alphanumeric, 30)
+            + entries(["pypi-"], .alphanumericAnd(dashUnderscore), 50)
+        let jwt = TokenPrefix(prefix: "eyJ", tail: .alphanumericAnd(dashUnderscoreDot), minimumTail: 30, needsDot: true)
         return [TokenPrefix(prefix: "github_pat_", tail: .alphanumericAnd(["_"]), minimumTail: 30)] + github + stripe
-            + [TokenPrefix(prefix: "sk-", tail: .alphanumericAnd(["-", "_"]), minimumTail: 20, needsDigit: true, needsLetter: true)]
-            + slack + [
-                TokenPrefix(prefix: "glpat-", tail: .alphanumericAnd(["-", "_"]), minimumTail: 20),
-                TokenPrefix(prefix: "npm_", tail: .alphanumeric, minimumTail: 30),
-                TokenPrefix(prefix: "AKIA", tail: .upperAlphanumeric, minimumTail: 16),
-                TokenPrefix(prefix: "ASIA", tail: .upperAlphanumeric, minimumTail: 16),
-            ]
+            + [TokenPrefix(prefix: "sk-", tail: .alphanumericAnd(dashUnderscore), minimumTail: 20, needsDigit: true, needsLetter: true)]
+            + slack + gitlab + cloud + ai + saas + [jwt]
     }()
 
     /// Each known token prefix at a word boundary, with a tail its issuer
@@ -459,6 +505,74 @@ package enum CommandLineRedaction {
             }
             output.append(characters[index])
             index += 1
+        }
+        return output
+    }
+
+    /// A query-string, form or connection-string pair whose name is a
+    /// secret's, anywhere after `?`, `&` or `;` (`?access_token=x`,
+    /// `-d 'user=bob&password=x'`, `;AccountKey=x`): its value, up to the
+    /// next `&`, `;`, quote, `#` or space, becomes the
+    /// placeholder. A pair right after a space or quote is the token scan's
+    /// (`KEY=value`), not this pass's.
+    private static func formSecretsRedacted(_ text: String) -> String {
+        let characters = Array(text)
+        guard characters.contains("=") else { return text }
+        var output = ""
+        var index = 0
+        func isNameCharacter(_ character: Character) -> Bool {
+            character.isASCII && (character.isLetter || character.isNumber || "_.-[]".contains(character))
+        }
+        let valueEnds: Set<Character> = ["&", ";", "'", "\"", "#", "\\"]
+        while index < characters.count {
+            let character = characters[index]
+            output.append(character)
+            index += 1
+            guard character == "?" || character == "&" || character == ";" else { continue }
+            var cursor = index
+            while cursor < characters.count, isNameCharacter(characters[cursor]) { cursor += 1 }
+            guard cursor > index, cursor < characters.count, characters[cursor] == "=",
+                  Scan.isSecretName(String(characters[index..<cursor]))
+            else { continue }
+            var valueEnd = cursor + 1
+            while valueEnd < characters.count,
+                  characters[valueEnd].isWhitespace == false, valueEnds.contains(characters[valueEnd]) == false {
+                valueEnd += 1
+            }
+            output += String(characters[index...cursor])
+            if valueEnd > cursor + 1 { output += placeholder }
+            index = valueEnd
+        }
+        return output
+    }
+
+    /// A long random-looking string with no known prefix: a key from an
+    /// issuer `tokenPrefixes` does not know. Runs of ASCII letters and
+    /// digits are read on their own (a `-`, `_`, `.` or `/` ends one, so
+    /// paths, package names and UUIDs stay readable):
+    ///
+    /// - mixed case with digits, 20+ long, as random as a key
+    ///   (`RandomKeyShape.looksRandom`)
+    /// - hex, 32+ long, holding letters and digits, unless it is 40 or 64
+    ///   long: a git commit or a SHA-256 digest is kept readable.
+    private static func randomStringsRedacted(_ text: String) -> String {
+        let characters = Array(text)
+        var output = ""
+        var index = 0
+        func isRunCharacter(_ character: Character) -> Bool {
+            character.isASCII && (character.isLetter || character.isNumber)
+        }
+        while index < characters.count {
+            guard isRunCharacter(characters[index]) else {
+                output.append(characters[index])
+                index += 1
+                continue
+            }
+            var end = index
+            while end < characters.count, isRunCharacter(characters[end]) { end += 1 }
+            let run = String(characters[index..<end])
+            output += RandomKeyShape.looksLikeKey(run) ? placeholder : run
+            index = end
         }
         return output
     }

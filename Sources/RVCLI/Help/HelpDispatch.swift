@@ -22,6 +22,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case status
     case wait
     case undo
+    case review
     case explain
     case check
     case prompt
@@ -35,6 +36,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case setup
     case initialize
     case uninstall
+    case upgrade
     case doctor
     case allowOnce
     case packs
@@ -48,7 +50,12 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case blocks
     case log
     case host
+    case hooks
     case pause
+    case observe
+    case analytics
+    case auto
+    case usage
     case audit
     case connect
     case keep
@@ -221,6 +228,7 @@ extension HelpTopic {
         case .status: [StatusSummary.self]
         case .wait: [Wait.self]
         case .undo: [Undo.self]
+        case .review: [ReviewCommand.self]
         case .explain: [Explain.self]
         case .check: [CheckCommand.self]
         case .prompt: [PromptCommand.self]
@@ -234,6 +242,7 @@ extension HelpTopic {
         case .setup: [Setup.self]
         case .initialize: [Init.self]
         case .uninstall: [Uninstall.self]
+        case .upgrade: [Upgrade.self]
         case .doctor: [Doctor.self]
         case .allowOnce: [AllowOnceCommand.self]
         case .packs: [Packs.self]
@@ -247,7 +256,12 @@ extension HelpTopic {
         case .blocks: [Blocks.self]
         case .log: [Log.self]
         case .host: [HostCommand.self]
+        case .hooks: [HooksCommand.self]
         case .pause: [PauseCommand.self]
+        case .observe: [ObserveCommand.self]
+        case .analytics: [AnalyticsCommand.self]
+        case .auto: [AutoCommand.self]
+        case .usage: [BudgetCommand.self]
         case .audit: [Audit.self]
         case .connect: [Connect.self]
         case .keep: [Keep.self]

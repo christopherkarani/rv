@@ -67,6 +67,7 @@ public enum BoxHomecomingScan {
         let box: [String: BoxTreeEntry]
         var savedSkipped = Set<String>()
         var boxSkipped: [String] = []
+        var checkouts: [String] = []
         switch walk(savedRoot, budget: maxEntries, skipAtRoot: { _ in false }, skipped: { savedSkipped.insert($0) }) {
         case .failure(let failure): return .failure(failure)
         case .success(let entries): saved = entries
@@ -75,7 +76,7 @@ public enum BoxHomecomingScan {
         // are not project content unless the project had them too.
         switch walk(boxRoot, budget: maxEntries - saved.count, skipAtRoot: { name in
             WorkspaceFilesystemMetadata.isBookkeepingName(name) && saved[name] == nil
-        }, skipped: { boxSkipped.append($0) }) {
+        }, skipped: { boxSkipped.append($0) }, checkout: { checkouts.append($0) }) {
         case .failure(let failure): return .failure(failure)
         case .success(let entries): box = entries
         }
@@ -104,6 +105,9 @@ public enum BoxHomecomingScan {
         // Build output the box made (no copy holds it): it never comes
         // home, and the review says so.
         review.buildOutput = boxSkipped.filter { savedSkipped.contains($0) == false }.sorted()
+        // The box copy holds your other checkouts as empty folders: one with
+        // its marker was made in the box.
+        review.checkouts = checkouts.sorted()
         return .success(review)
     }
 
@@ -160,9 +164,11 @@ public enum BoxHomecomingScan {
 
     /// Every name under `root`, keyed by its path relative to `root`;
     /// the folders no box copy holds are left out at any depth, each one
-    /// told to `skipped` (its relative path).
+    /// told to `skipped` (its relative path). Another checkout below the
+    /// root reads as an empty folder and is told to `checkout`.
     static func walk(
-        _ root: String, budget: Int, skipAtRoot: (String) -> Bool, skipped: (String) -> Void = { _ in }
+        _ root: String, budget: Int, skipAtRoot: (String) -> Bool, skipped: (String) -> Void = { _ in },
+        checkout: (String) -> Void = { _ in }
     ) -> Result<[String: BoxTreeEntry], Failure> {
         guard let top = entry(at: root), top.isDirectory else { return .failure(.unreadable(root)) }
         var entries: [String: BoxTreeEntry] = [:]
@@ -173,8 +179,10 @@ public enum BoxHomecomingScan {
                 return .failure(.unreadable(directory))
             }
             let listed = Set(names)
-            // Another checkout inside the project reads as an empty folder.
-            if relative.isEmpty == false, isLinkedWorktree(directory, listed: listed) { continue }
+            if relative.isEmpty == false, isLinkedWorktree(directory, listed: listed) {
+                checkout(relative)
+                continue
+            }
             for name in names.sorted() {
                 if relative.isEmpty, skipAtRoot(name) { continue }
                 let child = relative.isEmpty ? name : relative + "/" + name

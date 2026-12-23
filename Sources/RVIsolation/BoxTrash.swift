@@ -4,6 +4,7 @@ import Darwin
 #elseif canImport(Glibc)
 import Glibc
 #endif
+import enum RVDomain.PathText
 
 /// `rv box tidy`'s trash: leftovers wait here for `BoxTidy.trashDays`
 /// before they are emptied, so anything tidy moved can be put back.
@@ -26,7 +27,7 @@ public struct BoxTrash: Sendable {
     }
 
     public enum MoveFailure: Error, Sendable, Equatable {
-        /// Not a plain file (a folder, a link, or gone).
+        /// Not what was asked for (a link, the wrong kind, or gone).
         case notAFile
         /// The trash folder could not be made.
         case trashUnavailable
@@ -41,9 +42,19 @@ public struct BoxTrash: Sendable {
 
     /// Moves one leftover file into a new entry. Returns the entry.
     public func move(_ path: String, now: Date) -> Result<BoxTrashEntry, MoveFailure> {
+        moveItem(path, type: .typeRegular, now: now)
+    }
+
+    /// Moves one whole folder (never through a link) into a new entry:
+    /// only for a folder rv's own tests left.
+    public func moveFolder(_ path: String, now: Date) -> Result<BoxTrashEntry, MoveFailure> {
+        moveItem(path, type: .typeDirectory, now: now)
+    }
+
+    private func moveItem(_ path: String, type: FileAttributeType, now: Date) -> Result<BoxTrashEntry, MoveFailure> {
         let manager = FileManager.default
         guard let attributes = try? manager.attributesOfItem(atPath: path),
-            attributes[.type] as? FileAttributeType == .typeRegular
+            attributes[.type] as? FileAttributeType == type
         else { return .failure(.notAFile) }
         do {
             try manager.createDirectory(at: root, withIntermediateDirectories: true,
@@ -62,7 +73,7 @@ public struct BoxTrash: Sendable {
             try? manager.removeItem(at: entry)
             return .failure(.trashUnavailable)
         }
-        let target = entry.appendingPathComponent((path as NSString).lastPathComponent).path
+        let target = entry.appendingPathComponent(PathText.lastComponent(path)).path
         guard rename(path, target) == 0 else {
             let reason = String(cString: strerror(errno))
             try? manager.removeItem(at: entry)

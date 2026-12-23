@@ -40,7 +40,8 @@ public struct MCPCustodianLedger: Equatable, Sendable, Codable {
         for field in [scope] + fields.dropLast() {
             let bytes = Array(field.utf8)
             var length = UInt64(bytes.count).bigEndian
-            withUnsafeBytes(of: &length) { message += $0 }
+            // unsafe: the bytes of the local `length` are copied out inside the closure.
+            withUnsafeBytes(of: &length) { unsafe message += $0 }
             message += bytes
         }
         return RVDigest.sha256Hex(message)
@@ -145,7 +146,8 @@ extension MCPCustodianPeer {
     public init?(socket fd: Int32) {
         var credentials = SocketCredentials()
         var length = socklen_t(MemoryLayout<SocketCredentials>.size)
-        guard getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0,
+        // unsafe: getsockopt fills the local `credentials`; `length` holds its size.
+        guard unsafe getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0,
             length == socklen_t(MemoryLayout<SocketCredentials>.size), credentials.pid > 0
         else { return nil }
         self.init(uid: credentials.uid)
@@ -273,6 +275,7 @@ public struct MCPCustodianSocketService: Sendable {
         case .status:
             return .key(.status(status(uid)))
         case .beginFreshAuth:
+            // Linux asks for the password on the terminal: no sheet to word.
             connection.unlocked = nil
             return .key(.status(status(uid)))
         case .verify(let candidate, let purpose, let fields):
@@ -289,7 +292,7 @@ public struct MCPCustodianSocketService: Sendable {
             // A used grant is recorded as used before it is reported valid.
             if ledger != before, storage.saveLedger(uid, ledger) == false { return .key(.error(.unavailable)) }
             return .key(.verify(true))
-        case .mac(let purpose, let fields, let createIfMissing):
+        case .mac(let purpose, let fields, let createIfMissing, _):
             if purpose.needsOwnerPresence {
                 guard let unlocked = connection.unlocked, now < unlocked.until, unlocked.uses > 0 else {
                     connection.unlocked = nil

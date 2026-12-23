@@ -23,8 +23,11 @@ public enum BuiltinRule: String, CaseIterable, Sendable {
     /// nested agent would run asks without a person, so the launch itself
     /// asks (`NestedAgentLaunch`).
     case nestedAgentBypass = "nested-agent-bypass"
+    /// Today's spend budget is spent (`rv usage`): new commands, edits
+    /// and prompts stop until the owner raises it or the day ends.
+    case budgetSpent = "budget-spent"
 
-    static let pack = PackID(rawValue: "builtin.action")
+    static let pack = PackID(unchecked: "builtin.action")
 
     public var ruleID: RuleID { RuleID(pack: Self.pack, pattern: rawValue) }
 
@@ -46,4 +49,10 @@ public enum JudgeRule: String, CaseIterable, Sendable {
         guard id.pack == .coreJudge else { return nil }
         self.init(rawValue: id.pattern)
     }
+
+    /// Not a judge verdict, so not a case: the judge could not read a call
+    /// (it failed, was late, busy, loading, circuit-broken or refused), and
+    /// on the host's lean stop list the call ran (Chris, 21 Dec 2026). Its
+    /// log rows carry this as their would-be rule.
+    public static let notReadRuleID = RuleID(pack: .coreJudge, pattern: "not-read")
 }

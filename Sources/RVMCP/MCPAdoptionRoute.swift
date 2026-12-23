@@ -38,6 +38,27 @@ public struct MCPRoutePreview: Sendable, Equatable {
     }
 }
 
+extension MCPRoutePreview {
+    /// The preview of `rv mcp fix`: `rv mcp remove` then gives an app back
+    /// what the entry ran before it broke, never the broken entry.
+    public func givingBack(_ found: [MCPRepair.Found]) -> MCPRoutePreview {
+        var preview = self
+        let originals = Dictionary(
+            found.map { ($0.entry.configPath + "\0" + $0.entry.name, $0.original) }, uniquingKeysWith: { first, _ in first })
+        for write in preview.plan.writes.indices {
+            preview.plan.writes[write].records = preview.plan.writes[write].records.compactMap { record in
+                guard let original = originals[record.configPath + "\0" + record.name] else { return record }
+                // A Codex table's own text is not known: nothing to give back.
+                guard let original, record.keyPath != MCPCodexRewrite.recordKeyPath else { return nil }
+                var record = record
+                record.original = original
+                return record
+            }
+        }
+        return preview
+    }
+}
+
 /// The survey and the rewrites it makes, planned together.
 public struct MCPAdoptionPlan: Sendable {
     public var survey: MCPAdoptionSurvey
@@ -73,7 +94,7 @@ extension MCPAdoption {
                 hosts: hosts, servers: servers, unwritable: unwritable, links: links, choices: choices, oneEntry: oneEntry)
             switch routePreview(
                 surveyed, files: files, configuration: configuration, rvPath: rvPath, excluding: unwritable,
-                followLinks: choices.followLinks, oneEntry: oneEntry ? (hosts ?? Set(MCPHost.allCases)) : nil, read: read)
+                followLinks: choices.followLinks, retired: choices.retired, oneEntry: oneEntry ? (hosts ?? Set(MCPHost.allCases)) : nil, read: read)
             {
             case .failure(let error): return .failure(error)
             case .success(let preview):
@@ -99,6 +120,7 @@ extension MCPAdoption {
         rvPath: String,
         excluding: [String: String] = [:],
         followLinks: Set<String> = [],
+        retired: Set<String> = [],
         oneEntry: Set<MCPHost>? = nil,
         read: (URL) -> MCPInventory.HostFile = MCPInventory.readFile
     ) -> Result<MCPRoutePreview, MCPSetupError> {
@@ -128,7 +150,7 @@ extension MCPAdoption {
                 entry = joins ? oneEntryFile(snapshots, rvPath: rvPath) : nil
                 switch MCPHostSetup.plan(
                     snapshots: snapshots, manifest: [], configuration: after, servers: names, rvPath: rvPath,
-                    aliases: survey.aliases[host] ?? [:], oneEntry: oneEntry == nil ? nil : Set([entry?.path].compactMap { $0 }))
+                    aliases: survey.aliases[host] ?? [:], oneEntry: oneEntry == nil ? nil : Set([entry?.path].compactMap { $0 }), retired: retired)
                 {
                 case .success(let plan): planned = plan
                 case .failure(let error):
@@ -222,7 +244,8 @@ extension MCPAdoption {
     public static func linkTarget(_ path: String) -> String? {
         let target = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         var isDirectory: ObjCBool = false
-        guard target.path != path, FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory),
+        // unsafe: fileExists writes the local `isDirectory` through the pointer it is given.
+        guard target.path != path, unsafe FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory),
             isDirectory.boolValue == false, MCPHostSetup.isSymbolicLink(target) == false
         else { return nil }
         return target.path

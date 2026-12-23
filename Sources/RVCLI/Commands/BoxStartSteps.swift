@@ -59,7 +59,7 @@ struct BoxStartSteps: Sendable {
 
     /// `◆ rv claude  ~/rv-qa-box`, painted.
     static func header(agent: String, shownPath: String, ink: Ink) -> String {
-        ink.rv(agent) + "  " + ink.detail(shownPath)
+        ink.header(agent, note: shownPath)
     }
 
     /// Says the header once; the steps after it can fold away.
@@ -110,9 +110,10 @@ struct BoxStartSteps: Sendable {
     /// once the agent is talking, the session's hold, which keeps reading it.
     func done(
         _ label: String, _ detail: String, seconds: Double?, short: String? = nil,
+        warned: Bool = false, note: String? = nil, amber: String? = nil,
         wait: (Double) -> Void = BoxStartSteps.sleep
     ) {
-        let landed = InkLanded(label, detail, seconds: seconds, short: short)
+        let landed = InkLanded(label, detail, seconds: seconds, short: short, warned: warned, note: note, amber: amber)
         let (shown, expanded): (UInt64?, Bool) = state.withLock { state in
             (state.running[label].map { DispatchTime.now().uptimeNanoseconds - $0.began }, state.expanded)
         }

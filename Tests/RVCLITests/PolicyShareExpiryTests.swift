@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVHistory
 import RVIPC
 
 /// F4b: only `rv rule` on this machine gives a rule an end. A share is
@@ -40,7 +41,7 @@ struct PolicyShareExpiryTests {
         let (home, workspace) = try scratch()
         defer { cleanup(home, workspace) }
         let ask = PolicyDocumentRule(id: RuleID(pack: .typedGit, pattern: "t-ask"), verdict: .ask, predicate: Self.push)
-        try PolicyWorkspace(home: home).upsert(ask, layer: .machine)
+        try PolicyWorkspace(home: home).upsert(ask, layer: .machine, now: Date())
         let share = workspace.appendingPathComponent("share.toml")
         try Self.endingShare.write(to: share, atomically: true, encoding: .utf8)
         let out = CLIOutputCapture()
@@ -58,7 +59,7 @@ struct PolicyShareExpiryTests {
             }
         }
         #expect(out.stderr.contains("a shared policy cannot give a rule an end"), "\(out.stderr)")
-        #expect(out.stderr.contains("→ remove the expires_at line; rules from a share are permanent"), "\(out.stderr)")
+        #expect(out.stderr.contains("> remove the expires_at line; rules from a share are permanent"), "\(out.stderr)")
         #expect(out.stdout.contains("apply") == false, "\(out.stdout)")
         #expect(try PolicyWorkspace(home: home).loadMachineDocument().rules == [ask])
     }
@@ -69,9 +70,9 @@ struct PolicyShareExpiryTests {
         let session = PolicyWorkspace(home: home)
         let kept = PolicyDocumentRule(
             id: RuleID(pack: .typedGit, pattern: "t-reset"), verdict: .deny, predicate: .gitReset(mode: .hard))
-        try session.upsert(kept, layer: .machine)
+        try session.upsert(kept, layer: .machine, now: Date())
         let agent = PolicyDocumentRule(id: RuleID(pack: .typedGit, pattern: "t-push"), verdict: .deny, predicate: Self.push)
-        guard case .saved = try session.saveRule(agent, layer: .machine, confirmed: false) else {
+        guard case .saved = try session.saveRule(agent, layer: .machine, now: Date(), by: .unasked(.agentRule)) else {
             Issue.record("expected the agent's rule to save")
             return
         }
@@ -81,7 +82,7 @@ struct PolicyShareExpiryTests {
         }
         #expect(out.stdout.contains("expires_at") == false, "\(out.stdout)")
         #expect(try PolicyDocumentTOML.parseShare(out.stdout).rules == [kept])
-        #expect(out.stderr.contains("left out 1 rule that ends on its own"), "\(out.stderr)")
+        #expect(out.stderr.contains("Left out 1 rule that ends on its own"), "\(out.stderr)")
         #expect(out.stderr.contains("rv rule keep <id>"), "\(out.stderr)")
     }
 }

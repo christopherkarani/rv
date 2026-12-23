@@ -90,7 +90,7 @@ public struct AgentLoginRecipe: Sendable, Equatable {
         signIn: .insideBox,
         valuePrefix: nil,
         userSessionFiles: [".claude/.credentials.json"],
-        signInIntro: "→ Claude will ask you to sign in, once. Every box on this Mac shares it.",
+        signInIntro: "> Claude will ask you to sign in, once. Every box on this Mac shares it.",
         allow: [])
 
     /// Codex with an API key. The ChatGPT sign-in path (`CodexChatGPTLogin`)
@@ -156,8 +156,14 @@ public struct AgentLoginRecipe: Sendable, Equatable {
             text.contains("rvph_") == false
         else { return nil }
         if let valuePrefix, text.hasPrefix(valuePrefix) == false { return nil }
+        // Another provider's key in OpenAI's `sk-` shape would be sent to
+        // api.openai.com, the only host an `sk-` login is pinned to.
+        if valuePrefix == "sk-", Self.otherProvidersSKPrefixes.contains(where: text.hasPrefix) { return nil }
         return text
     }
+
+    /// `sk-` keys that are not OpenAI's or Anthropic's: OpenRouter.
+    static let otherProvidersSKPrefixes = ["sk-or-"]
 
     /// The gateway delivery this login is stored with: the profile
     /// credential's upstream, base-URL variable and placeholder prefix, and

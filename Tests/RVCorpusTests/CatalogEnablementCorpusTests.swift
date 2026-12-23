@@ -6,7 +6,7 @@ import RVPacks
 
 @Suite struct CatalogEnablementCorpusTests {
     @Test func sqliteDropTable_allowsByDefault_deniesWhenEnabled() throws {
-        let sqlite = try PackRegistry.loadDocument(PackID(rawValue: "database.sqlite")).snapshot
+        let sqlite = try PackRegistry.loadDocument(PackID(unchecked: "database.sqlite")).snapshot
         let core = try PackRegistry.loadDayOne()
         let packs = core + [sqlite]
         let engine = ICUPatternEngine()
@@ -24,7 +24,7 @@ import RVPacks
         let on = evaluate(
             EvaluationRequest(
                 command: command,
-                enabledPacks: PackSet.defaultIDs + [PackID(rawValue: "database.sqlite")]
+                enabledPacks: PackSet.defaultIDs + [PackID(unchecked: "database.sqlite")]
             ),
             packs: packs,
             engine: engine,

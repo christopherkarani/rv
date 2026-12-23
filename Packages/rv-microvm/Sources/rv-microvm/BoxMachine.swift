@@ -19,6 +19,8 @@ struct BoxHoldOptions: Sendable {
     let id: BoxProjectID
     let cpus: Int
     let memoryMiB: Int
+    /// Add-on toolchains attached read-only at boot (``BoxAddonMount``).
+    var addons: [BoxAddonMount] = []
 
     var boxLayout: BoxProjectVMLayout { BoxProjectVMLayout(stateRoot: layout.root.path, project: id) }
 }
@@ -86,6 +88,17 @@ final class BoxMachine: Sendable {
                 "rv's agent image \(options.image) is not on this Mac yet; "
                     + "run `rv-microvm prepare --image \(options.image)` (or `--load <oci-dir>` for a local build)")
         }
+        // Add-on toolchains (Swift): attached only once prepared. rv
+        // prepares them before the launch and says when that failed; a box
+        // without its add-on still starts (the guest's `swift` says why).
+        var addons: [(mount: BoxAddonMount, rootfs: URL)] = []
+        for addon in options.addons {
+            if let prepared = try? await AssetStatus(layout: layout).cachedRootfs(addon.image) {
+                addons.append((addon, prepared.1))
+            } else {
+                note("the \(addon.name) add-on is not on this Mac; the box starts without it")
+            }
+        }
         let imageConfig = try await image.config(for: guestPlatform).config
         let imageUser: String? = imageConfig?.user
         let user = (imageUser?.isEmpty ?? true) ? "rv" : (imageUser ?? "rv")
@@ -135,7 +148,7 @@ final class BoxMachine: Sendable {
             // gh's socket only for a gateway the VM relays anyway.
             let gatewayPort = request.gatewayPort.flatMap { plan.relayPorts.contains($0) ? $0 : nil }
             return try await bootContainer(
-                options: options, image: image, cachedRootfs: cachedRootfs, imageConfig: imageConfig,
+                options: options, image: image, cachedRootfs: cachedRootfs, addons: addons, imageConfig: imageConfig,
                 plan: plan, record: record, gatewayPort: gatewayPort, activity: activity, teardown: &teardown,
                 note: note)
         } catch {
@@ -145,11 +158,13 @@ final class BoxMachine: Sendable {
     }
 
     private static func bootContainer(
-        options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL, imageConfig: ImageConfig?,
+        options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL,
+        addons: [(mount: BoxAddonMount, rootfs: URL)], imageConfig: ImageConfig?,
         plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, activity: BoxActivity?, teardown: inout Cleanup,
         note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
+        let began = ContinuousClock.now
         sweepStaleBoxContainers(layout)
         let relayDirectory = try makeRelayDirectory()
         teardown.add { try? FileManager.default.removeItem(atPath: relayDirectory) }
@@ -214,6 +229,16 @@ final class BoxMachine: Sendable {
         guard clonefile(cachedRootfs.path, rootfs.path, 0) == 0 else {
             throw SetupError("cannot clone root filesystem: \(String(cString: strerror(errno)))")
         }
+        // Each add-on gets its own clone too, so no two VMs ever share a
+        // writable disk file, and the cached copy stays as unpacked.
+        var addonDisks: [(mount: BoxAddonMount, disk: URL)] = []
+        for addon in addons {
+            let disk = containerDirectory.appendingPathComponent("addon-\(addon.mount.name).ext4")
+            guard clonefile(addon.rootfs.path, disk.path, 0) == 0 else {
+                throw SetupError("cannot clone the \(addon.mount.name) add-on: \(String(cString: strerror(errno)))")
+            }
+            addonDisks.append((addon.mount, disk))
+        }
 
         var manager = try ContainerManager(
             kernel: Kernel(path: layout.kernel, platform: .linuxArm),
@@ -231,6 +256,9 @@ final class BoxMachine: Sendable {
             networking: false,
             vm: VMResources(cpus: options.cpus, memoryInBytes: UInt64(options.memoryMiB).mib())
         ) { config in
+            // The guest programs get the VM, not Containerization's 1 GiB.
+            config.cpus = options.cpus
+            config.memoryInBytes = RunOptions.guestMemoryBytes(vmMiB: options.memoryMiB)
             config.process.arguments = guestArguments
             config.process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
             config.process.workingDirectory = "/"
@@ -248,6 +276,11 @@ final class BoxMachine: Sendable {
                 config.mounts.append(.block(
                     format: "ext4", source: disk.hostPath, destination: disk.guestMount,
                     options: ["noatime"], runtimeOptions: ["vzDiskImageSynchronizationMode=fsync"]))
+            }
+            // Add-ons after the disks, so the disks keep their devices.
+            for addon in addonDisks {
+                config.mounts.append(.block(
+                    format: "ext4", source: addon.disk.path, destination: addon.mount.mount, options: ["ro", "noatime"]))
             }
             config.mounts.append(.share(
                 source: plan.bootDirectory, destination: BoxVMBoot.guestBootDirectory, options: ["ro"]))
@@ -309,7 +342,20 @@ final class BoxMachine: Sendable {
         // After a landing the Mac is the truth: the box's tree is first
         // recorded as what the Mac gave (BoxLandedSettle).
         let settles = BoxLandedSettle.claim(layout: options.boxLayout)
+        // The box's own answer for two sites (python and three openssl runs)
+        // needs nothing rv-box-init sets up, so it comes up beside it.
+        let guestReady = ContinuousClock.now
+        async let sites = answerSites(container: container)
         for line in try await runGuestInit(container: container, plan: plan, settles: settles) { note(line) }
+        let initDone = ContinuousClock.now
+        let sitesAnswer = await sites
+        // One line per boot in the holder's log: where a start's time went.
+        FileHandle.standardError.write(Data(BoxBootTimes(
+            machine: guestReady - began, folder: initDone - guestReady, sites: ContinuousClock.now - initDone
+        ).line.utf8))
+        if sitesAnswer == false {
+            note("this box can't answer for \(BoxLocalCertificate.sites.joined(separator: " and ")); their own libraries fail here")
+        }
         if settles { BoxLandedSettle.finish(layout: options.boxLayout) }
         if !record.seeded || record.image != options.image {
             var updated = record
@@ -322,7 +368,7 @@ final class BoxMachine: Sendable {
         teardown.add { publish.stop() }
         let ports = BoxPortForwarder.start(
             hostSocket: forwardSocket, project: options.project, layout: options.boxLayout,
-            reserved: Set(plan.relayPorts + plan.publishPorts), activity: activity)
+            reserved: Set(plan.relayPorts + plan.publishPorts + [BoxLocalCertificate.port]), activity: activity)
         teardown.add { ports.stop() }
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
@@ -356,6 +402,26 @@ final class BoxMachine: Sendable {
             throw SetupError("box setup failed (exit \(status.exitCode))\(detail.isEmpty ? "" : ": \(detail)")")
         }
         return BoxGuestInitOutput.ownerLines(output.text)
+    }
+
+    /// ``BoxLocalCertificate``'s process, as root, for the VM's whole life:
+    /// no launch waits for its end. False when it did not come up; the box
+    /// then runs without it.
+    private static func answerSites(container: LinuxContainer) async -> Bool {
+        let ready = ReadyLatch()
+        var process = LinuxProcessConfiguration()
+        process.arguments = BoxLocalCertificate.arguments(stages: BoxHomeStage.guestDirectory)
+        process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
+        process.workingDirectory = "/"
+        process.user = User()
+        process.capabilities = .allCapabilities
+        process.terminal = false
+        process.stdout = ready
+        process.stderr = CapturedOutput()
+        guard let sites = try? await container.exec("rv-box-sites", configuration: process),
+            (try? await sites.start()) != nil
+        else { return false }
+        return await waitReady(ready)
     }
 
     /// The guest command for one session, as the image's user.

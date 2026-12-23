@@ -113,12 +113,12 @@ struct UninstallLeftovers: Equatable, Sendable {
         let kept = keptLines
         if kept.isEmpty == false {
             text += purged
-                ? "rv uninstall --purge could not remove all of rv's data; still there:\n"
-                : "rv uninstall: kept your rv data, so a reinstall picks it up:\n"
+                ? "\(CommandVocabulary.Glyph.watched.rawValue) rv uninstall --purge could not remove all of rv's data; still there:\n"
+                : "\(CommandVocabulary.Glyph.watched.rawValue) Kept your rv data, so a reinstall picks it up:\n"
             text += kept.map { "  \($0)\n" }.joined()
             let commands = removalCommands
             if purged {
-                text += commands.isEmpty ? "" : "rv uninstall: remove the rest by hand:\n"
+                text += commands.isEmpty ? "" : "> Remove the rest by hand:\n"
             } else if commands.isEmpty == false {
                 // --purge refuses what is kept for a symlink and cannot find
                 // values while secrets.json is unreadable: do not promise it.
@@ -135,13 +135,13 @@ struct UninstallLeftovers: Equatable, Sendable {
                 let scope = unreached.isEmpty
                     ? "all of it"
                     : "the rest (not " + unreached.joined(separator: ", nor ") + ")"
-                text += "rv uninstall: to remove \(scope), run rv uninstall --purge instead next time; "
+                text += "> To remove \(scope), run rv uninstall --purge instead next time; "
                     + "with rv gone, by hand:\n"
             }
             text += commands.map { "  \($0)\n" }.joined()
         }
         if custodianSystemPaths.isEmpty == false {
-            text += "rv uninstall: kept the MCP custodian's system files ("
+            text += "\(CommandVocabulary.Glyph.watched.rawValue) Kept the MCP custodian's system files ("
                 + custodianSystemPaths.map { DisplayedText.field($0) }.joined(separator: ", ")
                 + "); sudo rv mcp custodian uninstall removes them, run from an installed rv\n"
         }
@@ -292,7 +292,7 @@ extension SetupRun {
         }
         guard (info.st_mode & S_IFMT) == S_IFDIR else { return "it is not a directory" }
         guard info.st_uid == getuid() else { return "it is owned by another user" }
-        let parent = (path as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(path)
         let expected: String?
         // Paths compare as bytes: Swift's `==` and `hasPrefix` treat NFC and
         // NFD spellings of a name as equal, and on Linux they are two paths.
@@ -342,7 +342,7 @@ extension SetupRun {
         guard files.isDirectory(layout.configDirectory),
               let entries = try? files.fileManager.contentsOfDirectory(atPath: layout.configDirectory)
         else { return [] }
-        let models = (layout.modelsDirectory as NSString).lastPathComponent
+        let models = PathText.lastComponent(layout.modelsDirectory)
         return entries.filter { $0 != models }.sorted()
     }
 }

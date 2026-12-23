@@ -13,18 +13,11 @@ public struct BoxTreeEntry: Equatable, Sendable {
     }
 
     public var kind: Kind
-    public var size: UInt64
+    public var size: UInt64 = 0
     /// Permission bits (`st_mode & 0o7777`).
-    public var mode: UInt16
+    public var mode: UInt16 = 0o644
     /// The later of its content change (mtime) and status change (ctime).
     public var changedAt: Date
-
-    public init(kind: Kind, size: UInt64 = 0, mode: UInt16 = 0o644, changedAt: Date) {
-        self.kind = kind
-        self.size = size
-        self.mode = mode
-        self.changedAt = changedAt
-    }
 
     var isDirectory: Bool { kind == .directory }
 
@@ -94,12 +87,9 @@ public struct BoxPathChange: Equatable, Sendable {
 
     var isFolder: Bool { (box ?? saved)?.isDirectory == true }
 
-    /// A change you choose to keep or drop; the rest are always applied.
-    var isChoosable: Bool {
-        switch kind {
-        case .added, .changed, .removed: true
-        case .yoursKept, .bothKept, .cannotComeHome, .kindChanged: false
-        }
+    /// The box's version is a link.
+    var isLink: Bool {
+        if case .symlink? = box?.kind { true } else { false }
     }
 }
 
@@ -162,6 +152,10 @@ public struct BoxReview: Equatable, Sendable {
     /// Build folders the box made (`node_modules`, a Rust `target`...):
     /// no copy holds them, so they never come home and stay in the box.
     public var buildOutput: [String] = []
+    /// Git worktrees the agent made inside the project. Every walk reads
+    /// one as an empty folder, so their files stay in the box; their
+    /// commits come home with `.git`.
+    public var checkouts: [String] = []
 
     public var isEmpty: Bool {
         items.isEmpty && yours.isEmpty && refused.isEmpty && blocked.isEmpty && replaced.isEmpty

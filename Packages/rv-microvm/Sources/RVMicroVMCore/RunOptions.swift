@@ -54,6 +54,18 @@ public struct RunOptions: Sendable, Equatable {
     public static let minimumMemoryMiB = 256
     public static let defaultCPUs = 2
     public static let defaultMemoryMiB = 2048
+    /// What the guest kernel and its init keep for themselves: the guest
+    /// programs' cgroup gets the rest of the VM.
+    public static let guestReserveMiB = 256
+
+    /// The guest programs' memory cgroup limit for a VM of `vmMiB`.
+    /// Containerization defaults that limit to 1 GiB whatever the VM's
+    /// size: on 23 Dec 2026 an OpenCode box sat at 1023 of its 2048 MiB,
+    /// re-reading evicted files nonstop, and froze. Half the VM at least,
+    /// so a small VM still leaves its programs most of it.
+    public static func guestMemoryBytes(vmMiB: Int) -> UInt64 {
+        UInt64(max(vmMiB - guestReserveMiB, vmMiB / 2)) << 20
+    }
 
     public let layout: MicroVMLayout
     /// Fully qualified OCI reference (see `ImageReference.normalize`).
@@ -72,6 +84,12 @@ public struct RunOptions: Sendable, Equatable {
     /// Boxed runs only: rv's secret gateway, one of `relayPorts`, which gh
     /// in the guest reaches through ``BoxGitHubRelay``.
     public let gatewayPort: Int?
+    /// Boxed runs only: add-on toolchains the VM attaches read-only when
+    /// this run boots it (a warm VM keeps what it booted with). Images
+    /// are normalized like `image`.
+    package let addons: [BoxAddonMount]
+    /// At most this many `--addon` values.
+    public static let maxAddons = 4
 
     public struct Handshake: Sendable, Equatable {
         public let descriptor: Int32
@@ -97,9 +115,10 @@ public struct RunOptions: Sendable, Equatable {
         boxAgent: String? = nil,
         publishPorts: [Int] = [],
         boxHomeStage: String? = nil,
-        gatewayPort: Int? = nil
+        gatewayPort: Int? = nil,
+        addons: [String] = []
     ) -> Result<RunOptions, MicroVMOptionError> {
-        let all = [root, image, workspace] + command + forwardedEnvironment
+        let all = [root, image, workspace] + command + forwardedEnvironment + addons
             + [nonce ?? "", boxID ?? "", boxAgent ?? "", boxHomeStage ?? ""]
         guard all.allSatisfy({ !$0.contains("\0") }) else { return .failure(.containsNUL) }
         guard root.hasPrefix("/") else { return .failure(.rootMustBeAbsolute) }
@@ -143,6 +162,28 @@ public struct RunOptions: Sendable, Equatable {
                 return .failure(.box("--gateway-port \(gatewayPort) must also be a --relay-port"))
             }
         }
+        var addonMounts: [BoxAddonMount] = []
+        if addons.isEmpty == false {
+            guard box != nil else { return .failure(.box("--addon is for boxed agent runs (--box-id)")) }
+            guard addons.count <= maxAddons else { return .failure(.box("more than \(maxAddons) --addon values")) }
+            for value in addons {
+                guard let parsed = BoxAddonMount(argument: value) else {
+                    return .failure(.box("--addon \(value) must be /opt/rv/<name>=<image>"))
+                }
+                let reference: String
+                switch imageNormalizer(parsed.image) {
+                case .failure(let error): return .failure(error)
+                case .success(let value): reference = value
+                }
+                guard let mount = BoxAddonMount(mount: parsed.mount, image: reference) else {
+                    return .failure(.box("--addon \(value) must be /opt/rv/<name>=<image>"))
+                }
+                guard addonMounts.contains(where: { $0.mount == mount.mount }) == false else {
+                    return .failure(.box("--addon \(mount.mount) is given twice"))
+                }
+                addonMounts.append(mount)
+            }
+        }
         let handshake: Handshake?
         switch (handshakeDescriptor, nonce) {
         case (nil, nil):
@@ -168,7 +209,8 @@ public struct RunOptions: Sendable, Equatable {
                 command: command,
                 handshake: handshake,
                 box: box,
-                gatewayPort: gatewayPort
+                gatewayPort: gatewayPort,
+                addons: addonMounts
             )
         )
     }

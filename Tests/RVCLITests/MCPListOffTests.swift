@@ -50,7 +50,7 @@ struct MCPListOffTests {
                 approvalSigning: signing, oauthTokens: .file(configDirectory: config))
         }
 
-        func report(_ signing: MCPApprovalSigning) throws -> MCPRun.Report {
+        func report(_ signing: MCPApprovalSigning) throws -> MCPInventoryReport {
             let environment = environment(signing)
             let configuration = try MCPRun.configuration(environment).get()
             return MCPRun.report(environment, project: nil, configuration: configuration, rvExecutable: rv.path)
@@ -67,7 +67,7 @@ struct MCPListOffTests {
         let row = try #require(trusted.rows.first { $0.name == "wax" })
         #expect(row.status == "governed")
         #expect(row.offReason == nil)
-        #expect(MCPRun.nextLines(trusted).isEmpty)
+        #expect(MCPReview.nextLines(trusted).isEmpty)
 
         // Edited outside rv: serve refuses it, so list must not say governed.
         try fixture.write(".config/rv/mcp.json", #"{"version":1,"servers":[{"name":"wax","url":"https://mcp.example/mcp"}]} "#)
@@ -82,13 +82,13 @@ struct MCPListOffTests {
         #expect(list.contains("✕ off · mcp.json is untrusted"))
         #expect(list.contains("1 host entry in 1 file: 1 off"))
         let lines = list.split(separator: "\n")
-        #expect(lines.last == "→ rv mcp trust")
+        #expect(lines.last == "> rv mcp trust")
 
         #expect(edited.passes == false)
-        let check = MCPRun.checkText(edited, home: fixture.home)
+        let check = MCPReview.checkText(edited, home: fixture.home)
         #expect(check.contains("off  wax  cursor"))
         #expect(check.contains("off  wax  cursor ~/.cursor/mcp.json\n  ✕ off · mcp.json is untrusted\n"))
-        #expect(check.split(separator: "\n").last == "→ rv mcp trust")
+        #expect(check.split(separator: "\n").last == "> rv mcp trust")
     }
 
     @Test func withoutAKeyCustodianNothingIsGoverned() throws {
@@ -98,11 +98,11 @@ struct MCPListOffTests {
         let row = try #require(report.rows.first { $0.name == "wax" })
         #expect(row.status == "off")
         #expect(row.offReason == "off · mcp.json can't be trusted without a key custodian")
-        #expect(MCPRun.nextLines(report) == ["→ sudo rv mcp custodian install"])
+        #expect(MCPReview.nextLines(report) == ["> sudo rv mcp custodian install"])
     }
 
     @Test func anOffRowsFixIsTheLastLineNotAFixLine() {
-        #expect(MCPRun.fixLine(status: .off, row: MCPRun.Row(
+        #expect(MCPReview.fixLine(status: .off, row: MCPInventoryReport.Row(
             host: "cursor", scope: "user", configPath: "/x", name: "wax", status: "off", command: "rv",
             environmentNames: [], headerNames: [], plaintextCredentials: [], governedServer: "wax",
             offReason: "off · mcp.json is untrusted", next: "rv mcp trust")) == nil)
@@ -122,7 +122,7 @@ struct MCPListOffTests {
         let row = try #require(report.rows.first { $0.name == "wax" })
         #expect(row.status == "off")
         #expect(row.offReason == "off · secret WAX_TOKEN is not set up")
-        #expect(MCPRun.nextLines(report) == ["→ rv secrets add WAX_TOKEN"])
+        #expect(MCPReview.nextLines(report) == ["> rv secrets add WAX_TOKEN"])
     }
 
     /// What `rv mcp serve --server wax` answers the host with, from the
@@ -140,7 +140,7 @@ struct MCPListOffTests {
         }
         #expect(refusal.cause == .untrusted)
         #expect(refusal.log.hasSuffix("not launching MCP servers"))
-        #expect(refusal.agentMessage == "✕ wax is off · mcp.json is untrusted · nothing ran\n→ ask your user: rv mcp trust")
+        #expect(refusal.agentMessage == "✕ wax is off · mcp.json is untrusted · nothing ran\n> Ask your user: rv mcp trust")
 
         let sameUser = fixture.environment(.file(configDirectory: fixture.config, honorsGrants: false))
         guard case .failure(let custodian) = MCPRun.upstreamPlan(
@@ -152,5 +152,22 @@ struct MCPListOffTests {
         }
         #expect(custodian.cause == .trustUnavailable)
         #expect(custodian.next == "sudo rv mcp custodian install")
+    }
+
+    /// The apps' files name rv alone, so the list says what rv runs.
+    @Test func theListNamesTheServersRvRuns() throws {
+        let fixture = try Fixture()
+        let signing = fixture.custodianSigning
+        #expect(MCPIntegrity.signCurrent(configDirectory: fixture.config, signing: signing))
+        let list = MCPRun.listText(
+            try fixture.report(signing),
+            servers: [("wax", "on", "mcp.example"), ("linear", "needs sign-in", "mcp.linear.app"), ("evil\u{1B}[2J", "off", "npx")],
+            home: fixture.home)
+        #expect(list.contains("""
+              rv runs these, for every agent and box
+                wax            on             mcp.example
+                linear         needs sign-in  mcp.linear.app
+            """))
+        #expect(list.contains("\u{1B}") == false)
     }
 }

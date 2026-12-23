@@ -20,10 +20,11 @@ public enum PolicyDocumentTOML {
     static let rootKeys = ["schema_version", "safety.level", "secret.allow_paths"]
     static let ruleKeys = [
         "id", "verdict", "predicate", "force", "branch", "pathspec", "mode", "recursive", "directories",
-        "flag_force", "english", "expires_at",
+        "flag_force", "words", "english", "expires_at",
     ]
     static let predicates = [
         "gitPush", "gitDiscardWorktree", "gitReset", "gitClean", "filesystemDelete", "filesystemMove",
+        "command",
     ]
 
     /// One physical line of the file, numbered from 1.
@@ -175,6 +176,9 @@ public enum PolicyDocumentTOML {
                 }
             case .filesystemMove:
                 lines.append("predicate = \"filesystemMove\"")
+            case .command(let words):
+                lines.append("predicate = \"command\"")
+                lines.append("words = \"\(escapeTOMLDisplayed(words.joined(separator: " ")))\"")
             }
             if let english = rule.english {
                 lines.append("english = \"\(escapeTOMLDisplayed(english))\"")
@@ -196,7 +200,7 @@ public enum PolicyDocumentTOML {
     public static func mergeLayer(
         existing: [PolicyDocumentRule],
         incoming: [PolicyDocumentRule],
-        now: Date = Date()
+        now: Date
     ) -> [PolicyDocumentRule] {
         var merged = existing
         for rule in incoming {
@@ -207,9 +211,7 @@ public enum PolicyDocumentTOML {
                     continue
                 }
                 guard endsSooner(rule, than: current) == false else { continue }
-                let stricter = PolicyDiffRisk.restrictionRank(rule.verdict)
-                    - PolicyDiffRisk.restrictionRank(current.verdict)
-                if stricter > 0 || (stricter == 0 && lastsLonger(rule, than: current)) {
+                if rule.verdict > current.verdict || (rule.verdict == current.verdict && lastsLonger(rule, than: current)) {
                     merged[index] = rule
                 }
             } else {
@@ -408,6 +410,15 @@ public enum PolicyDocumentTOML {
             predicate = .filesystemDelete(recursive: try flag("recursive"), force: try flag("flag_force"))
         case "filesystemMove":
             predicate = .filesystemMove
+        case "command":
+            guard let words = try nonEmpty("words")?.split(separator: " ").map(String.init) else {
+                throw problem(header, "words", "a command rule has no words", "add words = \"vercel remove\"")
+            }
+            guard verdict == .deny else {
+                throw problem(
+                    verdictEntry.line, "verdict", "a command rule can only stop a command", "use verdict = \"deny\"")
+            }
+            predicate = .command(words: words)
         default:
             throw problem(
                 predicateEntry.line, "predicate", "predicate \(shown(predicateEntry.value)) is not one rv knows",

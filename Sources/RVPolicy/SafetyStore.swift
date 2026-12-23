@@ -30,11 +30,11 @@ public struct SafetyStore: Sendable {
     /// Written through `MachineConfigJSON.set`: a config that is not an
     /// object, or whose `safety` is not one, throws
     /// `OwnerConfigWriteError.unreadable` and nothing is written.
-    public func saveMachine(_ level: SafetyLevel) throws {
+    public func saveMachine(_ level: SafetyLevel, by authority: borrowing ChangeAuthority) throws {
         let setting = MachineConfigJSON.Setting(
             keyPath: ["safety", "level"], describe: { $0?.string ?? SafetyLevel.normal.rawValue },
             direction: { _, _ in level == .strict ? .tightening : .loosening })
-        try MachineConfigJSON.set(.string(level.rawValue), for: setting, in: configFile)
+        try MachineConfigJSON.set(.string(level.rawValue), for: setting, in: configFile, by: authority)
     }
 
     /// Restrict-only: `strict` wins. Repo `normal` cannot lower machine `strict`.

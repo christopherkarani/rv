@@ -6,8 +6,10 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
+import RVTheme
 
 /// One third-party app `rv login` can hold a credential for. The value
 /// itself is an ordinary rv secret (Keychain-backed, gateway delivery);
@@ -157,22 +159,32 @@ enum LoginRun {
         return Report(logins: rows)
     }
 
-    static func listText(_ report: Report) -> String {
-        guard report.logins.isEmpty == false else { return "No logins supported.\n" }
-        let width = report.logins.map(\.displayName.count).max() ?? 0
-        return report.logins.map { row -> String in
-            let name = row.displayName.padding(toLength: width, withPad: " ", startingAt: 0)
+    /// `rv auth`: the header, one row per app (`●` connected, `◐` its
+    /// check failed, `○` not connected), then the one login to add.
+    static func listText(_ report: Report, ink: Ink = Ink(colorOffPalette), width: Int = 80) -> String {
+        guard report.logins.isEmpty == false else {
+            return Screen([.header("auth"), .gap, .empty("No logins supported.")]).render(ink, width: width)
+        }
+        let connected = report.logins.filter(\.connected).count
+        var screen = Screen([.header("auth", right: "\(connected) of \(report.logins.count) connected"), .gap])
+        screen.blocks.append(.rows(report.logins.map { row -> Screen.Row in
             guard row.connected else {
-                return "\(name)  not connected  run: rv auth \(row.provider) login"
+                return Screen.Row(row.displayName, [
+                    Screen.Span("not connected  ", .detail), Screen.Span("rv auth \(row.provider) login", .command),
+                ], mark: .off)
             }
-            var line = "\(name)  connected  \(row.delivery ?? "")"
-            if let checkOK = row.checkOK {
-                line += checkOK ? "  ok" : "  check failed"
-            }
-            if let fingerprint = row.fingerprint { line += "  fingerprint \(fingerprint)" }
-            line += "  profiles: \(row.profiles.isEmpty ? "-" : row.profiles.joined(separator: ","))"
-            return line
-        }.joined(separator: "\n") + "\n"
+            var parts = ["connected", row.delivery ?? ""].filter { $0.isEmpty == false }
+            if let checkOK = row.checkOK { parts.append(checkOK ? "ok" : "check failed") }
+            if let fingerprint = row.fingerprint { parts.append("fingerprint \(fingerprint)") }
+            parts.append("profiles: \(row.profiles.isEmpty ? "-" : row.profiles.joined(separator: ","))")
+            return Screen.Row(row.displayName, parts.joined(separator: " · "), tone: .detail,
+                              mark: row.checkOK == false ? .watching : .live)
+        }))
+        if let first = report.logins.first(where: { $0.connected == false }) {
+            screen.blocks += [.gap, .next(connected == 0 ? "Connect one" : "Connect another",
+                                          command: "rv auth \(first.provider) login")]
+        }
+        return screen.render(ink, width: width)
     }
 
     /// Stores `value` as the provider's secret with gateway delivery.
@@ -204,7 +216,7 @@ enum LoginRun {
         switch SecretsRun.set(
             name: provider.secretName, value: value, definition: definition, agents: [],
             description: existing ? nil : "\(provider.displayName) login (\(origin))",
-            environment: environment)
+            environment: environment, by: .unasked(.keyCommand))
         {
         case .failure(let failure): return .failure(failure)
         case .success(let text):
@@ -231,16 +243,24 @@ enum LoginRun {
         guard let provider = LoginProvider.named(raw) else {
             return .failure(CommandFailure(unknownProvider(raw)))
         }
-        return SecretsRun.remove(name: provider.secretName, environment: environment)
+        return SecretsRun.remove(
+            name: provider.secretName, environment: environment, by: .tightening("sign-in removed")
+        )
             .map { "Disconnected \(provider.displayName).\n" + $0 }
             .flatMap { text in
-                // Git and gh in boxes share the GitHub login's item: they go too.
+                // Git and gh in boxes read the GitHub login's item: they go
+                // with it, even when that item is not rv's own (which
+                // `remove` leaves in place, and with it these names). One
+                // already gone with the login is not reported twice.
                 guard provider.id == "github", case .success(let configuration) = SecretsRun.configuration(environment)
                 else { return .success(text) }
                 var result: Result<String, CommandFailure> = .success(text)
                 for name in [BoxGitAccess.secretName, BoxGitHubAPI.secretName]
                 where configuration.secret(named: name) != nil {
-                    result = result.flatMap { text in SecretsRun.remove(name: name, environment: environment).map { text + $0 } }
+                    result = result.flatMap { text in
+                        SecretsRun.remove(name: name, environment: environment, by: .tightening("sign-in removed"))
+                            .map { text + $0 }
+                    }
                 }
                 return result
             }
@@ -316,12 +336,25 @@ enum LoginAcquire {
     /// API key in rv's own environment is taken, and only if it looks like one.
     static func agentValue(_ recipe: AgentLoginRecipe, variables: [String: String]) -> (value: Data, origin: String)? {
         guard case .apiKey(let names) = recipe.signIn else { return nil }
-        for name in names {
+        for name in names where pointsElsewhere(name, variables: variables) == false {
             if let raw = variables[name], let value = recipe.acceptedValue(raw) {
                 return (Data(value.utf8), "imported from $\(name)")
             }
         }
         return nil
+    }
+
+    /// Whether the shell sends `name`'s key to another host than the one rv
+    /// pins it to (`OPENAI_BASE_URL` at OpenRouter or a proxy): that key
+    /// belongs to that host, and rv would send it to OpenAI or Anthropic.
+    /// It is asked for instead of imported.
+    static func pointsElsewhere(_ name: String, variables: [String: String]) -> Bool {
+        let pinned = ["OPENAI_API_KEY": ("OPENAI_BASE_URL", "api.openai.com"),
+                      "ANTHROPIC_API_KEY": ("ANTHROPIC_BASE_URL", "api.anthropic.com")]
+        guard let (variable, host) = pinned[name],
+            let base = variables[variable]?.trimmingCharacters(in: .whitespaces), base.isEmpty == false
+        else { return false }
+        return URL(string: base)?.host?.lowercased() != host
     }
 
     /// Non-empty and not an rv gateway placeholder. Inside an rv-launched
@@ -376,11 +409,12 @@ struct LoginList: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv auth: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = LoginRun.list(
                 configuration, profiles: SecretsRun.profiles(environment), environment: environment)
-            ctx.writeStdout(ctx.explicitRobot ? SecretsRun.robotJSON(report) : LoginRun.listText(report))
+            ctx.writeStdout(ctx.explicitRobot ? SecretsRun.robotJSON(report) : LoginRun.listText(
+                report, ink: Ink(ctx.appearance.palette), width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
     }
 }
@@ -398,8 +432,7 @@ struct LoginCheck: AsyncParsableCommand {
         var names: [String] = []
         for raw in providers {
             guard let provider = LoginProvider.named(raw) else {
-                try ctx.fail("rv auth status: \(LoginRun.unknownProvider(raw))\n")
-                return
+                try ctx.failError("\(LoginRun.unknownProvider(raw))")
             }
             names.append(provider.secretName)
         }
@@ -407,7 +440,7 @@ struct LoginCheck: AsyncParsableCommand {
         switch SecretsRun.configuration(environment).flatMap({
             LoginRun.check($0, providers: names, environment: environment)
         }) {
-        case .failure(let failure): try ctx.fail("rv auth status: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let checked): rows = checked
         }
         let text = ctx.explicitRobot
@@ -489,7 +522,6 @@ struct LoginConnect: AsyncParsableCommand {
         }
         guard let known = LoginProvider.named(provider) else {
             try ctx.fail("\(LoginRun.spelling(provider, "login")): \(LoginRun.unknownProvider(provider))\n")
-            return
         }
         if let profile {
             switch RuntimeResourcePolicyStore.load(from: environment.configDirectory) {
@@ -528,6 +560,19 @@ struct LoginConnect: AsyncParsableCommand {
         let acquired: (value: Data, origin: String)?
         if let agent = known.agent {
             let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1
+            let variables = ProcessInfo.processInfo.environment
+            if atTerminal, readStdin == false, let ask = KeyFirstRun.Ask(agent),
+                LoginAgentSignIn.step(agent.recipe, readStdin: false, atTerminal: true, variables: variables) == .prompt
+            {
+                // The same wait `rv agy`'s first run has.
+                guard let secret = KeyFirstRun.live(ask, environment: environment, launching: false) else { throw ExitCode(1) }
+                if let profile, case .failure(let failure) = InitRun.attachSecret(
+                    secret, profileID: profile, configDirectory: environment.configDirectory)
+                {
+                    ctx.writeStderr("warning: stored but not wired into profile \(DisplayedText.field(profile)): \(failure.message)\n")
+                }
+                return
+            }
             switch LoginAgentSignIn.acquire(
                 agent.recipe, readStdin: readStdin, atTerminal: atTerminal,
                 variables: ProcessInfo.processInfo.environment,
@@ -536,7 +581,6 @@ struct LoginConnect: AsyncParsableCommand {
             {
             case .failure(let failure):
                 try ctx.fail("\(LoginRun.spelling(provider, "login")): \(failure.message)\n")
-                return
             case .success(let found): acquired = found
             }
         } else if readStdin {
@@ -552,7 +596,6 @@ struct LoginConnect: AsyncParsableCommand {
         }
         guard let acquired, acquired.value.isEmpty == false else {
             try ctx.fail("\(LoginRun.spelling(provider, "login")): no token found for \(known.displayName); log in with its CLI first, or paste one\n")
-            return
         }
         switch LoginRun.connect(
             provider: provider, value: acquired.value, origin: acquired.origin, environment: environment)

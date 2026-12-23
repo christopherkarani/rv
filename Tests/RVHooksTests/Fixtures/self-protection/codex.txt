@@ -1,14 +1,14 @@
 == rv secrets set STRIPE_KEY
 exit 2
-stdout {"decision":"block","reason":"✕ rv protects itself   rv secrets set STRIPE_KEY (rv.indeterminate/selfProtection)\nwhy     agents can't change rv's own settings\nsafer   rv secrets set --help\nwho     ask Chris to run  rv secrets set STRIPE_KEY"}
-stderr ✕ rv protects itself   rv secrets set STRIPE_KEY (rv.indeterminate/selfProtection)
-why     agents can't change rv's own settings
-safer   rv secrets set --help
-who     ask Chris to run  rv secrets set STRIPE_KEY
+stdout {"decision":"block","reason":"✕ rv stopped this · agents can't change rv's settings\n  rv secrets set STRIPE_KEY\n  Safer  rv secrets set --help\nDon't retry it or reword it. Only Chris can run it: ask them to run  rv secrets set STRIPE_KEY."}
+stderr ✕ rv stopped this · agents can't change rv's settings
+  rv secrets set STRIPE_KEY
+  Safer  rv secrets set --help
+Don't retry it or reword it. Only Chris can run it: ask them to run  rv secrets set STRIPE_KEY.
 
 == echo uninstall | xargs rv
 exit 2
-stdout {"decision":"block","reason":"✕ rv protects itself   echo uninstall | xargs rv (rv.indeterminate/selfProtection)\nwhy     agents can't change rv's own settings\nwho     ask Chris to run it in their own terminal"}
-stderr ✕ rv protects itself   echo uninstall | xargs rv (rv.indeterminate/selfProtection)
-why     agents can't change rv's own settings
-who     ask Chris to run it in their own terminal
+stdout {"decision":"block","reason":"✕ rv stopped this · agents can't change rv's settings\n  echo uninstall | xargs rv\nDon't retry it or reword it. Only Chris can run it, in their own terminal. Don't split it into steps either."}
+stderr ✕ rv stopped this · agents can't change rv's settings
+  echo uninstall | xargs rv
+Don't retry it or reword it. Only Chris can run it, in their own terminal. Don't split it into steps either.

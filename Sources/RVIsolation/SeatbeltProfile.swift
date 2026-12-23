@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVPolicy
 import RVDomain
 
 /// Darwin syscalls that can leave the process group RV owns.
@@ -190,6 +191,14 @@ public struct SeatbeltProfile: Sendable, Equatable {
         self.isContainedCompilerOutput = isContainedCompilerOutput
     }
 
+    /// The same profile with more rules after it. Provenance carries over.
+    private func appending(_ rules: String) -> SeatbeltProfile {
+        SeatbeltProfile(
+            source: source + rules, workspacePath: workspacePath,
+            isContainedCompilerOutput: isContainedCompilerOutput
+        )
+    }
+
     /// Loopback TCP connect. The cage reaches the host-side egress proxy
     /// and loopback dev servers; every en0-routed connect (LAN, public,
     /// metadata/link-local) stays denied with EPERM. Seatbelt only filters
@@ -211,7 +220,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
         (allow network-outbound
             (remote tcp "localhost:*"))
         """
-        return SeatbeltProfile(source: source + addition, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(addition)
     }
 
     /// Explicit, project-scoped resources selected by profile ID. The
@@ -258,7 +267,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
                 (subpath "\(escapeSeatbeltSubpath(path))"))
             """
         }
-        return SeatbeltProfile(source: source + additions, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(additions)
     }
 
     /// Loopback servers. The cage may bind, listen, and accept for local
@@ -294,7 +303,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
         (allow network-inbound
             (local tcp "localhost:*"))
         """
-        return SeatbeltProfile(source: source + addition, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(addition)
     }
 
     /// Productive workspace grants: the RV-managed home/cache/tmp roots
@@ -425,7 +434,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
                 (subpath "\(escapeSeatbeltSubpath(systemTmp))"))
             """
         }
-        return SeatbeltProfile(source: source + additions, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(additions)
     }
 
     /// Real agent CLIs for a contained shell.
@@ -472,19 +481,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
                 (subpath "\(escapeSeatbeltSubpath(tree))"))
             """
         }
-        return SeatbeltProfile(source: source + additions, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
-    }
-
-    /// Workspace control paths stay unwritable (ISO-06). Appended last by
-    /// the request compiler so the deny wins over every workspace write
-    /// allow, including operator write-tree grants. Reads and execution
-    /// stay allowed; only writes are denied.
-    func denyingWorkspaceControlPaths() -> SeatbeltProfile {
-        SeatbeltProfile(
-            source: source + "\n" + workspaceControlDenies(workspacePath: workspacePath),
-            workspacePath: workspacePath,
-            isContainedCompilerOutput: isContainedCompilerOutput
-        )
+        return appending(additions)
     }
 
     /// The granted executable may live outside the workspace. Allow reading
@@ -504,7 +501,7 @@ public struct SeatbeltProfile: Sendable, Equatable {
         (allow file-read* file-map-executable
             \(literals))
         """
-        return SeatbeltProfile(source: source + addition, workspacePath: workspacePath, isContainedCompilerOutput: isContainedCompilerOutput)
+        return appending(addition)
     }
 }
 
@@ -513,29 +510,15 @@ public struct AgentBinResolution: Sendable, Equatable {
     /// The agent bin dir itself (PATH lookup).
     public var directory: String
     /// Link and realpath target literals (read + map-executable).
-    public var executables: [String]
+    public var executables: [String] = []
     /// Support trees (subpath read + map-executable).
-    public var trees: [String]
+    public var trees: [String] = []
     /// Credential originals (read-data only, never write or map).
-    public var credentials: [String]
+    public var credentials: [String] = []
     /// Agent scratch dirs outside the workspace (subpath read+write).
     /// Same-user scratch data only; the host ensures the roots exist
     /// because the parents stay unwritable.
-    public var writableTrees: [String]
-
-    public init(
-        directory: String,
-        executables: [String] = [],
-        trees: [String] = [],
-        credentials: [String] = [],
-        writableTrees: [String] = []
-    ) {
-        self.directory = directory
-        self.executables = executables
-        self.trees = trees
-        self.credentials = credentials
-        self.writableTrees = writableTrees
-    }
+    public var writableTrees: [String] = []
 }
 
 /// Resolved productive-workspace grants for one contained spawn.
@@ -544,21 +527,21 @@ public struct ProductiveWorkspaceResolution: Sendable, Equatable {
     /// workspace-home fallback).
     public var developerHome: WorkspaceDeveloperHome?
     /// Sanitized cage `PATH` value.
-    public var pathValue: String
+    public var pathValue: String = "/usr/bin:/bin"
     /// Admitted PATH directories (realpaths) for read/execute grants.
-    public var pathDirectories: [String]
+    public var pathDirectories: [String] = []
     /// Toolchain trees (system roots, home-state roots, PATH-implied
     /// parents) for read/execute grants.
-    public var toolchainTrees: [String]
+    public var toolchainTrees: [String] = []
     /// Sensitive subpaths for explicit deny rules.
-    public var sensitiveDenies: [String]
+    public var sensitiveDenies: [String] = []
     /// Sensitive files for explicit deny rules.
-    public var sensitiveFileDenies: [String]
+    public var sensitiveFileDenies: [String] = []
     /// Top-level walk roots needing traversal metadata for the grants
     /// above (e.g. `/opt` for `/opt/homebrew`). The base profile already
     /// covers the system roots; without these, `realpath` fails with
     /// EPERM on every granted path beneath them.
-    public var walkMetadataRoots: [String]
+    public var walkMetadataRoots: [String] = []
     /// Host confstr per-user temp dir, or nil when it cannot be resolved.
     /// SwiftBuild backend tasks run with a constructed environment that
     /// drops TMPDIR/TEMP/TMP, so the Swift driver falls back here for link
@@ -566,26 +549,6 @@ public struct ProductiveWorkspaceResolution: Sendable, Equatable {
     /// temp dirs. The profile grants it read-write (see below); nil omits
     /// the grant and Swift builds keep failing as before.
     public var systemTemporaryDirectory: String?
-
-    public init(
-        developerHome: WorkspaceDeveloperHome? = nil,
-        pathValue: String = "/usr/bin:/bin",
-        pathDirectories: [String] = [],
-        toolchainTrees: [String] = [],
-        sensitiveDenies: [String] = [],
-        sensitiveFileDenies: [String] = [],
-        walkMetadataRoots: [String] = [],
-        systemTemporaryDirectory: String? = nil
-    ) {
-        self.developerHome = developerHome
-        self.pathValue = pathValue
-        self.pathDirectories = pathDirectories
-        self.toolchainTrees = toolchainTrees
-        self.sensitiveDenies = sensitiveDenies
-        self.sensitiveFileDenies = sensitiveFileDenies
-        self.walkMetadataRoots = walkMetadataRoots
-        self.systemTemporaryDirectory = systemTemporaryDirectory
-    }
 }
 
 /// First path components whose metadata the base profile already grants,
@@ -634,7 +597,7 @@ public func resolveProductiveWorkspace(
     gitIdentity: (@Sendable (String) -> (name: String?, email: String?))? = nil,
     credentialDelivery: ContainedCredentialDelivery = .closed
 ) -> ProductiveWorkspaceResolution {
-    let host = hostEnvironment ?? ProcessInfo.processInfo.environment
+    let host = hostEnvironment ?? HomeDirectory.processEnvironment()
     guard let hostHome = host["HOME"], isUsableAbsolutePath(hostHome) else {
         return ProductiveWorkspaceResolution()
     }
@@ -699,7 +662,7 @@ func productiveSystemTemporaryDirectory() -> String? {
         guard size > 1 else { return nil }
         var buffer = [CChar](repeating: 0, count: size)
         guard confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, size) > 1 else { return nil }
-        var path = String(cString: buffer)
+        var path = String(nulTerminated: buffer)
         while path.hasSuffix("/"), path.count > 1 {
             path.removeLast()
         }
@@ -800,7 +763,7 @@ func stageAgentHomes(
     credentialDelivery: ContainedCredentialDelivery = .closed
 ) {
     let manager = FileManager.default
-    let hostHome = hostHome ?? ProcessInfo.processInfo.environment["HOME"] ?? ""
+    let hostHome = hostHome ?? HomeDirectory.processEnvironment()["HOME"] ?? ""
     for root in AgentHomeStaging.claudeScratchRoots() {
         try? manager.createDirectory(atPath: root, withIntermediateDirectories: true)
     }
@@ -818,7 +781,7 @@ func stageAgentHomes(
         guard manager.isReadableFile(atPath: source) else { continue }
         let destination = "\(cageHome)/\(link.relative)"
         if manager.fileExists(atPath: destination) { continue }
-        let parent = (destination as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(destination)
         try? manager.createDirectory(atPath: parent, withIntermediateDirectories: true)
         try? manager.createSymbolicLink(atPath: destination, withDestinationPath: source)
     }
@@ -844,7 +807,7 @@ public enum AgentBin {
     }
 
     public static func directory(executablePath: String) -> String {
-        (executablePath as NSString).deletingLastPathComponent
+        PathText.deletingLastComponent(executablePath)
             .appending("/" + directoryName)
     }
 
@@ -905,7 +868,7 @@ public enum AgentBin {
                 )
             case "codex":
                 // codex.js requires its package tree relatively.
-                let package = ((target as NSString).deletingLastPathComponent as NSString)
+                let package = (PathText.deletingLastComponent(target) as NSString)
                     .deletingLastPathComponent
                 resolution.trees.append(package)
                 let auth = "\(home)/.codex/auth.json"
@@ -920,7 +883,7 @@ public enum AgentBin {
                 // The launcher reads version metadata and the versioned
                 // binary next to itself. Enumerate (bounded) instead of
                 // parsing so renames stay admitted.
-                let install = (target as NSString).deletingLastPathComponent
+                let install = PathText.deletingLastComponent(target)
                 let entries = probe.listDirectory(install) ?? []
                 for entry in entries.prefix(32) {
                     guard entry.hasPrefix("muse-bin-") || entry == ".muse-version"
@@ -1072,38 +1035,13 @@ func existingResolvedWorkspacePath(
     }
 }
 
-/// `realpath` off the caller. `.stopped` is the copy clock, not a missing path.
-/// The worker frees the buffer after the call returns, including when the
-/// caller has already left.
-enum PosixRealpathRead {
-    case path(String)
-    case unresolved
-    case stopped
-}
-
-func posixRealpathRead(_ path: String) -> PosixRealpathRead {
-    let target = path
-    let resolved = diskImageValueWithinCopyClock { () -> String? in
-        guard let resolved = target.withCString({ realpath($0, nil) }) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
-    }
-    guard let resolved else { return .stopped }
-    return resolved.map(PosixRealpathRead.path) ?? .unresolved
-}
-
-func posixRealpath(_ path: String) -> String? {
-    if case let .path(text) = posixRealpathRead(path) { return text }
-    return nil
-}
-
 /// Canonicalize one resource path for profile grants. The prepare
 /// `resolve` stage canonicalizes through this so facts and grants spell
 /// the same path.
 func canonicalResourcePath(_ path: String) -> String {
     if let resolved = posixRealpath(path) { return resolved }
-    let parent = (path as NSString).deletingLastPathComponent
-    let name = (path as NSString).lastPathComponent
+    let parent = PathText.deletingLastComponent(path)
+    let name = PathText.lastComponent(path)
     if let resolvedParent = posixRealpath(parent) {
         return "\(resolvedParent)/\(name)"
     }

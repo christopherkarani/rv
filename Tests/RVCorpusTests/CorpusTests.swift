@@ -186,6 +186,9 @@ private func assertDoor(
             sourceLocation: sourceLocation
         )
     case .indeterminate(let reason):
+        // The door's own order (`evaluateSemanticsOnce`): a semantic deny
+        // wins over the pack's unresolved invocation; it is no weaker.
+        if reason == .unresolvedInvocation, case .deny = door.decision { return }
         #expect(
             door.decision == .indeterminate(reason),
             "\(row.id): door got \(String(describing: door.decision))",
@@ -237,6 +240,19 @@ private func assertPinAndDoor(
 @Test func corpus_deny() throws {
     let harness = try DayOneHarness.load()
     for row in try loadCases("deny.json") {
+        try assertPinAndDoor(row, using: harness)
+    }
+}
+
+/// "Packs are the stop list" (Chris, 21 Dec 2026): each pack fix both ways,
+/// and stopping rvd by hand. Its own file, so the metamorphic seed rows
+/// (`deny.json`) stay as they were.
+@Test func corpus_stopList() throws {
+    let harness = try DayOneHarness.load()
+    let rows = try loadCases("stop-list.json")
+    #expect(rows.filter { $0.expected == "deny" }.count >= 20)
+    #expect(rows.filter { $0.expected == "allow" }.count >= 20)
+    for row in rows {
         try assertPinAndDoor(row, using: harness)
     }
 }

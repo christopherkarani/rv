@@ -95,13 +95,17 @@ enum SecretPathCandidateResolver {
     static func posixRealpath(_ path: String) -> String? {
         path.withCString { raw in
             #if canImport(Darwin)
-            let target = Darwin.realpath(raw, nil)
+            // unsafe: realpath get String arguments as C strings that live for the call; C strings are copied
+            // into a String at once; memory the C call malloc'd is freed once, after the copy.
+            let target = unsafe Darwin.realpath(raw, nil)
             #else
-            let target = Glibc.realpath(raw, nil)
+            // unsafe: realpath gets String arguments as C strings that live for the call; C strings are copied
+            // into a String at once; memory the C call malloc'd is freed once, after the copy.
+            let target = unsafe Glibc.realpath(raw, nil)
             #endif
-            guard let target else { return nil }
-            defer { free(target) }
-            return String(cString: target)
+            guard let target = unsafe target else { return nil }
+            defer { unsafe free(target) }
+            return unsafe String(cString: target)
         }
     }
 }

@@ -5,7 +5,9 @@
 # proof). Fixture processes do not use the login HOME.
 # Compatible with macOS /bin/bash 3.2.
 set -euo pipefail
-# Proofs pin the default fallback posture (ask; Grok has no ask, so deny).
+# Proofs pin the fallback posture: unset (the default: rvd down or hung
+# runs, noted) unless a case sets RV_HOOK_WHEN_DOWN=deny itself to prove
+# the stop's shape. An untrusted daemon denies either way.
 unset RV_HOOK_WHEN_DOWN
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -81,7 +83,7 @@ linux_c_hook_proof() {
   file "$out/rv" || true
 
   set +e
-  HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" "$out/rv" hook --host grok \
+  HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" RV_HOOK_WHEN_DOWN=deny "$out/rv" hook --host grok \
     <"$FIXTURES/deny-git-reset-hard.json" \
     >"$out/deny.out" 2>"$out/deny.err"
   st=$?
@@ -92,13 +94,27 @@ linux_c_hook_proof() {
   if ! grep -q '"decision":"deny"' "$out/deny.out"; then
     fail "no-daemon deny missing decision JSON"
   fi
-  if ! grep -q '(rv.hook/connection)' "$out/deny.out"; then
-    fail "no-daemon deny missing the rv.hook/connection stop"
+  if ! grep -q "rv lost its connection before it answered" "$out/deny.out"; then
+    fail "no-daemon deny missing the lost-connection stop"
   fi
   if grep -q 'git reset --hard' "$out/deny.out"; then
     fail "no-daemon deny echoes the command"
   fi
   printf 'linux-no-daemon-deny ok exit=%s\n' "$st"
+
+  # The default setting stops here too: under an explicit XDG_RUNTIME_DIR the
+  # miss is connection-failed, never proof that rvd is absent (the build 29
+  # review), and only an absent or stopped rvd lets the call run.
+  set +e
+  HOME="$home" PATH="/usr/bin:/bin" XDG_RUNTIME_DIR="$out/xdg" "$out/rv" hook --host grok \
+    <"$FIXTURES/deny-git-reset-hard.json" \
+    >"$out/default.out" 2>"$out/default.err"
+  st=$?
+  set -e
+  if [[ "$st" -ne 0 ]] || ! grep -q '"decision":"deny"' "$out/default.out"; then
+    fail "no-daemon default under a set XDG_RUNTIME_DIR must deny (exit $st)"
+  fi
+  printf 'linux-no-daemon-default-deny ok exit=%s\n' "$st"
 
   cp "$out/rv" "$bin/rv"
   chmod 755 "$bin/rv"
@@ -411,12 +427,11 @@ run_argv() {
   HOME="$PROOF_HOME" PATH="/usr/bin:/bin" TERM="dumb" "$@"
 }
 
-minted_reset_hard_deny_ok() {
+plain_reset_hard_deny_ok() {
   # Property pins, not full-copy pins: exact wording lives in
-  # HostDenyTextTests. What matters end to end is mint-first shape
-  # (truncated host cards still show the paste), the reviewed-command
-  # unlock line (B-F2: grants bind the normalized command), the pack
-  # why, no command echo, and no extra host keys.
+  # HostDenyTextTests. What matters end to end is the plain stop card
+  # (harm headline, one sentence for the agent), no code or ask, and no
+  # extra host keys.
   python3 - "$1" <<'PY'
 import json
 import re
@@ -430,17 +445,15 @@ obj = json.loads(text)
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = obj.get("reason") or ""
-# Stop card (shared text): harm headline, the agent's lines, then
-# one You line naming the owner's unlock code; never the command.
+# Stop card (shared text): harm headline, the command, then one
+# sentence for the agent. No unlock code, no ask, no --always.
 lines = reason.split("\n")
-if not lines[0].startswith("\u2715 Stopped \u00b7 ") or "changes you haven't committed" not in lines[0]:
+if not lines[0].startswith("\u2715 rv stopped this \u00b7 ") or "changes you haven't committed" not in lines[0]:
     raise SystemExit("headline=%r" % (lines[0],))
-if "git reset --hard" in reason:
-    raise SystemExit("reason echoes command: %r" % (reason,))
-you = [l for l in lines if l.startswith("You:     ")]
-minted_you = re.compile("^You:     rv unlock ([0-9a-f]{6})  ")
-if len(you) != 1 or not (minted_you.match(you[0]) or "earlier code" in you[0]):
-    raise SystemExit("You line=%r" % (you,))
+if not lines[-1].startswith("Don't retry it"):
+    raise SystemExit("last line=%r" % (lines[-1],))
+if re.search(r"rv unlock|allow-once|--always", reason):
+    raise SystemExit("reason offers a way past: %r" % (reason,))
 if "hookSpecificOutput" in obj or "updatedInput" in obj or "block" in obj:
     raise SystemExit("extra host keys present")
 PY
@@ -463,7 +476,7 @@ obj = json.loads(text)
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = obj.get("reason") or ""
-if not reason.startswith("\u2715 Stopped   (rv.hook/"):
+if not reason.startswith("\u2715 rv stopped this \u00b7 "):
     raise SystemExit("reason=%r" % (reason,))
 if "git reset --hard" in reason:
     raise SystemExit("reason echoes command")
@@ -476,9 +489,9 @@ expect_json() {
   local stdout_file="$1"
   local expect_decision="$2"
   if [[ "$expect_decision" != "deny" ]]; then
-    fail "expect_json only covers minted or already-pending pack deny (got $expect_decision)"
+    fail "expect_json only covers the plain pack deny (got $expect_decision)"
   fi
-  minted_reset_hard_deny_ok "$stdout_file"
+  plain_reset_hard_deny_ok "$stdout_file"
 }
 
 expect_robot_deny() {
@@ -588,7 +601,7 @@ fi
 bootout_label
 wait_unloaded
 set +e
-"$STAGE/rv" hook --host grok \
+RV_HOOK_WHEN_DOWN=deny "$STAGE/rv" hook --host grok \
   <"$FIXTURES/deny-git-reset-hard.json" \
   >"$PROOF_ROOT/staged-deny.out" 2>"$PROOF_ROOT/staged-deny.err"
 st=$?
@@ -596,7 +609,7 @@ set -e
 [[ "$st" -eq 0 ]] || fail "staged rv deny must exit 0, got $st"
 grep -q '"decision":"deny"' "$PROOF_ROOT/staged-deny.out" \
   || fail "staged rv deny missing decision JSON"
-grep -q '(rv.hook/unreachable)' "$PROOF_ROOT/staged-deny.out" \
+grep -q "rv wasn't running, so nothing ran" "$PROOF_ROOT/staged-deny.out" \
   || fail "staged rv deny missing unreachable reason"
 if grep -q 'git reset --hard' "$PROOF_ROOT/staged-deny.out"; then
   fail "staged rv deny echoes the command"
@@ -801,12 +814,28 @@ if cli_invoked; then
 fi
 printf 'AC-012 ok\n'
 
-# AC-003 / AC-004: rvd down → boundary deny, never replayed, never allowed.
+# AC-003 / AC-004: rvd down. The default (SPEC build 29) runs the call with
+# the down notice; under RV_HOOK_WHEN_DOWN=deny it is a boundary deny. Either
+# way nothing replays to rv-cli.
 bootout_label
 sleep 0.2
 clear_cli
 set +e
-run_hook "$FIXTURES/deny-git-reset-hard.json" >"$PROOF_ROOT/ac003.out" 2>"$PROOF_ROOT/ac003.err"
+run_hook "$FIXTURES/deny-git-reset-hard.json" >"$PROOF_ROOT/ac003-default.out" 2>"$PROOF_ROOT/ac003-default.err"
+ac003d=$?
+set -e
+[[ "$ac003d" -eq 0 ]] || fail "AC-003 down default exit $ac003d"
+if [[ -s "$PROOF_ROOT/ac003-default.out" ]] || ! grep -q 'rv did not check this' "$PROOF_ROOT/ac003-default.err"; then
+  fail "AC-003 down default must run the call with the down notice: $(cat "$PROOF_ROOT/ac003-default.out" "$PROOF_ROOT/ac003-default.err" 2>/dev/null || true)"
+fi
+if cli_invoked; then
+  fail "AC-003 down default replayed to rv-cli: $(cat "$CLI_LOG" 2>/dev/null || true)"
+fi
+printf 'AC-003-down-default ok\n'
+
+clear_cli
+set +e
+RV_HOOK_WHEN_DOWN=deny run_hook "$FIXTURES/deny-git-reset-hard.json" >"$PROOF_ROOT/ac003.out" 2>"$PROOF_ROOT/ac003.err"
 ac003=$?
 set -e
 [[ "$ac003" -eq 0 ]] || fail "AC-003 down exit $ac003"
@@ -814,12 +843,12 @@ failclosed_deny_ok "$PROOF_ROOT/ac003.out" || fail "AC-003 down was not boundary
 if cli_invoked; then
   fail "AC-003 down replayed to rv-cli: $(cat "$CLI_LOG" 2>/dev/null || true)"
 fi
-printf 'AC-003-down ok\n'
+printf 'AC-003-down-deny ok\n'
 
 # AC-011 miss: skip-shaped envs change nothing; still boundary deny.
 clear_cli
 set +e
-RV_BYPASS=1 RV_ALLOW=1 RV_SKIP=1 RV_DISABLE=1 RV_NO_EVAL=1 \
+RV_HOOK_WHEN_DOWN=deny RV_BYPASS=1 RV_ALLOW=1 RV_SKIP=1 RV_DISABLE=1 RV_NO_EVAL=1 \
   run_hook "$FIXTURES/deny-git-reset-hard.json" \
   >"$PROOF_ROOT/ac011-miss.out" 2>"$PROOF_ROOT/ac011-miss.err"
 ac011m=$?
@@ -833,7 +862,7 @@ printf 'AC-011-miss ok\n'
 
 clear_cli
 set +e
-run_hook "$FIXTURES/deny-empty-command.json" >"$PROOF_ROOT/ac004.out" 2>"$PROOF_ROOT/ac004.err"
+RV_HOOK_WHEN_DOWN=deny run_hook "$FIXTURES/deny-empty-command.json" >"$PROOF_ROOT/ac004.out" 2>"$PROOF_ROOT/ac004.err"
 ac004=$?
 set -e
 [[ "$ac004" -eq 0 ]] || fail "AC-004 empty-command exit $ac004"
@@ -844,7 +873,7 @@ fi
 
 clear_cli
 set +e
-run_hook "$FIXTURES/allow-non-shell-read.json" >"$PROOF_ROOT/ac004b.out" 2>"$PROOF_ROOT/ac004b.err"
+RV_HOOK_WHEN_DOWN=deny run_hook "$FIXTURES/allow-non-shell-read.json" >"$PROOF_ROOT/ac004b.out" 2>"$PROOF_ROOT/ac004b.err"
 ac004b=$?
 set -e
 [[ "$ac004b" -eq 0 ]] || fail "AC-004 non-shell exit $ac004b"

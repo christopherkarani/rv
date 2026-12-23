@@ -398,7 +398,7 @@ gateway requests.
   2. Compute the action digest over
      `method host path bodyHash nonce`.
 - **Approval transport.** Reuse `ActionApprovalAsking`
-  (`Sources/RVIsolation/ActionApprovalAsk.swift:32-60`). Its
+  (`Sources/RVIsolationCore/ActionApprovalAsk.swift:32-60`). Its
   `consumeApproval(_:actionDigestHex:)` is already a single-use,
   digest-bound consume. Add a `ProposedAction` case for a secret request,
   so approvals show up in the same queue and UI.

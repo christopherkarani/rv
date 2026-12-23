@@ -233,7 +233,15 @@ func parseRedirectOnly(_ tokens: [String]) -> ParsedFilesystemCommand? {
     return parseRedirectOnly(Argv(program: first, args: Array(tokens.dropFirst())))
 }
 
-private func redirectTargets(_ tokens: [String]) -> [String]? {
+/// The caller's-terminal targets (`isCallerTerminal`) of the output
+/// redirects in `tokens`, which the write parse drops as sinks. The commit
+/// check still counts marker lines sent there (`SecretsScanGuard`).
+func callerTerminalRedirectTargets(_ tokens: [String]) -> [String] {
+    (redirectTargets(tokens, keepingTerminals: true) ?? []).filter(isCallerTerminal)
+}
+
+private func redirectTargets(_ tokens: [String], keepingTerminals: Bool = false) -> [String]? {
+    func drops(_ dest: String) -> Bool { keepingTerminals ? dest == "/dev/null" : isDiscardSink(dest) }
     var targets: [String] = []
     var skipNext = false
     for index in tokens.indices {
@@ -261,11 +269,11 @@ private func redirectTargets(_ tokens: [String]) -> [String]? {
             {
                 continue
             }
-            if isDiscardSink(dest) { continue }
+            if drops(dest) { continue }
             targets.append(dest)
             continue
         }
-        if let attached = RedirectOperatorLexer.attachedTarget(token), isDiscardSink(attached) == false {
+        if let attached = RedirectOperatorLexer.attachedTarget(token), drops(attached) == false {
             targets.append(attached)
         }
     }
@@ -277,8 +285,22 @@ private func redirectTargets(_ tokens: [String]) -> [String]? {
 /// `cmd 2>/dev/null` and `cmd >/dev/null 2>&1` (agents use them constantly)
 /// denied as a write outside the repository. Exact spelling only: any
 /// other device, or a path that merely resolves there, is still a target.
+/// The caller's own terminal counts too (pack fix 5, Chris 21 Dec 2026):
+/// `make 2>&1 > /dev/tty` only shows the output (`isCallerTerminal`).
 func isDiscardSink(_ dest: String) -> Bool {
-    dest == "/dev/null"
+    dest == "/dev/null" || isCallerTerminal(dest)
+}
+
+/// `/dev/tty`, a macOS terminal (`/dev/ttys014`) or a Linux
+/// pseudo-terminal (`/dev/pts/3`), spelled exactly. A disk (`/dev/sda`,
+/// `/dev/disk0`), a serial line (`/dev/ttyS0`) or any other device is not.
+func isCallerTerminal(_ dest: String) -> Bool {
+    if dest == "/dev/tty" { return true }
+    for prefix in ["/dev/ttys", "/dev/pts/"] where dest.hasPrefix(prefix) {
+        let number = dest.dropFirst(prefix.count)
+        return number.isEmpty == false && number.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+    return false
 }
 
 func isFdDup(_ token: String) -> Bool {

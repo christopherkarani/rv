@@ -4,6 +4,7 @@ RVDomain 1
 RVEngine 0
 RVHooks 0
 RVIsolation 0
+RVIsolationCore 0
 RVMCP 0
 RVPacks 0
 RVPolicy 1

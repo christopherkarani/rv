@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 // M4: file-content hashing for custom-launch executable binding. The
 // chunked file reader must agree byte-for-byte with the single-shot

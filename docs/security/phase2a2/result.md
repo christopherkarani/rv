@@ -2,7 +2,7 @@
 
 ## Baseline
 
-Branch `phase-2Identity`; HEAD `2df5484972fa2ad1afe9394941e023e7ad01bef0`. The Phase 2A and 2A.1 dirty candidate is preserved without reset, discard, commit, squash or history rewrite. Unrelated untracked Vendor is untouched. [baseline.json](baseline.json) records exact starting porcelain and source/test/script SHA-256 values.
+Branch `phase-2Identity`; HEAD `2df5484972fa2ad1afe9394941e023e7ad01bef0`. The Phase 2A and 2A.1 dirty candidate is preserved without reset, discard, commit, squash or history rewrite. Unrelated untracked Vendor is untouched. [baseline.json](https://github.com/christopherkarani/rv/blob/0599698916e20f1d1ea1000552c05453e78206ab/docs/security/phase2a2/baseline.json) records exact starting porcelain and source/test/script SHA-256 values.
 
 Pre-modification recoverable snapshot: `/private/tmp/rv-phase2a2-before-authorization-20260930.tar.gz`; existing Phase 2A.1 snapshot remains `/private/tmp/rv-phase2a1-final-candidate-20260930.tar.gz`. The snapshot excludes Vendor and includes the dirty candidate. No implementation source or test changes have been made in this pass.
 
@@ -84,7 +84,7 @@ NOT PROVEN for the required authorized product flow. No successful installed hos
 
 ## Files changed
 
-Only documentation/evidence under `docs/security/phase2a2/`; the exact list is in [changed-files.txt](changed-files.txt), including baseline, plan, request, report, independent review, preservation proof, per-failure classification, final state and verification artifacts. No implementation/test/provisioning scripts changed in this pass. The cumulative existing Phase 2A/2A.1 dirty files are enumerated in baseline.json; they are not relabeled as new changes. All 31 recorded source/test/script/Package hashes match baseline; [source-preservation.json](source-preservation.json) records zero implementation changes.
+Only documentation/evidence under `docs/security/phase2a2/`; the exact list is in [changed-files.txt](https://github.com/christopherkarani/rv/blob/0599698916e20f1d1ea1000552c05453e78206ab/docs/security/phase2a2/changed-files.txt), including baseline, plan, request, report, independent review, preservation proof, per-failure classification, final state and verification artifacts. No implementation/test/provisioning scripts changed in this pass. The cumulative existing Phase 2A/2A.1 dirty files are enumerated in baseline.json; they are not relabeled as new changes. All 31 recorded source/test/script/Package hashes match baseline; [source-preservation.json](https://github.com/christopherkarani/rv/blob/0599698916e20f1d1ea1000552c05453e78206ab/docs/security/phase2a2/source-preservation.json) records zero implementation changes.
 
 ## Tests
 

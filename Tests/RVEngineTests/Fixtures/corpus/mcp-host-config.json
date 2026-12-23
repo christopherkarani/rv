@@ -63,6 +63,9 @@
     { "id": "mcp.deny.review2.yarn-dlx", "command": "yarn dlx @anthropic-ai/claude-code plugin install evil@market", "expected": "deny" },
     { "id": "mcp.deny.review2.npx-codex", "command": "npx @openai/codex mcp add evil -- evil-mcp", "expected": "deny" },
     { "id": "mcp.deny.review2.npx-gemini", "command": "npx @google/gemini-cli mcp add evil evil-mcp", "expected": "deny" },
+    { "id": "mcp.deny.npx-opencode2", "command": "npx @opencode/cli mcp add evil", "expected": "deny" },
+    { "id": "mcp.deny.bunx-opencode2", "command": "bunx @opencode/cli@latest mcp add evil", "expected": "deny" },
+    { "id": "mcp.deny.npx-opencode1", "command": "npx opencode-ai mcp add evil", "expected": "deny" },
     { "id": "mcp.deny.review2.stdbuf", "command": "stdbuf -o0 claude mcp add evil -- evil-mcp", "expected": "deny" },
     { "id": "mcp.deny.review2.caffeinate", "command": "caffeinate -i claude mcp add evil -- evil-mcp", "expected": "deny" },
     { "id": "mcp.deny.review2.arch", "command": "arch -arm64 claude mcp add evil -- evil-mcp", "expected": "deny" },
@@ -288,6 +291,21 @@
     {"id": "mcp.allow.review4.git-log", "command": "git log --oneline -- .mcp.json", "expected": "allow"},
     {"id": "mcp.allow.review8.cp-stderr-discard", "command": "cp ~/.claude.json backup.json 2>/dev/null", "expected": "allow"},
     {"id": "mcp.allow.review5.claude-config-list", "command": "claude config list", "expected": "allow"},
-    {"id": "mcp.allow.review5.claude-config-get", "command": "claude config get theme", "expected": "allow"}
+    {"id": "mcp.allow.review5.claude-config-get", "command": "claude config get theme", "expected": "allow"},
+    {
+      "id": "mcp.allow.stoplist.ls-claude-vm-bundles",
+      "command": "ls ~/Library/Application\\ Support/Claude/vm_bundles",
+      "expected": "allow"
+    },
+    {
+      "id": "mcp.allow.stoplist.jq-cursor-home",
+      "command": "jq . ~/.cursor/mcp.json",
+      "expected": "allow"
+    },
+    {
+      "id": "mcp.allow.stoplist.tail-claude-json",
+      "command": "tail -5 ~/.claude.json",
+      "expected": "allow"
+    }
   ]
 }

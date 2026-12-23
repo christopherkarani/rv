@@ -92,6 +92,27 @@ struct AllowlistPayloadBindingTests {
         #expect(parsed[0].maskedPayloadDigest == nil)
     }
 
+    /// One digest that is not 64 lowercase hex refuses the whole file, like
+    /// a bad date: the good entry beside it does not load either.
+    @Test(arguments: ["payload_digest", "invocation_digest"])
+    func tomlRefusesTheWholeFileOverOneMalformedDigest(key: String) {
+        let digest = String(repeating: "A", count: 64)
+        #expect(throws: AllowlistParseError.invalidDigest(digest)) {
+            try AllowlistTOML.parse("""
+            [[allow]]
+            rule = "core.git:reset-hard"
+            reason = "good"
+            added_at = "2023-11-14T22:13:20Z"
+
+            [[allow]]
+            exact_command = "echo    "
+            reason = "hand-edited"
+            added_at = "2023-11-14T22:13:20Z"
+            \(key) = "\(digest)"
+            """)
+        }
+    }
+
     @Test func policyGateDecisionThreadsBinding() {
         let denied = EvaluationResult(
             outcome: .deny(

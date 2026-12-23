@@ -122,9 +122,9 @@ enum AlwaysAllowRun {
             steps.abandon()
             try failRedeem(error, ctx: ctx)
         }
-        steps.finish { .done(OwnerAuthWording.short, detail: Ink.timing($0)) }
+        steps.finish { .done(OwnerAuthWording.short, detail: Ink.worthTiming($0)) }
         if redeemed.epochChanged {
-            ctx.writeStderr("rv allow-once: note: RV service restarted; approvals from before the restart were invalidated\n")
+            ctx.writeStderr("\(ink.watched) rvd restarted, so approvals from before the restart no longer count.\n")
         }
         guard let repo = redeemed.alwaysRepo else {
             try ctx.fail("\(ink.stopped) \(AlwaysAllowCLI.olderServiceLine)\n", exitCode: 1)
@@ -134,7 +134,7 @@ enum AlwaysAllowRun {
         steps.finish { _ in
             .done(
                 AlwaysAllowCLI.savedWords(repo: repo, command: command, home: home),
-                detail: Ink.timing(redeemed.alwaysSeconds ?? 0))
+                detail: Ink.worthTiming(redeemed.alwaysSeconds ?? 0))
         }
         steps.line("  \(ink.detail("take it back:")) \(ink.command(AlwaysAllowCLI.takeBack(command: redeemed.alwaysCommand)))")
     }
@@ -155,14 +155,12 @@ enum AlwaysAllowRun {
     private static func failRedeem(_ error: any Error, ctx: CommandContext) throws -> Never {
         switch error {
         case AllowOnceError.unknownCode, AllowOnceError.expired, AllowOnceError.alreadySpent:
-            try ctx.fail("rv allow-once: code not redeemable\n", exitCode: 2)
+            try ctx.failError("code not redeemable", exitCode: 2)
         case AllowOnceAttestError.serviceUnavailable:
-            try ctx.fail(
-                "rv allow-once: RV service unavailable; nothing was saved or allowed (code stays live, retry later)\n",
+            try ctx.failError("RV service unavailable; nothing was saved or allowed (code stays live, retry later)",
                 exitCode: 2)
         case AllowOnceAttestError.serviceDenied:
-            try ctx.fail(
-                "rv allow-once: rvd refused this request (it could not identify the caller); nothing was allowed\n",
+            try ctx.failError("rvd refused this request (it could not identify the caller); nothing was allowed",
                 exitCode: 2)
         default:
             try ctx.failOwnerGate(error, command: "allow-once", subject: .grant)

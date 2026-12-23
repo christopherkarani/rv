@@ -590,7 +590,7 @@ struct PendingDispatchTests {
         let snap = AllowlistStore(baseDirectory: allowOnceDirectory)
             .loadUserSnapshot(workspacePath: nil, now: now)
         #expect(snap.entries.isEmpty)
-        #expect(try TypedRuleStore(baseDirectory: allowOnceDirectory).loadMachine().isEmpty)
+        #expect(try TypedRuleStore(baseDirectory: allowOnceDirectory).loadMachine(now: Date()).isEmpty)
         let listed = try requireList(await runtime.dispatch(IPCRequest(method: .pendingList), context: peerServiceContext()))
         #expect(listed.items.map(\.id) == [wait.id])
     }
@@ -834,7 +834,7 @@ struct PendingDispatchTests {
         #expect(earlyReply.terminal)
         #expect(await store.list(now: now).filter { $0.kind == .granted }.isEmpty)
 
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         _ = try PacksFacade.enable(home: home, ids: [sqlite.rawValue])
         let catalog = try PacksFacade.makeCatalog(home: home)
         #expect(catalog.records.first(where: { $0.id == sqlite })?.isEnabled == true)
@@ -861,7 +861,9 @@ struct PendingDispatchTests {
         #expect(await store.list(now: now).filter { $0.kind == .granted }.count == 1)
     }
 
-    @Test func hookEvaluateAskOnPiPersistsWaitWithoutCommandOnList() async throws {
+    /// No asks in the free product (Chris, 18 Dec): an ask-tier stop on
+    /// Pi with no way back is the plain stop and files no wait.
+    @Test func hookEvaluateAskOnPiFilesNoWait() async throws {
         let approvals = FakePendingApprovals()
         let runtime = try makeRuntime(approvals: approvals)
         let stdin =
@@ -876,20 +878,12 @@ struct PendingDispatchTests {
         }
         let object = try JSONSerialization.jsonObject(with: Data(reply.stdout.utf8))
         let json = try #require(object as? [String: Any])
-        // Policy verdict is ASK (the row below proves it); the wire renders
-        // deny because no host can pause for a human.
         #expect(json["decision"] as? String == "deny")
-        // The reply names the verdict: a timeout or indeterminate deny
-        // also renders "deny" but creates no row.
-        #expect(await approvals.createCalls.count == 1, "reply: \(reply.stdout)")
+        #expect(reply.stdout.contains("✕ rv stopped this · "), "\(reply.stdout)")
+        #expect(await approvals.createCalls.isEmpty, "reply: \(reply.stdout)")
         let listed = try requireList(await runtime.dispatch(IPCRequest(method: .pendingList), context: peerServiceContext()))
-        #expect(listed.items.count == 1)
-        let item = try #require(listed.items.first)
-        #expect(item.host == .pi)
-        #expect(item.folder == "ws")
-        #expect(item.identity.session.rawValue == "sess-pi")
+        #expect(listed.items.isEmpty)
         try assertNoCommand(asked)
-        try assertNoCommand(await runtime.dispatch(IPCRequest(method: .pendingList), context: peerServiceContext()))
     }
 
     @Test func hookEvaluateAskWithoutSessionDoesNotPersist() async throws {

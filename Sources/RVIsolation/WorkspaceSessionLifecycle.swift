@@ -1,4 +1,5 @@
 import Foundation
+import RVIsolationCore
 
 // Pure stage machine over the durable workspace lifecycle journal
 // (`WorkspaceLifecycleRecord.Kind`). One owner for the facts that recovery

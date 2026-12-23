@@ -57,10 +57,11 @@ private struct ModeCase {
             colors: false
         ),
         ModeCase(
-            name: "stdin-only-tty",
+            // The one look (2026-12-20): a pipe gets words, not JSON.
+            name: "stdin-only-tty-pretty-no-color",
             probe: probe(stdout: false),
             requested: .automatic,
-            mode: .robot,
+            mode: .pretty,
             colors: false
         ),
         ModeCase(
@@ -71,10 +72,10 @@ private struct ModeCase {
             colors: true
         ),
         ModeCase(
-            name: "piped-automatic-robot",
+            name: "piped-automatic-pretty-no-color",
             probe: probe(stdin: false, stdout: false),
             requested: .automatic,
-            mode: .robot,
+            mode: .pretty,
             colors: false
         ),
         ModeCase(
@@ -174,6 +175,7 @@ private struct ModeCase {
     #expect(probe.isBrowseEligible == false)
 }
 
+@diagnose(DeprecatedDeclaration, as: ignored, reason: "this test covers the deprecated wrappers until they are removed")
 @Test func themeProbe_composedInitAndDeprecatedWrappers() {
     let terminal = TTYPair(stdinIsTTY: true, stdoutIsTTY: false)
     let forbid = OutputForbid(
@@ -187,9 +189,14 @@ private struct ModeCase {
     #expect(probe.columns == 120)
     #expect(probe.terminal.isBrowseEligible == false)
     #expect(forbid.canCarryColor == false)
-    #expect(resolveOutputMode(probe: probe, requested: .automatic) == .robot)
-    #expect(colorCapability(probe: probe, mode: .pretty).colorsEnabled == false)
-    #expect(palette(for: ColorCapability(colorsEnabled: false)) == colorOffPalette)
+    // CI with stdout off a terminal: the same words, no colour (the one look).
+    // Outside `#expect`: `@diagnose` does not reach into a macro expansion.
+    let mode = resolveOutputMode(probe: probe, requested: .automatic)
+    let capability = colorCapability(probe: probe, mode: .pretty)
+    let offPalette = palette(for: ColorCapability(colorsEnabled: false))
+    #expect(mode == .pretty)
+    #expect(capability.colorsEnabled == false)
+    #expect(offPalette == colorOffPalette)
 }
 
 @Test func outputForbid_robotKeepsColorUntilPlainOrCI() {

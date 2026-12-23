@@ -178,7 +178,7 @@ private struct IdentityFixture {
         )
         let capability = RuntimeCapability()
         let definition = AgentDefinition(
-            id: AgentDefinitionID(rawValue: "step8"),
+            id: AgentDefinitionID(unchecked: "step8"),
             displayName: "Step8",
             blurb: "",
             executableRequirement: ExecutableRequirement(allowsUnsigned: true),

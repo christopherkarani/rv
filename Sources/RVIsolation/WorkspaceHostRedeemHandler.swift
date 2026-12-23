@@ -7,6 +7,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVIPC
+import RVIsolationCore
 
 /// Host-side redemption kind. Mirrors the wire `"launchAgent"` /
 /// `"launchCustom"` strings; the supervisor compares against the retained
@@ -107,28 +108,6 @@ struct HostRedemptionCommit: Sendable, Equatable {
 enum HostRedemptionResult: Sendable, Equatable {
     case launched(runtime: RuntimeSessionID, instance: AgentInstanceID)
     case failed(accepted: Bool, error: WorkspaceSessionError)
-}
-
-/// Cwd re-verification for the spawn-commit critical section: the live
-/// policy workspace must still resolve to the retained identity.
-struct CwdCommitVerification: Sendable, Equatable {
-    let policyWorkspacePath: String
-    let expected: CwdIdentityStamp
-}
-
-/// Executable re-verification for the spawn-commit critical section:
-/// the custom executable's live bytes must still hash to the digest
-/// the operator authorized. Nil for named selections (weak-only, no
-/// pinned digest to verify).
-struct ExecutableCommitVerification: Sendable, Equatable {
-    let executablePath: String
-    let expectedSHA256: String
-    /// Dispatch-captured regular-file size. Nil when dispatch could not
-    /// measure one (missing or non-regular executable): verification
-    /// then always refuses. Bounds the commit hash so a swapped-in huge
-    /// file refuses after a stat instead of stalling the supervisor
-    /// state lock hashing to EOF.
-    let expectedByteCount: UInt64?
 }
 
 /// Regular-file size of a launch executable, or nil when the path is

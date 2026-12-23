@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import Security
+import RVIsolationCore
 
 /// The live reads behind `BoxHelperFacts`: this user's running
 /// `rv-workspace-host` processes, each with its workspace, whether the
@@ -89,7 +90,7 @@ public enum BoxHelperProbe {
     static func read(_ pid: pid_t, identity: ProcessIdentity, expectedPath: String?) -> Read {
         let running = GatewayBinaryScan.executablePath(pid)
         let launch = arguments(pid)
-        let names = [running, launch?.executablePath].compactMap { $0 }.map { ($0 as NSString).lastPathComponent }
+        let names = [running, launch?.executablePath].compactMap { $0 }.map { PathText.lastComponent($0) }
         if names.isEmpty { return .unknown }
         guard names.contains(executableName) else { return .other }
         // The path it was launched from is where an update writes the new
@@ -114,7 +115,7 @@ public enum BoxHelperProbe {
     private static func isReadableNonHelper(_ pid: pid_t) -> Bool {
         let running = GatewayBinaryScan.executablePath(pid)
         let launch = arguments(pid)
-        let names = [running, launch?.executablePath].compactMap { $0 }.map { ($0 as NSString).lastPathComponent }
+        let names = [running, launch?.executablePath].compactMap { $0 }.map { PathText.lastComponent($0) }
         return names.isEmpty == false && names.contains(executableName) == false
     }
 

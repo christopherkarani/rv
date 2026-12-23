@@ -30,7 +30,7 @@ struct Step8BAdversarialTests {
 
     @Test func hookHostSpoofKeepsVerdict() async throws {
         // The same risky action through two different host labels gets the
-        // same verdict (deny) and a pending row each: the host selects
+        // same verdict (the plain stop, no pending row): the host selects
         // codec bytes only, never authority. Each codec gets its own
         // well-formed envelope (a foreign envelope correctly allows as
         // "not our event" instead).
@@ -52,14 +52,13 @@ struct Step8BAdversarialTests {
                 Issue.record("consult must dispatch for \(host)")
                 return
             }
-            // Allow is empty stdout; any deny carries guidance. Exit codes
-            // differ per host (JSON-gated hosts deny at 0), so the pending
-            // row below is the verdict-parity proof: only ASK creates one.
-            #expect(reply.stdout.isEmpty == false, Comment(rawValue: "\(host)"))
+            // Allow is empty stdout. Exit codes differ per host (JSON-gated
+            // hosts deny at 0), so the stop's own words are the parity proof.
+            #expect(reply.stdout.contains("✕ rv stopped this · throws away changes you haven't committed"),
+                Comment(rawValue: "\(host): \(reply.stdout)"))
         }
-        #expect(await approvals.createCalls.count == 2)
-        let listed = try await approvals.list(now: now)
-        #expect(listed.count == 2)
+        #expect(await approvals.createCalls.isEmpty)
+        #expect(try await approvals.list(now: now).isEmpty)
     }
 
     // MARK: - Same-user self approval
@@ -166,7 +165,7 @@ struct Step8BAdversarialTests {
         )
         _ = created
         let world = {
-            await LiveEvaluateWorld(home: home, store: grants, grants: memory, clock: { self.now })
+            LiveEvaluateWorld(home: home, store: grants, grants: memory, clock: { self.now })
         }
         let forced = ShellCommand(rawValue: "git push --force origin main")
         guard case .deny = await world().apply(command: forced, cwd: cwd).decision else {
@@ -211,8 +210,8 @@ struct Step8BAdversarialTests {
 
     @Test func noAskHostFailsClosedWithGuidance() async throws {
         // Grok has no prompt; an ask-tier remote delete has no way back, so
-        // the consult denies with retry guidance plus a pending row and a
-        // TTY code path — never ALLOW.
+        // the consult gives the plain stop: no pending row, no code, never
+        // ALLOW (no asks in the free product).
         let approvals = FakePendingApprovals()
         let runtime = try makeAdversarialRuntime(approvals: approvals)
         let stdin =
@@ -226,7 +225,8 @@ struct Step8BAdversarialTests {
             return
         }
         #expect(reply.stdout.contains(#""decision":"deny""#))
-        #expect(await approvals.createCalls.count == 1)
+        #expect(reply.stdout.contains("✕ rv stopped this · "), "\(reply.stdout)")
+        #expect(await approvals.createCalls.isEmpty)
     }
 
     // MARK: - Dead principal (expired row)

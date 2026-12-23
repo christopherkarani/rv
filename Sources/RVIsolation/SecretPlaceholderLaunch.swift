@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import Synchronization
+import RVIsolationCore
 
 /// Placeholders for a process rv starts itself outside `rv run`: a stdio MCP
 /// server. The same lease, gateway and process-group binding as `rv run`
@@ -104,7 +105,10 @@ package final class SecretPlaceholderBroker: Sendable {
     }
 }
 
-package enum SecretPlaceholderLeaseError: Error, Sendable, Equatable {
+package enum SecretPlaceholderLeaseError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    package var description: String { message }
+
     case noSecretsListed
     case gatewayUnavailable
     /// The broker refused; its reason never quotes a value.
@@ -129,7 +133,10 @@ package enum SecretPlaceholderLeaseError: Error, Sendable, Equatable {
     }
 }
 
-package enum SecretPlaceholderLaunchError: Error, Sendable, Equatable {
+package enum SecretPlaceholderLaunchError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    package var description: String { message }
+
     case unsupported
     case spawnFailed(String)
     case groupUnreadable

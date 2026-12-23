@@ -32,6 +32,49 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
         }
     }
 
+    /// A toolchain the box attaches read-only for some projects only, so
+    /// people who never need it never download it: today Swift, for a
+    /// folder with a top-level `Package.swift`. Its own image, `FROM
+    /// scratch` with `usr/` at its root (`addons/<name>/Containerfile`),
+    /// unpacked by `rv-microvm prepare` like the agent image.
+    public struct Addon: Sendable, Equatable, Codable {
+        /// Lowercase name: the row's word and the build's folder.
+        public let name: String
+        /// Toolchain version, also the image tag.
+        public let version: String
+        /// The image the build takes the toolchain from, pinned by digest.
+        public let source: String
+        public let repository: String
+        /// Manifest-list digest once a release pinned one, else nil.
+        public let digest: String?
+        /// Where the box mounts it, read-only.
+        public let guestMount: String
+        /// Box memory when attached (building needs more than the default).
+        public let memoryMiB: Int
+        /// A file at the top of the project that asks for it.
+        public let marker: String
+
+        public init(
+            name: String, version: String, source: String, repository: String, digest: String?,
+            guestMount: String, memoryMiB: Int, marker: String
+        ) {
+            self.name = name
+            self.version = version
+            self.source = source
+            self.repository = repository
+            self.digest = digest
+            self.guestMount = guestMount
+            self.memoryMiB = memoryMiB
+            self.marker = marker
+        }
+
+        /// By digest once pinned, otherwise by version tag.
+        public var reference: String {
+            if let digest { return "\(repository)@\(digest)" }
+            return "\(repository):\(version)"
+        }
+    }
+
     public let schema: Int
     public let name: String
     public let version: String
@@ -47,11 +90,13 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
     public let home: String
     public let agents: [Agent]
     public let tools: [String]
+    /// Optional toolchains (``Addon``). Absent in an older manifest.
+    public let addons: [Addon]
 
     public init(
         schema: Int, name: String, version: String, repository: String, digest: String?,
         platforms: [String], base: String, user: String, home: String,
-        agents: [Agent], tools: [String]
+        agents: [Agent], tools: [String], addons: [Addon] = []
     ) {
         self.schema = schema
         self.name = name
@@ -64,7 +109,33 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
         self.home = home
         self.agents = agents
         self.tools = tools
+        self.addons = addons
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case schema, name, version, repository, digest, platforms, base, user, home, agents, tools, addons
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            schema: try c.decode(Int.self, forKey: .schema),
+            name: try c.decode(String.self, forKey: .name),
+            version: try c.decode(String.self, forKey: .version),
+            repository: try c.decode(String.self, forKey: .repository),
+            digest: try c.decodeIfPresent(String.self, forKey: .digest),
+            platforms: try c.decode([String].self, forKey: .platforms),
+            base: try c.decode(String.self, forKey: .base),
+            user: try c.decode(String.self, forKey: .user),
+            home: try c.decode(String.self, forKey: .home),
+            agents: try c.decode([Agent].self, forKey: .agents),
+            tools: try c.decode([String].self, forKey: .tools),
+            addons: try c.decodeIfPresent([Addon].self, forKey: .addons) ?? []
+        )
+    }
+
+    /// The add-on named `name`, or nil.
+    public func addon(_ name: String) -> Addon? { addons.first { $0.name == name } }
 
     /// The reference the VM boots: by digest once a release pinned one,
     /// otherwise by version tag.
@@ -84,24 +155,32 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
     public static let current = BoxAgentImage(
         schema: 1,
         name: "rv-agent",
-        version: "2026.12.1",
+        version: "2026.12.3",
         repository: "ghcr.io/christopherkarani/rv-agent",
-        digest: "sha256:5cad53aef8acd34395439b26249f1770fc19aac615c02dee3073205638d3fd16",
+        digest: "sha256:7c1419e0307ed36c764f0b81808b6867af60cb2016031a7c0ec8413e60bb45a0",
         platforms: ["linux/arm64", "linux/amd64"],
         base: "docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
         user: "rv",
         home: "/home/rv",
         agents: [
-            Agent(command: "claude", source: "npm:@anthropic-ai/claude-code", version: "2.1.332", guestPath: "/usr/local/bin/claude"),
-            Agent(command: "codex", source: "npm:@openai/codex", version: "0.174.0", guestPath: "/usr/local/bin/codex"),
-            Agent(command: "opencode", source: "npm:@opencode/cli", version: "2.5.1", guestPath: "/usr/local/bin/opencode"),
+            Agent(command: "claude", source: "npm:@anthropic-ai/claude-code", version: "2.1.354", guestPath: "/usr/local/bin/claude"),
+            Agent(command: "codex", source: "npm:@openai/codex", version: "0.179.0", guestPath: "/usr/local/bin/codex"),
+            Agent(command: "opencode", source: "npm:@opencode/cli", version: "2.6.6", guestPath: "/usr/local/bin/opencode"),
             Agent(command: "agy", source: "script:https://antigravity.google/cli/install.sh", version: "recorded", guestPath: "/usr/local/bin/agy"),
-            Agent(command: "pi", source: "npm:@earendil-works/pi-coding-agent", version: "1.9.1", guestPath: "/usr/local/bin/pi"),
+            Agent(command: "pi", source: "npm:@earendil-works/pi-coding-agent", version: "1.10.0", guestPath: "/usr/local/bin/pi"),
         ],
         tools: [
             "bash", "build-essential", "ca-certificates", "curl", "e2fsprogs", "file", "gh", "git", "jq",
-            "less", "node", "npm", "procps", "python3", "python3-pip", "python3-venv", "ripgrep", "unzip",
-            "util-linux", "xz-utils",
+            "less", "libcurl4-openssl-dev", "libedit-dev", "libncurses-dev", "libpam0g-dev", "libsqlite3-dev",
+            "libxml2-dev", "node", "npm", "pkg-config", "procps", "python3", "python3-pip", "python3-venv",
+            "ripgrep", "tzdata", "unzip", "util-linux", "uuid-dev", "xz-utils",
+        ],
+        addons: [
+            Addon(
+                name: "swift", version: "6.4.4",
+                source: "docker.io/library/swift:6.4.4-bookworm@sha256:37ae0d69ba39e61cd452d1ec0f0767bbf79885a3a2049c7bb9cd81ada3831b5a",
+                repository: "ghcr.io/christopherkarani/rv-agent-swift", digest: "sha256:911ee2b5e92590da4c4d5becf43678cf69d43a5d2d5670ddc2fe24f6641fe355",
+                guestMount: "/opt/rv/swift", memoryMiB: 4096, marker: "Package.swift"),
         ]
     )
 }

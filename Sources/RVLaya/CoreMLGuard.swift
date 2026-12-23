@@ -26,7 +26,10 @@ public protocol DiskSpaceProbe: Sendable {
 /// full: compiling into the e5rt cache with no space aborts the process
 /// (`LLVM ERROR: IO failure on output stream`). Callers fail closed to
 /// review; this is never an unjudged allow.
-public struct CoreMLDiskSpaceError: Error, Sendable, Equatable {
+public struct CoreMLDiskSpaceError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `reason`, never the case name.
+    public var description: String { reason }
+
     public let availableBytes: Int64
     public let requiredBytes: Int64
 

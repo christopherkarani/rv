@@ -540,7 +540,7 @@ enum DoctorInstallChecks {
                 fix: SetupRun.reinstallHint
             )
         }
-        let binDirectory = (paths.localRvd as NSString).deletingLastPathComponent
+        let binDirectory = PathText.deletingLastComponent(paths.localRvd)
         let present = packBundleNames.contains { name in
             var isDirectory: ObjCBool = false
             return fileManager.fileExists(atPath: binDirectory + "/" + name, isDirectory: &isDirectory)

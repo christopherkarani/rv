@@ -354,8 +354,9 @@ private func runInstallScript(
     // touches the bin dir.
     let end = try #require(text.range(of: "\n}\n", range: swap.upperBound..<text.endIndex))
     #expect(text[swap.upperBound..<end.lowerBound].contains("\"$bin/") == false)
-    // Main: the binaries, then PATH, then setup, which ends the script.
-    #expect(text.hasSuffix("\n  install_step\nfi\nadd_to_path\nfinish_install\n"))
+    // Main: the binaries, then (a fresh Mac install) the box parts' job in
+    // the background, then PATH, then setup, which ends the script.
+    #expect(text.hasSuffix("\n  install_step\n  box_parts_start\nfi\nadd_to_path\nfinish_install\n"))
     let setup = try #require(text.range(of: "RV_FROM_INSTALL=1 RV_INSTALL_STARTED_AT=\"$install_started_at\" \"$bin/rv\" \"$@\""))
     #expect(swap.upperBound < setup.lowerBound)
     // Putting an old version back also moves rvd last.
@@ -1618,6 +1619,7 @@ private func writeSignatureShims(in shim: URL) throws {
 private struct SignedInstallRun {
     let status: Int32
     let stderr: String
+    var stdout = ""
     let toolLog: String
     let home: URL
     var destBin: URL { home.appendingPathComponent(".local/bin") }
@@ -1679,6 +1681,7 @@ private func runSignedDownloadInstall(
     withSpanRuntime: Bool = true,
     withPTYClaim: Bool = true,
     previousInstall: Bool = false,
+    previousRV: String = "#!/bin/sh\n# installed-v1\n",
     withSignatureShims: Bool = true,
     mountSystemCodesign: Bool = true
 ) throws -> SignedInstallRun {
@@ -1690,7 +1693,8 @@ private func runSignedDownloadInstall(
     try FileManager.default.createDirectory(at: destBin, withIntermediateDirectories: true)
     if previousInstall {
         for name in ["rv", "rv-cli", "rvd"] {
-            try writeExecutable(destBin.appendingPathComponent(name), contents: "#!/bin/sh\n# installed-v1\n")
+            try writeExecutable(
+                destBin.appendingPathComponent(name), contents: name == "rv" ? previousRV : "#!/bin/sh\n# installed-v1\n")
         }
     }
     let assets = root.appendingPathComponent("assets", isDirectory: true)
@@ -1732,11 +1736,12 @@ private func runSignedDownloadInstall(
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
     }
     let mounted = (withSignatureShims && mountSystemCodesign) ? shim : nil
-    let (status, err, _) = try runInstallScript(
+    let (status, err, out) = try runInstallScript(
         script: scriptURL, environment: processEnvironment, systemCodesignShim: mounted)
     return SignedInstallRun(
         status: status,
         stderr: err,
+        stdout: out,
         toolLog: (try? String(contentsOf: log, encoding: .utf8)) ?? "",
         home: home
     )
@@ -2630,16 +2635,61 @@ private func corrupt(_ assets: URL, _ name: String) throws {
     #expect(marker == "from=repair argv=setup\n")
 }
 
+/// What rv 9.9.9 looks like when its first install's box parts never landed.
+private let installedWithoutBoxParts = """
+    #!/bin/sh
+    # installed-v1
+    if [ "$1" = --version ]; then echo 9.9.9; exit 0; fi
+    printf 'from=%s argv=%s\\n' "${RV_FROM_INSTALL-}" "$*" > "$HOME/.rv-setup-marker"
+    exit 0
+    """
+
+/// "Get them: curl ... | sh" is what a first run says when its box parts
+/// didn't land, so the same version again must fetch what is missing.
+@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare"))
+func installSh_aRepairFetchesTheBoxPartsThatNeverLanded() throws {
+    let run = try runSignedDownloadInstall(
+        environment: ["RV_INSTALL_TEAM_ID": "TEAMRV1234"], previousInstall: true, previousRV: installedWithoutBoxParts)
+    defer { removeTemporaryRoot(of: run) }
+    #expect(run.status == 0, "\(run.stderr)")
+    #expect(run.stdout.contains("✓ Got the box parts"), "\(run.stdout)\(run.stderr)")
+    let claim = run.destBin.appendingPathComponent("rv-pty-claim")
+    #expect(FileManager.default.isExecutableFile(atPath: claim.path), "\(run.stdout)\(run.stderr)")
+    #expect(run.toolLog.contains("/rv-pty-claim"))
+    // The guard itself is still not downloaded again.
+    let cli = try String(contentsOf: run.destBin.appendingPathComponent("rv-cli"), encoding: .utf8)
+    #expect(cli.contains("installed-v1"))
+    let marker = try String(contentsOf: run.home.appendingPathComponent(".rv-setup-marker"), encoding: .utf8)
+    #expect(marker == "from=repair argv=setup\n")
+}
+
+/// Parts that can't be checked don't land, and the repair goes on. With no
+/// shims Linux has no codesign and a Mac's own finds the fixtures unsigned,
+/// which only a script that takes signed releases alone refuses.
+@Test func installSh_aRepairWhoseBoxPartsCannotBeCheckedStillRepairs() throws {
+    let script = try flippedSignedReleasesScript()
+    defer { try? FileManager.default.removeItem(at: script) }
+    let run = try runSignedDownloadInstall(
+        script: script, previousInstall: true, previousRV: installedWithoutBoxParts, withSignatureShims: false)
+    defer { removeTemporaryRoot(of: run) }
+    #expect(run.status == 0, "\(run.stderr)")
+    #expect(run.stdout.contains("◐ Couldn't get the box parts"), "\(run.stdout)")
+    #expect(run.stderr.contains("> Get them: curl -fsSL rykanv.com/install | sh"), "\(run.stderr)")
+    #expect(FileManager.default.fileExists(atPath: run.destBin.appendingPathComponent("rv-pty-claim").path) == false)
+    #expect(FileManager.default.fileExists(atPath: run.home.appendingPathComponent(".rv-setup-marker").path))
+}
+
 /// Another version installed: an upgrade, so the header names both.
 @Test func installSh_olderInstalledVersionIsAnUpgrade() throws {
     let previous = "#!/bin/sh\n# installed-v1\nif [ \"$1\" = --version ]; then echo 1.2.2; fi\nexit 0\n"
     let run = try runChecksumInstall(previousRV: previous)
     defer { try? FileManager.default.removeItem(at: run.root) }
     #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stdout.hasPrefix("rv 1.2.2 → 1.2.3 · Linux · x86_64\n"), "\(run.stdout)")
-    #expect(run.stdout.contains("\n✓ Downloaded rv 1.2.3 "), "\(run.stdout)")
-    #expect(run.stdout.contains("\n✓ Matched the release checksums ["), "\(run.stdout)")
-    #expect(run.stdout.contains("\n✓ Swapped in 1.2.3, kept 1.2.2 aside ["), "\(run.stdout)")
+    // The bold look: the guard's one step (downloaded and checked), then
+    // the switch, with the old version kept to go back to.
+    #expect(run.stdout.hasPrefix("◆ rv upgrade · 1.2.2 → 1.2.3 · Linux · x86_64\n"), "\(run.stdout)")
+    #expect(run.stdout.contains("\n  ✓ Got the guard           0.0 MB · matched the release checksums ["), "\(run.stdout)")
+    #expect(run.stdout.contains("\n  ✓ Switched                kept 1.2.2 to go back to ["), "\(run.stdout)")
     #expect(run.stdout.contains("notarized") == false)
 }
 

@@ -20,7 +20,8 @@ enum InstallManifest {
     /// for this package, named `rv`).
     /// `.rv-previous` is where an upgrade keeps the version it replaced
     /// until the new rvd answers; an interrupted install can leave it.
-    static let binDirectories: [String] = ["rv_RVPacks.bundle", "rv_RVPacks.resources", ".rv-previous"]
+    /// `.rv-versions` keeps the versions upgrades replaced (`VersionShelf`).
+    static let binDirectories: [String] = ["rv_RVPacks.bundle", "rv_RVPacks.resources", ".rv-previous", ".rv-versions"]
 
     /// Linux: install.sh records the Swift runtime `.so` names it copied
     /// beside the binaries here, one per line. Those names are generic

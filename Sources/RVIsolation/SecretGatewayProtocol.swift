@@ -13,11 +13,6 @@ public struct SecretPlaceholder: Sendable, Hashable {
 
     public var text: String { prefix + "rvph_" + token }
 
-    init(token: String, prefix: String) {
-        self.token = token
-        self.prefix = prefix
-    }
-
     public static func mint(prefix: String) -> SecretPlaceholder {
         var generator = SystemRandomNumberGenerator()
         let token = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()
@@ -203,7 +198,10 @@ struct GatewayRoute: Equatable {
 /// what reaches the log. Raw-value enums cannot carry associated values: a case
 /// that needs a payload drops the raw type and makes `code` an exhaustive
 /// switch returning the same literals, so no code changes with the payload.
-public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable {
+public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable, CustomStringConvertible {
+    /// `"\(error)"` prints `reason`, never the case name.
+    public var description: String { reason }
+
     case malformed = "malformed"
     case unknownRoute = "unknownRoute"
     case noPlaceholder = "noPlaceholder"

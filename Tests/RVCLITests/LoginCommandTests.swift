@@ -54,7 +54,10 @@ struct LoginCommandTests {
         #expect(listText.contains("Vercel"))
         #expect(listText.contains("connected"))
         #expect(listText.contains("GitHub"))
-        #expect(listText.contains("not connected  run: rv auth github login"))
+        #expect(listText.contains("○ GitHub "))
+        #expect(listText.contains("not connected  rv auth github login"))
+        #expect(listText.hasPrefix("◆ rv auth · 1 of 6 connected\n"))
+        #expect(listText.hasSuffix("> Connect another: rv auth github login\n"))
         #expect(listText.contains("vercel-token-123") == false)
         let json = SecretsRun.robotJSON(report)
         #expect(json.contains("vercel-token-123") == false)
@@ -99,6 +102,53 @@ struct LoginCommandTests {
         #expect(fixture.keychain.items.withLock { $0.isEmpty })
     }
 
+    /// GitHub's login read from gh's own item, not rv's: `remove` leaves
+    /// the item, and with it the names that share it. Git and gh in boxes
+    /// still go with the login, each said once.
+    @Test func logoutTakesBoxGitThatSharesANonRVItem() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        let configuration = try SecretsConfiguration.decode(Data("""
+            {"version":1,"secrets":[
+              {"name":"GITHUB_TOKEN","source":{"keychain":{"service":"gh:github.com","account":"octocat"}},
+               "delivery":{"gateway":{"upstream":"https://api.github.com","baseURLEnv":"GITHUB_API_URL"}}}
+            ]}
+            """.utf8)).get()
+        try configuration.write(configDirectory: fixture.directory).get()
+        fixture.keychain.items.withLock { $0["gh:github.com/octocat"] = Data("gho_fake".utf8) }
+        let ensured = try BoxGitSecret.ensure(environment: environment).get()
+        let shared = ensured.secret(named: "GITHUB_TOKEN")?.source
+        #expect(ensured.secret(named: BoxGitAccess.secretName)?.source == shared)
+        #expect(ensured.secret(named: BoxGitHubAPI.secretName)?.source == shared)
+
+        let text = try LoginRun.logout(provider: "github", environment: environment).get()
+        let after = try SecretsRun.configuration(environment).get()
+        #expect(after.secret(named: "GITHUB_TOKEN") == nil)
+        #expect(after.secret(named: BoxGitAccess.secretName) == nil)
+        #expect(after.secret(named: BoxGitHubAPI.secretName) == nil)
+        for name in ["GITHUB_TOKEN", BoxGitAccess.secretName, BoxGitHubAPI.secretName] {
+            #expect(text.components(separatedBy: "Removed \(name) from secrets.json.").count == 2, "\(text)")
+        }
+        #expect(fixture.keychain.items.withLock { $0["gh:github.com/octocat"] } == Data("gho_fake".utf8), "not rv's item")
+    }
+
+    /// rv's own item: the box names go with it in one removal, never twice.
+    @Test func logoutSaysEachBoxGitNameOnce() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        _ = try LoginRun.connect(
+            provider: "github", value: Data("ghp_0123456789abcdefghijklmnopqrstuvwxyzAB".utf8), origin: "pasted",
+            environment: environment).get()
+        _ = try BoxGitSecret.ensure(environment: environment).get()
+        let text = try LoginRun.logout(provider: "github", environment: environment).get()
+        for name in ["GITHUB_TOKEN", BoxGitAccess.secretName, BoxGitHubAPI.secretName] {
+            #expect(text.components(separatedBy: "Removed \(name) from secrets.json.").count == 2, "\(text)")
+        }
+        #expect(text.components(separatedBy: "Deleted ").count == 2, "\(text)")
+    }
+
     @Test func acquirePrefersEnvironmentThenVercelAuthFile() throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
@@ -120,6 +170,28 @@ struct LoginCommandTests {
         let ghEnv = LoginAcquire.value(
             provider: github, home: fixture.directory, variables: ["GH_TOKEN": "gh-env-token", "PATH": "/nonexistent"])
         #expect(ghEnv?.value == Data("gh-env-token".utf8))
+    }
+
+    /// A key the shell sends to OpenRouter or a proxy is that host's key:
+    /// rv would send it to OpenAI or Anthropic, so it asks instead.
+    @Test func anAgentKeyAimedAtAnotherHostIsNotImported() {
+        let key = "sk-" + String(repeating: "k", count: 48)
+        let recipe = BoxAgentLogin.opencode.recipe
+        #expect(LoginAcquire.agentValue(recipe, variables: ["OPENAI_API_KEY": key])?.value == Data(key.utf8))
+        #expect(LoginAcquire.agentValue(recipe, variables: [
+            "OPENAI_API_KEY": key, "OPENAI_BASE_URL": "https://api.openai.com/v1",
+        ])?.value == Data(key.utf8))
+        #expect(LoginAcquire.agentValue(recipe, variables: [
+            "OPENAI_API_KEY": key, "OPENAI_BASE_URL": "https://openrouter.ai/api/v1",
+        ]) == nil)
+        let anthropic = "sk-ant-" + String(repeating: "a", count: 40)
+        #expect(LoginAcquire.agentValue(recipe, variables: [
+            "OPENAI_API_KEY": key, "OPENAI_BASE_URL": "http://localhost:4000",
+            "ANTHROPIC_API_KEY": anthropic,
+        ])?.value == Data(anthropic.utf8))
+        #expect(LoginAcquire.agentValue(recipe, variables: [
+            "ANTHROPIC_API_KEY": anthropic, "ANTHROPIC_BASE_URL": "https://gateway.example/anthropic",
+        ]) == nil)
     }
 
     @Test func acquireSkipsGatewayPlaceholders() throws {

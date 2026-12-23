@@ -8,6 +8,7 @@ import RVDomain
 import RVIPC
 import RVPolicy
 import Synchronization
+import RVIsolationCore
 
 /// In-memory admission evidence. The shell records the final outcome before
 /// it returns, so the snapshot always holds the event; a failed file append
@@ -245,11 +246,6 @@ public struct ContainedCredentialBroker: Sendable, Equatable {
         self.grants = folded
     }
 
-    /// Names-only audit surface. Values are never enumerated.
-    public var credentialNames: [String] {
-        credentials.keys.sorted()
-    }
-
     /// Non-secret entries the supervisor may apply after the environment
     /// strip. Selectors cross with their value; secrets cross only as a
     /// `rv-brokered:<name>@<revision>` marker when they opt into a
@@ -323,12 +319,6 @@ public struct BrokeredCredentialInjection: Sendable, Equatable, CustomStringConv
     public var credentialName: String
     public var host: String
     public var value: String
-
-    public init(credentialName: String, host: String, value: String) {
-        self.credentialName = credentialName
-        self.host = host
-        self.value = value
-    }
 
     /// Redacted by construction: interpolating an injection into a log
     /// line can never carry the secret value with it.
@@ -642,11 +632,8 @@ final class RuntimeAdmissionSession: Sendable {
         }
         if let parked = tryParkApproval(
             frame: frame, decision: decision, agentContext: agentContext, binding: binding) {
-            // The pending event is recorded exactly as the legacy path
-            // records it; the waiter's eventual answer records a second,
-            // outcome event. The deferred decision carries no wire
-            // response: `responseDeferred` says so.
-            configuration.evidence.record(parked.event)
+            // Its pending event is already on record. The deferred decision
+            // carries no wire response: `responseDeferred` says so.
             return parked
         }
         guard let allowed = decision.execute, binding?.phase == .active else {
@@ -743,6 +730,9 @@ final class RuntimeAdmissionSession: Sendable {
             backend.cancelApproval(created)
             return nil
         }
+        // Recorded as the legacy path does, and before the wait starts: an
+        // answer already there records its outcome at once, and comes second.
+        configuration.evidence.record(decision.event)
         let waiter = Task<Void, Never> { [weak self] in
             await self?.awaitParkedApproval(requestID: requestID)
         }
@@ -1026,7 +1016,7 @@ final class RuntimeAdmissionSession: Sendable {
         authorization: RuntimeAdmissionAuthorization,
         result: RuntimeAdmissionResult
     ) -> RuntimeAdmissionEvent {
-        let http = httpAudit(of: park.pending.action)
+        let http = RuntimeHTTPEvidence(of: park.pending.action)
         return RuntimeAdmissionEvent(
             session: binding?.session.id.rawValue.uuidString,
             requestID: park.requestID.rawValue.uuidString,
@@ -1034,10 +1024,7 @@ final class RuntimeAdmissionSession: Sendable {
             authorization: authorization,
             executionAttempted: false,
             result: result,
-            httpMethod: http?.method,
-            httpDestination: http?.destination,
-            httpAddress: http?.address,
-            httpQueryPresent: http?.queryPresent,
+            http: http,
             workspace: binding?.session.workspaceSessionID.rawValue.uuidString)
     }
 
@@ -1053,24 +1040,6 @@ final class RuntimeAdmissionSession: Sendable {
             agent?.instance.id.rawValue.uuidString
             ?? binding?.agentInstanceID?.rawValue.uuidString
         event.agentDefinition = agent?.instance.definitionID.rawValue
-    }
-
-    private struct ParkedHTTPAudit {
-        var method: String
-        var destination: String
-        var address: String?
-        var queryPresent: Bool
-    }
-
-    /// HTTP audit fields for one park outcome. Mirrors the gate's private
-    /// `httpAudit`: method, query-stripped resource, address, query flag.
-    private func httpAudit(of action: ProposedAction) -> ParkedHTTPAudit? {
-        guard case .http(let http) = action else { return nil }
-        return ParkedHTTPAudit(
-            method: http.method.rawValue,
-            destination: http.destination.auditedResource,
-            address: http.destination.address?.presentation,
-            queryPresent: http.destination.query != nil)
     }
 
     /// Queues one finished answer for the watch thread to write. Dropped
@@ -1273,10 +1242,7 @@ final class RuntimeAdmissionSession: Sendable {
                 authorization: outcome.0,
                 executionAttempted: false,
                 result: outcome.1,
-                httpMethod: base.httpMethod,
-                httpDestination: base.httpDestination,
-                httpAddress: base.httpAddress,
-                httpQueryPresent: base.httpQueryPresent,
+                http: base.http,
                 workspace: base.workspace,
                 agentInstance: base.agentInstance,
                 agentDefinition: base.agentDefinition
@@ -1396,7 +1362,7 @@ private func admissionResponse(
     case .http(.success(let receipt)):
         event.executionAttempted = true
         event.result = .http(receipt.status)
-        event.httpStatus = receipt.status
+        event.http?.status = receipt.status
         response = .http(receipt)
     case .http(.failure(.notOpened(let reason))):
         event.executionAttempted = false
@@ -1411,7 +1377,7 @@ private func admissionResponse(
         event.executionAttempted = true
         event.result = .httpFailed(RuntimeAdmissionHTTPFailureKind(failure))
         if case .redirect(let status, _) = failure {
-            event.httpStatus = status
+            event.http?.status = status
         }
         response = .httpFailed(failure)
     }

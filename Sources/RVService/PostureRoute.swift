@@ -23,8 +23,8 @@ enum PostureRoute: Sendable, Equatable {
     case shellObserveShadow
     /// Shell door, observe, live judge: the judge shapes the would-be.
     case shellObserveJudge
-    /// Shell door, enforce with the lean stop list: lean applies only when
-    /// `leanWatched` confirms it; otherwise this is `shellEnforce`.
+    /// Shell door, enforce with the lean stop list: only the host's stop
+    /// list stops (`GatedEvaluate.leanPosture`, `HostStopList`).
     case shellLeanCandidate
     /// Shell door, enforce: script screen, then the judge.
     case shellEnforce

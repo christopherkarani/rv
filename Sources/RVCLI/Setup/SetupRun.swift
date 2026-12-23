@@ -67,7 +67,7 @@ enum SetupRun {
                 AdapterRuntime.setupRefusal(
                     hosts: report.unwiredForMissingInterpreter[interpreter] ?? [], interpreter: interpreter)
             }
-            let observing = GuardConfig.read(home: env.home).machineMode == .observe
+            let observing = env.observing.isMachineWide
             let direct = report.serviceStartedDirectly
                 ? DirectRvd.notice(command: "setup", rvPath: env.rvPath, rvdPath: env.rvdPath, observing: observing)
                 : ""
@@ -380,12 +380,14 @@ enum SetupRun {
         animate: Bool = false,
         write: (@Sendable (String) -> Void)? = nil,
         askDelete: (() -> Bool)? = nil,
+        askReason: (() -> Int?)? = nil,
+        opened: UninstallOpened? = nil,
         startedAt: Date? = nil
     ) -> SetupOutcome {
         if case .pretty(let palette) = appearance {
             return prettyUninstall(
                 env, removeModels: removeModels, purge: purge, palette: palette, animate: animate, write: write,
-                askDelete: askDelete, startedAt: startedAt ?? Date())
+                askDelete: askDelete, askReason: askReason, opened: opened, startedAt: startedAt ?? Date())
         }
         do {
             let formatted = try uninstallPerform(

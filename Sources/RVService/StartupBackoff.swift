@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 
 /// rvd's own crash-loop brake.
 ///
@@ -111,7 +112,7 @@ public struct StartupBackoffStore: Sendable {
     }
 
     public static func live(home: String) -> StartupBackoffStore {
-        let logs = (RVDLogFile.path(home: home) as NSString).deletingLastPathComponent
+        let logs = PathText.deletingLastComponent(RVDLogFile.path(home: home))
         return StartupBackoffStore(path: logs + "/" + directoryName + "/" + fileName)
     }
 
@@ -119,15 +120,17 @@ public struct StartupBackoffStore: Sendable {
     /// record: rvd then starts without backoff. Opened without following a
     /// symlink and without blocking, so a FIFO swapped in cannot hang rvd.
     public func load() -> StartupBackoff.Record? {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        // unsafe: open gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`buffer`, `info`) that outlive the call.
+        let fd = unsafe open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid(),
+        guard unsafe fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid(),
             Int(info.st_size) <= Self.maxBytes
         else { return nil }
         var buffer = [UInt8](repeating: 0, count: Self.maxBytes + 1)
-        let count = read(fd, &buffer, buffer.count)
+        let count = unsafe read(fd, &buffer, buffer.count)
         guard count >= 0, count <= Self.maxBytes else { return nil }
         return try? JSONDecoder().decode(StartupBackoff.Record.self, from: Data(buffer[0..<count]))
     }
@@ -135,7 +138,8 @@ public struct StartupBackoffStore: Sendable {
     /// Forgets the early exits: setup and the service restart/start
     /// commands call this, so the operator's own restart never waits.
     public func reset() {
-        unlink(path)
+        // unsafe: unlink gets String arguments as C strings that live for the call.
+        unsafe unlink(path)
     }
 
     /// Best effort: a record that cannot be written only loses the backoff.
@@ -144,7 +148,7 @@ public struct StartupBackoffStore: Sendable {
     /// and renamed, so a crash never leaves half a record. The directory is
     /// created owner-only like the log's.
     public func save(_ record: StartupBackoff.Record) {
-        let directory = (path as NSString).deletingLastPathComponent
+        let directory = PathText.deletingLastComponent(path)
         guard (try? FileManager.default.createDirectory(
             atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
             let data = try? JSONEncoder().encode(record)
@@ -152,14 +156,18 @@ public struct StartupBackoffStore: Sendable {
         var template = Array((path + ".XXXXXX.tmp").utf8CString)
         let fd = template.withUnsafeMutableBufferPointer { buffer -> Int32 in
             guard let base = buffer.baseAddress else { return -1 }
-            return mkstemps(base, 4)
+            // unsafe: mkstemps edits `template` in place inside its closure: a mutable NUL-terminated array
+            // whose last 4 bytes before the NUL are the ".tmp" suffix, preceded by XXXXXX.
+            return unsafe mkstemps(base, 4)
         }
         guard fd >= 0 else { return }
-        let temp = String(cString: template)
-        let written = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        let temp = String(nulTerminated: template)
+        // unsafe: write uses the bytes' own count inside their closure; rename/unlink get paths as C strings
+        // that live for the call.
+        let written = unsafe data.withUnsafeBytes { unsafe write(fd, $0.baseAddress, $0.count) }
         close(fd)
-        guard written == data.count, rename(temp, path) == 0 else {
-            unlink(temp)
+        guard written == data.count, unsafe rename(temp, path) == 0 else {
+            unsafe unlink(temp)
             return
         }
     }

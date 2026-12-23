@@ -133,7 +133,7 @@ enum WorkspaceHostPrepareHandler {
             preparedID: description.binding.preparedLaunchID.rawValue,
             requestID: description.requestID,
             target: summary.kind,
-            definitionID: summary.definitionID,
+            definitionID: summary.definitionID?.rawValue,
             revisionDigest: summary.definitionRevisionDigest,
             executable: summary.executable,
             expectedDigest: summary.expectedContentDigestSHA256,

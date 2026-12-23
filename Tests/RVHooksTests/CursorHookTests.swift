@@ -310,8 +310,7 @@ func cursorDecode_grepCwdWideBenignIsForeign(input: String) {
         using: CursorHostCodec(),
         intent: .firstCall(verdict: .ask, unlockCode: nil)
     )
-    let card = stopCard(
-        command: command, deny: deny, kind: .ask(recorded: true), unlock: nil, voice: .plain, host: .cursor)
+    let card = stopCard(command: command, deny: deny, voice: .plain, host: .cursor)
     try assertCursorHonorPath(wire, reason: card.personText, agentMessage: card.agentText)
     #expect(HostNativeAsk.leftoverAskIsPermit == false)
     #expect(hasOwnerStep(wire.stdout))
@@ -344,12 +343,13 @@ func cursorDecode_grepCwdWideBenignIsForeign(input: String) {
         return EvaluationResult(outcome: .plain)
     })
     #expect(probe.commands.isEmpty)
-    try assertCursorHonorPath(wire, reason: malformedHookSentence(.unreadable))
+    let notice = hookCallStopNotice(.malformed(.unreadable))
+    try assertCursorHonorPath(wire, reason: notice.personText, agentMessage: notice.text)
 }
 
 @Test func cursorHookWire_mandatoryHumanIsAskDeny() throws {
     let deny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     let result = EvaluationResult(

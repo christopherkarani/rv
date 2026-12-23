@@ -15,6 +15,7 @@ func establishWorkspaceInodeBoundary(
     // refuse, when the name is occupied) before opening anything.
     switch recoverOrphanedSavedTree(at: workspacePath) {
     case .blocked:
+        WorkspaceBoundaryFaults.note(.savedTree)
         return .failure(.workspaceInodeBoundaryFailed)
     case .none, .restored:
         break
@@ -23,17 +24,23 @@ func establishWorkspaceInodeBoundary(
         workspacePath,
         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
     ) else {
+        WorkspaceBoundaryFaults.note(.readFolder, timedOut: true)
         return .failure(.workspaceInodeBoundaryFailed)
     }
-    guard rootOpened >= 0 else { return .failure(.workspaceInodeBoundaryFailed) }
+    guard rootOpened >= 0 else {
+        WorkspaceBoundaryFaults.note(.readFolder)
+        return .failure(.workspaceInodeBoundaryFailed)
+    }
     let rootFD = rootOpened
     guard let rootStatus = fstatWithinCopyClock(rootFD) else {
         close(rootFD)
+        WorkspaceBoundaryFaults.note(.readFolder, timedOut: true)
         return .failure(.workspaceInodeBoundaryFailed)
     }
     let originalDevice = device(of: rootStatus)
     guard let captured = collectTree(root: rootFD, checkDevice: originalDevice) else {
         close(rootFD)
+        WorkspaceBoundaryFaults.note(.readFolder)
         return .failure(.workspaceInodeBoundaryFailed)
     }
     for entry in captured.values where entry.kind == .regular && entry.stamp.linkCount > 1 {
@@ -42,7 +49,7 @@ func establishWorkspaceInodeBoundary(
     }
     close(rootFD)
 
-    let parent = (workspacePath as NSString).deletingLastPathComponent
+    let parent = PathText.deletingLastComponent(workspacePath)
     let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)
     let savedPath = (parent as NSString).appendingPathComponent(".rv-saved-\(token)")
     let quarantinePath = (parent as NSString).appendingPathComponent(".rv-quarantine-\(token)")
@@ -50,10 +57,12 @@ func establishWorkspaceInodeBoundary(
     // The trail a killed host leaves: no cleanup runs and no `.created`
     // record exists yet, so this marker is all that says where the project went.
     guard writeOrphanMarker(savedPath: savedPath, workspacePath: workspacePath) else {
+        WorkspaceBoundaryFaults.note(.moveAside)
         return .failure(.workspaceInodeBoundaryFailed)
     }
     guard renamePath(workspacePath, savedPath) else {
         retireOrphanMarker(savedPath: savedPath)
+        WorkspaceBoundaryFaults.note(.moveAside)
         return .failure(.workspaceInodeBoundaryFailed)
     }
     switch diskImageMkdirWithinCopyClock(workspacePath, 0o700) {
@@ -64,6 +73,7 @@ func establishWorkspaceInodeBoundary(
         // one that landed first is an empty directory the rename
         // replaces. Either way the tree must not stay hidden.
         restoreSavedOrMarkOrphan(savedPath: savedPath, workspacePath: workspacePath)
+        WorkspaceBoundaryFaults.note(.mountPoint)
         return .failure(.workspaceInodeBoundaryFailed)
     }
     let mounted: MountedDisk
@@ -75,9 +85,11 @@ func establishWorkspaceInodeBoundary(
         mounted = disk
     }
     func failMounted(
+        _ step: WorkspaceBoundaryFault.Step = .checkDisk,
         saved: Int32 = -1,
         volume: Int32 = -1
     ) -> Result<WorkspaceInodeBoundary, IsolationApplyError> {
+        WorkspaceBoundaryFaults.note(step)
         if saved >= 0 { close(saved) }
         if volume >= 0 { close(volume) }
         let detached = detachWorkspaceDisk(mounted.disk, mountPoint: workspacePath)
@@ -123,7 +135,7 @@ func establishWorkspaceInodeBoundary(
         return failMounted(saved: savedFD, volume: volumeFD)
     }
     if copyTree(from: savedFD, to: volumeFD, expectDevice: originalDevice) == false {
-        return failMounted(saved: savedFD, volume: volumeFD)
+        return failMounted(.copyIn, saved: savedFD, volume: volumeFD)
     }
     guard let volumeStatus = fstatWithinCopyClock(volumeFD),
         device(of: volumeStatus) == volumeDevice
@@ -183,6 +195,7 @@ private func createMountedDisk(
     guard let folder = WorkspaceHostLocation.configurationDirectory()
         .flatMap(CageImagePlan.prepareFolder(configurationDirectory:))
     else {
+        WorkspaceBoundaryFaults.note(.imageFolder)
         return .failure(.workspaceInodeBoundaryFailed)
     }
     let image = CageImagePlan.imagePath(folder: folder, token: token)
@@ -248,6 +261,7 @@ private func createMountedDiskBody(
     )
     timedOut = created.timedOut
     guard created.status == 0 else {
+        WorkspaceBoundaryFaults.note(.createImage, timedOut: created.timedOut)
         // A timed-out create may still be in diskimagesd. Unlink only
         // when that helper has already exited.
         if created.timedOut == false {
@@ -268,6 +282,7 @@ private func createMountedDiskBody(
     )
     timedOut = timedOut || attached.timedOut
     guard attached.status == 0 else {
+        WorkspaceBoundaryFaults.note(.attachImage, timedOut: attached.timedOut || attached.helperStillAlive)
         // A preempted or failed attach can publish a disk before it exits.
         // The in-lock path already detached when the helper was preempted
         // or still alive. A later detach that exits 0 must not unlink
@@ -339,6 +354,7 @@ private func createMountedDiskBody(
         return finish(.failure(.workspaceInodeBoundaryFailed))
     }
     guard let disk = diskDevice(inPlist: attached.stdout) else {
+        WorkspaceBoundaryFaults.note(.attachImage)
         // No resolvable device: detaching by image path cannot work.
         // Fail closed and leave the image for a later cleanup.
         if let target = DiskImageCancelBudget.detachTargetWhenPlistMissesDisk(
@@ -362,6 +378,7 @@ private func createMountedDiskBody(
     }
     publishedDisk = true
     guard let slice = hfsSliceDevice(inPlist: attached.stdout) else {
+        WorkspaceBoundaryFaults.note(.attachImage)
         _ = detachWorkspaceDisk(disk, mountPoint: nil)
         detachSucceeded = false
         timedOut = true
@@ -384,6 +401,7 @@ private func createMountedDiskBody(
     )
     timedOut = timedOut || mounted.timedOut
     guard mounted.status == 0 else {
+        WorkspaceBoundaryFaults.note(.mountImage, timedOut: mounted.timedOut)
         _ = detachWorkspaceDisk(disk, mountPoint: mountPoint)
         detachSucceeded = false
         timedOut = true

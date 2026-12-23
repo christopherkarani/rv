@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import RVDomain
 import RVEngine
-import RVHistory
+@_spi(OwnerCheck) import RVHistory
 import RVIPC
 import RVIsolation
 import RVPacks
@@ -16,13 +16,12 @@ package struct LoosenApplier: Sendable {
     /// Why `change` cannot be applied on this machine (unknown pack, bad
     /// rule id), or nil. Checked when it is filed and again before applying.
     package var problem: @Sendable (PolicyLoosen) -> String?
-    /// Writes the change. `authorization` is bound to
-    /// `ConfigChangeAudit.authorization` for the write-ahead audit event.
-    package var apply: @Sendable (PolicyLoosen, _ authorization: String) throws -> Void
+    /// Writes the change, on the owner's approval of this proposal.
+    package var apply: @Sendable (PolicyLoosen, _ approval: consuming OwnerApproval) throws -> Void
 
     package init(
         problem: @escaping @Sendable (PolicyLoosen) -> String?,
-        apply: @escaping @Sendable (PolicyLoosen, String) throws -> Void
+        apply: @escaping @Sendable (PolicyLoosen, consuming OwnerApproval) throws -> Void
     ) {
         self.problem = problem
         self.apply = apply
@@ -54,33 +53,33 @@ package struct LoosenApplier: Sendable {
                     return nil
                 }
             },
-            apply: { change, authorization in
-                try ConfigChangeAudit.$authorization.withValue(authorization) {
-                    switch change {
-                    case .allowRule(let rule, let reason):
-                        guard let ruleID = parseAllowlistRuleID(rule) else {
-                            throw LoosenProposalError.invalid("\(rule) is not a rule id")
-                        }
-                        try AllowlistStore(baseDirectory: configDirectory).pin(
-                            AllowlistEntry(selector: .rule(ruleID), reason: reason, addedAt: Date()))
-                    case .allowCommand(let command, let reason):
-                        let shell = ShellCommand(rawValue: command)
-                        try AllowlistStore(baseDirectory: configDirectory).pin(
-                            AllowlistEntry(
-                                selector: .exactCommand(EvaluationWorld.matchingView(of: shell)),
-                                reason: reason,
-                                addedAt: Date(),
-                                maskedPayloadDigest: maskedPayloadContentDigest(Normalize.maskedSegments(of: shell)),
-                                invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell))))
-                    case .safetyNormal:
-                        try SafetyStore(configDirectory: configDirectory).saveMachine(.normal)
-                    case .packOff(let pack):
-                        if let problem = unknownPack([pack], home: home) { throw LoosenProposalError.invalid(problem) }
-                        _ = try PacksFacade.disable(home: home, ids: [pack])
-                    case .packsOff(let packs):
-                        if let problem = unknownPack(packs, home: home) { throw LoosenProposalError.invalid(problem) }
-                        _ = try PacksFacade.disable(home: home, ids: packs)
+            apply: { change, approval in
+                let authority = ChangeAuthority.owner(approval)
+                switch change {
+                case .allowRule(let rule, let reason):
+                    guard let ruleID = parseAllowlistRuleID(rule) else {
+                        throw LoosenProposalError.invalid("\(rule) is not a rule id")
                     }
+                    try AllowlistStore(baseDirectory: configDirectory).pin(
+                        AllowlistEntry(selector: .rule(ruleID), reason: reason, addedAt: Date()), by: authority)
+                case .allowCommand(let command, let reason):
+                    let shell = ShellCommand(rawValue: command)
+                    try AllowlistStore(baseDirectory: configDirectory).pin(
+                        AllowlistEntry(
+                            selector: .exactCommand(EvaluationWorld.matchingView(of: shell)),
+                            reason: reason,
+                            addedAt: Date(),
+                            maskedPayloadDigest: maskedPayloadContentDigest(Normalize.maskedSegments(of: shell)),
+                            invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell))),
+                        by: authority)
+                case .safetyNormal:
+                    try SafetyStore(configDirectory: configDirectory).saveMachine(.normal, by: authority)
+                case .packOff(let pack):
+                    if let problem = unknownPack([pack], home: home) { throw LoosenProposalError.invalid(problem) }
+                    _ = try PacksFacade.disable(home: home, ids: [pack], by: authority)
+                case .packsOff(let packs):
+                    if let problem = unknownPack(packs, home: home) { throw LoosenProposalError.invalid(problem) }
+                    _ = try PacksFacade.disable(home: home, ids: packs, by: authority)
                 }
             })
     }
@@ -89,21 +88,37 @@ package struct LoosenApplier: Sendable {
 /// One owner prompt per proposal at a time, and at most one per
 /// `interval` for the same proposal.
 final class ProposalPromptLimiter: Sendable {
-    static let interval: TimeInterval = 10
-    private let state = Mutex<(inFlight: Set<ProposalID>, last: [ProposalID: Date])>((inFlight: [], last: [:]))
+    static let interval = ProposalPrompts.interval
+    private let state = Mutex(ProposalPrompts())
 
     func begin(_ id: ProposalID, now: Date) -> Bool {
-        state.withLock { state in
-            if state.inFlight.contains(id) { return false }
-            if let last = state.last[id], now.timeIntervalSince(last) < Self.interval, now >= last { return false }
-            state.inFlight.insert(id)
-            state.last[id] = now
-            return true
-        }
+        state.withLock { $0.begin(id, now: now) }
     }
 
     func end(_ id: ProposalID) {
-        _ = state.withLock { $0.inFlight.remove(id) }
+        state.withLock { $0.end(id) }
+    }
+}
+
+/// The limiter's rule as a pure value (`ProposalPromptLawTests`).
+struct ProposalPrompts: Sendable, Equatable {
+    static let interval: TimeInterval = 10
+
+    private(set) var inFlight: Set<ProposalID> = []
+    private(set) var last: [ProposalID: Date] = [:]
+
+    /// True when a prompt for `id` may start now: none is showing and the
+    /// last began at least `interval` ago (or the clock went back).
+    mutating func begin(_ id: ProposalID, now: Date) -> Bool {
+        if inFlight.contains(id) { return false }
+        if let last = last[id], now.timeIntervalSince(last) < Self.interval, now >= last { return false }
+        inFlight.insert(id)
+        last[id] = now
+        return true
+    }
+
+    mutating func end(_ id: ProposalID) {
+        inFlight.remove(id)
     }
 }
 
@@ -257,7 +272,7 @@ package struct LoosenProposalService: Sendable {
                     let result = try LoosenProposalLedger.decide(
                         params.id, shownHash: params.contentHash, to: .approved, records: records, now: now())
                     do {
-                        try applier.apply(result.proposal.change, authorization)
+                        try applier.apply(result.proposal.change, OwnerApproval(checked: authorization))
                     } catch {
                         throw .applyFailed(Self.applyProblem(error))
                     }
@@ -317,7 +332,8 @@ package struct LoosenProposalService: Sendable {
         guard let evidence = context.peer?.evidence else { return nil }
         if let token = evidence.auditToken, token.count == 32 {
             // audit_token_t: auid, euid, egid, ruid, rgid, pid, asid, pidversion.
-            let asid = token.withUnsafeBytes { $0.load(fromByteOffset: 24, as: UInt32.self) }
+            // Little-endian, as the kernel writes it on every platform rv runs on.
+            let asid = token.dropFirst(24).prefix(4).enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) }
             return "asid:\(asid)"
         }
         #if os(Linux)

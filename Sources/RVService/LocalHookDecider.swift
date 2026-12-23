@@ -212,7 +212,7 @@ package struct LocalHookDecider: Sendable {
         // or analytics count; anything else it decided is recorded.
         let hidden = HookProofGate.quiet && live.decisionRow?.verdict == .denied
         let recorded = GatedEvaluate.performBounded(
-            HookProofGate.quieted(live.effects), home: home, deadline: deadline, auditFloor: Self.auditFloor,
+            HookProofGate.quieted(live.effects, denied: hidden), home: home, deadline: deadline, auditFloor: Self.auditFloor,
             escalateUnrecordedDeny: live.guardMode != .observe)
         if recorded.unrecordedDeny { return .escalate(.auditUnwritten) }
         let decision = hidden ? nil : live.analytics.flatMap { kind in
@@ -225,7 +225,10 @@ package struct LocalHookDecider: Sendable {
         HookLocalSpool.write(
             HookLocalSpool.Batch(decision: decision, drops: recorded.drops, audits: recorded.audits),
             home: home, lockTimeout: min(HookLocalSpool.lockTimeout, left))
-        if let row = live.decisionRow, hidden == false { logDecision(row, deadline: deadline) }
+        // In observe mode the proof runs, and its would-stop row would read
+        // as an agent's in `rv log` (20 Dec: 219 such rows); it stays out.
+        let observedProof = HookProofGate.quiet && live.decisionRow?.wouldBe?.verdict == .denied
+        if let row = live.decisionRow, hidden == false, observedProof == false { logDecision(row, deadline: deadline) }
         return live.outcome
     }
 
@@ -272,7 +275,7 @@ package struct LocalHookDecider: Sendable {
         let home = self.home
         let ledger = LedgerHost.hook(host)
         // The shell stop's inputs, kept for its safer-command vet.
-        let shellInputs = UnfairLock<EvaluationInputs?>(nil)
+        let shellInputs = Locked<EvaluationInputs?>(nil)
         let world = HookEvaluateWorld(
             // One id per call, minted before evaluation: the ledger row
             // `performBounded` writes and the decision-log row share it.
@@ -372,7 +375,7 @@ private final class LocalHookProbe: JudgePort, Sendable {
         var decisionRow: DecisionRecord?
     }
 
-    private let state = UnfairLock(State())
+    private let state = Locked(State())
     private let asker: LocalJudgeAsker
 
     init(asker: LocalJudgeAsker) {
@@ -495,7 +498,7 @@ private final class LocalJudgeAsker: Sendable {
     private let client: (any JudgeClient)?
     private let started: ContinuousClock.Instant
     private let localDeadline: Duration
-    private let asked = UnfairLock<Asked?>(nil)
+    private let asked = Locked<Asked?>(nil)
 
     init(client: (any JudgeClient)?, started: ContinuousClock.Instant, localDeadline: Duration) {
         self.client = client

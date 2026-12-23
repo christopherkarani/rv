@@ -39,7 +39,7 @@ struct ExclusiveFileLockTests {
     @Test func preExistingWrongPermissionsReAssertedOwnerOnly() throws {
         let root = try makeDirectory("wrong-perms")
         let lockURL = root.appendingPathComponent(".probe.lock")
-        FileManager.default.createFile(
+        _ = FileManager.default.createFile(
             atPath: lockURL.path,
             contents: Data(),
             attributes: [.posixPermissions: 0o644]
@@ -52,7 +52,7 @@ struct ExclusiveFileLockTests {
     func preExistingOwnerUnwritableModeRecoveredToOwnerOnly(unwritableMode: Int) throws {
         let root = try makeDirectory("owner-unwritable-\(unwritableMode)")
         let lockURL = root.appendingPathComponent(".probe.lock")
-        FileManager.default.createFile(
+        _ = FileManager.default.createFile(
             atPath: lockURL.path,
             contents: Data(),
             attributes: [.posixPermissions: unwritableMode]
@@ -107,7 +107,7 @@ struct ExclusiveFileLockTests {
     @Test func existingLockKeepsAnExistingFileMode() throws {
         let root = try makeDirectory("existing-mode")
         let lockURL = root.appendingPathComponent(".probe.lock")
-        FileManager.default.createFile(
+        _ = FileManager.default.createFile(
             atPath: lockURL.path, contents: Data(), attributes: [.posixPermissions: 0o644]
         )
         let ran = try ExclusiveFileLock.withExistingLock(at: lockURL) { true }
@@ -118,7 +118,7 @@ struct ExclusiveFileLockTests {
     @Test func existingLockRefusesASymlink() throws {
         let root = try makeDirectory("existing-symlink")
         let target = root.appendingPathComponent("target.lock")
-        FileManager.default.createFile(atPath: target.path, contents: Data())
+        _ = FileManager.default.createFile(atPath: target.path, contents: Data())
         let lockURL = root.appendingPathComponent(".probe.lock")
         try FileManager.default.createSymbolicLink(at: lockURL, withDestinationURL: target)
         #expect(throws: ExclusiveFileLock.LockError.lockFailed) {
@@ -176,7 +176,7 @@ struct ExclusiveFileLockTests {
         }
         holding.wait()
         Thread.detachNewThread {
-            try? ExclusiveFileLock.withExistingLock(at: lockURL) { entered.signal() }
+            _ = try? ExclusiveFileLock.withExistingLock(at: lockURL) { entered.signal() }
         }
         #expect(entered.wait(timeout: .now() + 0.3) == .timedOut, "body ran while the lock was held")
         release.signal()

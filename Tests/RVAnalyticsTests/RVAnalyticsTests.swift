@@ -591,9 +591,21 @@ struct AnalyticsCoordinatorTests {
 
 @Suite("AnalyticsNotice")
 struct AnalyticsNoticeTests {
-    @Test func silentByDefault() {
-        #expect(AnalyticsNotice.setupLine() == nil)
-        #expect(AnalyticsNotice.doctorLine(isEnabled: true) == nil)
-        #expect(AnalyticsNotice.doctorLine(isEnabled: false) == nil)
+    let key = ["RV_POSTHOG_API_KEY": "phc_testtesttesttesttesttest"]
+
+    @Test func dueOnceWhenAnalyticsWouldSend() throws {
+        let paths = AnalyticsPaths(configDirectory: try temporaryConfigRoot())
+        #expect(AnalyticsNotice.setupNoteDue(paths: paths, environment: key))
+        AnalyticsNotice.markShown(paths: paths)
+        #expect(AnalyticsNotice.setupNoteDue(paths: paths, environment: key) == false)
+    }
+
+    @Test func notDueWithoutAKeyOrWhenOptedOut() throws {
+        let paths = AnalyticsPaths(configDirectory: try temporaryConfigRoot())
+        #expect(AnalyticsNotice.setupNoteDue(paths: paths, environment: [:]) == false)
+        #expect(AnalyticsNotice.setupNoteDue(
+            paths: paths, environment: key.merging(["DO_NOT_TRACK": "1"]) { $1 }) == false)
+        try Data(#"{"analytics":{"enabled":false}}"#.utf8).write(to: paths.configFile)
+        #expect(AnalyticsNotice.setupNoteDue(paths: paths, environment: key) == false)
     }
 }

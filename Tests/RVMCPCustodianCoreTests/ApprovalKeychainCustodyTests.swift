@@ -223,6 +223,7 @@ struct ApprovalKeychainCustodyTests {
     }
 
     #if os(macOS)
+    @diagnose(DeprecatedDeclaration, as: warning, reason: "pins the silent probe to kSecUseAuthenticationUIFail, which ApprovalKeychain keeps on purpose")
     @Test func approvalKeychainQueryRequiresUserPresence() throws {
         let secret = Data("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff".utf8)
         let group = "TEAMID0000.\(MCPCustodianWire.accessGroupSuffix)"
@@ -235,7 +236,8 @@ struct ApprovalKeychainCustodyTests {
         #expect(ApprovalKeychain.protectedStoreEnabled)
 
         let silent = ApprovalKeychain.copyQuery(silent: true, accessGroup: group)
-        #expect(silent[kSecUseAuthenticationUI as String] as? String == kSecUseAuthenticationUIFail as String)
+        let failClosedUI = kSecUseAuthenticationUIFail as String
+        #expect(silent[kSecUseAuthenticationUI as String] as? String == failClosedUI)
         #expect(silent[kSecUseDataProtectionKeychain as String] as? Bool == true)
         let live = ApprovalKeychain.copyQuery(silent: false, accessGroup: group)
         #expect(live[kSecUseAuthenticationUI as String] == nil)

@@ -37,6 +37,7 @@ public final class HookDeadline: Sendable {
     private struct State {
         var tripped = false
         var grantSpent = false
+        var cutShort = false
     }
 
     private let state = Mutex(State())
@@ -105,6 +106,24 @@ public final class HookDeadline: Sendable {
     var requiresTimeoutReply: Bool {
         state.withLock { $0.tripped && $0.grantSpent == false }
     }
+
+    /// At the deadline, with the evaluation still running: trips the
+    /// deadline so nothing more commits, and claims the reply for the stop.
+    /// False when an allow-once grant was already spent: its allow must
+    /// reach the client, so the caller waits for the evaluation instead.
+    func claimLateReply() -> Bool {
+        state.withLock { state in
+            state.tripped = true
+            return state.grantSpent == false
+        }
+    }
+
+    /// Notes that a step stopped reading the command at the deadline
+    /// (`HookCutoff`): the reply is then the late-read stop.
+    func markCutShort() { state.withLock { $0.cutShort = true } }
+
+    /// True once a step stopped reading at the deadline (`markCutShort`).
+    var wasCutShort: Bool { state.withLock { $0.cutShort } }
 
     /// The bound deadline's verdict; true when no hookEvaluate budget applies.
     static func permitsSideEffects() -> Bool {

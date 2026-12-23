@@ -2,6 +2,7 @@ import Dispatch
 import Foundation
 import RVDomain
 import RVIPC
+import RVIsolationCore
 
 /// How long a request an `approve` rule matches is held open for a human.
 /// Agents' HTTP clients time out in well under the 15 minutes an approval
@@ -13,12 +14,6 @@ public struct GatewayApprovalTiming: Sendable {
     /// Held requests use gateway connection slots (64); past this many, a
     /// request is checked once and not held.
     public var maximumWaiting: Int
-
-    public init(wait: TimeInterval, poll: TimeInterval, maximumWaiting: Int) {
-        self.wait = wait
-        self.poll = poll
-        self.maximumWaiting = maximumWaiting
-    }
 
     public static let standard = GatewayApprovalTiming(wait: 20, poll: 1, maximumWaiting: 16)
 }

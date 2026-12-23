@@ -50,6 +50,8 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
     case egressUnattributedPeer = "rv.egress.unattributed-peer"
     /// The TLS ClientHello named a different server than the CONNECT target.
     case egressSNIMismatch = "rv.egress.sni-mismatch"
+    /// Today's budget is spent: a model call from the box was refused.
+    case egressBudgetSpent = "rv.egress.budget-spent"
     case egressDeniedOther = "rv.egress.denied-other"
     /// Audit mode let a request past the allowlist that enforcement would have refused.
     case egressObservedDeniedPolicy = "rv.egress.observed-denied-policy"
@@ -69,6 +71,8 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
     case mcpHidingUntracked = "rv.mcp.hiding-untracked"
     /// The server has not listed the tool since rv restarted it.
     case mcpNotListedSinceRestart = "rv.mcp.not-listed-since-restart"
+    /// The person turned the server off, for everyone or for that app.
+    case mcpServerOff = "rv.mcp.server-off"
     /// An `ask` call the user declined, or that rv did not run after asking.
     case mcpNotApproved = "rv.mcp.not-approved"
     case mcpCallDeniedOther = "rv.mcp.call-denied-other"
@@ -144,14 +148,24 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
 
     private static func denial(_ event: AuditEvent) -> AuditReasonCode {
         switch event.kind {
-        case .commandDenied: return command(event)
-        case .egressDenied: return event.reason.flatMap(egress(reason:)) ?? .egressDeniedOther
-        case .mcpCall: return mcpCall(policy: event.detail["policy"], reason: event.reason)
-        case .mcpApproval: return mcpApproval(event)
-        case .secretUse, .secretMisuse: return event.detail["refusal"].flatMap(secret(refusal:)) ?? .secretRefusedOther
-        case .admission: return event.detail["authorization"] == "rejected" ? .admissionRejected : .admissionDenied
-        case .ownerAction: return .ownerRefused
-        default: return event.kind.matches("agent") ? .agentRefused : .deniedOther
+        case .fixed(let fixed):
+            switch fixed {
+            case .commandDenied: return command(event)
+            case .egressDenied: return event.reason.flatMap(egress(reason:)) ?? .egressDeniedOther
+            case .mcpCall: return mcpCall(policy: event.detail["policy"], reason: event.reason)
+            case .mcpApproval: return mcpApproval(event)
+            case .secretUse, .secretMisuse: return event.detail["refusal"].flatMap(secret(refusal:)) ?? .secretRefusedOther
+            case .admission: return event.detail["authorization"] == "rejected" ? .admissionRejected : .admissionDenied
+            case .ownerAction: return .ownerRefused
+            case .commandObserved, .commandOverride, .egressObserved, .egressUpload, .egressAllowed, .runtimeSession,
+                 .runtimeStarted,
+                 .runtimeEnded, .mcpToolChanged, .mcpHostsUngoverned, .policyChanged, .policyManaged, .configChanged,
+                 .auditGap:
+                return .deniedOther
+            }
+        case .agent: return .agentRefused
+        case .workspace: return .deniedOther
+        case .unrecognized(let raw): return raw == "agent" ? .agentRefused : .deniedOther
         }
     }
 
@@ -255,6 +269,8 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
 public enum MCPAuditVocabulary {
     public static let approveSource = "rv mcp approve"
     public static let forgedGrant = "forged grant rejected"
+    /// An `ask` call that ran without asking anyone (`MCPAskRoute.runAndLog`).
+    public static let askRanUnasked = "ask: ran without asking; logged"
     public static let secretRefusedAtLaunch = "secret refused at launch"
     public static let secretRefusedAtRelaunch = "secret refused at relaunch"
 
@@ -267,6 +283,7 @@ public enum MCPAuditVocabulary {
     public static let hidingUntracked = "the server listed more tools than rv tracks, one of them with schema property "
         + "names that hide text, so rv does not serve its tools it does not track"
     public static let notListedSinceRestart = "the server has not listed this tool since rv restarted it"
+    public static let switchedOff = "the person turned this server off"
 }
 
 /// Why the MCP gateway refused a call on its own. The record says policy
@@ -274,7 +291,7 @@ public enum MCPAuditVocabulary {
 /// refusals only through this type, so each has a reason code: a new case
 /// does not compile until `code` names one.
 public enum MCPGatewayDenial: CaseIterable, Sendable {
-    case policy, inexactNumber, unservedToolName, hidingSchema, hidingUntracked, notListedSinceRestart
+    case policy, inexactNumber, unservedToolName, hidingSchema, hidingUntracked, notListedSinceRestart, switchedOff
 
     /// The recorded reason. Only `policy` names the server and the tool.
     public func reason(server: String, tool: String) -> String {
@@ -285,6 +302,7 @@ public enum MCPGatewayDenial: CaseIterable, Sendable {
         case .hidingSchema: MCPAuditVocabulary.hidingSchema
         case .hidingUntracked: MCPAuditVocabulary.hidingUntracked
         case .notListedSinceRestart: MCPAuditVocabulary.notListedSinceRestart
+        case .switchedOff: MCPAuditVocabulary.switchedOff
         }
     }
 
@@ -296,6 +314,7 @@ public enum MCPGatewayDenial: CaseIterable, Sendable {
         case .hidingSchema: .mcpHidingSchema
         case .hidingUntracked: .mcpHidingUntracked
         case .notListedSinceRestart: .mcpNotListedSinceRestart
+        case .switchedOff: .mcpServerOff
         }
     }
 

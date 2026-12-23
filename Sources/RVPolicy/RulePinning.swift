@@ -71,10 +71,12 @@ public enum RulePinning: Sendable {
         encoder.outputFormatting = [.sortedKeys]
         let data: Data?
         if let predicate = gitPushPredicate(from: record.action) {
+            // swallow: an unencodable draft falls back to the v1 draft, which pins this one record
             data = try? encoder.encode(
                 TypedPinDraft(polarity: polarity.rawValue, predicate: predicate, v: 2)
             )
         } else {
+            // swallow: as above
             data = try? encoder.encode(
                 DraftBody(
                     fingerprint: record.fingerprint.rawValue,
@@ -116,7 +118,7 @@ public enum RulePinning: Sendable {
             case .remoteSharedBranchMutation,
                 .remoteBranchMutation, .localBranchCreate, .inRepoWrite, .outOfRepoRead,
                 .uncovered, .secretRequestApproval, .packIncomplete, .publicHTTPSGet,
-                .leftoverAsk, .typedRulesInvalid, .nestedAgentBypass:
+                .leftoverAsk, .typedRulesInvalid, .nestedAgentBypass, .budgetSpent:
                 return .protectedSharedBranch
             }
         }
@@ -147,9 +149,8 @@ public enum RulePinning: Sendable {
     }
 
     private static func packedID(polarity: PinnedRulePolarity, seed: String) -> RuleID {
-        let packName = polarity == .allow ? "pin.allow" : "pin.block"
         return RuleID(
-            pack: PackID(rawValue: packName),
+            pack: polarity == .allow ? PackID(unchecked: "pin.allow") : PackID(unchecked: "pin.block"),
             pattern: String(sha256Hex(seed).prefix(16))
         )
     }
@@ -168,6 +169,8 @@ public enum RulePinning: Sendable {
             return "filesystemDelete|\(boolSeed(recursive))|\(boolSeed(force))"
         case .filesystemMove:
             return "filesystemMove"
+        case .command(let words):
+            return "command|\(words.joined(separator: " "))"
         }
     }
 
@@ -283,7 +286,7 @@ public enum RulePinning: Sendable {
             case .block:
                 return "Always block \(target)."
             }
-        case .gitDiscardWorktree, .gitReset, .gitClean, .filesystemDelete, .filesystemMove:
+        case .gitDiscardWorktree, .gitReset, .gitClean, .filesystemDelete, .filesystemMove, .command:
             switch polarity {
             case .allow:
                 return "Always allow this typed action. Future matches in this scope will not wait."

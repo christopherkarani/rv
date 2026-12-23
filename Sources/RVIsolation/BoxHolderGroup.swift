@@ -1,4 +1,6 @@
 import Foundation
+import RVPolicy
+import RVIsolationCore
 
 #if canImport(Darwin)
 import Darwin
@@ -20,7 +22,7 @@ enum BoxHolderGroup {
     static func joined(_ request: IsolatedLaunchRequest) -> ProcessGroupFact? {
         guard let profile = request.microVMProfile,
             let seat = microVMBoxSeat(profile: profile, command: request.command),
-            let home = ProcessInfo.processInfo.environment["HOME"], home.hasPrefix("/"),
+            let home = HomeDirectory.processEnvironment()["HOME"], home.hasPrefix("/"),
             let helper = MicroVMHelper.locate(workspace: profile.workspacePath)
         else { return nil }
         let layout = BoxProjectVMLayout(stateRoot: MicroVMHelper.stateRoot(home: home), project: seat.id)

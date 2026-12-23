@@ -7,7 +7,7 @@ import RVPolicy
 struct LiveEvaluateWorldTests {
     @Test func peekOnAllowDoesNotInvokeAllowlistLoader() async throws {
         let store = try isolatedStore()
-        let calls = UnfairLock(0)
+        let calls = Locked(0)
         let world = try makeWorld(
             store: store,
             allowlist: { _, _ in
@@ -27,7 +27,7 @@ struct LiveEvaluateWorldTests {
 
     @Test func peekOnDenyInvokesAllowlistLoader() async throws {
         let store = try isolatedStore()
-        let calls = UnfairLock(0)
+        let calls = Locked(0)
         let world = try makeWorld(
             store: store,
             allowlist: { _, _ in

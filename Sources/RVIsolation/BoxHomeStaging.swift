@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import enum RVDomain.PathText
 
 /// One file of the box's home, home-relative.
 public struct BoxHomeFile: Sendable, Equatable {
@@ -375,12 +376,21 @@ public enum BoxHomeStaging {
         return dropped
     }
 
-    /// `${VAR}` or `$VAR`: the box's own environment fills it, not a copied value.
+    /// `${VAR}`, `$VAR` or OpenCode's `{env:VAR}`: the box's own environment
+    /// fills it, not a copied value.
     static func isReference(_ value: Any?) -> Bool {
         guard let text = value as? String else { return false }
         return text.hasPrefix("${") && text.hasSuffix("}") || (text.hasPrefix("$") && text.dropFirst().allSatisfy {
             $0.isLetter || $0.isNumber || $0 == "_"
-        })
+        }) || isOpenCodeReference(text)
+    }
+
+    /// OpenCode's `{env:VAR}` substitution. Not `{file:...}`: that copies a
+    /// file's contents, which may be a Mac secret file.
+    static func isOpenCodeReference(_ text: String) -> Bool {
+        guard text.hasPrefix("{env:"), text.hasSuffix("}") else { return false }
+        let name = text.dropFirst(5).dropLast()
+        return name.isEmpty == false && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
     }
 
     static func json(_ object: [String: Any]) -> Data? {
@@ -409,12 +419,12 @@ public enum BoxHomeStaging {
         guard safeRelative(relative) else { return nil }
         // Every parent must be a real folder too: a linked `.claude` would
         // otherwise pull files from wherever it points.
-        var parent = (absolute as NSString).deletingLastPathComponent
+        var parent = PathText.deletingLastComponent(absolute)
         let components = relative.split(separator: "/").dropLast()
         for _ in components {
             var info = stat()
             guard lstat(parent, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
-            parent = (parent as NSString).deletingLastPathComponent
+            parent = PathText.deletingLastComponent(parent)
         }
         let fd = open(absolute, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
@@ -526,7 +536,7 @@ package enum MacOnlyCommand {
         let text = command.trimmingCharacters(in: .whitespaces)
         if macPaths.contains(where: { text.contains($0) }) || text == "~" { return true }
         let first = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
-        return macPrograms.contains((first as NSString).lastPathComponent)
+        return macPrograms.contains(PathText.lastComponent(first))
     }
 
     /// A URL server on the Mac's own loopback (`http://127.0.0.1:3000/mcp`).

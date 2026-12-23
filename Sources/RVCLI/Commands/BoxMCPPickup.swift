@@ -16,10 +16,10 @@ import RVTheme
 /// a tool's definition changes.
 enum BoxMCPPickup {
     static let declinedFileName = "box-mcp-declined.json"
-    /// The servers off in boxes this time: the "off in boxes" line shows
-    /// once per set, and the launch bridges none of them
-    /// (``BoxMCPBridge/offFileName``).
-    static let untrustedShownFileName = BoxMCPBridge.offFileName
+    /// The servers off in boxes this time: the launch bridges none of them.
+    static let offFileName = BoxMCPBridge.offFileName
+    /// The off servers already named under Ready: said once per set.
+    static let offSaidFileName = "box-mcp-off-said.json"
 
     /// What the pickup would do, before anything is written.
     enum Step: Equatable {
@@ -67,8 +67,10 @@ enum BoxMCPPickup {
     ) -> [String] {
         var seen = Set<String>()
         return entries.compactMap { entry in
+            // `governedServer`: already served through rv. `MCPGatewaySelf`:
+            // rv's own entry (`rv mcp serve`), never a server of its own.
             guard source.owns(entry), entry.isDisabled == false,
-                entry.governedServer == nil, onlyTheMacReaches(entry.transport), configured.contains(entry.name) == false,
+                entry.governedServer == nil, MCPGatewaySelf.starts(entry) == false, onlyTheMacReaches(entry.transport), configured.contains(entry.name) == false,
                 declined.contains(entry.name) == false, seen.insert(entry.name).inserted
             else { return nil }
             return entry.name
@@ -106,22 +108,35 @@ enum BoxMCPPickup {
         return plan
     }
 
-    /// Runs the pickup at a terminal. Lines go to `say`; never fails the
+    /// The servers an untrusted mcp.json keeps out of every box, as a note
+    /// under Ready; nil when it was said for this same set.
+    static func offNote(_ off: [String], configDirectory: URL) -> BoxLeftOut? {
+        let url = configDirectory.appendingPathComponent(offSaidFileName, isDirectory: false)
+        guard off.isEmpty == false, readDeclined(url) != Set(off) else { return nil }
+        return BoxLeftOut(
+            name: BoxLeftOut.listed(off.map { DisplayedText.field($0) }), why: "off · turn \(off.count == 1 ? "it" : "them") on",
+            command: "rv mcp trust", said: BoxLeftOut.Said(url: url, names: Set(off)))
+    }
+
+    /// Runs the pickup at a terminal. Lines go to `say`, servers the box
+    /// starts without to `leftOut` (shown under Ready); never fails the
     /// launch: a server not picked up stays out of the box. Returns the
     /// servers that are off in boxes this time, so nothing names them as in.
     @discardableResult
     static func run(
         environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette,
-        say: @escaping @Sendable (String) -> Void
+        say: @escaping @Sendable (String) -> Void, leftOut: (BoxLeftOut) -> Void
     ) async -> [String] {
         guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return [] }
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         let inventory = userEntries(environment, agent: agent)
         if integrity.isTrusted {
-            // Untrusted again later: the line shows again.
-            try? FileManager.default.removeItem(
-                at: environment.configDirectory.appendingPathComponent(untrustedShownFileName, isDirectory: false))
+            // Untrusted again later: the note shows again.
+            for name in [offFileName, offSaidFileName] {
+                try? FileManager.default.removeItem(
+                    at: environment.configDirectory.appendingPathComponent(name, isDirectory: false))
+            }
         }
         let declinedURL = environment.configDirectory.appendingPathComponent(declinedFileName, isDirectory: false)
         let declined = readDeclined(declinedURL)
@@ -140,23 +155,23 @@ enum BoxMCPPickup {
             // ID that isn't truly needed): the servers start off, said once
             // per set of servers, and `rv mcp trust` turns them on.
             let off = configured.union(names).sorted()
-            let shownURL = environment.configDirectory.appendingPathComponent(untrustedShownFileName, isDirectory: false)
-            if readDeclined(shownURL) != Set(off) {
-                let them = off.count == 1 ? "it" : "them"
-                say(dim(palette, "  \(off.joined(separator: ", ")) off in boxes · rv mcp trust turns \(them) on") + "\n")
-                writeDeclined(Set(off), to: shownURL)
-            }
+            let offURL = environment.configDirectory.appendingPathComponent(offFileName, isDirectory: false)
+            if readDeclined(offURL) != Set(off) { writeDeclined(Set(off), to: offURL) }
+            if let note = offNote(off, configDirectory: environment.configDirectory) { leftOut(note) }
             return off
         case .offer(let names):
             guard environment.hasTerminal() else { return names }
-            say("  → \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once in the window that opens\n")
-            switch await importUserServers(names, source: source, agent: agent, base: base, environment: environment, say: say) {
+            say("  > \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once in the window that opens\n")
+            switch await importUserServers(names, source: source, agent: agent, base: base, environment: environment, palette: palette, say: say) {
             case .success:
                 say("  ✓ \(names.joined(separator: ", ")) ready for boxes\n")
                 await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
             case .failure(let failure):
                 writeDeclined(declined.union(names), to: declinedURL)
-                say(dim(palette, "  \(names.joined(separator: ", ")) stays on your Mac (\(failure.message)) · rv mcp import --host \(source.host.rawValue) adds it later") + "\n")
+                leftOut(BoxLeftOut(
+                    name: BoxLeftOut.listed(names.map { DisplayedText.field($0) }),
+                    why: "\(names.count == 1 ? "stays" : "stay") on your Mac (\(failure.message)) · add \(names.count == 1 ? "it" : "them") later",
+                    command: "rv mcp import --host \(source.host.rawValue)"))
                 return names
             }
         }
@@ -176,7 +191,7 @@ enum BoxMCPPickup {
         let names = BoxMCPToolTrust.pending(listed: listed, configuration: current.configuration, declined: declined)
         guard names.isEmpty == false else { return }
         let shown = names.joined(separator: ", ")
-        say("  → \(shown) from your \(source.name) config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once in the window that opens\n")
+        say("  > \(shown) from your \(source.name) config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once in the window that opens\n")
         switch await BoxMCPToolTrust.commit(names, base: current, environment: environment) {
         case .success:
             say("  ✓ \(shown) tools ready for boxes\n")
@@ -188,7 +203,7 @@ enum BoxMCPPickup {
 
     private static func importUserServers(
         _ names: [String], source: Source, agent: BoxAgentLogin, base: MCPRun.MCPStoredConfiguration, environment: MCPEnvironment,
-        say: @escaping @Sendable (String) -> Void
+        palette: Palette, say: @escaping @Sendable (String) -> Void
     ) async -> Result<Void, CommandFailure> {
         let secrets: SecretsConfiguration
         switch SecretsConfiguration.load(configDirectory: environment.configDirectory) {
@@ -203,11 +218,30 @@ enum BoxMCPPickup {
         guard plan.servers.isEmpty == false else {
             return .failure(CommandFailure(plan.skipped.first.map { $0.reason } ?? "nothing to import"))
         }
+        for line in importLines(plan) { say(dim(palette, "    " + line) + "\n") }
         return await MCPRun.commitImport(
             plan, base: base, secrets: secrets, environment: environment, toolModeForFreshConfig: nil,
-            // The import's own plan (commands, env names, tool lists) is
-            // `rv mcp import`'s screen; here the one line above says it.
+            // The import's own plan (env names, tool lists) is `rv mcp
+            // import`'s screen; here each server's line above says it.
             show: { _ in })
+    }
+
+    /// `wax  /Users/me/.local/bin/wax-mcp --stdio · every tool allowed`: what
+    /// the one confirmation lets in, a line for each server. The program is
+    /// what a yes runs on this Mac, so a name alone is not enough to say yes
+    /// to. Credentials are masked and control characters shown.
+    static func importLines(_ plan: MCPImportPlan) -> [String] {
+        plan.servers.map { server in
+            let runs: String
+            if let remote = server.remote {
+                runs = MCPRedaction.url(remote.url.absoluteString).display
+            } else {
+                let shown = MCPCommandLine.masked(command: server.command, args: server.args)
+                runs = ([shown.command] + shown.args).joined(separator: " ")
+            }
+            let tools = server.tools.ask.isEmpty && server.tools.allow == ["*"] ? "every tool allowed" : "tools still ask"
+            return "\(MCPReview.reviewField(server.name))  \(MCPReview.reviewField(runs)) · \(tools)"
+        }
     }
 
     /// The user's servers rv's inventory finds, and for Pi its own
@@ -228,7 +262,7 @@ enum BoxMCPPickup {
     }
 
     private static func dim(_ palette: Palette, _ text: String) -> String {
-        palette.colorsEnabled ? "\(palette.muted)\(text)\(palette.reset)" : text
+        Ink(palette).detail(text)
     }
 
     static func readDeclined(_ url: URL) -> Set<String> {

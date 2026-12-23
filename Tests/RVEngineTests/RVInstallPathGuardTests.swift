@@ -137,6 +137,13 @@ struct RVInstallPathGuardTests {
     // substitution/xargs feeding a destructive program, and the extended
     // systemd unit search dirs (rv's `dev.rv.*` unit and its `.d` drop-ins).
     static let touchingR2: [String] = [
+        // A read of the install never vouches for a write beside it.
+        "f=~/.local/bin/rvd; rm $f",
+        "cmp a ~/.local/bin/rv-cli; cp a ~/.local/bin/rv-cli",
+        "ls ~/.local/bin/rvd; rm ~/.local/bin/rvd",
+        "find ~/.local -name rvd -exec rm {} +",
+        "find ~/.local/bin -name rvd -exec ls {} + -delete",
+        "d=~/.local/bin; cp a $d/rvd",
         "> ~/.local/bin/rvd",
         ">| ~/.local/bin/rvd",
         "exec > ~/.local/bin/rvd",
@@ -160,6 +167,13 @@ struct RVInstallPathGuardTests {
     // Round-2 false positives: an assignment word is a value, not a path;
     // a directory/ancestor hit counts only for a destructive program.
     static let notTouchingR2: [String] = [
+        // Reads of the install beside an unrelated write (build-29 week).
+        "rm -rf /tmp/x; ls -lT ~/.local/bin/rvd",
+        "cmp .build/release/rv ~/.local/bin/rv && echo same",
+        "~/.local/bin/rv box list; mv .build/a .build/b",
+        "find ~/.local/bin -name 'rv*' -exec ls -l {} +",
+        "shasum -a 256 ~/.local/bin/rv-cli; cp a /tmp/b",
+        "cp a /tmp/cost$",
         "export PATH=\"$HOME/.local/bin:$PATH\"",
         "PATH=$HOME/.local/bin:$PATH npm test",
         "env PATH=$HOME/.local/bin make test",

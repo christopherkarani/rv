@@ -29,16 +29,16 @@ struct TermRevealTests {
         ], now: Self.now, calendar: Self.calendar)
         #expect(state.animating)
         var page = Self.at(&state, 0)
-        #expect(page.contains { $0.contains("› ") && $0.contains("a.example") })
+        #expect(page.contains { $0.contains("reached a.example") })
         #expect(!page.contains { $0.contains("b.example") })
         page = Self.at(&state, TermReveal.gap)
         #expect(page.contains { $0.contains("b.example") })
         #expect(!page.contains { $0.contains("c.example") })
         page = Self.at(&state, TermReveal.gap * 2)
         #expect(page.contains { $0.contains("c.example") })
-        // Lit for its moment, then settled: the › goes, the frames stop.
+        // Lit for its moment, then settled: the frames stop.
         page = Self.at(&state, TermReveal.gap * 2 + TermReveal.lit + 0.1)
-        #expect(!page.contains { $0.contains("› ") })
+        #expect(page.contains { $0.contains("reached c.example") })
         #expect(!state.reveal.moving(now: state.now))
     }
 
@@ -102,10 +102,11 @@ struct TermQuietTurnTests {
         #expect(state.runs.first?.status == .working)
     }
 
-    @Test func wideGlanceShowsTheRunsWallUnderItsSteps() {
+    @Test func wideGlanceShowsWhatLeftTheBoxOnTheCard() {
         let state = TermRunTests.busyRun()
         let lines = TermRunTests.text(state, width: 130, height: 34)
-        #expect(lines.contains { $0.contains("│ Wall  what crossed the box wall") })
+        // No side pane: the card's newest steps are what left the box.
+        #expect(!lines.contains { $0.contains("│") || $0.contains("Wall") })
         #expect(lines.contains { $0.contains("registry.npmjs.org") })
         #expect(lines.contains { $0.contains("OPENAI_API_KEY") })
     }
@@ -115,12 +116,14 @@ struct TermQuietTurnTests {
 struct TermActivityTests {
     @Test func theExampleLineKeepsItsKeyAt80Columns() {
         var state = TermScreenTests.watchingDay()
-        state.absorb(decisions: [TermScreenTests.decision(-30, "cd ~/CodingProjects/.rv-wave1/rv-term-box-combined && swift build -c release --product rv")],
+        state.absorb(decisions: [TermScreenTests.decision(-3, "cd ~/CodingProjects/.rv-wave1/rv-term-box-combined && swift build -c release --product rv")],
                      now: TermScreenTests.now, calendar: TermScreenTests.calendar)
-        state.absorb(audit: [TermScreenTests.observed(-30, "core.fs:redirect-truncate-dynamic-path")],
+        state.absorb(audit: [TermScreenTests.observed(-3, "core.fs:mv-dynamic-path")],
                      now: TermScreenTests.now, calendar: TermScreenTests.calendar)
         let lines = TermScreenTests.text(state)
-        #expect(lines.contains { $0.contains("latest 07:59") && $0.hasSuffix("w why") })
+        // The headline names the newest would-stop, with its key, at 80.
+        #expect(lines.contains { $0.contains("◐ rv would have stopped claude.") })
+        #expect(lines.contains { $0.contains("cd ~/CodingProjects") && $0.hasSuffix("⏎ why") })
         #expect(lines.allSatisfy { $0.count <= 80 })
     }
 }

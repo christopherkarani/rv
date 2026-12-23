@@ -56,7 +56,9 @@ enum AllowOnceLedger {
                 ruleID: ruleID,
                 createdAt: now,
                 expiresAt: now.addingTimeInterval(ttl),
-                payloadDigest: payloadDigest.map(ContentPayloadDigest.init(rawValue:)),
+                // Every caller passes a ContentPayloadDigest's own rawValue
+                // (AllowOnceStore); tests pass short stand-ins.
+                payloadDigest: payloadDigest.map(ContentPayloadDigest.init(unchecked:)),
                 invocationDisplay: invocationDisplay
             )
         )

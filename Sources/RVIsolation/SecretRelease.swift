@@ -62,6 +62,11 @@ public enum SecretRefusal: Error, Sendable, Equatable {
     }
 }
 
+extension SecretRefusal {
+    /// Why a launch goes without, in a person's words.
+    package var launchMessage: String { SecretLaunchBroker.leaseError(self).message }
+}
+
 /// The one place that decides whether a secret leaves the host's providers,
 /// for which target, and in what shape.
 ///

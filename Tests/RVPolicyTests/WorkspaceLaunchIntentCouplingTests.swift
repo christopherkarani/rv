@@ -21,7 +21,7 @@ struct WorkspaceLaunchIntentCouplingTests {
         credentialBindings: [String] = []
     ) -> AgentDefinition {
         AgentDefinition(
-            id: AgentDefinitionID(rawValue: id),
+            id: AgentDefinitionID(unchecked: id),
             displayName: "Trusted agent",
             blurb: "",
             executableRequirement: requirement,
@@ -65,7 +65,7 @@ struct WorkspaceLaunchIntentCouplingTests {
 
     @Test func namedSelectionOutputBuildsIdenticalIntent() throws {
         let selected = try AgentLaunchSelection.resolveNamed(
-            id: AgentDefinitionID(rawValue: "trusted-agent"),
+            id: AgentDefinitionID(unchecked: "trusted-agent"),
             definitions: set(definition()),
             project: project
         ).get()
@@ -204,7 +204,7 @@ struct WorkspaceLaunchIntentCouplingTests {
             expectedContentDigestSHA256: String(repeating: "ab", count: 32)
         ))
         #expect(AgentLaunchSelection.resolveNamed(
-            id: AgentDefinitionID(rawValue: "trusted-agent"),
+            id: AgentDefinitionID(unchecked: "trusted-agent"),
             definitions: set(pinned),
             project: project
         ) == .failure(.unsupportedExecutableRequirement))
@@ -224,7 +224,7 @@ struct WorkspaceLaunchIntentCouplingTests {
     @Test func credentialBearingShapesAreRejectedByBoth() throws {
         let bound = definition(credentialBindings: ["token"])
         #expect(AgentLaunchSelection.resolveNamed(
-            id: AgentDefinitionID(rawValue: "trusted-agent"),
+            id: AgentDefinitionID(unchecked: "trusted-agent"),
             definitions: set(bound),
             project: project
         ) == .failure(.credentialIntegrationDeferred))

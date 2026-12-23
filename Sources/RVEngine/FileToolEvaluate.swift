@@ -24,12 +24,26 @@ public func evaluateFileTool(
     guard let hit = secretPaths.filePathHit(path) else {
         return EvaluationResult(outcome: .plain, matchingView: matchingView)
     }
+    if action.kind == .read, readsOnlyReadableRVConfig(path, hit: hit.rule, secretPaths: secretPaths) {
+        return EvaluationResult(outcome: .plain, matchingView: matchingView)
+    }
     return pinnedSecretDeny(
         pattern: hit.rule.pattern,
         matchedText: hit.spelling,
         matchingView: matchingView,
         catalogReason: hit.rule.reason
     )
+}
+
+/// A read of a file in rv's config folder that holds no key, token or
+/// login (`SecretPathGuard.isReadableRVLog`), as typed and as resolved:
+/// pack fix 1, Chris 21 Dec 2026. Edits and writes there still stop.
+private func readsOnlyReadableRVConfig(_ path: String, hit: SecretPathRule, secretPaths: SecretPathDecider) -> Bool {
+    guard hit.pattern == "home-rv-config", SecretPathGuard.isReadableRVLog(path) else { return false }
+    guard let resolved = secretPaths.resolution?.resolve(path), resolved != path, resolved.isEmpty == false else {
+        return true
+    }
+    return secretPaths.catalog.firstMatch(of: resolved) == nil || SecretPathGuard.isReadableRVLog(resolved)
 }
 
 private func pinnedSecretDeny(

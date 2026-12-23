@@ -21,7 +21,7 @@ private func denyResult(
     pattern: String = "reset-hard",
     reason: String = "git reset --hard destroys uncommitted changes. Use 'git stash' first."
 ) -> EvaluationResult {
-    let rule = RuleID(pack: PackID(rawValue: pack), pattern: pattern)
+    let rule = RuleID(pack: PackID(unchecked: pack), pattern: pattern)
     return EvaluationResult(
         outcome: .deny(
             Deny(ruleID: rule, reason: reason),
@@ -64,7 +64,7 @@ private func mediumAllow() -> EvaluationResult {
     let vm = try #require(denyViewModel(from: denyResult(reason: reason), command: resetHard))
     #expect(vm.fact == "git reset --hard destroys uncommitted changes")
     #expect(vm.packReason == reason)
-    #expect(vm.nextAction == "run it in Terminal, or rv unlock")
+    #expect(vm.nextAction == "if you meant it, run it yourself, in your terminal")
     #expect(vm.ruleID.rawValue == "core.git:reset-hard")
     #expect(vm.ruleID.slashDisplay == "core.git/reset-hard")
     #expect(vm.ruleDisplay == "core.git/reset-hard")
@@ -79,7 +79,7 @@ private func mediumAllow() -> EvaluationResult {
 @Test func explainViewModel_denyHasFactNext() {
     let vm = explainViewModel(from: denyResult(), command: resetHard)
     #expect(vm.fact == "git reset --hard destroys uncommitted changes")
-    #expect(vm.nextAction == "run it in Terminal, or rv unlock")
+    #expect(vm.nextAction == "if you meant it, run it yourself, in your terminal")
     #expect(vm.patternName == "reset-hard")
     #expect(vm.severity == .critical)
     #expect(vm.explanation == nil)
@@ -152,7 +152,7 @@ private func mediumAllow() -> EvaluationResult {
     )
     #expect(vm.deny == nil)
     #expect(vm.resultWord == "INCOMPLETE")
-    #expect(vm.reason == incompleteEvalSentence)
+    #expect(vm.reason == commandTooLargeSentence)
     #expect(vm.source == nil)
 }
 
@@ -305,7 +305,7 @@ private func mediumAllow() -> EvaluationResult {
         from: EvaluationResult(outcome: .indeterminate(.commandTooLarge)),
         command: resetHard
     )
-    #expect(vm.fact == incompleteEvalSentence)
+    #expect(vm.fact == commandTooLargeSentence)
 }
 
 @Test func explainStep_displayWordsAreTTYVoice() {

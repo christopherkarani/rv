@@ -18,12 +18,6 @@ package struct BoxCopySize: Equatable, Sendable {
     /// be read): `bytes` is then a lower bound.
     package var complete: Bool
 
-    package init(bytes: UInt64, files: Int, complete: Bool) {
-        self.bytes = bytes
-        self.files = files
-        self.complete = complete
-    }
-
     /// Names read before the size is taken as large enough to say.
     package static let maxNames = 400_000
 
@@ -114,7 +108,7 @@ package enum BoxLargeCopy {
 
     package static func warningLine(_ size: BoxCopySize) -> String {
         let amount = BoxPreflight.bytes(size.bytes) + (size.complete ? "" : " or more")
-        return "rv: this project is \(amount) to copy into its box, even without node_modules, .build, target "
+        return "This project is \(amount) to copy into its box, even without node_modules, .build, target "
             + "and other build folders; each start copies it, which takes a while and as much disk"
     }
 
@@ -141,7 +135,7 @@ package enum BoxLargeCopy {
     /// Best effort: a record that can't be written only means asking again.
     package static func recordAccepted(_ size: BoxCopySize, configDirectory: URL, project: String) {
         guard let path = recordPath(configDirectory: configDirectory, project: project) else { return }
-        let folder = (path as NSString).deletingLastPathComponent
+        let folder = PathText.deletingLastComponent(path)
         guard (try? FileManager.default.createDirectory(
             atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
         else { return }

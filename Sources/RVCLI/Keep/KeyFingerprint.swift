@@ -29,6 +29,8 @@ struct KeyProbe: Sendable, Equatable {
     var credential: Credential
     /// Headers the provider needs beside the key (`anthropic-version`).
     var fixedHeaders: [String: String] = [:]
+    /// What it answers a key it doesn't take with, besides 401.
+    var rejects: Set<Int> = []
 
     /// `https://<host><path>`, or nil if the pair is not a URL.
     var url: URL? {

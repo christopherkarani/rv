@@ -68,13 +68,16 @@ struct LogRendererTests {
     func runsTable() {
         let model = Self.withRuns()
         #expect(model.runs.map(\.shortID) == ["3f2a9", "9f2e0"])
-        let plain = LogRenderer().render(LogFrame(model: model, columns: 80, seconds: 0.024), palette: colorOffPalette)
+        let plain = LogRenderer().render(LogFrame(model: model, columns: 80, seconds: 0.4), palette: colorOffPalette)
         #expect(plain.joined(separator: "\n") == Self.runsGolden)
+        // Work under 100 ms shows no time: never `[24ms]`.
+        let quick = LogRenderer().render(LogFrame(model: model, columns: 80, seconds: 0.024), palette: colorOffPalette)
+        #expect(quick[0] == "> 2 runs and 1 row with no run on this Mac, today")
         Self.expectFits(LogRenderer().render(LogFrame(model: model, columns: 60), palette: colorOffPalette), 60)
     }
 
     static let runsGolden = """
-        > 2 runs and 1 row with no run on this Mac, today [24ms]
+        > 2 runs and 1 row with no run on this Mac, today [0.4s]
 
           run     agent    age   stopped
           3f2a9   claude   28m   1 ◐ 1
@@ -92,8 +95,8 @@ struct LogRendererTests {
     func runsInk() {
         let palette = Palette(for: ColorCapability(colorsEnabled: true))
         let ink = Ink(palette)
-        let painted = LogRenderer().render(LogFrame(model: Self.withRuns(), columns: 80, seconds: 0.024), palette: palette)
-        #expect(painted[0] == ink.detail(">") + " 2 runs and 1 row with no run on this Mac, today " + ink.detail("[24ms]"))
+        let painted = LogRenderer().render(LogFrame(model: Self.withRuns(), columns: 80, seconds: 0.4), palette: palette)
+        #expect(painted[0] == ink.detail(">") + " 2 runs and 1 row with no run on this Mac, today " + ink.detail("[0.4s]"))
         #expect(painted.contains("  " + ink.detail("run     agent    age   stopped")))
         #expect(painted.contains("  3f2a9   claude   28m   " + ink.bad("1") + " " + ink.warn("◐ 1")))
         #expect(painted.contains { $0.hasSuffix(ink.command("rv log 3f2a9") + "  · your week: " + ink.command("rv log week")) })

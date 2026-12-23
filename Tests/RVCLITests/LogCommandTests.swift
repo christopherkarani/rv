@@ -386,13 +386,15 @@ struct LogCommandTests {
         #expect(parsed.runID == "cc8a1" && parsed.all)
     }
 
-    @Test("the read's time is shown grey in brackets when asked for")
+    @Test("the read's time is shown grey in brackets when asked for, and only from 100 ms")
     func timed() throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         let text = try LogRun.output(home: home, query: LogQuery(), json: false, palette: colorOffPalette,
                                      columns: 80, now: Self.now, calendar: Self.utc, timed: true)
-        #expect(text.wholeMatch(of: /> Nothing stopped, nothing would stop in the last 7 days\. \[\d+(ms|\.\ds)\]\n/) != nil)
+        // A quick read shows no time (never `[3ms]`); a slow one shows `[0.4s]`.
+        #expect(text.wholeMatch(of: /> Nothing stopped, nothing would stop in the last 7 days\.( \[\d+(\.\d)?s\])?\n/) != nil)
+        #expect(text.contains("ms]") == false)
     }
 
     static let runGolden = """
@@ -414,8 +416,8 @@ struct LogCommandTests {
         let parts = rule.split(separator: ":")
         return DenialLedgerRecord(
             timestamp: at, host: .hook(.claude), tool: .bash,
-            ruleID: RuleID(pack: PackID(rawValue: String(parts[0])), pattern: String(parts[1])),
-            category: .pack(PackID(rawValue: String(parts[0]))), path: "", observed: observed, session: "cc8a1", id: id
+            ruleID: RuleID(pack: PackID(unchecked: String(parts[0])), pattern: String(parts[1])),
+            category: .pack(PackID(unchecked: String(parts[0]))), path: "", observed: observed, session: "cc8a1", id: id
         )
     }
 
@@ -444,6 +446,11 @@ struct LogCommandTests {
         #expect(entries.count == 2)
         #expect(entries.map(\.command) == ["git reset --hard", "make"])
         #expect(entries.map(\.code) == ["a7c-835", "a7c-835"])
+        // `rv status` counts rows and shows no command, so none is redacted
+        // for it (a week of them took it many seconds, 22 Dec 2026).
+        let counted = LogSources.entries(ledger: ledger, decisions: decisions, home: nil, commands: false)
+        #expect(counted.map(\.command) == [nil, nil])
+        #expect(counted.map(\.rule) == entries.map(\.rule))
     }
 
     @Test("two would-stops a moment apart keep their own commands, whatever the ledger's times say")

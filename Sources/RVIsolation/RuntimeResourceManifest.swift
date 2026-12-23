@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVFileStore
 import RVDomain
 
 /// A credential-selection tag derived from a trusted agent definition.
@@ -72,7 +73,7 @@ struct RuntimeResourceManifest: Sendable, Equatable {
                 guard let agent, filter.contains(agent) else { continue }
             }
             let destination = "\(privateHome)/\(credential.destination)"
-            let parent = (destination as NSString).deletingLastPathComponent
+            let parent = PathText.deletingLastComponent(destination)
             guard makeDirectory(parent), copyCredential(credential.source, to: destination) else {
                 return .failure(.credential(destination: credential.destination))
             }
@@ -106,7 +107,7 @@ struct RuntimeResourceManifest: Sendable, Equatable {
     func removeReportingFailure() {
         guard case .failure(let error) = remove() else { return }
         FileHandle.standardError.write(Data(
-            "rv: \(error.detail) left credential copies at \(privateHome)\n".utf8
+            "rv could not clean up (\(error.detail)), so credential copies are left at \(privateHome)\n".utf8
         ))
     }
 
@@ -194,36 +195,17 @@ struct RuntimeResourceManifest: Sendable, Equatable {
         }
         guard output >= 0 else { return false }
         defer { close(output) }
-        var buffer = [UInt8](repeating: 0, count: 16_384)
-        var copied = 0
-        while true {
-            let count = buffer.withUnsafeMutableBytes { raw in read(input, raw.baseAddress, raw.count) }
-            if count == 0 { return true }
-            if count < 0 {
-                if errno == EINTR { continue }
-                return false
-            }
-            copied += count
-            if copied > 1_048_576 { return false }
-            var written = 0
-            while written < count {
-                let result = buffer.withUnsafeBytes { raw in
-                    write(output, raw.baseAddress?.advanced(by: written), count - written)
-                }
-                if result < 0 {
-                    if errno == EINTR { continue }
-                    return false
-                }
-                if result == 0 { return false }
-                written += result
-            }
-        }
+        if case .copied = copyAll(from: input, to: output, limit: 1_048_576) { return true }
+        return false
     }
 }
 
 /// Which policy grant broke staging. The detail names the
 /// operator-authored item only, never host paths or errno text.
-enum ResourceStagingError: Error, Sendable, Equatable {
+enum ResourceStagingError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `detail`, never the case name.
+    var description: String { detail }
+
     case privateHome
     case executableLink(name: String)
     case credential(destination: String)
@@ -245,7 +227,7 @@ enum ResourceStagingError: Error, Sendable, Equatable {
         case .credential(let destination):
             "credential '\(destination)'"
         case .writeTree(let path):
-            "workspace directory '\((path as NSString).lastPathComponent)'"
+            "workspace directory '\(PathText.lastComponent(path))'"
         case .keychain(let env):
             "keychain '\(env)'"
         case .cleanup:

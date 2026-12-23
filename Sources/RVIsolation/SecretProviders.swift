@@ -39,7 +39,10 @@ public struct SecretValue: Sendable, Equatable, CustomStringConvertible, CustomD
     public var customMirror: Mirror { Mirror(self, children: []) }
 }
 
-public enum SecretResolutionError: Error, Sendable, Equatable {
+public enum SecretResolutionError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case notFound(String)
     case providerUnavailable(String)
     case failed(String)
@@ -360,7 +363,7 @@ enum SecretCommandProviders {
                 return false
             }
             if current == "/" { return true }
-            current = (current as NSString).deletingLastPathComponent
+            current = PathText.deletingLastComponent(current)
             if current.isEmpty { return false }
         }
     }

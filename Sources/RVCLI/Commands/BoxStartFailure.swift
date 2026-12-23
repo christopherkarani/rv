@@ -175,19 +175,91 @@ enum BoxStartFailure {
         if let staleHostPID, mayBeTrust(trimmed) { return staleHost(pid: staleHostPID) }
         if hostTrustReason != nil, mayBeTrust(trimmed) { return trustPin }
         if let secret = secretRefusal(trimmed) { return secret }
-        if trimmed.hasPrefix("invalid workspace request"), trimmed.contains("seatbeltNotEstablished") {
-            return notReadyInTime
-        }
+        if neverCheckedIn(trimmed) { return notReadyInTime }
         if let entry = entries.first(where: { trimmed.hasPrefix($0.prefix) }) { return entry.refusal }
         return fallback
     }
 
+    /// A fixed code for `message`, for analytics (`box_start`'s
+    /// `failure`): which of rv's own known host words it starts with,
+    /// spelled with underscores, or `secret`, `not_ready_in_time`,
+    /// `other`. Never the message itself, which can name a key or a path.
+    static func code(_ message: String) -> String {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if secretRefusal(trimmed) != nil { return "secret" }
+        if neverCheckedIn(trimmed) { return "not_ready_in_time" }
+        guard let entry = entries.first(where: { trimmed.hasPrefix($0.prefix) }) else { return "other" }
+        return String(entry.prefix.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "_" })
+            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+    }
+
+    /// A box that stopped while starting and left its reason
+    /// (``BoxStartFailureNote``): plain words on the first line, the box's
+    /// own words on the next, and a fresh start as the fix.
+    static func stoppedWhileStarting(_ reason: String) -> (refusal: BoxRefusal, detail: String) {
+        if reason.contains("did not answer on") { return (notReadyInTime, "") }
+        return (BoxRefusal(why: "The box stopped while it was starting.", fix: "start it again: rv box"),
+         "  box said: \(DisplayedText.field(reason))\n")
+    }
+
+    /// The box helper's own last words when it quit while the box was
+    /// starting (`workspace host failed: …`, ``WorkspaceHostSaid``), as a
+    /// detail line; nil for any other message.
+    static func helperSaid(_ message: String) -> String? {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A helper that refused this start (22 Dec 2026: Pantaa_Website
+        // showed only "did not understand this start") says what it could
+        // not do, too.
+        guard let prefix = ["workspace host failed: ", "invalid workspace request: "]
+            .first(where: { trimmed.hasPrefix($0) }) else { return nil }
+        let said = String(trimmed.dropFirst(prefix.count))
+        guard said.isEmpty == false else { return nil }
+        return "  box helper said: \(DisplayedText.field(said))\n"
+    }
+
+    /// Whether `message` is the host's word for a box that never checked
+    /// in: the case a note from the box explains.
+    static func neverCheckedIn(_ message: String) -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("invalid workspace request") && trimmed.contains("seatbeltNotEstablished")
+    }
+
     /// The box's own start never checked in with the helper
-    /// (`apply(seatbeltNotEstablished)`): on a Mac busy with other work the
-    /// box can miss its moment. Nothing is wrong with rv, so the fix is to
-    /// start again, not `rv doctor`.
+    /// (`apply(seatbeltNotEstablished)`) and left no reason, or its
+    /// holder never answered: on a Mac busy with other work the box can
+    /// miss its moment, so the fix is to start again, not `rv doctor`.
+    /// It does not claim the Mac was busy: on 21 Dec that guess was wrong.
+    /// A start into a box that already runs agents never checked in
+    /// (22 Dec 2026, Pantaa_Website: a Claude whose window was gone kept
+    /// both of the box's CPUs busy for an hour, and every new start for
+    /// the folder gave up after 45 s as "did not understand this start").
+    static func couldNotJoin(_ message: String) -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return neverCheckedIn(trimmed)
+            || (trimmed.hasPrefix("invalid workspace request") && trimmed.hasSuffix("IsolationApplyError.cancelled)"))
+    }
+
+    /// Why a start couldn't join its folder's box: the agents already in
+    /// it, those whose window is gone first. Nil when there are none.
+    static func busyBox(windowless: [String], elsewhere: [(agent: String, tty: String?)]) -> BoxRefusal? {
+        func named(_ agents: [String]) -> String {
+            let unique = agents.reduce(into: [String]()) { if $0.contains($1) == false { $0.append($1) } }
+            return unique.map(DisplayedText.field).joined(separator: " and ")
+        }
+        if windowless.isEmpty == false {
+            return BoxRefusal(
+                why: "This folder's box still runs \(named(windowless)) from a window that's gone, so this start couldn't get in.",
+                fix: "end it, its work lands: rv box done")
+        }
+        guard let first = elsewhere.first else { return nil }
+        let place = first.tty.map { " in \(DisplayedText.field($0))" } ?? ""
+        return BoxRefusal(
+            why: "This folder's box is busy with \(named(elsewhere.map(\.agent)))\(place), so this start couldn't get in.",
+            fix: "start it again in a moment, or end that one: rv box done")
+    }
+
     static let notReadyInTime = BoxRefusal(
-        why: "The box didn't get going in time, likely because your Mac was busy.",
+        why: "The box didn't get going in time.",
         fix: "start it again: rv box")
 
     static let outdatedProfile = BoxRefusal(

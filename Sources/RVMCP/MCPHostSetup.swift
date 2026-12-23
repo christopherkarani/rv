@@ -410,7 +410,10 @@ public struct MCPSetupResult: Sendable, Equatable {
     public var backups: [String] = []
 }
 
-public indirect enum MCPSetupError: Error, Sendable, Equatable {
+public indirect enum MCPSetupError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case unreadable(String)
     case hasComments(String)
     case writeFailed(String)
@@ -548,7 +551,8 @@ public enum MCPHostSetup {
     /// Whether the leaf itself is a link; links in parent directories are fine.
     static func isSymbolicLink(_ url: URL) -> Bool {
         var info = stat()
-        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
+        // unsafe: lstat gets the path as a C string and a pointer to the local `info`.
+        return unsafe lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
     }
 
     /// Temp file + rename in the same directory, keeping the original mode.
@@ -563,7 +567,9 @@ public enum MCPHostSetup {
     ) -> Bool {
         guard isSymbolicLink(url) == false else { return false }
         var info = stat()
-        let mode = lstat(url.path, &info) == 0 ? info.st_mode & 0o777 : 0o600
+        // unsafe: lstat/rename/unlink get paths as C strings that live for the call, and lstat the local
+        // `info`.
+        let mode = unsafe lstat(url.path, &info) == 0 ? info.st_mode & 0o777 : 0o600
         let backup: String?
         do {
             backup = try ConfigBackup.preserve(url.path, before: data, directory: backupDirectory)
@@ -572,13 +578,19 @@ public enum MCPHostSetup {
         }
         let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).rv-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: mode]),
-            rename(temporary.path, url.path) == 0
+            unsafe rename(temporary.path, url.path) == 0
         else {
-            unlink(temporary.path)
+            unsafe unlink(temporary.path)
             return false
         }
         if let backup { backups.append(backup) }
         return true
+    }
+
+    /// The entries rv points at its gateway now (`mcp-setup.json`), for
+    /// uninstall's count and its give-back step.
+    public static func adoptedRecords(configDirectory: URL) -> [MCPSetupRecord] {
+        loadManifest(configDirectory)
     }
 
     public static func backupDirectory(_ configDirectory: URL) -> String {

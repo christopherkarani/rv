@@ -2,22 +2,11 @@ import Foundation
 import RVAnalytics
 import RVDomain
 import RVEngine
-import RVHistory
+@_spi(OwnerCheck) import RVHistory
 import RVHooks
 import RVIPC
 import RVPacks
 import RVPolicy
-
-/// One IPC frame plus whether this connection's handshake is now accepted.
-public struct IncomingReply: Sendable, Equatable {
-    public var frame: Data
-    public var handshakeAccepted: Bool
-
-    public init(frame: Data, handshakeAccepted: Bool) {
-        self.frame = frame
-        self.handshakeAccepted = handshakeAccepted
-    }
-}
 
 public actor ServiceRuntime {
     public let corePacksReady: Bool
@@ -42,6 +31,8 @@ public actor ServiceRuntime {
     let clock: @Sendable () -> Date
     /// Every hook decision, for `rv term` (`DecisionLog`). Nil outside rvd.
     private let decisionLog: DecisionLogRecorder?
+    /// The budget stop (`rv usage`), over every hook call but rv's own proofs.
+    private let spendGate: SpendGate?
     private let pendingApprovals: (any PendingApprovalCoordinating)?
     private let approvals: ApprovalRuntime
     /// Operator launch ceremonies (proposal → review → permit). Shared with
@@ -172,6 +163,7 @@ public actor ServiceRuntime {
         // rvd only (`RVDProcess`): tests and in-process runtimes never
         // write the decision log.
         self.decisionLog = recordsDecisions ? DecisionLogRecorder.live(home: resolvedHome, clock: clock) : nil
+        self.spendGate = SpendGate.live(home: resolvedHome)
         self.pendingApprovals = Self.resolvePendingApprovals(
             pendingApprovals,
             home: resolvedHome
@@ -374,7 +366,8 @@ public actor ServiceRuntime {
         case .evaluate(let params):
             result = .evaluate(await evaluate(params.request, cwd: params.cwd))
         case .hookEvaluate(let params):
-            let deadline = HookDeadline(receivedAt: receivedAt ?? .now, budget: hookBudget)
+            let deadline = HookDeadline(
+                receivedAt: receivedAt ?? .now, budget: ObserveAll.hookBudget(hookBudget, home: configHome))
             switch await makeHookEvaluateResult(params, deadline: deadline) {
             case .success(let reply): result = .hookEvaluate(reply)
             case .failure(let error): result = .error(error)
@@ -528,8 +521,6 @@ public actor ServiceRuntime {
     /// checks a password (Linux, where socket peers carry no role), the
     /// owner's password in the request is the authority, for a decline too
     /// (`LoosenProposalService.decide`).
-    /// What rvd's prompt puts before a `confirmOwnerAction` summary.
-    package static let ownerActionPromptPrefix = "an rv command asks: "
 
     package static func raisesOwnerPrompt(
         context: AuthenticatedRequestContext, rvdPromptsItself: Bool, callers: OwnerPromptCallers
@@ -582,10 +573,14 @@ public actor ServiceRuntime {
         guard summary.isEmpty == false,
               summary.unicodeScalars.count <= ConfirmOwnerActionParams.maxSummaryBytes
         else { return .error(.authorizationDenied) }
-        // The caller wrote these words, so rvd's prompt says so: the owner
-        // reads them as a request, never as rvd's own statement.
-        let verdict = await ownerPresence.confirm(
-            Self.ownerActionPromptPrefix + summary, proof: params.proof, context: context)
+        // macOS writes "rvd is trying to …" before the reason, so the sheet
+        // gets the CLI's short phrase for this action (it names the target;
+        // the CLI printed the whole summary above it). Only rv's own CLI
+        // can raise this prompt (`raisesOwnerPrompt`). A phrase that is
+        // empty or too long falls back to the whole summary, never a cut.
+        let sheet = params.sheet.map(DisplayedText.approvalField)
+            .flatMap { $0.isEmpty || $0.count > ConfirmOwnerActionParams.maxSheetCharacters ? nil : $0 }
+        let verdict = await ownerPresence.confirm(sheet ?? summary, proof: params.proof, context: context)
         let reply: ConfirmOwnerActionReply
         switch verdict {
         case .approved:
@@ -710,7 +705,8 @@ public actor ServiceRuntime {
         }
         let now = clock()
         // `--always`: the exception first; one rvd could not write plants nothing.
-        let saved = always.map { AlwaysAllowRedeem.save($0, directory: allowOnce.baseDirectory, now: now) }
+        let owner = ChangeAuthority.owner(OwnerApproval(checked: AlwaysAllowRedeem.authorization))
+        let saved = always.map { AlwaysAllowRedeem.save($0, directory: allowOnce.baseDirectory, now: now, by: owner) }
         if case .some(nil) = saved { return alwaysRefusal(.notSaved) }
         switch await grants.plant(
             fingerprint: params.fingerprint,
@@ -867,11 +863,11 @@ public actor ServiceRuntime {
             let call = DecisionCall()
             // rv's own proof call (`HookProofGate`): the same decision, out of the records.
             let quiet = HookProofGate.isQuiet(host: params.host, stdin: params.stdin, home: configHome, now: clock())
-            let world = HookProofGate.quieting(HookEvaluateWorld.live(
+            let world = HookEvaluateWorld.spendGated(HookProofGate.quieting(HookEvaluateWorld.live(
                 world: await hookReadyWorld(),
                 host: params.host, pending: pendingApprovals, clock: clock,
                 recordDecision: HookProofGate.recording(analyticsRecorder(), quiet: quiet), stdin: params.stdin
-            ), quiet: quiet)
+            ), quiet: quiet), gate: quiet ? nil : spendGate)
             let reply = try await HookProofGate.$quiet.withValue(quiet) {
                 try await DecisionCall.$current.withValue(call) { try await HookDoor.run(
                     host: params.host, stdin: params.stdin,
@@ -883,7 +879,9 @@ public actor ServiceRuntime {
             let probe = tap.capture?.logTag(probe: params.probe) == nil ? nil : params.probe
             if probe == nil { tap.publish(to: events, timedOut: deadline.requiresTimeoutReply, home: configHome) }
             // The decision log reads the same capture, also detached.
-            if let decisionLog, let capture = tap.capture {
+            // A proof call observe mode let run: its would-stop is rv
+            // checking itself, not an agent's, so it stays out of `rv log`.
+            if let decisionLog, let capture = tap.capture, quiet == false || call.wouldBe?.verdict != .denied {
                 decisionLog.record(capture, timedOut: deadline.requiresTimeoutReply, call: call, probe: probe)
             }
             return .success(reply)
@@ -940,7 +938,7 @@ public actor ServiceRuntime {
         let packs = compileSet.analyticsEnabledPackIDs
         let spool = hookLocalSpool
         return { result in
-            Self.recordAnalytics(result, analytics: analytics, enabledPackIDs: packs, spool: spool)
+            Self.recordAnalytics(result, analytics: analytics, enabledPackIDs: packs, spool: spool, agentCall: true)
         }
     }
 
@@ -966,7 +964,8 @@ public actor ServiceRuntime {
         _ result: EvaluationResult,
         analytics: AnalyticsCoordinator?,
         enabledPackIDs: [String],
-        spool: HookLocalSpoolDrainer?
+        spool: HookLocalSpoolDrainer?,
+        agentCall: Bool = false
     ) {
         spool?.request()
         guard let analytics else { return }
@@ -979,11 +978,26 @@ public actor ServiceRuntime {
         case .indeterminate:
             kind = .indeterminate
         }
+        // Only an agent's hook call counts as a first stop: `rv test` and
+        // `rv check` at a terminal are a person trying rv (doctor's and
+        // setup's proofs never reach here: `HookProofGate`).
+        let firstStopRule = agentCall && kind == .deny ? analyticsRuleLabel(result.outcome.explainRuleID) : nil
         Task {
             await analytics.recordDecision(kind)
             await analytics.noteEnabledPacks(enabledPackIDs)
             await analytics.flushDailyIfNeeded()
+            if let firstStopRule { await analytics.captureFirstStopIfNeeded(rule: firstStopRule) }
         }
+    }
+
+    /// A stop's rule as analytics may name it: a rule of rv's bundled packs
+    /// by its id (`core.git:reset-hard`); any other (the owner's custom
+    /// packs and rules, whose names they chose) as `other`.
+    static func analyticsRuleLabel(_ rule: RuleID?) -> String {
+        guard let rule, let index = try? PackLibraries.builtInIndex(),
+              index.packIDs.contains(rule.pack)
+        else { return "other" }
+        return rule.rawValue
     }
 
     private func explain(_ params: ExplainParams) async -> ExplainReply {
@@ -1037,14 +1051,13 @@ public actor ServiceRuntime {
     }
 
     private func setPackEnabled(_ params: SetPackEnabledParams) -> Result<SetPackEnabledReply, IPCError> {
-        guard configHome != nil else {
-            return .failure(.packEnableFailed)
-        }
+        guard configHome != nil else { return .failure(.packEnableFailed) }
         do {
             // The compile-set module's single mutation entry: config
             // write, catalog reload, and rebuild land together, so the
-            // next ready door already covers the change.
-            try compileSet.setPackEnabled(params.id, enabled: params.enabled)
+            // next ready door already covers the change. The request carries
+            // no owner check, so turning a pack off is refused at the write.
+            try compileSet.setPackEnabled(params.id, enabled: params.enabled, by: .notAsked)
             guard let updated = compileSet.catalog.records.first(where: { $0.id == params.id }) else {
                 return .failure(.packNotFound(params.id))
             }
@@ -1190,14 +1203,4 @@ public actor ServiceRuntime {
             return nil
         }
     }
-}
-
-private func uniqueEphemeralAllowOnceDirectory() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-allow-once-\(UUID().uuidString)", isDirectory: true)
-}
-
-private func uniqueEphemeralPendingDirectory() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-pending-\(UUID().uuidString)", isDirectory: true)
 }

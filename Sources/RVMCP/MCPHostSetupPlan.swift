@@ -65,7 +65,8 @@ extension MCPHostSetup {
         servers filter: Set<String>?,
         rvPath: String,
         aliases: [String: String] = [:],
-        oneEntry: Set<String>? = nil
+        oneEntry: Set<String>? = nil,
+        retired: Set<String> = []
     ) -> Result<MCPSetupPlan, MCPSetupError> {
         var report = MCPSetupResult()
         /// Evolving root per path: entries sharing a path (`~/.claude.json` user and
@@ -87,7 +88,8 @@ extension MCPHostSetup {
                 if let oneEntry, file.scope == .user {
                     switch oneEntryCodex(
                         text: String(decoding: data, as: UTF8.self), file: file, entries: entries, tables: tables,
-                        names: filter ?? [], configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path))
+                        names: filter ?? [], configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path),
+                        retired: retired)
                     {
                     case .failure(let error): return .failure(error)
                     case .success(nil): continue
@@ -140,7 +142,7 @@ extension MCPHostSetup {
                 report.changed += changed
                 order.append(path)
                 pending[path] = MCPSetupPlan.Write(path: file.path, data: Data(text.utf8), records: records, changed: changed)
-            case .json(let keyPath, _, let opencode):
+            case .json(let fileKeyPath, _, let opencode):
                 let path = file.path.path
                 let root: JSONValue
                 if let known = roots[path] {
@@ -152,10 +154,15 @@ extension MCPHostSetup {
                     root = parsed
                 }
                 roots[path] = root
+                // OpenCode 2 groups servers under `mcp.servers` (the inventory
+                // reads them there): rewrite them there, or they keep running
+                // around the gateway beside rv's entry.
+                let keyPath = opencode && value(at: fileKeyPath + ["servers"], in: root)?.objectValue != nil
+                    ? fileKeyPath + ["servers"] : fileKeyPath
                 if let oneEntry, file.scope == .user {
                     switch oneEntryJSON(
                         root: root, file: file, keyPath: keyPath, opencode: opencode, names: filter ?? [],
-                        configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path))
+                        configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path), retired: retired)
                     {
                     case .failure(let error): return .failure(error)
                     case .success(nil): continue

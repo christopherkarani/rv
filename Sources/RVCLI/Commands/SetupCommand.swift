@@ -84,7 +84,10 @@ struct Setup: AsyncParsableCommand {
             }
             let paths = OwnedPaths(home: env.home)
             let snapshot = try SetupRun.inspectInstallations(layout: paths, env: env)
-            CommandContext.writeStdout(SetupDryRun.text(snapshot: snapshot, paths: paths, force: force, observe: observe))
+            let palette = CeremonyCLI.appearance(json: false, robot: false, plain: plain, noColor: noColor).appearance.palette
+            CommandContext.writeStdout(SetupDryRun.text(
+                snapshot: snapshot, paths: paths, force: force, observe: observe,
+                ink: Ink(palette), width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
             return
         }
         // Step 8B P9: one-click install. `rv setup` only writes rv-owned
@@ -99,6 +102,7 @@ struct Setup: AsyncParsableCommand {
             plain: plain,
             noColor: noColor
         )
+        let fromInstall = SetupCeremonyKind.fromInstallEnvironment() != .setup
         let outcome = await setupOutcome(
             intent: SetupIntent(
                 kind: .install,
@@ -112,13 +116,15 @@ struct Setup: AsyncParsableCommand {
             ),
             clock: LiveSetupCeremonyClock(),
             write: CeremonyCLI.stdoutWriter(),
-            mcpHint: Setup.liveMCPHint
+            mcpHint: fromInstall ? { _ in nil } : Setup.liveMCPHint
         )
-        // At a terminal, a good setup ends with the keys step: the keys
+        // At a terminal, a good `rv setup` ends with the keys step: the keys
         // agents can read, by name, and one question. Robot and piped
-        // output, and an agent's run, never see it (`KeysGate`).
-        if outcome.exitCode == 0, json == false, robot == false, case .pretty(let palette) = resolved.appearance,
-            let home = CLIProcess.home()
+        // output, and an agent's run, never see it (`KeysGate`). An
+        // install asks nothing (bold pass B3): its screen ends on a
+        // `Found` line with `rv setup keys` instead.
+        if outcome.exitCode == 0, json == false, robot == false, fromInstall == false,
+            case .pretty(let palette) = resolved.appearance, let home = CLIProcess.home()
         {
             CeremonyCLI.write(outcome)
             _ = await SetupKeysRun.run(
@@ -182,7 +188,7 @@ struct Setup: AsyncParsableCommand {
             outcome.stderr += "\n"
         }
         let config = GuardConfig.read(home: home)
-        let text = if config.machineMode == .observe {
+        let text = if ObservingState.current(home: home).isMachineWide {
             SetupServiceWarning.observeText
         } else if let pause = config.activePause(at: Date()) {
             SetupServiceWarning.pausedText(until: pause.until)

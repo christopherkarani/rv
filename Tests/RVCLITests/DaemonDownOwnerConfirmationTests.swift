@@ -140,7 +140,7 @@ struct DaemonDownOwnerConfirmationTests {
 
     @Test func daemonDownNotice_saysWhy() {
         #expect(Confirmation.daemonDownNotice
-            == "rv: rvd is not running, so your password cannot be checked by rvd. Confirming locally instead.")
+            == "rvd is not running, so your password cannot be checked by rvd. Confirming locally instead.")
     }
 
     // MARK: CLIOwnerAuth entry point
@@ -151,7 +151,7 @@ struct DaemonDownOwnerConfirmationTests {
     ) async rethrows {
         var context = CLIProcess.Context(ownerAuthOutcome: ownerAuthOutcome)
         context.daemonDownConfirmation = recorder?.seams
-        try await CLIProcess.$context.withValue(context, operation: body)
+        try await CLIProcess.$context.withValue(context) { try await body() }
     }
 
     private func authenticate() async throws {

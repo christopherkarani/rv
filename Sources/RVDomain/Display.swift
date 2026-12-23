@@ -13,12 +13,46 @@ public let observeUnanalyzableSentence =
 public let budgetExhaustedSentence =
     "rv ran out of time checking this long or complex command, so it could not tell whether it is safe. Split it into smaller commands, or run it in Terminal."
 
-/// The sentence a person reads for an indeterminate verdict.
+/// Self-protection (`IndeterminateReason.selfProtection`): rv finished;
+/// the command changes rv itself, which only the owner may do.
+public let selfProtectionSentence =
+    "rv protects itself: agents can't change rv's own settings. Only you can, by typing it in your own terminal."
+
+/// `IndeterminateReason.commandTooLarge`: the command is past rv's size cap.
+public let commandTooLargeSentence =
+    "rv can't check a command this large, so it could not tell whether it is safe. Split it into smaller commands, or run it in Terminal."
+
+/// `IndeterminateReason.corePacksUnavailable`: rv's own rules did not load.
+public let corePacksUnavailableSentence =
+    "rv's core rules did not load, so it could not check this command. Run rv doctor to see why, or run it in Terminal."
+
+/// `IndeterminateReason.inlineProgramNeedsJudge`: a program written inside
+/// the command (python -c, node -e, awk, sed) that rv could not read.
+public let inlineProgramNeedsJudgeSentence =
+    "rv could not read the program written inside this command, which may start programs, delete files or read secrets. Run it in Terminal."
+
+/// `IndeterminateReason.packageScriptUnresolved`: a package runner (npm,
+/// pnpm, yarn, bun) whose scripts rv could not follow.
+public let packageScriptUnresolvedSentence =
+    "rv could not tell which package scripts this runs, because the command may change them first or rv can't find them. Run it in Terminal."
+
+/// `IndeterminateReason.unresolvedInvocation`: the program is not known
+/// from the command line (a variable, a shell function, eval, a git alias).
+public let unresolvedInvocationSentence =
+    "rv could not tell which program this command runs, because its name is only known when it runs. Run it in Terminal."
+
+/// The sentence a person reads for an indeterminate verdict: each reason
+/// has its own, so no verdict reads as an unexplained "could not finish".
 public func indeterminateSentence(_ reason: IndeterminateReason) -> String {
     switch reason {
+    case .selfProtection: selfProtectionSentence
     case .observeUnanalyzable: observeUnanalyzableSentence
     case .budgetExhausted: budgetExhaustedSentence
-    default: incompleteEvalSentence
+    case .commandTooLarge: commandTooLargeSentence
+    case .corePacksUnavailable: corePacksUnavailableSentence
+    case .inlineProgramNeedsJudge: inlineProgramNeedsJudgeSentence
+    case .packageScriptUnresolved: packageScriptUnresolvedSentence
+    case .unresolvedInvocation: unresolvedInvocationSentence
     }
 }
 

@@ -1,1 +1,1 @@
-{"decision":"deny","reason":"✕ Stopped   (rv.hook/unreadable)\nwhy     rv could not read this hook request\nwho     ask your user to run  rv doctor","next":"ask your user to run  rv doctor"}
+{"decision":"deny","reason":"✕ rv stopped this · rv couldn't read this request, so nothing ran\nDon't retry it yet. Ask your user to run  rv doctor.","next":"rv doctor  finds and fixes it"}

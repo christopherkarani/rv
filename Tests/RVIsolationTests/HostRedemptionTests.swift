@@ -7,6 +7,7 @@ import Synchronization
 import Testing
 @testable import RVIsolation
 @testable import RVPolicy
+@testable import RVIsolationCore
 
 private func redeemSupervisor(_ tree: ContainmentTree) throws -> WorkspaceSessionSupervisor {
     try WorkspaceSessionSupervisor.open(
@@ -25,7 +26,7 @@ private func redeemDefinition(
     environment: [RuntimeResourceProfile.Environment] = []
 ) -> AgentDefinition {
     AgentDefinition(
-        id: AgentDefinitionID(rawValue: id),
+        id: AgentDefinitionID(unchecked: id),
         displayName: "Redeem agent",
         blurb: "",
         executableRequirement: ExecutableRequirement(allowsUnsigned: true),
@@ -233,7 +234,7 @@ struct HostRedemptionTests {
             commit(digest: WorkspaceLaunchIntentDigest(
                 sha256Hex: String(repeating: "e", count: 64))),
             commit(kind: .launchCustom, definitionID: nil, revision: nil),
-            commit(definitionID: AgentDefinitionID(rawValue: "other-agent")),
+            commit(definitionID: AgentDefinitionID(unchecked: "other-agent")),
             commit(revision: otherRevision),
         ]
         for mutant in mutants {
@@ -278,14 +279,14 @@ struct HostRedemptionTests {
             authorizationID: UUID(), workspace: honest.workspace, host: honest.host,
             generation: honest.generation, preparedID: honest.preparedID,
             intentDigest: honest.intentDigest, kind: .launchAgent,
-            definitionID: AgentDefinitionID(rawValue: "redeem-agent"),
+            definitionID: AgentDefinitionID(unchecked: "redeem-agent"),
             definitionRevision: AgentDefinitionRevision(
                 digestHex: String(repeating: "d", count: 64)))
         let upgraded = HostRedemptionCommit(
             authorizationID: UUID(), workspace: honest.workspace, host: honest.host,
             generation: honest.generation, preparedID: honest.preparedID,
             intentDigest: honest.intentDigest, kind: .launchCustom,
-            definitionID: AgentDefinitionID(rawValue: "redeem-agent"),
+            definitionID: AgentDefinitionID(unchecked: "redeem-agent"),
             definitionRevision: AgentDefinitionRevision(
                 digestHex: String(repeating: "d", count: 64)))
         for mutant in [namedShaped, upgraded] {
@@ -960,7 +961,7 @@ struct HostRedemptionTests {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         let length = proc_pidpath(instance.groupLeader.pid, &buffer, UInt32(buffer.count))
         #expect(length > 0)
-        #expect(String(cString: buffer) == "/bin/sleep")
+        #expect(String(nulTerminated: buffer) == "/bin/sleep")
         try supervisor.cancel(runtime).get()
     }
 

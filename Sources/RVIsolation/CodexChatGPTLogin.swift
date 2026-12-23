@@ -117,7 +117,10 @@ public enum CodexChatGPTLogin {
         public var account: Account? { Account(accountID: accountID, planType: planType) }
     }
 
-    public enum ImportFailure: Error, Sendable, Equatable {
+    public enum ImportFailure: Error, Sendable, Equatable, CustomStringConvertible {
+        /// `"\(error)"` prints `message`, never the case name.
+        public var description: String { message }
+
         case notJSON
         case notChatGPT
         case missing(String)

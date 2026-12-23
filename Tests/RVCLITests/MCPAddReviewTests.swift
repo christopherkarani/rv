@@ -102,7 +102,7 @@ struct MCPAddReviewTests {
         let environment = fixture.environment()
         let report = MCPRun.report(
             environment, project: nil, configuration: try MCPRun.configuration(environment).get(), rvExecutable: "")
-        for shown in [MCPRun.listText(report, home: fixture.home), MCPRun.checkText(report, home: fixture.home)] {
+        for shown in [MCPRun.listText(report, home: fixture.home), MCPReview.checkText(report, home: fixture.home)] {
             #expect(shown.contains("hunter2pw") == false, "list/check: \(shown)")
         }
     }
@@ -147,7 +147,7 @@ struct MCPAddReviewTests {
             ✕ ~/.cursor/mcp.json changed since you confirmed; no host was rewritten
               already in mcp.json: github
               already in \(SecretKeychain.storeName): GITHUB_PERSONAL_ACCESS_TOKEN
-            → rv mcp add cursor
+            > rv mcp add cursor
             """)
         #expect(fixture.text(".cursor/mcp.json") == later)
     }
@@ -173,7 +173,7 @@ struct MCPAddReviewTests {
             Issue.record("add rewrote a file that changed after the owner confirmed it")
             return
         }
-        #expect(failure.message == "✕ ~/.cursor/mcp.json changed since you confirmed; nothing rewritten\n→ rv mcp add cursor")
+        #expect(failure.message == "✕ ~/.cursor/mcp.json changed since you confirmed; nothing rewritten\n> rv mcp add cursor")
         #expect(fixture.text(".cursor/mcp.json") == replacement)
         // Stopped before the import wrote anything.
         #expect(FileManager.default.fileExists(atPath: MCPAddTests.mcpJSON(fixture).path) == false)

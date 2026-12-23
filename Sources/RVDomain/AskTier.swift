@@ -4,11 +4,10 @@
 ///
 /// - `stop`: the deny stops on every agent, with a one-line unlock
 ///   (`rv allow-once`), as every ask did in rv 0.3.0.
-/// - `ask`: risky but often right. Where the agent has a prompt (Claude
-///   Code) the agent's own prompt asks. Where it has none (Codex, Cursor
-///   and the rest, Claude Code in bypass mode) it runs only after rv kept a
-///   way back (a copy, or the commit a deleted branch pointed at), and is
-///   logged as "would ask"; with no way back it stops.
+/// - `ask`: risky but often right. It runs only after rv kept a way back
+///   (a copy, or the commit a deleted branch pointed at), and is logged;
+///   with no way back it is a plain stop. No agent prompt is used
+///   (`AgentPrompt.of`).
 ///
 /// Unreadable commands, secrets, discards, force pushes and everything
 /// pinned are never `ask`.
@@ -24,7 +23,6 @@ public enum AskTier: Sendable, Equatable {
     static let askRules: Set<RuleID> = [
         RuleID(pack: .coreGit, pattern: "branch-force-delete"),
         RuleID(pack: .coreFilesystem, pattern: "mv-dynamic-path"),
-        RuleID(pack: .coreFilesystem, pattern: "redirect-truncate-dynamic-path"),
     ]
 
     public static func of(_ result: EvaluationResult) -> AskTier {
@@ -75,25 +73,14 @@ public enum AgentPrompt: Sendable, Equatable {
     /// and a plugin with no prompt send none, so nobody can be asked there.
     public static let opencodePromptUI = "ui"
 
-    /// The prompt `host` offers, from the permission mode it reported.
-    /// Pi reports through rv's own package: `piPromptUI` means the package
-    /// shows rv's ask inline (Allow once / Stop). OpenCode likewise, through
-    /// rv's plugin (`opencodePromptUI`).
+    /// The prompt rv uses for `host`. The free product asks no one: every
+    /// host is `.none`, so an ask-tier command runs only after rvd kept a
+    /// way back, and otherwise stops plainly, the same on every agent
+    /// (Claude Code, Cursor, Pi and OpenCode included). Asks come back
+    /// later as Teams approvals in Slack, not through an agent's prompt.
     public static func of(host: HookHost, permissionMode: String?) -> AgentPrompt {
-        switch host {
-        case .claude:
-            switch permissionMode {
-            case "bypassPermissions": return .none
-            case "dontAsk": return .refuses
-            default: return .native
-            }
-        case .pi:
-            return permissionMode == piPromptUI ? .native : .none
-        case .opencode:
-            return permissionMode == opencodePromptUI ? .native : .none
-        case .cursor, .grok, .openclaw, .hermes, .codex, .antigravity, .muse:
-            return .none
-        }
+        _ = (host, permissionMode)
+        return .none
     }
 }
 

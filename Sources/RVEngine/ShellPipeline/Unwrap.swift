@@ -120,7 +120,7 @@ extension ShellPipeline {
         layers: [WrapperKind],
         splitChains: Bool = true
     ) -> UnwrapOutcome {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = text.trimmed(.whitespacesAndNewlines)
         if trimmed.isEmpty {
             return .complete(
                 UnwrappedCommand(

@@ -132,8 +132,11 @@ struct RVDLoadTests {
         let sent = ContinuousClock.now
         let request = IPCRequest(method: .hookEvaluate(HookEvaluateParams(
             host: .claude, stdin: stdin, clientSemver: ProtocolVersion.serviceSemver)))
-        let response = await runtime.dispatch(request, context: peerHookContext(), receivedAt: sent)
-        let latency = ContinuousClock.now - sent
+        // Served as rvd's transports serve a frame: on its own lane.
+        let (response, answeredAt) = await servedOnALane {
+            await runtime.dispatch(request, context: peerHookContext(), receivedAt: sent)
+        }
+        let latency = answeredAt - sent
         let wakeLate = scheduled.map { max(.zero, sent - $0) } ?? .zero
         guard case .hookEvaluate(let reply) = response.result else {
             return Outcome(latency: latency, wakeLate: wakeLate, answered: false, detail: "\(response.result)")

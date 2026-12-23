@@ -234,7 +234,7 @@ func antigravityDecode_fileToolsAreFileDoor(_ tool: String, kind: FileToolKind) 
     )
     try assertAntigravityHonorPath(
         wire,
-        reason: hostDenyLine(command: command, deny: deny, kind: .ask(recorded: true))
+        reason: hostDenyLine(command: command, deny: deny)
     )
     #expect(HostNativeAsk.leftoverAskIsPermit == false)
     #expect(hasOwnerStep(wire.stdout))
@@ -281,7 +281,7 @@ private final class AntigravityEvaluateProbe: Sendable {
 
 @Test func antigravityHookWire_mandatoryHumanIsAskDeny() throws {
     let deny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     let result = EvaluationResult(

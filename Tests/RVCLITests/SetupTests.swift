@@ -69,6 +69,13 @@ func env(
 /// `/usr/bin/env ` on macOS (`AdapterCommand`), nothing elsewhere.
 let adapterLauncher = AdapterCommand.launchesThroughEnv ? AdapterCommand.envLauncher + " " : ""
 
+/// Claude's hook command, spelled out: rv first, Python only when rv has
+/// something to say or did not run.
+func claudeHookCommandText(rv: String, interpreter: String = "/usr/bin/python3", adapter: String) -> String {
+    "RV_BINARY=\(rv) \(adapterLauncher)\(rv) hook --host claude --adapter \(interpreter) \(adapter)"
+        + " || \(adapterLauncher)\(interpreter) -I -S \(adapter) \"$?\""
+}
+
 func makeExecutable(_ url: URL, contents: String = "#!/bin/sh\n") throws {
     try writeExecutableScript(at: url, source: contents)
 }
@@ -1005,10 +1012,11 @@ private func fixtureLoginHome() throws -> URL {
         let missing = home.appendingPathComponent("missing-rvd").path
         let outcome = SetupRun.setup(env(home: home, launchctl: launchctl, rvdPath: missing))
         #expect(outcome.exitCode == EX_UNAVAILABLE)
-        #expect(outcome.stderr == "rv setup failed: rvd not found at \(missing)\n"
-            + "no hooks were wired: rv wires agent hooks only once rvd answers\n"
-            + "fix: \(SetupRun.reinstallHint)\n"
-            + "then rerun rv setup to wire agent hooks\n")
+        #expect(outcome.stderr == "✕ rvd not found at \(missing).\n"
+            + "\n"
+            + "  No hooks were wired: rv wires agent hooks only once rvd answers.\n"
+            + "  Fix: \(SetupRun.reinstallHint).\n"
+            + "  Then rerun rv setup to wire agent hooks.\n")
         #expect(launchctl.bootstraps.isEmpty)
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
     }
@@ -1121,170 +1129,183 @@ private func fixtureLoginHome() throws -> URL {
             .adapterTemplateMissing(.pi),
             .setup,
             EX_DATAERR,
-            "rv setup failed: missing pi adapter template\n"
+            "✕ Missing pi adapter template.\n"
         ),
         (
             .launchAgentTemplateMissing,
             .setup,
             EX_DATAERR,
-            "rv setup failed: missing LaunchAgent template\n"
+            "✕ Missing LaunchAgent template.\n"
         ),
         (
             .systemdUnitTemplateMissing,
             .setup,
             EX_DATAERR,
-            "rv setup failed: missing systemd unit template\n"
+            "✕ Missing systemd unit template.\n"
         ),
         (
             .configDirectoryCreateFailed,
             .setup,
             EX_CANTCREAT,
-            "rv setup failed: unable to create config directory\n"
+            "✕ Unable to create config directory.\n"
         ),
         (
             .hostHookClearFailed(.grok),
             .setup,
             EX_CANTCREAT,
-            "rv setup failed: unable to clear occupied grok hook\n"
+            "✕ Unable to clear occupied grok hook.\n"
         ),
         (
             .hostHookOccupiedNeedsForce(.claude),
             .setup,
             EX_CANTCREAT,
-            "rv setup failed: occupied claude hook; rerun with --force\n"
+            "✕ Occupied claude hook; rerun with --force.\n"
         ),
         (
             .hostHookWriteFailed(.opencode),
             .setup,
             EX_CANTCREAT,
-            "rv setup failed: unable to write opencode hook\n"
+            "✕ Unable to write opencode hook.\n"
         ),
         (
             .hostHookRemoveFailed(.grok),
             .hostMode,
             EX_CANTCREAT,
-            "rv host mode failed: unable to remove grok hook\n"
+            "✕ Unable to remove grok hook.\n"
         ),
         (
             .launchAgentWriteFailed,
             .setup,
             EX_CANTCREAT,
-            "rv setup failed: unable to write LaunchAgent\n"
+            "✕ Unable to write LaunchAgent.\n"
         ),
         (
             .launchctlApplyFailed(.bootstrap),
             .setup,
             EX_UNAVAILABLE,
-            "rv setup failed: unable to load LaunchAgent\n"
-                + "fix: rv service restart from a logged-in desktop session (not SSH); rv doctor shows the cause\n"
+            "✕ Unable to load LaunchAgent.\n"
+                + "\n"
+                + "  Fix: rv service restart from a logged-in desktop session (not SSH); rv doctor shows the "
+                + "cause.\n"
         ),
         (
             .launchctlApplyFailed(.bootstrap),
             .serviceRestart,
             EX_UNAVAILABLE,
-            "rv service restart failed: unable to load LaunchAgent\n"
-                + "fix: rv service restart from a logged-in desktop session (not SSH); rv doctor shows the cause\n"
+            "✕ Unable to load LaunchAgent.\n"
+                + "\n"
+                + "  Fix: rv service restart from a logged-in desktop session (not SSH); rv doctor shows the "
+                + "cause.\n"
         ),
         (
             .notInstalledCopy(running: "/src/.build/debug/rv-cli", installedRv: "/h/.local/bin/rv"),
             .setup,
             EX_USAGE,
-            "rv setup failed: /src/.build/debug/rv-cli is not the installed rv\n"
-                + "hooks only trust the rvd beside /h/.local/bin/rv\n"
-                + "fix: install this build first (install.sh), then run /h/.local/bin/rv setup\n"
+            "✕ /src/.build/debug/rv-cli is not the installed rv.\n"
+                + "\n"
+                + "  Hooks only trust the rvd beside /h/.local/bin/rv.\n"
+                + "  Fix: install this build first (install.sh), then run /h/.local/bin/rv setup.\n"
         ),
         (
             .rvdMissing("/h/.local/bin/rvd"),
             .serviceRestart,
             EX_UNAVAILABLE,
-            "rv service restart failed: rvd not found at /h/.local/bin/rvd\n"
-                + "fix: reinstall rv (curl -fsSL https://rykanv.com/install | sh)\n"
+            "✕ rvd not found at /h/.local/bin/rvd.\n"
+                + "\n"
+                + "  Fix: reinstall rv (curl -fsSL https://rykanv.com/install | sh).\n"
         ),
         (
             .launchctlApplyFailed(.bootout),
             .uninstall,
             EX_UNAVAILABLE,
-            "rv uninstall failed: unable to unload LaunchAgent\n"
+            "✕ Unable to unload LaunchAgent.\n"
         ),
         (
             .systemdUnitWriteFailed,
             .setup,
             EX_CANTCREAT,
-            "rv setup failed: unable to write systemd unit\n"
+            "✕ Unable to write systemd unit.\n"
         ),
         (
             .systemdApplyFailed(.enable),
             .setup,
             EX_UNAVAILABLE,
-            "rv setup failed: unable to enable systemd unit\n"
-                + "fix: systemctl --user enable --now dev.rv.evaluate.service "
-                + "from a login session with a user systemd manager; "
-                + "journalctl --user -u dev.rv.evaluate.service and rv doctor show the cause\n"
+            "✕ Unable to enable systemd unit.\n"
+                + "\n"
+                + "  Fix: systemctl --user enable --now dev.rv.evaluate.service from a login session with a "
+                + "user systemd manager; journalctl --user -u dev.rv.evaluate.service and rv doctor show the "
+                + "cause.\n"
         ),
         (
             .systemdApplyFailed(.disable),
             .uninstall,
             EX_UNAVAILABLE,
-            "rv uninstall failed: unable to disable systemd unit\n"
+            "✕ Unable to disable systemd unit.\n"
         ),
         (
             .systemdApplyFailed(.restart),
             .serviceRestart,
             EX_UNAVAILABLE,
-            "rv service restart failed: unable to restart systemd unit\n"
-                + "fix: rv setup installs dev.rv.evaluate.service; "
-                + "journalctl --user -u dev.rv.evaluate.service and rv doctor show the cause\n"
+            "✕ Unable to restart systemd unit.\n"
+                + "\n"
+                + "  Fix: rv setup installs dev.rv.evaluate.service; journalctl --user -u "
+                + "dev.rv.evaluate.service and rv doctor show the cause.\n"
         ),
         (
             .directStartFailed(rvdPath: "/h/.local/bin/rvd"),
             .serviceStart,
             EX_UNAVAILABLE,
-            "rv service start failed: unable to start rvd (no systemd user manager is running, so rv starts rvd itself)\n"
-                + "fix: run /h/.local/bin/rvd --socket --idle-exit-seconds=31536000 in a terminal to see why; "
-                + "rv doctor shows the cause\n"
+            "✕ Unable to start rvd (no systemd user manager is running, so rv starts rvd itself).\n"
+                + "\n"
+                + "  Fix: run /h/.local/bin/rvd --socket --idle-exit-seconds=31536000 in a terminal to see "
+                + "why; rv doctor shows the cause.\n"
         ),
         (
             .directRvdNotAnswering(rvdPath: "/h/.local/bin/rvd", logPath: "/h/.local/state/rv/rvd.log"),
             .setup,
             EX_UNAVAILABLE,
-            "rv setup failed: rvd did not answer within 10 seconds of starting it "
-                + "(no systemd user manager is running, so rv starts rvd itself)\n"
-                + "fix: read /h/.local/state/rv/rvd.log, or run /h/.local/bin/rvd --socket --idle-exit-seconds=31536000 "
-                + "in a terminal to see why; rv doctor shows the cause\n"
+            "✕ rvd did not answer within 10 seconds of starting it (no systemd user manager is "
+                + "running, so rv starts rvd itself).\n"
+                + "\n"
+                + "  Fix: read /h/.local/state/rv/rvd.log, or run /h/.local/bin/rvd --socket "
+                + "--idle-exit-seconds=31536000 in a terminal to see why; rv doctor shows the cause.\n"
         ),
         (
             .userRuntimeDirectoryMissing(directory: "/run/user/4242", uid: 4242),
             .serviceStart,
             EX_UNAVAILABLE,
-            "rv service start failed: XDG_RUNTIME_DIR is unset and /run/user/4242 does not exist: "
-                + "no login manager (logind) created it, and only root can; "
-                + "rvd keeps its socket there, so rv did not start it\n"
-                + "fix: as root, install -d -m 0755 /run/user && install -d -m 0700 -o 4242 /run/user/4242; "
-                + "or set XDG_RUNTIME_DIR to a directory only you can access, for rvd and for your agents\n"
-                + "/run is usually a tmpfs, so /run/user/4242 must be made again after a reboot or container restart\n"
+            "✕ XDG_RUNTIME_DIR is unset and /run/user/4242 does not exist: no login manager (logind) "
+                + "created it, and only root can; rvd keeps its socket there, so rv did not start it.\n"
+                + "\n"
+                + "  Fix: as root, install -d -m 0755 /run/user && install -d -m 0700 -o 4242 "
+                + "/run/user/4242; or set XDG_RUNTIME_DIR to a directory only you can access, for rvd and "
+                + "for your agents.\n"
+                + "  /run is usually a tmpfs, so /run/user/4242 must be made again after a reboot or "
+                + "container restart.\n"
         ),
         (
             .serviceDown(.serviceNotAnswering(.systemdUser), alreadyWired: [.claude, .codex]),
             .setup,
             EX_UNAVAILABLE,
-            "rv setup failed: rvd did not answer within 10 seconds of starting the service\n"
-                + "no new hooks were wired; hooks already wired before this run (claude, codex) were left in place, "
-                + "so those agents are blocked until rvd answers\n"
-                + "fix: systemctl --user restart dev.rv.evaluate.service; "
-                + "journalctl --user -u dev.rv.evaluate.service and rv doctor show the cause\n"
-                + "then rerun rv setup to wire agent hooks\n"
+            "✕ rvd did not answer within 10 seconds of starting the service.\n"
+                + "\n"
+                + "  No new hooks were wired; hooks already wired before this run (claude, codex) were left "
+                + "in place, so those agents are blocked until rvd answers.\n"
+                + "  Fix: systemctl --user restart dev.rv.evaluate.service; journalctl --user -u "
+                + "dev.rv.evaluate.service and rv doctor show the cause.\n"
+                + "  Then rerun rv setup to wire agent hooks.\n"
         ),
         (
             .ownedPathStillExists,
             .uninstall,
             EX_SOFTWARE,
-            "rv uninstall failed: owned path still exists\n"
+            "✕ Owned path still exists.\n"
         ),
         (
             .inspectionFailed,
             .uninstall,
             EX_SOFTWARE,
-            "rv uninstall failed: unable to inspect Host adapters\n"
+            "✕ Unable to inspect Host adapters.\n"
         ),
     ]
     for (error, command, exitCode, stderr) in expected {
@@ -1298,7 +1319,7 @@ private func fixtureLoginHome() throws -> URL {
     try withTempHome { home, _, _ in
         let outcome = SetupRun.setup(env(home: home, launchctl: FailingLaunchctl()))
         #expect(outcome.stdout.isEmpty)
-        #expect(outcome.stderr.hasPrefix("rv setup failed: unable to load LaunchAgent\n"))
+        #expect(outcome.stderr.hasPrefix("✕ Unable to load LaunchAgent.\n"))
         #expect(outcome.exitCode == EX_UNAVAILABLE)
     }
 }
@@ -1307,7 +1328,7 @@ private func fixtureLoginHome() throws -> URL {
     try withTempHome { home, _, _ in
         let outcome = SetupRun.uninstall(env(home: home, launchctl: FailingLaunchctl()))
         #expect(outcome.stdout.isEmpty)
-        #expect(outcome.stderr == "rv uninstall failed: unable to unload LaunchAgent\n")
+        #expect(outcome.stderr == "✕ Unable to unload LaunchAgent.\n")
         #expect(outcome.exitCode == EX_UNAVAILABLE)
     }
 }
@@ -1320,7 +1341,7 @@ private func fixtureLoginHome() throws -> URL {
 
         let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
 
-        #expect(outcome.stderr == "rv setup failed: unable to create config directory\n")
+        #expect(outcome.stderr == "✕ Unable to create config directory.\n")
         #expect(outcome.exitCode == EX_CANTCREAT)
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
         #expect(FileManager.default.fileExists(atPath: layout.launchAgent) == false)
@@ -1339,7 +1360,7 @@ private func fixtureLoginHome() throws -> URL {
 
         let outcome = SetupRun.setup(env(home: home, launchctl: launchctl), force: true)
 
-        #expect(outcome.stderr == "rv setup failed: unable to clear occupied grok hook\n")
+        #expect(outcome.stderr == "✕ Unable to clear occupied grok hook.\n")
         #expect(outcome.exitCode == EX_CANTCREAT)
         #expect(FileManager.default.fileExists(atPath: layout.grokHook))
         // The service is proven up before any host is touched.
@@ -1362,7 +1383,7 @@ private func fixtureLoginHome() throws -> URL {
 
         let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
 
-        #expect(outcome.stderr == "rv setup failed: unable to write grok hook\n")
+        #expect(outcome.stderr == "✕ Unable to write grok hook.\n")
         #expect(outcome.exitCode == EX_CANTCREAT)
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
     }
@@ -1379,9 +1400,10 @@ private func fixtureLoginHome() throws -> URL {
 
         let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
 
-        #expect(outcome.stderr == "rv setup failed: unable to write LaunchAgent\n"
-            + "no hooks were wired: rv wires agent hooks only once rvd answers\n"
-            + "then rerun rv setup to wire agent hooks\n")
+        #expect(outcome.stderr == "✕ Unable to write LaunchAgent.\n"
+            + "\n"
+            + "  No hooks were wired: rv wires agent hooks only once rvd answers.\n"
+            + "  Then rerun rv setup to wire agent hooks.\n")
         #expect(outcome.exitCode == EX_CANTCREAT)
         #expect(launchctl.bootstraps.isEmpty)
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
@@ -1446,10 +1468,12 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
         let outcome = SetupRun.setup(env(home: home, launchctl: FailingLaunchctl()))
         #expect(outcome.stdout.isEmpty)
-        #expect(outcome.stderr == "rv setup failed: unable to load LaunchAgent\n"
-            + "no hooks were wired: rv wires agent hooks only once rvd answers\n"
-            + "fix: rv service restart from a logged-in desktop session (not SSH); rv doctor shows the cause\n"
-            + "then rerun rv setup to wire agent hooks\n")
+        #expect(outcome.stderr == "✕ Unable to load LaunchAgent.\n"
+            + "\n"
+            + "  No hooks were wired: rv wires agent hooks only once rvd answers.\n"
+            + "  Fix: rv service restart from a logged-in desktop session (not SSH); rv doctor shows the "
+            + "cause.\n"
+            + "  Then rerun rv setup to wire agent hooks.\n")
         #expect(outcome.exitCode == EX_UNAVAILABLE)
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
     }
@@ -1463,10 +1487,12 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         let outcome = SetupRun.setup(environment)
         #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stdout.isEmpty)
-        #expect(outcome.stderr == "rv setup failed: rvd did not answer within 10 seconds of starting the service\n"
-            + "no hooks were wired: rv wires agent hooks only once rvd answers\n"
-            + "fix: rv doctor (run from the logged-in desktop session, not SSH) and ~/Library/Logs/rv/rvd.log show why rvd is not answering\n"
-            + "then rerun rv setup to wire agent hooks\n")
+        #expect(outcome.stderr == "✕ rvd did not answer within 10 seconds of starting the service.\n"
+            + "\n"
+            + "  No hooks were wired: rv wires agent hooks only once rvd answers.\n"
+            + "  Fix: rv doctor (run from the logged-in desktop session, not SSH) and "
+            + "~/Library/Logs/rv/rvd.log show why rvd is not answering.\n"
+            + "  Then rerun rv setup to wire agent hooks.\n")
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
         #expect(launchctl.bootstraps.isEmpty == false, "the service was started before the probe")
     }
@@ -1503,7 +1529,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         let outcome = SetupRun.setup(environment)
         #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stderr.contains(
-            "no new hooks were wired; hooks already wired before this run (grok) were left in place, "
+            "No new hooks were wired; hooks already wired before this run (grok) were left in place, "
                 + "so those agents are blocked until rvd answers"))
         #expect(try Data(contentsOf: URL(fileURLWithPath: layout.grokHook)) == before)
     }
@@ -1578,13 +1604,13 @@ final class DomainRecordingLaunchctl: LaunchctlApplying {
     let outcome = flow.run(SetupIntent(kind: .install))
     #expect(consultations == 1)
     #expect(outcome.stdout.isEmpty)
-    #expect(outcome.stderr == "rv setup: HOME is not set\n")
+    #expect(outcome.stderr == "✕ HOME is not set, so rv cannot find its folder.\n")
     #expect(outcome.exitCode == 1)
 }
 
 @Test func setupFlow_uninstallMissingHOME_prefixesUninstall() {
     let outcome = SetupFlow(makeEnvironment: { nil }).run(SetupIntent(kind: .uninstall))
-    #expect(outcome.stderr == "rv uninstall: HOME is not set\n")
+    #expect(outcome.stderr == "✕ HOME is not set, so rv cannot find its folder.\n")
     #expect(outcome.exitCode == 1)
 }
 
@@ -1676,7 +1702,7 @@ private func expectedClaudeHookCommand(
     rvPath: String = "/tmp/rv-bin/rv",
     layout: OwnedPaths
 ) -> String {
-    "RV_BINARY=\(rvPath) \(adapterLauncher)/usr/bin/python3 -I -S \(claudeAdapterPath(layout))"
+    claudeHookCommandText(rv: rvPath, adapter: claudeAdapterPath(layout))
 }
 
 @Test func setup_claudeOnly_mergesFingerprintAndPreservesForeignEntry() throws {
@@ -1748,7 +1774,7 @@ private func expectedClaudeHookCommand(
             (try claudePreToolUseEntries(try claudeSettingsObject(at: layout.claudeSettings))
                 .last?["hooks"] as? [[String: Any]])?.first?["command"] as? String
         )
-        #expect(command == "RV_BINARY=/tmp/rv-bin/rv \(adapterLauncher)/usr/bin/python3 -I -S \(adapter)")
+        #expect(command == claudeHookCommandText(rv: "/tmp/rv-bin/rv", adapter: adapter))
         let timeout = try #require(
             (try claudePreToolUseEntries(try claudeSettingsObject(at: layout.claudeSettings))
                 .last?["hooks"] as? [[String: Any]])?.first?["timeout"] as? Int
@@ -1793,7 +1819,7 @@ private func expectedClaudeHookCommand(
                 .last?["hooks"] as? [[String: Any]])?.first?["command"] as? String
         )
         #expect(command == expectedClaudeHookCommand(layout: layout))
-        #expect(command.contains("hook --host claude") == false)
+        #expect(command.contains("/old/rv") == false)
         let timeout = try #require(
             (try claudePreToolUseEntries(try claudeSettingsObject(at: layout.claudeSettings))
                 .last?["hooks"] as? [[String: Any]])?.first?["timeout"] as? Int

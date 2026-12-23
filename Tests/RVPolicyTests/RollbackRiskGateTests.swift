@@ -405,7 +405,7 @@ struct RollbackRiskGateTests {
         let plantedDocument = PolicyDocument(rules: [keep, narrowing, planted])
 
         let report = try expectBlockedReport {
-            try store.rollbackRepo(to: 2, workspace: workspace, expected: nil, interlock: RepoRollbackInterlock(
+            _ = try store.rollbackRepo(to: 2, workspace: workspace, expected: nil, interlock: RepoRollbackInterlock(
                 beforeLiveRead: {
                     probe.readLockHeld = RepoRollbackInterlock.policyLockIsHeld(at: lock)
                     try? Data(PolicyDocumentTOML.render(plantedDocument).utf8).write(to: file)
@@ -483,7 +483,7 @@ struct RollbackRiskGateTests {
         )
         let json = try JSONEncoder().encode(LegacyTypedRulesFile(schemaVersion: 1, rules: [allow, deny]))
         try json.write(to: store.machineLegacyJSONURL)
-        let loaded = try store.loadMachine()
+        let loaded = try store.loadMachine(now: Date())
         #expect(loaded.map(\.verdict) == [.allow, .deny])
         let effective = TypedRuleStore.merge(builtin: [], machine: loaded, repo: [])
         #expect(effective.map(\.verdict) == [.deny])
@@ -499,7 +499,7 @@ struct RollbackRiskGateTests {
         #expect(FileManager.default.fileExists(atPath: store.machineFileURL.path) == false)
         #expect(try Data(contentsOf: store.machineLegacyJSONURL) == json)
         #expect(try store.machineHistory().map(\.revision) == [1])
-        #expect(try store.loadMachine().map(\.verdict) == [.allow, .deny])
+        #expect(try store.loadMachine(now: Date()).map(\.verdict) == [.allow, .deny])
     }
 
     @Test func legacyJSONPlantedDenyWithNoEarlierAllowIsStillRefused() throws {

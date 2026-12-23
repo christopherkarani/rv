@@ -72,6 +72,8 @@ public enum PolicyContainmentResult: Sendable, Equatable {
 ///   candidate rule's pathspec is a witness whenever any set is.
 /// - `gitReset`: each mode. `gitClean`, `filesystemDelete`: each flag pair.
 ///   `filesystemMove`: one move.
+/// - `command`: never weaker when the candidate denies; anything else beside
+///   a ceiling's `command` rule is undecided.
 ///
 /// Every witness is checked with `PolicyMatch` before it is returned.
 /// Inputs past the bounds, or a branch no refspec can spell, are
@@ -96,7 +98,7 @@ public enum PolicyContainment {
             guard let stated = strongest(candidate, action), let bound = strongest(restricting, action) else {
                 continue
             }
-            guard rank(stated.verdict) < rank(bound.verdict) else { continue }
+            guard stated.verdict < bound.verdict else { continue }
             return .exceeds(
                 PolicyContainmentWitness(
                     action: action,
@@ -114,18 +116,10 @@ public enum PolicyContainment {
     static func strongest(_ rules: [TypedRule], _ action: SemanticAction) -> TypedRule? {
         var best: TypedRule?
         for rule in rules where PolicyMatch.matches(rule.predicate, action) {
-            if let current = best, rank(rule.verdict) <= rank(current.verdict) { continue }
+            if let current = best, rule.verdict <= current.verdict { continue }
             best = rule
         }
         return best
-    }
-
-    static func rank(_ verdict: TypedRuleVerdict) -> Int {
-        switch verdict {
-        case .allow: 0
-        case .ask: 1
-        case .deny: 2
-        }
     }
 
     struct Undecidable: Error {
@@ -161,6 +155,10 @@ public enum PolicyContainment {
                 actions += flagPairs.map { .filesystem(.delete(targets: [witnessTarget], recursive: $0.0, force: $0.1)) }
             case .move:
                 actions.append(.filesystem(.move(sources: [witnessTarget], destination: movedTarget)))
+            case .command:
+                guard candidate.allSatisfy({ Kind($0.predicate) != .command || $0.verdict == .deny }) else {
+                    return .failure(Undecidable(text: "a command rule that doesn't deny can't be compared"))
+                }
             }
         }
         guard actions.count <= maximumActions else {
@@ -170,7 +168,7 @@ public enum PolicyContainment {
     }
 
     enum Kind: CaseIterable {
-        case push, discard, reset, clean, delete, move
+        case push, discard, reset, clean, delete, move, command
 
         init(_ predicate: PolicyPredicate) {
             switch predicate {
@@ -180,6 +178,7 @@ public enum PolicyContainment {
             case .gitClean: self = .clean
             case .filesystemDelete: self = .delete
             case .filesystemMove: self = .move
+            case .command: self = .command
             }
         }
     }

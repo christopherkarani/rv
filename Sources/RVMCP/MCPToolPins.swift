@@ -1,8 +1,3 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import Foundation
 import RVDomain
 import RVFileStore
@@ -40,6 +35,8 @@ public struct MCPToolPinning: Sendable {
     public var pins: [String: [String: String]]?
     /// Keeps definitions that are not pinned for `rv mcp trust` to show.
     public var recordChanged: @Sendable (_ server: String, _ definitions: [String: JSONValue]) -> MCPToolReviewOutcome
+    /// The day-to-day wording store; nil where pins alone decide.
+    public var accepting: MCPToolAcceptance?
     /// False only in tests that are not about pins.
     var enforced = true
 
@@ -138,7 +135,10 @@ public struct MCPToolPinStore: Sendable {
         public var changed: [String: [String: JSONValue]]
     }
 
-    public enum LoadFailure: Error, Sendable, Equatable {
+    public enum LoadFailure: Error, Sendable, Equatable, CustomStringConvertible {
+        /// `"\(error)"` prints `reason`, never the case name.
+        public var description: String { reason }
+
         case unreadable
         case unverifiable(String)
         /// The approvals key is readable by any process running as the
@@ -416,22 +416,6 @@ public struct MCPToolPinStore: Sendable {
     /// One writer at a time across every `rv mcp serve` and `rv mcp trust`,
     /// waiting at most `lockTimeout`. Nil when the lock was not taken.
     private func withLock<T>(_ body: () -> T) -> T? {
-        do {
-            try FileManager.default.createDirectory(
-                at: configDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        } catch {
-            return nil
-        }
-        let lockPath = configDirectory.appendingPathComponent(".mcp-tool-pins.lock").path
-        let lock = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard lock >= 0 else { return nil }
-        defer { close(lock) }
-        let deadline = Date().addingTimeInterval(lockTimeout)
-        while flock(lock, LOCK_EX | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK || errno == EINTR, Date() < deadline else { return nil }
-            usleep(10_000)
-        }
-        defer { _ = flock(lock, LOCK_UN) }
-        return body()
+        MCPFileLock.hold(configDirectory: configDirectory, name: ".mcp-tool-pins.lock", timeout: lockTimeout, body)
     }
 }

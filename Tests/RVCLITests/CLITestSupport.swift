@@ -37,6 +37,17 @@ func isolatedHome() throws -> HomeDirectory {
     return try #require(HomeDirectory(validating: root.path))
 }
 
+/// An isolated home whose config sets `guard.stops` (`full` keeps the whole
+/// stop list; unset is the host's lean list, build 29).
+func isolatedHome(stops: String) throws -> HomeDirectory {
+    let home = try isolatedHome()
+    let config = RVPolicyPaths.configDirectory(home: home)
+    try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+    try #"{"guard":{"stops":"\#(stops)"}}"#
+        .write(to: config.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+    return home
+}
+
 func isolatedClient(
     transport: (any ServiceTransport)? = nil,
     allowOnceDirectory: URL? = nil
@@ -155,10 +166,11 @@ func withCLIProcess<T>(
     stdinText: String? = nil,
     ownerAuthOutcome: UIAuthenticationOutcome? = nil,
     englishCompiler: (any EnglishCompiler)? = nil,
+    protectProbe: (@Sendable (String) -> ProtectProbeAnswer)? = nil,
     output: CLIOutputCapture? = nil,
     _ body: () async throws -> T
 ) async throws -> T {
-    let context = CLIProcess.Context(
+    var context = CLIProcess.Context(
         home: home,
         environment: environment,
         stdinIsTTY: stdinIsTTY,
@@ -170,7 +182,8 @@ func withCLIProcess<T>(
         englishCompiler: englishCompiler,
         output: output?.sink
     )
-    return try await CLIProcess.$context.withValue(context, operation: body)
+    context.protectProbe = protectProbe
+    return try await CLIProcess.$context.withValue(context) { try await body() }
 }
 
 func writeExecutableScript(at url: URL, source: String) throws {

@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// The managed-policy adapter at the `JSONSpellingParser` seam. The parser
 /// and the `domainValue()` conversion live in that module; this name keeps
@@ -11,6 +12,7 @@ extension JSONSpellingValue {
     /// this adapter's historical boundary: 64 nested empty containers, or 63
     /// around a scalar. Host-config adapters keep their own depth.
     static func parse(_ data: Data) -> JSONSpellingValue? {
+        // swallow: nil on any error is this adapter's contract; every caller refuses the file
         try? JSONSpellingParser.parse(data, maximumDepth: 63, lenient: false)
     }
 

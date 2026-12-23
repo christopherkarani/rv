@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVPolicy
 import Testing
 @testable import RVIsolation
 
@@ -19,7 +20,9 @@ import Testing
     // F2 default closed: compat credential paths appear only in deny
     // rules (`(subpath ...)` under `(deny file-read*)`), never in allow
     // grants (`(literal ...)` under `(allow file-read-data ...)`).
-    if let home = ProcessInfo.processInfo.environment["HOME"], isUsableAbsolutePath(home) {
+    // The home the cage is built for: a test process's scratch home
+    // (``HomeDirectory/processEnvironment()``), never the account's.
+    if let home = HomeDirectory.processEnvironment()["HOME"], isUsableAbsolutePath(home) {
         for compat in [".codex/auth.json", ".claude/.credentials.json"] {
             #expect(profile.source.contains("(subpath \"\(home)/\(compat)\")"))
             #expect(profile.source.contains("(literal \"\(home)/\(compat)\")") == false)

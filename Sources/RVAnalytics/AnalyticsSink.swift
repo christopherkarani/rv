@@ -76,6 +76,9 @@ public struct PostHogSink: AnalyticsSink {
     package static func encodeBatch(apiKey: String, payload: AnalyticsPayload) throws -> Data {
         var properties: [String: AnalyticsPropertyValue] = [
             "distinct_id": .string(payload.distinctID),
+            // Anonymous: no person profile, no place looked up from the IP.
+            "$process_person_profile": .bool(false),
+            "$geoip_disable": .bool(true),
         ]
         for (key, value) in payload.properties {
             properties[key] = value

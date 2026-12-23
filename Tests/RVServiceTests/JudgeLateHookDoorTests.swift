@@ -105,12 +105,17 @@ struct JudgeLateHookDoorTests {
     }
 
     /// `handBack(expiresAt)`: the deadline clock once the judge is late.
+    /// `stops`: `guard.stops`. On `lean` (the default) a call the judge did
+    /// not read runs (Chris, 21 Dec 2026); `full` keeps sending it to review.
     private static func rig(
+        stops: String = "full",
         handBack: (ContinuousClock.Instant) -> ContinuousClock.Instant
     ) throws -> Rig {
         let homeURL = try isolatedHomeDirectory()
         let allowOnceDirectory = try isolatedAllowOnceDirectory()
         let home = try #require(HomeDirectory(validating: homeURL.path))
+        try Data(#"{"judge":{"mode":"live"},"guard":{"stops":"\#(stops)"}}"#.utf8).write(
+            to: RVPolicyPaths.configDirectory(home: home).appendingPathComponent("config.json"))
         // An installed bundle, so the door consults the (fake) judge.
         let bundle = RVPolicyPaths.configDirectory(home: home)
             .appendingPathComponent("models/\(JudgeRuntime.ftBundleName)", isDirectory: true)
@@ -147,8 +152,8 @@ struct JudgeLateHookDoorTests {
     }
 
     /// The judge goes late at the cutoff `JudgeAdmission` keeps for it
-    /// (`expiresAt - replyMargin`): review, pending row and unlock code all
-    /// land, and the judge-late row is logged.
+    /// (`expiresAt - replyMargin`): the stop goes out in time, with no
+    /// pending row or unlock code (no asks), and the judge-late row is logged.
     @Test func aStuckPredictionRepliesReviewWithAPendingRowInsideTheBudget() async throws {
         let rig = try Self.rig(handBack: { $0 - JudgeAdmission.replyMargin })
         defer { rig.remove() }
@@ -157,15 +162,36 @@ struct JudgeLateHookDoorTests {
 
         // The door handed the judge this request's hook deadline.
         #expect(rig.judge.seenDeadline == rig.deadline.expiresAt)
-        // A review, not the timeout deny: every side effect landed in time.
+        // The plain stop, not the timeout deny: it landed in time.
         #expect(rig.deadline.requiresTimeoutReply == false)
-        #expect(reply.stdout.contains("timed out") == false)
-        #expect(try await rig.pending.list(now: Self.now).count == 1)
-        #expect(Self.unlockRows(rig).isEmpty == false)
+        #expect(reply.stdout.contains("rv didn't answer in time") == false)
+        #expect(reply.stdout.contains("✕ rv stopped this · "), "\(reply.stdout)")
+        #expect(try await rig.pending.list(now: Self.now).isEmpty)
+        #expect(Self.unlockRows(rig).isEmpty)
         let home = try #require(HomeDirectory(validating: rig.homeURL.path))
         let row = try #require(try judgeLog(home).first)
         #expect(row["note"] as? String == "judge-late; context: partial")
         #expect(row["live"] as? String == "deny")
+    }
+
+    /// On the lean stop list the same stuck prediction lets the call run in
+    /// time; its row says the judge did not read it.
+    @Test func onTheLeanStopListAStuckPredictionRunsLoggedNotRead() async throws {
+        let rig = try Self.rig(stops: "lean", handBack: { $0 - JudgeAdmission.replyMargin })
+        defer { rig.remove() }
+
+        let reply = try await HookDoor.run(host: .pi, stdin: Self.stdin, world: rig.world, deadline: rig.deadline)
+
+        #expect(rig.judge.seenDeadline == rig.deadline.expiresAt)
+        #expect(rig.deadline.requiresTimeoutReply == false)
+        #expect(reply.stdout.contains("✕ Stopped") == false, "\(reply.stdout)")
+        #expect(reply.stdout.contains("rv didn't answer in time") == false)
+        #expect(try await rig.pending.list(now: Self.now).isEmpty)
+        let home = try #require(HomeDirectory(validating: rig.homeURL.path))
+        let row = try #require(try judgeLog(home).first)
+        #expect(row["note"] as? String == "not-read; judge-late; context: partial")
+        #expect(row["live"] as? String == "allow")
+        #expect(row["wouldBeRule"] as? String == "core.judge:not-read")
     }
 
     /// The converse: a late judge that hands back with the budget spent
@@ -178,7 +204,7 @@ struct JudgeLateHookDoorTests {
 
         #expect(rig.judge.seenDeadline == rig.deadline.expiresAt)
         #expect(rig.deadline.requiresTimeoutReply)
-        #expect(reply.stdout.contains("timed out"))
+        #expect(reply.stdout.contains("rv didn't answer in time, so nothing ran"))
         #expect(try await rig.pending.list(now: Self.now).isEmpty)
         #expect(Self.unlockRows(rig).isEmpty)
     }

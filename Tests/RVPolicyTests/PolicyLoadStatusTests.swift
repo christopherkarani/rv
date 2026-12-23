@@ -3,7 +3,7 @@ import Testing
 import RVDomain
 @testable import RVPolicy
 
-/// `PolicyWorkspace.loadStatus()`: what evaluation loads for one (config
+/// `PolicyWorkspace.loadStatus(now:)`: what evaluation loads for one (config
 /// dir, workspace), via the same `loadEffective` step order the door uses.
 @Suite("PolicyLoadStatus")
 struct PolicyLoadStatusTests {
@@ -32,7 +32,7 @@ struct PolicyLoadStatusTests {
             let machine = try PolicyDocumentTOML.parse(askForcePush)
             try TypedRuleStore(baseDirectory: dirs.config).saveMachine(machine)
 
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
 
             #expect(status.state == .loaded)
             #expect(status.failure == nil)
@@ -46,7 +46,7 @@ struct PolicyLoadStatusTests {
             #expect(status.configDirectory == dirs.config.path)
             #expect(status.workspace == dirs.repo.path)
             // The same load evaluation runs: it agrees with loadEffectiveRules.
-            #expect(try dirs.session.loadEffectiveRules().count == status.effectiveRuleCount)
+            #expect(try dirs.session.loadEffectiveRules(now: Date()).count == status.effectiveRuleCount)
         }
     }
 
@@ -55,14 +55,14 @@ struct PolicyLoadStatusTests {
             try "schema_version = 1\n[[rule]]\nverdict = ???\n".write(
                 to: TypedRuleStore(baseDirectory: dirs.config).machineFileURL, atomically: true, encoding: .utf8)
 
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
 
             #expect(status.state == .failed)
             #expect(status.failure == .machineInvalid)
             #expect(status.machine == nil)
             #expect(status.effectiveRuleCount == nil)
             // Evaluation fails closed on the same input: no last-good fallback.
-            #expect(throws: TypedRuleStoreError.invalidFile) { try dirs.session.loadEffectiveRules() }
+            #expect(throws: TypedRuleStoreError.invalidFile) { try dirs.session.loadEffectiveRules(now: Date()) }
         }
     }
 
@@ -73,7 +73,7 @@ struct PolicyLoadStatusTests {
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try "not toml at all [[[".write(to: url, atomically: true, encoding: .utf8)
 
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
 
             #expect(status.state == .failed)
             #expect(status.failure == .repoInvalid)
@@ -85,11 +85,11 @@ struct PolicyLoadStatusTests {
             try "schema_version = 1\nverdict = allow\n".write(
                 to: RVPolicyPaths.policyCeilingFile(inConfigDir: dirs.config), atomically: true, encoding: .utf8)
 
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
 
             #expect(status.state == .failed)
             #expect(status.failure == .ceilingInvalid)
-            #expect(throws: PolicyCeilingError.invalidFile) { try dirs.session.loadEffectiveRules() }
+            #expect(throws: PolicyCeilingError.invalidFile) { try dirs.session.loadEffectiveRules(now: Date()) }
         }
     }
 
@@ -104,19 +104,19 @@ struct PolicyLoadStatusTests {
             try askForcePush.write(
                 to: TypedRuleStore(baseDirectory: dirs.config).machineFileURL, atomically: true, encoding: .utf8)
 
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
 
             #expect(status.state == .loaded)
             #expect(status.machine?.exceedsCeiling == true)
             #expect(status.repo?.exceedsCeiling == false)
             #expect(status.ceilingRuleCount == 1)
-            #expect(try dirs.session.loadEffectiveRules().first?.verdict == .deny)
+            #expect(try dirs.session.loadEffectiveRules(now: Date()).first?.verdict == .deny)
         }
     }
 
     @Test func noWorkspace_hasNoRepoLayer() throws {
         try withDirs { dirs in
-            let status = PolicyWorkspace(configDirectory: dirs.config).loadStatus()
+            let status = PolicyWorkspace(configDirectory: dirs.config).loadStatus(now: Date())
             #expect(status.state == .loaded)
             #expect(status.repo == nil)
             #expect(status.workspace == nil)
@@ -125,7 +125,7 @@ struct PolicyLoadStatusTests {
 
     @Test func noHome_hasNoMachineLayer_andStillLoadsRepo() throws {
         try withDirs { dirs in
-            let status = PolicyWorkspace(home: nil, workspace: dirs.repo).loadStatus()
+            let status = PolicyWorkspace(home: nil, workspace: dirs.repo).loadStatus(now: Date())
             #expect(status.state == .loaded)
             #expect(status.machine == nil)
             #expect(status.configDirectory == nil)
@@ -142,11 +142,11 @@ struct PolicyLoadStatusTests {
             try "not a directory".write(
                 to: dirs.repo.appendingPathComponent(".rv"), atomically: true, encoding: .utf8)
 
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
 
             #expect(status.state == .loaded)
             #expect(status.repo?.hash == PolicyRevisionIdentity.hash(PolicyDocument()))
-            #expect(try dirs.session.loadEffectiveRules().isEmpty)
+            #expect(try dirs.session.loadEffectiveRules(now: Date()).isEmpty)
         }
     }
 
@@ -158,12 +158,12 @@ struct PolicyLoadStatusTests {
             try FileManager.default.removeItem(at: dirs.config)
             try "not a directory".write(to: dirs.config, atomically: true, encoding: .utf8)
 
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
 
             #expect(status.state == .failed)
             #expect(status.failure == .ceilingInvalid)
             #expect(status.problem == .unreadable)
-            #expect(throws: PolicyCeilingError.invalidFile) { try dirs.session.loadEffectiveRules() }
+            #expect(throws: PolicyCeilingError.invalidFile) { try dirs.session.loadEffectiveRules(now: Date()) }
         }
     }
 
@@ -171,7 +171,7 @@ struct PolicyLoadStatusTests {
         try withDirs { dirs in
             try Data([0x73, 0xFF, 0xFE, 0x0A]).write(to: TypedRuleStore(baseDirectory: dirs.config).machineFileURL)
 
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
 
             #expect(status.failure == .machineInvalid)
             #expect(status.problem == .notUTF8)
@@ -186,7 +186,7 @@ struct PolicyLoadStatusTests {
             try FileManager.default.createSymbolicLink(
                 at: RVPolicyPaths.policyCeilingFile(inConfigDir: dirs.config), withDestinationURL: target)
 
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
 
             #expect(status.failure == .ceilingInvalid)
             #expect(status.problem == .symlink)
@@ -216,7 +216,7 @@ struct PolicyLoadStatusTests {
 
     @Test func statusRoundTripsThroughJSON() throws {
         try withDirs { dirs in
-            let status = dirs.session.loadStatus()
+            let status = dirs.session.loadStatus(now: Date())
             let data = try JSONEncoder().encode(status)
             #expect(try JSONDecoder().decode(PolicyLoadStatus.self, from: data) == status)
         }

@@ -160,16 +160,11 @@ public enum ContainedEnvironmentPolicy {
 public struct ContainedCredentialDelivery: Sendable, Equatable {
     /// Re-inject `AgentHomeStaging.apiKeyPassthrough` host values into the
     /// cage environment after the generic policy strip.
-    public var legacyAPIKeys: Bool
+    public var legacyAPIKeys: Bool = false
     /// Symlink `AgentHomeStaging.credentialLinks` host originals into the
     /// cage home, grant the sandbox read access to them, and lift the
     /// sensitive-path denies covering them.
-    public var legacyCredentialFiles: Bool
-
-    public init(legacyAPIKeys: Bool = false, legacyCredentialFiles: Bool = false) {
-        self.legacyAPIKeys = legacyAPIKeys
-        self.legacyCredentialFiles = legacyCredentialFiles
-    }
+    public var legacyCredentialFiles: Bool = false
 
     /// Default: the cage receives no host keys and no host credential files.
     public static let closed = ContainedCredentialDelivery()
@@ -331,13 +326,6 @@ public struct SanitizedPATH: Sendable, Equatable {
     /// Non-executable sensitive files found directly in PATH directories
     /// (`.env`, key basenames) for explicit deny rules.
     public var sensitiveFiles: [String]
-
-    public init(value: String, directories: [String], impliedDirectories: [String], sensitiveFiles: [String]) {
-        self.value = value
-        self.directories = directories
-        self.impliedDirectories = impliedDirectories
-        self.sensitiveFiles = sensitiveFiles
-    }
 }
 
 public enum ContainedPATH {
@@ -428,8 +416,8 @@ public enum ContainedPATH {
         // implied.
         for directory in admitted {
             if implied.count >= maxImpliedDirectories { break }
-            guard (directory as NSString).lastPathComponent == "bin" else { continue }
-            let parent = (directory as NSString).deletingLastPathComponent
+            guard PathText.lastComponent(directory) == "bin" else { continue }
+            let parent = PathText.deletingLastComponent(directory)
             guard parent.hasPrefix("/"), parent != "/", parent != directory else { continue }
             if impliedSeen.insert(parent).inserted,
                 ContainedSensitivePaths.isSensitivePATHEntry(parent, hostHome: hostHome) == false
@@ -458,15 +446,15 @@ public enum ContainedPATH {
                     }
                     continue
                 }
-                let parent = (target as NSString).deletingLastPathComponent
+                let parent = PathText.deletingLastComponent(target)
                 guard parent.hasPrefix("/"), parent != directory else { continue }
                 if impliedSeen.insert(parent).inserted,
                     ContainedSensitivePaths.isSensitivePATHEntry(parent, hostHome: hostHome) == false
                 {
                     implied.append(parent)
                 }
-                if (parent as NSString).lastPathComponent == "bin" {
-                    let grandparent = (parent as NSString).deletingLastPathComponent
+                if PathText.lastComponent(parent) == "bin" {
+                    let grandparent = PathText.deletingLastComponent(parent)
                     if grandparent.hasPrefix("/"), grandparent != "/", grandparent != parent,
                         grandparent != directory,
                         impliedSeen.insert(grandparent).inserted,
@@ -594,7 +582,7 @@ public enum ContainedToolchainRoots {
             return nil
         }
         if target.hasPrefix("/") { return target }
-        let parent = (linkPath as NSString).deletingLastPathComponent
+        let parent = PathText.deletingLastComponent(linkPath)
         return (parent as NSString).appendingPathComponent(target)
     }
 
@@ -788,9 +776,4 @@ extension ContainedEnvironmentPolicy {
 public struct BrokerPreparedEntry: Sendable, Equatable {
     public var name: String
     public var value: String
-
-    init(name: String, value: String) {
-        self.name = name
-        self.value = value
-    }
 }

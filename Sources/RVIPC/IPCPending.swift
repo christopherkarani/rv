@@ -81,36 +81,10 @@ public struct PendingWatchParams: Sendable, Equatable, Codable {
     }
 }
 
-public enum PendingResolveDecision: String, Sendable, Equatable {
-    case allowOnce
-    case deny
-}
-
-extension PendingResolveDecision: Codable {
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let raw = try container.decode(String.self)
-        switch raw {
-        case "allowOnce":
-            self = .allowOnce
-        case "deny":
-            self = .deny
-        default:
-            throw DecodingError.dataCorrupted(
-                .init(
-                    codingPath: decoder.codingPath,
-                    debugDescription:
-                        "Cannot initialize PendingResolveDecision from invalid String value \(raw)"
-                )
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
-    }
-}
+/// The owner's answer to one pending row on the wire (`allowOnce|deny`, see
+/// sdk/WIRE.md). The same two answers the agent door takes, so it is that
+/// type: one alphabet for "this request, once" versus "no".
+public typealias PendingResolveDecision = AgentHumanDecision
 
 public struct PendingResolveParams: Sendable, Equatable, Codable {
     public var id: ApprovalID

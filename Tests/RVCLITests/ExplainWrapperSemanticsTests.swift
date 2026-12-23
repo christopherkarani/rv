@@ -33,16 +33,18 @@ struct ExplainWrapperSemanticsTests {
 
     @Test func explain_deepWrappers_failClosed() async throws {
         let command = "sudo env command sudo env command sudo env command bash -c 'echo hello'"
-        let result = try await explain(command)
+        // Build 29: the lean list runs `unwrap-limited`; the full list's
+        // deny is the reference.
+        let result = try await explain(command, stops: "full")
         #expect(result.stdout.contains("Decision: DENY"))
         #expect(result.stdout.contains("unwrap limit exceeded"))
         #expect(result.stdout.contains("Decision: ALLOW") == false)
     }
 }
 
-private func explain(_ command: String) async throws -> CLIResult {
+private func explain(_ command: String, stops: String? = nil) async throws -> CLIResult {
     try await CommandRun.run(
-        kind: .explain,
+        kind: .explainAll,
         command: command,
         probe: ThemeProbe(
             stdinIsTTY: true,
@@ -58,6 +60,6 @@ private func explain(_ command: String) async throws -> CLIResult {
         requested: .automatic,
         cwd: "/tmp/ws",
         allowOnceDirectory: try isolatedAllowOnceDirectory(),
-        home: try isolatedHome()
+        home: try stops.map(isolatedHome(stops:)) ?? isolatedHome()
     )
 }

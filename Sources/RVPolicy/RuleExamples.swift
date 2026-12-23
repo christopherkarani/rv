@@ -62,8 +62,19 @@ public enum RuleExamples {
             }
         case .filesystemMove:
             return Set(covered: ["mv notes.txt old.txt"], untouched: ["cp notes.txt old.txt"])
+        case .command(let words):
+            let command = words.joined(separator: " ")
+            let program = words.first ?? ""
+            return Set(
+                covered: [command, "\(command) my-app"],
+                untouched: words.count > 1 ? ["\(program) --help", "echo '\(command)'"] : ["echo '\(command)'"])
         }
     }
+
+    /// The arrow between a command and what it is aimed at in rv's rule
+    /// words (`git push --force → main`): data, not a next step (those
+    /// lead with `>`).
+    public static let towards = "→"
 
     /// What the rule covers, in rv's words: `git push --force → main`.
     public static func covers(_ predicate: PolicyPredicate) -> String {
@@ -75,7 +86,7 @@ public enum RuleExamples {
             case .exactly(.force): flag = " --force"
             case .exactly(.forceWithLease): flag = " --force-with-lease"
             }
-            return "git push\(flag)" + (branch.map { " → \($0)" } ?? "")
+            return "git push\(flag)" + (branch.map { " \(towards) \($0)" } ?? "")
         case .gitReset(let mode):
             return "git reset" + (mode.map { " --\($0.rawValue)" } ?? "")
         case .gitClean(let force, let directories):
@@ -88,6 +99,8 @@ public enum RuleExamples {
             return "rm" + (flags.isEmpty ? "" : " -\(flags)")
         case .filesystemMove:
             return "mv"
+        case .command(let words):
+            return words.joined(separator: " ")
         }
     }
 

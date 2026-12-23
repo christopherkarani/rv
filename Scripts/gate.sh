@@ -216,6 +216,8 @@ infer_filters() {
           rv-guest-relay) RUN_GUEST_RELAY_UNITS=1 ;;
           # Shared test laws: run every test target that depends on it.
           RVTestLaws) changed_modules="${changed_modules:+$changed_modules }RVTestLaws" ;;
+          # Modules split out of RVIsolation keep their tests in RVIsolationTests.
+          RVIsolation?*) add_filter "RVIsolationTests" ;;
           *Tests) add_filter "$m" ;;
           *) add_filter "${m}Tests" ;;
         esac

@@ -72,6 +72,23 @@ struct SetupEnvironment {
     /// Setup's test stop (`SetupProof`): asks rvd about `rm -rf ~`, never
     /// runs it. Nil skips the step (no rvd this run manages, tests).
     var proof: (() -> SetupProofOutcome)? = nil
+    /// Keys and MCP servers a fresh install found (`SetupFound`), said as
+    /// lines with their commands, never asked. Default none (tests).
+    var found: () -> SetupFound = { .none }
+    /// How many things rv put on this Mac (`TakeBackPlan`), for the
+    /// promise a fresh install ends with. Default nil: no line (tests).
+    var takeBackCount: () -> Int? = { nil }
+    /// Boxes that never ended and folders rv set aside for them, which
+    /// uninstall brings home first (`UninstallParked.live`). Default none
+    /// (tests): a test must never see or move the owner's real folders.
+    var parked: () -> [UninstallParked] = { [] }
+    /// Uninstall's second look: an rvd process still running after rv let
+    /// go of it (it gets two seconds). Default false (tests): a test must
+    /// never read the owner's real rvd.
+    var rvdStillRunning: () -> Bool = { false }
+    /// Where uninstall's one-key reason goes, read before anything is
+    /// removed. Default nowhere (tests); live: `SetupRun.liveLeaveAnalytics`.
+    var leaveAnalytics: (HomeDirectory) -> AnalyticsCoordinator? = { _ in nil }
     /// `ZDOTDIR` and `XDG_CONFIG_HOME`, where install.sh put its PATH line
     /// (`InstallerPathLine`). Default none: `~/.zshrc`, `~/.config`.
     var shellEnvironment: [String: String] = [:]
@@ -139,6 +156,6 @@ struct SetupEnvironment {
     /// must run that exact binary: `$HOME/.local/bin/rvd`, never the `rvd`
     /// beside whichever `rv-cli` happens to run setup (e.g. `.build/`).
     static func resolveRvd(home: String) -> String {
-        (resolveRv(home: home) as NSString).deletingLastPathComponent + "/rvd"
+        PathText.deletingLastComponent(resolveRv(home: home)) + "/rvd"
     }
 }

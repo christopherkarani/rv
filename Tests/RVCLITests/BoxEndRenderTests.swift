@@ -40,6 +40,31 @@ struct BoxEndRenderTests {
         #expect(text == "✓ rv claude · nothing changed · 6 min · box stopped, 2.0 GB back\n")
     }
 
+    /// Chris, 23 Dec 2026: the box's address is named once, when it ends.
+    @Test func theEndLineNamesWhereTheBoxServedOnce() {
+        var quiet = BoxEndRender.Receipt(
+            agent: "claude", record: Self.record(files: 0, minutes: 6), place: "~/rv_test", tokens: nil,
+            memoryMiB: 2048, resume: nil)
+        quiet.ports = [4173]
+        #expect(BoxEndRender.receipt(quiet, ink: Self.ink)
+            == "✓ rv claude · nothing changed · 6 min · box stopped, 2.0 GB back · served localhost:4173\n")
+        let landed = BoxEndRender.receipt(.init(
+            agent: "codex", record: Self.record(files: 4, added: 61, removed: 12), place: "~/rv_test",
+            tokens: nil, memoryMiB: nil, resume: nil, ports: [4173, 5173]), ink: Self.ink)
+        #expect(landed.contains("  landed in ~/rv_test · box stopped · served localhost:4173, localhost:5173\n"))
+        #expect(landed.components(separatedBy: "4173").count == 2)
+    }
+
+    /// `rv usage`: the run's cost on the one line (build 25: it was missing).
+    @Test func nothingChangedStillSaysWhatTheRunCost() {
+        var receipt = BoxEndRender.Receipt(
+            agent: "claude", record: Self.record(files: 0, minutes: 6), place: "~/rv_test", tokens: nil,
+            memoryMiB: 2048, resume: nil)
+        receipt.spend = "≈ $0.19"
+        #expect(BoxEndRender.receipt(receipt, ink: Self.ink)
+            == "✓ rv claude · nothing changed · 6 min · box stopped, 2.0 GB back · ≈ $0.19\n")
+    }
+
     @Test("held and both-edited files say so under the receipt")
     func heldAndYours() {
         let text = BoxEndRender.receipt(.init(
@@ -48,6 +73,42 @@ struct BoxEndRenderTests {
         #expect(text.contains("◐ notes.md you changed it too · yours stays, codex's is beside it"))
         #expect(text.contains("◐ .git/hooks/pre-commit would run on your Mac · held in rv's trash"))
         #expect(text.contains("landed in ~/rv_test · box stopped\n"))
+    }
+
+    @Test("work that stayed in the box is named, even when nothing else came home")
+    func whatStaysInTheBox() throws {
+        var record = Self.record(files: 0, minutes: 6)
+        record.leftInBox = true
+        record.checkouts = [".worktrees/fix"]
+        let nothing = BoxEndRender.receipt(.init(
+            agent: "claude", record: record, place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)
+        #expect(nothing == """
+            ✓ rv claude · nothing changed · 6 min · box stopped
+              ◐ some of the agent's edits are still in the box · its next start keeps them
+              ◐ .worktrees/fix/ a git worktree · its commits come home, its uncommitted files stay in the box
+
+            """)
+        let away = BoxEndRender.bareBlock(
+            running: [], away: [record], home: nil, timeZone: try #require(TimeZone(identifier: "UTC")), ink: Self.ink)
+        #expect(away.contains("    ◐ some of the agent's edits are still in the box · its next start keeps them"))
+        record.files = 2
+        let landed = BoxEndRender.receipt(.init(
+            agent: "claude", record: record, place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)
+        #expect(landed.contains("some of the agent's edits are still in the box"))
+        #expect(landed.contains("◐ .worktrees/fix/ a git worktree"))
+        #expect(BoxEndRender.receipt(.init(
+            agent: "claude", record: Self.record(files: 2), place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil),
+            ink: Self.ink).contains("in the box") == false)
+    }
+
+    @Test("rv's review rules are held as rules, not as something that runs")
+    func heldReviewRules() {
+        let text = BoxEndRender.receipt(.init(
+            agent: "claude", record: Self.record(files: 2, held: [".rv/review.md"], yours: []),
+            place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)
+        #expect(text.contains("◐ .rv/review.md would change what rv review checks · held in rv's trash"))
+        #expect(BoxEndRender.heldWhat(".rv/review.md") == "would change what rv review checks")
+        #expect(BoxEndRender.heldWhat(".envrc") == "would run on your Mac")
     }
 
     @Test("another agent still in the box: named, with its terminal and time")

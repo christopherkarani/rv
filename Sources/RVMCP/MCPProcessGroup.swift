@@ -81,9 +81,10 @@ final class MCPProcessGroup: MCPSupervisedGroup {
     }
 
     private func waitThenReap() -> Int32 {
-        var info = siginfo_t()
+        // unsafe: waitid/waitpid write the local `info` / `status`.
+        var info = unsafe siginfo_t()
         // WNOWAIT: the exit is only observed here; the leader is reaped below, after the group kill.
-        while waitid(P_PID, id_t(leader), &info, WEXITED | WNOWAIT) != 0 {
+        while unsafe waitid(P_PID, id_t(leader), &info, WEXITED | WNOWAIT) != 0 {
             guard errno == EINTR else {
                 // Not our unreaped child any more: its group id may be someone else's.
                 phase.withLock { $0 = .reaped }
@@ -96,7 +97,7 @@ final class MCPProcessGroup: MCPSupervisedGroup {
         }
         return phase.withLock { phase in
             var status: Int32 = 0
-            while waitpid(leader, &status, 0) < 0 {
+            while unsafe waitpid(leader, &status, 0) < 0 {
                 // Unreapable: report it as killed rather than as success.
                 guard errno == EINTR else {
                     status = SIGKILL
@@ -122,26 +123,29 @@ final class MCPProcessGroup: MCPSupervisedGroup {
         let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT
         #else
         var attributes = posix_spawnattr_t()
-        var actions = posix_spawn_file_actions_t()
+        // unsafe: posix_spawn attributes, file actions and signal sets are locals initialised and destroyed
+        // here; argv/envp come from CStringVector, released after posix_spawn returns; strerror's text is
+        // copied at once.
+        var actions = unsafe posix_spawn_file_actions_t()
         let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
         #endif
-        guard posix_spawnattr_init(&attributes) == 0 else { return .failure(MCPStartFailure("spawn attributes")) }
-        defer { posix_spawnattr_destroy(&attributes) }
+        guard unsafe posix_spawnattr_init(&attributes) == 0 else { return .failure(MCPStartFailure("spawn attributes")) }
+        defer { unsafe posix_spawnattr_destroy(&attributes) }
         var emptyMask = sigset_t()
-        sigemptyset(&emptyMask)
+        unsafe sigemptyset(&emptyMask)
         var defaulted = sigset_t()
-        sigemptyset(&defaulted)
-        for number in defaultedSignals { sigaddset(&defaulted, number) }
-        guard posix_spawnattr_setflags(&attributes, Int16(flags)) == 0,
-            posix_spawnattr_setpgroup(&attributes, 0) == 0,
-            posix_spawnattr_setsigmask(&attributes, &emptyMask) == 0,
-            posix_spawnattr_setsigdefault(&attributes, &defaulted) == 0
+        unsafe sigemptyset(&defaulted)
+        for number in defaultedSignals { unsafe sigaddset(&defaulted, number) }
+        guard unsafe posix_spawnattr_setflags(&attributes, Int16(flags)) == 0,
+            unsafe posix_spawnattr_setpgroup(&attributes, 0) == 0,
+            unsafe posix_spawnattr_setsigmask(&attributes, &emptyMask) == 0,
+            unsafe posix_spawnattr_setsigdefault(&attributes, &defaulted) == 0
         else { return .failure(MCPStartFailure("spawn attributes")) }
-        guard posix_spawn_file_actions_init(&actions) == 0 else { return .failure(MCPStartFailure("spawn file actions")) }
-        defer { posix_spawn_file_actions_destroy(&actions) }
+        guard unsafe posix_spawn_file_actions_init(&actions) == 0 else { return .failure(MCPStartFailure("spawn file actions")) }
+        defer { unsafe posix_spawn_file_actions_destroy(&actions) }
         for (target, source) in descriptors.sorted(by: { $0.key < $1.key }) {
             // Sources are rv's own pipe ends, never 0 to 2 (`MCPPipe`).
-            guard source != target, posix_spawn_file_actions_adddup2(&actions, source, target) == 0 else {
+            guard source != target, unsafe posix_spawn_file_actions_adddup2(&actions, source, target) == 0 else {
                 return .failure(MCPStartFailure("spawn file actions"))
             }
         }
@@ -150,42 +154,47 @@ final class MCPProcessGroup: MCPSupervisedGroup {
         // its standard descriptors itself, after the dups, so a descriptor
         // another thread opens meanwhile is closed too (glibc 2.34; a spawn
         // whose close fails does not run).
-        guard systemSpawnAddCloseFrom(&actions, STDERR_FILENO + 1) == 0 else {
+        // unsafe: posix_spawn attributes, file actions and signal sets are locals initialised and destroyed
+        // here; argv/envp come from CStringVector, released after posix_spawn returns; strerror's text is
+        // copied at once.
+        guard unsafe systemSpawnAddCloseFrom(&actions, STDERR_FILENO + 1) == 0 else {
             return .failure(MCPStartFailure("spawn file actions"))
         }
         #endif
-        if let directory = launch.workingDirectory, addChangeDirectory(&actions, directory) != 0 {
+        if let directory = launch.workingDirectory, unsafe addChangeDirectory(&actions, directory) != 0 {
             return .failure(MCPStartFailure("spawn working directory"))
         }
-        let argv = CStringVector([launch.executable] + launch.arguments)
-        let envp = CStringVector(launch.environment.map { "\($0.key)=\($0.value)" }.sorted())
+        let argv = unsafe CStringVector([launch.executable] + launch.arguments)
+        let envp = unsafe CStringVector(launch.environment.map { "\($0.key)=\($0.value)" }.sorted())
         defer {
-            argv.release()
-            envp.release()
+            unsafe argv.release()
+            unsafe envp.release()
         }
         var pid: pid_t = 0
-        let spawned: Int32?? = argv.withPointers { argvPointer in
-            envp.withPointers { envPointer in
-                posix_spawn(&pid, launch.executable, &actions, &attributes, argvPointer, envPointer)
+        let spawned: Int32?? = unsafe argv.withPointers { argvPointer in
+            unsafe envp.withPointers { envPointer in
+                unsafe posix_spawn(&pid, launch.executable, &actions, &attributes, argvPointer, envPointer)
             }
         }
         // No vector to hand over: nothing is spawned.
         guard case .some(.some(let status)) = spawned else { return .failure(MCPStartFailure("spawn arguments")) }
-        guard status == 0, pid > 1 else { return .failure(MCPStartFailure(String(cString: strerror(status)))) }
+        guard status == 0, pid > 1 else { return unsafe .failure(MCPStartFailure(String(cString: strerror(status)))) }
         return .success(pid)
     }
 
     #if canImport(Darwin)
     private static func addChangeDirectory(_ actions: inout posix_spawn_file_actions_t?, _ path: String) -> Int32 {
         if #available(macOS 26, *) {
-            posix_spawn_file_actions_addchdir(&actions, path)
+            // unsafe: `&` passes pointers to locals (`actions`) that outlive the call.
+            unsafe posix_spawn_file_actions_addchdir(&actions, path)
         } else {
-            posix_spawn_file_actions_addchdir_np(&actions, path)
+            unsafe posix_spawn_file_actions_addchdir_np(&actions, path)
         }
     }
     #else
     private static func addChangeDirectory(_ actions: inout posix_spawn_file_actions_t, _ path: String) -> Int32 {
-        systemSpawnAddChangeDirectory(&actions, path)
+        // unsafe: the path passes as a C string that lives for the call.
+        unsafe systemSpawnAddChangeDirectory(&actions, path)
     }
     #endif
 }
@@ -217,11 +226,14 @@ struct MCPPipe {
     static func make() -> MCPPipe? {
         var fds: [Int32] = [-1, -1]
         #if canImport(Darwin)
-        guard pipe(&fds) == 0 else { return nil }
+        // unsafe: `&` passes pointers to locals (`fds`) that outlive the call.
+        guard unsafe pipe(&fds) == 0 else { return nil }
         #else
         let made = fds.withUnsafeMutableBufferPointer { buffer -> Int32 in
             guard let base = buffer.baseAddress else { return -1 }
-            return systemPipe2(base, Int32(O_CLOEXEC))
+            // unsafe: pipe2 writes two descriptors into the local two-element array through its own buffer
+            // pointer.
+            return unsafe systemPipe2(base, Int32(O_CLOEXEC))
         }
         guard made == 0 else { return nil }
         #endif
@@ -273,25 +285,30 @@ struct MCPPipe {
 }
 
 /// C string vectors that live until `release()`.
-private struct CStringVector {
+// unsafe: owns strdup'd C strings by raw pointer; they are valid until
+// `release()` frees them, and callers use the vector only before that.
+@unsafe private struct CStringVector {
     private let storage: [UnsafeMutablePointer<CChar>?]
 
     init(_ values: [String]) {
-        storage = values.map { strdup($0) } + [nil]
+        // unsafe: strdup copies each String; the copies are freed by release().
+        unsafe storage = values.map { unsafe strdup($0) } + [nil]
     }
 
     /// `body`'s result, or nil (and `body` not run) when there is no
     /// vector to point at.
     func withPointers<T>(_ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> T) -> T? {
-        var values = storage
+        // unsafe: the array of C strings is only pointed at inside the closure, while `values` is alive.
+        var values = unsafe storage
         return values.withUnsafeMutableBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return nil }
-            return body(base)
+            return unsafe body(base)
         }
     }
 
     func release() {
-        for pointer in storage { free(pointer) }
+        // unsafe: frees each strdup'd copy exactly once; callers do not use the vector after.
+        for unsafe pointer in unsafe storage { unsafe free(pointer) }
     }
 }
 

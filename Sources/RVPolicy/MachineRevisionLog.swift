@@ -119,9 +119,13 @@ enum MachineRevisionLog {
         verified.reserveCapacity(lines.count)
         var expectedPrev = genesis
         for (index, line) in lines.enumerated() {
-            guard let lineData = String(line).data(using: .utf8),
-                let wire = try? decoder.decode(WireRecord.self, from: lineData),
-                wire.revision == index + 1,
+            let wire: WireRecord
+            do {
+                wire = try decoder.decode(WireRecord.self, from: Data(line.utf8))
+            } catch {
+                throw .logCorrupted
+            }
+            guard wire.revision == index + 1,
                 wire.prev == expectedPrev,
                 let tomlData = Data(base64Encoded: wire.tomlBase64),
                 let toml = String(data: tomlData, encoding: .utf8)
@@ -136,7 +140,10 @@ enum MachineRevisionLog {
                 keyBytes: keyBytes
             )
             guard constantTimeEqual(expected, wire.mac) else { throw .logCorrupted }
-            guard let document = try? PolicyDocumentTOML.parse(toml) else {
+            let document: PolicyDocument
+            do {
+                document = try PolicyDocumentTOML.parse(toml)
+            } catch {
                 throw .logCorrupted
             }
             verified.append(
@@ -151,9 +158,14 @@ enum MachineRevisionLog {
             )
             expectedPrev = wire.mac
         }
-        guard let tipBytes,
-            let tip = try? decoder.decode(WireTip.self, from: tipBytes),
-            let last = verified.last,
+        guard let tipBytes else { throw .logCorrupted }
+        let tip: WireTip
+        do {
+            tip = try decoder.decode(WireTip.self, from: tipBytes)
+        } catch {
+            throw .logCorrupted
+        }
+        guard let last = verified.last,
             tip.revision == last.revision,
             tip.tip == last.mac
         else {
@@ -249,7 +261,10 @@ enum MachineRevisionLog {
         let mac = recordMAC(
             revision: revision, prev: prev, recordedAtMs: recordedAtMs, toml: tomlData, keyBytes: keyBytes
         )
-        guard let document = try? PolicyDocumentTOML.parse(toml) else {
+        let document: PolicyDocument
+        do {
+            document = try PolicyDocumentTOML.parse(toml)
+        } catch {
             throw .logCorrupted
         }
         let head = Record(
@@ -359,12 +374,11 @@ enum MachineRevisionLog {
                 recordedAtMs: record.recordedAtMs,
                 mac: record.mac
             )
-            guard let data = try? encoder.encode(wire),
-                let line = String(data: data, encoding: .utf8)
-            else {
+            do {
+                lines.append(String(decoding: try encoder.encode(wire), as: UTF8.self))
+            } catch {
                 throw .invalidFile
             }
-            lines.append(line)
         }
         guard let data = (lines.joined(separator: "\n") + "\n").data(using: .utf8) else {
             throw .invalidFile
@@ -375,8 +389,11 @@ enum MachineRevisionLog {
     private static func encodeTip(_ tip: WireTip) throws(TypedRuleStoreError) -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(tip) else { throw .invalidFile }
-        return data
+        do {
+            return try encoder.encode(tip)
+        } catch {
+            throw .invalidFile
+        }
     }
 
     /// One JSONL line of `policy-revisions.log`.

@@ -5,7 +5,7 @@ import RVDomain
 @Suite("HostNativeAsk")
 struct HostNativeAskTests {
     private let askDeny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     private let packDeny = Deny(

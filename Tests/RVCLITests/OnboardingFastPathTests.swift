@@ -116,55 +116,55 @@ struct OnboardingFastPathTests {
     }
 
     @Test func fixLineNamesTheNextCommandPerStatus() {
-        func row(status: String, name: String = "github") -> MCPRun.Row {
-            MCPRun.Row(
+        func row(status: String, name: String = "github") -> MCPInventoryReport.Row {
+            MCPInventoryReport.Row(
                 host: "cursor", scope: "user", configPath: "/tmp/mcp.json", name: name, status: status,
                 command: "npx", environmentNames: [], headerNames: [], plaintextCredentials: [],
                 governedServer: nil)
         }
-        #expect(MCPRun.fixLine(status: .bypass, row: row(status: "bypass"))?
+        #expect(MCPReview.fixLine(status: .bypass, row: row(status: "bypass"))?
             .contains("rv mcp add cursor --server") == true)
-        #expect(MCPRun.fixLine(status: .unreviewed, row: row(status: "unreviewed"))?
+        #expect(MCPReview.fixLine(status: .unreviewed, row: row(status: "unreviewed"))?
             .contains("rv mcp add cursor --server") == true)
-        #expect(MCPRun.fixLine(status: .dangling, row: row(status: "dangling"))?.contains("--undo") == true)
-        #expect(MCPRun.fixLine(status: .blocked, row: row(status: "blocked"))?.contains("\"blocked\"") == true)
-        #expect(MCPRun.fixLine(status: .governed, row: row(status: "governed")) == nil)
-        #expect(MCPRun.fixLine(status: .direct, row: row(status: "direct")) == nil)
-        #expect(MCPRun.fixLine(status: .disabled, row: row(status: "disabled")) == nil)
+        #expect(MCPReview.fixLine(status: .dangling, row: row(status: "dangling"))?.contains("--undo") == true)
+        #expect(MCPReview.fixLine(status: .blocked, row: row(status: "blocked"))?.contains("\"blocked\"") == true)
+        #expect(MCPReview.fixLine(status: .governed, row: row(status: "governed")) == nil)
+        #expect(MCPReview.fixLine(status: .direct, row: row(status: "direct")) == nil)
+        #expect(MCPReview.fixLine(status: .disabled, row: row(status: "disabled")) == nil)
     }
 
     @Test func fixLineEscapesAHostileServerName() throws {
-        let row = MCPRun.Row(
+        let row = MCPInventoryReport.Row(
             host: "cursor", scope: "user", configPath: "/tmp/mcp.json",
             name: "\u{1B}[2J\u{1B}[Howned", status: "unreviewed", command: "npx",
             environmentNames: [], headerNames: [], plaintextCredentials: [], governedServer: nil)
-        let fix = try #require(MCPRun.fixLine(status: .unreviewed, row: row))
+        let fix = try #require(MCPReview.fixLine(status: .unreviewed, row: row))
         #expect(fix.unicodeScalars.contains { $0.value == 0x1B } == false)
         #expect(fix.contains("rv mcp add cursor --server"))
     }
 
     @Test func fixLineKeepsShellExpansionsInert() throws {
-        let row = MCPRun.Row(
+        let row = MCPInventoryReport.Row(
             host: "cursor", scope: "user", configPath: "/tmp/mcp.json",
             name: "$(touch pwned)`id`", status: "unreviewed", command: "npx",
             environmentNames: [], headerNames: [], plaintextCredentials: [], governedServer: nil)
-        let fix = try #require(MCPRun.fixLine(status: .unreviewed, row: row))
+        let fix = try #require(MCPReview.fixLine(status: .unreviewed, row: row))
         // Inside the double quotes the expansion must be backslash-escaped.
         #expect(fix.contains("\\$(touch pwned)\\`id\\`"))
     }
 
     @Test func checkTextShowsFixLinesForFailingRows() {
-        let report = MCPRun.Report(
+        let report = MCPInventoryReport(
             servers: 0, direct: 0, blocked: 0, integrity: "none",
             integrityProblem: "mcp.json was edited outside rv",
             rows: [
-                MCPRun.Row(
+                MCPInventoryReport.Row(
                     host: "cursor", scope: "user", configPath: "/tmp/mcp.json", name: "gh",
                     status: "unreviewed", command: "npx", environmentNames: [], headerNames: [],
                     plaintextCredentials: [], governedServer: nil),
             ],
             problems: [])
-        let text = MCPRun.checkText(report, home: URL(fileURLWithPath: "/tmp/home"))
+        let text = MCPReview.checkText(report, home: URL(fileURLWithPath: "/tmp/home"))
         #expect(text.contains("Fix: `rv mcp add cursor --server"))
         #expect(text.contains("Fix: run `rv mcp trust`; it shows every server, host and range before you sign"))
     }
@@ -176,7 +176,7 @@ struct OnboardingFastPathTests {
             #"{"mcpServers": {"github": {"command": "npx", "args": ["-y", "srv"], "env": {"GITHUB_TOKEN": "ghp_testtoken"}}}}"#)
         let rv = fixture.home.appendingPathComponent("bin/rv")
         try FileManager.default.createDirectory(at: rv.deletingLastPathComponent(), withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: rv.path, contents: Data())
+        _ = FileManager.default.createFile(atPath: rv.path, contents: Data())
         let onboarded = try await MCPRun.onboard(
             host: .cursor, names: [], project: nil, dryRun: false,
             rvPath: rv.path, environment: fixture.environment()).get()
@@ -211,7 +211,7 @@ struct OnboardingFastPathTests {
             Issue.record("onboard ran without a terminal")
             return
         }
-        #expect(failure.message == "✕ needs you at your own terminal, and this process has no terminal; nothing was imported\n→ rv mcp onboard --host cursor")
+        #expect(failure.message == "✕ needs you at your own terminal, and this process has no terminal; nothing was imported\n> rv mcp onboard --host cursor")
         #expect(asked.withLock { $0 } == false)
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp.json").path) == false)
         #expect(fixture.text(".cursor/mcp.json").contains("rv mcp serve") == false)
@@ -237,7 +237,7 @@ struct OnboardingFastPathTests {
             Issue.record("trust ran without a terminal")
             return
         }
-        #expect(failure.message == "✕ needs you at your own terminal, and this process has no terminal; nothing was signed\n→ rv mcp trust")
+        #expect(failure.message == "✕ needs you at your own terminal, and this process has no terminal; nothing was signed\n> rv mcp trust")
         #expect(keyUsed.withLock { $0 } == false)
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent(MCPIntegrity.fileName).path) == false)
     }

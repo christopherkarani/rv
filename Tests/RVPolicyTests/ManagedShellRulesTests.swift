@@ -89,7 +89,7 @@ struct ManagedShellRulesTests {
             mode = "soft"
             """
         let document = try PolicyDocumentTOML.parse(toml)
-        let machine = document.typedRules(origin: .machine)
+        let machine = document.typedRules(origin: .machine, at: Date())
         let organization = try decode(#"{"version":1,"shell":{"rules":[{"id":"org.git:no-soft-reset","verdict":"deny","predicate":"gitReset","mode":"soft"}]}}"#)
             .get().shell.typedRules
         let merged = TypedRuleStore.merge(builtin: [], machine: machine, repo: [], ceiling: organization)

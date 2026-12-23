@@ -27,7 +27,7 @@ names, argument *names*, fingerprints and home-redacted paths.
 From a run on Linux (`rv secrets add` of a new secret):
 
 ```json
-{"decision":"info","detail":{"added":"OPENAI_API_KEY","authorized_by":"none","direction":"loosening","new":"1 definitions","prior":"0 definitions","setting":"secrets"},"kind":"config.changed","prev":"0000000000000000000000000000000000000000000000000000000000000000","schema":"rv.audit.v1","source":"audit.jsonl","subject":"secrets","time":"2026-11-17T19:37:03Z"}
+{"decision":"info","detail":{"added":"OPENAI_API_KEY","authorized_by":"owner not asked (a key command)","direction":"loosening","new":"1 definitions","prior":"0 definitions","setting":"secrets"},"kind":"config.changed","prev":"0000000000000000000000000000000000000000000000000000000000000000","schema":"rv.audit.v1","source":"audit.jsonl","subject":"secrets","time":"2026-11-17T19:37:03Z"}
 ```
 
 | Field | Meaning |
@@ -56,7 +56,7 @@ rv audit
 ```
 
 ```text
-2026-11-17T19:37:03Z  info     config.changed  secrets  0 definitions -> 1 definitions  added=OPENAI_API_KEY  by=none
+2026-11-17T19:37:03Z  info     config.changed  secrets  0 definitions -> 1 definitions  added=OPENAI_API_KEY  by=owner not asked (a key command)
 2026-11-17T19:37:19Z  info     secret.use  EXAMPLE_API_KEY  reason=staged for launch
 ```
 
@@ -113,7 +113,7 @@ forwarded events carry `rv_chain_head`, so compare it off the machine.
 | --- | --- | --- | --- |
 | `command.denied` | `denied` | rule id, e.g. `core.git:reset-hard` | `host`, `tool`, `category`, `path` (home shown as `~`), `session` (the agent session id, when the host sent one; OCSF `actor.session.uid`) |
 | `command.observed` | `info` | rule id | as above, plus `would_be` (`deny` or `ask`): observe mode let it run |
-| `command.override` | `allowed` | rule id | `host`, `override` (allow-once, allowlist, rebase recovery, contained delete); `reason` repeats the override |
+| `command.override` | `allowed` | rule id | `host`, `override` (allowlist, rebase recovery, contained delete; `allow-once` in older rows); `reason` repeats the override |
 | `owner.action` | | | every owner-authentication attempt, passed or not |
 | `audit.gap` | `failed` | `hook-local` | `lost`: audit rows the hook-local evaluator could not write or spool; the chain is missing that many rows. `at_least: "true"`: `lost` is a lower bound (a count file was full, spool bytes were dropped unread, or a planted spool file was removed) |
 
@@ -135,7 +135,8 @@ command: `selfProtection` (an rv command that would weaken rv),
 OCSF export codes these rows `rv.command.denied-indeterminate`; one that
 observe mode let run is `rv.command.observed-deny`.
 
-Observe mode keeps refusing the ones that touch rv's own protection, and
+One agent on observe (`rv host mode <host> observe`) and `rv pause` keep
+refusing the ones that touch rv's own protection, and rv
 records them as that same `command.denied`: an rv command that would
 weaken rv, a command naming rv's config, its hook or service files, a host
 settings file or rv's Linux secret store, and one that stops rvd or writes
@@ -146,6 +147,10 @@ never records an `inlineProgramNeedsJudge` as `command.observed`: when no
 judge can score such a program, observe counts it as a would-be allow, which
 is not logged.
 
+`rv observe on` refuses none of them: every command `rvd` would have
+stopped runs and is recorded as `command.observed`. A command `rvd` did not
+answer in time runs too, with no audit row; `rv doctor` counts those.
+
 `rv report` counts these rows with the other `command.denied` (and
 `command.observed`) events. They are not rule denies, so `rv blocks` does
 not list them.
@@ -153,12 +158,15 @@ not list them.
 ### Changes to rv's own rules
 
 `config.changed` (safety level, host modes, `guard.mode`, packs, the
-allowlist, secret definitions, egress reviews), `policy.changed` (a new
-`policy.toml` revision) and `policy.managed` (organization policy
-accepted, changed, or no longer verifying). Each carries the prior and
-new value, `direction` (tightening or loosening) and `authorized_by`:
-the owner check that passed, the organization signature, or `none`. The
-record is written before the change.
+allowlist, secret definitions, a held key's new value, egress reviews),
+`policy.changed` (a new `policy.toml` revision) and `policy.managed`
+(organization policy accepted, changed, or no longer verifying). Each
+carries the prior and new value, `direction` (tightening or loosening) and `authorized_by`:
+the owner check that passed, the organization signature, why you were not
+asked, or `none` (nobody was asked). A change that loosens is never `none`;
+an organization bundle that changed or stopped verifying is, with no
+`direction`, since rv only saw it happen. A policy save that only adds rules
+that end says when in `ends_at`. The record is written before the change.
 
 ### MCP calls
 
@@ -262,6 +270,7 @@ writer) gets its area's `*-other` code rather than none.
 | `rv.egress.binary-mismatch` | `egress.denied` | The runtime binary is not admitted or its pin changed |
 | `rv.egress.unattributed-peer` | `egress.denied` | Binary-scoped policy with no runtime to attribute the peer to |
 | `rv.egress.sni-mismatch` | `egress.denied` | The TLS ClientHello named another server than the CONNECT target |
+| `rv.egress.budget-spent` | `egress.denied` | Today's budget is spent (`rv usage`): a model call from the box was refused |
 | `rv.egress.denied-other` | `egress.denied` | Any other recorded reason |
 | `rv.egress.observed-denied-policy` | `egress.observed` | Audit mode let it past the allowlist |
 | `rv.egress.observed-other` | `egress.observed` | Any other would-be reason |
@@ -271,6 +280,7 @@ writer) gets its area's `*-other` code rather than none.
 | `rv.mcp.hiding-schema` | `mcp.call` | The tool's schema property names hide text from a client |
 | `rv.mcp.hiding-untracked` | `mcp.call` | An untracked tool of a server that listed one with a hiding schema |
 | `rv.mcp.not-listed-since-restart` | `mcp.call` | The server has not listed the tool since rv restarted it |
+| `rv.mcp.server-off` | `mcp.call` | The person turned the server off, for everyone or for that app |
 | `rv.mcp.not-approved` | `mcp.call` | An `ask` call that was declined or not run |
 | `rv.mcp.call-denied-other` | `mcp.call` | Any other denied call |
 | `rv.mcp.approval-forged` | `mcp.approval` | A grant not signed by rv was rejected |

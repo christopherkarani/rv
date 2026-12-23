@@ -15,6 +15,8 @@ struct SelfProtectionScriptAliasTests {
         "ssh localhost rv keys add",
         "su -c 'rv keys add OPENAI_API_KEY' me",
         "watch rv keys add",
+        "echo rv keys remove stripe | sh",
+        "ssh localhost rv keys rm stripe",
         "echo rv unlock ABC123 | sh",
         "echo rv watch claude | sh",
         "echo 'rv secrets add K' | bash",
