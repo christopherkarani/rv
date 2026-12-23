@@ -514,9 +514,18 @@ enum BoxRun {
         DispatchQueue.global().asyncAfter(deadline: .now() + BoxStartSteps.expandAfter) {
             if finished.value == false, stopping.value == false { steps.expand() }
         }
+        // Past a few seconds a start may be waiting on a macOS window: the
+        // Box row says so while one is really up, and only then.
         DispatchQueue.global().asyncAfter(deadline: .now() + BoxImageAgain.slowLaunchAfter) {
-            guard launchDone.value == false, stopping.value == false, finished.value == false else { return }
-            steps.update("Box", BoxImageAgain.slowLaunchRow(boxWord))
+            var shown = false
+            while launchDone.value == false, stopping.value == false, finished.value == false {
+                let asks = BoxImageAgain.macWindowAsks()
+                if asks != shown {
+                    shown = asks
+                    steps.update("Box", asks ? BoxImageAgain.slowLaunchRow(boxWord) : InkLiveRow("starting the \(boxWord)"))
+                }
+                Thread.sleep(forTimeInterval: 1)
+            }
         }
         defer { launchDone.set(true) }
         // Who works in which box, for the lines that name the agents still there.
