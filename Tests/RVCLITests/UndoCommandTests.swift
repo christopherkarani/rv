@@ -46,6 +46,9 @@ struct UndoCommandTests {
         #expect(screen.restored(.branch("rv/restore-1403"), store: UndoStore(root: URL(fileURLWithPath: "/s")),
                                 manifest: Self.manifest(.git, tally: tally))
             == ["✓ Back, on branch rv/restore-1403. Nothing was overwritten."])
+        #expect(screen.restored(.branchBeside("rv/restore-1403"), store: UndoStore(root: URL(fileURLWithPath: "/s")),
+                                manifest: Self.manifest(.git, tally: UndoTally()))
+            == ["✓ Back, as branch rv/restore-1403. You're on the branch you were on, unsaved work and all."])
     }
 
     @Test("a skipped copy says why")

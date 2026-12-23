@@ -239,6 +239,10 @@ struct UndoScreen {
         switch outcome {
         case .branch(let branch):
             return [ink.doneLine("Back, on branch \(ink.name(plain(branch))). Nothing was overwritten.", seconds: seconds)]
+        case .branchBeside(let branch):
+            return [ink.doneLine(
+                "Back, as branch \(ink.name(plain(branch))). You're on the branch you were on, unsaved work and all.",
+                seconds: seconds)]
         case .files(let restored, let left, let swapped):
             let files = restored == 1 ? "1 file" : "\(TryScreen.grouped(restored)) files"
             let isBack = restored > 0 || left.isEmpty == false

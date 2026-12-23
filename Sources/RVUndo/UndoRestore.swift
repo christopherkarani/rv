@@ -9,6 +9,9 @@ import Foundation
 public enum UndoRestoreOutcome: Sendable, Equatable {
     /// The kept HEAD on a new branch, unsaved changes applied on top.
     case branch(String)
+    /// The kept commit on a new branch, beside the one the project is on:
+    /// nothing else moved, and unsaved work is as it was.
+    case branchBeside(String)
     /// Files put back where they were, `swapped` in place of what the
     /// command wrote there (renamed beside it); `leftInPlace` are there
     /// again with other content and were left alone (their copy stays in
@@ -130,7 +133,8 @@ public enum UndoRestore {
 
     /// The copy's unsaved work on a new branch. Where git can't switch to
     /// one, because the project has other unsaved work, file by file on the
-    /// branch it is on (`restoreTracked`).
+    /// branch it is on (`restoreTracked`). A copy of a commit alone, where a
+    /// deleted branch was, needs no switch.
     private static func restoreGit(
         _ kept: UndoManifest.Git, copy: String, root: String, git: URL, now: Date, timeZone: TimeZone
     ) throws(UndoRestoreRefusal) -> UndoRestoreOutcome {
@@ -150,7 +154,7 @@ public enum UndoRestore {
         let isClean = try text(["status", "--porcelain", "--untracked-files=no"]).isEmpty
         let isHere = kept.stash != nil && (try? runner.text(["rev-parse", "HEAD"])) == kept.head
         // The files alone are only half of a commit that moved.
-        guard isClean || isHere else { throw .unsavedChanges }
+        guard isClean || isHere || kept.stash == nil else { throw .unsavedChanges }
         if let stash = kept.stash {
             // The objects rv made are in its store: they go into the
             // repository first (only ones it lacks), so what is restored
@@ -173,7 +177,11 @@ public enum UndoRestore {
             return .branch(branch)
         }
         // git also switches no branch in the middle of a merge or a rebase.
-        guard let stash = kept.stash, isHere else { throw .gitFailed("switch") }
+        guard let stash = kept.stash else {
+            _ = try text(["branch", "-q", "--no-track", branch, kept.head])
+            return .branchBeside(branch)
+        }
+        guard isHere else { throw .gitFailed("switch") }
         return try restoreTracked(stash, copy: copy, root: root, runner: runner)
     }
 

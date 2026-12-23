@@ -155,6 +155,11 @@ extension CommandLosses {
             landings.append(Landing(
                 target: destination, sources: Self.all(named.dropLast(), sourcePath), isMove: true))
             return
+        case "worktree":
+            // Without --force git keeps a worktree with unsaved work.
+            guard call.rest.first == "remove", has("f", "--force") else { return }
+            deleted += placed(named.dropFirst().suffix(1))
+            return
         case "apply":
             // Any file the patch names, tracked or not.
             if options.isDisjoint(with: ["--check", "--cached", "--stat", "--numstat", "--summary"]) { unplaced = true }

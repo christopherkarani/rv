@@ -642,6 +642,10 @@ struct UndoGitTests {
         try scratch.makeRepo()
         try scratch.write("repo/a.txt", "one\ntwo\nthree\n")
         try scratch.write("repo/b.txt", "new file\n")
+        // Older than the index: a file as new as the index is hashed again to
+        // be sure, and then its bytes count too.
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: scratch.path("repo/b.txt"))
         try scratch.git(["add", "b.txt"])
 
         let kept = UndoKeeper.keep(request(.gitWorkingTree, cwd: scratch.path("repo")), in: scratch.store)
@@ -670,6 +674,30 @@ struct UndoGitTests {
         #expect(scratch.read("repo/b.txt") == "new file\n")
         #expect(try scratch.git(["rev-parse", "--abbrev-ref", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
             == "rv/restore-0800")
+    }
+
+    @Test("a deleted branch comes back beside unsaved work, which stays as it is", arguments: [true, false])
+    func deletedBranch(besideUnsavedWork unsaved: Bool) throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeRepo()
+        try scratch.git(["checkout", "-q", "-b", "saved"])
+        try scratch.git(["commit", "-q", "--allow-empty", "-m", "only here"])
+        let tip = try scratch.git(["rev-parse", "HEAD"])
+        try scratch.git(["checkout", "-q", "main"])
+        let kept = UndoKeeper.keep(request(.gitBranch("saved"), cwd: scratch.path("repo")), in: scratch.store)
+        #expect(kept.git?.head == tip.trimmingCharacters(in: .newlines))
+        try scratch.git(["branch", "-q", "-D", "saved"])
+        if unsaved { try scratch.write("repo/a.txt", "not saved\n") }
+
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        let outcome = try UndoRestore.restore(
+            kept, from: scratch.store, into: scratch.path("repo"), now: Date(timeIntervalSince1970: 1_800_000_000),
+            timeZone: utc)
+        #expect(outcome == (unsaved ? .branchBeside("rv/restore-0800") : .branch("rv/restore-0800")))
+        #expect(try scratch.git(["rev-parse", "rv/restore-0800"]) == tip)
+        #expect(try scratch.git(["rev-parse", "--abbrev-ref", "HEAD"]) == (unsaved ? "main\n" : "rv/restore-0800\n"))
+        #expect(scratch.read("repo/a.txt") == (unsaved ? "not saved\n" : "one\n"))
     }
 
     @Test("with other unsaved work here, each file goes back in its place and what was there is moved beside it")
