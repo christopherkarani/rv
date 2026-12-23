@@ -255,6 +255,12 @@ struct BoxVMHomeStagingTests {
         let manifest = read(".cache/rv/home-manifest") ?? ""
         #expect(manifest.contains("\t.claude/settings.json\n") && manifest.contains("\t.claude/agents/a.md\n"))
         #expect(manifest.contains("kept.md") == false)
+        // A copied file the agent closed is the agent's, and stops nothing else.
+        let closed = home.appendingPathComponent(".claude/agents/a.md")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: closed.path)
+        try put(stage, "copied/.claude/settings.json", "v3")
+        #expect(try Self.python(BoxHomeStage.copyScript, stage.path, home.path) == 0)
+        #expect(read(".claude/settings.json") == "v3")
         // A relative home, or a home through a link, is refused.
         #expect(try Self.python(BoxHomeStage.copyScript, stage.path, "home") != 0)
         #expect(try Self.python(BoxHomeStage.copyScript, stage.path, home.appendingPathComponent("linked").path) != 0)

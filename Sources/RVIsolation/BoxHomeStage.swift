@@ -121,7 +121,10 @@ package enum BoxHomeStage {
                             if not os.path.isfile(dest):
                                 continue
                             last = known.get(relative, "")
-                            now = digest(dest)
+                            try:
+                                now = digest(dest)
+                            except OSError:
+                                now = ""  # Closed to rv by the agent: its own.
                             # Unknown to rv, or changed in the box: the agent's.
                             if not last or last != now:
                                 if last:
