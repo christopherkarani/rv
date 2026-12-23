@@ -118,6 +118,23 @@ struct BoxSharedSeatTests {
         #expect(BoxSeatRoster(holderPID: 0, seats: []).checked() == nil)
     }
 
+    /// `rv box list` and the end line name what the box serves (23 Dec 2026).
+    @Test func theRosterNamesTheBoxsOpenPortsAndAnOlderOneNone() throws {
+        var holder = BoxWarmHolder()
+        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
+        let roster = BoxSeatRoster.of(holder, branches: [:], holderPID: 42, ports: [5173, 4173])
+        #expect(roster.ports == [4173, 5173])
+        let data = try JSONEncoder().encode(roster)
+        #expect(try JSONDecoder().decode(BoxSeatRoster.self, from: data).checked()?.openPorts == [4173, 5173])
+        let older = #"{"schema":1,"holderPID":42,"seats":[{"agent":"claude","ordinal":0,"detached":false}]}"#
+        #expect(try JSONDecoder().decode(BoxSeatRoster.self, from: Data(older.utf8)).checked()?.openPorts == [])
+        let seats = roster.seats
+        let odd = BoxSeatRoster(holderPID: 42, seats: seats, ports: [0, 70_000, 4173, 4173, -1])
+        #expect(odd.checked()?.openPorts == [4173])
+        #expect(BoxSeatRoster.of(holder, branches: [:], holderPID: 42).ports == nil)
+        #expect(BoxSeatRoster(holderPID: 42, seats: [], ports: [4173]).checked()?.openPorts == [])
+    }
+
     @Test func theStartLineNamesTheBranch() {
         #expect(BoxSeatLines.joined(branch: "rv/codex-1") == "joined · worktree rv/codex-1")
         #expect(BoxSeatLines.isStartLine(BoxSeatLines.joined(branch: "rv/codex-1")))

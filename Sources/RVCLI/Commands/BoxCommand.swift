@@ -760,7 +760,8 @@ enum BoxRun {
                 project: found.project, workspace: workspace, state: state, lastActive: found.recordedAt,
                 walls: BoxListRender.walls(for: workspace, runtimes: runtimes), agents: seats, running: running,
                 runningNow: runningNow.map { $0 + seats.filter(\.detached).count },
-                restingSince: roster?.restingSince.map { Date(timeIntervalSince1970: $0) }, block: block)
+                restingSince: roster?.restingSince.map { Date(timeIntervalSince1970: $0) }, block: block,
+                ports: roster?.openPorts ?? [])
         }
         let holds = BoxHelperProbe.vmHolds() ?? []
         // No box, no memory to look for in every app's VM.

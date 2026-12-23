@@ -117,6 +117,39 @@ struct BoxListViewTests {
             == "◆ rv box list · no boxes · boxes run on macOS only today\n")
     }
 
+    /// Chris, 23 Dec 2026: the address goes here and on the end line, never
+    /// over the agent's screen.
+    @Test("a box that serves on this Mac names its address under its row, plain too")
+    func serving() {
+        var shop = S.working("/shop", "claude", "npm run dev", minutes: 41, memory: 1_229)
+        shop.ports = [4173]
+        var api = S.working("/api", "pi", nil, minutes: 300, memory: 922)
+        api.restingSince = S.now.addingTimeInterval(-40 * 60)
+        api.ports = [3000, 5173]
+        let rows = BoxRows.rows([shop, api], stranded: [], now: S.now)
+        let wide = S.view(rows).text()
+        #expect(wide.contains("""
+              ● ~/shop        claude  npm run dev                41 min   1.2 GB
+                              ↗ localhost:4173
+              ☾ ~/api         pi      resting                    40 min   922 MB
+                              ↗ localhost:3000, localhost:5173
+
+            """))
+        #expect(S.view(rows, columns: 44).text().contains(
+            "  ● ~/shop                          41 min\n    claude · npm run dev            1.2 GB\n    ↗ localhost:4173\n"))
+        let plain = S.view(rows).plain()
+        #expect(plain.contains("claude, 41 min, 1.2 GB, serves http://localhost:4173\n"))
+        #expect(plain.contains("pi, 40 min, 922 MB, serves http://localhost:3000 http://localhost:5173\n"))
+        #expect(S.view(S.busy).text().contains("↗") == false)
+        for columns in [40, 44, 60, 80] {
+            var view = S.view(rows, columns: columns)
+            view.ink = Ink(Palette(for: ColorCapability(colorsEnabled: true)))
+            for line in rows.flatMap({ view.lines($0) }) {
+                #expect(Ink.visibleWidth(line) <= columns, "\(columns): \(line)")
+            }
+        }
+    }
+
     @Test("44 columns: two lines a box, nothing past the edge")
     func narrow() {
         let text = S.view(S.busy, columns: 44).text()

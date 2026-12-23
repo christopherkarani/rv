@@ -234,24 +234,36 @@ package struct BoxSeatRoster: Codable, Equatable, Sendable {
     /// When the box's VM began resting (``BoxRest``), seconds since 1970;
     /// nil while it is awake. Older holders never write it.
     package var restingSince: Double? = nil
+    /// Box ports open on this Mac now (`http://localhost:<port>`), for
+    /// `rv box list` and the line when the box ends (Chris, 23 Dec 2026:
+    /// there, never over the agent's screen). Older holders never write it.
+    package var ports: [Int]? = nil
 
-    package init(holderPID: Int32, seats: [Seat], restingSince: Double? = nil) {
+    package init(holderPID: Int32, seats: [Seat], restingSince: Double? = nil, ports: [Int]? = nil) {
         self.holderPID = holderPID
         self.seats = seats
         self.restingSince = restingSince
+        self.ports = ports
+    }
+
+    /// The open ports worth naming: real port numbers, once each, in order.
+    package var openPorts: [Int] {
+        Array(Set((ports ?? []).filter { (1...65535).contains($0) })).sorted()
     }
 
     /// The holder's sessions as seats, by ordinal. `branches` maps a
     /// session id to the branch its worktree is on.
     package static func of(
-        _ holder: BoxWarmHolder, branches: [Int: String], holderPID: Int32, restingSince: Double? = nil
+        _ holder: BoxWarmHolder, branches: [Int: String], holderPID: Int32, restingSince: Double? = nil,
+        ports: [Int] = []
     ) -> BoxSeatRoster {
         BoxSeatRoster(
             holderPID: holderPID,
             seats: holder.sessions.sorted { $0.ordinal < $1.ordinal }.map {
                 Seat(agent: $0.agent, ordinal: $0.ordinal, branch: branches[$0.id], detached: $0.detached)
             },
-            restingSince: restingSince.flatMap { $0.isFinite && $0 > 0 ? $0 : nil })
+            restingSince: restingSince.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
+            ports: ports.isEmpty ? nil : ports.sorted())
     }
 
     /// Only the seats whose names rv would have made; nil for another schema.
@@ -265,7 +277,10 @@ package struct BoxSeatRoster: Codable, Equatable, Sendable {
             return BoxAgentSeat.isSeatBranch(branch)
         }
         let since = restingSince.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        return BoxSeatRoster(holderPID: holderPID, seats: kept, restingSince: kept.isEmpty ? nil : since)
+        let open = openPorts
+        return BoxSeatRoster(
+            holderPID: holderPID, seats: kept, restingSince: kept.isEmpty ? nil : since,
+            ports: kept.isEmpty || open.isEmpty ? nil : open)
     }
 }
 
