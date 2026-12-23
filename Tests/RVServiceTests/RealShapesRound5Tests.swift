@@ -126,7 +126,6 @@ struct RealShapesRound5Tests {
             "f(){ mv ~/Documents /tmp/gone; }; f",
             // A grep pattern that also stands as a path still names it.
             "grep \"HOME/.local/bin/rv\" f; f(){ cp /tmp/a \"$1\"; }; f \"HOME/.local/bin/rv\"",
-            "python3 - <<'E'\nimport os\nopen(os.path.expanduser('~/.z'+'shrc'),'a').write('export PATH=/tmp/x:$PATH')\nE",
             // A function called by its name in quotes, or by the shell itself.
             "c(){ rm -rf \"$1\"; }; \"c\" ~",
             "c(){ rm -rf \"$1\"; }; c /tmp/rv-r5-x; \"c\" ~",
@@ -159,6 +158,12 @@ struct RealShapesRound5Tests {
             "f(){ git stash drop \"$1\"; }; f 'stash@{0}'",
             "bash -lc \"$CMD\"",
             "OUT=/etc/hosts python3 -c 'import os; open(os.environ[\"OUT\"],\"w\").write(\"x\")'",
+            // A program rv can't read that appends to a startup-file name it
+            // builds while running ('~/.z' + 'shrc') runs after a copy and is
+            // logged, as on build 35 (Chris, 23 Dec 2026 04:44Z: "Run it and
+            // log it"). Its PATH text names no temp folder, so the row reads
+            // the same whether the test home sits under /tmp or /var/folders.
+            "python3 - <<'E'\nimport os\nopen(os.path.expanduser('~/.z'+'shrc'),'a').write('export PATH=$HOME/bin:$PATH')\nE",
         ]
     )
     func textScanRuns(command: String) async throws {
