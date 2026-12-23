@@ -96,7 +96,13 @@ audit chain BROKEN at line 2 of ~/.config/rv/audit.jsonl: prev does not match li
 ```
 
 `verify` exits 0 when intact and 1 at the first break; `--json` gives
-`lines`, `head`, `unchained` and `firstBreak`.
+`lines`, `head`, `unchained`, `cutShort` and `firstBreak`.
+
+A line that stops before its end is not a break: the chain goes on from the
+bytes that are there. `verify` names it (`cutShort`), and its record is lost.
+rv takes back a line the disk has no room for, so only a crash or a power cut
+in the middle of a write leaves one, or someone who cut the end of the file
+off there.
 
 What this proves and what it does not: the chain is **unkeyed**. It finds
 an edit, deletion, insertion or reordering that did not recompute the

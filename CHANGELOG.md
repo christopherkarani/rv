@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- A full disk no longer breaks the audit log. rv takes back a line it has no room to finish, so `rv audit verify` and `rv audit forward` go on working once there is space again. A line a crash cut short is named as that (`line 97 stops before the end`, `cutShort` in `--json`) and the chain goes on after it; before, one such line read as "edited, removed, inserted, or reordered" for good, and `rv audit forward` refused to send anything after it.
 - A database client's heredoc no longer hides the client's own shell escapes. `mysql <<EOF` holding `system rm -rf ~` (also `\!`, `pager`; psql `\!`, `\g |cmd` and backticks; sqlite and duckdb `.shell`, `.system`, `.output |cmd`, short names included; sqlcmd `!!`) is judged as the command it runs. Plain SQL in a heredoc still runs without a stop. Escapes rv cannot read (`.load`, `COPY … PROGRAM`, mongo program runners, an escape with an open quote) stop.
 - A command that lists your secret files stops again when its output is piped on over a line break (`ls ~/.ssh |` with `xargs cat` on the next line), and a shell function called by a quoted name is read before it runs.
 - `rv undo` keeps the landed files it replaces, and box work that did not reach your Mac is never recorded as landed: the receipt says when some edits, or the uncommitted files of a git worktree the agent made, are still in the box.

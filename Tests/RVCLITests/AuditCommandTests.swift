@@ -206,4 +206,16 @@ struct AuditVerifyTests {
         let empty = AuditChainReport(lines: 0, unchained: 0, head: AuditChain.genesis, firstBreak: nil)
         #expect(AuditVerifyRun.text(empty, path: "/x") == "no audit lines yet (/x)\n")
     }
+
+    @Test func namesALineCutShort() throws {
+        let head = String(repeating: "a", count: 64)
+        var report = AuditChainReport(lines: 9, unchained: 0, head: head, cutShort: [4], firstBreak: nil)
+        #expect(AuditVerifyRun.text(report, path: "/x")
+            == "audit chain intact: 9 lines, head \(head)\n"
+            + "  line 4 stops before the end: the disk was full, rv was ended while writing, or the end of the file"
+            + " was cut off there. Its record is lost\n")
+        report.cutShort = [4, 7]
+        #expect(AuditVerifyRun.text(report, path: "/x").contains("lines 4, 7 stop before the end: "))
+        #expect(try AuditVerifyRun.json(report).contains("cutShort"))
+    }
 }

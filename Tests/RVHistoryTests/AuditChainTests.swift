@@ -63,7 +63,63 @@ struct AuditChainTests {
         #expect(written[1] == #"{"torn":"#)
         #expect(AuditLedger.event(fromLine: Substring(written[2]), source: .audit)?.prev == hash(written[1]))
         let report = try AuditChain.verify(fileURL: AuditLog.fileURL(configDirectory: dir)).get()
+        #expect(report.firstBreak == nil)
+        #expect(report.cutShort == [2])
+        // The bytes left of it are chained like any line's.
+        let changed = written[0] + "\n" + #"{"turn":"# + "\n" + written[2] + "\n"
+        #expect(AuditChain.verify(Data(changed.utf8)).firstBreak
+            == AuditChainReport.Break(line: 3, reason: "prev does not match line 2"))
+    }
+
+    @Test("a last line cut short is a lost record, wherever the cut fell")
+    func lastLineCutAnywhere() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(AuditLog.append(event("a"), configDirectory: dir))
+        #expect(AuditLog.append(event(#"b "quoted" \\ {x} [y] é"#), configDirectory: dir))
+        let written = try lines(dir)
+        let (first, second) = (Data((written[0] + "\n").utf8), Data(written[1].utf8))
+        for length in 1..<second.count {
+            let report = AuditChain.verify(first + second.prefix(length))
+            #expect(report.firstBreak == nil, "cut after \(length) bytes")
+            #expect(report.cutShort == [2], "cut after \(length) bytes")
+        }
+        #expect(AuditChain.verify(first + second).cutShort == [])
+        // The only line there is.
+        #expect(AuditChain.verify(second.prefix(9)).isIntact)
+    }
+
+    @Test("text that is no row's start is a break", arguments: ["garbage", "[1", #"{"a":1}}"#, "{a", " {\"a\":1", "0"])
+    func notARow(_ line: String) throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(AuditLog.append(event("a"), configDirectory: dir))
+        let report = AuditChain.verify(Data((try lines(dir)[0] + "\n" + line).utf8))
         #expect(report.firstBreak == AuditChainReport.Break(line: 2, reason: "not a JSON object"))
+        #expect(report.cutShort == [])
+    }
+
+    @Test("a write the disk cuts short is taken back", arguments: [0, 1, 40])
+    func fullDisk(_ room: Int) throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(AuditLog.append(event("a"), configDirectory: dir))
+        let url = AuditLog.fileURL(configDirectory: dir)
+        let before = try Data(contentsOf: url)
+        let handle = try FileHandle(forUpdating: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        var left = room
+        let written = AuditLog.writeWhole(handle.fileDescriptor, Data(repeating: UInt8(ascii: "x"), count: 100)) { fd, bytes, count in
+            let part = min(left, count)
+            left -= part
+            guard part > 0 else { errno = ENOSPC; return -1 }
+            return write(fd, bytes, part)
+        }
+        #expect(written == false)
+        #expect(try Data(contentsOf: url) == before)
+        #expect(AuditLog.append(event("b"), configDirectory: dir))
+        #expect(try AuditChain.verify(fileURL: url).get().isIntact)
     }
 
     @Test(arguments: [
