@@ -116,13 +116,11 @@ enum HiddenLinePrompt {
     }
 
     private static func readByte(_ fd: Int32, _ byte: inout UInt8) -> Int {
-        withUnsafeMutableBytes(of: &byte) { buffer in
-            #if canImport(Darwin)
-            Darwin.read(fd, buffer.baseAddress, 1)
-            #else
-            Glibc.read(fd, buffer.baseAddress, 1)
-            #endif
-        }
+        #if canImport(Darwin)
+        Darwin.read(fd, &byte, 1)
+        #else
+        Glibc.read(fd, &byte, 1)
+        #endif
     }
 
     private static func setAttributes(_ fd: Int32, _ term: inout termios, when: Int32) -> Bool {

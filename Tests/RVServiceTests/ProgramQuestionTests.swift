@@ -34,6 +34,18 @@ struct ProgramQuestionTests {
         #expect(ask("read -r line; read -r more; echo closed", input: "question\n").stdout == "closed\n")
     }
 
+    /// rv's worker threads block signals on Linux. A program that inherited
+    /// that would never return from `wait`.
+    @Test func aBlockedSignalIsNotPassedOn() {
+        var blocked = sigset_t(), before = sigset_t()
+        sigemptyset(&blocked)
+        sigaddset(&blocked, SIGCHLD)
+        pthread_sigmask(SIG_BLOCK, &blocked, &before)
+        defer { pthread_sigmask(SIG_SETMASK, &before, nil) }
+        let run = ask("(sleep 0.3; echo child) & wait; echo parent")
+        #expect(run == HookProver.Run(stdout: "child\nparent\n", end: .exited(0)))
+    }
+
     /// What it printed before that is not an answer, so it is not kept.
     @Test func aProgramThatNeverAnswersIsKilledAtTheDeadline() {
         let started = ContinuousClock.now

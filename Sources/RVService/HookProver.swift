@@ -204,11 +204,21 @@ enum HookProofProcess {
         unsafe posix_spawn_file_actions_adddup2(&actions, output[1], 1)
         unsafe posix_spawn_file_actions_adddup2(&actions, errors[1], 2)
         unsafe posix_spawnattr_setpgroup(&attributes, 0)
+        // Nothing blocked or ignored, as an agent starts it. On Linux rv's
+        // worker threads block every signal, and a shell that inherits a
+        // blocked SIGCHLD never returns from `wait`.
+        // unsafe: `&` passes pointers to locals (`blocked`, `defaulted`, `attributes`) that outlive each call.
+        var blocked = sigset_t(), defaulted = sigset_t()
+        unsafe sigemptyset(&blocked)
+        unsafe sigemptyset(&defaulted)
+        for number in [SIGCHLD, SIGPIPE, SIGINT, SIGTERM, SIGHUP, SIGQUIT] { unsafe sigaddset(&defaulted, number) }
+        unsafe posix_spawnattr_setsigmask(&attributes, &blocked)
+        unsafe posix_spawnattr_setsigdefault(&attributes, &defaulted)
+        var flags = Int32(POSIX_SPAWN_SETPGROUP) | Int32(POSIX_SPAWN_SETSIGMASK) | Int32(POSIX_SPAWN_SETSIGDEF)
         #if canImport(Darwin)
-        unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        #else
-        unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+        flags |= Int32(POSIX_SPAWN_CLOEXEC_DEFAULT)
         #endif
+        unsafe posix_spawnattr_setflags(&attributes, Int16(flags))
         let cArgs = unsafe argv.map { unsafe strdup($0) } + [nil]
         let cEnv = unsafe environment.map { unsafe strdup("\($0.key)=\($0.value)") } + [nil]
         defer {
