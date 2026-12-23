@@ -191,7 +191,7 @@ struct DescriptorHygieneTests {
                 plan: tree.contained,
                 command: command,
                 launch: .seatbelt(SeatbeltProfile(source: "(invalid-profile", workspacePath: workspace)
-                .denyingWorkspaceControlPaths())
+                    .denyingWorkspaceControlPaths())
             ))
             let log = tree.rootURL.appendingPathComponent("sessions.jsonl")
             switch await runSeatbeltLaunchOffPool(request, host: nil, sessionStore: .file(log)) {

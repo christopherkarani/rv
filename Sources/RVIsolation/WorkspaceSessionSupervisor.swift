@@ -1270,7 +1270,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         resourceProfile: RuntimeResourceProfile? = nil,
         microVM: MicroVMLaunchOptions? = nil,
         admission: RuntimeAdmissionConfiguration = .failClosed,
-        sessionStore: RuntimeSessionStore = .production,
+        sessionStore: RuntimeSessionStore,
         runningLimit: Int? = nil,
         keychainReader: KeychainReader = .live,
         spawnFault: RuntimeSpawnFault? = nil,

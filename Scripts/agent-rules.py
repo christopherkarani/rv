@@ -1739,7 +1739,8 @@ def check_flag_soup(rebaseline: bool) -> list[str]:
 #
 # A function with ten or more parameters is retyped at every caller, and its
 # optional ones let states exist that mean nothing (a prepared id and an
-# accepted id at once). Related facts belong in one type.
+# accepted id at once). Related facts belong in one type. Counts functions,
+# not initialisers: a value's own init lists its fields.
 
 LONG_SIGNATURE = 10
 LONG_SIGNATURES_HELP = """
