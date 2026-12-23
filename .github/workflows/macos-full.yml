@@ -496,7 +496,7 @@ jobs:
           failed=''
           for run in RVWorkspaceTUITests:RVWorkspaceTUITests RVOperatorUITests:RVOperatorUITests \
                      RVLayaTests:RVLayaTests 'RVMCPTests:MCPSandboxCreateTests|MCPSandboxLongPathTests' \
-                     RVServiceTests:RVServiceTests RVCLITests:RVCLITests; do
+                     RVUndoTests:RVUndoTests RVServiceTests:RVServiceTests RVCLITests:RVCLITests; do
             product="${run%%:*}"
             filter="${run#*:}"
             printf '== %s (filter %s)\n' "$product" "$filter"
