@@ -69,6 +69,10 @@ public enum ConfigChangeAudit {
     /// changed ends, for a save that only adds rules that end.
     public static let policySave = "save"
     static let endsAt = "ends_at"
+    /// The definitions a box's git and gh use, all `Unasked.boxGitAccess`
+    /// may write. RVIsolation spells them too (`BoxGitAccess`,
+    /// `BoxGitHubAPI`); a test there holds the two together.
+    public static let boxGitSecrets: Set<String> = ["RV_GIT_GITHUB", "RV_GH_GITHUB"]
     /// Prior value of a setting that had no stored entry.
     public static let unset = "unset"
     /// `reason` of the copy appended when the write threw after its event
@@ -113,6 +117,13 @@ public enum ConfigChangeAudit {
         var event = event(.policyChanged, subject: layer, detail: detail, direction: direction, time: time)
         event.workspace = workspace
         return event
+    }
+
+    /// Whether a `secrets` event adds or redefines only `boxGitSecrets`.
+    static func changesOnlyBoxGit(_ event: AuditEvent) -> Bool {
+        let names = ["added", "changed"].flatMap { (event.detail[$0] ?? "").split(separator: ",") }
+        return names.isEmpty == false && event.detail["removed"] == nil
+            && names.allSatisfy { boxGitSecrets.contains(String($0)) }
     }
 
     /// The event, with `direction` when given. `commit` fills `authorized_by`.

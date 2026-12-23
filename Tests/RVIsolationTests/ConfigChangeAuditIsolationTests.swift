@@ -50,6 +50,31 @@ struct ConfigChangeAuditIsolationTests {
         #expect(report.isIntact)
     }
 
+    /// A box's git access is good for its own two definitions, not for a key
+    /// beside them, another key alone, or a key taken away.
+    @Test func boxGitAccessWritesOnlyItsOwnDefinitions() throws {
+        #expect(ConfigChangeAudit.boxGitSecrets == [BoxGitAccess.secretName, BoxGitHubAPI.secretName])
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let git = secret(BoxGitAccess.secretName, vault: "a")
+        let api = secret(BoxGitHubAPI.secretName, vault: "a")
+        let mine = secret("DB", vault: "a")
+        func write(_ secrets: [SecretDefinition]) -> Result<Void, SecretsConfigurationError> {
+            SecretsConfiguration(secrets: secrets).write(configDirectory: directory, by: .unasked(.boxGitAccess))
+        }
+        try SecretsConfiguration(secrets: [mine]).write(configDirectory: directory, by: .unasked(.keyCommand)).get()
+        for secrets in [
+            [mine, git, secret("API", vault: "a")], [mine, secret("API", vault: "a")], [secret("DB", vault: "b"), git],
+            [git, api],
+        ] {
+            #expect(throws: SecretsConfigurationError.ownerNotAsked, "\(secrets.map(\.name))") {
+                try write(secrets).get()
+            }
+        }
+        try write([mine, git, api]).get()
+        #expect(try SecretsConfiguration.load(configDirectory: directory).get().secrets.count == 3)
+    }
+
     @Test func anUnrecordableSecretsSaveIsNotWritten() throws {
         let directory = try tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

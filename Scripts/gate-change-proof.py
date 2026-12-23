@@ -50,7 +50,7 @@ def files():
     found = {}
     for name in sorted(os.listdir(config)):
         path = os.path.join(config, name)
-        if os.path.isfile(path) and name.endswith((".json", ".jsonl", ".yaml")):
+        if os.path.isfile(path) and name.endswith((".json", ".jsonl", ".toml", ".yaml")):
             with open(path, encoding="utf-8") as handle:
                 found[name] = handle.read()
     return found

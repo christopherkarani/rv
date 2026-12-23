@@ -123,8 +123,8 @@ struct ConfigChangeAuditTests {
 
     /// A loosening each unasked word is good for.
     private func covered(_ why: ChangeAuthority.Unasked) -> AuditEvent {
-        func setting(_ name: String) -> AuditEvent {
-            ConfigChangeAudit.setting(name, from: "a", to: "b", direction: .loosening)
+        func setting(_ name: String, _ detail: [String: String] = [:]) -> AuditEvent {
+            ConfigChangeAudit.setting(name, from: "a", to: "b", direction: .loosening, detail: detail)
         }
         return switch why {
         case .agentRule:
@@ -132,7 +132,7 @@ struct ConfigChangeAuditTests {
                 layer: "machine", change: "save", revision: 1, hash: "abc", ruleCount: 1, prior: nil,
                 direction: .loosening, endsOnItsOwn: Date(timeIntervalSince1970: 1_764_252_720))
         case .autoNeverAnswered: setting("judge.mode")
-        case .boxGitAccess: setting(ConfigChangeAudit.secrets)
+        case .boxGitAccess: setting(ConfigChangeAudit.secrets, ["added": "RV_GH_GITHUB", "changed": "RV_GIT_GITHUB"])
         case .keyCommand: setting(ConfigChangeAudit.secretValue)
         }
     }

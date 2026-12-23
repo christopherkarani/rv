@@ -46,7 +46,9 @@ public enum ChangeAuthority: ~Copyable, Sendable {
                 event.kind == .policyChanged && event.detail["change"] == ConfigChangeAudit.policySave
                     && event.detail[ConfigChangeAudit.endsAt] != nil
             case .autoNeverAnswered: event.kind == .configChanged && event.subject.hasPrefix("judge.")
-            case .boxGitAccess: event.kind == .configChanged && event.subject == ConfigChangeAudit.secrets
+            case .boxGitAccess:
+                event.kind == .configChanged && event.subject == ConfigChangeAudit.secrets
+                    && ConfigChangeAudit.changesOnlyBoxGit(event)
             case .keyCommand:
                 event.kind == .configChanged
                     && [ConfigChangeAudit.secrets, ConfigChangeAudit.secretValue].contains(event.subject)
