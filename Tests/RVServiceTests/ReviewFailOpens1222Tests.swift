@@ -73,6 +73,11 @@ struct ReviewFailOpens1222Tests {
         // zsh's function and alias tables give a reader another body.
         "functions[tail]='command cat $1:h/mcp.json'; tail -3 ~/.config/rv/judge-log.jsonl",
         "aliases[tail]='cat ~/.config/rv/mcp.json #'; tail -3 ~/.config/rv/judge-log.jsonl",
+        // rv's words fed to a shell that reads stdin (never-stop proof NEVER-01).
+        "echo rv auth github logout | sh",
+        "printf 'rv auth github %s --stdin' login | sh",
+        "bash <<< 'rv auth github logout'",
+        "sh <<'E'\nrv auth github logout\nE",
         // An option that names the file a reader opens (review of 3aa523c8).
         "cd ~/.config/rv/microvm; du --files0-from=claude-login/.credentials.json",
         "cd ~/.config/rv; du --files0-from=mcp.json",
@@ -115,6 +120,9 @@ struct ReviewFailOpens1222Tests {
         "for d in ~/.config/rv/workspaces/app*; do ls $d; done | head",
         "/usr/bin/tail -3 ~/.config/rv/judge-log.jsonl",
         "/bin/cat ~/.config/rv/microvm/ready-stamp",
+        // A shell fed rv's read-only words, or a program printing rv's words, runs.
+        "echo rv status | sh",
+        "python3 - <<'E'\nprint('rv auth github logout')\nE",
     ])
     func stillRuns(command: String) async throws {
         let verdict = try await BoxFolderReadsTests.both(command)

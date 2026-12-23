@@ -102,7 +102,10 @@ enum HostStopList {
         case .indeterminate(let reason):
             switch reason {
             case .selfProtection:
+                // A plain rv command, or rv's words fed to a shell reading
+                // stdin (`echo rv auth github logout | sh`), stop.
                 return weakensPlainly(part, writtenIn: reader.command ?? part)
+                    || SelfProtectionGuard.feedsShellOnStdin(ShellCommand(rawValue: part))
             // Package scripts rv cannot see (`npm init -y && npm install x`:
             // the install reads a manifest the init writes) run and are
             // logged; Chris, 22 Dec 2026 ("Run it and log it"). A readable
