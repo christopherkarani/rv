@@ -156,6 +156,9 @@ actor BoxHolder {
             activity.touch()
             startsUnderway += 1
             defer { startsUnderway -= 1 }
+            // Where a start's time goes, into holder.log: rv's host gives a
+            // start 45 s to say "started" (qa-b9-codex, 23 Dec 2026).
+            var steps = BoxStartSteps(agent: request.agent)
             owners[ObjectIdentifier(connection)] = id
             if action == .boot { bootsFor = id }
             // The seat is on the list from admission, before the VM boots:
@@ -179,6 +182,7 @@ actor BoxHolder {
                     throw SetupError("the box's last VM did not stop in time; run the command again")
                 }
                 let booted = try await ensureMachine(action, request: request, connection: connection)
+                steps.mark(action == .boot ? "boot" : "join")
                 booted.setRelays(openPorts: core.openRelayPorts, lanesOpen: core.relaysOpen)
                 if let line = BoxEgressCheck.refusal(
                     environment: request.environment, relayPorts: booted.plan.relayPorts + lanePorts)
@@ -199,10 +203,12 @@ actor BoxHolder {
                     seats[id, default: Seat()].lane = (number: lane, relay: relay)
                 }
                 let directory = await seat(id, ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
+                steps.mark("seat")
                 let home = seats[id]?.home
                 if let token = request.homeStage, await booted.stageHome(token: token, home: home) == false {
                     connection.note("rv's box home files (settings, login stand-in, git) did not reach the box; the agent starts without them")
                 }
+                steps.mark("home")
                 // Where `rv undo` stops: the tree as this session found it,
                 // in its own seat's record (found from its directory).
                 // Not awaited; the agent's first checkpoint waits its turn.
@@ -213,11 +219,21 @@ actor BoxHolder {
                 if !request.terminal { configuration.stderr = BoxSessionOutput(session: session, stderr: true) }
                 // Joined to a VM that was resting: it runs again first.
                 await awake()
-                let process = try await booted.container.exec(
-                    "rv-\(request.agent)-\(id)-\(UInt32.random(in: 0...UInt32.max))", configuration: configuration)
+                let process: LinuxProcess
+                do {
+                    process = try await booted.container.exec(
+                        "rv-\(request.agent)-\(id)-\(UInt32.random(in: 0...UInt32.max))", configuration: configuration)
+                } catch {
+                    steps.mark("exec failed")
+                    report(steps.line)
+                    throw error
+                }
+                steps.mark("exec")
                 // The run writes its handshake on `started` and answers
                 // `proceed`: the handshake precedes any guest activity.
                 guard connection.send(.started), await connection.waitProceed(), sessions[id] != nil else {
+                    steps.mark("run gone")
+                    report(steps.line)
                     try? await process.delete()
                     throw SetupError("the run went away before the guest command started")
                 }
@@ -234,6 +250,8 @@ actor BoxHolder {
                 }
                 session.onSignInLink { [ports = booted.ports] in ports.signInLink($0) }
                 await session.started(process)
+                steps.mark("started")
+                report(steps.line)
                 Task { await self.watch(id, process) }
                 startStepsLoop()
                 // The run vanished while the command started: it ends too.
@@ -1484,5 +1502,30 @@ enum BoxMemoryLogFile {
         // From the first whole line on.
         guard let newline = half.firstIndex(of: 0x0a) else { return }
         try? writeAtomically(String(decoding: half[half.index(after: newline)...], as: UTF8.self), to: path)
+    }
+}
+
+/// One start's steps and how long each took, for holder.log:
+/// `2026-12-23T16:40:31Z start claude: boot 21.4 s, seat 0.0 s, home 18.2 s, exec failed 5.1 s`.
+struct BoxStartSteps {
+    private let agent: String
+    private let began = ContinuousClock.now
+    private var last = ContinuousClock.now
+    private var marks: [String] = []
+
+    init(agent: String) { self.agent = agent }
+
+    mutating func mark(_ step: String) {
+        let now = ContinuousClock.now
+        let seconds = Double((now - last).components.attoseconds) / 1e18 + Double((now - last).components.seconds)
+        marks.append("\(step) \((seconds * 10).rounded() / 10) s")
+        last = now
+    }
+
+    var line: String {
+        let total = ContinuousClock.now - began
+        let seconds = Double(total.components.seconds) + Double(total.components.attoseconds) / 1e18
+        return "\(ISO8601DateFormatter().string(from: Date())) start \(agent): " + marks.joined(separator: ", ")
+            + " (\((seconds * 10).rounded() / 10) s in the holder)"
     }
 }
