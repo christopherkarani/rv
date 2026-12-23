@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Seed phrases and wallet keys in a `.env` stay out of the box under any usual name (`MNEMONIC`, `SEED_PHRASE`, `DEPLOYER_PK`, `PRIVATEKEY`). rv used to hide only names with a word like `KEY` or `SECRET`.
 - A folder hidden behind a box that died before it copied anything in comes back by itself. rv took the empty disk for an empty folder and retried forever.
 - `rv mcp connect` signs in to servers whose sign-in page is on another host, such as RevenueCat. When a sign-in can't work, it says why and what to do next.
 - `rv setup` keeps an agent you set to watch.
