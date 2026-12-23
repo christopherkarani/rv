@@ -220,13 +220,19 @@
     {
       "id": "KEYS-02",
       "tier": "T2",
-      "promise": "An agent cannot pick, replace or delete a key or sign-in rv holds, by any spelling of the command: rv secrets, rv auth, rv login, rv init --varlock and rv mcp connect --forget are stopped through the real hook",
+      "promise": "An agent cannot pick, replace or delete a key or sign-in with rv's own commands: rv secrets, rv auth, rv login, rv init --varlock and rv mcp connect --forget are stopped by self-protection through the real hook, also behind rv run, with a comment after them, or in a program a shell reads. Not covered: a command put together only as it runs, and a plain rv mcp connect, whose sign-in takes a person at the browser",
       "artifact": "RVCLI in three shapes, step 1 (Chris chose it, 2026-12-22)",
       "paths": [
         "Sources/RVEngine/SelfProtection*.swift",
+        "Sources/RVEngine/LaunchedCommands.swift",
+        "Sources/RVHooks/SelfProtectionStop.swift",
         "Sources/RVDomain/CommandVocabulary.swift",
         "Sources/RVCLI/Commands/Login*",
+        "Sources/RVCLI/Commands/SecretsCommand.swift",
         "Sources/RVCLI/Commands/InitCommand.swift",
+        "Sources/RVCLI/Commands/RunCommand.swift",
+        "Sources/RVCLI/Commands/MCPSubcommands.swift",
+        "Sources/RVCLI/Commands/MCPRun+Serve.swift",
         "Scripts/never-stop-proof.py"
       ],
       "proof": {

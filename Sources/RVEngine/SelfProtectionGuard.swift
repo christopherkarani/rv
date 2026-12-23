@@ -36,7 +36,7 @@ public enum SelfProtectionGuard {
     public static func weakensPolicy(_ command: ShellCommand) -> Bool {
         // A heredoc body only a non-shell reads is data, not commands
         // (`selfProtectionLaunchView`); the raw line is still scanned below.
-        let launched = followingFindExec(launchedCommandHeads(selfProtectionLaunchView(command.rawValue)))
+        let launched = launchedForSelfProtection(command)
         if launched.contains(where: { launchWeakens($0, xargsDepth: 0) }) { return true }
         // Bare `rv` opens rv term; under a pseudo-terminal or a scrubbed
         // environment an agent would get it (`runsBareRVOutOfReach`).
@@ -65,6 +65,10 @@ public enum SelfProtectionGuard {
         }
         return carriesWeakeningRV(command.rawValue) || carriesWrappedBareRV(command.rawValue)
     }
+}
+
+private func launchedForSelfProtection(_ command: ShellCommand) -> [LaunchedCommand] {
+    followingFindExec(launchedCommandHeads(selfProtectionLaunchView(namingQuotedValues(command.rawValue))))
 }
 
 private func launchWeakens(_ launched: LaunchedCommand, xargsDepth: Int) -> Bool {
@@ -452,7 +456,8 @@ let subcommandVerbs: Set<String> = [
 let proposeFlag = "--propose"
 
 private func onlyProposes(_ tail: ArraySlice<String>) -> Bool {
-    tail.contains(proposeFlag) && tail.contains("--") == false && tail.contains(where: isUnmodelledWord) == false
+    wordsRVReads(tail).contains(proposeFlag) && tail.contains("--") == false
+        && tail.contains(where: isUnmodelledWord) == false
 }
 
 /// A word whose runtime value is not its text (`$X`, `$'..'`, backticks) or
@@ -483,13 +488,14 @@ private func isWeakeningInvocation(_ rawArgv: [String], headMayBeRV: Bool) -> Bo
 /// one or two plain lowercase command words come before the help flag: no
 /// option (whose value the flag could be), no `--`, no positional a
 /// passthrough command could capture (`rv allow-once mint rm x --help`
-/// mints), and nothing a shell expands. `rv auth <app> login --help` has one
-/// word more, because the app comes first there, and passes nothing on.
-/// Anything else stays judged.
+/// mints), and nothing a shell expands. `rv auth <app> login --help` and
+/// `rv login connect <app> --help` have one word more, the app, and pass
+/// nothing on. Anything else stays judged.
 private func isHelpPageRequest(_ args: ArraySlice<String>) -> Bool {
     guard let last = args.last, last == "--help" || last == "-h" else { return false }
     let words = args.dropLast()
-    let most = words.first == CommandVocabulary.Alias.auth.rawValue ? 3 : 2
+    let namesApp = [CommandVocabulary.Alias.auth.rawValue, CommandVocabulary.Command.login.rawValue]
+    let most = words.first.map(namesApp.contains) == true ? 3 : 2
     guard (1...most).contains(words.count) else { return false }
     return words.allSatisfy { word in
         word.utf8.first.map { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) } == true
@@ -616,14 +622,15 @@ private func isRedirectingAuditForward(_ rest: ArraySlice<String>) -> Bool {
 private let mcpValueOptions: Set<String> = ["--server", "--project", "--rv-path", "--host"]
 
 /// Whether `tail` holds `flag` as the CLI will parse it: a word of its own,
-/// before any `--`, not the value of an option (`--server --preview`), and
-/// with nothing a shell expands that could shift the words. Anything else
-/// may run for real, so it does not count as reading.
+/// before any comment or `--`, not the value of an option (`--server
+/// --preview`), and with nothing a shell expands that could shift the words.
+/// Anything else may run for real, so it does not count as reading.
 private func onlyReads(_ tail: ArraySlice<String>, flag: String) -> Bool {
     var found = false
     var index = tail.startIndex
     while index < tail.endIndex {
         let word = tail[index]
+        if word.hasPrefix("#") { return found }
         if word == "--" || isUnmodelledWord(word) { return false }
         if mcpValueOptions.contains(word) {
             index = tail.index(index, offsetBy: 2, limitedBy: tail.endIndex) ?? tail.endIndex
@@ -696,7 +703,7 @@ private func isWeakeningSub(
         default: return false
         }
     case "secrets":
-        return changesSecrets(sub: sub, third: third, flags: flags)
+        return changesSecrets(sub: sub, third: third, tail: tail)
     case "managed":
         return sub == "sign"
     case "workspace":
@@ -767,7 +774,7 @@ extension SelfProtectionGuard {
     /// rv command that weakens rv, or where rv may run unseen. Read only
     /// after `weakensPolicy` said yes.
     public static func cause(_ command: ShellCommand) -> StopCause {
-        let launched = followingFindExec(launchedCommandHeads(selfProtectionLaunchView(command.rawValue)))
+        let launched = launchedForSelfProtection(command)
         if let hit = launched.first(where: { launchWeakens($0, xargsDepth: 0) }) {
             if hit.truncated { return .content("part of it rv could not follow may run rv") }
             if hit.headIsDynamic { return .content("\(clipped(hit.head)) may be rv") }

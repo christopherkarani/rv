@@ -13,11 +13,10 @@ import Foundation
 //
 // The `You` line names the person's command, the one the agent tried,
 // only when it is a plain `rv` invocation that cannot weaken rv (storing a
-// key, signing in to an app, turning a guard up, `ownerPasteable`);
-// anything else asks them to run it in their own terminal. The safer
-// command is that verb's help page (`rvHelpPageVerbs`), which
-// self-protection lets through and the hook door checks is allowed before
-// it shows it.
+// key, turning a guard up, `ownerPasteable`); anything else asks them to
+// run it in their own terminal. The safer command is that verb's help page
+// (`rvHelpPageVerbs`), which self-protection lets through and the hook
+// door checks is allowed before it shows it.
 
 public let selfProtectionWhy = "agents can't change rv's settings"
 
@@ -59,17 +58,16 @@ func plainRVInvocation(_ command: ShellCommand) -> [String]? {
 }
 
 /// The agent's command, for the owner to paste, only when it cannot
-/// weaken rv: storing a key (`rv secrets set NAME ...`), signing in to an
-/// app with nothing else on the line (`rv auth <app> login`) or turning a
+/// weaken rv: storing a key (`rv secrets set NAME ...`) or turning a
 /// host's guard up (`rv host mode <host> enforce|block`). rv never asks
 /// the owner, in its own voice, to run an uninstall, a watch mode, a
-/// pause, an allowlist entry or an unlock the agent picked; those get the
-/// own-terminal line.
+/// pause, an allowlist entry or an unlock the agent picked, nor a sign-in:
+/// `rv auth vercel login` takes the token already in vercel's own file,
+/// which the agent can write. Those get the own-terminal line.
 func ownerPasteable(_ words: [String]) -> String? {
     let verbs = Array(words.dropFirst())
     let secrets = CommandVocabulary.Command.secrets.rawValue
     let host = CommandVocabulary.Command.host.rawValue
-    if isPlainSignIn(verbs) { return words.joined(separator: " ") }
     switch verbs.first {
     case secrets? where verbs.count >= 3 && verbs[1] == "set" && verbs[2].hasPrefix("-") == false:
         break
@@ -79,12 +77,6 @@ func ownerPasteable(_ words: [String]) -> String? {
         return nil
     }
     return words.joined(separator: " ")
-}
-
-/// `login connect <app>`, by either of its spellings and with no option.
-private func isPlainSignIn(_ verbs: [String]) -> Bool {
-    let runs = if case .expanded(let spelled) = CommandVocabulary.expand(verbs) { spelled } else { verbs }
-    return runs.count == 3 && runs.starts(with: CommandVocabulary.Alias.authLogin.runs) && runs[2].hasPrefix("-") == false
 }
 
 /// The verbs whose help page an agent may read without the judge, and

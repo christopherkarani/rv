@@ -54,6 +54,18 @@ struct SelfProtectionSignInTests {
         "rv mcp connect --forget linear",
         "rv mcp connect $SERVER",
         "echo rv mcp connect linear --forget | sh",
+        // `login` away from `rv auth` in a program a shell reads
+        "echo 'rv auth github 2>/dev/null login --stdin < tok' | sh",
+        "echo 'rv </tmp/tok auth github login --stdin' | sh",
+        "printf 'rv auth github %s --stdin < tok' login | sh",
+        "echo 'rv auth github \"$V\" --stdin < tok' | V=login sh",
+        "printf 'rv %s --stdin < tok' 'auth github login' | sh",
+        "printf 'rv auth github %s' logout | sh",
+        "echo 'rv auth github 2>gh login --stdin < tok' | sh",
+        "echo 'gh auth login; rv auth github login' | sh",
+        "echo '/tmp/rv auth github logout' | sh",
+        "echo '/tmp/rv login logout github' | sh",
+        "ssh localhost 'cd ~/src/rv && rv auth github logout'",
     ])
     func ownersOnly(command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)), "\(command)")
@@ -81,6 +93,9 @@ struct SelfProtectionSignInTests {
         "rv mcp connect linear --no-browser",
         "echo rv auth status | sh",
         "echo rv init | sh",
+        "rv login connect github --help",
+        "rv login logout github --help",
+        "rv secrets import --varlock .env.schema --dry-run # what would it add",
     ])
     func readsStayOpen(command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == false, "\(command)")
@@ -101,8 +116,121 @@ struct SelfProtectionSignInTests {
         "npm login",
         "echo 'cd ~/src/rv; gh auth login' | sh",
         "echo 'cd ~/src/rv; git init demo' | sh",
+        "echo 'cd ~/src/rv; gh auth logout' | sh",
+        "ssh localhost 'cd ~/rv && grep -rn logout Sources'",
+        "ssh localhost 'cd ~/src/rv && git checkout fix/logout'",
+        "ssh localhost 'rv auth status; docker login ghcr.io'",
+        "ssh localhost 'gh auth login && rv status'",
     ])
     func otherToolsAreNotRV(command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == false, "\(command)")
+    }
+
+    /// A reading or proposing flag counts only where rv reads it: not in a
+    /// comment, and not after `--`.
+    @Test("a flag the command never sees does not make it a read", arguments: [
+        "rv init --varlock .env.schema # --dry-run",
+        "rv init --varlock .env.schema #--dry-run --dry-run",
+        "rv init --varlock .env.schema -- --dry-run",
+        "rv secrets import --varlock .env.schema # --dry-run",
+        "rv secrets import --varlock .env.schema -- --dry-run",
+        "rv mcp add linear # --preview",
+        "rv mcp remove linear # --preview",
+        "rv mcp onboard # --dry-run",
+        "rv packs disable core.git # --propose",
+        "rv protect npm off # --propose",
+        "rv safety relaxed # --propose",
+        "rv allowlist add core.git:x --reason y # --propose",
+        "sh -c 'rv packs disable core.git # --propose'",
+    ])
+    func commentsHideNothing(command: String) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)), "\(command)")
+    }
+
+    /// `rv run` starts its command on this machine, outside any box, as
+    /// `env` does: what it starts is judged as if it stood alone.
+    @Test("rv run does not carry a stopped command", arguments: [
+        "rv run --secret GITHUB_TOKEN -- rv auth github logout",
+        "rv run --secret=GITHUB_TOKEN -- rv auth github login --stdin",
+        "rv run --all -- rv uninstall",
+        "rv run --all rv uninstall",
+        "rv run rv uninstall",
+        "rv run -- rv secrets set GITHUB_TOKEN",
+        "rv run --secret A --secret B -- rv init --varlock .env.schema",
+        "rv run --all -- rv mcp connect linear --forget",
+        "rv run --all -- env X=1 rv packs disable core.git",
+        "rv run --all -- sh -c 'rv uninstall'",
+        "rv run --all -- find . -exec rv uninstall ;",
+        "rv run --all -- rv run --all -- rv uninstall",
+        "rv run --secret $NAME -- rv uninstall",
+        "rv run $OPTIONS rv uninstall",
+        "rv --plain run --all -- sh -c 'rv uninstall'",
+        "rv >log run --all -- rv uninstall",
+        "~/.local/bin/rv run --all -- ~/.local/bin/rv uninstall",
+        "rv-cli run --all -- rv-cli uninstall",
+        "echo x | xargs rv run --all -- rv uninstall",
+        "echo uninstall | xargs rv run --all -- rv",
+        "find . -exec rv run --all -- rv uninstall ;",
+        "echo rv uninstall | rv run --all -- sh",
+    ])
+    func rvRunCarriesNothing(command: String) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)), "\(command)")
+    }
+
+    @Test("rv run with an ordinary command stays open", arguments: [
+        "rv run --secret GITHUB_TOKEN -- gh api user",
+        "rv run --secret \"$NAME\" -- npm test",
+        "rv run --all -- npm test",
+        "rv run --all -- rv auth status",
+        "rv run --all -- docker login ghcr.io",
+        "rv run --help",
+        "rv run",
+        "rv run --all",
+    ])
+    func rvRunStaysOpen(command: String) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == false, "\(command)")
+    }
+
+    /// A quoted variable is exactly one word, so as an option's value it
+    /// cannot bring a flag; unquoted, the shell may split it into several.
+    @Test("a quoted value of an option stays open", arguments: [
+        "rv init --project \"$PWD\"",
+        "rv init --project \"${PWD}\" --profile-id main",
+        "rv init --project=\"$PWD\"",
+        "rv init --project \"$HOME/work/app\"",
+        "rv init --project \"$(pwd)\"",
+        "rv init --project \"$(git rev-parse --show-toplevel)\"",
+        "cd app && rv init --project \"$PWD\" --secret GITHUB_TOKEN",
+        "rv mcp connect \"$SERVER\"",
+        "rv mcp connect \"$SERVER\" --no-browser",
+        "rv mcp connect linear --scope \"$SCOPE\"",
+    ])
+    func quotedValuesStayOpen(command: String) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == false, "\(command)")
+    }
+
+    @Test("a word that may become the flag stays the owner's", arguments: [
+        "rv init --project $PWD",
+        "rv init --project=$PWD",
+        "rv init --project \"\"$PWD",
+        "rv init --project \"$@\"",
+        "rv init --project \"${X[@]}\"",
+        "rv init --project \"$X[@]\"",
+        "rv init --project \"${X:-a}\" $Y",
+        "rv init \"$X\"",
+        "rv init --dry-run-not \"$X\"",
+        "rv init --project \"$PWD\" --varlock .env.schema",
+        "rv init --project \"$(rv uninstall)\"",
+        "rv init --project \"$PWD\" $X",
+        "sh -c \"rv init --project \"$X\"\"",
+        "sh -c 'rv init --project $X'",
+        "rv mcp connect \"$A\" \"$B\"",
+        "rv mcp connect \"$A\" linear",
+        "rv mcp connect \"$SERVER\" --forget",
+        "rv auth github \"$VERB\"",
+        "RUN=\"$X\"; rv init $RUN",
+    ])
+    func splittableWordsStayStopped(command: String) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)), "\(command)")
     }
 }
