@@ -61,6 +61,8 @@ package struct BoxMemoryRow: Codable, Equatable, Sendable {
     package var refaultFile: UInt64
     /// The box's highest anon so far this boot.
     package var peakAnonMiB: Int
+    /// The guest programs' cgroup limit; absent in rows from before 23 Dec.
+    package var limitMiB: Int?
 
     enum CodingKeys: String, CodingKey {
         case schema, at, box, agents
@@ -73,6 +75,7 @@ package struct BoxMemoryRow: Codable, Equatable, Sendable {
         case slabMiB = "slab_mib"
         case refaultFile = "refault_file"
         case peakAnonMiB = "peak_anon_mib"
+        case limitMiB = "limit_mib"
     }
 }
 
@@ -89,7 +92,8 @@ package enum BoxMemoryLog {
             at: at, box: boxName(project), agents: agents.filter(isLauncherName).sorted(), vmMiB: vmMiB,
             upMinutes: max(0, Int(upSeconds / 60)), anonMiB: mib(usage.anonBytes), fileMiB: mib(usage.fileBytes),
             usageMiB: mib(usage.usageBytes), inactiveFileMiB: mib(usage.inactiveFileBytes),
-            slabMiB: mib(usage.slabBytes), refaultFile: usage.refaultFile, peakAnonMiB: mib(peakAnonBytes))
+            slabMiB: mib(usage.slabBytes), refaultFile: usage.refaultFile, peakAnonMiB: mib(peakAnonBytes),
+            limitMiB: usage.limitBytes > 0 && usage.limitBytes < UInt64(Int.max) ? mib(usage.limitBytes) : nil)
     }
 
     /// The last path component, printable ASCII only, at most 64 bytes.
