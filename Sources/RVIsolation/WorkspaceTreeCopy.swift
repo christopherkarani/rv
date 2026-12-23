@@ -442,9 +442,8 @@ func copyFileDataOutcomeObservingCancelClock(
     )
 }
 
-func publishCopyMayContinue(_ point: CopyClockPoint) -> Bool {
-    _ = point
-    return cancelClockAllowsTreeCopy()
+func publishCopyMayContinue(_: CopyClockPoint) -> Bool {
+    cancelClockAllowsTreeCopy()
 }
 
 func copyExtendedAttributes(_ source: Int32, _ destination: Int32) -> Bool {

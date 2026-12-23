@@ -146,10 +146,8 @@ extension WorkspaceRecovery {
     /// Read-only classification. Does not kill, unmount, or create a workspace.
     public static func assess(
         _ workspace: WorkingDirectory,
-        lifecycleLog: URL,
-        runtimeLog: URL
+        lifecycleLog: URL
     ) -> WorkspaceRecoveryAssessment {
-        _ = runtimeLog
         guard let canonical = canonicalProject(workspace) else {
             return .blocked(WorkspaceRecoveryBlock(workspace: nil, reason: .corrupt))
         }
