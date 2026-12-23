@@ -104,6 +104,7 @@ Available checks:
   stringly-id           Stored String ids/sessions/digests in RVDomain/RVPolicy/RVEngine only go down
   flag-soup             Functions with 4+ Bool state locals only go down (ratchet)
   long-signatures       RVIsolation functions with 10+ parameters only go down (ratchet)
+  ignored-params        No RVIsolation function throws a parameter away with _ = name
 EOF
 }
 
@@ -791,6 +792,7 @@ ALL_CHECKS=(
   stringly-id
   flag-soup
   long-signatures
+  ignored-params
 )
 
 run_check() {
@@ -855,6 +857,7 @@ run_check() {
     stringly-id) check_agent_rule stringly-id ;;
     flag-soup) check_agent_rule flag-soup ;;
     long-signatures) check_agent_rule long-signatures ;;
+    ignored-params) check_agent_rule ignored-params ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

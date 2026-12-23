@@ -116,15 +116,6 @@ struct DiskImageCancellationTests {
         let plan = PreemptedDiskHelperCleanup.plan(arguments: create)
         #expect(plan == .unlinkSparseImage(image))
         #expect(plan.followUpArguments == nil)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: true, cleanup: plan, cleanupFinished: true
-        ) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: false, cleanup: plan, cleanupFinished: false
-        ) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: false, cleanup: plan, cleanupFinished: true
-        ))
     }
 
     @Test func preemptedAttachDetachesBeforeTheLockDrops() {
@@ -138,12 +129,6 @@ struct DiskImageCancellationTests {
         #expect(DiskImageCancelBudget.detachArguments(device: "/dev/disk4") == [
             "/usr/bin/hdiutil", "detach", "-force", "-quiet", "/dev/disk4",
         ])
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: false, cleanup: plan, cleanupFinished: false
-        ) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: false, cleanup: plan, cleanupFinished: true
-        ))
         let foreign = ["/usr/bin/hdiutil", "attach", "-nomount", "-plist", "/tmp/other.sparseimage"]
         #expect(PreemptedDiskHelperCleanup.plan(arguments: foreign) == .none)
     }
@@ -156,12 +141,6 @@ struct DiskImageCancellationTests {
         let plan = PreemptedDiskHelperCleanup.plan(arguments: mount)
         #expect(plan == .unmount("/tmp/rv-workspace"))
         #expect(plan.followUpArguments == ["/sbin/umount", "-f", "/tmp/rv-workspace"])
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: true, cleanup: plan, cleanupFinished: true
-        ) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: false, cleanup: plan, cleanupFinished: true
-        ))
     }
 
     @Test func preemptedUnmountAndDetachDoNotStartAnotherHelper() {
@@ -174,12 +153,6 @@ struct DiskImageCancellationTests {
         #expect(PreemptedDiskHelperCleanup.plan(
             arguments: ["/usr/bin/hdiutil", "detach", "-force", "-quiet", "/dev/disk3"]
         ) == .none)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: true, cleanup: .none, cleanupFinished: true
-        ) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: false, cleanup: .none, cleanupFinished: true
-        ))
     }
 
     @Test func cancelledLockWaitStaysInsideEightSecondsAndOutlastsThePeer() {
@@ -297,70 +270,31 @@ struct DiskImageCancellationTests {
         #expect(DiskImageCancelBudget.preemptCleanupSucceeded(status: 0, timedOut: false))
         #expect(DiskImageCancelBudget.preemptCleanupSucceeded(status: 1, timedOut: false) == false)
         #expect(DiskImageCancelBudget.preemptCleanupSucceeded(status: 0, timedOut: true) == false)
-        let image = "/tmp/rv-inode-token.sparseimage"
-        let plan = PreemptedDiskHelperCleanup.detachImage(image)
-        #expect(diskImageMayRetryPreemptedHelper(cleanup: plan, cleanupSucceeded: false) == false)
-        #expect(diskImageMayRetryPreemptedHelper(cleanup: plan, cleanupSucceeded: true))
-        #expect(diskImageMayRetryPreemptedHelper(
-            cleanup: .unlinkSparseImage(image),
-            cleanupSucceeded: false
-        ))
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: true,
-            reapExpired: false,
-            cleanup: plan,
-            cleanupFinished: true
-        ) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: true,
-            reapExpired: true,
-            cleanup: plan,
-            cleanupFinished: false
-        ) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: true,
-            reapExpired: true,
-            cleanup: plan,
-            cleanupFinished: false,
-            cleanupAttempted: true
-        ) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: false,
-            cleanup: plan,
-            cleanupFinished: false,
-            diskCanStillAppear: true
-        ) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: false,
-            cleanup: plan,
-            cleanupFinished: false
-        ) == false)
+        for (status, timedOut) in [(0, false), (1, false), (0, true)] as [(Int32, Bool)] {
+            #expect(PreemptCleanupOutcome.afterDetach(status: status, timedOut: timedOut, output: "")
+                == .mayStillAppear(busy: false))
+        }
     }
 
     @Test func plistMissDetachesOnlyAPublishedDiskNeverTheImageOrMountPoint() {
         let image = "/tmp/rv-inode-token.sparseimage"
         let mount = "/tmp/rv-workspace"
         #expect(DiskImageCancelBudget.detachTargetWhenPlistMissesDisk(
-            image: image,
-            plistStdout: "system-entities /dev/disk4 junk",
-            mountPoint: mount
+            plistStdout: "system-entities /dev/disk4 junk"
         ) == "/dev/disk4")
         // Real plist XML wraps the device in a string element.
         #expect(DiskImageCancelBudget.detachTargetWhenPlistMissesDisk(
-            image: image,
-            plistStdout: "<key>dev-entry</key>\n<string>/dev/disk5s1</string>",
-            mountPoint: mount
+            plistStdout: "<key>dev-entry</key>\n<string>/dev/disk5s1</string>"
         ) == "/dev/disk5")
         // No device anywhere: detach by image path cannot work, so nil.
         #expect(DiskImageCancelBudget.detachTargetWhenPlistMissesDisk(
-            image: image,
-            plistStdout: "",
-            mountPoint: mount
+            plistStdout: ""
         ) == nil)
         #expect(DiskImageCancelBudget.detachTargetWhenPlistMissesDisk(
-            image: image,
-            plistStdout: mount,
-            mountPoint: mount
+            plistStdout: mount
+        ) == nil)
+        #expect(DiskImageCancelBudget.detachTargetWhenPlistMissesDisk(
+            plistStdout: image
         ) == nil)
         #expect(DiskImageCancelBudget.wholeDiskDevice("/dev/disk12s3") == "/dev/disk12")
         #expect(DiskImageCancelBudget.wholeDiskDevice("/dev/disk") == nil)
@@ -442,86 +376,17 @@ struct DiskImageCancellationTests {
         ))
     }
 
-    @Test func failedDetachDoesNotUnlinkOrRetryAPublishedDisk() {
+    @Test func failedDetachDoesNotUnlinkAPublishedDisk() {
         #expect(diskImageMayRemoveImage(detachSucceeded: false) == false)
         #expect(diskImageMayRemoveImage(detachSucceeded: true))
-        #expect(diskImageMayRetryCreate(
-            publishedDisk: true,
-            detachSucceeded: false,
-            timedOut: false
-        ) == false)
-        #expect(diskImageMayRetryCreate(
-            publishedDisk: true,
-            detachSucceeded: true,
-            timedOut: false
-        ))
-        #expect(diskImageMayRetryCreate(
-            publishedDisk: false,
-            detachSucceeded: false,
-            timedOut: false
-        ))
-        #expect(diskImageMayRetryCreate(
-            publishedDisk: false,
-            detachSucceeded: true,
-            timedOut: true
-        ) == false)
-        #expect(diskImageMayUnlinkPublishedImage(helperStillAlive: true, detachSucceeded: true) == false)
-        #expect(diskImageMayUnlinkPublishedImage(
-            helperStillAlive: false,
-            detachSucceeded: true,
-            diskCanStillAppear: false
-        ))
-        #expect(diskImageMayUnlinkPublishedImage(helperStillAlive: false, detachSucceeded: true) == false)
-        #expect(diskImageMayUnlinkPublishedImage(helperStillAlive: false, detachSucceeded: false) == false)
     }
 
-    @Test func preemptedCallerRetriesItsOwnImageAndDoesNotTouchAnotherDisk() {
+    @Test func preemptCleanupStaysOnItsOwnImageOrMount() {
         let image = "/tmp/rv-inode-token.sparseimage"
         let plan = PreemptedDiskHelperCleanup.detachImage(image)
         #expect(diskImageCleanupConfinedToCaller(plan))
         #expect(diskImageCleanupConfinedToCaller(.detachImage("/dev/disk3")) == false)
         #expect(diskImageCleanupConfinedToCaller(.unmount("/tmp/rv-workspace")))
-        #expect(diskImageMayRetryPreemptedHelper(
-            cleanup: plan,
-            cleanupSucceeded: false,
-            targetWasAbsent: true
-        ))
-        #expect(diskImageMayRetryPreemptedHelper(
-            cleanup: plan,
-            cleanupSucceeded: false,
-            helperStillAlive: true,
-            targetWasAbsent: true
-        ) == false)
-        #expect(diskImageMayRetryPreemptedHelper(
-            cleanup: plan,
-            cleanupSucceeded: false,
-            targetWasAbsent: false
-        ) == false)
-        #expect(diskImageCleanupTargetWasAbsent(
-            status: 1,
-            timedOut: false,
-            output: "hdiutil: detach failed - No such file or directory"
-        ) == false)
-        #expect(diskImageCleanupTargetWasAbsent(
-            status: 1,
-            timedOut: false,
-            output: "hdiutil: detach failed - No such disk"
-        ) == false)
-        #expect(diskImageCleanupTargetWasAbsent(
-            status: 1,
-            timedOut: false,
-            output: "hdiutil: detach failed - not currently attached"
-        ))
-        #expect(diskImageCleanupTargetWasAbsent(
-            status: 1,
-            timedOut: true,
-            output: "No such file or directory"
-        ) == false)
-        #expect(diskImageCleanupTargetWasAbsent(
-            status: 1,
-            timedOut: false,
-            output: "Resource busy"
-        ) == false)
     }
 
     /// The 8-second return starts at cancel and includes the leader reap,
@@ -561,30 +426,11 @@ struct DiskImageCancellationTests {
     /// A busy detach is not cleanup. The lock stays held and the attach is
     /// not retried while that disk is still published.
     @Test func busyDetachIsNotSuccessAndDoesNotDropTheLock() {
-        let image = "/tmp/rv-inode-token.sparseimage"
-        let plan = PreemptedDiskHelperCleanup.detachImage(image)
         let output = "hdiutil: detach failed - Resource busy"
         #expect(diskImageDetachIsBusy(status: 1, timedOut: false, output: output))
+        #expect(PreemptCleanupOutcome.afterDetach(status: 1, timedOut: false, output: output)
+            == .mayStillAppear(busy: true))
         #expect(DiskImageCancelBudget.preemptCleanupSucceeded(status: 1, timedOut: false) == false)
-        #expect(diskImageCleanupTargetWasAbsent(status: 1, timedOut: false, output: output) == false)
-        #expect(diskImageMayDropSerializationLock(
-            helperStillAlive: false,
-            cleanup: plan,
-            cleanupFinished: false,
-            cleanupAttempted: true,
-            diskCanStillAppear: true
-        ) == false)
-        #expect(diskImageMayRetryPreemptedHelper(
-            cleanup: plan,
-            cleanupSucceeded: false,
-            targetWasAbsent: false,
-            diskCanStillAppear: true
-        ) == false)
-        #expect(diskImageMayUnlinkPublishedImage(
-            helperStillAlive: false,
-            detachSucceeded: false,
-            diskCanStillAppear: true
-        ) == false)
     }
 
     /// A timeout after the attach process was reaped still has to detach.
@@ -613,56 +459,6 @@ struct DiskImageCancellationTests {
             timedOut: true,
             status: -1
         ) == false)
-    }
-
-    /// Process exit plus detach 0 does not permit unlink or a second create
-    /// while diskimagesd can still publish that image.
-    @Test func processExitPlusDetachZeroDoesNotUnlinkOrRetry() {
-        let image = "/tmp/rv-inode-token.sparseimage"
-        let plan = PreemptedDiskHelperCleanup.detachImage(image)
-        #expect(diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "",
-            imageListedAfterDetach: nil,
-            waitedForPublication: false
-        ))
-        #expect(diskImageMayUnlinkPublishedImage(
-            helperStillAlive: false,
-            detachSucceeded: true,
-            diskCanStillAppear: true
-        ) == false)
-        #expect(diskImageMayRetryCreate(
-            publishedDisk: true,
-            detachSucceeded: false,
-            timedOut: false
-        ) == false)
-        #expect(diskImageMayRetryPreemptedHelper(
-            cleanup: plan,
-            cleanupSucceeded: true,
-            helperStillAlive: false,
-            diskCanStillAppear: true
-        ) == false)
-        #expect(diskImageMayRetryPreemptedHelper(
-            cleanup: plan,
-            cleanupSucceeded: false,
-            targetWasAbsent: false,
-            diskCanStillAppear: true
-        ) == false)
-        #expect(diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "",
-            imageListedAfterDetach: false,
-            waitedForPublication: true
-        ) == false)
-        #expect(diskImageMayUnlinkPublishedImage(
-            helperStillAlive: false,
-            detachSucceeded: true,
-            diskCanStillAppear: false
-        ))
     }
 
     /// A tree copy longer than the time left on the one cancel clock stops
@@ -753,14 +549,6 @@ struct DiskImageCancellationTests {
         #expect(diskImageLockWaitIsExpired(cancelled: false, cancelClockSpent: true) == false)
         #expect(diskImageLockWaitIsExpired(cancelled: true, cancelClockSpent: true))
         #expect(diskImageLockWaitIsExpired(cancelled: true, cancelClockSpent: false) == false)
-        let sliceStart = Date(timeIntervalSince1970: 5_000)
-        let sliceEnd = sliceStart.addingTimeInterval(45)
-        #expect(diskImageNextWaitDeadline(
-            current: sliceEnd,
-            now: sliceStart.addingTimeInterval(30),
-            cancelled: false,
-            cancelDeadline: nil
-        ) == sliceEnd)
         let peerNow = Date(timeIntervalSince1970: 8_000)
         #expect(diskImageAcquireSliceDeadline(
             armed: nil,
@@ -818,26 +606,17 @@ struct DiskImageCancellationTests {
     /// blocks the next attach. Umount still proceeds, so a cancelled peer
     /// can unmount instead of spinning out the shard.
     @Test func closureReturnsWhileHelperAliveAndBusyDoesNotSpin() {
-        let alive = diskImageSerializationExit(
-            helperStillAlive: true,
-            diskCanStillAppear: true,
-            detachOutputContainsBusy: false
-        )
-        #expect(alive.closureReturned)
-        #expect(alive.publicationHeld)
-        #expect(alive.teardownMayProceed)
-        #expect(alive.mayStartNextAttach == false)
         let image = "/tmp/rv-inode-token.sparseimage"
         #expect(diskImageMayStartHelper(
-            publicationHeld: alive.publicationHeld,
+            publicationHeld: true,
             arguments: ["/usr/bin/hdiutil", "attach", "-nomount", "-plist", image]
         ) == false)
         #expect(diskImageMayStartHelper(
-            publicationHeld: alive.publicationHeld,
+            publicationHeld: true,
             arguments: ["/usr/bin/hdiutil", "create", "-quiet", image]
         ) == false)
         #expect(diskImageMayStartHelper(
-            publicationHeld: alive.publicationHeld,
+            publicationHeld: true,
             arguments: ["/sbin/mount_hfs", "-o", "nobrowse", "/dev/disk2s1", "/tmp/ws"]
         ) == false)
         #expect(diskImageMayStartHelper(
@@ -848,161 +627,14 @@ struct DiskImageCancellationTests {
             publicationHeld: true,
             arguments: ["/usr/bin/hdiutil", "detach", "-force", "-quiet", image]
         ))
-        let busy = diskImageSerializationExit(
-            helperStillAlive: false,
-            diskCanStillAppear: true,
-            detachOutputContainsBusy: true
-        )
-        #expect(busy.closureReturned)
-        #expect(busy.publicationHeld)
-        #expect(busy.teardownMayProceed)
-        #expect(busy.mayStartNextAttach == false)
-        #expect(diskImagePublicationGateUpdate(
-            plan: .detachImage(image),
-            helperStillAlive: true,
-            diskCanStillAppear: true,
-            busy: false
-        ) == true)
-        #expect(diskImagePublicationGateUpdate(
-            plan: .detachImage(image),
-            helperStillAlive: false,
-            diskCanStillAppear: true,
-            busy: true
-        ) == true)
-        #expect(diskImagePublicationGateUpdate(
-            plan: .none,
-            helperStillAlive: false,
-            diskCanStillAppear: true,
-            busy: false,
-            parkedDiskCanStillAppear: true,
-            publicationAlreadyHeld: true
-        ))
-        #expect(diskImagePublicationGateUpdate(
-            plan: .none,
-            helperStillAlive: false,
-            diskCanStillAppear: false,
-            busy: false,
-            parkedHelperStillAlive: false,
-            parkedDiskCanStillAppear: false,
-            publicationAlreadyHeld: true
-        ) == false)
         #expect(diskImageMayStartHelper(
             publicationHeld: false,
             arguments: ["/usr/bin/hdiutil", "attach", "-nomount", "-plist", image]
         ))
-        #expect(diskImagePublicationGateUpdate(
-            plan: .detachImage(image),
-            helperStillAlive: false,
-            diskCanStillAppear: false,
-            busy: false
-        ) == false)
-        #expect(diskImagePublicationCanClear(
-            helperStillAlive: true,
-            diskCanStillAppear: false,
-            imageKnown: true
-        ) == false)
-        let omittedWithoutWait = diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "",
-            imageListedAfterDetach: false,
-            waitedForPublication: false
-        )
-        #expect(omittedWithoutWait)
-        #expect(diskImagePublicationCanClear(
-            helperStillAlive: false,
-            diskCanStillAppear: omittedWithoutWait,
-            imageKnown: true
-        ) == false)
-        let nilListingCanAppear = diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "",
-            imageListedAfterDetach: nil,
-            waitedForPublication: true
-        )
-        #expect(nilListingCanAppear)
-        #expect(diskImagePublicationCanClear(
-            helperStillAlive: false,
-            diskCanStillAppear: nilListingCanAppear,
-            imageKnown: true
-        ) == false)
-        let goneAfterWait = diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "",
-            imageListedAfterDetach: false,
-            waitedForPublication: true
-        )
-        #expect(goneAfterWait == false)
-        #expect(diskImagePublicationCanClear(
-            helperStillAlive: false,
-            diskCanStillAppear: goneAfterWait,
-            imageKnown: true
-        ))
-        #expect(diskImagePublicationCanClear(
-            helperStillAlive: false,
-            diskCanStillAppear: true,
-            imageKnown: false
-        ))
-        #expect(diskImagePublicationHoldAfterUpdate(
-            updateKeepsHold: false,
-            planHasImage: false,
-            parkedImageKnown: false,
-            helperStillAlive: false,
-            diskCanStillAppear: false
-        ) == false)
-        #expect(diskImagePublicationHoldAfterUpdate(
-            updateKeepsHold: false,
-            planHasImage: false,
-            parkedImageKnown: true,
-            helperStillAlive: false,
-            diskCanStillAppear: false
-        ))
         #expect(DiskImageCancelBudget.returnBound == 8)
     }
 
-    /// An empty hdiutil listing, or a mount point it does not report, does
-    /// not prove the disk is gone and does not authorize another attach.
-    @Test func emptyListingDoesNotProveTheDiskIsGone() {
-        let image = "/tmp/rv-inode-token.sparseimage"
-        let empty = diskImageInfoListingShowsImage(
-            parsedImageCount: 0,
-            identity: image,
-            imagePaths: []
-        )
-        #expect(empty == nil)
-        let mount = diskImageInfoListingShowsImage(
-            parsedImageCount: 2,
-            identity: "/private/var/folders/ws",
-            imagePaths: [image],
-            mountPoints: []
-        )
-        #expect(mount == nil)
-        #expect(diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "",
-            imageListedAfterDetach: empty,
-            waitedForPublication: true
-        ))
-        #expect(diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "",
-            imageListedAfterDetach: mount,
-            waitedForPublication: true
-        ))
-        #expect(diskImageInfoListingShowsImage(
-            parsedImageCount: 1,
-            identity: image,
-            imagePaths: ["/tmp/rv-inode-other.sparseimage"]
-        ) == false)
+    @Test func oneImageUnderItsAliasesIsTheSamePath() {
         let alias = "/private/var/folders/ab/rv-inode-token.sparseimage"
         let local = "/var/folders/ab/rv-inode-token.sparseimage"
         #expect(diskImageSamePath(local, alias))
@@ -1018,187 +650,11 @@ struct DiskImageCancellationTests {
             "/tmp/link/rv-inode-token.sparseimage",
             "/private/var/folders/ab/rv-inode-token.sparseimage"
         ))
-        #expect(diskImageInfoListingShowsImage(
-            parsedImageCount: 1,
-            identity: "/tmp/rv-inode-token.sparseimage",
-            imagePaths: ["/private/tmp/rv-inode-token.sparseimage"]
-        ) == true)
-        #expect(diskImageInfoListingShowsImage(
-            parsedImageCount: 1,
-            identity: "/tmp/link/rv-inode-token.sparseimage",
-            imagePaths: ["/private/var/folders/ab/rv-inode-token.sparseimage"]
-        ) == true)
-        #expect(diskImageInfoListingShowsImage(
-            parsedImageCount: 1,
-            identity: "/tmp/rv-inode-token.sparseimage",
-            imagePaths: ["/private/tmp/rv-inode-other.sparseimage"]
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(helperStillAlive: true, imageListed: nil) == false)
-        let shown = diskImageInfoListingShowsImage(
-            parsedImageCount: 1,
-            identity: local,
-            imagePaths: [alias]
-        )
-        #expect(shown == true)
-        #expect(diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "",
-            imageListedAfterDetach: shown,
-            waitedForPublication: true
-        ))
-        let stillHeld = diskImagePublicationGateUpdate(
-            plan: .none,
-            helperStillAlive: false,
-            diskCanStillAppear: false,
-            busy: false,
-            parkedDiskCanStillAppear: true,
-            publicationAlreadyHeld: true
-        )
-        #expect(stillHeld)
-        #expect(diskImageMayStartHelper(
-            publicationHeld: stillHeld,
-            arguments: ["/usr/bin/hdiutil", "attach", "-nomount", "-plist", local]
-        ) == false)
-        #expect(diskImageMayRetryPreemptedHelper(
-            cleanup: .detachImage(local),
-            cleanupSucceeded: false,
-            helperStillAlive: false,
-            targetWasAbsent: false,
-            diskCanStillAppear: true
-        ) == false)
-        #expect(establishCancelReportsCancelled(detachExitedZero: true) == false)
-        #expect(establishCancelReportsCancelled(detachExitedZero: false) == false)
     }
 
-    /// A sibling row does not clear while this file is present, and does
-    /// not clear on `ENOENT` while diskimagesd can still hold the fd. A
-    /// timeout does not clear that `ENOENT` either. A parsed `images: []`
-    /// does clear an image file that is actually gone. A mount path does
-    /// not clear while `/dev/diskN` can still appear.
-    @Test func deadHelperClearsANilListingAndKeepsASiblingListing() throws {
-        let image = "/tmp/rv-inode-TOKEN.sparseimage"
-        let empty = diskImageInfoListingShowsImage(
-            parsedImageCount: 0,
-            identity: image,
-            imagePaths: []
-        )
-        #expect(empty == nil)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: empty,
-            infoTimedOut: false,
-            imageFileGone: false
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: empty,
-            infoTimedOut: true,
-            imageFileGone: false
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: empty,
-            infoTimedOut: true,
-            imageFileGone: true
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: empty,
-            infoTimedOut: false,
-            imageFileGone: true,
-            listingUnparsed: true
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: empty,
-            imageFileGone: true,
-            parsedImageCount: 0
-        ))
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: nil,
-            imageFileGone: true,
-            parsedImageCount: 1
-        ) == false)
-        let unreportedMount = diskImageInfoListingShowsImage(
-            parsedImageCount: 1,
-            identity: "/private/var/folders/ws",
-            imagePaths: ["/tmp/rv-inode-OTHER.sparseimage"],
-            mountPoints: []
-        )
-        #expect(unreportedMount == nil)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: unreportedMount,
-            imageFileGone: false,
-            identityIsImage: false
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: unreportedMount,
-            infoTimedOut: false,
-            imageFileGone: true,
-            identityIsImage: false,
-            parsedImageCount: 1
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: unreportedMount,
-            infoTimedOut: false,
-            imageFileGone: true,
-            identityIsImage: false,
-            parsedImageCount: 0
-        ) == false)
-        let sibling = diskImageInfoListingShowsImage(
-            parsedImageCount: 1,
-            identity: image,
-            imagePaths: ["/tmp/rv-inode-OTHER.sparseimage"]
-        )
-        #expect(sibling == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: sibling,
-            imageFileGone: false
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: false,
-            imageFileGone: false
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: sibling,
-            imageFileGone: true,
-            parsedImageCount: 1
-        ) == false)
-        #expect(diskImageMayStartHelper(
-            publicationHeld: true,
-            arguments: ["/usr/bin/hdiutil", "attach", "-nomount", "-plist", image]
-        ) == false)
-        let shown = diskImageInfoListingShowsImage(
-            parsedImageCount: 1,
-            identity: image,
-            imagePaths: ["/private/tmp/rv-inode-TOKEN.sparseimage"]
-        )
-        #expect(shown == true)
-        #expect(diskImagePublicationRecheckCanClear(helperStillAlive: false, imageListed: shown) == false)
-        #expect(diskImagePublicationRecheckCanClear(helperStillAlive: true, imageListed: nil) == false)
-        let nilStillAppears = diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "",
-            imageListedAfterDetach: nil,
-            waitedForPublication: true
-        )
-        #expect(nilStillAppears)
-        #expect(diskImagePublicationCanClear(
-            helperStillAlive: false,
-            diskCanStillAppear: nilStillAppears,
-            imageKnown: true
-        ) == false)
+    /// The recheck's sleep, `hdiutil info` and stat are clipped to the cancel
+    /// clock. What it decides is in `DiskHoldTests`.
+    @Test func recheckStopsOnTheCancelClock() throws {
         #expect(DiskImageCancelBudget.returnBound == 8)
         #expect(DiskImageCancelBudget.detachCap == 5)
         let now = Date(timeIntervalSince1970: 50_000)
@@ -1248,145 +704,11 @@ struct DiskImageCancellationTests {
         _ = FileManager.default.createFile(atPath: present.path, contents: Data("x".utf8))
         #expect(diskImageSparseFileIsDefinitivelyGone(present.path) == false)
         #expect(diskImageSparseFileIsDefinitivelyGone(root.appendingPathComponent("missing").path))
-        #expect(diskImageMountPointIsGone(root.path) == false)
-        #expect(diskImageMountPointIsGone(root.appendingPathComponent("missing-mount").path))
-        #expect(diskImageMountStatIsGone(statSucceeded: false, errnoValue: EIO) == false)
-        #expect(diskImageMountStatIsGone(statSucceeded: false, errnoValue: ESTALE) == false)
-        #expect(diskImageMountStatIsGone(statSucceeded: false, errnoValue: EACCES) == false)
-        #expect(diskImageMountStatIsGone(statSucceeded: false, errnoValue: ENOENT))
-        #expect(diskImageMountStatIsGone(statSucceeded: true, errnoValue: 0) == false)
-        #expect(diskImageParkedPathIsGone(present.path, identityIsImage: true) == false)
-        #expect(diskImageParkedPathIsGone(root.path, identityIsImage: false) == false)
     }
 
-    /// After the full publication wait with the helper dead, a parsed
-    /// listing that omits this image clears the hold even while a
-    /// sibling volume stays attached or a leftover sparseimage file
-    /// remains, and a mount identity clears when stat proves nothing
-    /// is mounted. Without the wait, or with a timeout/unparsed
-    /// listing, the hold stays: otherwise one preempted helper wedges
-    /// every later establish until process restart.
-    @Test func waitedDeadHelperClearsAbsentImageAndUnmountedMount() throws {
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: false,
-            imageFileGone: false,
-            parsedImageCount: 1,
-            waitedForPublication: true
-        ))
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: nil,
-            imageFileGone: false,
-            parsedImageCount: 0,
-            waitedForPublication: true
-        ))
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: false,
-            infoTimedOut: true,
-            parsedImageCount: 1,
-            waitedForPublication: true
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: false,
-            listingUnparsed: true,
-            parsedImageCount: 1,
-            waitedForPublication: true
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: nil,
-            identityIsImage: false,
-            waitedForPublication: true,
-            mountNotMounted: true
-        ))
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: nil,
-            identityIsImage: false,
-            waitedForPublication: true,
-            mountNotMounted: false
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: nil,
-            identityIsImage: false,
-            waitedForPublication: false,
-            mountNotMounted: true
-        ) == false)
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-mount-stat-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        // A plain subdirectory shares its parent's device: not a mount.
-        #expect(diskImageMountIsNotMounted(root.path))
-        #expect(diskImageMountIsNotMounted(root.appendingPathComponent("missing").path))
-    }
-
-    /// The detach follow-up keeps a sibling row, a pathless row, and a file
-    /// that is still on disk. A stat that starts with time left stops on the
-    /// cancel clock, including the shared clock when the local deadline is nil.
-    @Test func detachFollowUpKeepsASiblingAndTheStatStopsOnTheClock() throws {
-        let image = "/tmp/rv-inode-TOKEN.sparseimage"
-        let omittedAfterWait = diskImageCanStillAppear(
-            helperStillAlive: false,
-            detachStatus: 0,
-            detachTimedOut: false,
-            detachOutput: "not currently attached",
-            imageListedAfterDetach: false,
-            waitedForPublication: true
-        )
-        #expect(omittedAfterWait == false)
-        #expect(diskImageDetachFollowUpCanStillAppear(
-            listingCanAppear: omittedAfterWait,
-            imageListed: false,
-            imageFileGone: true,
-            parsedImageCount: 1
-        ))
-        #expect(diskImageDetachFollowUpCanStillAppear(
-            listingCanAppear: omittedAfterWait,
-            imageListed: false,
-            imageFileGone: false,
-            parsedImageCount: 1
-        ))
-        #expect(diskImageDetachFollowUpCanStillAppear(
-            listingCanAppear: omittedAfterWait,
-            imageListed: false,
-            imageFileGone: false,
-            parsedImageCount: 2
-        ))
-        let kept = diskImageSerializationExit(
-            helperStillAlive: false,
-            diskCanStillAppear: true,
-            detachOutputContainsBusy: false
-        )
-        #expect(kept.mayStartNextAttach == false)
-        #expect(diskImageMayRetryPreemptedHelper(
-            cleanup: .detachImage(image),
-            cleanupSucceeded: true,
-            helperStillAlive: false,
-            targetWasAbsent: false,
-            diskCanStillAppear: true
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: false,
-            imageFileGone: true,
-            parsedImageCount: 1
-        ) == false)
-        #expect(diskImagePublicationRecheckCanClear(
-            helperStillAlive: false,
-            imageListed: false,
-            identityIsImage: false
-        ) == false)
-        #expect(diskImageDetachFollowUpCanStillAppear(
-            listingCanAppear: true,
-            imageListed: nil,
-            imageFileGone: true,
-            parsedImageCount: 0
-        ))
+    /// A stat that starts with time left stops on the cancel clock, including
+    /// the shared clock when the local deadline is nil.
+    @Test func statStopsOnTheClock() {
         let armed = Date(timeIntervalSince1970: 90_000)
         let clockEnd = armed.addingTimeInterval(DiskImageCancelBudget.cancelledSequenceBudget)
         let acquired = armed.addingTimeInterval(7)
@@ -1460,50 +782,11 @@ struct DiskImageCancellationTests {
             sharedDeadline: nil,
             now: armed
         ) { false } == false)
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-detach-stat-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let present = root.appendingPathComponent("rv-inode-TOKEN.sparseimage")
-        _ = FileManager.default.createFile(atPath: present.path, contents: Data("x".utf8))
-        let missing = root.appendingPathComponent("rv-inode-MISSING.sparseimage").path
-        #expect(diskImageDetachFollowUpFileIsGone(
-            identity: present.path,
-            imageListed: false,
-            localDeadline: nil,
-            sharedDeadline: nil
-        ) == false)
-        #expect(diskImageDetachFollowUpFileIsGone(
-            identity: missing,
-            imageListed: false,
-            localDeadline: nil,
-            sharedDeadline: nil
-        ))
-        #expect(diskImageDetachFollowUpFileIsGone(
-            identity: missing,
-            imageListed: false,
-            localDeadline: nil,
-            sharedDeadline: clockEnd,
-            now: clockEnd
-        ) == false)
-        #expect(diskImageDetachFollowUpFileIsGone(
-            identity: missing,
-            imageListed: nil,
-            localDeadline: nil,
-            sharedDeadline: nil
-        ) == false)
-        #expect(diskImageDetachFollowUpCanStillAppear(
-            listingCanAppear: omittedAfterWait,
-            imageListed: false,
-            imageFileGone: false,
-            parsedImageCount: 1
-        ))
     }
 
     /// A `stat` that keeps running does not hold the waiter. Darwin does not
     /// make `stat` return `EINTR`, so the waiter leaves at the clock and is
-    /// not the thread inside `stat`. The detach keeps do not depend on that
-    /// stat finishing.
+    /// not the thread inside `stat`.
     @Test func blockingCallsStopOnTheCancelClockAndLeaveTheWorker() {
         let slice = Date(timeIntervalSince1970: 100_000).addingTimeInterval(45)
         let armed = Date(timeIntervalSince1970: 100_000)
@@ -1564,18 +847,6 @@ struct DiskImageCancellationTests {
         #expect(Date().timeIntervalSince(started) < 0.2)
         #expect(Date().timeIntervalSince(started) < DiskImageCancelBudget.returnBound)
         release.release()
-        #expect(diskImageDetachFollowUpCanStillAppear(
-            listingCanAppear: false,
-            imageListed: false,
-            imageFileGone: false,
-            parsedImageCount: 1
-        ))
-        #expect(diskImageDetachFollowUpCanStillAppear(
-            listingCanAppear: false,
-            imageListed: false,
-            imageFileGone: true,
-            parsedImageCount: 1
-        ))
         let flag = CooperativeLaunchStop.Flag()
         CooperativeLaunchStop.install(flag)
         defer { CooperativeLaunchStop.uninstall() }

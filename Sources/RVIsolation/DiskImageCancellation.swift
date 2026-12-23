@@ -22,9 +22,7 @@ enum PreemptedDiskHelperCleanup: Equatable, Sendable {
         switch executable {
         case "/usr/bin/hdiutil":
             let image = arguments[arguments.count - 1]
-            guard image.contains("rv-inode-"), image.hasSuffix(".sparseimage") else {
-                return .none
-            }
+            guard diskImageIsWorkspaceImage(image) else { return .none }
             switch arguments[1] {
             case "create":
                 return .unlinkSparseImage(image)
@@ -41,6 +39,14 @@ enum PreemptedDiskHelperCleanup: Equatable, Sendable {
         }
     }
 
+    /// The image or mount point whose disk this helper could publish.
+    var publishedPath: String? {
+        switch self {
+        case .unlinkSparseImage(let path), .detachImage(let path), .unmount(let path): path
+        case .none: nil
+        }
+    }
+
     /// Helper to run before the lock is released. Unlink is not a helper.
     /// A detached image has no static argv: `hdiutil detach` takes a
     /// devname or mount point, never the image path, so the execution
@@ -53,35 +59,6 @@ enum PreemptedDiskHelperCleanup: Equatable, Sendable {
         case .unmount(let mountPoint):
             return ["/sbin/umount", "-f", mountPoint]
         }
-    }
-}
-
-/// The serialization lock may drop only after the preempted helper has
-/// exited and its attach, mount, or partial image has been cleaned up.
-/// A still-running helper, or a cleanup that has not finished, keeps the
-/// lock so the next `hdiutil` / `mount_hfs` / `umount` cannot start.
-func diskImageMayDropSerializationLock(
-    helperStillAlive: Bool,
-    reapExpired: Bool = false,
-    cleanup: PreemptedDiskHelperCleanup,
-    cleanupFinished: Bool,
-    cleanupAttempted: Bool = false,
-    diskCanStillAppear: Bool = false
-) -> Bool {
-    switch cleanup {
-    case .none:
-        // The helper is the umount or detach. After the reap, park it and
-        // return. There is no second device to detach.
-        if helperStillAlive && reapExpired == false { return false }
-        return true
-    case .unlinkSparseImage, .detachImage, .unmount:
-        // A live helper can still publish `/dev/diskN`. A busy detach means
-        // that disk is still published. Neither case drops the lock. A
-        // cleanup attempt does not count while the helper can publish.
-        _ = cleanupAttempted
-        if helperStillAlive { return false }
-        if diskCanStillAppear { return false }
-        return cleanupFinished
     }
 }
 
@@ -114,79 +91,10 @@ func diskImageMustDetachBeforeUnlock(
     }
 }
 
-/// Process exit plus detach 0 is not enough. The disk can still appear
-/// until a later listing shows it is gone and that listing was taken after
-/// waiting out the publish race. An unknown listing (`nil`) can still appear.
-func diskImageCanStillAppear(
-    helperStillAlive: Bool,
-    detachStatus: Int32,
-    detachTimedOut: Bool,
-    detachOutput: String,
-    imageListedAfterDetach: Bool?,
-    waitedForPublication: Bool
-) -> Bool {
-    if helperStillAlive || detachTimedOut { return true }
-    if diskImageDetachIsBusy(status: detachStatus, timedOut: detachTimedOut, output: detachOutput) {
-        return true
-    }
-    if imageListedAfterDetach != false { return true }
-    if waitedForPublication == false { return true }
-    _ = detachStatus
-    return false
-}
-
 /// The image file is the path a later detach uses. Remove it only after
 /// `hdiutil detach` exits 0. A skipped or failed detach leaves the file.
 func diskImageMayRemoveImage(detachSucceeded: Bool) -> Bool {
     detachSucceeded
-}
-
-/// A second `hdiutil attach` is safe only when the first disk is gone.
-/// A fast mount or slice failure must not retry while that disk is still
-/// attached, even when the mount helper itself did not time out.
-func diskImageMayRetryCreate(
-    publishedDisk: Bool,
-    detachSucceeded: Bool,
-    timedOut: Bool
-) -> Bool {
-    if timedOut { return false }
-    if publishedDisk { return detachSucceeded }
-    return true
-}
-
-/// Unlink only when the helper that could publish the disk has exited
-/// and the detach of that disk exited 0. A detach that wins the race
-/// while the parked attach is still in diskimagesd does not count.
-func diskImageMayUnlinkPublishedImage(
-    helperStillAlive: Bool,
-    detachSucceeded: Bool,
-    diskCanStillAppear: Bool = true
-) -> Bool {
-    if helperStillAlive || detachSucceeded == false || diskCanStillAppear { return false }
-    return true
-}
-
-/// Retrying the preempted helper is safe only after its attach or mount
-/// was actually removed, or the follow-up found nothing attached. A failed
-/// detach of a disk that is still published must not retry into a second
-/// disk. A peer that only needed the lock must not turn that miss into a
-/// timed-out workspace setup: the preempted caller retries its own image.
-/// A helper that is still alive can still publish, so it is not retried.
-func diskImageMayRetryPreemptedHelper(
-    cleanup: PreemptedDiskHelperCleanup,
-    cleanupSucceeded: Bool,
-    helperStillAlive: Bool = false,
-    targetWasAbsent: Bool = false,
-    diskCanStillAppear: Bool = false
-) -> Bool {
-    if helperStillAlive || diskCanStillAppear { return false }
-    switch cleanup {
-    case .none, .unlinkSparseImage:
-        return true
-    case .detachImage, .unmount:
-        if cleanupSucceeded { return true }
-        return targetWasAbsent
-    }
 }
 
 /// Preempt cleanup may touch only the image or mount the preempted helper
@@ -197,125 +105,10 @@ func diskImageCleanupConfinedToCaller(_ plan: PreemptedDiskHelperCleanup) -> Boo
     case .none:
         return true
     case .unlinkSparseImage(let path), .detachImage(let path):
-        return path.contains("rv-inode-") && path.hasSuffix(".sparseimage")
+        return diskImageIsWorkspaceImage(path)
     case .unmount(let mount):
         return mount.hasPrefix("/") && mount.contains("\0") == false
     }
-}
-
-/// `hdiutil detach` / `umount` failed because the preempted helper had not
-/// published a device. That is not "resource busy". The same caller can
-/// run the helper again. A timeout is not absence.
-func diskImageCleanupTargetWasAbsent(status: Int32, timedOut: Bool, output: String) -> Bool {
-    if status == 0 || timedOut { return false }
-    let text = output.lowercased()
-    // "No such file" is not absence. diskimagesd can still publish the disk
-    // the preempted attach handed it. "Not currently attached" is hdiutil
-    // saying this image has no device.
-    return text.contains("not currently attached")
-        || text.contains("not attached")
-        || text.contains("not currently mounted")
-        || text.contains("not mounted")
-}
-
-/// The mutex closure always returns. A live helper, a disk that can still
-/// appear, or a detach whose output contains "busy" keeps a publication
-/// hold that blocks the next attach, create, or mount. Umount and detach
-/// still proceed, so a cancelled peer can unmount. "busy" is not a reason
-/// to stay inside `withLockIfAvailable`.
-struct DiskImageSerializationExit: Equatable, Sendable {
-    var closureReturned: Bool
-    var publicationHeld: Bool
-    var teardownMayProceed: Bool
-    var mayStartNextAttach: Bool
-}
-
-func diskImageSerializationExit(
-    helperStillAlive: Bool,
-    diskCanStillAppear: Bool,
-    detachOutputContainsBusy: Bool
-) -> DiskImageSerializationExit {
-    let held = helperStillAlive || diskCanStillAppear || detachOutputContainsBusy
-    return DiskImageSerializationExit(
-        closureReturned: true,
-        publicationHeld: held,
-        teardownMayProceed: true,
-        mayStartNextAttach: held == false
-    )
-}
-
-/// True keeps the publication hold. False clears it. A live helper, a busy
-/// detach, or a disk that can still appear keeps the hold, including a hold
-/// parked by an earlier attach. Umount and `hdiutil detach` are plan `.none`
-/// and clear that hold only once the parked helper is dead and its disk
-/// cannot appear. `returnBound` and `detachCap` are not involved.
-func diskImagePublicationGateUpdate(
-    plan: PreemptedDiskHelperCleanup,
-    helperStillAlive: Bool,
-    diskCanStillAppear: Bool,
-    busy: Bool,
-    parkedHelperStillAlive: Bool = false,
-    parkedDiskCanStillAppear: Bool = false,
-    publicationAlreadyHeld: Bool = false
-) -> Bool {
-    _ = plan
-    if helperStillAlive || diskCanStillAppear || busy { return true }
-    if publicationAlreadyHeld && (parkedHelperStillAlive || parkedDiskCanStillAppear) {
-        return true
-    }
-    return false
-}
-
-/// One bounded recheck after the helper is dead. A listing that shows this
-/// image keeps the hold. A sibling omission keeps it too: `ENOENT` after
-/// the attach handed diskimagesd the fd is not absence, and a plist row
-/// with no `image-path` is not this image being missing. An info timeout
-/// is a nil listing and does not return `imageFileGone`. A successful
-/// `images: []` (`parsedImageCount == 0`, parse succeeded) does clear an
-/// image file that is actually gone, when nothing is attached. An
-/// unparsed listing does not. A mount-point identity does not clear while
-/// `/dev/diskN` can still appear: hdiutil omits `mount_hfs` paths, so an
-/// attached sparseimage keeps that hold, and `st_dev` matching the parent
-/// is the directory before the mount. This is not a spin out to the
-/// 30-minute cap.
-func diskImagePublicationRecheckCanClear(
-    helperStillAlive: Bool,
-    imageListed: Bool?,
-    infoTimedOut: Bool = false,
-    imageFileGone: Bool = false,
-    identityIsImage: Bool = true,
-    listingUnparsed: Bool = false,
-    parsedImageCount: Int = 0,
-    waitedForPublication: Bool = false,
-    mountNotMounted: Bool = false
-) -> Bool {
-    if helperStillAlive { return false }
-    if imageListed == true { return false }
-    // Timeout before the nil keep. ENOENT while diskimagesd is still
-    // publishing must not clear, including when a finished empty plist
-    // with that same ENOENT would.
-    if infoTimedOut { return false }
-    if listingUnparsed { return false }
-    if identityIsImage == false {
-        // hdiutil does not see the kernel mount table, so a mount
-        // identity clears only with stat proof nothing is mounted at
-        // the path, after the publication wait, with the helper dead.
-        return waitedForPublication && mountNotMounted
-    }
-    if waitedForPublication {
-        // After the full publication wait with the helper dead, a
-        // parsed listing that omits this image is absence: the device
-        // cannot still appear, whether a sibling stays attached or a
-        // leftover sparseimage file remains on disk. This matches
-        // `diskImageCanStillAppear` with `waitedForPublication`.
-        if imageListed == false { return true }
-        if imageListed == nil && parsedImageCount == 0 { return true }
-        return false
-    }
-    if imageListed == false || parsedImageCount > 0 { return false }
-    // Parsed `images: []` only. A failed stat leaves `imageFileGone` false.
-    if imageListed == nil { return imageFileGone }
-    return false
 }
 
 /// How long the publication recheck may sleep or run `hdiutil info` without
@@ -337,23 +130,6 @@ func diskImageSparseFileIsDefinitivelyGone(_ path: String) -> Bool {
     var status = stat()
     if path.withCString({ stat($0, &status) }) == 0 { return false }
     return errno == ENOENT
-}
-
-/// A mount directory that shares its parent's device is not a gone volume:
-/// that is the path before `mount_hfs`, and the path after `umount` while
-/// `/dev/diskN` can still be attached. `EIO`, `ESTALE`, and `EACCES` are
-/// not absence either. Only a missing path is.
-func diskImageMountStatIsGone(statSucceeded: Bool, errnoValue: Int32) -> Bool {
-    if statSucceeded { return false }
-    return errnoValue == ENOENT
-}
-
-func diskImageMountPointIsGone(_ path: String) -> Bool {
-    var here = stat()
-    if path.withCString({ stat($0, &here) }) != 0 {
-        return diskImageMountStatIsGone(statSucceeded: false, errnoValue: errno)
-    }
-    return diskImageMountStatIsGone(statSucceeded: true, errnoValue: 0)
 }
 
 /// Stat proof nothing is mounted at `path`: it is missing (`ENOENT`
@@ -456,7 +232,7 @@ func diskImageWaitStop(
     }
 }
 
-/// `hdiutil info` after a detach. The 1s cap is not the budget when the
+/// `hdiutil info` before a detach or in a recheck. The 1s cap is not the budget when the
 /// shared cancel clock is sooner than the 45s slice. Zero does not start
 /// the helper.
 func diskImageListedInfoBudget(
@@ -501,112 +277,9 @@ func diskImageMountStatAllowance(sharedDeadline: Date?, now: Date) -> DiskImageR
     )
 }
 
-/// The detach follow-up after the publication wait. `diskImageCanStillAppear`
-/// treats `imageListed == false` as gone once the wait has happened. The
-/// recheck does not. A sibling omission, a row with no `image-path`, and a
-/// file that is still on disk stay able to appear, including on `ENOENT`.
-/// `imageFileGone` is that stat. A nil listing is unchanged.
-func diskImageDetachFollowUpCanStillAppear(
-    listingCanAppear: Bool,
-    imageListed: Bool?,
-    imageFileGone: Bool,
-    parsedImageCount: Int = 0
-) -> Bool {
-    if imageListed == false {
-        // Present file and ENOENT are the same keep. A pathless row is
-        // this `false` with `parsedImageCount > 0`, not `images: []`.
-        // The next acquire's recheck clears a parsed `images: []`.
-        if imageFileGone == false { return true }
-        return parsedImageCount >= 0
-    }
-    return listingCanAppear
-}
-
-/// Stat TOKEN only when the detach listing omitted it. A due clock does
-/// not stat and does not report the file gone. A nil listing, including a
-/// mount, does not take this stat.
-func diskImageDetachFollowUpFileIsGone(
-    identity: String,
-    imageListed: Bool?,
-    localDeadline: Date?,
-    sharedDeadline: Date?,
-    now: Date = Date()
-) -> Bool {
-    if imageListed != false { return false }
-    let identityIsImage = identity.contains("rv-inode-") && identity.hasSuffix(".sparseimage")
-    return diskImageStatObservingCancelClock(
-        localDeadline: localDeadline,
-        sharedDeadline: sharedDeadline,
-        now: now
-    ) {
-        diskImageParkedPathIsGone(identity, identityIsImage: identityIsImage)
-    } ?? false
-}
-
-func diskImageParkedPathIsGone(_ path: String, identityIsImage: Bool) -> Bool {
-    if identityIsImage { return diskImageSparseFileIsDefinitivelyGone(path) }
-    return diskImageMountPointIsGone(path)
-}
-
 /// `fcopyfile` returns 0 after `COPYFILE_QUIT`. That is not a copied attribute.
 func fcopyfileAttributeCopySucceeded(toolStatus: Int32, statusQuit: Bool) -> Bool {
     statusQuit == false && toolStatus == 0
-}
-
-/// Drop the publication hold only when this helper is dead and the image
-/// can no longer appear. `diskImageCanStillAppear` is that second fact:
-/// a nil listing, or a non-empty listing that merely omitted this image
-/// before the publication wait, stays true and must not clear. The gate's
-/// bounded recheck is `diskImagePublicationRecheckCanClear`: a sibling
-/// omission and an info timeout do not clear on `ENOENT`, and a parsed
-/// `images: []` clears only an image file that is actually gone. A plan
-/// `.none` umount or detach stores no image; once its helper is dead the
-/// latch cannot publish and does drop. `returnBound` and `detachCap` are
-/// not involved.
-func diskImagePublicationCanClear(
-    helperStillAlive: Bool,
-    diskCanStillAppear: Bool,
-    imageKnown: Bool = true
-) -> Bool {
-    if helperStillAlive { return false }
-    if imageKnown == false { return true }
-    return diskCanStillAppear == false
-}
-
-/// `diskImagePublicationGateUpdate` returning false does not by itself
-/// forget a parked image. A `.none` call has no image of its own, so it
-/// must not clear a parked path whose disk can still appear. It does drop
-/// a hold that never stored an image once the helper is dead.
-func diskImagePublicationHoldAfterUpdate(
-    updateKeepsHold: Bool,
-    planHasImage: Bool,
-    parkedImageKnown: Bool,
-    helperStillAlive: Bool,
-    diskCanStillAppear: Bool
-) -> Bool {
-    if updateKeepsHold || helperStillAlive { return true }
-    if planHasImage == false && parkedImageKnown == false { return false }
-    if planHasImage == false { return true }
-    return diskImagePublicationCanClear(
-        helperStillAlive: false,
-        diskCanStillAppear: diskCanStillAppear,
-        imageKnown: true
-    ) == false
-}
-
-/// One 45-second slice starts when this waiter begins acquiring the lock.
-/// A later poll does not move that end. A cancelled waiter ignores it and
-/// stops on the shared cancel clock instead. `returnBound` and `detachCap`
-/// stay where they are.
-func diskImageNextWaitDeadline(
-    current: Date,
-    now: Date,
-    cancelled: Bool,
-    cancelDeadline: Date?
-) -> Date {
-    _ = now
-    if cancelled, let cancelDeadline { return cancelDeadline }
-    return current
 }
 
 /// The 45-second slice starts once, when this waiter takes the lock. A
@@ -656,13 +329,6 @@ func diskImageMayStartHelper(publicationHeld: Bool, arguments: [String]) -> Bool
     case .unlinkSparseImage, .detachImage, .unmount:
         return false
     }
-}
-
-/// Detach exit 0 during establish is not the disk being gone, and it is
-/// not `.cancelled`.
-func establishCancelReportsCancelled(detachExitedZero: Bool) -> Bool {
-    _ = detachExitedZero
-    return false
 }
 
 /// Where a tree copy consults the one cancel clock. Bytes and xattrs share
