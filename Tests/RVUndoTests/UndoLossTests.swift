@@ -28,7 +28,7 @@ extension Scratch {
     fileprivate func keep(
         deleted: [String] = [], landings: [(String, [String])] = [], unplaced: Bool = false, cwd: String = "repo",
         now: Date = Date(), temporary: [String] = [], maxEntries: Int = UndoLimits.maxEntries,
-        budget: Duration = .seconds(10)
+        maxBytes: UInt64 = UndoLimits.maxBytes, budget: Duration = .seconds(10)
     ) -> UndoManifest {
         let losses = CommandLosses(
             deleted: deleted.map { target(path($0)) },
@@ -36,7 +36,7 @@ extension Scratch {
         return UndoKeeper.keep(
             UndoRequest(
                 target: .losses(losses), cwd: path(cwd), command: "x", host: "claude", reason: .allowed, budget: budget),
-            in: copies, now: now, clones: false, maxEntries: maxEntries, temporary: temporary)
+            in: copies, now: now, clones: false, maxBytes: maxBytes, maxEntries: maxEntries, temporary: temporary)
     }
 
     fileprivate func restore(_ manifest: UndoManifest, into folder: String = "repo") throws -> UndoRestoreOutcome {
@@ -382,6 +382,56 @@ struct UndoLossTests {
         #expect(late.kind == .skipped)
         #expect(late.notes == [UndoSkip.outOfTime.note])
         #expect(scratch.copies.list().allSatisfy { $0.paths.isEmpty })
+    }
+
+    @Test("a file too big for the copy costs only itself")
+    func keepsWhatFits() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeProject()
+        for place in ["repo", "Documents"] {
+            try scratch.write("\(place)/big.bin", String(repeating: "x", count: 4096))
+            try scratch.write("\(place)/notes.txt", "mine\n")
+        }
+        for number in 0..<30 { try scratch.write("repo/many/\(number).txt", "x\n") }
+
+        let kept = scratch.keep(deleted: ["repo/big.bin", "repo/many", "repo/notes.txt"], maxEntries: 20, maxBytes: 1024)
+        #expect(kept.kind == .files)
+        #expect(kept.paths == ["notes.txt"])
+        #expect(kept.notes == [
+            UndoSkip.tooBig(bytes: 4096).leavingOut("big.bin"), UndoSkip.tooManyFiles(count: 20).leavingOut("many"),
+        ])
+        // Nothing that needs the whole way back may run on it.
+        #expect(UndoKeeper.keptWholly(kept) == false)
+
+        let outside = scratch.keep(deleted: ["Documents/big.bin", "Documents/notes.txt"], maxBytes: 1024)
+        #expect(outside.kind == .outside)
+        #expect(outside.paths.map { ($0 as NSString).lastPathComponent } == ["notes.txt"])
+        #expect(outside.notes.count == 1)
+
+        let alone = scratch.keep(deleted: ["repo/big.bin"], maxBytes: 1024)
+        #expect(alone.kind == .skipped)
+        #expect(alone.notes == [UndoSkip.tooBig(bytes: 4096).note])
+    }
+
+    @Test("a command that stops for want of a whole copy leaves none, and the one before it stays")
+    func undecided() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeProject()
+        try scratch.write("repo/notes.txt", "mine\n")
+        try scratch.write("repo/.env", "KEY=1\n")
+        func request(_ files: [String]) -> UndoRequest {
+            UndoRequest(
+                target: .paths(files.map { UndoPath(path: scratch.path("repo/" + $0)) }), cwd: scratch.path("repo"),
+                command: "python3 -c …", host: "claude", reason: .watched, budget: .seconds(30))
+        }
+        #expect(UndoKeeper.keepWholly([request(["notes.txt"])], in: scratch.copies))
+        let first = scratch.copies.list().map(\.id)
+        #expect(first.count == 1)
+        #expect(UndoKeeper.keepWholly([request(["notes.txt"]), request([".env"])], in: scratch.copies) == false)
+        #expect(scratch.copies.list().map(\.id) == first)
+        #expect(try scratch.names("config/undo").count == 1)
     }
 
     @Test("the same loss twice is one copy")

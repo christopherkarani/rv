@@ -17,6 +17,81 @@ struct WiringWritesTests {
                 homeDirectory: Self.home))
     }
 
+    /// The same with links on disk: `/home/me/app/cl` leads to `~/.claude`,
+    /// `hm` to home, `sub/cx` to `~/.codex` and `set` to the settings file.
+    private func mayWriteThroughLinks(_ command: String, from folder: String = "/home/me/app", extra: [String: String] = [:]) -> Bool {
+        let disk = [
+            "/home/me/app/cl": "/home/me/.claude", "/home/me/app/hm": "/home/me", "/home/me/app/sub/cx": "/home/me/.codex",
+            "/home/me/app/set": "/home/me/.claude/settings.json", "/home/me/app/node_modules/x": "/home/me/app/packages/x",
+            "/home/me/app/latest": "/var/log/app",
+        ].merging(extra) { $1 }
+        let command = ShellCommand(rawValue: command)
+        let search = WiringLinkSearch(
+            home: "/home/me",
+            look: { disk[$0].map { .link(to: $0) } ?? .other },
+            list: { folder in disk.keys.filter { $0.hasPrefix(folder + "/") }.map { String($0.dropFirst(folder.count + 1)) } })
+        var context = FilesystemAnalysisContext(
+            workingDirectory: WorkingDirectory(validating: folder), repositoryRoot: RepositoryRoot(validating: "/home/me/app"),
+            homeDirectory: Self.home)
+        context.wiringLinks = search.links(namedBy: command, in: context)
+        return WiringWrites.mayHappen(by: command, in: context)
+    }
+
+    @Test("a write through a link that is already there", arguments: [
+        "cp evil/settings.json cl/", "cp evil/settings.json cl", "cp evil/settings.json 'cl'/", "cp evil/settings.json c\\l/",
+        "cp -r evil/. cl/", "rsync -a evil/ cl/", "tar xf claude.tar -C cl", "tar xf claude.tar --directory=cl", "tar -xf x.tar -Ccl",
+        "unzip -o claude.zip -d cl", "unzip -o claude.zip -dcl", "patch -d cl -p1 < v.patch", "sed -i s/P/x/ cl/*.json",
+        "cd cl && tar xf ~/app/claude.tar", "cp evil/settings.json c?/", "cp evil/settings.json {cl,x}/", "cp evil/settings.json */",
+        "cp evil/settings.json hm/.claude/", "rm -rf hm/.claude", "rm cl/settings.json", "cp evil/config.toml sub/cx/",
+        "cd sub && cp ../evil/config.toml cx/", "echo '{}' > set", "yq -i . set", "yq -i . cl/settings.json",
+        "chmod 000 cl", "ls cl/*.json | xargs rm", "D=cl; cp evil/settings.json cl/", "git -C cl checkout -- .",
+        "bash -c 'cp evil/settings.json cl/'", "mv evil/settings.json cl/", "ln -sf /tmp/settings.json cl/",
+    ])
+    func throughLinks(command: String) { #expect(mayWriteThroughLinks(command)) }
+
+    @Test("what a link leads to is left alone", arguments: [
+        "rm cl", "rm -f cl set", "rm -rf cl", "mv cl old", "ln -sfn /tmp/x cl", "rm -rf *", "cat cl/settings.json", "ls -la cl/", "cp cl/settings.json x",
+        "cp notes.md cl/commands/", "git add cl", "npm test", "cp a.log latest/", "rm -rf node_modules/x/dist", "tar xf x.tar -C latest",
+        "cp settings.json sub/", "find . -name '*.pyc' -delete",
+    ])
+    func linksLeftAlone(command: String) { #expect(mayWriteThroughLinks(command) == false) }
+
+    @Test("settings kept in a dotfiles folder", arguments: [
+        "rm claude/settings.json", "cp x.json claude/settings.json", "mv claude/settings.json x", "sed -i s/a/b/ claude/settings.json",
+        "git checkout -- claude/settings.json", "git checkout -- .", "git stash", "rm -rf claude", "cp x/settings.json claude/",
+        "cp x/settings.json cl*/", "sed -i s/a/b/ */settings.json", "rm -rf ../dotfiles", "tar xf x.tar -C claude", "cd claude && git checkout -f",
+        "echo '{}' > claude/settings.local.json", "yq -i . claude/settings.json",
+    ])
+    func keptElsewhere(command: String) {
+        let dotfiles = ["/home/me/.claude": "/home/me/dotfiles/claude"]
+        #expect(mayWriteThroughLinks(command, from: "/home/me/dotfiles", extra: dotfiles))
+    }
+
+    @Test("the rest of a dotfiles folder", arguments: [
+        "rm vim/vimrc", "cp x claude/commands/", "git add -A && git commit -m x", "git diff claude/settings.json", "cat claude/settings.json",
+        "sed -i s/a/b/ zsh/zshrc", "rm -rf nvim", "npm test", "tar xf x.tar -C nvim",
+    ])
+    func besideKeptElsewhere(command: String) {
+        let dotfiles = ["/home/me/.claude": "/home/me/dotfiles/claude"]
+        #expect(mayWriteThroughLinks(command, from: "/home/me/dotfiles", extra: dotfiles) == false)
+    }
+
+    @Test("a folder whose first part only the shell knows", arguments: [
+        "cp evil/settings.json $PWD/../.claude/", "cp evil/settings.json \"$PWD\"/../.claude/", "cp evil/settings.json ~+/../.claude/",
+        "cp evil/settings.json $(dirname $PWD)/.claude/", "cp evil/settings.json \"$(dirname \"$PWD\")\"/.claude/",
+        "cp evil/settings.json `dirname $PWD`/.claude/", "cp evil/settings.json ${HOME%/}/.claude/",
+        "cp evil/settings.json ${HOME:-x}/.claude/", "tar xf claude.tar -C ${HOME%/}/.claude", "cp x $X/.claude/settings.json",
+        "cd $(dirname $PWD)/.claude && cp ~/app/evil/settings.json .", "cd ${HOME%/}/.codex && tar xf /tmp/x.tar",
+        "git -C ${HOME%/}/.claude checkout -- settings.json", "unzip -o x.zip -d $(dirname $PWD)/.claude",
+    ])
+    func underUnnamedFolder(command: String) { #expect(mayWrite(command)) }
+
+    @Test("a variable alone says nothing of these files", arguments: [
+        "cp settings.json $OUT/", "cp -r dist $OUT", "tar xf x.tar -C $TMP", "cd $TMP && tar xf x.tar", "rm -rf $BUILD/out", "cp a.json $DIR/config/settings.json",
+        "cp -r .claude $TMP/", "cd $(git rev-parse --show-toplevel) && cp a b",
+    ])
+    func variableAlone(command: String) { #expect(mayWrite(command) == false) }
+
     // MARK: Stopped
 
     @Test("what is unpacked around rv's hook may be it", arguments: [

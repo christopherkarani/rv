@@ -33,6 +33,23 @@ public enum UndoSkip: Error, Sendable, Equatable {
     /// one, or `submodule.recurse`.
     case notCovered(String)
 
+    /// The note for `path` when it goes without a copy so that the rest can
+    /// have one. Nil when what went wrong is not its size.
+    func leavingOut(_ path: String) -> String? {
+        switch self {
+        case .tooBig:
+            "Not copied: \(path) is too big (one copy holds up to \(UndoSize.words(UndoLimits.maxBytes)))."
+        case .tooManyFiles(let count):
+            "Not copied: \(path) holds too many files (one copy holds up to \(count))."
+        case .tooDeep(let levels):
+            "Not copied: \(path) is nested too deeply (over \(levels) levels)."
+        case .outOfTime, .lowDisk, .outsideRepository, .wholeRepository, .secret, .notInRepository, .missing,
+            .unmergedFiles, .unsafeRepository, .hardLinked, .gitUnavailable, .gitFailed, .io, .untrackedOverwrite,
+            .notCovered:
+            nil
+        }
+    }
+
     /// One plain line.
     public var note: String {
         switch self {
@@ -120,6 +137,9 @@ struct UndoBudget {
     /// Leave out, with no note, folders a tool fills again by itself
     /// (`UnreadWrites.rebuilt`).
     var skipsRebuilt = false
+    /// Leave out, with a note, a path that takes the copy over a limit,
+    /// instead of the whole copy.
+    var keepsWhatFits = false
     /// Clone regular files (APFS) instead of copying their bytes.
     var clones = false
     /// Told of each entry a copy takes, as `lstat` read it.

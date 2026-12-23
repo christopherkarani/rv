@@ -63,21 +63,19 @@ enum UndoHookPoint {
         if isPeek { return true }
         guard case .hook(let hookHost) = host, let budget = budget(before: deadline, now: now) else { return false }
         let until = now + budget
-        let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home))
-        for copy in copies {
+        let requests = copies.compactMap { copy -> UndoRequest? in
             // Files a write replaces are kept wherever they are; a git
             // copy needs a repository.
             if case .outsidePaths = copy.target {} else if UndoRepository.isOutsideEveryRepository(copy.cwd) {
-                continue
+                return nil
             }
-            let request = UndoRequest(
+            return UndoRequest(
                 target: copy.target, cwd: copy.cwd,
                 command: LiveEventRedaction.command(command.rawValue, home: nil), host: hookHost.rawValue,
                 reason: .watched, budget: until - .now, deadline: until, unread: copy.unread,
                 call: DecisionCall.current?.id)
-            guard UndoKeeper.keptWholly(UndoKeeper.keep(request, in: store)) else { return false }
         }
-        return true
+        return keepWholly(requests, home: home)
     }
 
     /// Keeps the copy in the owner's store. Never fails the decision.
@@ -109,11 +107,11 @@ enum UndoHookPoint {
         return (words[0] == "git" || words[0].hasSuffix("/git")) && words[1] == "branch"
     }
 
-    /// Keeps the copy now, before the decision, and says whether the whole
-    /// way back was kept (`UndoKeeper.keptWholly`). The ask-tier run on an
-    /// agent with no prompt depends on it: no way back, no run.
-    static func keepWholly(_ request: UndoRequest, home: HomeDirectory) -> Bool {
-        UndoKeeper.keptWholly(
-            UndoKeeper.keep(request, in: UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home))))
+    /// Keeps the copies now, before the decision, and says whether the
+    /// whole way back was kept. A lean cut that needs one, the rebase
+    /// exception and the ask-tier run on an agent with no prompt depend on
+    /// it: no way back, no run, and then no copy stays.
+    static func keepWholly(_ requests: [UndoRequest], home: HomeDirectory) -> Bool {
+        UndoKeeper.keepWholly(requests, in: UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home)))
     }
 }

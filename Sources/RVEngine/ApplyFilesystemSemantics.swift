@@ -75,9 +75,10 @@ private func proposedFilesystemSemantics(
     // first (it may carry an unwrapped wrapper verdict), then every
     // parsed filesystem segment; the first deny wins, so a benign prefix
     // cannot hide a risky later segment. The attached analysis stays the
-    // whole-command analysis.
+    // whole-command analysis. What `xargs` runs alone, fed by a file or a
+    // here-string, is read the same way: unwrapping stops at `xargs`.
     let view = chainSegmentView(of: command)
-    if splitSegments(chainView).count > 1 {
+    if splitSegments(chainView).count > 1 || analysis.wrappers.contains(.xargs) {
         if let action = analysis.filesystemAction,
             let denied = filesystemSegmentResult(
                 action: action,

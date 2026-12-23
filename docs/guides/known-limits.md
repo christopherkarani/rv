@@ -273,6 +273,12 @@ characters where it may run, such as a long JSON body given to `curl
   - secrets past the first 1 MB of a file, in a file whose name rv doesn't
     know, and in folders of other people's code (`node_modules`, `.build`,
     `site-packages`, any folder with a `CACHEDIR.TAG`);
+  - a value that reads like a plain word under a name that says nothing
+    (`FOO=hunter2`);
+  - what git prints of an ignored file the same line made it take in (`git
+    add -f . && git diff --cached`, `git stash -a && git stash show -p
+    --include-untracked`), a link to a folder made on the same line, and an
+    `.ignore` or `.rgignore` that lifts a `.gitignore` for `rg`;
   - Hermes' search tool on a computer without `rg`: it then uses `grep`,
     which opens hidden files.
 
@@ -510,7 +516,8 @@ characters where it may run, such as a long JSON body given to `curl
 - **What an agent types into a program that is already running.** Codex
   (`write_stdin`), Hermes and OpenClaw (`process`) can type into a program
   they started, and they tell no hook. A command of theirs that opens a
-  shell and leaves it waiting (`bash`, `sudo -i`, `su -`, `ssh host`) stops
+  shell and leaves it waiting (`bash`, `sudo -i`, `su -`, `ssh host`, `ssh -t
+  host bash`, `script`, `chroot /`) stops
   (`waiting-shell`); so it does for Cursor, Grok, Antigravity and Muse,
   which nobody has looked at. A program that is no shell but takes commands
   (`python3`, `node`, `vim`, `tmux`, `docker exec -it web bash`, `nix-shell`)
@@ -525,8 +532,11 @@ Before an agent's command runs, rv copies the files it deletes or writes
 over, in the project and outside it, and the unsaved work a git command
 throws away. When the command does not say which files those are (an inline
 program, `xargs rm`, a name in a variable), rv copies all of the project's
-unsaved work. `rv undo` puts everything one command took back together; a
-file the agent has written since stays beside it as `notes.txt.from-agent`.
+unsaved work. `rv undo` puts everything one command took back together. A
+file the command wrote over goes back in its place, and what stood there
+stays beside it as `notes.txt.from-agent`. Where the command deleted a file
+and there is a new one by that name, rv leaves the new one and says where
+the old one's copy is.
 Copies stay on your machine for 7 days. There is no copy of:
 
 - **What a program does that its command line does not say**: `sh
@@ -541,8 +551,9 @@ Copies stay on your machine for 7 days. There is no copy of:
 - **Folders that are made again** (`node_modules`, `.build`, `.venv`, …), and
   the system's temp folders.
 - **More than fits**: over 256 MB or 20,000 files, or more than rv can copy
-  in 1.5 seconds. The command runs, and `rv undo` says why nothing was kept.
-  While `rvd` is down that is about half a second.
+  in 1.5 seconds (about half a second while `rvd` is down). The command runs.
+  A file or folder too big for the copy is left out of it, the rest is kept,
+  and `rv undo` says what is missing.
 - **A dropped stash.** git prints its id, and `git stash apply <id>` brings
   it back for about two weeks.
 - **Anything that is not a file here**: pushes, API calls, uploads,

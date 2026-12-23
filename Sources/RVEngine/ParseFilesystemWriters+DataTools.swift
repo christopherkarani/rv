@@ -76,6 +76,15 @@ func parseSort(_ argv: Argv) -> ParsedFilesystemCommand? {
             ]))
 }
 
+/// `shuf -o file`: often the file it shuffles.
+func parseShuf(_ argv: Argv) -> ParsedFilesystemCommand? {
+    writerParsed(
+        operation: .overwrite,
+        paths: extractOutputValues(
+            argv.args, shorts: ["o"], longs: ["output"], skipShorts: ["n", "i"],
+            skipLongs: ["head-count", "input-range", "random-source"]))
+}
+
 /// `sponge file` takes in all its input, then writes over `file`.
 func parseSponge(_ argv: Argv) -> ParsedFilesystemCommand? {
     writerParsed(operation: .overwrite, paths: argv.args.filter { $0.hasPrefix("-") == false })

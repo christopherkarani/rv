@@ -109,6 +109,19 @@ struct LiteralAssignmentsTests {
         #expect(resolved("X=/tmp/a; echo \"$(echo '$X')\" $Xy") == "X=/tmp/a; echo \"$(echo '$X')\" $Xy")
     }
 
+    @Test("a value of several words becomes those words where the shell splits it", arguments: [
+        ("O='-a --delete'; rsync $O empty/ .", "O='-a --delete'; rsync -a --delete empty/ ."),
+        ("O=\"reset --hard\" && git ${O}", "O=\"reset --hard\" && git reset --hard"),
+        ("F='a b'; (rm $F)", "F='a b'; (rm a b)"),
+    ])
+    func wordLists(raw: String, expected: String) { #expect(resolvingWordLists(raw) == expected) }
+
+    @Test("and stays one word elsewhere", arguments: [
+        "O='a b'; rm \"$O\"", "O='a b'; X=$O; ls", "O='a b'; rm x$O", "O='a *'; rm $O", "O='a ~/b'; rm $O", "O=ab; rm $O",
+        "O='a b'; read O; rm $O", "rm $O; O='a b'", "O='a b' rm $O", "M='two words'; git commit -m \"$M\"",
+    ])
+    func noWordLists(raw: String) { #expect(resolvingWordLists(raw) == nil) }
+
     /// A quoted-delimiter heredoc is data bash never expands: the names
     /// around it resolve, its body and terminator come back unchanged.
     @Test(

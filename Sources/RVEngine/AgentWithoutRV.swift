@@ -19,7 +19,10 @@ package enum AgentWithoutRV {
         guard agents.contains(where: { plain.contains($0.program) }) else { return nil }
         let line = LaunchLine(command: command, home: home, read: read)
         let exported = ([command] + payloads).flatMap(exportedAssignments)
-        for launch in followingXargs(followingFindExec(launchedCommandHeads(command))) {
+        // `alias c=claude; c --bare`
+        let texts = [command] + [expandAliases(command).expansion].compactMap(\.self)
+        let launched = texts.flatMap { followingXargs(followingFindExec(launchedCommandHeads($0))) }
+        for launch in launched + launched.flatMap(handedOn) {
             guard let (agent, arguments) = agentLaunch(launch.guardArgv),
                   arguments.first.map(unescapeBackslashPairs).map(agent.quiet.contains) != true
             else { continue }
@@ -38,12 +41,31 @@ package enum AgentWithoutRV {
         guard packageRunners.contains(program) || packageRunners.contains(words.prefix(2).joined(separator: " "))
         else { return nil }
         for (index, word) in words.enumerated() {
-            guard let agent = agents.first(where: { word == $0.package || word.hasPrefix($0.package + "@") })
+            guard let agent = agents.first(where: { [$0.package, $0.program].contains(word) || word.hasPrefix($0.package + "@") })
             else { continue }
             return (agent, Array(argv[(index + 1)...]))
         }
         return nil
     }
+
+    /// What a terminal or a runner is handed to start, as one word or as
+    /// the rest of its own: `tmux new -d 'claude --bare'`,
+    /// `parallel claude --bare -p ::: a b`.
+    private static func handedOn(_ launch: LaunchedCommand) -> [LaunchedCommand] {
+        let words = launch.guardArgv
+        guard let runner = words.first.map(commandName), runners.contains(runner) else { return [] }
+        return words.indices.dropFirst().flatMap { index -> [LaunchedCommand] in
+            if words[index].contains(where: \.isWhitespace) { return launchedCommandHeads(words[index]) }
+            let program = commandName(words[index])
+            guard agents.contains(where: { $0.program == program }) || packageRunners.contains(program) else { return [] }
+            return launchedCommandHeads(argv: Array(words[index...]), depth: 1)
+        }
+    }
+
+    private static let runners: Set<String> = [
+        "tmux", "screen", "zellij", "dtach", "abduco", "parallel", "script", "watch", "entr", "watchexec", "su", "runuser",
+        "expect", "at", "systemd-run",
+    ]
 
     private static let packageRunners: Set<String> = [
         "npx", "bunx", "pnpx", "npm exec", "npm x", "pnpm dlx", "pnpm exec", "yarn dlx", "bun x",

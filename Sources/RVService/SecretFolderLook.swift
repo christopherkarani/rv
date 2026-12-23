@@ -60,7 +60,7 @@ struct SecretFolderLook {
     }
 
     mutating func find(in prints: [FolderPrint]) -> Found {
-        for print in prints where Self.names.contains(where: print.files.mayTake) {
+        for print in prints where print.files.isOneFolder || Self.names.contains(where: print.files.mayTake) {
             let found = find(in: print)
             guard found == .nothing else { return found }
         }

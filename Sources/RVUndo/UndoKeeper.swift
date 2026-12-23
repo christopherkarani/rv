@@ -260,16 +260,6 @@ public enum UndoKeeper {
         manifest.git = UndoManifest.Git(head: head, stash: nil)
     }
 
-    /// Whether `manifest` holds a way back: something was kept and nothing
-    /// was left out, or there was nothing unsaved to lose.
-    public static func keptWholly(_ manifest: UndoManifest) -> Bool {
-        // Nothing unsaved, or no file yet where a write lands: nothing to lose.
-        if manifest.notes == [nothingUnsavedNote] || manifest.notes == [UndoOutside.nothingReplacedNote] {
-            return true
-        }
-        return manifest.kind != .skipped && manifest.notes.isEmpty
-    }
-
     // MARK: File copies
 
     /// Untracked files, and for a command rv could not read the ignored
@@ -380,6 +370,7 @@ public enum UndoKeeper {
             var measured = UndoTally()
             var present: [[String]] = []
             var secrets: [String] = []
+            var tooMuch: [(note: String, skip: UndoSkip)] = []
             var cursor = try UndoDirCursor(root: rootFD)
             for relative in plan {
                 let shown = relative.joined(separator: "/")
@@ -406,11 +397,20 @@ public enum UndoKeeper {
                 left.maxBytes = budget.maxBytes - min(budget.maxBytes, measured.bytes)
                 // The folders above count: one open descriptor per level.
                 left.maxDepth = budget.maxDepth - min(budget.maxDepth, relative.count)
-                measured.add(try UndoTree.scan(name, in: parentFD, shown: shown, budget: left, secrets: &secrets))
-                try budget.check(measured)
+                var leftOut: [String] = []
+                do throws(UndoSkip) {
+                    measured.add(try UndoTree.scan(name, in: parentFD, shown: shown, budget: left, secrets: &leftOut))
+                    try budget.check(measured)
+                } catch {
+                    guard budget.keepsWhatFits, let note = error.leavingOut(shown) else { throw error }
+                    tooMuch.append((note, error))
+                    continue
+                }
+                secrets += leftOut
                 present.append(relative)
             }
-            notes += secrets
+            if measured.entries == 0, let first = tooMuch.first { throw first.skip }
+            notes += tooMuch.map(\.note) + secrets
             guard measured.entries > 0 else { return }
             if let free = UndoTree.freeBytes(at: store.root.path), free < measured.bytes + UndoLimits.freeSpaceFloor {
                 throw UndoSkip.lowDisk(free: free)

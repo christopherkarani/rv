@@ -84,7 +84,14 @@ struct ApplyFilesystemSemanticsTests {
         #expect(try verdict("rsync -a --delete empty/ .git/").decision == .deny(ActionPolicyEngine.Builtin.protectedPath))
         #expect(try verdict("rsync -a --delete dist/ public/").decision == .allow)
         #expect(try verdict("rsync -a dist/ .").decision == .allow)
-        for command in ["rsync -a --delete dist/ ../site/", "rsync -a --delete empty/ /", "rsync -a --delete dist/ host:/srv/"] {
+        #expect(try verdict("ls | xargs rsync -a -t /tmp/x").decision == .allow)
+        #expect(try verdict("ls | xargs -I{} rsync -a --delete {}/ dist/").decision == .allow)
+        for command in [
+            "rsync -a --delete dist/ ../site/", "rsync -a --delete empty/ /", "rsync -a --delete dist/ host:/srv/",
+            // The folder comes from `xargs`.
+            "echo . | xargs rsync -a --delete empty/", "xargs rsync -a --delete empty/ <<< .",
+            "xargs rsync -a --delete empty/ < list", "echo . | xargs -I{} rsync -a --delete empty/ {}", "parallel rsync -a --delete empty/ ::: .",
+        ] {
             #expect(try verdict(command).decision == .deny(ActionPolicyEngine.Builtin.outsideRepository), "\(command)")
         }
     }

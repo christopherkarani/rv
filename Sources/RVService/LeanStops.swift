@@ -118,7 +118,7 @@ enum LeanStops {
             return actions.isEmpty == false
                 && actions.allSatisfy { action in
                     action.targets.contains(where: { heads.contains($0.apparent) }) == false
-                        && (readsOnly(action) || cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd))
+                        && takesFromHome(action, cwd: cwd, home: home) == false && (readsOnly(action) || cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd))
                 }
         }
         switch BuiltinRule(deny.ruleID) {
@@ -126,13 +126,30 @@ enum LeanStops {
             guard case .push(_, let refspec, .none)? = result.analysis.gitAction else { return false }
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?, .unresolvedPath?:
-            guard let action = result.analysis.filesystemAction else { return false }
-            guard let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command)) else { return false }
+            guard let action = result.analysis.filesystemAction,
+                  takesFromHome(action, cwd: cwd, home: home) == false,
+                  let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command))
+            else { return false }
             return action.targets.contains(where: { heads.contains($0.apparent) }) == false
                 && cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
         default:
             return false
         }
+    }
+
+    /// A move that takes a file or folder of home's somewhere else than
+    /// `movesWithinHome` lets `mv` take it: `rsync --remove-source-files
+    /// ~/Documents/ /tmp/x/`, which no `mv` rule reads. A source named from
+    /// the project (`../other/a.txt`) is not one, as for `mv`.
+    private static func takesFromHome(_ action: FilesystemAction, cwd: WorkingDirectory?, home: HomePath?) -> Bool {
+        guard case .move(let sources, let destination) = action else { return false }
+        let written = sources.filter { source in
+            let isInHome = home.map { LexicalPath.normalized(source.apparent).hasPrefix($0.rawValue + "/") } ?? false
+            return source.apparent.hasPrefix("~") || isInHome
+        }
+        guard written.isEmpty == false else { return false }
+        guard let home else { return true }
+        return movesWithinHome(sources: written, destination: destination, home: home, cwd: cwd) == false
     }
 
     /// Whether one filesystem action under an out-of-repo write or an

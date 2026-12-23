@@ -21,10 +21,7 @@ import RVDomain
 package struct WiringWrites {
     private let command: ShellCommand
     private let context: FilesystemAnalysisContext
-    private let map: WiringMap
-    /// The links the command makes to these files or a folder around them,
-    /// and where each leads: `x` after `ln -s ~/.claude x`.
-    private var links: [(name: String, to: String)] = []
+    private var map: WiringMap
     /// Nothing but a `cd` runs before the segment being read: the disk is
     /// as the probe found it.
     private var isAsFound = true
@@ -36,7 +33,7 @@ package struct WiringWrites {
         context.homeDirectory = HomePath(validating: home)
         self.command = command
         self.context = context
-        map = WiringMap(home: home)
+        map = WiringMap(home: home, links: context.wiringLinks)
     }
 
     /// `context` with no repository root says there is none around its
@@ -45,10 +42,16 @@ package struct WiringWrites {
         var writes = WiringWrites(command, in: context)
         guard writes.isNear else { return false }
         let segments = segmentsRun(by: command, in: writes.context)
-        for segment in segments {
-            if writes.mayWrite(segment) { return true }
-            writes.links += writes.linksMade(by: segment)
+        for (index, segment) in segments.enumerated() {
+            if writes.mayWrite(segment) || writes.placingUnnamed(segment).map(writes.mayWrite) == true { return true }
+            writes.addLinks(madeBy: segment)
             writes.isAsFound = writes.isAsFound && segment.verb == "cd"
+            if let folder = writes.unnamedFolder(enteredBy: segment) {
+                var inside = writes.context
+                inside.workingDirectory = WorkingDirectory(validating: folder)
+                let rest = segments[(index + 1)...].map(\.whole).joined(separator: "\n")
+                return mayHappen(by: ShellCommand(rawValue: rest), in: inside)
+            }
         }
         return writes.mayBeFed(segments)
     }
@@ -68,7 +71,12 @@ package struct WiringWrites {
     /// Most commands run in a project and say nothing of home: those are
     /// not read a second time.
     private var isNear: Bool {
-        if let folder = context.workingDirectory?.rawValue, map.isAbove(folder) || map.holdsSettings(folder) { return true }
+        if let folder = context.workingDirectory?.rawValue,
+            map.isAbove(folder) || map.holdsSettings(folder) || map.isNearFiles(folder)
+        {
+            return true
+        }
+        if map.links.contains(where: { $0.holdsFiles == false }) { return true }
         let text = foldedPathComponent(command.rawValue)
         return Self.waysThere.contains(where: text.contains)
             || context.homeDirectory.map { text.contains(foldedPathComponent($0.rawValue)) } ?? false
@@ -89,7 +97,7 @@ package struct WiringWrites {
         if segment.scriptedLines.contains(where: { Self.mayHappen(by: $0, in: segment.context) }) { return true }
         if let call = GitCall(segment) { return mayWrite(call) }
         if hasFilesystemParser(segment.verb) { return mayWriteUnparsed(segment) }
-        if ownerPrograms.contains(segment.verb) { return CommandLosses.braced(places(segment)).contains { isWiring($0, orAbove: true) } }
+        if ownerPrograms.contains(segment.verb) { return CommandLosses.braced(places(segment)).contains(where: isWiringOrAbove) }
         if let folder = segment.filledFolder,
             paths(classifyFilesystemTarget(folder, context: segment.context)).contains(where: map.mayTakeAnything)
         {
@@ -98,7 +106,7 @@ package struct WiringWrites {
         let written = segment.wordsMayBeWritten()
         if written.isEmpty == false, let search = segment.runBy {
             // `find ~/.claude -exec yq -i … {} +`, whatever it finds.
-            return CommandLosses.braced(folders(search, in: segment)).contains { isWiring($0, orAbove: true) }
+            return CommandLosses.braced(folders(search, in: segment)).contains(where: isWiringOrAbove)
         }
         return written.contains { names($0, in: segment.context) }
     }
@@ -109,11 +117,10 @@ package struct WiringWrites {
         let targets = CommandLosses.braced(action.targets)
         return switch action {
         case .read: false
-        case .chmod, .delete: targets.contains { isWiring($0, orAbove: true) }
-        case .move(let sources, _):
-            targets.contains { isWiring($0, orAbove: false) }
-                || CommandLosses.braced(sources).contains { isWiring($0, orAbove: true) }
-        case .overwrite, .create: targets.contains { isWiring($0, orAbove: false) }
+        case .chmod: targets.contains(where: isWiringOrAbove)
+        case .delete: targets.contains(where: takesWiring)
+        case .move(let sources, _): targets.contains(where: isWiring) || CommandLosses.braced(sources).contains(where: takesWiring)
+        case .overwrite, .create: targets.contains(where: isWiring)
         }
     }
 
@@ -121,7 +128,7 @@ package struct WiringWrites {
     /// own commands write.
     private func mayWriteUnparsed(_ segment: FilesystemSegment) -> Bool {
         switch segment.verb {
-        case "mv": CommandLosses.braced(places(segment)).dropLast().contains { isWiring($0, orAbove: true) }
+        case "mv": CommandLosses.braced(places(segment)).dropLast().contains(where: takesWiring)
         case "sqlite3": segment.operands.contains { $0.hasPrefix(".") && names($0, in: segment.context) }
         default: false
         }
@@ -137,37 +144,87 @@ package struct WiringWrites {
     }
 
     private func mayWrite(_ losses: CommandLosses, by segment: FilesystemSegment) -> Bool {
-        losses.deleted.contains { isWiring($0, orAbove: true) }
+        losses.deleted.contains(where: takesWiring)
             || losses.landings.contains { landing in
                 paths(landing.target).contains { map.names($0) || mayFill($0, landing, by: segment) }
             }
     }
 
-    private func isWiring(_ target: FilesystemTarget, orAbove: Bool) -> Bool {
-        paths(target).contains { map.names($0) || (orAbove && map.isAbove($0)) }
+    private func isWiring(_ target: FilesystemTarget) -> Bool { paths(target).contains(where: map.names) }
+
+    private func isWiringOrAbove(_ target: FilesystemTarget) -> Bool {
+        paths(target).contains { map.names($0) || map.isAbove($0) }
     }
 
-    /// Where a target is, links followed and not. Nowhere, when a variable
-    /// starts it: it may hold a path from anywhere.
+    /// `target` goes, and one of these files with it. Of a link only the
+    /// link goes, unless a slash after it says otherwise: `rm -rf link/`
+    /// empties the folder on macOS.
+    private func takesWiring(_ target: FilesystemTarget) -> Bool {
+        let isItself = target.apparent.hasSuffix("/") == false
+        var target = target
+        if isItself, target.apparent.contains("{") == false, context.fact(for: target.apparent)?.followedSymlink == true {
+            target.canonical = lexicalFilesystemPath(
+                target.apparent, workingDirectory: context.workingDirectory, homeDirectory: context.homeDirectory)
+        }
+        return paths(target).contains { map.isLost(with: $0, isLinkItself: isItself) }
+    }
+
+    /// Where a target is, as resolved and as written. Nowhere, when a
+    /// variable starts it: it may hold a path from anywhere.
     private func paths(_ target: FilesystemTarget) -> Set<String> {
-        if ["$", "`"].contains(target.apparent.prefix(1)), isHomeAliasPath(target.apparent) == false { return [] }
+        if Self.startsUnnamed(target.apparent) { return [] }
         let written = lexicalFilesystemPath(
             target.apparent, workingDirectory: nil, homeDirectory: context.homeDirectory)
-        return Set([target.canonical, written].filter { $0.hasPrefix("/") || $0.hasPrefix("~") }.flatMap(followed))
+        return Set([target.canonical, written].filter { $0.hasPrefix("/") || $0.hasPrefix("~") })
     }
 
-    /// `path`, and where it leads through a link the command made.
-    private func followed(_ path: String) -> [String] {
-        [path] + links.compactMap { link in
-            path == link.name || path.hasPrefix(link.name + "/") ? link.to + path.dropFirst(link.name.count) : nil
+    // MARK: Under a folder rv can't name
+
+    /// A variable or a substitution starts it: `$(dirname $PWD)/.claude`.
+    private static func startsUnnamed(_ path: some StringProtocol) -> Bool {
+        ["$", "`", "~+", "~-"].contains(where: path.hasPrefix) && isHomeAliasPath(String(path)) == false
+    }
+
+    /// `path` in a folder of no name, when an agent reads its settings
+    /// there: those count in any folder.
+    private func inSomeFolder(_ path: String) -> String? {
+        guard Self.startsUnnamed(path) else { return nil }
+        let named = collapseFilesystemPath(path).split(separator: "/").filter { part in
+            Self.startsUnnamed(part) == false && part.contains { "$`".contains($0) } == false
         }
+        let placed = "/some folder/" + named.joined(separator: "/")
+        guard map.holdsSettings(placed) || map.names(placed) else { return nil }
+        return path.hasSuffix("/") ? placed + "/" : placed
     }
 
-    private func linksMade(by segment: FilesystemSegment) -> [(name: String, to: String)] {
-        guard segment.verb == "ln", let action = segment.action else { return [] }
+    /// `segment` with such paths in place of those written, if it has any.
+    private func placingUnnamed(_ segment: FilesystemSegment) -> FilesystemSegment? {
+        let words = segment.words.map { word in
+            if let placed = inSomeFolder(word) { return placed }
+            // `--directory=${HOME%/}/.claude`
+            guard word.hasPrefix("-"), let equals = word.firstIndex(of: "="),
+                let placed = inSomeFolder(String(word[word.index(after: equals)...]))
+            else { return word }
+            return word[...equals] + placed
+        }
+        guard words != segment.words else { return nil }
+        return filesystemSegment(words, whole: words.map(ShellSyntax.quoted).joined(separator: " "), context: segment.context)
+    }
+
+    /// The folder of that kind a `cd` enters.
+    private func unnamedFolder(enteredBy segment: FilesystemSegment) -> String? {
+        guard ["cd", "pushd"].contains(segment.verb), let folder = segment.operands.last.flatMap(inSomeFolder) else { return nil }
+        return map.holdsSettings(folder) ? folder : nil
+    }
+
+    private mutating func addLinks(madeBy segment: FilesystemSegment) {
+        guard segment.verb == "ln", let action = segment.action else { return }
         let leading = segment.sources.map(\.canonical).filter { map.names($0) || map.isAbove($0) || map.holdsSettings($0) }
-        return leading.flatMap { to in
-            action.targets.map(\.canonical).flatMap { [($0, to), ($0 + "/" + Self.lastPart(to), to)] }
+        for to in leading {
+            for path in action.targets.map(\.canonical) {
+                map.link(path, to: to)
+                map.link(path + "/" + Self.lastPart(to), to: to)
+            }
         }
     }
 
@@ -179,10 +236,9 @@ package struct WiringWrites {
 
     private func words(_ text: String, naming context: FilesystemAnalysisContext) -> [Substring] {
         text.split(whereSeparator: { wordBreaks.contains($0) }).filter { word in
-            (links.isEmpty == false || word.contains("/") || word.contains("."))
-                && followed(lexicalFilesystemPath(
-                    String(word), workingDirectory: context.workingDirectory, homeDirectory: context.homeDirectory)
-                ).contains(where: map.names)
+            (map.links.isEmpty == false || word.contains("/") || word.contains("."))
+                && map.names(lexicalFilesystemPath(
+                    String(word), workingDirectory: context.workingDirectory, homeDirectory: context.homeDirectory))
         }
     }
 
@@ -193,7 +249,7 @@ package struct WiringWrites {
         let given = names(of: landing, by: segment)
         let takesFolders = segment.copiesFolders
         // A link made in the place of another, which may lead to the folder.
-        if segment.replacesLink, map.mayTakeAnything(folder) { return true }
+        if segment.replacesLink, map.isLink(folder) == false, map.mayTakeAnything(folder) { return true }
         guard given.isEmpty == false else { return takesFolders ? map.mayTakeAnything(folder) : map.mayTakeAnyFile(folder) }
         return given.contains { source in
             switch Self.landed(source) {
@@ -275,7 +331,7 @@ package struct WiringWrites {
                 validating: classifyFilesystemTarget(tree, context: call.context).canonical)
         }
         let losses = CommandLosses(call)
-        if losses.deleted.contains(where: { isWiring($0, orAbove: true) }) { return true }
+        if losses.deleted.contains(where: takesWiring) { return true }
         if losses.landings.contains(where: { landing in
             paths(landing.target).contains { folder in
                 map.names(folder) || landing.sources.contains { map.names(folder + "/" + Self.lastPart($0)) }

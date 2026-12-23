@@ -75,6 +75,13 @@ enum HostWiring {
         }
     }
 
+    /// Whether Codex's `hooks.json` runs rv for the shell and not for the
+    /// file tool.
+    static func isCodexShellOnly(_ hooksJSON: Data) -> Bool {
+        guard let root = jsonObject(hooksJSON) else { return false }
+        return CodexHooksMerge.hasShellMatcher(in: root) && CodexHooksMerge.hasFileToolMatcher(in: root) == false
+    }
+
     /// Merges the Claude settings.json RV slice. `fileTools` is inspect of `data`.
     static func applyClaude(
         existing existingData: Data?,

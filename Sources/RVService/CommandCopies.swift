@@ -28,7 +28,8 @@ struct CommandCopies: Sendable {
     /// asked: a peek, a terminal caller, a call with no folder.
     init?(_ written: ShellCommand, sentAs command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?, host: LedgerHost, isPeek: Bool) {
         guard isPeek == false, case .hook(let hookHost) = host, let cwd else { return nil }
-        self.losses = CommandLosses.of(written, workingDirectory: cwd, home: home)
+        let spread = resolvingWordLists(written.rawValue).map(ShellCommand.init(rawValue:))
+        self.losses = CommandLosses.of(spread ?? written, workingDirectory: cwd, home: home)
         self.command = command
         self.cwd = cwd
         self.host = hookHost
@@ -81,7 +82,7 @@ struct CommandCopies: Sendable {
     func keepWholly(for result: EvaluationResult, home: HomePath?) -> Bool {
         let requests = requests(for: result, reason: .allowed)
         guard let home, requests.isEmpty == false else { return false }
-        return requests.allSatisfy { UndoHookPoint.keepWholly($0, home: home) }
+        return UndoHookPoint.keepWholly(requests, home: home)
     }
 
     /// What the lean list copied before it let `cut` run.

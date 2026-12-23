@@ -71,6 +71,10 @@ struct SecretFolderStopTests {
         "find . -maxdepth 1 -type f -exec cat {} +", "for f in $(ls -A); do cat \"$f\"; done", "ls -A | xargs cat",
         "git ls-files -o --ignored --exclude-standard | xargs cat",
         "python3 -c \"import os\nfor f in os.listdir('.'): print(open(f).read())\"",
+        "rg -uu --passthru zzz", "rg --pre cat -uu STRIPE", "rg -uu --files-without-match zzz | xargs cat", "RIPGREP_CONFIG_PATH=rc rg STRIPE",
+        "find . -maxdepth 1 -type f -exec dd if={} \\;",
+        // The name comes out of another command.
+        "echo .env | xargs cat", "cat $(echo .env)", "test -s .env && cat $_", "printf '%s\\n' .env app.py | xargs head -5",
         // The lean list lets the other half of these run.
         "grep -rn STRIPE . > /tmp/rv-secret-out.txt; cat /tmp/rv-secret-out.txt", "rm -rf build && grep -rn STRIPE .",
         "echo \"$(grep -rn STRIPE .)\"", "bash -c 'grep -rn STRIPE .'",
@@ -84,7 +88,9 @@ struct SecretFolderStopTests {
         "grep -rn TODO .", "grep -rn PORT .", "grep -rl STRIPE .", "rg STRIPE", "git grep STRIPE", "git ls-files | xargs cat",
         "grep -rn STRIPE . --exclude='.env*'", "grep -rn STRIPE --exclude=.env --exclude=.env.local .",
         "find . -type f ! -name '.env*' ! -path './.git/*' -exec cat {} +", "find . -name '*.py' | xargs cat", "ls -A", "cat *.py",
-        "find . -type f | wc -l", "ls | xargs cat", "rm -rf build && grep -rn TODO .",
+        "find . -type f | wc -l", "ls | xargs cat", "rm -rf build && grep -rn TODO .", "rg --passthru TODO app.py",
+        "echo app.py | xargs cat", "cat $(echo app.py)", "echo .env.example | xargs cat", "test -s app.py && cat $_",
+        "echo .env | xargs ls -l", "cat a*",
     ])
     func aCommandThatDoesNotRuns(_ command: String) async throws {
         let shop = try Self.shop()
@@ -138,6 +144,13 @@ struct SecretFolderStopTests {
         // These two pass over links.
         #expect(try await shop.secretPrinted(by: "grep -rn STRIPE .", in: "app") == nil)
         #expect(try await shop.secretPrinted(by: "find . -type f | xargs cat", in: "app") == nil)
+    }
+
+    @Test func aLinkByAnyNameLeadsToIt() async throws {
+        let shop = try Self.shop()
+        try FileManager.default.createSymbolicLink(atPath: shop.folder.path + "/settings", withDestinationPath: ".env")
+        #expect(try await shop.secretPrinted(by: "cat s*") == "settings")
+        #expect(try await shop.secretPrinted(by: "cat a*") == nil)
     }
 
     /// 1Password's `.env` is a pipe that asks before it hands out: rv says

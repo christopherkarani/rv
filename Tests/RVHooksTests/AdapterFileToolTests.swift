@@ -59,7 +59,10 @@ import Testing
             ("write_file", ["path": "a.txt", "content": "new text"], ["path": "a.txt"]),
             ("patch", ["path": "a.txt", "old_string": "old text", "new_string": "new text"], ["path": "a.txt"]),
             ("patch", ["mode": "patch", "patch": Self.patch], ["patch": Self.patchNames]),
-            ("search_files", ["pattern": "KEY", "path": "src", "file_glob": "*.py"], ["path": "src", "file_glob": "*.py"]),
+            ("search_files", ["pattern": "KEY", "path": "src", "file_glob": "*.py"], [
+                "pattern": "KEY", "path": "src", "file_glob": "*.py",
+            ]),
+            ("search_files", ["pattern": "KEY", "output_mode": "files_only"], ["pattern": "KEY", "output_mode": "files_only"]),
             ("search_files", ["pattern": "*.py", "target": "files"], ["target": "files", "pattern": "*.py"]),
             ("execute_code", ["code": "print(1)"], ["code": "print(1)"]),
         ]
@@ -131,7 +134,9 @@ import Testing
             ("multiedit", ["filePath": "a.txt", "edits": []], "edit", ["path": "a.txt"]),
             // The stub keeps the last file it was asked about.
             ("apply_patch", ["patchText": Self.patch], "write", ["path": "b.txt"]),
-            ("grep", ["pattern": "KEY", "path": "src", "include": "*.py"], "grep", ["path": "src", "include": "*.py"]),
+            ("grep", ["pattern": "KEY", "path": "src", "include": "*.py"], "grep", [
+                "pattern": "KEY", "path": "src", "include": "*.py",
+            ]),
             ("glob", ["pattern": "*.py"], "glob", ["pattern": "*.py"]),
         ]
         for (tool, args, sentAs, sent) in rows {

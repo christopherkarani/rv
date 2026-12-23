@@ -58,6 +58,7 @@ struct CommandLossesTests {
         ("mv new.txt notes.txt > log 2>&1", ["/repo/log", "/repo/notes.txt"]),
         ("install new.txt notes.txt", ["/repo/notes.txt"]),
         ("ln -sf /dev/null notes.txt", ["/repo/notes.txt"]),
+        ("shuf -o notes.txt a.txt", ["/repo/notes.txt"]),
         ("dd if=/dev/zero of=notes.txt count=1", ["/repo/notes.txt"]),
         ("cd src && apply_patch <<'X'\n*** Update File: a.py\n*** Move to: b.py\n*** Delete File: ~/c.txt\nX",
             ["/repo/src/a.py", "/repo/src/b.py", "/home/me/c.txt"]),

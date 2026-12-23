@@ -19,12 +19,17 @@ struct ProgramQuestionTests {
     }
 
     /// `codex app-server` stops at end of input and drops what it has not
-    /// answered: the second `read` below fails, as it does, once input ends.
+    /// answered: `read` fails once input ends, and `ended` then keeps the
+    /// answer back.
     @Test func inputStaysOpenUntilTheAnswerIsThere() {
-        let server = "read -r line; (sleep 0.3; echo answer) & read -r more; kill $! 2>/dev/null; echo closed"
+        let server = """
+            read -r line; dir=$(mktemp -d)
+            (sleep 0.3; [ -e "$dir/ended" ] || echo answer) &
+            read -r more; : > "$dir/ended"; wait; rm -rf "$dir"; echo closed
+            """
         let held = ask(server, input: "question\n", until: "answer")
         #expect(held == HookProver.Run(stdout: "answer\nclosed\n", end: .exited(0)))
-        #expect(ask(server, input: "question\n").stdout == "closed\n")
+        #expect(ask("read -r line; read -r more; echo closed", input: "question\n").stdout == "closed\n")
     }
 
     /// What it printed before that is not an answer, so it is not kept.

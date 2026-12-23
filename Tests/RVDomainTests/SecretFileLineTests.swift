@@ -8,6 +8,8 @@ struct SecretFileLineTests {
         ("STRIPE_KEY=sk_fake_4eC39HqLyjWDarjtT1zdp7dc", "sk_fake_4eC39HqLyjWDarjtT1zdp7dc"),
         ("export API_TOKEN=\"abc 123\" # prod", "abc 123"),
         ("DB_PASSWORD=hunter2", "hunter2"),
+        ("REDIS_AUTH=hunter2x", "hunter2x"), ("DB_PW=hunter2x", "hunter2x"), ("BASIC=me:pw", "me:pw"),
+        ("ADMIN_LOGIN=root:toor", "root:toor"), ("OPENAI_KEY=abc", "abc"),
         ("PASSWORD: correct horse battery", "correct horse battery"),
         ("DATABASE_URL=postgres://app:pw@db/prod", "postgres://app:pw@db/prod"),
         ("//registry.npmjs.org/:_authToken=npm_abcdefghijklmnop", "npm_abcdefghijklmnop"),
@@ -28,7 +30,7 @@ struct SecretFileLineTests {
         "DEBUG=true", "API_KEY=", "NPM_TOKEN=${NPM_TOKEN}", "TOKEN=$CI_TOKEN", "KEY=op://vault/item/key",
         "STRIPE_KEY=your-key-here", "PASSWORD=changeme", "SECRET=<secret>", "SESSION_DRIVER=file", "TOKEN_TTL=3600",
         "TOKEN=xxxxxxxxxxxxxxxx", "registry=https://registry.npmjs.org/", "[default]", "region = eu-west-1",
-        "-----BEGIN OPENSSH PRIVATE KEY-----", "LOG_LEVEL=info",
+        "-----BEGIN OPENSSH PRIVATE KEY-----", "LOG_LEVEL=info", "LOGIN_URL=/login", "ENABLE_LOGIN=true",
     ])
     func aSettingIsNone(line: String) {
         #expect(SecretFileLine.values(in: line) == [])

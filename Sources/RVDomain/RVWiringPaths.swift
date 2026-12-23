@@ -116,7 +116,7 @@ public enum RVWiringPaths {
         [".config", "systemd", "user", "default.target.wants"],
     ]
 
-    static let binDirectory = [".local", "bin"]
+    package static let binDirectory = [".local", "bin"]
 
     /// Host settings files (any scope) that can carry a hook registration
     /// or a key that disables hooks (`disableAllHooks`, a Codex feature

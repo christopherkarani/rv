@@ -44,7 +44,8 @@ struct UndoLossKeeper {
             outside.id = UndoStore.makeID(now: start.createdAt)
             kept.append(UndoOutside.keep(
                 finder.outside, manifest: outside, store: store, deadline: budget.deadline, maxBytes: budget.maxBytes,
-                maxEntries: budget.maxEntries, clones: budget.clones, secrets: secrets, repository: project, cwd: cwd))
+                maxEntries: budget.maxEntries, clones: budget.clones, secrets: secrets, repository: project, cwd: cwd,
+                keepsWhatFits: true))
         }
         if let repository { kept.append(keepUnsaved(repository)) }
         manifest.notes = [UndoOutside.nothingReplacedNote]
@@ -72,6 +73,7 @@ struct UndoLossKeeper {
             var watched = budget
             watched.isSecret = { secrets.firstMatch(of: root + "/" + $0) != nil }
             watched.skipsRebuilt = true
+            watched.keepsWhatFits = true
             watched.onCopy = { fingerprint.add($0, $1) }
             UndoKeeper.copyPlan(
                 plan, into: &manifest, copy: copy, store: store, root: root, budget: watched, notes: &notes)

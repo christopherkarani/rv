@@ -90,6 +90,12 @@ enum CodexHooksMerge {
             .contains { $0.matcher == fileMatcher }
     }
 
+    /// Whether rv's hook hears Codex's shell.
+    static func hasShellMatcher(in root: [String: JSONValue]) -> Bool {
+        HostHooksMergeEngine.locateFingerprintedHooks(in: root, descriptor: wiringDescriptor)
+            .contains { $0.matcher == matcher }
+    }
+
     /// Returns merged hooks bytes and whether content changed.
     static func merge(
         existingData: Data?,

@@ -48,10 +48,11 @@ enum UndoOutside {
 
     /// Keeps the outside files `paths` names into `manifest` (which has
     /// its id, command and reason). Writes nothing when no file was there.
+    /// With `keepsWhatFits` a file too big for the copy costs only itself.
     static func keep(
         _ paths: [UndoPath], manifest start: UndoManifest, store: UndoStore, deadline: ContinuousClock.Instant,
         maxBytes: UInt64, maxEntries: Int, clones: Bool, secrets: SecretPathCatalog, repository: String?,
-        cwd: String
+        cwd: String, keepsWhatFits: Bool = false
     ) -> UndoManifest {
         var manifest = start
         // Outside copies belong to no repository; `rv undo` offers them
@@ -68,6 +69,20 @@ enum UndoOutside {
         if found.isEmpty, notes.isEmpty {
             manifest.notes = [nothingReplacedNote]
             return manifest
+        }
+        if keepsWhatFits {
+            var taken = UInt64(0)
+            let fitting = found.filter { file in
+                guard file.bytes <= maxBytes - taken else { return false }
+                taken += file.bytes
+                return true
+            }
+            if fitting.isEmpty == false {
+                let small = Set(fitting.map(\.path))
+                notes += found.filter { small.contains($0.path) == false }
+                    .compactMap { UndoSkip.tooBig(bytes: $0.bytes).leavingOut($0.path) }
+                found = fitting
+            }
         }
         let bytes = found.reduce(UInt64(0)) { $0 + $1.bytes }
         if bytes > maxBytes {

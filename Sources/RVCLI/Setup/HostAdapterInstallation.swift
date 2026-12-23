@@ -214,7 +214,8 @@ extension HostAdapterInstallation {
         pathEntries: [String],
         fileManager: FileManager
     ) throws -> HostAdapterInstallationSnapshot {
-        HostAdapterInstallationSnapshot(
+        let codexHooksJSON = fileManager.contents(atPath: paths.codexHooksJSON)
+        return HostAdapterInstallationSnapshot(
             grok: try inspect(
                 path: paths.hostAdapter(for: .grok),
                 pathEntries: pathEntries,
@@ -249,7 +250,7 @@ extension HostAdapterInstallation {
                 path: paths.hostAdapter(for: .codex),
                 pathEntries: pathEntries,
                 fileManager: fileManager
-            ),
+            ).registered(inCodexHooks: codexHooksJSON),
             cursor: try inspect(
                 path: paths.hostAdapter(for: .cursor),
                 pathEntries: pathEntries,
@@ -265,9 +266,17 @@ extension HostAdapterInstallation {
                 pathEntries: pathEntries,
                 fileManager: fileManager
             ),
-            codexHooksJSON: fileManager.contents(atPath: paths.codexHooksJSON),
+            codexHooksJSON: codexHooksJSON,
             cursorHooksJSON: fileManager.contents(atPath: paths.cursorHooksJSON)
         )
+    }
+
+    /// Codex asks rv only about the tools `hooks.json` names. A file that
+    /// names the shell and not the file tool, from an earlier rv or cut
+    /// since, needs setup as a missing hook does.
+    private func registered(inCodexHooks hooks: Data?) -> HostAdapterInstallation {
+        guard case .wired(let path, let data) = self, let hooks, HostWiring.isCodexShellOnly(hooks) else { return self }
+        return .broken(path: path, existingData: data)
     }
 
     private static func inspect(

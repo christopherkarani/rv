@@ -8,6 +8,8 @@ extension FolderReads {
         guard var kind = SearchKind(program) else { return nil }
         let options = ProgramOptions(args, valued: kind.valued, longValued: SearchKind.longValued)
         kind.read(options)
+        // Its settings file may lift what `rg` passes over.
+        if program == "rg", variables["RIPGREP_CONFIG_PATH"] != nil { (kind.takesHidden, kind.git) = (true, .all) }
         if isOwnGrep, args.allSatisfy({ SearchKind.staysInOwnGrep($0.text) }) { kind.git = .notIgnoredBelow }
         return search(kind, options, options.operands, input, paths: .yes)
     }
@@ -45,7 +47,8 @@ extension FolderReads {
         let context = [["-A", "--after-context"], ["-B", "--before-context"], ["-C", "--context"]].map { names in
             min(options.given.last { names.contains($0.name) }?.value?.text.flatMap { Int($0) } ?? 0, 10_000)
         }
-        let step = LineStep.search(LineSearch(
+        // `rg --passthru X` marks what it finds and prints every line.
+        let step = LineStep.search(options.has("--passthru", "--passthrough") ? LineSearch(pattern: .untold) : LineSearch(
             pattern: pattern, isInverted: options.has("-v", "--invert-match"),
             printsMatchOnly: options.has("-o", "--only-matching"), before: max(context[1], context[2]), after: max(context[0], context[2])))
 
@@ -77,7 +80,7 @@ extension FolderReads {
     /// What it prints of the lines it finds in `files`.
     private func report(_ files: [ListedFiles], _ step: LineStep, _ options: ProgramOptions, _ kind: SearchKind) -> Flow {
         if options.has("-q", "--quiet", "--silent") { return Flow() }
-        let without = options.has("-L", "--files-without-match") && kind.listsWithout
+        let without = options.has("--files-without-match") || (options.has("-L") && kind.listsWithout)
         if options.has("-l", "--files-with-matches") || without {
             return Flow(names: files.map { list in
                 var list = list
@@ -124,7 +127,7 @@ private struct SearchKind {
         "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude",
         "--exclude-dir", "--directories", "--glob", "--iglob", "--type", "--type-not", "--ignore", "--ignore-dir", "--max-depth",
         "--ignore-file", "--threads", "--sort", "--sortr", "--color", "--colors", "--replace", "--max-columns", "--encoding",
-        "--engine", "--label", "--binary-files", "--depth",
+        "--engine", "--label", "--binary-files", "--depth", "--pre", "--pre-glob",
     ]
 }
 

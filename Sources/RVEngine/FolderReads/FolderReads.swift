@@ -191,7 +191,9 @@ package struct FolderReads {
             }
             return Flow()
         }
-        return run(words.flatMap { flows(of: $0) }, input)
+        let written = words.flatMap { flows(of: $0) }
+        defer { variables["_"] = written.last.map(namingSecrets) }
+        return run(written, input)
     }
 
     private mutating func assign(_ assignment: ShellSyntax.Assignment) {
@@ -308,8 +310,25 @@ package struct FolderReads {
             written[name] = output(of: script)
             return .word(name)
         case .commandSubstitution(let script, _):
-            return keeping(output(of: script))
+            return keeping(namingSecrets(output(of: script)))
         }
+    }
+
+    /// `flow`, where its text is known and another command made it
+    /// (`$(echo .env)`, `$_`, `echo .env | xargs cat`), with the secret
+    /// files that text names: no word of the command itself says them where
+    /// they are read.
+    func namingSecrets(_ flow: Flow) -> Flow {
+        guard let text = flow.text, flow.isEmpty else { return flow }
+        var flow = flow
+        flow.names = text.split(whereSeparator: \.isWhitespace).prefix(256).map(String.init).compactMap { word in
+            let path = path(word)
+            guard SecretPathCatalog.dayOne.firstMatch(of: path) != nil, let cut = path.lastIndex(of: "/") else { return nil }
+            return ListedFiles(
+                cut == path.startIndex ? "/" : String(path[..<cut]), depth: 1, style: .path(""),
+                test: .name(String(path[path.index(after: cut)...]), foldsCase: false))
+        }
+        return flow
     }
 
     /// `text` with the files its marks stand for.

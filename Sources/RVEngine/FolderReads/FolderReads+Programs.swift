@@ -103,7 +103,7 @@ extension FolderReads {
         let options = ProgramOptions(args, valued: "nIPLdEsaJRS", longValued: [
             "--max-args", "--replace", "--max-procs", "--max-lines", "--delimiter", "--eof", "--max-chars", "--arg-file",
         ], stopsAtOperand: true)
-        let fed = options.values("-a", "--arg-file").first.map { contents(of: $0) } ?? input
+        let fed = namingSecrets(options.values("-a", "--arg-file").first.map { contents(of: $0) } ?? input)
         let names = Flow(names: fed.names, prints: fed.prints)
         let words = options.operands.isEmpty ? [.word("echo")] : options.operands
         let stand = options.values("-I", "-J", "--replace").first?.text ?? (options.has("-i") ? "{}" : nil)
@@ -142,6 +142,11 @@ extension FolderReads {
                 written[path(copy)] = .all([Flow()] + operands.dropLast().map { contents(of: $0) })
             }
             return Flow()
+        }
+        if program == "dd" {
+            // `find . -type f -exec dd if={} \;`
+            if args.contains(where: { $0.text?.hasPrefix("of=") ?? false }) { return Flow() }
+            return .all([Flow()] + args.filter { $0.text?.hasPrefix("if=") ?? false }.map { contents(of: $0) })
         }
         if ["basename", "realpath", "readlink"].contains(program) { return Flow.all([Flow()] + args).rewritten }
         if ["diff", "colordiff", "gdiff"].contains(program), let compared = compare(args) { return compared }

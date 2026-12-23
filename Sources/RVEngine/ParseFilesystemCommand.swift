@@ -59,12 +59,34 @@ func filesystemVerb(_ word: String) -> String {
 private let otherVerbNames: [String: String] = [
     "grm": "rm", "gunlink": "unlink", "grmdir": "rmdir", "gmv": "mv", "gcp": "cp", "gln": "ln", "ginstall": "install",
     "gtee": "tee", "gdd": "dd", "gchmod": "chmod", "gtruncate": "truncate", "gshred": "shred", "gtouch": "touch",
-    "gmkdir": "mkdir", "gsplit": "split", "gsort": "sort", "gsed": "sed", "gpatch": "patch", "gtar": "tar", "bsdtar": "tar",
+    "gmkdir": "mkdir", "gsplit": "split", "gsort": "sort", "gshuf": "shuf", "gsed": "sed", "gpatch": "patch", "gtar": "tar", "bsdtar": "tar",
     "7za": "7z", "7zz": "7z", "7zr": "7z", "bsdcpio": "cpio", "gcpio": "cpio",
 ]
 
 private func parseFilesystemVerb(_ argv: Argv) -> ParsedFilesystemCommand? {
-    filesystemParsers[filesystemVerb(argv.program)]?(argv)
+    let verb = filesystemVerb(argv.program)
+    return filesystemParsers[verb]?(argv) ?? parseFedRsync(argv, runBy: verb)
+}
+
+/// `echo . | xargs rsync -a --delete empty/`: a delete in whatever folder
+/// it is fed. The other programs `xargs` may run have rules of their own.
+private func parseFedRsync(_ argv: Argv, runBy verb: String) -> ParsedFilesystemCommand? {
+    let programs: [[String]]
+    switch verb {
+    case "xargs", "gxargs": programs = xargsPrograms(argv.args)
+    case "parallel":
+        // `parallel rsync -a --delete empty/ ::: .`
+        guard let start = argv.args.firstIndex(where: { filesystemVerb($0) == "rsync" }) else { return nil }
+        let words = argv.args[start...].prefix { $0.hasPrefix(":::") == false }
+        programs = [words.map { $0.replacing("{}", with: xargsStandIn) } + [xargsStandIn]]
+    default: return nil
+    }
+    // The reading with what is fed in its place comes last.
+    for words in programs.reversed() {
+        guard let program = words.first, filesystemVerb(program) == "rsync" else { continue }
+        if let fed = parseRsync(Argv(program: program, args: Array(words.dropFirst()))), fed.operation == .delete { return fed }
+    }
+    return nil
 }
 
 /// Whether rv reads what `verb` (`filesystemVerb`) does to its operands.
@@ -80,7 +102,7 @@ private let filesystemParsers: [String: @Sendable (Argv) -> ParsedFilesystemComm
     "xz": parseInplaceCompress, "unxz": parseInplaceCompress,
     "compress": parseInplaceCompress, "uncompress": parseInplaceCompress,
     "curl": parseCurl, "wget": parseWget,
-    "tee": parseTee, "sponge": parseSponge, "dd": parseDd, "split": parseSplit, "sort": parseSort,
+    "tee": parseTee, "sponge": parseSponge, "dd": parseDd, "split": parseSplit, "sort": parseSort, "shuf": parseShuf,
     "iconv": parseIconv, "patch": parsePatch, "sed": parseSed, "sqlite3": parseSqlite3,
     "chmod": parseChmod, "truncate": parseTruncate, "shred": parseShred,
     "touch": parseTouch, "mkdir": parseMkdir, "cat": parseCat,

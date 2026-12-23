@@ -234,7 +234,7 @@ _GUARDED_TOOLS = {
     "read_file": ("path",),
     "write_file": ("path",),
     "patch": ("path", "patch"),
-    "search_files": ("path", "target", "file_glob"),
+    "search_files": ("path", "target", "file_glob", "pattern", "output_mode", "context"),
 }
 
 
@@ -256,9 +256,6 @@ def _envelope(tool_name, args, kwargs):
     session_id = kwargs.get("session_id")
     task_id = kwargs.get("task_id")
     names = _GUARDED_TOOLS[tool_name]
-    if args.get("target") == "files":
-        # Here the pattern is a glob over file names, not text to look for.
-        names += ("pattern",)
     # A value that is not text goes on as it is, and rv refuses the call.
     payload = {"toolName": tool_name, "args": {name: args[name] for name in names if args.get(name) is not None}}
     patch = payload["args"].get("patch")

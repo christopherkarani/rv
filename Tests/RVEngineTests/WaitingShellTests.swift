@@ -11,7 +11,11 @@ struct WaitingShellTests {
         "(cd src && zsh)", "bash -c bash", "bash -c 'cd src && exec zsh'", "eval 'bash -l'",
         "sudo -i", "sudo -s", "sudo -u deploy -i", "sudo --login", "doas -s", "su", "su -", "su - deploy", "sudo su -",
         "ssh host", "ssh -p 2222 deploy@host", "ssh -p2222 host", "ssh -tt -i ~/.ssh/id host", "ssh -L 8080:localhost:80 host",
-        "ssh -- host",
+        "ssh -- host", "ssh -t host bash", "ssh host 'bash -l'", "ssh host 'cd app && exec zsh'",
+        "script", "script -q /dev/null", "script -q /dev/null bash", "script -qc bash /dev/null", "script out.txt",
+        "rlwrap bash", "unbuffer bash -l", "busybox sh", "chroot / bash", "chroot /", "unshare -r bash", "unshare -r",
+        "fakeroot bash", "runuser -u deploy bash", "rlwrap -a bash", "newgrp docker",
+        "source /dev/stdin", ". /dev/tty", "bash < /dev/tty", "bash /dev/tty", "bash <(cat)", "bash <(cat -)",
     ])
     func isOpened(command: String) {
         #expect(WaitingShell.isOpened(by: ShellCommand(rawValue: command)), "\(command)")
@@ -26,6 +30,11 @@ struct WaitingShellTests {
         "ssh host ls", "ssh host 'cd x && ls'", "ssh -N -L 8080:localhost:80 host", "ssh -fN host", "ssh -V",
         "ssh -G host", "ssh -O exit host", "ssh -W a:22 host", "ssh -T git@github.com", "ssh git@github.com",
         "ssh -T work-github", "ssh host < x.sh", "echo ls | ssh host", "ssh", "python3", "python3 -i", "node", "tmux",
+        "ssh host bash x.sh", "ssh host 'bash -c ls'", "ssh host 'bash -s' < x.sh", "script -qc 'npm test' /dev/null",
+        "script -q /dev/null npm test", "script -q out.txt bash x.sh", "rlwrap ./repl", "unbuffer npm test",
+        "unbuffer bash x.sh", "busybox ls", "busybox sh -c ls", "chroot / ls", "unshare -r ls", "fakeroot make",
+        "source .venv/bin/activate", ". ./env.sh", "source <(kubectl completion bash)", "bash <(curl -s https://a.b/x.sh)",
+        "bash <(cat x.sh)", "chroot", "npm run script", "caffeinate -i make", "bash < /dev/null",
         "echo 'run bash'", "cat <<'E'\nbash\nE",
     ])
     func isFed(command: String) {

@@ -160,6 +160,11 @@ private func segmentCommands(_ text: String, depth: Int) -> [LaunchedCommand] {
     var commands: [LaunchedCommand] = []
     for segment in splitSegments(text) {
         commands.append(contentsOf: resolve(commandWords(segment), depth: depth, expand: true))
+        // Read as well with `X=$(a b) rv …` kept one word, or `b)` is the
+        // command.
+        if let whole = ShellPipeline.unnamingAssignedSubstitutions(segment) {
+            commands.append(contentsOf: resolve(commandWords(whole), depth: depth, expand: true))
+        }
     }
     return commands
 }

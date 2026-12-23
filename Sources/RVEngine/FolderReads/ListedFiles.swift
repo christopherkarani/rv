@@ -143,6 +143,13 @@ package struct ListedFiles: Sendable, Equatable {
         return test.answer(byName: name, &budget) != .no
     }
 
+    /// `cat s*`: what one folder holds under a name. A link there may lead to
+    /// a secret file whatever it is called, and one folder is quick to read.
+    package var isOneFolder: Bool {
+        guard case .shell(let globs, whole: true, _) = test else { return false }
+        return globs.count == 1 && globs != ["**"]
+    }
+
     /// This list, narrowed by one more test (`| grep -v x`).
     func narrowed(by more: NameTest) -> ListedFiles {
         var narrowed = self

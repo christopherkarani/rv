@@ -732,7 +732,7 @@ public struct GatedEvaluate: Sendable {
               HookDeadline.permitsSideEffects(), let home,
               let keep = UndoHookPoint.request(for: finished, command: request.command, cwd: cwd, host: host),
               UndoHookPoint.keepsTheRightRepository(keep, command: request.command),
-              UndoHookPoint.keepWholly(keep, home: home)
+              UndoHookPoint.keepWholly([keep], home: home)
         else { return nil }
         let row = denialRow(
             for: finished, path: nil, host: host, tool: tool, now: now, observed: true, wouldBe: .ask)

@@ -1018,7 +1018,12 @@ function fileRequests(tool, input) {
     return patchRequests(input);
   }
   if (tool === "grep") {
-    return [{ tool, args: { path: stringField(input.path), include: stringField(input.include) } }];
+    return [
+      {
+        tool,
+        args: { path: stringField(input.path), include: stringField(input.include), pattern: stringField(input.pattern) },
+      },
+    ];
   }
   if (tool === "glob") {
     return [{ tool, args: { path: stringField(input.path), pattern: stringField(input.pattern) } }];

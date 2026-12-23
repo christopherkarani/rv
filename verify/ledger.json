@@ -403,7 +403,7 @@
     {
       "id": "UNDO-01",
       "tier": "T2",
-      "promise": "rv undo puts back what an agent's command took: a folder it deleted, files it overwrote or emptied, uncommitted work it reset away, a branch it deleted; and a delete rv can't copy first is stopped",
+      "promise": "rv undo puts back what an agent's command took: a folder it deleted, files it overwrote or emptied, uncommitted work it reset away, a branch it deleted",
       "artifact": "UX v3 everyday magic",
       "paths": [
         "Sources/RVUndo/**",

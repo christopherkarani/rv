@@ -41,7 +41,7 @@ package enum SecretFileLine {
     private static func pairs(in text: Substring) -> [(name: String, value: String)]? {
         let words = text.split { $0 == " " || $0 == "\t" }.map(String.init)
         if let first = words.first, ["machine", "default", "login", "account", "password"].contains(first) {
-            return zip(words, words.dropFirst()).filter { ["login", "account", "password"].contains($0.0) }
+            return zip(words, words.dropFirst()).filter { ["account", "password"].contains($0.0) }
         }
         let body = text.hasPrefix("export ") ? text.dropFirst(7) : text
         for separator: Character in ["=", ":"] {
@@ -84,7 +84,7 @@ package enum SecretFileLine {
     /// `your-key-here`, `changeme`, `<token>`, `xxxxxxxx`: a template's.
     private static func isPlaceholder(_ value: String) -> Bool {
         let words = value.split { $0.isLetter == false }
-        return words.contains { placeholders.contains(String($0)) || Set($0) == ["x"] }
+        return words.contains { placeholders.contains(String($0)) || ($0.count > 2 && Set($0) == ["x"]) }
             || (value.hasPrefix("<") && value.hasSuffix(">")) || value.allSatisfy { "*.".contains($0) }
     }
 
@@ -118,7 +118,7 @@ package enum SecretFileLine {
     ]
     private static let shortSecretWords: Set<String> = [
         "key", "keys", "pass", "pwd", "pw", "pin", "pat", "auth", "cred", "creds", "cert", "seed", "salt", "dsn", "jwt",
-        "hmac", "session",
+        "hmac", "session", "login", "basic", "passcode", "otp",
     ]
     private static let describing: Set<String> = [
         "ttl", "lifetime", "driver", "method", "type", "provider", "length", "timeout", "expiry", "expires", "enabled",

@@ -82,6 +82,9 @@ extension UndoManifest {
 /// 0600. rvd writes; `rv undo` reads and restores.
 public struct UndoStore: Sendable {
     public let root: URL
+    /// Leave an earlier copy of the same work where it is: whether the
+    /// command of the new one runs is not decided yet.
+    var keepsSame = false
 
     public init(root: URL) {
         self.root = root
@@ -215,7 +218,7 @@ public struct UndoStore: Sendable {
     /// favour of one that goes sooner. Of an unread run all are looked at,
     /// of any other the last few: the hook waits for this.
     func removeSame(as manifest: UndoManifest, deadline: ContinuousClock.Instant?) {
-        guard manifest.content != nil else { return }
+        guard manifest.content != nil, keepsSame == false else { return }
         let others = manifest.shelf == .unread ? list() : newest(Self.lastFew)
         for other in others where other.id != manifest.id && other.shelf == manifest.shelf && other.kind == manifest.kind
             && other.repoRoot == manifest.repoRoot && other.scope == manifest.scope && other.content == manifest.content
@@ -225,6 +228,14 @@ public struct UndoStore: Sendable {
     }
 
     static let lastFew = 4
+
+    /// Every copy kept for the same command as one of `manifests`: one
+    /// request may make several.
+    func together(with manifests: [UndoManifest]) -> [UndoManifest] {
+        let ids = Set(manifests.map(\.id)), calls = Set(manifests.compactMap(\.call))
+        guard ids.isEmpty == false else { return [] }
+        return newest(ids.count * Self.lastFew).filter { ids.contains($0.id) || $0.call.map(calls.contains) == true }
+    }
 
     /// A copy this young, kept before a command nobody stopped, is never
     /// evicted: its command may not have run yet.
