@@ -83,12 +83,23 @@ public struct SecretPathDecider: Sendable {
     /// `HOME`, `PATH` or a name's meaning (`readersAreTrusted`).
     /// Then its relaxation is the one `RVFolderReadGate.relaxation` gives:
     /// none with a carrier, build 35's with no carrier, every one when the
-    /// gate passes too.
+    /// gate passes too. Read on the shell's own text: a data heredoc's body
+    /// (`cat > x.sh <<'E'` holding `f() { …; }`, `xargs`, `source`) is the
+    /// file's content, which defines and runs nothing here
+    /// (`shellTextOutsideDataHeredocs`); a body the command runs, sources
+    /// or pipes to a shell stays and is read like the rest.
     static func readsRVFolderPlainly(_ command: ShellCommand) -> RVFolderReadRelaxation {
-        guard SecretPathGuard.readersAreTrusted(command.rawValue), namedProgramsAreSystemOnes(command.rawValue) else {
+        let shell = shellTextOutsideDataHeredocs(command.rawValue)
+        guard SecretPathGuard.readersAreTrusted(shell), namedProgramsAreSystemOnes(shell) else {
             return .none
         }
-        return RVFolderReadGate.relaxation(command.rawValue)
+        return RVFolderReadGate.relaxation(shell)
+    }
+
+    /// `raw` with a heredoc body only written or printed blanked
+    /// (`maskNonExecutingHeredocBodies`), as the matching view reads it.
+    static func shellTextOutsideDataHeredocs(_ raw: String) -> String {
+        raw.contains("<<") ? maskNonExecutingHeredocBodies(raw) : raw
     }
 
     /// Tightens an allow outcome to a secret-path deny when the guard
@@ -162,7 +173,7 @@ public struct SecretPathDecider: Sendable {
         }
         let topLevel = topLevelViews(command, memo: &memo)
         let plain = Self.readsRVFolderPlainly(command)
-        let listings = RVFolderReadGate.mayReadListingBack(command.rawValue)
+        let listings = RVFolderReadGate.mayReadListingBack(Self.shellTextOutsideDataHeredocs(command.rawValue))
         let folded = fold(result, topLevel: topLevel, relaxation: plain, readsListings: listings, memo: &memo)
         guard folded == result, escalatesToAliasPass(result) else { return folded }
         // The Linux secret store is a keyring reached over D-Bus, not a path.

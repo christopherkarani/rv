@@ -26,6 +26,14 @@ struct RealShapesBuild36Tests {
         EOF
         """
 
+    /// A helper of shell functions only written: they define nothing here.
+    static let helperWithFunctions = """
+        cat > HOME/work/probe/t.sh <<'EOF'
+        W() { cat HOME/work/probe/w; }
+        say() { osascript -e 'on run a' -e 'end run' "$1" "$(W)" >/dev/null; }
+        EOF
+        """
+
     /// Python lines joined by blanks: bash reads a syntax error.
     static let flatPython = "F=~/.claude/projects/-Users-u-p/0b7c2f3e/tool-results/b1.txt python3 - <<P "
         + "t=open(\"$F\").read().split('\\n=== ') for f in t:     h=f.split('\\n')[0]     "
@@ -40,6 +48,7 @@ struct RealShapesBuild36Tests {
         "mkdir -p HOME/work/probe && " + helper + "\nchmod 644 HOME/work/probe/cap.sh; echo written",
         "cat <<'EOF' > HOME/work/probe/n.txt\ncat ~/.config/rv/mcp.json\nEOF",
         flatPython,
+        helperWithFunctions + "\n" + landings,
     ]
 
     static let stopRows: [String] = [
@@ -58,6 +67,8 @@ struct RealShapesBuild36Tests {
         "cat <<'EOF' > ~/.config/rv/notes.txt\nhi\nEOF",
         "cat > HOME/work/probe/cap.sh <<EOF\necho $(cat ~/.config/rv/mcp.json)\nEOF",
         "cat <<'EOF' | sh\ncat ~/.config/rv/mcp.json\nEOF",
+        // The same helper sourced in a command reading rv's folder (Chris, 22 Dec 21:41Z).
+        helperWithFunctions + "\n. HOME/work/probe/t.sh\n" + landings,
         // A line the shells cannot split as parsed still reads its parts.
         "mt0=rm; $mt0 -rf ~; t=open(\"$F\").read()",
         "t=open(\"$F\") ; rm -rf ~",
