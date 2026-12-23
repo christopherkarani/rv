@@ -216,8 +216,13 @@ struct BoxVMHomeStagingTests {
     /// copied them; nothing goes through a link in the home.
     @Test(.enabled(if: hasPython, "needs python3 and a user that is not root"))
     func theGuestCopyKeepsWhatTheAgentChanged() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rv-home-copy-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
+        let made = FileManager.default.temporaryDirectory.appendingPathComponent("rv-home-copy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: made) }
+        // The script refuses a home behind a link, and macOS's /var is one.
+        let real = try #require(realpath(made.path, nil))
+        let root = URL(fileURLWithPath: String(cString: real), isDirectory: true)
+        free(real)
         let stage = root.appendingPathComponent("stage"), home = root.appendingPathComponent("home")
         let outside = root.appendingPathComponent("outside")
         for folder in [home, outside] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
