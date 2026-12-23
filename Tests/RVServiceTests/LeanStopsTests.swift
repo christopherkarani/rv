@@ -127,6 +127,7 @@ struct LeanStopsTests {
             // when the reader stops the line first on a write lean cuts.
             "claude --dangerously-skip-permissions -p \"$(mkdir -p /tmp/rv-lean-dir; cat notes.txt)\"",
             "mkdir -p /tmp/rv-lean-dir && claude --dangerously-skip-permissions -p x",
+            "mkdir -p /tmp/rv-lean-dir && claude --bare -p x",
         ]
     )
     func hiddenBodyStops(command: String) async throws {

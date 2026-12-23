@@ -1292,7 +1292,7 @@ public struct GatedEvaluate: Sendable {
             // `git commit --no-verify` or moving core.hooksPath skips rv's
             // commit check, but only in a repository that has it.
             let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
-            return NestedAgentLaunch.tighten(scanned, command: request.command)
+            return NestedAgentLaunch.tighten(scanned, command: request.command, cwd: cwd, home: home)
         }
         // The commands it hides (`pu\sh`, `$( )` bodies) come after every pass
         // above, so a body's deny never displaces a stronger stop on the

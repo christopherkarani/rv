@@ -79,13 +79,14 @@ enum LeanStops {
         _ result: EvaluationResult, command: String, cwd: WorkingDirectory?, home: HomePath? = nil
     ) -> Bool {
         guard case .deny(let deny) = result.decision else { return false }
-        // An agent launched with its prompts off is asked about even when
-        // something else stopped the line first: no cut lifts that ask.
-        if NestedAgentLaunch.launchesUnprompted(command) { return false }
+        // An agent launched with its prompts off, or without rv, is asked
+        // about even when something else stopped the line first: no cut
+        // lifts that ask.
+        if NestedAgentLaunch.ask(ShellCommand(rawValue: command), cwd: cwd, home: home) != nil { return false }
         // A verdict read on a resolved spelling or a `$( )` body is cut,
         // or not, on that text: the written one may not show what it does.
         let command = result.judgedText?.rawValue ?? command
-        if NestedAgentLaunch.launchesUnprompted(command) { return false }
+        if NestedAgentLaunch.ask(ShellCommand(rawValue: command), cwd: cwd, home: home) != nil { return false }
         if result.analysis.innermost == .unwrapLimited { return false }
         if movesWithinHomeRules.contains(deny.ruleID) {
             guard let home, case .move(let sources, let destination)? = result.analysis.filesystemAction
@@ -169,12 +170,12 @@ enum LeanStops {
         segmentVerdict: ((ShellCommand) -> EvaluationResult)?
     ) -> [CopyFirst]? {
         guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID),
-              NestedAgentLaunch.launchesUnprompted(command.rawValue) == false
+              NestedAgentLaunch.ask(command, cwd: cwd, home: home) == nil
         else { return nil }
         // A verdict read on a resolved spelling or a `$( )` body is cut on
         // that text, segments and copies included (`isCut`).
         let command = result.judgedText ?? command
-        guard NestedAgentLaunch.launchesUnprompted(command.rawValue) == false else { return nil }
+        guard NestedAgentLaunch.ask(command, cwd: cwd, home: home) == nil else { return nil }
         var copies: [CopyFirst] = []
         var wholeCut = isCut(result, command: command.rawValue, cwd: cwd, home: home)
         if wholeCut, deny.ruleID == homeRedirectRule {
