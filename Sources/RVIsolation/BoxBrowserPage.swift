@@ -55,7 +55,7 @@ enum BoxBrowserPage {
         <button id="cancel" class="quiet" hidden>Cancel</button><button id="drive" hidden>Take over</button></header>
         <main id="view"><p id="empty">Waiting for the box's screen</p>
         <div id="page" hidden><canvas id="screen" width="2" height="2" role="img" aria-label="The box browser's screen"></canvas>
-        <svg id="cur" viewBox="0 0 16 22" aria-hidden="true" hidden><path d="M1 1v16l4-4 3 7 3-1-3-7h6z" fill="#52a8ff" stroke="#fff"/></svg>
+        <span id="cur" aria-hidden="true" hidden><svg viewBox="0 0 16 22"><path d="M1 1v16l4-4 3 7 3-1-3-7h6z" fill="#52a8ff" stroke="#fff"/></svg></span>
         <textarea id="keys" aria-label="Keys for the box's browser" autocapitalize="off" autocomplete="off" spellcheck="false" tabindex="-1"></textarea></div></main>
         <footer><span id="cap"></span><span id="sites"></span></footer>
         <dialog id="ask"><p id="asked"></p><input id="reply" aria-label="Answer"><div><button id="no" class="quiet">Cancel</button><button id="yes">OK</button></div></dialog>

@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 import Testing
 @testable import RVIsolation
 

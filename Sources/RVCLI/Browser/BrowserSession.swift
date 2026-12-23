@@ -18,20 +18,20 @@ enum BrowserMessage: Equatable {
     init(_ line: Data) {
         // Pictures are the window's; they are never read here.
         guard line.starts(with: Data(#"{"frame""#.utf8)) == false,
-            let message = try? JSONValue.parse(line)
+            let message = try? JSONDecoder().decode(JSONValue.self, from: line)
         else {
             self = .other
             return
         }
         if let state = message["state"] {
-            self = .state(agent: state["agent"]?.stringValue ?? "", driver: state["driver"]?.stringValue ?? "")
-        } else if let site = message["shared"]?.stringValue {
+            self = .state(agent: state["agent"]?.string ?? "", driver: state["driver"]?.string ?? "")
+        } else if let site = message["shared"]?.string {
             self = .shared(site)
         } else if message["unshared"] != nil {
             self = .unshared
-        } else if let site = message["forgot"]?.stringValue {
+        } else if let site = message["forgot"]?.string {
             self = .forgot(site)
-        } else if let words = message["error"]?.stringValue {
+        } else if let words = message["error"]?.string {
             self = .error(words)
         } else {
             self = .other

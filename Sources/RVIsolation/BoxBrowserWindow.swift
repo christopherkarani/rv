@@ -190,9 +190,9 @@ enum BoxBrowserWindowRules {
     /// The messages in one post, each a line of its own again; those a
     /// person can't send are dropped.
     static func lines(_ body: Data) -> [Data] {
-        guard let all = try? JSONDecoder().decode(JSONValue.self, from: body), case .array(let messages) = all else { return [] }
+        guard let messages = try? JSONDecoder().decode(JSONValue.self, from: body).asArray else { return [] }
         return messages.prefix(mostMessages).compactMap { message in
-            guard let does = message["do"]?.stringValue, said.contains(does) else { return nil }
+            guard let does = message["do"]?.string, said.contains(does) else { return nil }
             return try? JSONEncoder().encode(message)
         }
     }

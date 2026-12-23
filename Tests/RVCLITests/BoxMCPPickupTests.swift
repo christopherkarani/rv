@@ -21,6 +21,8 @@ struct BoxMCPPickupTests {
             entry("wax", "/Users/me/.local/bin/wax-mcp"),
             entry("notes", "osascript"),
             entry("fetch", "npx", args: ["-y", "fetch-mcp"]),
+            // The box runs these beside its own browser instead.
+            entry("playwright", "npx", args: ["@playwright/mcp@latest"]),
             entry("repo", "/Users/me/bin/repo-mcp", scope: .project("/Users/me/app")),
             entry("desk", "/Users/me/bin/desk", host: .claudeDesktop),
             entry("off", "/Users/me/bin/off", disabled: true),

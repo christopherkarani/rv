@@ -23,7 +23,9 @@ struct BoxAddonsTests {
 
     @Test func onlyAPackageSwiftAtTheTopAsksForSwift() throws {
         #expect(BoxAddons.wanted(topLevelNames: ["Package.swift", "Sources"]).map(\.name) == ["swift"])
-        #expect(BoxAddons.wanted(topLevelNames: ["package.json", "Cargo.toml"]).isEmpty)
+        #expect(BoxAddons.wanted(topLevelNames: ["package.json", "Cargo.toml"]).map(\.name) == ["browser"])
+        #expect(Set(BoxAddons.wanted(topLevelNames: ["package.json", "Package.swift"]).map(\.name)) == ["browser", "swift"])
+        #expect(BoxAddons.wanted(topLevelNames: ["Cargo.toml"]).isEmpty)
         #expect(BoxAddons.wanted(topLevelNames: []).isEmpty)
     }
 

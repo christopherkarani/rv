@@ -491,6 +491,26 @@ characters where it may run, such as a long JSON body given to `curl
   rvd is not reachable and points at `rv doctor` instead of the audit
   log.
 
+## The box's own browser
+
+A box in a folder with a `package.json` has a Chromium of its own, which
+`rv browser` shows.
+
+- **rv relays what you type there.** While you sign in, your keys and
+  clicks go through rv to the box's Chromium. rv does not write them down
+  and the agent is paused, but the browser runs in the box, beside the
+  agent.
+- **The login is kept as a file.** `rv browser share` keeps the site's
+  cookies and storage in `~/.config/rv` (mode 0600), readable by anything
+  running as you, until `rv browser forget`.
+- **The agent can do what you can do on a shared site.** It can't read the
+  login, but it can click anything there. Share a staging account, not one
+  that can move money.
+- **Some sites refuse it.** Touch ID and passkeys do not work in the box,
+  and a site can tell that the browser is automated and refuse the sign-in.
+- **It is Chromium on Linux.** Safari, and how your Mac draws fonts, need
+  your Mac.
+
 ## Anything running as you
 
 rv's config directory is yours to write. rv's hook guard refuses an

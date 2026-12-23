@@ -157,6 +157,19 @@ struct MCPSwitchesTests {
         #expect(MCPSwitches.load(configDirectory: folder) == MCPSwitches())
     }
 
+    /// Chris, 23 Dec 2026: what controls the Mac is off in every box until
+    /// it is turned on for one folder's.
+    @Test func onForOneFoldersBoxAndNoOther() {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let shop = "/Users/me/code/shop"
+        #expect(MCPSwitches.update(configDirectory: folder) { $0.set("open-computer-use", on: true, inBoxOf: shop) })
+        // A later switch keeps it.
+        #expect(MCPSwitches.update(configDirectory: folder) { $0.set("wax", off: true, for: nil) })
+        #expect(MCPSwitches.load(configDirectory: folder)?.boxes == [shop: ["open-computer-use"]])
+        #expect(MCPSwitches.update(configDirectory: folder) { $0.set("open-computer-use", on: false, inBoxOf: shop) })
+        #expect(MCPSwitches.load(configDirectory: folder) == MCPSwitches(everyone: ["wax"]))
+    }
+
     @Test func aFileThatIsNotOneIsNotEverythingOn() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         _ = MCPSwitches.update(configDirectory: folder) { $0.set("wax", off: true, for: nil) }

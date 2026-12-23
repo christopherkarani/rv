@@ -43,6 +43,11 @@ extension BoxBrowserPage {
         };
         const tell = (text, bad = false) => { note = text; wrong = bad; paint(); };
 
+        // What the agent just did, under its screen: `claude opened /pricing`.
+        const did = {
+            open: 'opened', back: 'went back to', read: 'read', screenshot: 'looked at', click: 'clicked on', type: 'typed on',
+            press: 'pressed', scroll: 'scrolled', resize: 'set the page to', console: 'read the console of', run_script: 'ran a script on',
+        };
         const hear = {
             state(words) {
                 const changed = words.driver !== now.driver || words.address !== now.address;
@@ -64,7 +69,7 @@ extension BoxBrowserPage {
                 image.src = 'data:image/jpeg;base64,' + picture;
                 image.decode().catch(() => {}).then(() => say({do: 'seen', n: all.n}));
             },
-            row(words) { tell(words.tool + (words.words ? '  ' + words.words : '')); },
+            row(words) { tell(agent() + ' ' + (did[words.tool] || 'used ' + words.tool + ' on') + ' ' + words.words); },
             point([x, y]) {
                 $('cur').hidden = false;
                 $('cur').style.left = 100 * x / size[0] + '%';
