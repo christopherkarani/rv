@@ -37,8 +37,8 @@ struct AnalyticsCommand: AsyncParsableCommand {
             configDirectory: URL(fileURLWithPath: OwnedPaths(home: env.home).configDirectory, isDirectory: true), environment: CLIProcess.environment())
         let ink = Ink(palette)
         switch state {
-        case "on"?: try CeremonyCLI.emit(AnalyticsRun.set(enabled: true, world, ink: ink))
-        case "off"?: try CeremonyCLI.emit(AnalyticsRun.set(enabled: false, world, ink: ink))
+        case "on"?: try CeremonyCLI.emit(await AnalyticsRun.set(enabled: true, world, ink: ink, owner: AnalyticsRun.liveOwner))
+        case "off"?: try CeremonyCLI.emit(await AnalyticsRun.set(enabled: false, world, ink: ink, owner: AnalyticsRun.liveOwner))
         default: try CeremonyCLI.emit(AnalyticsRun.status(world, ink: ink))
         }
     }
@@ -93,12 +93,31 @@ enum AnalyticsRun {
         return SetupOutcome(stdout: lines.joined(separator: "\n") + "\n", exitCode: 0)
     }
 
-    static func set(enabled: Bool, _ world: World, ink: Ink) -> SetupOutcome {
+    /// The owner check: Touch ID or the password at rvd's prompt on macOS,
+    /// the login password checked by rvd elsewhere. Tests pass their own.
+    typealias OwnerCheck = @Sendable (String) async throws -> OwnerApproval
+
+    static let liveOwner: OwnerCheck = { summary in
+        try await OwnerConfirmation.check(summary, sheet: "turn rv analytics on")
+    }
+
+    /// On sends counts again, so only the owner turns it on ("Only you,
+    /// with Touch ID", Chris); a refusal changes nothing. Off tightens and
+    /// asks nobody.
+    static func set(enabled: Bool, _ world: World, ink: Ink, owner: OwnerCheck) async -> SetupOutcome {
+        let authority: ChangeAuthority
+        if enabled {
+            do {
+                authority = .owner(try await owner("turn rv analytics on"))
+            } catch {
+                return SetupOutcome(
+                    stdout: "", stderr: OwnerConfirmation.refusalText(error), exitCode: OwnerConfirmation.refusalExitCode)
+            }
+        } else {
+            authority = .notAsked
+        }
         do throws(ObserveConfigWriteError) {
-            // On is recorded as a loosening and this command asks nobody, so
-            // the write refuses it (`ownerNotAsked`) until an owner check or
-            // a named exception covers it. Off tightens.
-            try HostModeStore(configDirectory: world.configDirectory).setAnalytics(enabled: enabled, by: .notAsked)
+            try HostModeStore(configDirectory: world.configDirectory).setAnalytics(enabled: enabled, by: authority)
         } catch {
             switch error {
             case .unreadable:
