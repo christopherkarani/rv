@@ -48,18 +48,6 @@ package enum SecretServiceTool {
         /// True when `path` is a socket owned by `uid` (lstat, no follow).
         var isOwnedSocket: @Sendable (String, UInt32) -> Bool
 
-        package init(
-            environment: [String: String],
-            uid: UInt32,
-            isExecutable: @escaping @Sendable (String) -> Bool,
-            isOwnedSocket: @escaping @Sendable (String, UInt32) -> Bool
-        ) {
-            self.environment = environment
-            self.uid = uid
-            self.isExecutable = isExecutable
-            self.isOwnedSocket = isOwnedSocket
-        }
-
         package static var live: Probe {
             Probe(
                 environment: ProcessInfo.processInfo.environment,

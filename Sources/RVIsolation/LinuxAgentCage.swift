@@ -67,31 +67,13 @@ public struct LinuxAgentCage: Equatable, Sendable {
     /// The agent's own `$HOME`, outside the project.
     public var agentHome: String
     /// More read-only roots: the agent's install, toolchains.
-    public var extraReadable: [String]
-    public var sharedScratch: [String]
+    public var extraReadable: [String] = []
+    public var sharedScratch: [String] = []
     /// rv's proxy on loopback: the one place the agent opens a TCP
     /// connection to off the machine.
     public var proxyPort: UInt16
-    public var terminals: Bool
-    public var loopbackListen: Bool
-
-    public init(
-        project: String,
-        agentHome: String,
-        extraReadable: [String] = [],
-        sharedScratch: [String] = [],
-        proxyPort: UInt16,
-        terminals: Bool = true,
-        loopbackListen: Bool = true
-    ) {
-        self.project = project
-        self.agentHome = agentHome
-        self.extraReadable = extraReadable
-        self.sharedScratch = sharedScratch
-        self.proxyPort = proxyPort
-        self.terminals = terminals
-        self.loopbackListen = loopbackListen
-    }
+    public var terminals: Bool = true
+    public var loopbackListen: Bool = true
 
     /// Where the agent's `$TMPDIR` is: inside its own home.
     public var temporaryDirectory: String { agentHome + "/tmp" }

@@ -405,6 +405,79 @@ struct BoxLandingTests {
         #expect(world.read("tools/other.sh") == "fine\n" && world.read("test/a.txt") == "fine\n")
     }
 
+    /// The hold compares your files with the box's. Reading either side from
+    /// the other's folder would let every one of these land.
+    @Test("a git config the agent changed is compared with yours, and held")
+    func heldConfigIsReadFromTheBox() throws {
+        let mine = "[core]\n\tbare = false\n"
+        let world = try World(original: [".git/config": mine], agent: [".git/config": mine + "\thooksPath = tools\n"])
+        guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(record.held == [".git/config"])
+        #expect(world.read(".git/config") == mine)
+    }
+
+    @Test("what your config runs is read from your files, whatever the agent wrote in its copy")
+    func runsAreReadFromYours() throws {
+        let hidden = "[core]\n\tbare = false\n"
+        // The agent takes the setting out of its config and edits the script.
+        let direct = try World(
+            original: [".git/config": hidden + "\thooksPath = .githooks\n", ".githooks/pre-commit": "ok\n"],
+            agent: [".git/config": hidden, ".githooks/pre-commit": "agent\n"])
+        guard case .landed(let first, _) = BoxLanding.run(direct.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(first.held == [".githooks/pre-commit"])
+        #expect(direct.read(".githooks/pre-commit") == "ok\n")
+
+        // The same through a file your config includes.
+        let included = try World(
+            original: [
+                ".git/config": "[include]\n\tpath = ../.gitconfig\n",
+                ".gitconfig": "[core]\n\thooksPath = .githooks\n", ".githooks/pre-commit": "ok\n",
+            ],
+            agent: [".gitconfig": hidden, ".githooks/pre-commit": "agent\n"])
+        guard case .landed(let second, _) = BoxLanding.run(included.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(second.held == [".gitconfig", ".githooks/pre-commit"])
+        #expect(included.read(".githooks/pre-commit") == "ok\n")
+    }
+
+    @Test("a hooks folder your config names by its full path is the project's own")
+    func fullPathHooksFolder() throws {
+        let world = try World(original: [".githooks/pre-commit": "ok\n"], agent: [".githooks/pre-commit": "agent\n"])
+        let config = "[core]\n\thooksPath = \(world.box)/.githooks\n"
+        for side in [world.saved, world.box] { try World.put(config, at: side + "/.git/config") }
+        guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(record.held == [".githooks/pre-commit"])
+        #expect(world.read(".githooks/pre-commit") == "ok\n")
+    }
+
+    @Test("a folder the box removed comes back from rv undo as an ordinary one")
+    func undoMakesOrdinaryFolders() throws {
+        let world = try World(original: ["a.txt": "one\n", "sub/b.txt": "two\n"], agent: [:])
+        try FileManager.default.removeItem(atPath: world.box + "/sub")
+        guard case .landed(let record, _) = BoxLanding.run(world.machine()) else {
+            Issue.record("expected a landing")
+            return
+        }
+        guard case .undone = BoxLandingUndo.undo(record, trash: world.trash, log: world.log, now: Date()) else {
+            Issue.record("expected an undo")
+            return
+        }
+        #expect(world.read("sub/b.txt") == "two\n")
+        var info = stat()
+        #expect(lstat(world.box + "/sub", &info) == 0 && info.st_mode & 0o777 == 0o755)
+    }
+
     @Test("bare rv hears once about what rv ended on its own; a landing clears a stuck note")
     func logSeenAndStuck() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-landing-log-\(UUID().uuidString)")

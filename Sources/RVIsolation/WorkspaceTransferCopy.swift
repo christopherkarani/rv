@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVFileStore
 
 // MARK: - Copying (planning and paths: WorkspaceTransfer.swift)
 
@@ -132,21 +133,12 @@ private struct TreeCopier {
         }
         if entry.path.isEmpty, mode == .createOnly { createdTop = true }
         defer { close(destination) }
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-        while true {
-            let count = buffer.withUnsafeMutableBytes { read(source, $0.baseAddress, $0.count) }
-            if count < 0, errno == EINTR { continue }
-            if count < 0 { return .io(display(entry.path), errno) }
-            if count == 0 { return nil }
+        switch copyAll(from: source, to: destination, limit: Int(clamping: limits.maxBytes - copied)) {
+        case .copied(let count):
             copied += UInt64(count)
-            if copied > limits.maxBytes { return .tooLarge(limits.maxBytes) }
-            var offset = 0
-            while offset < count {
-                let written = buffer[offset..<count].withUnsafeBytes { write(destination, $0.baseAddress, $0.count) }
-                if written < 0, errno == EINTR { continue }
-                guard written > 0 else { return .io(display(entry.path), errno) }
-                offset += written
-            }
+            return nil
+        case .tooLarge: return .tooLarge(limits.maxBytes)
+        case .failed(let code): return .io(display(entry.path), code)
         }
     }
 }

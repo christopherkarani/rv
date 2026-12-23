@@ -6,11 +6,6 @@ public struct BoxLineCount: Equatable, Sendable {
     public var added: Int
     public var removed: Int
 
-    public init(added: Int, removed: Int) {
-        self.added = added
-        self.removed = removed
-    }
-
     public static let zero = BoxLineCount(added: 0, removed: 0)
 
     public static func + (lhs: BoxLineCount, rhs: BoxLineCount) -> BoxLineCount {

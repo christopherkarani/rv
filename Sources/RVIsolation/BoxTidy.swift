@@ -38,25 +38,14 @@ public struct BoxTidyBox: Sendable, Equatable {
 public struct BoxTidyImageFile: Sendable, Equatable {
     public var path: String
     public var modified: Date
-
-    public init(path: String, modified: Date) {
-        self.path = path
-        self.modified = modified
-    }
 }
 
 /// An attached rv image no live box owns.
 public struct BoxTidyAttachedImage: Sendable, Equatable {
     public var imagePath: String
-    public var device: String?
+    public let device: String?
     /// Recovery still needs it (`WorkspaceDiskLeftovers.retained`).
     public var retained: Bool
-
-    public init(imagePath: String, device: String?, retained: Bool) {
-        self.imagePath = imagePath
-        self.device = device
-        self.retained = retained
-    }
 }
 
 /// One thing already in the trash.
@@ -78,23 +67,11 @@ public struct BoxTidyScan: Sendable, Equatable {
     public var attachedImages: [BoxTidyAttachedImage]
     /// False when the attached-image list could not be read: tidy then
     /// moves nothing, since it cannot tell what is in use.
-    public var attachedKnown: Bool
-    public var trash: [BoxTrashEntry]
+    public var attachedKnown: Bool = true
+    public var trash: [BoxTrashEntry] = []
     /// Images named by unclosed workspaces that are not in `boxes` (their
     /// project folder is gone, or a newer box replaced them). Kept too.
-    public var alsoKept: [String]
-
-    public init(
-        boxes: [BoxTidyBox], imageFiles: [BoxTidyImageFile], attachedImages: [BoxTidyAttachedImage],
-        attachedKnown: Bool = true, trash: [BoxTrashEntry] = [], alsoKept: [String] = []
-    ) {
-        self.alsoKept = alsoKept
-        self.boxes = boxes
-        self.imageFiles = imageFiles
-        self.attachedImages = attachedImages
-        self.attachedKnown = attachedKnown
-        self.trash = trash
-    }
+    public var alsoKept: [String] = []
 }
 
 /// One leftover tidy moves to the trash.

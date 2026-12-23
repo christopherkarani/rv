@@ -26,16 +26,6 @@ public actor NetworkReviewQueue {
         public var rules: Set<LiveNetworkRule>
         public var generation: UInt64
         public var approvalIDs: [String]
-
-        public init(
-            rules: Set<LiveNetworkRule>,
-            generation: UInt64,
-            approvalIDs: [String]
-        ) {
-            self.rules = rules
-            self.generation = generation
-            self.approvalIDs = approvalIDs
-        }
     }
 
     private let store: PendingApprovalStore

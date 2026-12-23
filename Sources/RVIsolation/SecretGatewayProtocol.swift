@@ -13,11 +13,6 @@ public struct SecretPlaceholder: Sendable, Hashable {
 
     public var text: String { prefix + "rvph_" + token }
 
-    init(token: String, prefix: String) {
-        self.token = token
-        self.prefix = prefix
-    }
-
     public static func mint(prefix: String) -> SecretPlaceholder {
         var generator = SystemRandomNumberGenerator()
         let token = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()

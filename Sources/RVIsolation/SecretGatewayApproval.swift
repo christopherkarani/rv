@@ -15,12 +15,6 @@ public struct GatewayApprovalTiming: Sendable {
     /// request is checked once and not held.
     public var maximumWaiting: Int
 
-    public init(wait: TimeInterval, poll: TimeInterval, maximumWaiting: Int) {
-        self.wait = wait
-        self.poll = poll
-        self.maximumWaiting = maximumWaiting
-    }
-
     public static let standard = GatewayApprovalTiming(wait: 20, poll: 1, maximumWaiting: 16)
 }
 
