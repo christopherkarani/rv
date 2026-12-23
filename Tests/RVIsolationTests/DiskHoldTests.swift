@@ -122,28 +122,33 @@ import Testing
         ] as [(Int32, String, Bool)] {
             let outcome = PreemptCleanupOutcome.afterDetach(status: status, timedOut: false, output: output)
             #expect(outcome == .mayStillAppear(busy: busy))
-            #expect(DiskHold.clear.noting(outcome, path: image, pid: 40, holderAlive: false)
-                == .held(path: image, pid: 40))
+            #expect(DiskHold.clear.noting(outcome, path: image, pid: 40, running: [])
+                == .held(path: image, helpers: [40]))
         }
     }
 
     @Test func everyCleanupHasOneNextHold() {
         let other = "/tmp/rv-inode-OTHER.sparseimage"
-        let holds: [DiskHold] = [.clear, .held(path: nil, pid: 7), .held(path: other, pid: 7)]
+        let holds: [DiskHold] = [.clear, .held(path: nil, helpers: [7]), .held(path: other, helpers: [7])]
         let outcomes: [PreemptCleanupOutcome] = [
             .finished, .mayStillAppear(busy: false), .mayStillAppear(busy: true),
         ]
         for hold in holds {
             for outcome in outcomes {
                 for path in [image, nil] {
-                    for alive in [true, false] where alive == false || hold != .clear {
-                        let next = hold.noting(outcome, path: path, pid: 40, holderAlive: alive)
-                        // An unmount cannot vouch for a path somebody else parked.
-                        let keepsOther = path == nil && hold == .held(path: other, pid: 7)
-                        if outcome == .finished, alive == false, keepsOther == false {
-                            #expect(next == .clear)
-                        } else {
-                            #expect(next == .held(path: path ?? (keepsOther ? other : nil), pid: 40))
+                    for pid in [0, 40] as [pid_t] {
+                        for running in [[7], []] as [[pid_t]] where running == [] || hold != .clear {
+                            let next = hold.noting(outcome, path: path, pid: pid, running: running)
+                            // An unmount cannot vouch for a path somebody else parked.
+                            let keepsOther = path == nil && hold == .held(path: other, helpers: [7])
+                            if outcome == .finished, running == [], keepsOther == false {
+                                #expect(next == .clear)
+                            } else {
+                                #expect(next == .held(
+                                    path: path ?? (keepsOther ? other : nil),
+                                    helpers: running + (pid == 0 ? [] : [pid])
+                                ))
+                            }
                         }
                     }
                 }
@@ -151,11 +156,50 @@ import Testing
         }
     }
 
-    @Test func aCleanupWithoutAProcessKeepsTheParkedOne() {
-        let held = DiskHold.held(path: image, pid: 7)
-        #expect(held.noting(.mayStillAppear(busy: false), path: nil, pid: 0, holderAlive: false) == held)
-        #expect(DiskHold.clear.pid == nil)
-        #expect(held.pid == 7)
+    /// The attach is stuck, then an unmount gets stuck too. The unmount used
+    /// to replace the attach, and its exit let a second attach start while
+    /// the first could still publish.
+    @Test func aStuckUnmountDoesNotReplaceAStuckAttach() {
+        let attach = DiskHold.clear.noting(.mayStillAppear(busy: false), path: image, pid: 100, running: [])
+        let both = attach.noting(.mayStillAppear(busy: false), path: nil, pid: 200, running: [100])
+        #expect(both == .held(path: image, helpers: [100, 200]))
+        // The unmount is gone and the attach is not.
+        let next = both.noting(.finished, path: nil, pid: 0, running: [100])
+        #expect(next == .held(path: image, helpers: [100]))
+        #expect(DiskHold.clear.helpers == [])
+        #expect(next.helpers == [100])
+    }
+
+    // MARK: When a failed helper runs again
+
+    @Test func onlyACreateThatExitedInTimeRunsAgain() {
+        for (timedOut, unlinked, again) in [
+            (false, true, true), (false, false, false), (true, true, false), (true, false, false),
+        ] {
+            var asked = false
+            #expect(DiskHelperRetry.afterCreate(timedOut: timedOut) {
+                asked = true
+                return unlinked
+            } == again)
+            // A create that timed out may still be writing its image.
+            #expect(asked == (timedOut == false))
+        }
+    }
+
+    @Test func aHelperRunsAgainOnlyWhenNothingOfItIsLeft() {
+        for cleanup in [.finished, .mayStillAppear(busy: false), .mayStillAppear(busy: true)]
+            as [PreemptCleanupOutcome] {
+            for preempted in [true, false] {
+                for timedOut in [true, false] {
+                    for status in [0, 1, -1] as [Int32] {
+                        let failedInTime = timedOut == false && (preempted || status != 0)
+                        #expect(DiskHelperRetry.afterCleanup(
+                            cleanup, preempted: preempted, timedOut: timedOut, status: status
+                        ) == (cleanup == .finished && failedInTime))
+                    }
+                }
+            }
+        }
     }
 
     @Test func aPlanNamesThePathItCouldPublish() {

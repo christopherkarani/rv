@@ -12,33 +12,36 @@ import Foundation
 enum DiskHold: Equatable, Sendable {
     case clear
     /// `path` is the image or mount point whose disk may appear. Nil when a
-    /// parked unmount or detach is all there is to wait for. `pid` is 0 when
-    /// no helper was recorded.
-    case held(path: String?, pid: pid_t)
+    /// parked unmount or detach is all there is to wait for. `helpers` are
+    /// the stopped processes that may still run, oldest first. An unmount
+    /// that sticks while an attach is parked joins it and does not replace
+    /// it: the attach can publish for as long as it lives.
+    case held(path: String?, helpers: [pid_t])
 
-    var pid: pid_t? {
+    var helpers: [pid_t] {
         switch self {
-        case .clear: nil
-        case .held(_, let pid): pid
+        case .clear: []
+        case .held(_, let helpers): helpers
         }
     }
 
     /// The hold after one more helper was cleaned up. `path` is what that
     /// helper could publish, nil for an unmount or a detach, which can never
-    /// vouch for somebody else's path.
+    /// vouch for somebody else's path. `pid` is 0 when it was reaped, and
+    /// `running` is which of `helpers` still run.
     func noting(
         _ cleanup: PreemptCleanupOutcome,
         path newPath: String?,
-        pid newPID: pid_t,
-        holderAlive: Bool
+        pid: pid_t,
+        running: [pid_t]
     ) -> DiskHold {
-        let (heldPath, heldPID): (String?, pid_t) = switch self {
-        case .clear: (nil, 0)
-        case .held(let path, let pid): (path, pid)
+        let heldPath: String? = switch self {
+        case .clear: nil
+        case .held(let path, _): path
         }
         let waitsForAnother = newPath == nil && heldPath != nil
-        if cleanup == .finished, holderAlive == false, waitsForAnother == false { return .clear }
-        return .held(path: newPath ?? heldPath, pid: newPID > 1 ? newPID : heldPID)
+        if cleanup == .finished, running.isEmpty, waitsForAnother == false { return .clear }
+        return .held(path: newPath ?? heldPath, helpers: running + (pid > 1 ? [pid] : []))
     }
 }
 
@@ -57,6 +60,27 @@ enum PreemptCleanupOutcome: Equatable, Sendable {
     /// The next acquire waits and asks again (`ParkedPath.mayClear`).
     static func afterDetach(status: Int32, timedOut: Bool, output: String) -> PreemptCleanupOutcome {
         .mayStillAppear(busy: diskImageDetachIsBusy(status: status, timedOut: timedOut, output: output))
+    }
+}
+
+/// When a disk-image helper that failed is run once more.
+enum DiskHelperRetry {
+    /// `hdiutil create` exited nonzero. In time, its partial image is
+    /// unlinked and create may run again. A create that timed out may still
+    /// be in diskimagesd, so its image is not touched.
+    static func afterCreate(timedOut: Bool, unlinkImage: () -> Bool) -> Bool {
+        timedOut == false && unlinkImage()
+    }
+
+    /// The helper is dead and was cleaned up. One that spent its deadline is
+    /// not run again: that would stack a second full deadline.
+    static func afterCleanup(
+        _ cleanup: PreemptCleanupOutcome,
+        preempted: Bool,
+        timedOut: Bool,
+        status: Int32
+    ) -> Bool {
+        cleanup == .finished && timedOut == false && (preempted || status != 0)
     }
 }
 

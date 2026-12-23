@@ -239,10 +239,10 @@ private func createMountedDiskBody(
         clock: clock
     )
     guard created.status == 0 else {
-        // A timed-out create may still be in diskimagesd. Unlink only
-        // when that helper has already exited.
-        if created.timedOut || diskImageUnlinkWithinCopyClock(image) == nil { return .failed }
-        return .createExited
+        let mayRetry = DiskHelperRetry.afterCreate(timedOut: created.timedOut) {
+            diskImageUnlinkWithinCopyClock(image) != nil
+        }
+        return mayRetry ? .createExited : .failed
     }
     // `-nomount` plus a direct mount_hfs of the HFS slice: attaching
     // with a mountpoint asks DiskArbitration to mount, which wedges when

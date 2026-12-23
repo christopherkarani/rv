@@ -1767,8 +1767,9 @@ def check_long_signatures(rebaseline: bool) -> list[str]:
 #
 # `_ = image` in a body says the caller's argument does nothing, while the
 # signature says it does. The disk-image cancel rules had five, and a retry
-# that could never run hid behind one. A body with `#if` is left alone: the
-# other platform's branch uses the parameter.
+# that could never run hid behind one. Counts a name the body uses nowhere
+# else. A body with `#if` is left alone: the other platform's branch uses the
+# parameter.
 
 IGNORED_PARAMS_HELP = """
   a function throws a parameter away with `_ = name`; remove it, or leave it unnamed when a signature is fixed:
@@ -1777,12 +1778,18 @@ IGNORED_PARAMS_HELP = """
     good: func mayContinue(_: CopyClockPoint) -> Bool { clockAllowsCopy() }"""
 
 
+# `_ = name` as a whole statement: not `_ = items` with `.map { … }` below it.
+IGNORED_NAME = re.compile(r"(?:^|[;{:])[ \t]*_[ \t]*=[ \t]*(\w+)[ \t]*(?=[;}]|\n(?!\s*[.?!&|+*/<>=-])|\Z)", re.M)
+
+
 def ignored_parameters(code: str) -> int:
     found = 0
     for _, parameters, _, body, _ in swift_functions(code):
         if "#if" not in body:
             names = {name for name, _ in parameters}
-            found += sum(1 for m in re.finditer(r"(?:^|;|\{)\s*_ = (\w+)\s*(?=$|;)", body, re.M) if m.group(1) in names)
+            for m in IGNORED_NAME.finditer(body):
+                name = m.group(1)
+                found += name in names and len(re.findall(rf"\b{name}\b", body)) == 1
     return found
 
 

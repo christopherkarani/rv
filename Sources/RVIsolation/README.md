@@ -110,7 +110,8 @@ keyed per allowlisted host in `EgressHostPolicy`; the verdict carries them and
 for), `DiskListing` (what `hdiutil info` said) and `ParkedPath.mayClear` (the
 rule). They are pure; `DiskHoldTests` has a row for every input, so add or
 change the row first. `DiskImageToolSerialization` owns the live hold and
-`runTool` is the only caller that starts a helper.
+`runTool` is the only caller that starts an attach, a create or a mount.
+`DiskHelperRetry` says when one that failed runs again.
 
 **Add a secret source or delivery.** `SecretsConfiguration` (decoding),
 `SecretProviders` (reads), `SecretRelease` (the one release path),

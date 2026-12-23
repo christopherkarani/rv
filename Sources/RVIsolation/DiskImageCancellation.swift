@@ -232,7 +232,7 @@ func diskImageWaitStop(
     }
 }
 
-/// `hdiutil info` after a detach. The 1s cap is not the budget when the
+/// `hdiutil info` before a detach or in a recheck. The 1s cap is not the budget when the
 /// shared cancel clock is sooner than the 45s slice. Zero does not start
 /// the helper.
 func diskImageListedInfoBudget(

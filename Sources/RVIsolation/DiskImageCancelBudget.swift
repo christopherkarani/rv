@@ -225,7 +225,7 @@ enum DiskImageCancelBudget {
         min(preemptReap, max(0, returnDeadline.timeIntervalSince(now)))
     }
 
-    /// Follow-up detach or unmount counts only when it exits 0 before its
+    /// A teardown's detach or unmount counts only when it exits 0 before its
     /// deadline. A timeout or nonzero status is not cleanup.
     static func preemptCleanupSucceeded(status: Int32, timedOut: Bool) -> Bool {
         status == 0 && timedOut == false

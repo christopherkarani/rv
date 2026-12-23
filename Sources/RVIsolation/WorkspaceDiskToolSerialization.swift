@@ -93,12 +93,12 @@ enum DiskImageToolSerialization {
                 cleanup,
                 path: plan.publishedPath,
                 pid: pid,
-                holderAlive: hold.pid.map(parkedHelperIsAlive) ?? false
+                running: runningHelpers(among: hold.helpers)
             )
         }
     }
 
-    /// One bounded recheck once the helper is dead. The 0.5s sleep, the
+    /// One bounded recheck once every helper is dead. The 0.5s sleep, the
     /// 0.25s info, and the stat are clipped to the cancel clock, including
     /// the shared clock `Flag.cancel()` armed while this acquire's deadline
     /// is still nil. A stat that starts with time left stops when that
@@ -106,7 +106,8 @@ enum DiskImageToolSerialization {
     /// budget returns before `hdiutil info` and before the stat. This does
     /// not spin until the 30-minute cap. `ParkedPath.mayClear` decides.
     static func clearPublicationGateIfDiskIsGone(clock: DiskImageCancelClock) {
-        guard case .held(let parkedPath, let pid) = hold.withLock({ $0 }), parkedHelperIsAlive(pid) == false
+        guard case .held(let parkedPath, let helpers) = hold.withLock({ $0 }),
+            runningHelpers(among: helpers).isEmpty
         else { return }
         // A parked unmount or detach publishes nothing once it is dead.
         guard let path = parkedPath else { return clearHold(waitingFor: nil) }
@@ -139,11 +140,13 @@ enum DiskImageToolSerialization {
         clearHold(waitingFor: path)
     }
 
-    /// Clears the hold only if it still waits for `path` and its helper is
+    /// Clears the hold only if it still waits for `path` and its helpers are
     /// still dead.
     private static func clearHold(waitingFor path: String?) {
         hold.withLock { hold in
-            guard case .held(let current, let pid) = hold, parkedHelperIsAlive(pid) == false else { return }
+            guard case .held(let current, let helpers) = hold,
+                runningHelpers(among: helpers).isEmpty
+            else { return }
             switch (current, path) {
             case (nil, nil): hold = .clear
             case let (current?, path?) where diskImageSamePath(current, path): hold = .clear

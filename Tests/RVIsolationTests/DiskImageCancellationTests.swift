@@ -376,12 +376,12 @@ struct DiskImageCancellationTests {
         ))
     }
 
-    @Test func failedDetachDoesNotUnlinkOrRetryAPublishedDisk() {
+    @Test func failedDetachDoesNotUnlinkAPublishedDisk() {
         #expect(diskImageMayRemoveImage(detachSucceeded: false) == false)
         #expect(diskImageMayRemoveImage(detachSucceeded: true))
     }
 
-    @Test func preemptedCallerRetriesItsOwnImageAndDoesNotTouchAnotherDisk() {
+    @Test func preemptCleanupStaysOnItsOwnImageOrMount() {
         let image = "/tmp/rv-inode-token.sparseimage"
         let plan = PreemptedDiskHelperCleanup.detachImage(image)
         #expect(diskImageCleanupConfinedToCaller(plan))
