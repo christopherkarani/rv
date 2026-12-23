@@ -93,12 +93,18 @@ public enum CLIErrorRender {
             commands = [helpCommand(arguments)]
             reason = code == ExitStatus.usage.rawValue ? "usage" : "failed"
         }
+        return agentLine(reason: reason, message: what, next: commands.first, needsYou: false, code: code)
+    }
+
+    /// The one JSON line every error under an agent is.
+    static func agentLine(
+        reason: String, message: String, why: [String] = [], next: String?, needsYou: Bool, code: Int32
+    ) -> String {
         var fields = [
-            "\"status\":\"error\"", "\"reason\":\(jsonString(reason))", "\"message\":\(jsonString(what))",
+            "\"status\":\"error\"", "\"reason\":\(jsonString(reason))", "\"message\":\(jsonString(message))",
         ]
-        if let first = commands.first {
-            fields.append("\"next\":{\"command\":\(jsonString(first)),\"needs_you\":false}")
-        }
+        if why.isEmpty == false { fields.append("\"why\":[\(why.map(jsonString).joined(separator: ","))]") }
+        if let next { fields.append("\"next\":{\"command\":\(jsonString(next)),\"needs_you\":\(needsYou)}") }
         fields.append("\"exit\":\(code)")
         return "{" + fields.joined(separator: ",") + "}\n"
     }

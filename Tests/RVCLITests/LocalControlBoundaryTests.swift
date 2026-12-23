@@ -150,10 +150,10 @@ struct LocalControlBoundaryTests {
     @Test func safetyMutationRequiresOwnerAuthorization() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home) {
-            await #expect(throws: ExitCode(EX_NOPERM)) { try await SafetyRun.set(.normal, home: home) }
-            await #expect(throws: ExitCode(EX_NOPERM)) { try await SafetyRun.set(.strict, home: home) }
+            await #expect(throws: ExitCode(EX_NOPERM)) { try await Safety.parse(["normal"]).run() }
+            await #expect(throws: ExitCode(EX_NOPERM)) { try await Safety.parse(["strict"]).run() }
         }
-        #expect(SafetyRun.show(home: home, workspace: nil) == "normal")
+        #expect(SafetyStore(configDirectory: RVPolicyPaths.configDirectory(home: home)).loadMachine() == .normal)
     }
 
     @Test func setupRunsUnauthenticated_uninstallRequiresDeviceOwnerAuth() async throws {

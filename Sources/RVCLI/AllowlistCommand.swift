@@ -2,7 +2,6 @@ import ArgumentParser
 import Foundation
 import RVDomain
 import RVEngine
-import RVHistory
 import RVPolicy
 import RVService
 
@@ -25,6 +24,9 @@ enum AllowlistCLI {
     static func store(home: HomeDirectory) -> AllowlistStore {
         AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
     }
+
+    /// The stored file is not one rv can read.
+    static let invalid = Stop("invalid allowlist.toml", exit: ExitStatus.notFound.rawValue)
 }
 
 struct AllowlistCommand: AsyncParsableCommand {
@@ -50,15 +52,40 @@ struct AllowlistLayerFlags: ParsableArguments {
 
     @Flag(name: .customLong("system"), help: "System layer (not in v1).")
     var system = false
+}
 
-    func refuseUnsupported() throws {
-        if project || system {
-            try CommandContext.failError("--project/--system not in v1", exitCode: ExitStatus.usage.rawValue)
+/// What every allowlist change shares: where it writes and how its errors read.
+protocol AllowlistChange: GateCommand {
+    var layer: AllowlistLayerFlags { get }
+    var format: FormatFlags { get }
+    func change(home: HomeDirectory, world: World) throws(Stop) -> GateChange
+}
+
+extension AllowlistChange {
+    func step(in world: World) throws(Stop) -> GateStep {
+        guard layer.project == false, layer.system == false else {
+            throw .usage("--project/--system not in v1")
         }
+        return .make(try change(home: try world.requireHome(), world: world))
+    }
+
+    static func stop(for error: any Error) -> Stop {
+        if case OwnerConfigWriteError.unreadable = error { return AllowlistCLI.invalid }
+        guard let refusal = OwnerGateRefusal(error) else { return Stop("could not write allowlist.toml") }
+        return Stop(
+            refusal.headline(subject: .allowlistEntry), needsOwner: refusal.exitCode == OwnerConfirmation.refusalExitCode,
+            exit: refusal.exitCode)
+    }
+
+    /// `--reason`, without which no exception is stored.
+    func required(_ reason: String) throws(Stop) -> String {
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.isEmpty == false else { throw .usage("reason required") }
+        return trimmed
     }
 }
 
-struct AllowlistAdd: AsyncParsableCommand {
+struct AllowlistAdd: AllowlistChange {
     static let configuration = CommandConfiguration(
         commandName: "add",
         abstract: "Add a rule-id exception."
@@ -79,42 +106,24 @@ struct AllowlistAdd: AsyncParsableCommand {
     @OptionGroup
     var format: FormatFlags
 
-    func run() async throws {
-        try layer.refuseUnsupported()
-        let ctx = CommandContext.current(command: "allowlist", format: format)
-        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.isEmpty == false else {
-            try ctx.failError("reason required", exitCode: ExitStatus.usage.rawValue)
-        }
-        guard let ruleID = parseAllowlistRuleID(rule) else {
-            try ctx.failError("invalid rule id", exitCode: ExitStatus.usage.rawValue)
-        }
+    func change(home: HomeDirectory, world: World) throws(Stop) -> GateChange {
+        let reason = try required(reason)
+        guard let ruleID = parseAllowlistRuleID(rule) else { throw .usage("invalid rule id") }
         // An exception is looser: from an agent or a script it becomes a
         // proposal the owner approves later; nothing changes here.
-        let route = try await LoosenRoute.ownerOrProposal(
-            .allowRule(rule: ruleID.rawValue, reason: trimmed),
+        return GateChange(
             summary: "add allowlist exception for rule \(rule)", sheet: "let \(rule) run (allowlist)",
-            propose: propose)
-        guard case .owner(let approval) = consume route else { return }
-        let entry = AllowlistEntry(
-            selector: .rule(ruleID),
-            reason: trimmed,
-            addedAt: Date()
-        )
-        do {
-            try AllowlistCLI.store(home: try ctx.requireHome()).add(entry, tty: ctx.tty, by: .owner(approval))
-            ctx.writeStdout("added \(DisplayedText.field(ruleID.rawValue))\n")
-        } catch OwnerConfigWriteError.unreadable {
-            try ctx.failError("invalid allowlist.toml", exitCode: 2)
-        } catch OwnerConfigWriteError.unwritable {
-            try ctx.failError("could not write allowlist.toml")
-        } catch {
-            try ctx.failOwnerGate(error, command: "allowlist add", subject: .allowlistEntry)
-        }
+            asks: .ownerOrProposal(.allowRule(rule: ruleID.rawValue, reason: reason), proposeOnly: propose),
+            write: { authority in
+                try AllowlistCLI.store(home: home).add(
+                    AllowlistEntry(selector: .rule(ruleID), reason: reason, addedAt: world.now),
+                    tty: world.terminal, by: authority)
+                return Reply("added \(DisplayedText.field(ruleID.rawValue))\n")
+            })
     }
 }
 
-struct AllowlistAddCommand: AsyncParsableCommand {
+struct AllowlistAddCommand: AllowlistChange {
     static let configuration = CommandConfiguration(
         commandName: "add-command",
         abstract: "Add an exact-command exception."
@@ -135,41 +144,26 @@ struct AllowlistAddCommand: AsyncParsableCommand {
     @OptionGroup
     var format: FormatFlags
 
-    func run() async throws {
-        try layer.refuseUnsupported()
-        let ctx = CommandContext.current(command: "allowlist", format: format)
-        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.isEmpty == false else {
-            try ctx.failError("reason required", exitCode: ExitStatus.usage.rawValue)
-        }
-        let route = try await LoosenRoute.ownerOrProposal(
-            .allowCommand(command: command, reason: trimmed),
-            summary: "add allowlist exception for an exact command", sheet: "let one exact command run (allowlist)",
-            propose: propose)
-        guard case .owner(let approval) = consume route else { return }
+    func change(home: HomeDirectory, world: World) throws(Stop) -> GateChange {
+        let reason = try required(reason)
         let shell = ShellCommand(rawValue: command)
-        let matchingView = EvaluationWorld.matchingView(of: shell)
-        let entry = AllowlistEntry(
-            selector: .exactCommand(matchingView),
-            reason: trimmed,
-            addedAt: Date(),
-            maskedPayloadDigest: maskedPayloadContentDigest(Normalize.maskedSegments(of: shell)),
-            invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell))
-        )
-        do {
-            try AllowlistCLI.store(home: try ctx.requireHome()).add(entry, tty: ctx.tty, by: .owner(approval))
-            ctx.writeStdout("added exact command\n")
-        } catch OwnerConfigWriteError.unreadable {
-            try ctx.failError("invalid allowlist.toml", exitCode: 2)
-        } catch OwnerConfigWriteError.unwritable {
-            try ctx.failError("could not write allowlist.toml")
-        } catch {
-            try ctx.failOwnerGate(error, command: "allowlist add-command", subject: .allowlistEntry)
-        }
+        return GateChange(
+            summary: "add allowlist exception for an exact command", sheet: "let one exact command run (allowlist)",
+            asks: .ownerOrProposal(.allowCommand(command: command, reason: reason), proposeOnly: propose),
+            write: { authority in
+                let entry = AllowlistEntry(
+                    selector: .exactCommand(EvaluationWorld.matchingView(of: shell)),
+                    reason: reason,
+                    addedAt: world.now,
+                    maskedPayloadDigest: maskedPayloadContentDigest(Normalize.maskedSegments(of: shell)),
+                    invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell)))
+                try AllowlistCLI.store(home: home).add(entry, tty: world.terminal, by: authority)
+                return Reply("added exact command\n")
+            })
     }
 }
 
-struct AllowlistRemove: AsyncParsableCommand {
+struct AllowlistRemove: AllowlistChange {
     static let configuration = CommandConfiguration(
         commandName: "remove",
         abstract: "Remove a user-layer exception."
@@ -184,32 +178,23 @@ struct AllowlistRemove: AsyncParsableCommand {
     @OptionGroup
     var format: FormatFlags
 
-    func run() async throws {
-        try layer.refuseUnsupported()
-        // Removing an exception only makes rv stricter: no owner check
-        // (Chris, 19 Dec: no Touch ID unless it protects something).
-        let ctx = CommandContext.current(command: "allowlist", format: format)
-        do {
-            let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalized = EvaluationWorld.matchingView(of: ShellCommand(rawValue: trimmed)).rawValue
-            let removed = try AllowlistCLI.store(home: try ctx.requireHome()).remove(
-                matching: trimmed,
-                tty: ctx.tty,
-                exactCommandAliases: normalized == trimmed ? [] : [normalized],
-                by: .tightening("allowlist exception removed")
-            )
-            ctx.writeStdout("removed \(removed)\n")
-        } catch OwnerConfigWriteError.unreadable {
-            try ctx.failError("invalid allowlist.toml", exitCode: 2)
-        } catch OwnerConfigWriteError.unwritable {
-            try ctx.failError("could not write allowlist.toml")
-        } catch {
-            try ctx.failOwnerGate(error, command: "allowlist remove", subject: .allowlistEntry)
-        }
+    /// Removing an exception only makes rv stricter: no owner check
+    /// (Chris, 19 Dec: no Touch ID unless it protects something).
+    func change(home: HomeDirectory, world: World) throws(Stop) -> GateChange {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = EvaluationWorld.matchingView(of: ShellCommand(rawValue: trimmed)).rawValue
+        return GateChange(
+            summary: "remove an allowlist exception", asks: .nobody(tightening: "allowlist exception removed"),
+            write: { authority in
+                let removed = try AllowlistCLI.store(home: home).remove(
+                    matching: trimmed, tty: world.terminal,
+                    exactCommandAliases: normalized == trimmed ? [] : [normalized], by: authority)
+                return Reply("removed \(removed)\n")
+            })
     }
 }
 
-struct AllowlistList: AsyncParsableCommand {
+struct AllowlistList: ReadCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
         abstract: "List user-layer allowlist rows."
@@ -218,63 +203,46 @@ struct AllowlistList: AsyncParsableCommand {
     @OptionGroup
     var format: FormatFlags
 
-    func run() async throws {
-        let ctx = CommandContext.current(command: "allowlist", format: format)
-        let now = Date()
-        switch AllowlistCLI.store(home: try ctx.requireHome()).loadForValidate(
-            workspacePath: CLIProcess.workspacePath()
-        ) {
-        case .missing, .symlinkIntoWorkspace:
-            if ctx.explicitRobot {
-                let document = RobotDocument.allowlistList([])
-                ctx.writeStdout(try document.render() + "\n")
-            } else {
-                ctx.writeStdout("no allowlist rows\n")
-            }
-        case .invalid:
-            try ctx.failError("invalid allowlist.toml", exitCode: 2)
-        case .ok(let entries):
-            if ctx.explicitRobot {
-                let document = RobotDocument.allowlistList(allowlistRobotRows(from: entries, now: now))
-                ctx.writeStdout(try document.render() + "\n")
-            } else {
-                if entries.isEmpty {
-                    ctx.writeStdout("no allowlist rows\n")
-                    return
-                }
-                for entry in entries {
-                    let mark = entry.isActive(at: now) ? "" : " (expired)"
-                    switch entry.selector {
-                    case .rule(let ruleID):
-                        ctx.writeStdout("rule \(DisplayedText.field(ruleID.rawValue)) — \(DisplayedText.field(entry.reason))\(mark)\n")
-                    case .exactCommand(let command):
-                        let scope = entry.repo.map { " in \(DisplayedText.field($0))" } ?? ""
-                        ctx.writeStdout("exact \(DisplayedText.field(command.rawValue))\(scope) — \(DisplayedText.field(entry.reason))\(mark)\n")
-                    }
-                }
-            }
+    func answer(in world: World) throws(Stop) -> Reply {
+        let entries: [AllowlistEntry]
+        switch AllowlistCLI.store(home: try world.requireHome()).loadForValidate(workspacePath: world.workspace) {
+        case .missing, .symlinkIntoWorkspace: entries = []
+        case .invalid: throw AllowlistCLI.invalid
+        case .ok(let stored): entries = stored
+        }
+        let now = world.now
+        if format.json || format.robot {
+            return try Reply(.allowlistList(allowlistRobotRows(from: entries, now: now)))
+        }
+        guard entries.isEmpty == false else { return Reply("no allowlist rows\n") }
+        return Reply(entries.map { Self.row($0, now: now) }.joined())
+    }
+
+    static func row(_ entry: AllowlistEntry, now: Date) -> String {
+        let end = "\(DisplayedText.field(entry.reason))\(entry.isActive(at: now) ? "" : " (expired)")\n"
+        switch entry.selector {
+        case .rule(let ruleID):
+            return "rule \(DisplayedText.field(ruleID.rawValue)) — \(end)"
+        case .exactCommand(let command):
+            let scope = entry.repo.map { " in \(DisplayedText.field($0))" } ?? ""
+            return "exact \(DisplayedText.field(command.rawValue))\(scope) — \(end)"
         }
     }
 }
 
-struct AllowlistValidate: AsyncParsableCommand {
+struct AllowlistValidate: ReadCommand {
     static let configuration = CommandConfiguration(
         commandName: "validate",
         abstract: "Validate user allowlist.toml."
     )
 
-    func run() async throws {
-        switch AllowlistCLI.store(home: try CommandContext.requireHome(command: "allowlist")).loadForValidate(
-            workspacePath: CLIProcess.workspacePath()
-        ) {
-        case .missing:
-            CommandContext.writeStdout("allowlist: missing (ok)\n")
+    func answer(in world: World) throws(Stop) -> Reply {
+        switch AllowlistCLI.store(home: try world.requireHome()).loadForValidate(workspacePath: world.workspace) {
+        case .missing: return Reply("allowlist: missing (ok)\n")
         case .symlinkIntoWorkspace:
-            try CommandContext.failError("allowlist.toml resolves into the workspace", exitCode: 2)
-        case .invalid(let error):
-            try CommandContext.failError(String(describing: error), exitCode: 2)
-        case .ok:
-            CommandContext.writeStdout("allowlist: ok\n")
+            throw Stop("allowlist.toml resolves into the workspace", exit: ExitStatus.notFound.rawValue)
+        case .invalid(let error): throw Stop(String(describing: error), exit: ExitStatus.notFound.rawValue)
+        case .ok: return Reply("allowlist: ok\n")
         }
     }
 }
