@@ -79,6 +79,10 @@ actor BoxHolder {
     private var answers: [String: (at: Double, run: BoxMachine.TurnRun)] = [:]
     /// Turns running in the guest now: no rest pauses one midway.
     private var turnsRunning = 0
+    /// Runs admitted whose agent has not started yet: the VM never rests
+    /// under them (a pause between admission and exec failed the start
+    /// with "container must be running", qa-b9-codex 22-23 Dec 2026).
+    private var startsUnderway = 0
 
     init(options: BoxHoldOptions, done: OneShot) {
         self.options = options
@@ -147,6 +151,11 @@ actor BoxHolder {
             }
             let session = BoxSession(id: id, terminal: request.terminal, command: request.command, activity: activity)
             sessions[id] = session
+            // A start is activity: the quiet clock begins again, and no
+            // rest is decided until its agent runs.
+            activity.touch()
+            startsUnderway += 1
+            defer { startsUnderway -= 1 }
             owners[ObjectIdentifier(connection)] = id
             if action == .boot { bootsFor = id }
             // The seat is on the list from admission, before the VM boots:
@@ -202,6 +211,8 @@ actor BoxHolder {
                 configuration.stdin = BoxSessionInput(session: session)
                 configuration.stdout = BoxSessionOutput(session: session, stderr: false)
                 if !request.terminal { configuration.stderr = BoxSessionOutput(session: session, stderr: true) }
+                // Joined to a VM that was resting: it runs again first.
+                await awake()
                 let process = try await booted.container.exec(
                     "rv-\(request.agent)-\(id)-\(UInt32.random(in: 0...UInt32.max))", configuration: configuration)
                 // The run writes its handshake on `started` and answers
@@ -790,7 +801,7 @@ actor BoxHolder {
         }
         guard rest == .awake, self.machine === machine else { return }
         let now = activity.now
-        if turnsRunning > 0 {
+        if turnsRunning > 0 || startsUnderway > 0 {
             scheduleReading()
             return
         }
