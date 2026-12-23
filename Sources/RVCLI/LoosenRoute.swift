@@ -49,15 +49,28 @@ enum LoosenRoute {
     /// stdin and stdout are a terminal and this is not CI: the only place
     /// rv asks the owner directly. An agent's pseudo-terminal still meets
     /// rvd's own owner check there, as before.
-    static func isOwnerTerminal() -> Bool {
-        let ci = CLIProcess.environment()["CI"].map { $0.isEmpty == false && $0 != "0" && $0 != "false" } ?? false
-        return allowsInteractiveAllowOnce(
-            TTYCapability(stdinIsTTY: CLIProcess.stdinIsTTY(), stdoutIsTTY: CLIProcess.stdoutIsTTY(), ci: ci))
+    static func isOwnerTerminal() -> Bool { allowsInteractiveAllowOnce(.current()) }
+
+    /// `file`, printing what happened. Throws `ExitCode` when rvd did not
+    /// take it.
+    static func propose(_ change: PolicyLoosen) async throws -> ProposalItem {
+        do {
+            let filed = try await file(change)
+            CommandContext.writeStdout(Reply(filed: filed).text)
+            return filed.item
+        } catch {
+            try error.end()
+        }
     }
 
-    /// Files `change` and prints what happened. Throws `ExitCode` when rvd
-    /// did not take it.
-    static func propose(_ change: PolicyLoosen) async throws -> ProposalItem {
+    /// A proposal rvd holds. `created` false: it already held this one.
+    struct Filed {
+        var item: ProposalItem
+        var created: Bool
+    }
+
+    /// Files `change` with rvd, for the owner to decide later.
+    static func file(_ change: PolicyLoosen) async throws(Stop) -> Filed {
         let params = ProposeLoosenParams(
             change: change, from: proposer(), cwd: ProposalText.home(CLIProcess.workspacePath()),
             clientSemver: ProtocolVersion.serviceSemver)
@@ -65,27 +78,27 @@ enum LoosenRoute {
         let reply: ProposeLoosenReply
         switch answer {
         case .success(let value): reply = value
-        case .failure: try refuse("rvd is not reachable to save it as a proposal")
+        case .failure: throw refusal("rvd is not reachable to save it as a proposal")
         }
         switch reply.outcome {
         case .filed:
-            guard let item = reply.proposal else { try refuse("rvd did not return the proposal") }
-            CommandContext.writeStdout(ProposalText.filed(item, created: reply.created))
-            return item
+            guard let item = reply.proposal else { throw refusal("rvd did not return the proposal") }
+            return Filed(item: item, created: reply.created)
         case .invalid:
-            try CommandContext.failError(
-                "\(DisplayedText.field(reply.problem ?? "rvd refused this change")); nothing was sent", exitCode: 2)
+            throw Stop(
+                "\(DisplayedText.field(reply.problem ?? "rvd refused this change")); nothing was sent",
+                exit: ExitStatus.notFound.rawValue)
         case .full:
-            try refuse("\(LoosenProposalLedger.maxPending) proposals already wait for \(ProposalText.ownerName)")
+            throw refusal("\(LoosenProposalLedger.maxPending) proposals already wait for \(ProposalText.ownerName)")
         case .unavailable:
-            try refuse("rvd could not save the proposal")
+            throw refusal("rvd could not save the proposal")
         }
     }
 
-    private static func refuse(_ why: String) throws -> Never {
-        try CommandContext.failError(
+    private static func refusal(_ why: String) -> Stop {
+        Stop(
             "this makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal",
-            detail: ["\(why). Nothing changed"], exitCode: OwnerConfirmation.refusalExitCode)
+            why: ["\(why). Nothing changed"], reason: .needsOwner)
     }
 
     /// rvd, or the test context's stand-in. An installed context without
@@ -105,6 +118,12 @@ enum LoosenRoute {
         if environment["CODEX_SANDBOX"] != nil || environment["CODEX_MANAGED_BY_NPM"] != nil { return "codex" }
         if environment["OPENCODE"] != nil { return "opencode" }
         return nil
+    }
+}
+
+extension Reply {
+    init(filed: LoosenRoute.Filed) {
+        self.init(ProposalText.filed(filed.item, created: filed.created))
     }
 }
 
