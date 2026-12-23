@@ -103,22 +103,8 @@ func diskImageSameDevice(_ lhs: String, _ rhs: String) -> Bool {
     return left == right
 }
 
-/// An empty `hdiutil info`, or a mount point hdiutil does not report, is
-/// not proof the disk is gone. `nil` keeps `diskImageCanStillAppear` true.
-/// A non-empty listing that omits an image path is the only false result.
-/// The same image under `/var` and `/private/var` is still listed.
-func diskImageInfoListingShowsImage(
-    parsedImageCount: Int,
-    identity: String,
-    imagePaths: [String],
-    mountPoints: [String] = []
-) -> Bool? {
-    if parsedImageCount == 0 { return nil }
-    let isImage = identity.contains("rv-inode-") && identity.hasSuffix(".sparseimage")
-    if isImage {
-        return imagePaths.contains { diskImageSamePath($0, identity) }
-    }
-    if mountPoints.contains(where: { diskImageSamePath($0, identity) }) { return true }
-    if imagePaths.contains(where: { diskImageSamePath($0, identity) }) { return true }
-    return nil
+/// An image file rv made, by name. Anything else a hold waits for is a mount
+/// point.
+func diskImageIsWorkspaceImage(_ path: String) -> Bool {
+    path.contains("rv-inode-") && path.hasSuffix(".sparseimage")
 }

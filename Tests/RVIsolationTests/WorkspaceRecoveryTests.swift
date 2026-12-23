@@ -39,7 +39,7 @@ struct WorkspaceRecoveryTests {
         }
         #expect(read.tornTrailing)
         #expect(read.records.contains { $0.workspace == id && $0.kind == .created })
-        let assessment = WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime)
+        let assessment = WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life)
         #expect(assessment != .clean)
     }
 
@@ -48,7 +48,7 @@ struct WorkspaceRecoveryTests {
         defer { tree.tearDown() }
         let logs = RecoveryLogs(tree: tree)
         try Data("{\"torn\"".utf8).write(to: logs.life)
-        let assessment = WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime)
+        let assessment = WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life)
         guard case .blocked(let block) = assessment else {
             Issue.record("a torn log must not look clean, got \(assessment)")
             return
@@ -67,7 +67,7 @@ struct WorkspaceRecoveryTests {
         #expect(succeeded(WorkspaceLifecycleLog.append(sampleRecord(kind: .created, id: id, path: path, at: 10), to: logs.life)))
         #expect(succeeded(WorkspaceLifecycleLog.append(sampleRecord(kind: .closed, id: id, path: path, at: 11), to: logs.life)))
         try appendRaw("{\"next\"", to: logs.life)
-        let assessment = WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime)
+        let assessment = WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life)
         guard case .blocked(let block) = assessment else {
             Issue.record("torn tail after close must not look clean, got \(assessment)")
             return
@@ -1020,7 +1020,7 @@ struct WorkspaceLifecycleCompactionTests {
         let before = try Data(contentsOf: logs.life)
         #expect(WorkspaceLifecycleLog.compactIfNeeded(at: logs.life, thresholdBytes: 1) == .skippedNothingDead)
         #expect(try Data(contentsOf: logs.life) == before)
-        let assessment = WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime)
+        let assessment = WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life)
         guard case .blocked(let block) = assessment else {
             Issue.record("closed-without-created must stay visible, got \(assessment)")
             return
@@ -1065,14 +1065,14 @@ struct WorkspaceLifecycleCompactionTests {
         let openID = UUID()
         #expect(succeeded(WorkspaceLifecycleLog.append(sampleRecord(kind: .created, id: openID, path: path, at: 12), to: logs.life)))
         let directory = try workspace(tree)
-        let beforeAssess = WorkspaceRecovery.assess(directory, lifecycleLog: logs.life, runtimeLog: logs.runtime)
+        let beforeAssess = WorkspaceRecovery.assess(directory, lifecycleLog: logs.life)
         #expect(beforeAssess != .clean)
         let beforeCreated = WorkspaceLifecycleLog.records(at: logs.life).last {
             $0.workspace == openID && $0.kind == .created
         }
         #expect(beforeCreated != nil)
         #expect(WorkspaceLifecycleLog.compactIfNeeded(at: logs.life, thresholdBytes: 1) == .compacted(dropped: 2, kept: 1))
-        #expect(WorkspaceRecovery.assess(directory, lifecycleLog: logs.life, runtimeLog: logs.runtime) == beforeAssess)
+        #expect(WorkspaceRecovery.assess(directory, lifecycleLog: logs.life) == beforeAssess)
         #expect(
             WorkspaceLifecycleLog.records(at: logs.life).last {
                 $0.workspace == openID && $0.kind == .created
@@ -1104,7 +1104,7 @@ struct WorkspaceLifecycleCompactionTests {
         let opened = try openWorkspace(tree, logs: logs)
         #expect(succeeded(opened.supervisor.close()))
         #expect(try logSize(logs.life) < 100_000)
-        #expect(WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime) == .clean)
+        #expect(WorkspaceRecovery.assess(try workspace(tree), lifecycleLog: logs.life) == .clean)
     }
 }
 #endif

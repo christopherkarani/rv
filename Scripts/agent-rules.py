@@ -1763,6 +1763,45 @@ def check_long_signatures(rebaseline: bool) -> list[str]:
     return errs + [LONG_SIGNATURES_HELP] if errs else []
 
 
+# ─── ignored-params: a parameter decides something or is not there ──────────
+#
+# `_ = image` in a body says the caller's argument does nothing, while the
+# signature says it does. The disk-image cancel rules had five, and a retry
+# that could never run hid behind one. Counts a name the body uses nowhere
+# else. A body with `#if` is left alone: the other platform's branch uses the
+# parameter.
+
+IGNORED_PARAMS_HELP = """
+  a function throws a parameter away with `_ = name`; remove it, or leave it unnamed when a signature is fixed:
+    bad:  func target(image: String, stdout: String) -> String? { _ = image; return device(in: stdout) }
+    good: func target(stdout: String) -> String? { device(in: stdout) }
+    good: func mayContinue(_: CopyClockPoint) -> Bool { clockAllowsCopy() }"""
+
+
+# `_ = name` as a whole statement: not `_ = items` with `.map { … }` below it.
+IGNORED_NAME = re.compile(r"(?:^|[;{:])[ \t]*_[ \t]*=[ \t]*(\w+)[ \t]*(?=[;}]|\n(?!\s*[.?!&|+*/<>=-])|\Z)", re.M)
+
+
+def ignored_parameters(code: str) -> int:
+    found = 0
+    for _, parameters, _, body, _ in swift_functions(code):
+        if "#if" not in body:
+            names = {name for name, _ in parameters}
+            for m in IGNORED_NAME.finditer(body):
+                name = m.group(1)
+                found += name in names and len(re.findall(rf"\b{name}\b", body)) == 1
+    return found
+
+
+def check_ignored_params() -> list[str]:
+    errs = []
+    for p in swift_files(SOURCES / "RVIsolation"):
+        n = ignored_parameters(_code_only(p.read_text(encoding="utf-8", errors="replace")))
+        if n:
+            errs.append(f"{rel(p)}: {n} parameter{'s' if n > 1 else ''} thrown away with `_ = name`")
+    return errs + [IGNORED_PARAMS_HELP] if errs else []
+
+
 # ─── cli-style: the one look (docs/cli-style.md) ─────────────────────────────
 #
 # Per file and kind; a file not in the baseline must have none. Counts only go
@@ -2060,6 +2099,7 @@ CHECKS = {
     "stringly-id": check_stringly_id,
     "flag-soup": check_flag_soup,
     "long-signatures": check_long_signatures,
+    "ignored-params": lambda _rebaseline: check_ignored_params(),
     "cli-style": check_cli_style,
     "no-rank-int": check_no_rank_int,
     "error-description": check_error_description,

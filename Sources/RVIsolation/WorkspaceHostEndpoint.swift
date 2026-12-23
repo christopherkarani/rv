@@ -265,8 +265,7 @@ enum WorkspaceDiscovery {
             return .blocked(WorkspaceRecoveryBlock(workspace: nil, reason: .corrupt))
         }
         let life = WorkspaceHostLocation.lifecycleLog(in: configurationDirectory)
-        let runtime = WorkspaceHostLocation.runtimeLog(in: configurationDirectory)
-        let assessment = WorkspaceRecovery.assess(directory, lifecycleLog: life, runtimeLog: runtime)
+        let assessment = WorkspaceRecovery.assess(directory, lifecycleLog: life)
         switch assessment {
         case .clean:
             return .absent
