@@ -261,7 +261,10 @@ private func proposedPinBehindPackDeny(
 /// command, over each top-level piece of the raw text on its own: the
 /// secret-scan view unmasks a search command's quoted operands only when
 /// it leads the command (`find ~ -name "id_*" -exec cat {} +` hits alone,
-/// not after `git reset --hard;`).
+/// not after `git reset --hard;`). A data heredoc's body is no piece: the
+/// text `cat > x.sh <<'E'` writes is the file's content, as the matching
+/// view reads it (`maskNonExecutingHeredocBodies`); a body the command
+/// runs (`sh <<E`, `bash x.sh` later) stays and is split like the rest.
 private func secretBehind(
     _ result: EvaluationResult, command: ShellCommand, singleSegment: Bool, secretPaths: SecretPathDecider,
     memo: inout EvaluationMemo
@@ -270,7 +273,8 @@ private func secretBehind(
         EvaluationResult(outcome: .plain, matchingView: result.matchingView), command: command, memo: &memo)
     if case .deny = whole.outcome { return whole }
     guard singleSegment == false else { return whole }
-    for piece in splitTopLevel(command.rawValue) where piece != command.rawValue {
+    let pieces = command.rawValue.contains("<<") ? maskNonExecutingHeredocBodies(command.rawValue) : command.rawValue
+    for piece in splitTopLevel(pieces) where piece != command.rawValue && piece != pieces {
         let pieceCommand = ShellCommand(rawValue: piece)
         let folded = secretPaths.fold(
             EvaluationResult(outcome: .plain, matchingView: memo.matchingView(pieceCommand)),

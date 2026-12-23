@@ -198,10 +198,14 @@ struct HookDeadlineTests {
         let body: [String: Any] = ["toolName": "bash", "cwd": "/tmp/ws", "sessionId": "s", "input": ["command": command]]
         let stdin = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
         let start = ContinuousClock.now
-        let wire = await env.runtime.dispatch(
-            IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: stdin))),
-            context: peerHookContext(), receivedAt: start)
-        #expect(start.duration(to: .now) < budget + .seconds(3))
+        // Served as rvd's transports serve a frame: on its own lane.
+        let runtime = env.runtime
+        let (wire, answeredAt) = await servedOnALane {
+            await runtime.dispatch(
+                IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: stdin))),
+                context: peerHookContext(), receivedAt: start)
+        }
+        #expect(start.duration(to: answeredAt) < budget + .seconds(3))
         guard case .hookEvaluate(let reply) = wire.result else {
             Issue.record("expected hookEvaluate, got \(wire.result)")
             return
@@ -211,23 +215,89 @@ struct HookDeadlineTests {
         #expect(reply.stdout.contains(lateReadWords))
     }
 
-    /// `HookDoor.firstOf`: the evaluation's answer when it comes first,
-    /// nil once the deadline does.
-    @Test func theReplyRaceTakesTheFirstAnswer() async {
-        let fast = Task { HookWire(stdout: "fast", exitCode: 0, stderr: "") }
-        let won = await HookDoor.firstOf(fast, orDeadline: .now + .seconds(5)) {
-            try await Task.sleep(until: $0, clock: .continuous)
+    /// The door's race, with no wall clock (the alarm is injected): the
+    /// evaluation's wire when it answers first, the late-read stop when the
+    /// alarm fires while it is still reading.
+    @Test func theReplyRaceTakesTheFirstAnswer() async throws {
+        let quiet = SlowHookLog(write: { _ in })
+        let won = try await HookDoor.run(
+            host: .pi, stdin: Self.askStdin,
+            world: hookWorld(evaluate: { _, _ in EvaluationResult(outcome: .plain) }),
+            deadline: HookDeadline(), slowLog: quiet, replyAlarm: { _, _ in })
+        #expect(won.stdout.contains(lateReadWords) == false)
+
+        // Due now, but its clock reads past due only once the evaluation
+        // has begun; the alarm fires then, while it is still reading.
+        let start = ContinuousClock.now
+        let passed = Mutex(false)
+        let deadline = HookDeadline(
+            expiresAt: start, now: { passed.withLock { $0 } ? start + .seconds(1) : start - .seconds(1) })
+        let reading = Mutex<(@Sendable () -> Void)?>(nil)
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let lost = try await HookDoor.run(
+            host: .pi, stdin: Self.askStdin,
+            world: hookWorld(evaluate: { _, _ in
+                passed.withLock { $0 = true }
+                reading.withLock { $0 }?()
+                for await _ in gate { break }
+                return EvaluationResult(outcome: .plain)
+            }),
+            deadline: deadline, slowLog: quiet,
+            replyAlarm: { _, fire in
+                // Fires at once if the evaluation already began, else when it does.
+                let now: Bool = reading.withLock { slot in
+                    if passed.withLock({ $0 }) { return true }
+                    slot = fire
+                    return false
+                }
+                if now { fire() }
+            })
+        #expect(lost.stdout.contains(lateReadWords))
+        #expect(deadline.hasTripped)
+        open.finish()
+    }
+
+    /// Build 36 CI: with the cooperative pool busy, the evaluation's task
+    /// waited seconds to start and the client's timeout answered a cheap
+    /// command. With every pool thread held, the door still answers in
+    /// time: neither the door, its evaluation nor its deadline stop waits
+    /// for the pool.
+    @Test func theDoorAnswersWhileThePoolIsHeld() async throws {
+        let held = Mutex(0)
+        let released = Mutex(false)
+        defer { released.withLock { $0 = true } }
+        let width = ProcessInfo.processInfo.activeProcessorCount
+        for _ in 0..<width {
+            Task.detached {
+                held.withLock { $0 += 1 }
+                // Blocks this pool thread until the door has answered.
+                while released.withLock({ $0 }) == false { usleep(1_000) }
+            }
         }
-        #expect(won?.stdout == "fast")
-        let slow = Task {
-            try? await Task.sleep(for: .seconds(5))
-            return HookWire(stdout: "slow", exitCode: 0, stderr: "")
-        }
-        let lost = await HookDoor.firstOf(slow, orDeadline: .now + .milliseconds(50)) {
-            try await Task.sleep(until: $0, clock: .continuous)
-        }
-        #expect(lost == nil)
-        slow.cancel()
+        // This test's own thread is one more pool thread, held below too.
+        let holdBy = ContinuousClock.now + .seconds(5)
+        while held.withLock({ $0 }) < width - 1, ContinuousClock.now < holdBy { usleep(1_000) }
+
+        let answer = Mutex<HookEvaluateReply?>(nil)
+        let budget: Duration = .seconds(2)
+        let deadline = HookDeadline(receivedAt: .now, budget: budget)
+        // From a plain thread, as the transports serve.
+        Thread {
+            Task(executorPreference: HookLane("rv.test.serve")) {
+                let reply = try? await HookDoor.run(
+                    host: .pi, stdin: Self.askStdin,
+                    world: hookWorld(evaluate: { _, _ in EvaluationResult(outcome: .plain) }),
+                    deadline: deadline)
+                answer.withLock { $0 = reply }
+            }
+        }.start()
+        let waitBy = deadline.expiresAt
+        while answer.withLock({ $0 }) == nil, ContinuousClock.now < waitBy { usleep(1_000) }
+        let reply = answer.withLock { $0 }
+        released.withLock { $0 = true }
+        let stdout = try #require(reply, "no answer within the \(budget) budget with the pool held").stdout
+        #expect(stdout.contains(lateReadWords) == false)
+        #expect(stdout.contains(HookDoor.timeoutReason) == false)
     }
 
     /// The budget runs out after the pre-spend check but before the spend:

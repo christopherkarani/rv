@@ -140,7 +140,7 @@ extension SecretPathGuard {
                       .contains(where: { "`()<>".contains($0) }) == false,
                   let range = boundedRange(of: segment, in: blanked),
                   standsOutsideSubstitution(blanked[..<range.lowerBound]) || atTop.begins(segment),
-                  pipesOnlyToTextFilter(blanked[range.upperBound...]),
+                  pipesOnlyToTextFilter(blanked[range.upperBound...], before: blanked[..<range.lowerBound]),
                   writesNoOutput(blanked[range.lowerBound...])
             else { continue }
             // jq loads modules from its library path (`-L ~/.config`,

@@ -19,7 +19,9 @@ import RVUndo
 ///   `protected-path-mutation`, `remote-branch-mutation`), and
 ///   `out-of-repo-write` / `unresolved-path` only onto a kept place
 ///   (`isKeptPlace`: `/`, home or a folder above it or the repository,
-///   home's dotfiles and dot-folders, LaunchAgents, system folders, disks);
+///   home's dotfiles and dot-folders, LaunchAgents, system folders, disks),
+///   or a delete or move of a system temp root or every entry in one
+///   (`/tmp/*`, macOS's `/var/folders/<a>/<b>/T`);
 /// - a disk wipe or root delete (`ObserveCatastrophe`);
 /// - a plain, readable `rv` command that weakens rv (`weakensPlainly`), and
 ///   stopping rvd by hand (`RVDStopGuard`) in a command that runs;
@@ -100,7 +102,10 @@ enum HostStopList {
         case .indeterminate(let reason):
             switch reason {
             case .selfProtection:
+                // A plain rv command, or rv's words fed to a shell reading
+                // stdin (`echo rv auth github logout | sh`), stop.
                 return weakensPlainly(part, writtenIn: reader.command ?? part)
+                    || SelfProtectionGuard.feedsShellOnStdin(ShellCommand(rawValue: part))
             // Package scripts rv cannot see (`npm init -y && npm install x`:
             // the install reads a manifest the init writes) run and are
             // logged; Chris, 22 Dec 2026 ("Run it and log it"). A readable
@@ -359,9 +364,7 @@ enum HostStopList {
     /// kept place. A target rv cannot place (`$X`, a glob) is text it
     /// cannot read: it runs.
     static func writesKeptPlace(_ verdict: EvaluationResult, part: String, reader: Reader) -> Bool {
-        if let action = verdict.analysis.filesystemAction {
-            return changed(action).contains { isKeptPlace($0, reader: reader) }
-        }
+        if let action = verdict.analysis.filesystemAction { return landsKeptPlace(action, reader: reader) }
         return writesKeptPlace(command: ShellCommand(rawValue: part), reader: reader)
     }
 
@@ -374,7 +377,34 @@ enum HostStopList {
             repositoryRoot: FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue),
             homeDirectory: reader.home)
         return directoryTrackedFilesystemActions(command, context: context)
-            .contains { changed($0).contains { isKeptPlace($0, reader: reader) } }
+            .contains { landsKeptPlace($0, reader: reader) }
+    }
+
+    /// Whether `action` writes, deletes or moves a kept place, or removes a
+    /// system temp root or every entry in one (`/tmp`, `/tmp/*`, macOS's
+    /// `/var/folders/<a>/<b>/T/`): every scratch file on the machine. A copy
+    /// or write into a temp root (`cp f /tmp/`) lands below it and runs.
+    private static func landsKeptPlace(_ action: FilesystemAction, reader: Reader) -> Bool {
+        if changed(action).contains(where: { isKeptPlace($0, reader: reader) }) { return true }
+        return removed(action).contains { removesTemporaryRoot($0) }
+    }
+
+    private static func removed(_ action: FilesystemAction) -> [FilesystemTarget] {
+        switch action {
+        case .delete: action.targets
+        case .move(let sources, _): sources
+        case .read, .overwrite, .create, .chmod: []
+        }
+    }
+
+    /// `target` is a system temp root (`LeanStops.isTemporaryRoot`), as
+    /// written or where it lands, or a glob of its entries
+    /// (`globsTemporaryRoot`).
+    private static func removesTemporaryRoot(_ target: FilesystemTarget) -> Bool {
+        let spellings = [target.canonical, target.apparent].filter { $0.hasPrefix("/") }
+        if spellings.contains(where: globsTemporaryRoot) { return true }
+        let placed = spellings.map(LexicalPath.normalized)
+        return (placed + placed.compactMap(followed)).contains(where: LeanStops.isTemporaryRoot)
     }
 
     private static func changed(_ action: FilesystemAction) -> [FilesystemTarget] {
@@ -403,6 +433,18 @@ enum HostStopList {
         // A file with another name (a hard link) may be a repository's file
         // or a kept one: rv cannot tell where else the write lands.
         return reached.contains { isKeptPlace($0, home: reader.home, cwd: reader.cwd) || hasOtherNames($0) }
+    }
+
+    /// Whether `path` is a glob in its last name only, directly in a system
+    /// temp root (`/tmp/*`, `/private/tmp/.*`, `/var/folders/ab/cd/T/*`).
+    private static func globsTemporaryRoot(_ path: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        let last = PathText.lastComponent(path)
+        let parent = PathText.deletingLastComponent(path)
+        guard last.contains(where: { "*?[".contains($0) }),
+              parent.contains(where: { "$`*?[{".contains($0) }) == false
+        else { return false }
+        return LeanStops.isTemporaryRoot(LexicalPath.normalized(parent))
     }
 
     /// Home settings, keys and startup places, as a path below home spells

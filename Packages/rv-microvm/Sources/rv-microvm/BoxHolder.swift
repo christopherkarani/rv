@@ -534,6 +534,7 @@ actor BoxHolder {
                 // it was made with; the VM's disk has all it holds.
                 unlink(layout.homecomingArchive)
                 booted.ports.onNote { [weak self] line in Task { await self?.noteAll(line) } }
+                booted.ports.onChange { [weak self] in Task { await self?.writeRoster() } }
                 core.ready(now: now)
                 bootedAt = activity.now
                 peakAnon = 0
@@ -601,7 +602,8 @@ actor BoxHolder {
         var since: Double?
         if case .resting(let at) = rest { since = at }
         let roster = BoxSeatRoster.of(
-            core, branches: seats.compactMapValues { $0.worktree?.branch }, holderPID: getpid(), restingSince: since)
+            core, branches: seats.compactMapValues { $0.worktree?.branch }, holderPID: getpid(), restingSince: since,
+            ports: machine?.ports.openPorts ?? [])
         guard let data = try? JSONEncoder().encode(roster) else { return }
         try? writeAtomically(String(decoding: data, as: UTF8.self), to: layout.seatRoster)
     }

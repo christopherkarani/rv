@@ -108,6 +108,10 @@ extension ShellPipeline {
         /// True when one of these readings is what the shell runs: only
         /// then may the filesystem reader's unnamed-head stop be lifted.
         var liftable: Bool
+        /// The shells may split the line differently than the parse
+        /// (`ShellSyntax.ParseResult.ambiguous`): no reading is sure to be
+        /// what runs.
+        var ambiguous = false
 
         /// Readings judged in full: what bash runs given a name the line
         /// or the person chose, the default IFS and the line's own
@@ -191,7 +195,7 @@ extension ShellPipeline {
             named: holdsHead ? spliced { _ in nil } : command,
             programs: unnamed ? dynamicHeadReadings.map { program in (program, spliced { _ in program }) } : [],
             emptied: emptied, defaults: defaulted(nil), shell: defaulted("bash"), splitOnIFS: ifs,
-            assigned: assigned, liftable: liftable && holdsHead)
+            assigned: assigned, liftable: liftable && holdsHead, ambiguous: parse.ambiguous)
     }
 
     /// Which of `count` heads to drop, per reading: every mix, or past
@@ -446,13 +450,23 @@ extension ShellPipeline {
 /// lean cut rules then see its dynamic heads and never cut a write they
 /// cannot name. A reading rv cannot read never hides one that denies, and
 /// carries its text for the lean list's scan.
+///
+/// `markingReading`: told each reading of a line the shells may split
+/// another way (`HeadReadings.ambiguous`, a syntax error such as python
+/// read as shell, `t=open("$F")`) before it is judged. Dropping a head of
+/// such a line makes the next word of its garbage a head, reading after
+/// reading (the hidden-command budget spent on one line); its readings are
+/// judged in full but their own heads are not read again
+/// (`judgingHiddenCommands`).
 func judgingDynamicHeads(
     _ written: EvaluationResult,
     command: ShellCommand,
+    markingReading: (String) -> Void = { _ in },
     judge: (ShellCommand) -> EvaluationResult
 ) -> EvaluationResult? {
     guard let readings = ShellPipeline.headReadings(of: command.rawValue) else { return nil }
     func judged(_ text: String) -> EvaluationResult {
+        if readings.ambiguous { markingReading(text) }
         var result = judge(ShellCommand(rawValue: text))
         result.judgedText = nil
         result.matchingView = written.matchingView

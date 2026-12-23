@@ -64,6 +64,30 @@ enum BoxImageAgain {
     }
     static let slowLaunchAfter = 8.0
 
+    /// Whether macOS shows a window asking for a password or a Keychain
+    /// answer now: its `SecurityAgent` runs only while one is up. The slow
+    /// row says "waiting on a Mac window?" only then (23 Dec 2026: Chris
+    /// saw it in yellow on every slow start with no window anywhere).
+    static func macWindowAsks() -> Bool {
+        #if os(macOS)
+        let estimate = proc_listallpids(nil, 0)
+        guard estimate > 0 else { return false }
+        var pids = [pid_t](repeating: 0, count: Int(estimate) + 64)
+        let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+        guard count > 0 else { return false }
+        var name = [CChar](repeating: 0, count: 64)
+        for pid in pids.prefix(min(Int(count), pids.count)) where pid > 1 {
+            guard proc_name(pid, &name, UInt32(name.count)) > 0 else { continue }
+            if String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) == "SecurityAgent" {
+                return true
+            }
+        }
+        return false
+        #else
+        return false
+        #endif
+    }
+
     /// The command that starts this box again: `rv claude`, or `rv box`.
     static func command(agent: String?, presentation: BoxPresentation) -> String {
         if case .frontDoor = presentation, let agent { return "rv \(agent)" }

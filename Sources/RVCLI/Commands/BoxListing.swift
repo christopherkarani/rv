@@ -53,6 +53,8 @@ struct BoxListing: Equatable, Sendable {
     var restingSince: Date? = nil
     /// Set for a `blocked` box.
     var block: Block? = nil
+    /// Box ports open on this Mac now (``BoxSeatRoster/openPorts``).
+    var ports: [Int] = []
 }
 
 /// An rv image mounted over a folder with no box behind it: a host died
@@ -133,9 +135,11 @@ enum BoxListRender {
         let agents: [BoxSeatRoster.Seat]
         /// The memory its micro-VM holds while still on; nil when off.
         var vmMemoryMiB: Int? = nil
+        /// Box ports open on this Mac (`http://localhost:<port>`).
+        var ports: [Int] = []
 
         enum CodingKeys: String, CodingKey {
-            case project, state, walls, agents
+            case project, state, walls, agents, ports
             case lastActive = "last_active"
             case vmMemoryMiB = "vm_memory_mib"
         }
@@ -150,6 +154,7 @@ enum BoxListRender {
             try container.encode(lastActive, forKey: .lastActive)
             if !agents.isEmpty { try container.encode(agents, forKey: .agents) }
             if let vmMemoryMiB { try container.encode(vmMemoryMiB, forKey: .vmMemoryMiB) }
+            if !ports.isEmpty { try container.encode(ports, forKey: .ports) }
         }
     }
 
@@ -187,7 +192,7 @@ enum BoxListRender {
         Document(
             boxes: boxes.sorted { $0.lastActive > $1.lastActive }.map {
                 Row(project: $0.project, state: $0.state, walls: $0.walls, lastActive: $0.lastActive, agents: $0.agents,
-                    vmMemoryMiB: BoxListRender.memoryMiB($0))
+                    vmMemoryMiB: BoxListRender.memoryMiB($0), ports: $0.ports)
             },
             stranded: stranded.sorted { $0.folder < $1.folder }.map {
                 StrandedRow(folder: $0.folder, device: $0.device, restoresOnStart: $0.restoresOnStart)

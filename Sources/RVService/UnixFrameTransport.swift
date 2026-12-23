@@ -293,7 +293,9 @@ public final class UnixEvaluateListener: Sendable {
             } else {
                 let gate = UnixReplyGate()
                 let accepted = handshakeOK
-                Task {
+                // On the request's own lane: a busy cooperative pool must
+                // not hold the reply past the hook's deadline (`HookLane`).
+                Task(executorPreference: HookLane("rv.serve")) {
                     let incoming = await runtime.handleIncoming(
                         body, handshakeOK: accepted, context: context,
                         sameUIDSocket: context.peer != nil, receivedAt: receivedAt)

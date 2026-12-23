@@ -37,6 +37,7 @@ public final class HookDeadline: Sendable {
     private struct State {
         var tripped = false
         var grantSpent = false
+        var cutShort = false
     }
 
     private let state = Mutex(State())
@@ -116,6 +117,13 @@ public final class HookDeadline: Sendable {
             return state.grantSpent == false
         }
     }
+
+    /// Notes that a step stopped reading the command at the deadline
+    /// (`HookCutoff`): the reply is then the late-read stop.
+    func markCutShort() { state.withLock { $0.cutShort = true } }
+
+    /// True once a step stopped reading at the deadline (`markCutShort`).
+    var wasCutShort: Bool { state.withLock { $0.cutShort } }
 
     /// The bound deadline's verdict; true when no hookEvaluate budget applies.
     static func permitsSideEffects() -> Bool {

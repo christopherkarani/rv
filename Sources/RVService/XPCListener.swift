@@ -224,7 +224,9 @@ final class XPCPeerSession: Sendable {
         }
         beginTransaction()
         let held = XPCHeld(event)
-        return Task {
+        // On the message's own lane: a busy cooperative pool must not hold
+        // a hook's reply past its deadline (`HookLane`).
+        return Task(executorPreference: HookLane("rv.xpc.serve")) {
             defer {
                 self.endTransaction()
                 self.watchdog.endRequest()

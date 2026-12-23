@@ -345,9 +345,14 @@ final class BoxClientSession: Sendable {
                     // The joining agent's start line reads as rv's own.
                     if BoxSeatLines.isStartLine(text) {
                         try? FileHandle.standardError.write(contentsOf: Data("\(text)\n".utf8))
-                    } else {
+                    } else if state.withLock({ $0.started }) == false {
                         say(text)
                     }
+                    // Once the agent runs, the screen is the agent's: a later
+                    // note (a box port opening, which the Mac's own Allow
+                    // window already announced and the browser opens) is not
+                    // written over it (23 Dec 2026: "rv-microvm: box port
+                    // 4173 is open" landed in OpenCode's input box).
                 case .refused(let line):
                     say(BoxGuestInitOutput.printable(String(decoding: line, as: UTF8.self), keepingNewlines: true))
                     giveUp()
