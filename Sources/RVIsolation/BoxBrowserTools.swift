@@ -115,7 +115,7 @@ extension BoxBrowser {
                 def take(**kind):
                     return self.web.ask("Page.captureScreenshot", dict(words, **kind), tab.session)["data"]
                 picture = take(format="jpeg", quality=80)
-                kept = "\nSaved as " + self.keep_picture(take(format="png")) if save else ""
+                kept = "\nCopy it into the project to keep it after the box closes. Saved as " + self.keep_picture(take(format="png")) if save else ""
                 self.row("screenshot", self.short(tab.address))
                 return {"content": [{"type": "text", "text": self.where(tab) + kept}, {"type": "image", "data": picture, "mimeType": "image/jpeg"}]}
 
