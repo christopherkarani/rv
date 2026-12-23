@@ -1735,6 +1735,34 @@ def check_flag_soup(rebaseline: bool) -> list[str]:
     return errs + [FLAG_SOUP_HELP] if errs else []
 
 
+# ─── long-signatures: a decided launch travels as one value ─────────────────
+#
+# A function with ten or more parameters is retyped at every caller, and its
+# optional ones let states exist that mean nothing (a prepared id and an
+# accepted id at once). Related facts belong in one type. Counts functions,
+# not initialisers: a value's own init lists its fields.
+
+LONG_SIGNATURE = 10
+LONG_SIGNATURES_HELP = """
+  a function takes 10 or more parameters; group the ones that travel together:
+    bad:  func spawn(_ request: …, preparedID: PreparedLaunchID? = nil, acceptedID: PreparedLaunchID? = nil,
+                     cwdVerification: …? = nil, timeoutSeconds: UInt64? = nil, …)
+    good: func spawn(_ spec: LaunchSpec, context: LaunchContext)
+  Example: LaunchSpec in Sources/RVIsolation/LaunchSpec.swift."""
+
+
+def check_long_signatures(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(SOURCES / "RVIsolation"):
+        code = _code_only(p.read_text(encoding="utf-8", errors="replace"))
+        n = sum(1 for _, parameters, _, _, _ in swift_functions(code) if len(parameters) >= LONG_SIGNATURE)
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("long-signatures", "functions with 10+ parameters per file (RVIsolation)",
+                   counts, 0, rebaseline, admit_new=False)
+    return errs + [LONG_SIGNATURES_HELP] if errs else []
+
+
 # ─── cli-style: the one look (docs/cli-style.md) ─────────────────────────────
 #
 # Per file and kind; a file not in the baseline must have none. Counts only go
@@ -1995,6 +2023,7 @@ CHECKS = {
     "one-test-rng": check_one_test_rng,
     "stringly-id": check_stringly_id,
     "flag-soup": check_flag_soup,
+    "long-signatures": check_long_signatures,
     "cli-style": check_cli_style,
     "no-rank-int": check_no_rank_int,
     "error-description": check_error_description,

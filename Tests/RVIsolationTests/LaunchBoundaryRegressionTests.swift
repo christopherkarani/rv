@@ -287,7 +287,8 @@ struct LaunchBoundaryRegressionTests {
         let workspace = try #require(posixRealpath(tree.workspaceURL.path))
         let request = try #require(IsolatedLaunchRequest(
             plan: tree.contained, command: command,
-            launch: .seatbelt(SeatbeltProfile(source: "(invalid-profile", workspacePath: workspace))
+            launch: .seatbelt(SeatbeltProfile(source: "(invalid-profile", workspacePath: workspace)
+                .denyingWorkspaceControlPaths())
         ))
         let log = tree.rootURL.appendingPathComponent("sessions.jsonl")
         let result = await runSeatbeltLaunchOffPool(request, host: nil, sessionStore: .file(log))

@@ -98,6 +98,7 @@ import Testing
     ).get()
     let command = try #require(IsolatedCommand(executable: "/bin/zsh"))
     let profile = SeatbeltProfile(source: "(version 1)\n(deny default)\n", workspacePath: "/workspace")
+        .denyingWorkspaceControlPaths()
     let request = try #require(IsolatedLaunchRequest(
         plan: plan, command: command, launch: .seatbelt(profile)
     ))

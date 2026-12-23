@@ -632,11 +632,8 @@ final class RuntimeAdmissionSession: Sendable {
         }
         if let parked = tryParkApproval(
             frame: frame, decision: decision, agentContext: agentContext, binding: binding) {
-            // The pending event is recorded exactly as the legacy path
-            // records it; the waiter's eventual answer records a second,
-            // outcome event. The deferred decision carries no wire
-            // response: `responseDeferred` says so.
-            configuration.evidence.record(parked.event)
+            // Its pending event is already on record. The deferred decision
+            // carries no wire response: `responseDeferred` says so.
             return parked
         }
         guard let allowed = decision.execute, binding?.phase == .active else {
@@ -733,6 +730,9 @@ final class RuntimeAdmissionSession: Sendable {
             backend.cancelApproval(created)
             return nil
         }
+        // Recorded as the legacy path does, and before the wait starts: an
+        // answer already there records its outcome at once, and comes second.
+        configuration.evidence.record(decision.event)
         let waiter = Task<Void, Never> { [weak self] in
             await self?.awaitParkedApproval(requestID: requestID)
         }
