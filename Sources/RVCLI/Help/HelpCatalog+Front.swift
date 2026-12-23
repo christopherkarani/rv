@@ -67,7 +67,7 @@ extension HelpCatalog {
             HelpSection(heading: "Run an agent", rows: [
                 HelpRow(name: "claude, codex, agy, pi, opencode", description: "An agent in its own box (macOS only)"),
                 HelpRow(name: "box, workspace, run", description: "The long spelling; the engine; placeholders"),
-                HelpRow(name: "browser", description: "The box's own browser: watch or share a login"),
+                HelpRow(name: "browser", description: "The box's own browser: watch, share a login"),
                 HelpRow(name: "review", description: "Opus 5.5 checks a box's finished code"),
             ]),
             HelpSection(heading: "See what happened", rows: [
