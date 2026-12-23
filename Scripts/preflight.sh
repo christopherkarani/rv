@@ -211,6 +211,7 @@ check_value_types() {
     | grep -v 'Sources/RVMCP/MCPApprovals.swift:[0-9]*:public final class MCPShownCodes: Sendable' \
     | grep -v 'Sources/RVIPC/LiveEventFeed.swift:[0-9]*:private final class LiveFeedOnce: Sendable' \
     | grep -vE 'Sources/RVDomain/SharedState.swift:[0-9]+:public final class (Locked|OneShot)<Value: Sendable>: Sendable \{' \
+    | grep -v 'Sources/rv-notice/main.swift:[0-9]*:final class Question: NSObject' \
     | grep -v 'Sources/rv-mcp-signal-probe/main.swift:.*final class Count' \
     | grep -v 'Sources/rv-mcp-probe/main.swift:.*final class GatewaySink: SecretResponseSink' \
     | grep -v 'Sources/RVMCP/CustodianSocketClient.swift:' \
