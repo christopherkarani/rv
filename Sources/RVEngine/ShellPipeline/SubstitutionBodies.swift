@@ -349,6 +349,9 @@ public func judgingHiddenCommands(
     // By the text's bytes: two spellings `String` calls equal can name two
     // files. A resolved spelling and the written text share most bodies.
     var known: [[UInt8]: EvaluationResult] = [:]
+    // Readings of a line the shells may split another way: their own
+    // heads are not read again (`judgingDynamicHeads`' `markingReading`).
+    var ambiguousReadings: Set<[UInt8]> = []
     func full(_ request: EvaluationRequest) -> EvaluationResult {
         func judge(_ inner: ShellCommand) -> EvaluationResult {
             let text = Array(inner.rawValue.utf8)
@@ -363,7 +366,10 @@ public func judgingHiddenCommands(
         let written = door(request)
         // A reading's own bodies and spellings are judged too
         // (`$SHELL -c 'echo "$(cp a /etc/x)"'` read as bash).
-        let headed = judgingDynamicHeads(written, command: request.command, judge: judge) ?? written
+        let headed = ambiguousReadings.contains(Array(request.command.rawValue.utf8)) ? written
+            : judgingDynamicHeads(written, command: request.command, markingReading: { reading in
+                ambiguousReadings.insert(Array(reading.utf8))
+            }, judge: judge) ?? written
         return judgingHiddenCommands(headed, command: request.command, judge: judge)
     }
     return full(request)
