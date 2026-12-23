@@ -143,12 +143,13 @@ public struct HostModeStore: Sendable {
     /// `rv observe on` (`since` set) or `rv observe off` (nil): every hook
     /// call runs and stops are logged as would-stops
     /// (`GuardConfig.observesAll`). On is recorded as a loosening, behind
-    /// the CLI's owner check; off tightens and needs no owner.
+    /// the CLI's owner check, its time stamp too, so a refused `on` writes
+    /// neither; off tightens and needs no owner.
     public func setObserveAll(
         since: Date?, by authority: borrowing ChangeAuthority
     ) throws(ObserveConfigWriteError) {
         let writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)] = since.map {
-            [(Self.observeSinceKeyPath, .string(Self.stamp($0)), .tightening),
+            [(Self.observeSinceKeyPath, .string(Self.stamp($0)), .loosening),
              (Self.observeKeyPath, .string(GuardConfig.observeAllValue), .loosening)]
         } ?? [(Self.observeKeyPath, nil, .tightening), (Self.observeSinceKeyPath, nil, .tightening)]
         try write(writes, by: authority)

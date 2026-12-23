@@ -41,7 +41,7 @@ struct PolicyWorkspaceConcurrentMergeTests {
             _ = try session.mergeIncoming(
                 PolicyDocument(rules: [rule]),
                 layer: .repo,
-                save: true, now: Date()
+                now: Date()
             )
         }
 

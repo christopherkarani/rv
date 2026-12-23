@@ -400,7 +400,7 @@ struct PolicyCeilingTests {
             // replaceCeiling would stop earlier (containment is indeterminate
             // above 1024 rules); the size cap is the writer's own guard.
             try expectWriteFailed(containing: "larger than 256 KiB") {
-                try store.commitLocked(huge, recordedAt: Date())
+                try store.commitLocked(huge, recordedAt: Date(), by: .testOwner)
             }
             #expect(try store.load() == nil)
             #expect(FileManager.default.fileExists(atPath: store.revisionsURL.path) == false)

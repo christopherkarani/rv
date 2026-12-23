@@ -148,7 +148,7 @@ struct ChangeAuthorityStoreTests {
                 Issue.record("expected the agent's rule to save")
                 return
             }
-            #expect(saved.expiresAt != nil)
+            #expect(saved.rule.expiresAt != nil)
             #expect(place.words == [ChangeAuthority.Unasked.agentRule.rawValue])
 
             // The owner's word keeps it for good.
@@ -157,7 +157,7 @@ struct ChangeAuthorityStoreTests {
                 Issue.record("expected the owner's rule to save")
                 return
             }
-            #expect(kept.expiresAt == nil)
+            #expect(kept.rule.expiresAt == nil)
             #expect(place.words.last == "owner (test)")
         }
     }
