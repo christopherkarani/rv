@@ -51,6 +51,26 @@ func openClawDecode_extractsExecCommand(_ file: String, expected: String) throws
     }
 }
 
+/// The environment a call sets is part of the command: rv judges it there.
+@Test(arguments: [
+    (#""env":{}"#, "claude -p x"),
+    (#""env":{"CLAUDE_CODE_SIMPLE":"1","A":"it's"}"#, #"export A='it'\''s' CLAUDE_CODE_SIMPLE=1; claude -p x"#),
+])
+func openClawDecode_readsTheEnvironmentOfACall(env: String, expected: String) {
+    guard case .request(.shell(_, let command, _, _)) = codec.decode(
+        #"{"toolName":"exec","params":{"command":"claude -p x",\#(env)}}"#)
+    else {
+        Issue.record("expected .shell for \(env)")
+        return
+    }
+    #expect(command.rawValue == expected)
+}
+
+@Test func openClawDecode_anEnvironmentItCantReadIsRefused() {
+    #expect(codec.decode(#"{"toolName":"exec","params":{"command":"ls","env":{"A":1}}}"#) == .malformed(.unreadable))
+    #expect(codec.decode(#"{"toolName":"exec","params":{"env":{"A":"1"}}}"#) == .malformed(.missingCommand))
+}
+
 /// OpenClaw cleans a name up before it opens it; the name as written and the
 /// name it opens are both judged.
 @Test(arguments: [

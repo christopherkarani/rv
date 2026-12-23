@@ -481,6 +481,17 @@ characters where it may run, such as a long JSON body given to `curl
   program (the Agent SDK, a script), by another user or on another machine,
   an agent rv is not wired into, or a switch written in a variable rv has no
   value for.
+- **What an agent types into a program that is already running.** Codex
+  (`write_stdin`), Hermes and OpenClaw (`process`) can type into a program
+  they started, and they tell no hook. A command of theirs that opens a
+  shell and leaves it waiting (`bash`, `sudo -i`, `su -`, `ssh host`) stops
+  (`waiting-shell`); so it does for Cursor, Grok, Antigravity and Muse,
+  which nobody has looked at. A program that is no shell but takes commands
+  (`python3`, `node`, `vim`, `tmux`, `docker exec -it web bash`, `nix-shell`)
+  opens as before. Claude Code, Pi and OpenCode have no such tool.
+- **Muse's file tools.** rv has seen only its shell and its file reads. For
+  the rest it goes by the names other agents use, so a tool with another
+  name is not checked.
 
 ## What `rv undo` keeps
 

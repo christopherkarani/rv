@@ -35,7 +35,7 @@ public struct HermesHostCodec: HostCodec {
             return HookRequest.decoded(
                 host: .hermes, command: args.command, cwd: cwd, session: session, approvalSession: task)
         case .executeCode:
-            let script = args.code.map { "python3 -c '\($0.replacing("'", with: #"'\''"#))'" }
+            let script = args.code.map { "python3 -c \(ShellSyntax.quoted($0))" }
             return HookRequest.decoded(host: .hermes, command: script, cwd: cwd, session: session, approvalSession: task)
         case .patch:
             // One tool, two ways: `path` with the text to replace, or a

@@ -115,12 +115,25 @@ extension FilesystemSegment {
     }
 
     /// An agent's own command that switches rv's hook or plugin off in its
-    /// settings: `codex features disable hooks`.
+    /// settings, or may: `codex features disable hooks`, `openclaw reset`.
     var switchesHookOff: Bool {
-        guard let off = switchOffs[verb] else { return false }
         let given = operands
-        return given.starts(with: [off.kind]) && off.verbs.contains(given.dropFirst().first ?? "")
-            && given.dropFirst(2).contains { $0.contains(off.name) || $0.contains("$") }
+        let named = given.dropFirst(2)
+        switch (verb, given.first ?? "", given.dropFirst().first ?? "") {
+        case ("codex", "features", "disable"):
+            return named.contains { $0.contains("hooks") || $0.contains("$") }
+        case ("openclaw", "plugins", let way), ("hermes", "plugins", let way):
+            return ["disable", "uninstall", "remove", "rm"].contains(way)
+                && named.contains { $0.contains("rv-guard") || $0.contains("$") }
+        case ("openclaw", "config", let way), ("hermes", "config", let way):
+            // `config patch` and `config set --batch-file` change any setting.
+            if way == "patch" || (way == "set" && words.contains { $0.hasPrefix("--batch") }) { return true }
+            return ["set", "unset"].contains(way) && named.prefix(1).contains(where: maySetPluginOff)
+        case ("openclaw", "reset", _), ("openclaw", "uninstall", _):
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: Names it is fed
@@ -227,13 +240,17 @@ private let writesWhenTold: [String: [String]] = [
 /// Fill a folder with what they fetch or unpack.
 private let fillers: Set<String> = ["aws", "gsutil", "gcloud", "rclone", "sftp", "s3cmd", "s5cmd", "unar", "unrar", "pax"]
 
-/// By program: the kind of thing its command changes, the words that take
-/// one away, and rv's own.
-let switchOffs: [String: (kind: String, verbs: Set<String>, name: String)] = [
-    "codex": ("features", ["disable"], "hooks"),
-    "openclaw": ("plugins", ["disable", "uninstall", "remove", "rm"], "rv-guard"),
-    "hermes": ("plugins", ["disable", "uninstall", "remove", "rm"], "rv-guard"),
-]
+/// The agents whose own commands may switch rv's hook or plugin off
+/// (`switchesHookOff`).
+let hookSwitchers: Set<String> = ["codex", "openclaw", "hermes"]
+
+/// Whether the setting `key` decides if rv's plugin loads: any under
+/// `plugins` but another plugin's own (`plugins.entries.other.enabled`).
+private func maySetPluginOff(_ key: String) -> Bool {
+    let parts = key.split { ".[]\"'".contains($0) }
+    guard let first = parts.first, first == "plugins" || first.contains("$") else { return false }
+    return parts.count < 3 || parts[1] != "entries" || parts[2] == "rv-guard" || parts[2].contains("$")
+}
 
 private let interpreters: Set<String> = [
     "python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "lua", "Rscript", "tclsh",

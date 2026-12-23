@@ -9,11 +9,24 @@ extension CommandLosses {
     ) -> CommandLosses {
         let context = FilesystemAnalysisContext(workingDirectory: workingDirectory, homeDirectory: home)
         var losses = CommandLosses()
-        for segment in segmentsRun(by: command, in: context) { losses.add(segment) }
+        let segments = segmentsRun(by: command, in: context)
+        for segment in segments { losses.add(segment) }
+        if segments.contains(where: { patchPrograms.contains($0.verb) }) {
+            losses.addPatched(PatchedFile.named(by: command, running: segments), home: home)
+        }
         losses.expandBraces()
         var seen: Set<String> = []
         losses.deleted.removeAll { seen.insert($0.canonical).inserted == false }
         return losses
+    }
+
+    private mutating func addPatched(_ patched: [PatchedFile], home: HomePath?) {
+        // A patch rv can't see (`apply_patch < x.patch`) may change any file.
+        if patched.isEmpty { unplaced = true }
+        landings += placed(patched.map { one in
+            classifyFilesystemTarget(
+                one.file.path.rawValue, context: FilesystemAnalysisContext(workingDirectory: one.folder, homeDirectory: home))
+        }).map { Landing(target: $0) }
     }
 
     /// What one command of a line loses.

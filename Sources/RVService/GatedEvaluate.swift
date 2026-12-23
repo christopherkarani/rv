@@ -197,37 +197,10 @@ public struct GatedEvaluate: Sendable {
         if let audit = Self.exemptionAudit(detailed.droppedRepoLiterals, workspace: workspace, now: now) {
             effects.append(audit)
         }
-        var result = evaluateFileTool(
-            action,
-            secretPaths: SecretPathDecider(
-                allowPaths: detailed.effective,
-                home: home,
-                resolution: SecretPathCandidateResolver.resolution(
-                    home: home,
-                    cwd: cwd
-                )
-            )
-        )
-        // Edit/Write to rv's own hook, service or binary files: the agent
-        // must not unhook the guard watching it. Reads stay allowed.
-        if case .allow = result.decision, action.kind != .read,
-           WiringPathGuard.protects(action.path.rawValue, home: home, cwd: cwd) {
-            result = WiringPathGuard.deny(path: action.path.rawValue)
-        }
-        // Edit/Write to what switches off or silences the commit check:
-        // the ignore file, a repository's git config or hooks, the global
-        // git config. Reads stay allowed.
-        if case .allow = result.decision, action.kind != .read,
-           Self.touchesScanControls(action.path.rawValue, home: home, cwd: cwd)
-            || Self.writesRVHook(action.path.rawValue, home: home, cwd: cwd) {
-            result = SecretsScanGuard.deny(searchText: action.path.rawValue)
-        }
-        // Edit/Write to a host MCP config while rv's MCP gateway is in use.
-        if case .allow = result.decision, action.kind != .read,
-           let guarded = MCPHostConfigDoor.hostConfigGuard(home: home, managed: ManagedGate.state(home: home, now: now)),
-           MCPHostConfigDoor.protects(action.path.rawValue, guard: guarded, home: home, cwd: cwd) {
-            result = MCPHostConfigDoor.deny(path: action.path.rawValue)
-        }
+        let result = Self.fileRuling(
+            action, allowPaths: detailed.effective,
+            hostConfig: MCPHostConfigDoor.hostConfigGuard(home: home, managed: ManagedGate.state(home: home, now: now)),
+            home: home, cwd: cwd)
         switch posture(result, door: .file(action), guardMode: guardMode, cwd: cwd, home: home, now: now, effects: &effects) {
         case .observed(let observed, let wouldBe, _):
             // `would_be` stays deny: the hook's file wire never asks
@@ -611,7 +584,8 @@ public struct GatedEvaluate: Sendable {
         let proofCall = HookProofGate.quiet
         let (screened, safety, guardMode, offloaded, observesAll, copies) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
-            let written = request.literalsResolved(home)
+            var written = request.literalsResolved(home)
+            if case .hook(let agent) = host { written.agentTypesIntoPrograms = agent.typesIntoPrograms }
             var effects: [GatedEffect] = []
             let result = HookCutoff.passed ? HookCutoff.result : HookTiming.measure(.policy) {
                 evaluateWithSemantics(written, cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects)
@@ -1091,7 +1065,8 @@ public struct GatedEvaluate: Sendable {
                 command: body,
                 enabledPacks: request.enabledPacks,
                 budget: request.budget,
-                provenance: request.provenance
+                provenance: request.provenance,
+                agentTypesIntoPrograms: request.agentTypesIntoPrograms
             )
             let store = packageCwd == cwd
                 ? inputs.store
@@ -1289,7 +1264,9 @@ public struct GatedEvaluate: Sendable {
             // `git commit --no-verify` or moving core.hooksPath skips rv's
             // commit check, but only in a repository that has it.
             let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
-            return NestedAgentLaunch.tighten(scanned, command: request.command, cwd: cwd, home: home)
+            let launched = NestedAgentLaunch.tighten(scanned, command: request.command, cwd: cwd, home: home)
+            let patched = Self.tightenPatches(launched, command: request.command, store: store, home: home, cwd: cwd)
+            return WaitingShellStop.tighten(patched, request: request)
         }
         // The commands it hides (`pu\sh`, `$( )` bodies) come after every pass
         // above, so a body's deny never displaces a stronger stop on the

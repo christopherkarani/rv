@@ -99,6 +99,14 @@ import Testing
         }
     }
 
+    @Test func openClaw_sendsTheEnvironmentOfACommand() async throws {
+        let asked = try await askedBy(
+            .openclaw, ["toolName": "exec", "params": ["command": "ls", "env": ["A": "1"], "yieldMs": 5]], folders: "/w")
+        let params = try #require(asked["params"] as? [String: Any])
+        #expect(params["env"] as? [String: String] == ["A": "1"])
+        #expect(params.keys.sorted() == ["command", "env"])
+    }
+
     @Test func openClaw_startsInTheAgentsWorkspace() async throws {
         func cwd(_ workdir: String?, folders: String?) async throws -> String? {
             let params = ["command": "ls"].merging(workdir.map { ["workdir": $0] } ?? [:]) { $1 }

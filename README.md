@@ -116,8 +116,7 @@ Terraform, databases, CI, payments and more. Three are on from day one:
 | `system.disk` | `dd` onto a disk, `mkfs`, `wipefs`, `diskutil eraseDisk` |
 
 Secret files such as `.env`, SSH keys and cloud credentials are guarded
-too, in shell commands and, for Claude Code, Cursor and Grok, in the
-agent's own file tools.
+too, in shell commands and in the agent's own file tools.
 
 See what's on with `rv packs` (`rv packs --all` browses all 89) and
 protect another tool with `rv protect <tool>`. Packs read what a command *does*, not just its

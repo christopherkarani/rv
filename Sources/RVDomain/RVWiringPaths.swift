@@ -82,8 +82,11 @@ public enum RVWiringPaths {
         // baked rv exists; this keeps the agent from writing it at all).
         [".config", "opencode", "plugins", "rv-context.json"],
         [".config", "opencode", "rv-guard-tui-ask"],
+        // These two load rv's plugin only when their settings turn it on.
         [".openclaw", "extensions", "rv-guard"],
+        [".openclaw", "openclaw.json"],
         [".hermes", "plugins", "rv-guard"],
+        [".hermes", "config.yaml"],
         // systemd's user manager reads these into every user service's
         // environment, rvd included: an `LD_PRELOAD=` line here runs agent
         // code inside rvd at the next login.

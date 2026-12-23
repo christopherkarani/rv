@@ -26,6 +26,9 @@ public enum BuiltinRule: String, CaseIterable, Sendable {
     /// An agent launching another agent so that rv's hook never runs in it
     /// (`claude --bare`, `codex --disable hooks`, `CODEX_HOME=/x codex`).
     case nestedAgentWithoutRV = "nested-agent-without-rv"
+    /// An agent opening a shell it can then type into (`bash`, `sudo -i`,
+    /// `ssh host`), where rv is asked about nothing (`WaitingShell`).
+    case waitingShell = "waiting-shell"
     /// Today's spend budget is spent (`rv usage`): new commands, edits
     /// and prompts stop until the owner raises it or the day ends.
     case budgetSpent = "budget-spent"

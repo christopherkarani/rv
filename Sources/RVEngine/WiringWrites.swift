@@ -77,7 +77,7 @@ package struct WiringWrites {
     /// Home, a folder up, a bare `cd`, the root, and the folders of these
     /// files.
     private static let waysThere = ["~", "HOME", "home", "..", "cd", " / "].map(foldedPathComponent)
-        + Set(RVWiringPaths.hostSettingsShapes.compactMap(\.first)).map(foldedPathComponent) + switchOffs.keys
+        + Set(RVWiringPaths.hostSettingsShapes.compactMap(\.first)).map(foldedPathComponent) + hookSwitchers
 
     // MARK: One command
 
@@ -250,7 +250,8 @@ package struct WiringWrites {
 
     private func readsPatch(_ segment: FilesystemSegment) -> Bool {
         switch segment.verb {
-        case "patch", "apply_patch", "applypatch": true
+        case "patch": true
+        case let program where patchPrograms.contains(program): true
         case "git": GitCall(segment).map { ["apply", "am"].contains($0.verb) } ?? false
         default: false
         }

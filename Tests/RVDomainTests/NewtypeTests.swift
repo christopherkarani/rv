@@ -82,6 +82,16 @@ import Testing
     #expect(request.budget == nil)
 }
 
+/// An rvd or a hook of another version neither sends nor knows the field.
+@Test func evaluationRequest_saysWhenTheAgentTypesIntoPrograms() throws {
+    var request = EvaluationRequest.makeDayOne(command: ShellCommand(rawValue: "bash"))
+    let plain = try JSONEncoder().encode(request)
+    #expect(String(decoding: plain, as: UTF8.self).contains("agentTypesIntoPrograms") == false)
+    #expect(try JSONDecoder().decode(EvaluationRequest.self, from: plain) == request)
+    request.agentTypesIntoPrograms = true
+    #expect(try JSONDecoder().decode(EvaluationRequest.self, from: JSONEncoder().encode(request)) == request)
+}
+
 @Test func executingCommand_isDistinctFromShellAndMatchingView() {
     let executing = ExecutingCommand(rawValue: "git reset --hard")
     let shell = ShellCommand(rawValue: "sudo git reset --hard")

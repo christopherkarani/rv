@@ -66,7 +66,8 @@ A final answer is therefore only:
 - a shell deny the Policy gate never sees (`policyGateAccess == .skip`)
   that no transport may unlock (`denyPinned`);
 - a file-tool allow or deny (the file door has no Policy gate, unlock
-  code or pending row);
+  code or pending row). A patch asks about each file it changes in one
+  call: the first stop answers it, and an allow needs every file's;
 - the foreign-tool allow (not this host's tool).
 
 Indeterminate results, malformed payloads, a second evaluation in one

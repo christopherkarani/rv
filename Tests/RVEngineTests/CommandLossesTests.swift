@@ -58,6 +58,8 @@ struct CommandLossesTests {
         ("install new.txt notes.txt", ["/repo/notes.txt"]),
         ("ln -sf /dev/null notes.txt", ["/repo/notes.txt"]),
         ("dd if=/dev/zero of=notes.txt count=1", ["/repo/notes.txt"]),
+        ("cd src && apply_patch <<'X'\n*** Update File: a.py\n*** Move to: b.py\n*** Delete File: ~/c.txt\nX",
+            ["/repo/src/a.py", "/repo/src/b.py", "/home/me/c.txt"]),
         ("truncate -s 0 notes.txt", ["/repo/notes.txt"]),
         ("truncate --size=0 ./src/main.py", ["/repo/src/main.py"]),
         ("sed -i d notes.txt", ["/repo/notes.txt"]),
@@ -98,6 +100,7 @@ struct CommandLossesTests {
     }
 
     @Test("a file rv can't place may be any file in the project", arguments: [
+        "apply_patch < x.patch", "cat x.patch | apply_patch",
         "rm \"$X\"", "echo x > \"$OUT\"", "cd \"$D\" && rm notes.txt", "mv a.txt \"$DEST\"", "sed -i d $(grep -rl a src)",
         "ls *.log | xargs rm", "find . | xargs -0 sed -i d", "parallel 'rm {}' ::: a b", "while read f; do rm \"$f\"; done < list",
         "git ls-files -d | xargs git rm", "eval \"rm $X\"", "awk '{ print > $1 \".txt\" }' in.txt",

@@ -324,7 +324,9 @@ configuration files.
 
 **How.** The file door checks the target path against the secret-path
 catalog; an empty path or a catalog hit is a pinned `core.secrets` deny
-**[C54]**. The catalog includes `.env` variants, `.npmrc`, `.pypirc`,
+**[C54]**. A patch that changes several files is judged file by file, sent
+to the agent's patch tool or typed in its shell (`cd src && apply_patch
+<<'X'`) **[C207]**. The catalog includes `.env` variants, `.npmrc`, `.pypirc`,
 `.netrc`, `.git-credentials`, private key names, and under home `.ssh`,
 `.aws`, `.config/gcloud`, `.kube/config`, `.docker/config.json`, `.azure`,
 `.gnupg`, keychains and keyrings, `.password-store`, `.config/gh`,
@@ -339,8 +341,15 @@ and to host MCP configs are denied separately **[C8]**.
 - Secret contents reached by any route other than the named path (a copy,
   a symlink the agent made elsewhere and the catalog does not resolve, an
   allowed command that prints the file). rv does not read file contents.
-- File-tool coverage for hosts other than Claude Code was not read for
-  this document (not verified).
+- What an agent types into a program that is already running. Codex,
+  Hermes and OpenClaw have a tool for that, and no hook sees it. rv stops
+  the command that opens a shell to type into (`bash`, `sudo -i`, `ssh
+  host`; `builtin.action:waiting-shell`) **[C208]**, and looks for no other
+  program that takes commands (`python3`, `vim`, `tmux`).
+- Tools rv does not know the name of. Which tools each agent has was read
+  from, and tried on, Codex 0.180.0, Hermes 0.19.0 and OpenClaw 2026.12.18.
+  Muse has not been checked: rv has only seen its shell and its file reads,
+  and takes the usual names for the rest.
 
 ### 3.3 Owner authentication and allow-once
 
@@ -1203,3 +1212,5 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C204 | Sources/RVMCP/MCPGatewayRuntime.swift:80-96; Sources/RVCLI/Commands/MCPCommand.swift:1203-1218 |
 | C205 | Sources/RVHistory/AuditLog.swift:111; Sources/RVHistory/AuditLedger.swift:25-26 |
 | C206 | Sources/RVEngine/WiringWrites.swift:4-24; Sources/RVEngine/ApplySemantics.swift:50-83; Tests/RVEngineTests/WiringWritesTests.swift |
+| C207 | Sources/RVDomain/FileToolAction.swift (`patched(by:)`); Sources/RVEngine/TypedPatch.swift; Sources/RVService/GatedEvaluate+Files.swift; Tests/RVServiceTests/TypedPatchTests.swift |
+| C208 | Sources/RVEngine/WaitingShell.swift; Sources/RVDomain/HookHost.swift (`typesIntoPrograms`); Sources/RVService/WaitingShellStop.swift; Tests/RVServiceTests/WaitingShellStopTests.swift |

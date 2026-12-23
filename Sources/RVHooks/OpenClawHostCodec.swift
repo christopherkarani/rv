@@ -34,7 +34,7 @@ public struct OpenClawHostCodec: HostCodec {
         let tool = OpenClawToolName(wireValue: toolName)
         switch tool.strictMatch {
         case .shell:
-            return HookRequest.decoded(host: .openclaw, command: params.command, cwd: cwd, session: session)
+            return HookRequest.decoded(host: .openclaw, command: params.launched, cwd: cwd, session: session)
         case .file(let kind):
             let files = tool == .applyPatch
                 ? FileToolAction.patched(by: firstNonEmpty(params.input, params.patch) ?? "")
@@ -82,10 +82,19 @@ private struct OpenClawParams: Decodable {
     var camelPath: String?
     var input: String?
     var patch: String?
+    var env: [String: String]?
 
     enum CodingKeys: String, CodingKey {
-        case command, workdir, path, input, patch
+        case command, workdir, path, input, patch, env
         case snakePath = "file_path"
         case camelPath = "filePath"
+    }
+
+    /// The command with the environment the call gives it, which may change
+    /// what it does (`CLAUDE_CODE_SIMPLE=1` with `claude -p x`).
+    var launched: String? {
+        guard let command, command.isEmpty == false, let env, env.isEmpty == false else { return command }
+        let set = env.sorted { $0.key < $1.key }.map { "\($0.key)=\(ShellSyntax.quoted($0.value))" }
+        return "export \(set.joined(separator: " ")); \(command)"
     }
 }

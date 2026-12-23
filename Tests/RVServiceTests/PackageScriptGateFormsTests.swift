@@ -233,6 +233,21 @@ struct PackageScriptGateFormsTests {
         #expect(Self.isClear(Self.evaluate(command, cwd: dir)) == false, "\(command)")
     }
 
+    @Test("a heredoc's lines are data unless a shell reads them")
+    func heredocLines() throws {
+        let dir = try Self.makeDir(["add": "ls"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for writer in ["cat > notes.md", "apply_patch", "gh pr create --body-file -"] {
+            for line in ["*** Update File: a.txt", "*** Add File: a.txt", "$NPM test"] {
+                #expect(Self.isClear(Self.evaluate("\(writer) <<'X'\n\(line)\nX", cwd: dir)), "\(writer): \(line)")
+            }
+        }
+        for reader in ["bash", "sudo -s", "ssh host", "xargs -I{} sh -c '{}'"] {
+            #expect(Self.isUnresolved(Self.evaluate("\(reader) <<'X'\n$NPM test\nX", cwd: dir)), "\(reader)")
+        }
+        #expect(Self.isUnresolved(Self.evaluate("cat <<X\n$($NPM test)\nX", cwd: dir)))
+    }
+
     @Test("persistent runner config that swaps the shell or preloads code is unresolved", arguments: [
         (".npmrc", "script-shell=/tmp/evil.sh\n", "npm test"),
         (".npmrc", "node-options=--require=/tmp/x.js\n", "npm test"),

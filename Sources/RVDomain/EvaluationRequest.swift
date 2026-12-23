@@ -30,21 +30,26 @@ public struct EvaluationRequest: Sendable, Equatable, Codable {
     public var enabledPacks: [PackID]
     public var budget: EvaluationBudget?
     public var provenance: ActionProvenance
+    /// The agent can type into a program the command leaves running, and no
+    /// hook asks rv about that (`HookHost.typesIntoPrograms`).
+    public var agentTypesIntoPrograms: Bool
 
     public init(
         command: ShellCommand,
         enabledPacks: [PackID],
         budget: EvaluationBudget? = nil,
-        provenance: ActionProvenance = .unknown
+        provenance: ActionProvenance = .unknown,
+        agentTypesIntoPrograms: Bool = false
     ) {
         self.command = command
         self.enabledPacks = enabledPacks
         self.budget = budget
         self.provenance = provenance
+        self.agentTypesIntoPrograms = agentTypesIntoPrograms
     }
 
     private enum CodingKeys: String, CodingKey {
-        case command, enabledPacks, budget, provenance
+        case command, enabledPacks, budget, provenance, agentTypesIntoPrograms
     }
 
     public init(from decoder: Decoder) throws {
@@ -56,6 +61,7 @@ public struct EvaluationRequest: Sendable, Equatable, Codable {
         // degrades to .unknown instead of failing the whole frame decode.
         let rawProvenance = try container.decodeIfPresent(String.self, forKey: .provenance)
         provenance = rawProvenance.flatMap(ActionProvenance.init(rawValue:)) ?? .unknown
+        agentTypesIntoPrograms = try container.decodeIfPresent(Bool.self, forKey: .agentTypesIntoPrograms) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -66,6 +72,9 @@ public struct EvaluationRequest: Sendable, Equatable, Codable {
         // Omitted when unknown so pre-provenance wire frames stay byte-identical.
         if provenance != .unknown {
             try container.encode(provenance, forKey: .provenance)
+        }
+        if agentTypesIntoPrograms {
+            try container.encode(true, forKey: .agentTypesIntoPrograms)
         }
     }
 

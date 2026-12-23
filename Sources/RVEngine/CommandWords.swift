@@ -214,8 +214,9 @@ private func skipHeredocBodies(
 /// the markers `InlineProgramGuard` reads as running a command: a sed `e`,
 /// awk `system`, a pipe or `getline`); the value of `gh … --jq` /
 /// `--template`; the value of `swift … --filter` / `--skip`; a `for x in`
-/// list item; an argument after a `python3` script file (`python3 find.py
-/// f 'a|b'`: the script reads it as data). `python3 -c` code is data only
+/// list item; the patch `apply_patch` is given; an argument after a
+/// `python3` script file (`python3 find.py f 'a|b'`: the script reads it as
+/// data). `python3 -c` code is data only
 /// when that same floor finds no process spawn, eval, delete or secret
 /// path in it: the shell never runs its pieces, and python runs none.
 /// A word that also expands unquoted (`'a|b'$(x)`) never counts.
@@ -277,6 +278,8 @@ private func dataPositions(_ words: [RawWord]) -> Set<Int> {
     case "for":
         guard texts.count > 2, texts[2] == "in" else { return [] }
         return Set(texts.indices.dropFirst(3))
+    case let program where patchPrograms.contains(program):
+        return all
     default:
         guard isPythonExecutable(head) else { return [] }
         if inlineProgram(argv) != nil {

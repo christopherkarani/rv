@@ -124,7 +124,11 @@ struct WiringWritesTests {
 
     @Test("an agent's own way to switch rv off", arguments: [
         "codex features disable hooks", "cd /tmp && codex features disable \"$F\"", "openclaw plugins uninstall rv-guard --force",
-        "hermes plugins disable rv-guard",
+        "hermes plugins disable rv-guard", "openclaw config set plugins.entries.rv-guard.enabled false",
+        "openclaw config set 'plugins.entries[\"rv-guard\"].enabled' false", "openclaw config unset plugins",
+        "openclaw config set plugins.entries.$P.enabled false", "openclaw config patch --file x.json5",
+        "openclaw config set --batch-file x.json", "openclaw reset --yes", "hermes config set plugins.enabled '[]'",
+        "echo '{}' > ~/.openclaw/openclaw.json", "sed -i /rv-guard/d ~/.hermes/config.yaml",
     ])
     func switchedOff(command: String) { #expect(mayWrite(command)) }
 
@@ -179,7 +183,9 @@ struct WiringWritesTests {
         "find . -name '*.json' -exec sed -i s/a/b/ {} +", "grep -rl foo . | xargs sed -i 's/foo/bar/g'", "ls *.log | xargs rm",
         "npx prettier --write .", "cd ~/Downloads && unzip x.zip", "unzip x.zip -d ../vendor", "find .. -name '*.pyc' -delete",
         "cd .. && cp -r app app2", "cp -r dot/nvim ~/.config/", "npm install --prefix ~/.local typescript", "swift build",
-        "codex features list", "openclaw plugins disable other",
+        "codex features list", "openclaw plugins disable other", "openclaw config set plugins.entries.other.enabled false",
+        "openclaw config set gateway.port 19001", "openclaw plugins enable rv-guard", "hermes config set model.default x",
+        "cat ~/.hermes/config.yaml", "echo note >> ~/.hermes/memories/MEMORY.md",
     ])
     func ordinaryWork(command: String) { #expect(mayWrite(command) == false) }
 

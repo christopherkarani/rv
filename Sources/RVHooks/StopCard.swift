@@ -300,6 +300,7 @@ struct StopFacts: Sendable, Equatable {
         if let download = DownloadPipe(preview), rule == BuiltinRule.unwrapLimited.ruleID {
             return download.facts(host: host)
         }
+        if rule == BuiltinRule.waitingShell.ruleID { return waitingShell }
         if rule.pack == .coreFilesystem, let facts = rmFacts(rule: rule, preview: preview) {
             return facts
         }
@@ -308,6 +309,14 @@ struct StopFacts: Sendable, Equatable {
         }
         return nil
     }
+
+    /// The agent can do the same work one command at a time.
+    private static let waitingShell = StopFacts(
+        harm: "opens a shell rv can't check",
+        fact: "rv is never asked about what is typed into it",
+        dontRetry: "Send each command on its own instead, like  ssh HOST 'ls', so rv can check it.",
+        pinnedPersonLine: meantItLine,
+        pinnedAgentLine: "only OWNER can open this shell, in their own terminal.")
 
     private static let rmRules: Set<String> = [
         "rm-rf-root-home", "rm-r-f-separate-root-home", "rm-recursive-force-root-home",

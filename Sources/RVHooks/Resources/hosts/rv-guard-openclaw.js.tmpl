@@ -11,7 +11,7 @@ const RV_HOOK_TIMEOUT_MS = 15000;
 // and the text of a patch between its "***" lines, never leave OpenClaw.
 const RV_FILE_NAMES = ["path", "file_path", "filePath"];
 const RV_GUARDED_TOOLS = new Map([
-  ["exec", ["command"]],
+  ["exec", ["command", "env"]],
   ["read", RV_FILE_NAMES],
   ["write", RV_FILE_NAMES],
   ["edit", RV_FILE_NAMES],

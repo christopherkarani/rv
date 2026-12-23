@@ -19,6 +19,17 @@ public enum HookHost: String, Codable, Hashable, Sendable, CaseIterable {
     /// Muse Code managed-hooks host.
     case muse
 
+    /// Whether the agent has a tool that types into a program it started
+    /// (Codex `write_stdin`, Hermes and OpenClaw `process`). No hook asks
+    /// rv about what is typed. True of every agent not known to have none:
+    /// Claude Code 2.1.357, Pi 1.9.1 and OpenCode 1.19.6 have none.
+    public var typesIntoPrograms: Bool {
+        switch self {
+        case .claude, .pi, .opencode: false
+        case .grok, .openclaw, .hermes, .codex, .cursor, .antigravity, .muse: true
+        }
+    }
+
     /// Setup/doctor slots. Claude is settings-merge, not an exclusive owned file.
     public static let setupSlotOrder: [HookHost] = [
         .grok, .pi, .opencode, .claude, .openclaw, .hermes, .codex, .cursor, .antigravity, .muse,
