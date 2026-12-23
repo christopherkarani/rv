@@ -225,7 +225,7 @@ enum DiskImageCancelBudget {
         min(preemptReap, max(0, returnDeadline.timeIntervalSince(now)))
     }
 
-    /// Follow-up detach or unmount counts only when it exits 0 before its
+    /// A teardown's detach or unmount counts only when it exits 0 before its
     /// deadline. A timeout or nonzero status is not cleanup.
     static func preemptCleanupSucceeded(status: Int32, timedOut: Bool) -> Bool {
         status == 0 && timedOut == false
@@ -236,14 +236,8 @@ enum DiskImageCancelBudget {
     /// `hdiutil detach` accepts only a devname or mount point, so the
     /// image path is never a valid target: no device in the text means
     /// nil, and the caller must fail closed instead of detaching by image.
-    static func detachTargetWhenPlistMissesDisk(
-        image: String,
-        plistStdout: String,
-        mountPoint: String
-    ) -> String? {
-        _ = image
-        _ = mountPoint
-        return firstDiskDevice(in: plistStdout)
+    static func detachTargetWhenPlistMissesDisk(plistStdout: String) -> String? {
+        firstDiskDevice(in: plistStdout)
     }
 
     /// First `/dev/diskN` (whole disk, slice suffix stripped) in `text`.

@@ -400,17 +400,13 @@ private final class FcopyfileClockBox {
 }
 
 private func xattrFcopyfileStatus(
-    _ what: Int32,
-    _ stage: Int32,
+    _: Int32,
+    _: Int32,
     _ state: copyfile_state_t?,
-    _ src: UnsafePointer<CChar>?,
-    _ dst: UnsafePointer<CChar>?,
+    _: UnsafePointer<CChar>?,
+    _: UnsafePointer<CChar>?,
     _ ctx: UnsafeMutableRawPointer?
 ) -> Int32 {
-    _ = what
-    _ = stage
-    _ = src
-    _ = dst
     guard let ctx else { return COPYFILE_QUIT }
     let box = Unmanaged<FcopyfileClockBox>.fromOpaque(ctx).takeUnretainedValue()
     var attributeName: String?
