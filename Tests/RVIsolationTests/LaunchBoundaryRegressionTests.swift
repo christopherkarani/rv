@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVPolicy
 import Synchronization
 import Testing
 @testable import RVIsolation
@@ -40,7 +41,7 @@ struct LaunchBoundaryRegressionTests {
         let root = try #require(posixRealpath(tree.workspaceURL.path))
         let context = resolveProductiveWorkspace(
             workspacePath: root,
-            hostEnvironment: ProcessInfo.processInfo.environment,
+            hostEnvironment: HomeDirectory.processEnvironment(),
             agentBin: AgentBin.installedDirectory()
         )
         let home = try #require(context.developerHome)
