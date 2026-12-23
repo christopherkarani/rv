@@ -231,6 +231,11 @@ final class BoxMachine: Sendable {
             networking: false,
             vm: VMResources(cpus: options.cpus, memoryInBytes: UInt64(options.memoryMiB).mib())
         ) { config in
+            // The guest programs' cgroup gets the whole allowance: left at
+            // containerization's default it capped them at 1 GiB in any VM
+            // size (box memory log, 23 Dec 2026: used pinned at 1,024 MiB).
+            config.memoryInBytes = UInt64(options.memoryMiB).mib()
+            config.cpus = options.cpus
             config.process.arguments = guestArguments
             config.process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
             config.process.workingDirectory = "/"

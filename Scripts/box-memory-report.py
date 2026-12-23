@@ -23,6 +23,13 @@ def pct(values, p):
     return values[k]
 
 
+def at_cap(row):
+    """The programs ran into their cgroup limit. Lines from before 23 Dec
+    carry no limit_mib; those builds capped every box at 1,024 MiB."""
+    limit = row.get("limit_mib") or 1024
+    return row["usage_mib"] >= limit - 2
+
+
 def main(argv):
     as_json = "--json" in argv
     paths = [a for a in argv if not a.startswith("--")]
@@ -50,6 +57,7 @@ def main(argv):
             "file_p50": pct(file_, 50), "file_max": max(file_),
             "usage_max": max(usage),
             "vm_mib": max(r["vm_mib"] for r in rows),
+            "at_cap": sum(1 for r in rows if at_cap(r)),
         })
     all_anon = [r["anon_max"] for r in report]
     # Program memory at its worst, plus room for the guest kernel, relays
@@ -59,10 +67,10 @@ def main(argv):
     if as_json:
         print(json.dumps({"groups": report, "suggested_vm_mib": suggestion}, indent=2))
         return 0
-    print(f"{'agents':<20} {'min':>5} {'boxes':>5} {'anon p50':>9} {'p95':>6} {'max':>6} {'cache p50':>10} {'max':>6} {'used max':>9}")
+    print(f"{'agents':<20} {'min':>5} {'boxes':>5} {'anon p50':>9} {'p95':>6} {'max':>6} {'cache p50':>10} {'max':>6} {'used max':>9} {'at cap':>7}")
     for g in report:
         print(f"{g['agents']:<20} {g['minutes']:>5} {g['boxes']:>5} {g['anon_p50']:>9} {g['anon_p95']:>6} "
-              f"{g['anon_max']:>6} {g['file_p50']:>10} {g['file_max']:>6} {g['usage_max']:>9}")
+              f"{g['anon_max']:>6} {g['file_p50']:>10} {g['file_max']:>6} {g['usage_max']:>9} {g['at_cap']:>7}")
     print(f"\nsuggested default allowance: {suggestion} MiB (highest program memory + 512 MiB, MiB throughout)")
     return 0
 

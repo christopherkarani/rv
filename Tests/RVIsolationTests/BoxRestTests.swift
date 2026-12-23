@@ -115,5 +115,20 @@ struct BoxRestTests {
         #expect(json.contains(#""anon_mib":700"#))
         #expect(json.contains(#""file_mib":500"#))
         #expect(json.contains("Users") == false)
+        #expect(json.contains(#""limit_mib":2048"#))
+    }
+
+    @Test("an unlimited cgroup logs no limit; old lines without one still read")
+    func memoryRowLimit() throws {
+        var usage = BoxGuestUsage(
+            anonBytes: 1, fileBytes: 1, usageBytes: 1, limitBytes: UInt64.max, inactiveFileBytes: 0, slabBytes: 0,
+            refaultFile: 0, cpuMicros: 0)
+        let row = BoxMemoryLog.row(usage, at: 1, project: "/x", agents: [], vmMiB: 2_048, upSeconds: 0, peakAnonBytes: 1)
+        #expect(row.limitMiB == nil)
+        usage.limitBytes = 0
+        #expect(BoxMemoryLog.row(usage, at: 1, project: "/x", agents: [], vmMiB: 2_048, upSeconds: 0, peakAnonBytes: 1)
+            .limitMiB == nil)
+        let old = #"{"schema":1,"at":1,"box":"x","agents":[],"vm_mib":2048,"up_min":0,"anon_mib":1,"file_mib":1,"usage_mib":1,"inactive_file_mib":0,"slab_mib":0,"refault_file":0,"peak_anon_mib":1}"#
+        #expect(try JSONDecoder().decode(BoxMemoryRow.self, from: Data(old.utf8)).limitMiB == nil)
     }
 }
