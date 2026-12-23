@@ -127,6 +127,50 @@ struct ParseFilesystemWritersTests {
         #expect(parseRsync([]) == nil)
     }
 
+    @Test(arguments: [
+        "--delete", "--del", "--delete-before", "--delete-during", "--delete-after", "--delete-delay",
+        "--delete-excluded", "--delete-missing-args",
+        // openrsync reads a unique prefix as the flag.
+        "--delete-af",
+    ])
+    func rsync_deleteFlagsDeleteTheDestination(flag: String) {
+        expectWriterParsed(
+            parseRsync(["-a", flag, "empty/", "."]), "delete", paths: ["."], recursive: true, force: true)
+        // `/` is this machine's root, never read as a remote sentinel.
+        expectWriterParsed(
+            parseRsync(["-a", flag, "empty/", "/"]), "delete", paths: ["/"], recursive: true, force: true)
+        // A log beside it is still a path the command writes.
+        expectWriterParsed(
+            parseRsync(["-a", flag, "--log-file=/tmp/x.log", "a/", "b/"]), "delete", paths: ["/tmp/x.log", "b/"],
+            recursive: true, force: true)
+        // rv has no view of the other machine: a write, as without the flag.
+        expectWriterParsed(parseRsync(["-a", flag, "a/", "host:/srv/site/"]), "overwrite", paths: ["/"])
+        #expect(parseRsync(["-an", flag, "empty/", "."]) == nil)
+        #expect(parseRsync(["-a", flag, "--dry-run", "empty/", "."]) == nil)
+    }
+
+    @Test func rsync_flagsThatOnlySoundLikeDeletesStayWrites() {
+        expectWriterParsed(parseRsync(["-a", "--delay-updates", "a/", "b/"]), "overwrite", paths: ["b/"])
+        expectWriterParsed(parseRsync(["-a", "--max-delete=0", "a/", "b/"]), "overwrite", paths: ["b/"])
+        expectWriterParsed(parseRsync(["-a", "--exclude", "--delete", "a/", "b/"]), "overwrite", paths: ["b/"])
+        expectWriterParsed(parseRsync(["-a", "--", "--delete", "b/"]), "overwrite", paths: ["b/"])
+    }
+
+    @Test func rsync_removeSourceFilesIsAMove() {
+        expectWriterParsed(
+            parseRsync(["-a", "--remove-source-files", "a/", "c/", "b/"]), "move", paths: ["a/", "c/", "b/"])
+        expectWriterParsed(
+            parseRsync(["-a", "--remove-source-files", "a/", "host:/srv/"]), "move", paths: ["a/", "/"])
+        // Only this machine's files are taken away here.
+        expectWriterParsed(
+            parseRsync(["-a", "--remove-source-files", "host:/srv/", "b/"]), "overwrite", paths: ["b/"])
+        // Both flags: the delete is the graver half.
+        expectWriterParsed(
+            parseRsync(["-a", "--remove-source-files", "--delete", "a/", "b/"]), "delete", paths: ["b/"],
+            recursive: true, force: true)
+        #expect(parseRsync(["-n", "--remove-source-files", "a/", "b/"]) == nil)
+    }
+
     @Test func rsync_dryRunStillWritesLogAndBatch() {
         // `--log-file` and `--write-batch` write even under a dry run.
         expectWriterParsed(

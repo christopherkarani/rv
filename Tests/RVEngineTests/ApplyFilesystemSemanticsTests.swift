@@ -67,6 +67,28 @@ struct ApplyFilesystemSemanticsTests {
         #expect(action.primaryTarget?.canonical == "/outside-file")
     }
 
+    /// `rsync --delete` empties what it copies onto: the project itself is
+    /// the root delete, a folder in it is cleanup, one outside it is out of
+    /// bounds, and another machine's folder is the write it was before.
+    @Test func rsyncDelete_isADeleteOfItsDestination() throws {
+        func verdict(_ command: String) throws -> EvaluationResult {
+            applyFilesystemSemantics(
+                pack: try runFilesystemPack(command), command: ShellCommand(rawValue: command), filesystemWorld: repo)
+        }
+        for command in [
+            "rsync -a --delete empty/ .", "rsync -a --delete empty/ ./", "rsync -a --del empty/ /repo",
+            "rsync -a --delete-after empty/ ../repo/",
+        ] {
+            #expect(try verdict(command).decision == .deny(ActionPolicyEngine.Builtin.repositoryRootDelete), "\(command)")
+        }
+        #expect(try verdict("rsync -a --delete empty/ .git/").decision == .deny(ActionPolicyEngine.Builtin.protectedPath))
+        #expect(try verdict("rsync -a --delete dist/ public/").decision == .allow)
+        #expect(try verdict("rsync -a dist/ .").decision == .allow)
+        for command in ["rsync -a --delete dist/ ../site/", "rsync -a --delete empty/ /", "rsync -a --delete dist/ host:/srv/"] {
+            #expect(try verdict(command).decision == .deny(ActionPolicyEngine.Builtin.outsideRepository), "\(command)")
+        }
+    }
+
     @Test func curlOutputDirOutside_isDeniedByBoundary() throws {
         // --output-dir prepends to relative -o names; the write lands
         // outside while the raw claim would resolve inside.

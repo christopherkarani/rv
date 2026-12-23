@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- `rsync --delete` is read as the delete it is. `rsync -a --delete empty/ .` emptied a project, its `.git` included, as an ordinary write; it now stops as `rm -rf .` does. On a folder inside the project it runs after a copy, and on a folder outside it stops, both as `rm -rf` does. `rsync --remove-source-files` is read as a move.
 - An agent can no longer change the keys and sign-ins rv holds through `rv auth <app> login`, `rv auth <app> logout` (or their `rv login` spellings), `rv init --varlock` or `rv mcp connect --forget`. They make the same changes as `rv secrets set`, `remove` and `import`, which were already stopped. Run them yourself in your own terminal, as before; `rv auth`, `rv auth status` and a plain `rv init` stay open to agents.
 - An agent can no longer get a stopped rv command through by putting `rv run --` in front of it, or by ending it with a comment such as `# --dry-run` or `# --propose`.
 
