@@ -61,8 +61,9 @@ func plainRVInvocation(_ command: ShellCommand) -> [String]? {
 /// weaken rv: storing a key (`rv secrets set NAME ...`) or turning a
 /// host's guard up (`rv host mode <host> enforce|block`). rv never asks
 /// the owner, in its own voice, to run an uninstall, a watch mode, a
-/// pause, an allowlist entry or an unlock the agent picked; those get the
-/// own-terminal line.
+/// pause, an allowlist entry or an unlock the agent picked, nor a sign-in:
+/// `rv auth vercel login` takes the token already in vercel's own file,
+/// which the agent can write. Those get the own-terminal line.
 func ownerPasteable(_ words: [String]) -> String? {
     let verbs = Array(words.dropFirst())
     let secrets = CommandVocabulary.Command.secrets.rawValue

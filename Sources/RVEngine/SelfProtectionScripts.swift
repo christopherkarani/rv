@@ -134,6 +134,10 @@ private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     "forward",
     // `rv keep` is a top-level verb: with rv named, the word alone is enough.
     "keep",
+    // `rv init --varlock`. `connect`, above, covers `rv login connect`;
+    // `holdsSignIn` covers the other sign-in commands, whose own words
+    // (`auth`, `login`, `logout`) are everyday ones.
+    "--varlock",
 ])
 
 /// True when `text`, read as opaque script, names an rv binary (`rv`,
@@ -142,7 +146,7 @@ func carriesWeakeningRV(_ text: String) -> Bool {
     let views = scriptViews(text)
     let namingRV = views.filter { scriptTokens($0).contains(where: namesRVBinary) }
     if namingRV.contains(where: { scriptTokens($0).contains(where: holdsWeakeningWord) }) { return true }
-    if namingRV.contains(where: { holdsWeakeningAlias(scriptTokens($0)) }) { return true }
+    if namingRV.contains(where: { holdsWeakeningAlias(scriptTokens($0)) || holdsSignIn($0) }) { return true }
     // Named characters (`\N{…}`) and Perl case escapes (`\L…`, `\l`) are not
     // decoded: with rv named, they may spell a verb. Fail closed.
     return namingRV.isEmpty == false && undecodedEscapes.contains(where: text.contains)
@@ -263,6 +267,48 @@ private func holdsWeakeningAlias(_ tokens: [String]) -> Bool {
         guard alias.count <= words.count else { return false }
         return (0...(words.count - alias.count)).contains { Array(words[$0..<($0 + alias.count)]) == alias }
     }
+}
+
+/// Whether the text changes a sign-in rv holds: `rv auth <app> login` or
+/// `logout`, or `rv login logout <app>`.
+///
+/// Right after any token that names rv, two of those words are enough
+/// (`/tmp/rv auth github logout`). Where rv is named as a program they may
+/// sit anywhere: a redirect can come between (`rv auth github 2>x login`)
+/// and printf or a variable can bring one from elsewhere on the line.
+/// Another tool's own command (`gh auth login`) does not count, and neither
+/// does a folder called rv (`cd ~/src/rv && grep logout`).
+private func holdsSignIn(_ text: String) -> Bool {
+    let tokens = scriptTokens(text)
+    let follows = tokens.indices.contains { index in
+        guard namesRVBinary(tokens[index]) else { return false }
+        let typed = tokens[(index + 1)...].drop { $0.hasPrefix("-") }.prefix(3).map(trimmingDots)
+        return CommandVocabulary.appFirst(typed).prefix(2).count(where: signInWords.contains) == 2
+    }
+    if follows { return true }
+    guard tokens.contains(where: namesRVProgram) else { return false }
+    let found = text.replacingOccurrences(of: "&&", with: ";").split(whereSeparator: { ";|\n".contains($0) })
+        .flatMap { droppingOtherTool(scriptTokens(String($0))) }
+        .flatMap { $0.split(separator: "/").map { trimmingDots(String($0)) } }
+    return signInWords.intersection(found).count >= 2
+}
+
+private let signInWords: Set<String> = ["auth", "login", "logout"]
+
+/// Tools with an `auth` or `login` of their own. None may share a name with
+/// an app rv signs in to (`rv auth vercel login`).
+private let signInTools: Set<String> = [
+    "gh", "glab", "docker", "podman", "npm", "pnpm", "yarn", "aws", "az", "gcloud", "firebase", "fly", "flyctl",
+    "heroku", "netlify", "wrangler", "helm", "op",
+]
+
+/// One command's tokens without those of another tool that signs in, up to
+/// a token that names rv: `gh auth login` goes, `rv auth github 2>gh login`
+/// stays whole.
+private func droppingOtherTool(_ tokens: [String]) -> [String] {
+    let rv = tokens.firstIndex(where: namesRVBinary) ?? tokens.endIndex
+    guard let tool = tokens[..<rv].firstIndex(where: signInTools.contains) else { return tokens }
+    return Array(tokens[..<tool] + tokens[rv...])
 }
 
 private func trimmingDots(_ word: String) -> String {

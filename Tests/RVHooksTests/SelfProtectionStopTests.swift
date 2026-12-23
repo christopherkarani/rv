@@ -30,6 +30,9 @@ struct SelfProtectionStopTests {
         "rv uninstall", "rv setup --observe", "rv host mode claude observe", "rv pause 10m",
         "rv allowlist add git", "rv allow-once abc123", "rv packs disable core.git", "rv secrets remove K",
         "rv secrets set --force K", "rv host mode claude enforce extra",
+        "rv auth github login", "rv auth login vercel", "rv login connect github", "rv auth github login --stdin",
+        "rv auth github logout",
+        "rv init --varlock .env.schema", "rv mcp connect linear --forget",
     ])
     func weakeningCommands_goToTheirOwnTerminal(_ command: String) throws {
         let text = try #require(Self.text(command))
