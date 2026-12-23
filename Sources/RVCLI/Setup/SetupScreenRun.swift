@@ -134,7 +134,7 @@ extension SetupRun {
                 exitCode = EX_SOFTWARE
             }
         }
-        GuardedAgents.write(Set(findings.guarded), layout: layout, files: files)
+        GuardedAgents.write(findings.wired, layout: layout, files: files)
 
         let observing = env.observing.isMachineWide
         let direct = report.serviceStartedDirectly

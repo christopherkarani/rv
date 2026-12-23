@@ -20,7 +20,7 @@ public struct DoctorRenderer: FrameRenderer {
             lines.append(indent + Ink(palette).detail("last day: " + health))
         }
         lines.append("")
-        lines.append(contentsOf: hostsSection(model.hosts, palette: palette))
+        lines.append(contentsOf: hostsSection(model, palette: palette))
         lines.append("")
         if let proofs = proofsSection(model, palette: palette) {
             lines.append(contentsOf: proofs)
@@ -71,18 +71,22 @@ public struct DoctorRenderer: FrameRenderer {
         var lines = [heading("Proofs  \(HookProof.command) through each agent's hook", palette: palette)]
         let watched = model.watchedHosts
         for proof in proofs {
+            let asked = DoctorProofWords.asked(proof.host, in: model.asked).map { Ink(palette).detail(" · \($0)") } ?? ""
             if watched.contains(proof) {
                 // `rv observe on`: rvd let it run, as observe does.
                 lines.append("\(Ink(palette).good("•"))  "
                     + "\(padRight(proof.host.displayName, to: nameWidth))  "
-                    + Ink(palette).name("watching · observe is on · \(proof.milliseconds) ms"))
+                    + Ink(palette).name("watching · observe is on · \(proof.milliseconds) ms") + asked)
                 continue
             }
             let ink: Tone = proof.isProved ? .good : .bad
             let text = proof.isProved ? "stopped · \(proof.milliseconds) ms" : DoctorProofWords.detail(proof.outcome)
             lines.append("\(Ink(palette).paint(proof.isProved ? "•" : "◦", ink))  "
-                + "\(padRight(proof.host.displayName, to: nameWidth))  \(Ink(palette).paint(text, proof.isProved ? .name : ink))")
-            if proof.isProved == false {
+                + "\(padRight(proof.host.displayName, to: nameWidth))  "
+                + Ink(palette).paint(text, proof.isProved ? .name : ink) + asked)
+            // Writing the hook again changes nothing for an agent that never
+            // asks it: its check has the fix.
+            if model.failedProofs.contains(proof) {
                 lines.append("   \(String(repeating: " ", count: nameWidth + 2))\(fixLine("rv setup", palette: palette))")
             }
         }
@@ -153,12 +157,14 @@ public struct DoctorRenderer: FrameRenderer {
         return lines
     }
 
-    private func hostsSection(_ hosts: [DoctorHostView], palette: Palette) -> [String] {
-        let nameWidth = hosts.map(\.host.displayName.count).max() ?? 0
+    private func hostsSection(_ model: DoctorViewModel, palette: Palette) -> [String] {
+        let nameWidth = model.hosts.map(\.host.displayName.count).max() ?? 0
         var lines = [heading("Hosts", palette: palette)]
-        for host in hosts {
-            lines.append(hostRow(host, nameWidth: nameWidth, palette: palette))
-            if let fix = hostFix(host.state) {
+        for host in model.hosts {
+            let refused = host.state == .occupied && model.occupiedHosts.contains(host.host) == false
+            lines.append(hostRow(host, refused: refused, nameWidth: nameWidth, palette: palette))
+            // A refused settings file: its check below has the fix.
+            if refused == false, let fix = hostFix(host.state) {
                 lines.append("   \(String(repeating: " ", count: nameWidth + 2))\(fixLine(fix, palette: palette))")
             }
         }
@@ -177,7 +183,7 @@ public struct DoctorRenderer: FrameRenderer {
         }
     }
 
-    private func hostRow(_ host: DoctorHostView, nameWidth: Int, palette: Palette) -> String {
+    private func hostRow(_ host: DoctorHostView, refused: Bool, nameWidth: Int, palette: Palette) -> String {
         let good = host.state == .wired
         let mark = good ? "•" : "◦"
         let ink = hostInk(host.state, palette: palette)
@@ -194,7 +200,7 @@ public struct DoctorRenderer: FrameRenderer {
                 statusText = host.state.rawValue
             }
         } else {
-            statusText = host.state.rawValue
+            statusText = refused ? "settings refused" : host.state.rawValue
         }
         let status = Ink(palette).paint(statusText, good ? .name : ink)
         return "\(paintedMark)  \(name)  \(status)"
@@ -388,9 +394,9 @@ public struct DoctorRenderer: FrameRenderer {
         }
 
         let fixable = model.hosts.filter { hostNeedsSetup($0.state) }
-        let occupied = model.hosts.filter { $0.state == .occupied }
+        let occupied = model.occupiedHosts
         let fixNames = joinedList(fixable.map(\.host.displayName))
-        let occupiedNames = joinedList(occupied.map(\.host.displayName))
+        let occupiedNames = joinedList(occupied.map(\.displayName))
 
         switch (fixable.isEmpty, occupied.isEmpty) {
         case (true, true):

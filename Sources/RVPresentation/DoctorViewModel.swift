@@ -365,6 +365,10 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// Proof calls through each wired agent's own hook (`HookProof`), when
     /// doctor ran them. A proof that is not a stop fails doctor.
     public var proofs: [HookProofResult]? = nil
+    /// When each agent last asked rv about a call of its own, over the last
+    /// `DoctorAsked.days` days; an agent that did not ask is missing. Nil
+    /// when doctor did not look, or rv keeps no log.
+    public var asked: [HookHost: DoctorAsked]? = nil
     /// Agents rv wired before (`WiredAgentsRecord`) that it no longer finds.
     public var lostHooks: [HookHost] = []
     /// The rest of doctor's checks (`DoctorMoreCheck`), each in its row.

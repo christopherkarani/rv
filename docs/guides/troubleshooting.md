@@ -135,6 +135,31 @@ terminal; rv doesn't use codes. `rv why '<command>'` shows which rule
 stopped it and a safer way. `rv unlock` and `rv allow-once` do nothing but
 say this.
 
+## An agent never asks rv
+
+**`Codex isn't asking rv`** (or another agent, in `rv doctor` or `rv setup`)
+rv's hook is in place and stops what it should, but the agent's own settings
+keep it from running, so rv checks nothing that agent does. The finding says
+why, and what to do:
+
+- **Codex** runs a hook only once you trust it, and asks again when an
+  upgrade of rv changed the hook. In Codex, type `/hooks` and trust rv.
+- **Claude Code** drops a whole settings file over one value it can't read,
+  and rv's hook with it; `claude doctor` lists what it refused.
+  `disableAllHooks` switches every hook off: in your settings, in a project
+  folder's (`rv doctor` names the folders) or in your organization's.
+- **Hermes and OpenClaw** keep a new plugin off until it is turned on. `rv
+  setup` does that, and so does your yes in `rv doctor`. An OpenClaw Gateway
+  that is already running loads the plugin after `openclaw gateway restart`.
+- **A variable** such as `CLAUDE_CONFIG_DIR` or `CODEX_HOME` sends the agent
+  to another folder, where rv's hook isn't. rv wires only the usual one.
+
+**`Claude Code didn't say whether it runs rv's hook`**
+Its `claude doctor` gave no report rv can read. 2.1.250 and later give one;
+run `claude update`, then `rv doctor`. rv has no way to ask Cursor, Grok, Pi,
+OpenCode, Antigravity or Muse: `rv doctor --details` says when each last asked
+rv, which is the best sign there is.
+
 ## `rv` commands refuse
 
 **`Device-owner authentication required.`** with

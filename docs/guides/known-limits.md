@@ -481,6 +481,14 @@ characters where it may run, such as a long JSON body given to `curl
   program (the Agent SDK, a script), by another user or on another machine,
   an agent rv is not wired into, or a switch written in a variable rv has no
   value for.
+- **An agent whose own settings keep rv's hook off.** `rv doctor` asks
+  Claude Code, Codex, Hermes and OpenClaw whether they run it, and can't ask
+  the others: for those it only knows when they last asked rv. It does not
+  read Claude Code settings your organization sends from a server or through
+  device management (only the managed files on disk), an OpenClaw file that
+  yours includes, or a variable set only in the shell you start the agent
+  from. The folders it checks for `disableAllHooks` are the current one and
+  those Claude Code knows under your home.
 - **What an agent types into a program that is already running.** Codex
   (`write_stdin`), Hermes and OpenClaw (`process`) can type into a program
   they started, and they tell no hook. A command of theirs that opens a

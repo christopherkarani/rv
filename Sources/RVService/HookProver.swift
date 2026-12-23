@@ -124,13 +124,44 @@ public struct HookProver: Sendable {
     }
 }
 
+/// One question to a program the person installed, on its own command line:
+/// `claude doctor`, `codex app-server`.
+public struct ProgramQuestion: Sendable {
+    /// The program's absolute path, then its arguments.
+    public var argv: [String]
+    public var input: String
+    /// Whether what the program printed so far holds the answer. Its input
+    /// stays open until then: `codex app-server` stops at end of input and
+    /// drops what it has not answered. Nil: input ends after `input`.
+    public var answered: (@Sendable (String) -> Bool)?
+
+    public init(argv: [String], input: String = "", answered: (@Sendable (String) -> Bool)? = nil) {
+        self.argv = argv
+        self.input = input
+        self.answered = answered
+    }
+}
+
+extension HookProver {
+    /// Asks `question` the way a hook is run: in its own process group, both
+    /// pipes read, killed with everything it started at `deadline`. Blocking.
+    public static func ask(
+        _ question: ProgramQuestion, environment: [String: String], deadline: ContinuousClock.Instant
+    ) -> Run {
+        HookProofProcess.run(
+            argv: question.argv, environment: environment, stdin: question.input, answered: question.answered,
+            deadline: deadline)
+    }
+}
+
 /// One hook process: spawn in a new process group, feed stdin, read both
 /// pipes until exit or the deadline, then kill the group. Blocking.
 enum HookProofProcess {
     static let outputLimit = 256 * 1024
 
     static func run(
-        argv: [String], environment: [String: String], stdin: String, deadline: ContinuousClock.Instant
+        argv: [String], environment: [String: String], stdin: String, answered: ((String) -> Bool)? = nil,
+        deadline: ContinuousClock.Instant
     ) -> HookProver.Run {
         guard argv.isEmpty == false, argv[0].hasPrefix("/") else { return HookProver.Run(end: .failedToStart) }
         spawnLock.lock()
@@ -207,7 +238,8 @@ enum HookProofProcess {
             if count <= 0 { break }
             written += count
         }
-        close(input[1])
+        var inputOpen = answered != nil
+        if inputOpen == false { close(input[1]) }
 
         var out: [UInt8] = [], err: [UInt8] = []
         var open: [Int32] = [output[0], errors[0]]
@@ -232,12 +264,17 @@ enum HookProofProcess {
                     open.removeAll { $0 == entry.fd }
                 } else if entry.fd == output[0] {
                     if out.count < outputLimit { out += buffer[0..<count] }
+                    if inputOpen, answered?(String(decoding: out, as: UTF8.self)) == true {
+                        close(input[1])
+                        inputOpen = false
+                    }
                 } else if err.count < outputLimit {
                     err += buffer[0..<count]
                 }
             }
         }
         for fd in open { close(fd) }
+        if inputOpen { close(input[1]) }
         var status: Int32 = 0
         if timedOut {
             kill(-pid, SIGKILL)

@@ -77,6 +77,7 @@ enum SetupRun {
                     + serviceWarning(report, observing: observing)
                     + direct
                     + agentSkillWarning(report)
+                    + notAskingWarning(report)
                     + judgeWarning(report, env: env)
                     + refusals.joined(),
                 exitCode: refusals.isEmpty ? 0 : EX_UNAVAILABLE,
@@ -125,6 +126,9 @@ enum SetupRun {
             wrote: slots.wrote.map(\.rawValue).sorted(),
             service: service,
             unwiredMissingInterpreter: missing.isEmpty ? nil : missing,
+            notAsking: report.notAsking.isEmpty ? nil : Dictionary(uniqueKeysWithValues: report.notAsking.map { host, off in
+                (host.rawValue, HookOffWords.fix(host, off))
+            }),
             judgeAgent: judgeAgentProblem(report, env: env).map {
                 switch $0 {
                 case .missing: "rv_judge_missing"
@@ -321,7 +325,12 @@ enum SetupRun {
             // The agent watch's run: rvd is already answering; never restart it.
             steps.steps.removeAll { [.createConfigDirectory, .writeLaunchAgent, .skipLaunchAgent].contains($0) }
         }
-        let report = try HostLifecycle.attach(steps, env: env, layout: layout, files: files, phases: &phases)
+        var report = try HostLifecycle.attach(steps, env: env, layout: layout, files: files, phases: &phases)
+        // The agent watch's run speaks only for the hooks it wrote.
+        let wired = HookHost.setupSlotOrder.filter { report.slots.kind(for: $0) == .wired }
+        report.uses = settleHookUse(
+            wired: startsService ? wired : wired.filter(report.wrote.contains),
+            occupied: startsService ? report.slots.occupied : [], env: env)
         if startsService, env.managesService {
             AgentWatch.install(env: env, layout: layout, files: files)
         }

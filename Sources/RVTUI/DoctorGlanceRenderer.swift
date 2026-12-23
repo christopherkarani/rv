@@ -392,6 +392,7 @@ public struct DoctorGlanceRenderer: Sendable {
                 guard unhooked.count == 1 else { break }
                 out.append(Finding(fail: true, what: "\(host.host.displayName) lost rv's hook", detail: nil, fix: "\(program) setup"))
             case .occupied:
+                guard model.occupiedHosts.contains(host.host) else { break }
                 out.append(Finding(fail: true, what: "\(host.host.displayName)'s hook slot holds another tool's hook",
                                    detail: "replace theirs, backed up first", fix: "\(program) setup --force"))
             case .wired, .missing: break
@@ -408,9 +409,9 @@ public struct DoctorGlanceRenderer: Sendable {
                                body: Self.agentList(model.lostHooks, lead: DoctorProofWords.lostDetail)))
         }
         var outcomes: [HookProofOutcome] = []
-        for proof in model.unprovedHosts where outcomes.contains(proof.outcome) == false { outcomes.append(proof.outcome) }
+        for proof in model.failedProofs where outcomes.contains(proof.outcome) == false { outcomes.append(proof.outcome) }
         for outcome in outcomes {
-            let hosts = model.unprovedHosts.filter { $0.outcome == outcome }.map(\.host)
+            let hosts = model.failedProofs.filter { $0.outcome == outcome }.map(\.host)
             if hosts.count == 1, let host = hosts.first {
                 out.append(Finding(fail: true, what: DoctorProofWords.didntStop(host),
                                    detail: DoctorProofWords.detail(outcome), fix: "\(program) setup"))

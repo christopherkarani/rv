@@ -1,0 +1,39 @@
+import Foundation
+import RVService
+import Testing
+
+/// Asking a program the person installed (`HookProver.ask`).
+@Suite("Program question")
+struct ProgramQuestionTests {
+    private func ask(_ script: String, input: String = "", seconds: Int64 = 30, until answer: String? = nil) -> HookProver.Run {
+        HookProver.ask(
+            ProgramQuestion(
+                argv: ["/bin/sh", "-c", script], input: input,
+                answered: answer.map { word in { @Sendable text in text.contains(word) } }),
+            environment: ["PATH": "/usr/bin:/bin", "WORD": "kept"], deadline: .now + .seconds(seconds))
+    }
+
+    @Test func theAnswerErrorsAndExitCodeComeBack() {
+        let run = ask("read -r line; echo \"$line $WORD\"; echo oops >&2; exit 3", input: "hello\n")
+        #expect(run == HookProver.Run(stdout: "hello kept\n", stderr: "oops\n", end: .exited(3)))
+    }
+
+    /// `codex app-server` stops at end of input and drops what it has not
+    /// answered: the second `read` below fails, as it does, once input ends.
+    @Test func inputStaysOpenUntilTheAnswerIsThere() {
+        let server = "read -r line; (sleep 0.3; echo answer) & read -r more; kill $! 2>/dev/null; echo closed"
+        let held = ask(server, input: "question\n", until: "answer")
+        #expect(held == HookProver.Run(stdout: "answer\nclosed\n", end: .exited(0)))
+        #expect(ask(server, input: "question\n").stdout == "closed\n")
+    }
+
+    /// What it printed before that is not an answer, so it is not kept.
+    @Test func aProgramThatNeverAnswersIsKilledAtTheDeadline() {
+        let started = ContinuousClock.now
+        let run = ask("echo started; sleep 60", seconds: 1, until: "answer")
+        #expect(run == HookProver.Run(end: .timedOut))
+        #expect(ContinuousClock.now - started < .seconds(30))
+        #expect(HookProver.ask(
+            ProgramQuestion(argv: ["/no/such/program"]), environment: [:], deadline: .now + .seconds(1)).end != .exited(0))
+    }
+}
