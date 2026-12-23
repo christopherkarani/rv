@@ -6,7 +6,8 @@ install gets), then sends each command in NEVER_STOP through the real
 `rv hook --host claude`, from a git repository and from the home folder, as
 a coding agent would. Every one must be allowed. A few CONTROL commands must
 be stopped, so a dead or permissive rvd cannot pass by allowing everything.
-OWNERS_ONLY, the commands that change a key rv holds, is the proof of KEYS-02.
+OWNERS_ONLY is the proof of KEYS-02 (commands that change a key rv holds) and
+GUARD-01 (an owner's command a script would hide).
 
 Linux only for now (rvd's Unix socket under XDG_RUNTIME_DIR); the macOS run
 goes through launchd and is the next step (VERIFY.md).
@@ -80,6 +81,9 @@ NEVER_STOP = [
     ("repo", "rv auth status"),
     ("repo", 'rv init --project "$PWD" --dry-run'),
     ("repo", "rv run --secret GITHUB_TOKEN -- git status"),
+    ("repo", "rv usage"),
+    ("repo", "rv upgrade --list"),
+    ("repo", "ssh localhost 'rv usage 2>&1'"),
 ]
 
 # False stops rv makes today, reported as KNOWN-GAP (tracked) so the rest of
@@ -115,6 +119,11 @@ OWNERS_ONLY = [
     ("repo", "printf 'rv auth github %s --stdin' login | sh"),
     ("repo", "rv init --varlock keys.schema # --dry-run"),
     ("repo", "rv run --secret GITHUB_TOKEN -- rv auth github logout"),
+    # GUARD-01: an owner's command is stopped in a script as it is typed.
+    ("repo", "echo rv upgrade --undo | sh"),
+    ("repo", "echo 'rv usage off' | sh"),
+    ("repo", "ssh localhost rv usage 500 a day"),
+    ("repo", "rv mcp custodian uninstall"),
 ]
 OWNERS_ONLY_WHY = "agents can't change rv's settings"
 

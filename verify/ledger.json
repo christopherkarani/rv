@@ -248,6 +248,29 @@
       }
     },
     {
+      "id": "GUARD-01",
+      "tier": "T2",
+      "promise": "Every rv command that is the owner's alone is stopped when an agent runs it, typed or in a script a shell reads, and the ones that only read are not",
+      "artifact": "RVCLI in three shapes, step 4 (Chris chose it, 2026-12-22)",
+      "paths": [
+        "Sources/RVDomain/CommandLeaf.swift",
+        "Sources/RVDomain/CommandVocabulary.swift",
+        "Sources/RVEngine/SelfProtection*.swift",
+        "Scripts/never-stop-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/never-stop-proof.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / swift test"
+      }
+    },
+    {
       "id": "GATE-01",
       "tier": "T2",
       "promise": "With nobody to ask, rv's own commands that loosen its rules are refused and write nothing, a tightening goes through, and the audit log says who approved each change, a new value for a held key included",
