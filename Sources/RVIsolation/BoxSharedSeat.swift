@@ -284,6 +284,11 @@ package enum BoxSeatLines {
         return BoxAgentSeat.isSeatBranch(String(branch)) ? String(branch) : nil
     }
 
+    /// The run's note as the guest command starts (terminal runs only).
+    /// A run that prints nothing until it is done (`pi -p`) is Ready at
+    /// this note rather than at its first output.
+    package static let agentStarting = "agent starting"
+
     /// Lines the run prints as they are, without its own prefix.
     package static func isStartLine(_ line: String) -> Bool { line.hasPrefix("joined · ") }
 }
@@ -327,6 +332,10 @@ package struct BoxWarmHolder: Equatable, Sendable {
         package var lane: Int? = nil
         /// The ports relayed on `lane`.
         package var lanePorts: [Int] = []
+        /// The run that stepped away stays up, parked, so the agent keeps
+        /// its rv services (proxy, gateway) while nobody watches; any run
+        /// of its agent can then take it back.
+        package var parked: Bool = false
     }
 
     package enum Admission: Equatable, Sendable {
@@ -375,8 +384,10 @@ package struct BoxWarmHolder: Equatable, Sendable {
     /// relay lane when it brings other rv services than the VM booted with.
     package mutating func admit(agent: String, relayPorts: [Int], environment: [String] = [], now: Double) -> Admission {
         if let index = sessions.firstIndex(where: {
-            $0.agent == agent && $0.detached && $0.relayPorts == relayPorts && $0.environment == environment
-                && (bootedRelayPorts == relayPorts || $0.lane != nil)
+            $0.agent == agent && $0.detached
+                && ($0.parked
+                    || ($0.relayPorts == relayPorts && $0.environment == environment
+                        && (bootedRelayPorts == relayPorts || $0.lane != nil)))
         }) {
             sessions[index].detached = false
             return .reattach(session: sessions[index].id)
@@ -386,7 +397,7 @@ package struct BoxWarmHolder: Equatable, Sendable {
         var lane: Int?
         var lanePorts: [Int] = []
         if let booted = bootedRelayPorts, booted != relayPorts {
-            if sessions.allSatisfy(\.detached) {
+            if sessions.allSatisfy({ $0.detached && $0.parked == false }) {
                 // Detached sessions behind rv services that ended: they stop
                 // with the VM, which boots again on this run's relays.
                 ending = sessions.map(\.id)
@@ -450,9 +461,16 @@ package struct BoxWarmHolder: Equatable, Sendable {
     }
 
     /// The owner detached `session`; the VM stays as it is.
-    package mutating func detach(_ session: Int) {
+    package mutating func detach(_ session: Int, parked: Bool = false) {
         guard let index = sessions.firstIndex(where: { $0.id == session }) else { return }
         sessions[index].detached = true
+        if parked { sessions[index].parked = true }
+    }
+
+    /// The parked run of `session` went away, and its rv services with it.
+    package mutating func unpark(_ session: Int) {
+        guard let index = sessions.firstIndex(where: { $0.id == session }) else { return }
+        sessions[index].parked = false
     }
 
     /// The session's guest process ended (or its start failed). Returns

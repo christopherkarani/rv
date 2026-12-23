@@ -62,13 +62,30 @@ package enum BoxMCPBridge {
     /// every one the agent's config does not name (added through another
     /// app, Claude Desktop say, or `rv mcp add`). Chris, 19 Dec 2026: every
     /// Mac-side server reaches every boxed agent.
+    /// Servers off in boxes this time are left out (``offFileName``).
     package static func bridgeable(hostHome: String, agent: BoxAgentLogin = .claude) -> [String] {
         let gateway = readJSON("\(hostHome)/.config/rv/mcp.json")
         let governed = Set(((gateway?["servers"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String })
+            .subtracting(off(hostHome: hostHome))
         let own = configured(agent: agent, hostHome: hostHome)
         let macOnly = Set(own.macOnly)
         let named = Set(own.all)
         return governed.filter { isServerName($0) && (macOnly.contains($0) || named.contains($0) == false) }.sorted()
+    }
+
+    /// rv's own list (in its config folder) of the servers that are off in
+    /// boxes: written by the box start when mcp.json is untrusted, removed
+    /// once it is trusted. A bridged server rv's gateway would refuse only
+    /// shows as failed in the agent and as on in rv's panel. Only what is
+    /// shown changes: the gateway still refuses an untrusted mcp.json if
+    /// this list is missing.
+    package static let offFileName = "box-mcp-off.json"
+
+    static func off(hostHome: String) -> Set<String> {
+        guard let data = FileManager.default.contents(atPath: "\(hostHome)/.config/rv/\(offFileName)"),
+            let names = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return Set(names)
     }
 
     /// Every server `agent`'s own MCP config names, and the Mac-only ones:

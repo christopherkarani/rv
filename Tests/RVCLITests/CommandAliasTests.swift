@@ -76,10 +76,10 @@ struct CommandAliasTests {
         let refusal = try #require(CommandAlias.parseRefusal(typed: typed, expanded: CommandAlias.expanded(typed)))
         #expect(refusal.code == 64)
         // rv ink: no app named asks which, with the ways out.
-        #expect(refusal.text.hasPrefix("✕ Sign in to which app?\n\n    rv auth login github\n"))
+        #expect(refusal.text.hasPrefix("✕ Sign in to which app?\n\n    rv auth github login\n"))
         #expect(refusal.text.contains("rv login connect") == false)
         let logout = try #require(CommandAlias.parseRefusal(typed: ["auth", "logout"], expanded: ["login", "logout"]))
-        #expect(logout.text.contains("    rv auth logout github"))
+        #expect(logout.text.contains("    rv auth github logout"))
         // Parses: nothing to say. No alias: nothing to say.
         #expect(CommandAlias.parseRefusal(typed: ["auth", "login", "github"], expanded: ["login", "connect", "github"]) == nil)
         #expect(CommandAlias.parseRefusal(typed: ["login", "connect"], expanded: ["login", "connect"]) == nil)

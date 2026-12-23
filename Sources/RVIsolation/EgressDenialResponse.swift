@@ -158,6 +158,12 @@ struct EgressDenialResponse: Sendable, Equatable {
         let body = body
         var head = statusLine + "\r\n"
         if reason == .deniedCredential {
+            // Basic first: git (libcurl) sends its proxy userinfo only
+            // after a challenge in a scheme it uses for proxies, and it
+            // never answers Bearer, so every git fetch over HTTPS in a box
+            // stopped at this 407 (20 Dec: Claude's plugin marketplaces).
+            // The proxy already reads both schemes.
+            head += "Proxy-Authenticate: Basic realm=\"rv\"\r\n"
             head += "Proxy-Authenticate: Bearer\r\n"
         }
         head += "Proxy-Status: \(proxyStatus)\r\n"

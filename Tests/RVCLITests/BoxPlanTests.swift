@@ -614,7 +614,7 @@ struct BoxPlanTests {
         #expect(BoxPlan.hostRefusal(startingText).text
             == "◐ The box is still starting in the background.\n  → run rv box again once it is ready: rv workspace status\n")
         #expect(BoxPlan.hostRefusal("runtime resource profile 'main' is unavailable for this project").text
-            == "✕ The profile for this box doesn't serve this project.\n  → write one for this project: rv init\n")
+            == "✕ The settings rv keeps for this folder's box are out of date.\n  → run rv box again; if it repeats: rv doctor\n")
     }
 
     @Test("paths show under ~ and copy back safely")

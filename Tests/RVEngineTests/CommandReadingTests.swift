@@ -127,6 +127,33 @@ struct CommandReadingTests {
         #expect(parseGitSegments(view, raw: raw, context: .empty).contains { $0 == misreading } == false)
     }
 
+    /// A quoted `<b>` in an earlier segment (a commit message's
+    /// `<name@host>`) leaves a later segment's `2>&1` the shell's redirect;
+    /// a quoted `'>'` in the same segment still makes every `>` a git word.
+    @Test("a quoted angle in another segment leaves this segment's redirects alone")
+    func quotedAngleElsewhere() {
+        let raw = #"git commit -m "a <b@c>"; git checkout --detach 0123abc 2>&1 | tail -1"#
+        let view = Normalize.matchingView(of: raw).rawValue
+        let actions = parseGitSegments(view, raw: raw, context: .empty)
+        #expect(actions.contains { $0.explainEffect == "working-tree discard" } == false, "\(actions)")
+        let discard = #"git commit -m "a <b@c>"; git checkout -- . 2>&1"#
+        let discardView = Normalize.matchingView(of: discard).rawValue
+        #expect(parseGitSegments(discardView, raw: discard, context: .empty).contains {
+            $0.explainEffect == "working-tree discard"
+        })
+
+        let same = #"git commit -m "x"; git clean '>' -fdx ."#
+        let misreading = analyzeGit(ShellCommand(rawValue: "git clean .")).gitAction
+        let sameView = Normalize.matchingView(of: same).rawValue
+        #expect(parseGitSegments(sameView, raw: same, context: .empty).contains { $0 == misreading } == false)
+
+        #expect(segmentPlumbingIsUnquoted("git checkout x 2>&1", quotedAngles: ["<b@c>"]))
+        #expect(segmentPlumbingIsUnquoted("git clean > -fdx .", quotedAngles: [">"]) == false)
+        #expect(segmentPlumbingIsUnquoted("git checkout x 2>&1", quotedAngles: nil) == false)
+        #expect(quotedAnglePieces(#"git commit -m 'a"<b>'"#) == nil)
+        #expect(quotedAnglePieces(#"git commit -m "a <b@c>" x"#) == ["<b@c>"])
+    }
+
     @Test("a push behind stream plumbing still parses as a push")
     func pushStreamPlumbing() {
         guard case .git(.push(_, let refspec, _)) = analyzeGit(ShellCommand(rawValue: "git push -u origin feature 2>&1"))

@@ -86,6 +86,18 @@ func quotedHeredocProgram(_ raw: String) -> String? {
     return String(raw[range])
 }
 
+/// The body of the line's only heredoc, when its delimiter is quoted, its
+/// place is unambiguous, and no other `<<` (heredoc or here-string) sits
+/// outside it. Pipes may run elsewhere on the line: the command holding
+/// the heredoc reads the body, not the pipe. Nil otherwise.
+func soleQuotedHeredocProgram(_ raw: String) -> String? {
+    guard let heredoc = locateHeredoc(raw), heredoc.delimiterQuoted, let range = heredoc.bodyRange else { return nil }
+    var outside = raw
+    outside.replaceSubrange(range, with: "")
+    guard outside.components(separatedBy: "<<").count == 2 else { return nil }
+    return String(raw[range])
+}
+
 /// Whether Python `code` may start a process or run code it builds: an
 /// identifier, outside string literals and comments, that names a process,
 /// exec or import hook, reflection that reaches one, a debugger, a signal,

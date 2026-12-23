@@ -162,6 +162,9 @@ public enum BoxLanding {
         if edited.isEmpty == false { return .editedWhileLanding(edited, trash: trash) }
         machine.step(.closing)
         if let refused = machine.close() { return .closeRefused(refused, trash: trash) }
+        // The Mac now holds what the box ends with: its next boot starts
+        // from the Mac's side for every name (BoxLandedSettle).
+        BoxVMHomecoming.markLanded(configDirectory: machine.log.directory, project: machine.source.project)
         let record = BoxLandingRecord(
             project: machine.source.project, agent: machine.agent, startedAt: review.startedAt,
             landedAt: machine.now(), files: landing.files, linesAdded: landing.lines.added,

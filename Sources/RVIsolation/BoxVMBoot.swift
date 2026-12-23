@@ -309,85 +309,6 @@ package enum BoxClaudeLogin {
 
 // MARK: - Box home files (3.5 in the VM)
 
-/// How rv's box home files reach the guest home disk. Per launch, the host
-/// stages the files `BoxAgentLaunchPlan` chose (settings, the login's
-/// stand-in such as Codex's `auth.json`, git) into
-/// `<homeStage>/<token>/owned` and `.../copied`; the warm VM sees that
-/// folder read-only, and before the agent starts `rv-box-init --home`
-/// copies it into the home **as the guest user** (never root, so a link
-/// the agent planted can only redirect its own writes), with no link
-/// followed in the home:
-/// - `owned`: rv-managed stand-ins and routing, replaced every launch (a
-///   stale placeholder never works); an entry that is not a regular file
-///   is left alone.
-/// - `copied`: the user's own settings, written only when the home has no
-///   entry by that name, so what the agent changed in the box wins.
-package enum BoxHomeStage {
-    package static let guestDirectory = "/run/rv/home-stage"
-    package static let ownedFolder = "owned"
-    package static let copiedFolder = "copied"
-
-    /// 16...64 lowercase hex digits, safe as one folder name.
-    package static func isToken(_ token: String) -> Bool {
-        (16...64).contains(token.utf8.count)
-            && token.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
-    }
-
-    /// Guest argv, run as the image's user, that copies launch `token`'s
-    /// files into `home`. Nil for a token that is not one.
-    package static func guestArguments(token: String, home: String) -> [String]? {
-        guard isToken(token), home.hasPrefix("/") else { return nil }
-        return [BoxVMBoot.initPath, "--home", "\(guestDirectory)/\(token)", home]
-    }
-
-    /// Guest argv, run as the image's user before ``guestArguments``, that
-    /// undoes what a box stopped before its disks were flushed left behind:
-    /// files with their length but only zero bytes (or none). A copied
-    /// file that is damaged while rv's staged copy is not goes, so the copy
-    /// writes it again (the damaged manifest no longer vouches for it), and
-    /// so do a damaged manifest and OpenCode's `service.json`, which
-    /// OpenCode refuses to start over. Nothing behind a link is touched.
-    package static func repairArguments(token: String, home: String) -> [String]? {
-        guard isToken(token), home.hasPrefix("/") else { return nil }
-        return ["/bin/sh", "-c", repairScript, "rv-home-repair", "\(guestDirectory)/\(token)", home]
-    }
-
-    /// `$1` the stage, `$2` the home. See ``repairArguments(token:home:)``.
-    package static let repairScript = #"""
-        stage=$1 home=$2
-        damaged() {
-            [ -f "$1" ] && [ ! -L "$1" ] && [ "$(tr -d '\000' < "$1" | head -c 1 | wc -c | tr -d ' ')" = 0 ]
-        }
-        unlinked() {
-            parent=$(dirname "$1")
-            [ "$(cd "$parent" 2>/dev/null && pwd -P)" = "$parent" ]
-        }
-        drop() {
-            if damaged "$1" && unlinked "$1"; then rm -f "$1"; fi
-        }
-        if [ -d "$stage/copied" ] && cd "$stage/copied"; then
-            find . -type f | while IFS= read -r relative; do
-                relative=${relative#./}
-                case "/$relative/" in */../*|*/./*|//) continue ;; esac
-                [ -s "$relative" ] && ! damaged "$relative" || continue
-                drop "$home/$relative"
-            done
-        fi
-        drop "$home/.cache/rv/home-manifest"
-        drop "$home/.config/opencode/service.json"
-        exit 0
-        """#
-
-    /// Whether a home-relative path can travel to the guest copy, which
-    /// reads one path per line: no control characters, no `.`/`..`.
-    package static func isStageablePath(_ path: String) -> Bool {
-        !path.isEmpty && !path.hasPrefix("/") && path.utf8.count <= 1024
-            && path.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7f }
-            && path.split(separator: "/", omittingEmptySubsequences: false)
-                .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
-    }
-}
-
 // MARK: - Egress (1.4)
 
 /// The guest has no network card; it leaves only through relayed host
@@ -469,6 +390,10 @@ package struct BoxDetachKeys: Equatable, Sendable {
     package static let help = "Ctrl-] d"
 
     private var pendingPrefix = false
+    /// A terminal report the agent asked for (a mouse move, a focus
+    /// change) that arrived between Ctrl-] and d: it goes to the guest
+    /// and the chord still counts, so a moving mouse never eats it.
+    private var report: [UInt8] = []
 
     package init() {}
 
@@ -478,6 +403,25 @@ package struct BoxDetachKeys: Equatable, Sendable {
         var out: [UInt8] = []
         out.reserveCapacity(bytes.count)
         for byte in bytes {
+            if pendingPrefix, report.isEmpty == false || byte == 0x1b {
+                report.append(byte)
+                switch Self.reportState(report) {
+                case .partial:
+                    continue
+                case .complete:
+                    out += report
+                    report = []
+                    continue
+                case .notAReport:
+                    // Not a report: the prefix and these bytes are the
+                    // owner's typing, in the order typed.
+                    pendingPrefix = false
+                    out.append(Self.prefix)
+                    out += report
+                    report = []
+                    continue
+                }
+            }
             if pendingPrefix {
                 pendingPrefix = false
                 if byte == Self.detach { return (out, true) }
@@ -494,6 +438,161 @@ package struct BoxDetachKeys: Equatable, Sendable {
             }
         }
         return (out, false)
+    }
+
+    enum ReportState: Equatable { case partial, complete, notAReport }
+
+    /// SGR mouse (`ESC [ < b ; x ; y M|m`), X10 mouse (`ESC [ M` and three
+    /// bytes) and focus (`ESC [ I|O`): what a terminal sends unasked while
+    /// a full-screen agent tracks the mouse.
+    static func reportState(_ bytes: [UInt8]) -> ReportState {
+        guard bytes.count <= 32, bytes.first == 0x1b else { return .notAReport }
+        guard bytes.count > 1 else { return .partial }
+        guard bytes[1] == 0x5b else { return .notAReport }  // [
+        guard bytes.count > 2 else { return .partial }
+        switch bytes[2] {
+        case 0x49, 0x4f:  // I, O
+            return bytes.count == 3 ? .complete : .notAReport
+        case 0x4d:  // M: three raw bytes follow
+            return bytes.count < 6 ? .partial : (bytes.count == 6 ? .complete : .notAReport)
+        case 0x3c:  // <
+            for (index, byte) in bytes.enumerated().dropFirst(3) {
+                if (0x30...0x39).contains(byte) || byte == 0x3b { continue }
+                if (byte == 0x4d || byte == 0x6d), index == bytes.count - 1 { return .complete }
+                return .notAReport
+            }
+            return .partial
+        default:
+            return .notAReport
+        }
+    }
+}
+
+/// The terminal modes a full-screen agent turned on, read from its output:
+/// stepping away turns them off (the owner's shell is not left on the
+/// agent's alternate screen), coming back turns them on again before the
+/// agent repaints.
+package struct BoxTerminalModes: Equatable, Sendable {
+    /// Alternate screens, mouse reports, focus events and bracketed paste.
+    package static let tracked: Set<Int> = [47, 1047, 1049, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 2004]
+    static let alternateScreens = [1049, 1047, 47]
+
+    package private(set) var on: Set<Int> = []
+    /// Keyboard protocol flags the agent pushed (`CSI > flags u`).
+    package private(set) var keyboard: Int?
+    private var pending: [UInt8] = []
+
+    package init() {}
+
+    package mutating func feed(_ bytes: [UInt8]) {
+        for byte in bytes {
+            if byte == 0x1b {
+                pending = [byte]
+                continue
+            }
+            guard pending.isEmpty == false else { continue }
+            pending.append(byte)
+            if pending.count == 2 {
+                if byte != 0x5b { pending = [] }  // [
+                continue
+            }
+            switch byte {
+            case 0x20...0x3f where pending.count <= 64:
+                continue
+            case 0x40...0x7e:
+                apply(pending)
+                pending = []
+            default:
+                pending = []
+            }
+        }
+    }
+
+    private mutating func apply(_ sequence: [UInt8]) {
+        guard sequence.count >= 4 else { return }
+        let prefix = sequence[2]
+        let final = sequence[sequence.count - 1]
+        let body = sequence[3..<(sequence.count - 1)]
+        guard body.allSatisfy({ (0x30...0x39).contains($0) || $0 == 0x3b }) else { return }
+        let numbers = body.split(separator: 0x3b, omittingEmptySubsequences: false)
+            .map { Int(String(decoding: $0, as: UTF8.self)) }
+        switch (prefix, final) {
+        case (0x3f, 0x68), (0x3f, 0x6c):  // ? h / ? l
+            for case let mode? in numbers where Self.tracked.contains(mode) {
+                if final == 0x68 { on.insert(mode) } else { on.remove(mode) }
+            }
+        case (0x3e, 0x75):  // > flags u
+            let flags = numbers.first.flatMap { $0 } ?? 0
+            keyboard = flags == 0 ? nil : flags
+        case (0x3c, 0x75):  // < u
+            keyboard = nil
+        default:
+            break
+        }
+    }
+
+    /// Turns every tracked mode that is on off, the alternate screen last.
+    package var leaving: [UInt8] {
+        var text = keyboard == nil ? "" : "\u{1B}[<u"
+        for mode in on.sorted() where Self.alternateScreens.contains(mode) == false {
+            text += "\u{1B}[?\(mode)l"
+        }
+        for mode in Self.alternateScreens where on.contains(mode) {
+            text += "\u{1B}[?\(mode)l"
+        }
+        return Array(text.utf8)
+    }
+
+    /// Turns them on again, the alternate screen first.
+    package var restoring: [UInt8] {
+        var text = ""
+        for mode in Self.alternateScreens.reversed() where on.contains(mode) {
+            text += "\u{1B}[?\(mode)h"
+        }
+        for mode in on.sorted() where Self.alternateScreens.contains(mode) == false {
+            text += "\u{1B}[?\(mode)h"
+        }
+        if let keyboard { text += "\u{1B}[>\(keyboard)u" }
+        return Array(text.utf8)
+    }
+}
+
+/// What `rv-microvm run` writes when the owner steps away (Ctrl-] d). The
+/// run then stays up, parked, so the agent keeps its rv services; rv's
+/// terminal session reads this as "the agent keeps running" and gives the
+/// shell back. A private OSC: a terminal that sees one ignores it.
+package enum BoxSteppedAway {
+    package static let marker = Array("\u{1B}]6973;rv-stepped-away\u{07}".utf8)
+
+    /// Finds the marker in a stream of chunks; the bytes before a chunk
+    /// already went out, so a marker split across two chunks is closed
+    /// with BEL instead of taken out.
+    package struct Scanner: Sendable {
+        private var tail: [UInt8] = []
+
+        package init() {}
+
+        package mutating func feed(_ chunk: [UInt8]) -> (output: [UInt8], found: Bool) {
+            let joined = tail + chunk
+            guard let start = Self.find(BoxSteppedAway.marker, in: joined) else {
+                tail = Array(joined.suffix(BoxSteppedAway.marker.count - 1))
+                return (chunk, false)
+            }
+            tail = []
+            let end = start + BoxSteppedAway.marker.count
+            let inChunk = max(0, start - (joined.count - chunk.count))
+            var output = Array(chunk[..<inChunk]) + Array(joined[end...])
+            if start < joined.count - chunk.count { output.insert(0x07, at: 0) }
+            return (output, true)
+        }
+
+        static func find(_ needle: [UInt8], in haystack: [UInt8]) -> Int? {
+            guard haystack.count >= needle.count else { return nil }
+            for index in 0...(haystack.count - needle.count) where haystack[index] == needle[0] {
+                if Array(haystack[index..<(index + needle.count)]) == needle { return index }
+            }
+            return nil
+        }
     }
 }
 

@@ -36,7 +36,7 @@ let counter = 0;
 
 // Renders the template the way HostAdapterResources.rendered(rvPath:) does
 // (the path as JSON string contents) into its own plugin directory.
-async function load({ rv, context, timeoutMs, askTimeoutMs } = {}) {
+async function load({ rv, context, timeoutMs, askTimeoutMs, openCodeCLI } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "rv-oc2-"));
   const dir = path.join(root, "plugins");
   mkdirSync(dir);
@@ -61,6 +61,13 @@ async function load({ rv, context, timeoutMs, askTimeoutMs } = {}) {
       `const RV_V2_ASK_TIMEOUT_MS = ${askTimeoutMs};`,
     );
     source = source.replace("const RV_V2_REPLY_GRACE_MS = 2000;", "const RV_V2_REPLY_GRACE_MS = 100;");
+  }
+  if (openCodeCLI) {
+    source = source.replace(
+      "const RV_OPENCODE_CLI = process.execPath;",
+      `const RV_OPENCODE_CLI = ${JSON.stringify(openCodeCLI(root))};`,
+    );
+    source = source.replace("const RV_CHATGPT_IMPORT_DELAY_MS = 1500;", "const RV_CHATGPT_IMPORT_DELAY_MS = 10;");
   }
   const file = path.join(dir, "rv-guard.js");
   writeFileSync(file, source);
@@ -532,6 +539,161 @@ test("V2 box: a failing hook and an unwritable receipt dir never fail the agent"
   hooks.tool["execute.after"](undefined);
   await new Promise((resolve) => setTimeout(resolve, 100));
   await cleanup();
+});
+
+// ---- box mode: rv's ChatGPT sign-in lent to OpenCode ------------------------
+
+// A stand-in `opencode` CLI: logs its arguments, and an imported file's
+// contents, one JSON row per run.
+function fakeOpenCodeCLI(root) {
+  const cli = path.join(root, "opencode");
+  writeFileSync(
+    cli,
+    [
+      "#!/bin/sh",
+      `log='${root}/opencode.log'`,
+      'if [ "$2" = import ]; then body=$(cat "$3"); else body=null; fi',
+      'printf \'{"args":"%s","file":%s}\\n\' "$*" "$body" >> "$log"',
+      "exit 0",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(cli, 0o755);
+  return cli;
+}
+
+function openCodeRuns(root) {
+  const log = path.join(root, "opencode.log");
+  return existsSync(log)
+    ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+    : [];
+}
+
+function chatGPTContext(root, extra = {}) {
+  return {
+    ...boxContext()(root),
+    chatgpt: {
+      accountID: "acct-1",
+      token: "rvph_0123456789abcdef",
+      baseURL: "http://127.0.0.1:4100/s/RV_CODEX_ACCESS_TOKEN",
+      ...extra,
+    },
+  };
+}
+
+function lendingContext(events) {
+  const made = fakeContext({ events });
+  const requestHooks = [];
+  const activated = [];
+  made.ctx.session = {
+    async hook(name, callback, options) {
+      requestHooks.push({ name, callback, options });
+      return { dispose: async () => undefined };
+    },
+  };
+  made.ctx.credential = {
+    async activate(input) {
+      activated.push(input);
+    },
+  };
+  return { ...made, requestHooks, activated };
+}
+
+test("V2 box: rv's ChatGPT sign-in is lent through the gateway, never a real token", async () => {
+  const previous = process.env.XDG_DATA_HOME;
+  const { mod, root: made } = await load({ context: (r) => chatGPTContext(r), openCodeCLI: fakeOpenCodeCLI });
+  const root = made;
+  process.env.XDG_DATA_HOME = path.join(made, "data");
+  try {
+    const { ctx, requestHooks, activated } = lendingContext();
+    const cleanup = await mod.default.setup(ctx);
+    assert.equal(requestHooks.length, 1);
+    assert.equal(requestHooks[0].name, "http.request");
+    assert.deepEqual(requestHooks[0].options, { providerID: "openai" });
+
+    const event = {
+      request: new Request("https://chatgpt.com/backend-api/codex/responses?x=1", {
+        method: "POST",
+        headers: { authorization: "Bearer rv-held-login", "chatgpt-account-id": "acct-1" },
+        body: '{"model":"gpt-6"}',
+      }),
+    };
+    requestHooks[0].callback(event);
+    assert.equal(event.request.url, "http://127.0.0.1:4100/s/RV_CODEX_ACCESS_TOKEN/responses?x=1");
+    assert.equal(event.request.method, "POST");
+    assert.equal(event.request.headers.get("authorization"), "Bearer rvph_0123456789abcdef");
+    assert.equal(event.request.headers.get("chatgpt-account-id"), "acct-1");
+    assert.equal(await event.request.text(), '{"model":"gpt-6"}');
+    // Anything else is OpenCode's own business.
+    for (const url of ["https://api.openai.com/v1/responses", "https://chatgpt.com/backend-api/codexx/responses"]) {
+      const other = { request: new Request(url) };
+      const before = other.request;
+      requestHooks[0].callback(other);
+      assert.equal(other.request, before);
+    }
+
+    const marker = path.join(made, "data", "opencode", "rv-chatgpt.json");
+    assert.ok(await waitFor(() => existsSync(marker)), "credential stored once");
+    const [run] = openCodeRuns(root);
+    assert.ok(run.args.startsWith("auth import "));
+    assert.deepEqual(run.file, [
+      {
+        id: "cred_rv_chatgpt",
+        integrationID: "openai",
+        label: "ChatGPT via rv",
+        active: true,
+        value: {
+          type: "oauth",
+          methodID: "chatgpt-browser",
+          access: "rv-held-login",
+          refresh: "rv-held-login",
+          expires: 4102444800000,
+          metadata: { accountID: "acct-1" },
+        },
+      },
+    ]);
+    assert.ok(!JSON.stringify(run.file).includes("rvph_"), "no placeholder kept in OpenCode's store");
+    assert.ok(await waitFor(() => activated.length === 1));
+    assert.deepEqual(activated, [{ credentialID: "cred_rv_chatgpt" }]);
+    assert.deepEqual(readdirSync(os.tmpdir()).filter((name) => name.startsWith("rv-chatgpt-")), []);
+    await cleanup();
+
+    // The next launch finds it stored.
+    const again = lendingContext();
+    await (await mod.default.setup(again.ctx))();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(openCodeRuns(root).length, 1);
+    assert.equal(again.requestHooks.length, 1);
+
+    // rv stops lending: the stored credential goes, and nothing is routed.
+    const { mod: unlent } = await load({
+      context: () => boxContext()(made),
+      openCodeCLI: () => path.join(made, "opencode"),
+    });
+    const off = lendingContext();
+    const offCleanup = await unlent.default.setup(off.ctx);
+    assert.equal(off.requestHooks.length, 0);
+    assert.ok(await waitFor(() => !existsSync(marker)), "stored credential taken out");
+    assert.equal(openCodeRuns(made)[1].args, "auth logout openai cred_rv_chatgpt");
+    await offCleanup();
+  } finally {
+    if (previous === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = previous;
+  }
+});
+
+test("V2 box: a ChatGPT lend that is not the box's gateway is no lend", async () => {
+  for (const extra of [
+    { baseURL: "https://chatgpt.com/backend-api/codex" },
+    { baseURL: "http://127.0.0.1:4100/s/OPENAI_API_KEY" },
+    { token: "bad token" },
+    { accountID: "" },
+  ]) {
+    const { mod } = await load({ context: (r) => chatGPTContext(r, extra), openCodeCLI: fakeOpenCodeCLI });
+    const { ctx, requestHooks } = lendingContext();
+    await (await mod.default.setup(ctx))();
+    assert.equal(requestHooks.length, 0, JSON.stringify(extra));
+  }
 });
 
 // ---- host mode: rv's ask in OpenCode's own prompt ---------------------------

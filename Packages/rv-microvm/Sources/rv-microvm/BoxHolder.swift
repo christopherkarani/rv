@@ -292,15 +292,22 @@ actor BoxHolder {
         owners[ObjectIdentifier(connection)] = nil
         session.detach()
         connection.unbind()
-        core.detach(id)
+        // The run stays up, parked: its rv runtime (proxy, gateway) is the
+        // agent's while nobody watches, and it hears the agent's exit.
+        session.park(connection)
+        core.detach(id, parked: true)
         writeRoster()
         _ = connection.send(.detached)
-        connection.shutdown()
     }
 
     /// The run's connection ended. Without a detach first, its guest
     /// command ends too: SIGHUP, then SIGKILL three seconds later.
     func connectionClosed(_ connection: BoxConnection) async {
+        // A parked run that went: the agent's rv services went with it.
+        for (id, session) in sessions where session.unpark(connection) {
+            if session.isParked == false { core.unpark(id) }
+            return
+        }
         guard let id = owners.removeValue(forKey: ObjectIdentifier(connection)), let session = sessions[id] else { return }
         session.detach()
         session.finishInput()
@@ -693,6 +700,12 @@ final class BoxSession: Sendable {
         var backlog = BoxOutputBacklog()
         var process: LinuxProcess?
         var size: (columns: UInt16, rows: UInt16)?
+        /// The agent's terminal modes as its output sets them, and as they
+        /// were when its run stepped away (the run turned them off then).
+        var modes = BoxTerminalModes()
+        var modesAtDetach: BoxTerminalModes?
+        /// Runs that stepped away from this session and stay up for it.
+        var parked: [BoxConnection] = []
     }
 
     private let state = Mutex(State())
@@ -713,6 +726,7 @@ final class BoxSession: Sendable {
     func emit(_ data: Data, stderr: Bool) {
         activity?.touch()
         state.withLock { state in
+            if terminal, stderr == false { state.modes.feed(Array(data)) }
             guard let connection = state.connection else {
                 state.backlog.append(Array(data))
                 return
@@ -726,7 +740,11 @@ final class BoxSession: Sendable {
     func attach(_ connection: BoxConnection) {
         state.withLock { state in
             state.connection = connection
-            let replay = state.backlog.drain()
+            // Coming back: the agent's modes as it left them, before
+            // what it drew meanwhile and its repaint.
+            let restoring = state.modesAtDetach.map(\.restoring) ?? []
+            state.modesAtDetach = nil
+            let replay = restoring + state.backlog.drain()
             for frame in BoxAttachFrame.chunked(replay, BoxAttachFrame.stdout) {
                 guard connection.send(frame) else { break }
             }
@@ -734,7 +752,10 @@ final class BoxSession: Sendable {
     }
 
     func detach() {
-        state.withLock { $0.connection = nil }
+        state.withLock { state in
+            state.connection = nil
+            state.modesAtDetach = state.modes
+        }
     }
 
     /// One line to the attached run, if any.
@@ -775,15 +796,34 @@ final class BoxSession: Sendable {
     }
 
     func finish(status: Int32) {
-        let connection = state.withLock { state -> BoxConnection? in
-            defer { state.connection = nil }
-            return state.connection
+        let connections = state.withLock { state -> [BoxConnection] in
+            defer {
+                state.connection = nil
+                state.parked = []
+            }
+            return (state.connection.map { [$0] } ?? []) + state.parked
         }
         inputContinuation.finish()
-        guard let connection else { return }
-        _ = connection.send(.exit(status))
-        connection.shutdown()
+        for connection in connections {
+            _ = connection.send(.exit(status))
+            connection.shutdown()
+        }
     }
+
+    func park(_ connection: BoxConnection) {
+        state.withLock { $0.parked.append(connection) }
+    }
+
+    /// False when `connection` was not one of this session's parked runs.
+    func unpark(_ connection: BoxConnection) -> Bool {
+        state.withLock { state in
+            let before = state.parked.count
+            state.parked.removeAll { $0 === connection }
+            return state.parked.count != before
+        }
+    }
+
+    var isParked: Bool { state.withLock { $0.parked.isEmpty == false } }
 }
 
 struct BoxSessionInput: ReaderStream {

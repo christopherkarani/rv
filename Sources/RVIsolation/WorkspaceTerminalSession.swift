@@ -8,7 +8,8 @@ public enum WorkspaceTerminalOutcome: Sendable, Equatable {
     /// The runtime exited with this status. `timedOutAfter` is the host's
     /// deadline in seconds when that deadline stopped it, else nil.
     case exited(Int32, timedOutAfter: UInt64? = nil)
-    /// The local input ended on purpose (Ctrl-D). The runtime keeps running.
+    /// The local input ended on purpose (Ctrl-D), or a box run stepped
+    /// away (Ctrl-] d). The runtime keeps running.
     case inputEnded
 }
 
@@ -79,7 +80,8 @@ public enum WorkspaceTerminalSession {
         interrupted: () -> Bool = { false },
         closesOnInterrupt: Bool = false,
         onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
-        onStartNote: ((String) -> Void)? = nil
+        onStartNote: ((String) -> Void)? = nil,
+        readyAtAgentStart: Bool = false
     ) throws(WorkspaceTerminalSessionFailure) -> WorkspaceTerminalOutcome {
         var restorer: LocalTerminalRestorer?
         var bridge: TerminalStdinBridge?
@@ -116,6 +118,9 @@ public enum WorkspaceTerminalSession {
         var firstOutput = true
         // The box helper's lines before the agent draws go to `onStartNote`.
         var notes = BoxStartNotes()
+        // A box run that stepped away (Ctrl-] d) stays up for the agent:
+        // its marker gives the shell back (``BoxSteppedAway``).
+        var steppedAway = onStartNote == nil ? nil : BoxSteppedAway.Scanner()
         if case .failure(let error) = client.subscribeTerminal(runtime) {
             throw .client(error)
         }
@@ -141,11 +146,17 @@ public enum WorkspaceTerminalSession {
         pump = out
         // The runtime's bytes as the terminal gets them: the box helper's
         // start lines and Claude's resume lines taken out.
+        // The box helper said the agent starts: with `readyAtAgentStart`
+        // that counts as its first output (a print run draws nothing until
+        // it is done). The note is the helper's, never shown.
+        var agentStarted = false
         func shown(_ bytes: Data) -> Data {
             var bytes = bytes
             if let onStartNote, notes.passing == false {
                 let taken = notes.take(bytes)
-                taken.notes.forEach(onStartNote)
+                for note in taken.notes {
+                    if note == BoxSeatLines.agentStarting { agentStarted = readyAtAgentStart } else { onStartNote(note) }
+                }
                 bytes = taken.output
             }
             return resumeHint?.pass(bytes) ?? bytes
@@ -187,9 +198,24 @@ public enum WorkspaceTerminalSession {
             switch next {
             case .idle:
                 guard drainHint() else { throw .outputClosed }
-            case .write(let bytes):
+            case .write(var bytes):
+                var away = false
+                if var scanner = steppedAway {
+                    let scanned = scanner.feed(Array(bytes))
+                    steppedAway = scanner
+                    bytes = Data(scanned.output)
+                    away = scanned.found
+                }
                 let shownBytes = shown(bytes)
-                if firstOutput, shownBytes.isEmpty == false {
+                if away {
+                    // The runtime keeps running for the agent; this client leaves.
+                    if shownBytes.isEmpty == false { _ = out.send(shownBytes) }
+                    let held = notes.flush()
+                    if held.isEmpty == false { _ = out.send(held) }
+                    _ = drainHint()
+                    return .inputEnded
+                }
+                if firstOutput, shownBytes.isEmpty == false || agentStarted {
                     // The agent's first screen waits behind whatever the
                     // caller draws first (rv's Ready line).
                     firstOutput = false

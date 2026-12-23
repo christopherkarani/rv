@@ -94,6 +94,9 @@ public enum BoxAgentLaunchStaging {
             projectPathInBox: projectPathInBox, now: now, githubAPISocket: githubAPISocket)
         input.mcpBridge = mcpBridge
         input.wall = wall
+        if agent == .opencode {
+            input.claudeAgent = BoxOpenCodeClaudeAgent.hasSharedLogin(stateRoot: MicroVMHelper.stateRoot(home: hostHome))
+        }
         if agent == .pi {
             let routes = (try? ProviderCatalog.shipped.get()).map(PiProviders.routes(catalog:)) ?? []
             input.piStaged = BoxPiHome.staged(lease: environment, routes: routes)
@@ -146,8 +149,8 @@ extension BoxAgentHeldLogin {
         case .codex: candidates = (codexAccount.map { [.codexChatGPT($0)] } ?? []) + [.codexAPIKey]
         case .agy: candidates = [.geminiAPIKey]
         case .opencode:
-            let keys = OpenCodeProviderKey.chosen { lease[$0] != nil }
-            return keys.isEmpty ? nil : .openCodeKeys(keys)
+            let chatGPT = lease[CodexChatGPTLogin.secretName] != nil ? codexAccount : nil
+            return .openCode(chatGPT: chatGPT) { lease[$0] != nil }
         case .pi: candidates = []
         }
         return candidates.first { lease[$0.secretName] != nil }

@@ -38,7 +38,9 @@ import RVPacks
 struct RuleGuidanceTests {
     static let strictGit = PackID(rawValue: "strict_git")
     static let unreachablePlaceholderCount = 52
-    static let keywordlessPackRuleCount = 89
+    /// The 89 keywordless rules were the Windows egress packs, which rv no
+    /// longer ships (it does not run on Windows).
+    static let keywordlessPackRuleCount = 0
 
     /// Rules whose own commands never reach them: the command carries none
     /// of the pack's keywords as a word (`terraform destroy

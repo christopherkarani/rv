@@ -31,9 +31,10 @@ enum BoxEndRender {
         var exitStatus: Int32 = 0
     }
 
-    /// An agent that ends with an error this soon, having changed nothing,
-    /// failed to start: its receipt says so instead of a ✓.
-    static let failedStartSeconds: Double = 30
+    /// An agent that ends with an error, having changed nothing, gets ✕
+    /// instead of a ✓ (build 19: Codex exited 1 after 41 s on a 401). A
+    /// Ctrl-C (130) is the person's own stop, never an error.
+    static func endedWithError(_ exitStatus: Int32) -> Bool { exitStatus != 0 && exitStatus != 130 }
 
     static func receipt(_ receipt: Receipt, ink: Ink) -> String {
         let record = receipt.record
@@ -42,8 +43,7 @@ enum BoxEndRender {
         let stopped = "box stopped" + (receipt.memoryMiB.map { ", \(memory($0)) back" } ?? "")
         let picksUp = receipt.resume.map { ink.command($0) + ink.detail(" picks up the chat") }
         guard record.files > 0 || record.held.isEmpty == false || record.yours.isEmpty == false else {
-            let seconds = record.landedAt.timeIntervalSince(record.startedAt)
-            if receipt.exitStatus != 0, receipt.agent != nil, seconds < failedStartSeconds {
+            if endedWithError(receipt.exitStatus), receipt.agent != nil {
                 return "\(ink.stopped) \(ink.name(who))" + ink.detail(" · ended with an error after \(time) · its words are above")
                     + "\n  " + ink.detail("nothing changed · \(stopped)") + "\n"
             }

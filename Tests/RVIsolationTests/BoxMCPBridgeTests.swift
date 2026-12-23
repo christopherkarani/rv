@@ -70,6 +70,11 @@ struct BoxMCPBridgeTests {
         try #"{"mcp": {"servers": {"fetch": {"type": "local", "command": ["npx", "fetch-mcp"]}}}}"#
             .write(toFile: "\(home)/.config/opencode/opencode.json", atomically: true, encoding: .utf8)
         #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .opencode) == ["desktop", "wax"])
+        // Off in boxes this time (an untrusted mcp.json): none of them is bridged.
+        try #"["desktop"]"#.write(toFile: "\(home)/.config/rv/\(BoxMCPBridge.offFileName)", atomically: true, encoding: .utf8)
+        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .opencode) == ["wax"])
+        try #"["desktop", "fetch", "wax"]"#.write(toFile: "\(home)/.config/rv/\(BoxMCPBridge.offFileName)", atomically: true, encoding: .utf8)
+        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .claude).isEmpty)
     }
 
     @Test("Claude in the box gets its staged config's path in front of its own words")

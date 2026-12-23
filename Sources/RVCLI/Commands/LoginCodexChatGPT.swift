@@ -9,7 +9,7 @@ import RVFileStore
 import RVIsolation
 import RVPolicy
 
-/// `rv auth login codex`: Codex's own ChatGPT sign-in, held by rv
+/// `rv auth codex login`: Codex's own ChatGPT sign-in, held by rv
 /// (pieces 3.2, 3.3). rv runs the official `codex login` with `CODEX_HOME`
 /// set to an rv-owned folder, takes the refresh token from the file it
 /// writes there, keeps it in the key store and deletes the file. The
@@ -23,7 +23,7 @@ enum LoginCodexChatGPT {
 
     /// Runs the sign-in and stores it. `run` runs `codex` with these
     /// arguments and extra environment in this terminal. `intro` is the
-    /// explaining line `rv auth login codex` starts with; the first
+    /// explaining line `rv auth codex login` starts with; the first
     /// `rv codex` goes straight to its spinner.
     static func connect(
         environment: SecretsEnvironment, deviceCode: Bool, atTerminal: Bool, intro showsIntro: Bool = true,
@@ -32,8 +32,8 @@ enum LoginCodexChatGPT {
     ) -> Result<String, CommandFailure> {
         guard atTerminal else {
             return .failure(CommandFailure(
-                "the ChatGPT sign-in needs a terminal; run rv auth login codex at one, "
-                    + "or use an API key: rv auth login codex --api-key --stdin"))
+                "the ChatGPT sign-in needs a terminal; run rv auth codex login at one, "
+                    + "or use an API key: rv auth codex login --api-key --stdin"))
         }
         let home = CodexChatGPTLogin.signInHome(configDirectory: environment.configDirectory)
         guard prepare(home) else {
@@ -116,6 +116,58 @@ enum LoginCodexChatGPT {
         _ = OAuthRefreshBlock.clear(item, configDirectory: environment.configDirectory)
         let plan = account.planType.map { " (\($0))" } ?? ""
         return .success("Connected Codex (ChatGPT sign-in\(plan)). rv refreshes it; boxes get a stand-in.\n")
+    }
+
+    /// The account record of the held sign-in, made again from a freshly
+    /// minted access token when it is gone (a sign-in from an rv that kept
+    /// none, or a file removed since). Nil when rv holds no sign-in, or the
+    /// record cannot be made: then `say` gets one line, because both Codex
+    /// and OpenCode boxes start without the sign-in.
+    ///
+    /// A sign-in ChatGPT refused (rv's recorded block on its refresh token)
+    /// is nil with one line too: the box starts without it rather than not
+    /// at all, since its token could never be minted.
+    static func account(
+        configuration: SecretsConfiguration, environment: SecretsEnvironment, sayRefused: Bool = true,
+        say: (String) -> Void
+    ) -> CodexChatGPTLogin.Account? {
+        if refused(configuration: configuration, environment: environment) {
+            if sayRefused { say("rv: \(refusedWords), so boxes start without it; sign in once more: rv auth codex login\n") }
+            return nil
+        }
+        if let stored = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory) { return stored }
+        guard let definition = configuration.secret(named: CodexChatGPTLogin.secretName) else { return nil }
+        let release = SecretRelease(resolver: environment.resolver, managed: environment.managed, now: environment.now)
+        if case .success(let released) = release.release([definition], to: .cage),
+            let value = released.first?.value, let account = CodexChatGPTLogin.account(fromReleased: value),
+            OwnerOnlyFile.write(account.encoded, to: CodexChatGPTLogin.accountFile(configDirectory: environment.configDirectory))
+        {
+            return account
+        }
+        say("rv: your ChatGPT sign-in has lost its account record, so boxes start without it; "
+            + "sign in once more: rv auth codex login\n")
+        return nil
+    }
+
+    static let refusedWords = "ChatGPT no longer accepts the sign-in rv holds"
+
+    /// True when rv holds a ChatGPT sign-in whose refresh ChatGPT refused
+    /// (rv's recorded block): it can't be used until signed in again.
+    static func refused(configuration: SecretsConfiguration, environment: SecretsEnvironment) -> Bool {
+        configuration.secret(named: CodexChatGPTLogin.secretName) != nil
+            && OAuthRefreshBlock.needsSignIn(CodexChatGPTLogin.refreshItem, configDirectory: environment.configDirectory)
+    }
+
+    /// Codex with no login it can use: a refused ChatGPT sign-in and no
+    /// API key. A box would only retry ChatGPT for half a minute and end
+    /// on a 401, with rv's line long scrolled away (20 Dec, build 19), so
+    /// the start stops here instead. Nil when Codex has a login.
+    static func codexRefusal(held: [String], refused: Bool) -> BoxRefusal? {
+        let logins = [CodexChatGPTLogin.secretName, BoxAgentHeldLogin.codexAPIKey.secretName]
+        guard refused, held.contains(where: logins.contains) == false else { return nil }
+        return BoxRefusal(
+            why: "\(refusedWords), so Codex can't work in a box.",
+            fix: "sign in once more: rv auth codex login")
     }
 
     /// Removes the held sign-in: its definition, refresh token and account record.

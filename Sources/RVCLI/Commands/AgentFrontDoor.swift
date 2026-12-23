@@ -294,8 +294,25 @@ enum BoxAgentFrontDoor {
                 agent: word, wall: choice.wall, project: project, profile: profile, home: home, verbose: verbose)
             firstStart = wired.signedIn
             signedIn = true
+            if BoxAgentLogin(agentName: word) == .codex {
+                let environment = SecretsEnvironment.live(home: home)
+                var refused = false
+                if case .success(let configuration) = SecretsRun.configuration(environment) {
+                    refused = LoginCodexChatGPT.refused(configuration: configuration, environment: environment)
+                }
+                if let refusal = LoginCodexChatGPT.codexRefusal(held: wired.held, refused: refused) {
+                    live.stop()
+                    try BoxRun.refuse(refusal)
+                }
+            }
             let agent = BoxAgentLogin(agentName: word)
             if agent == .opencode, let text = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
+                FileHandle.standardError.write(Data(text.utf8))
+            }
+            if choice.wall == .linux, let agent, let text = BoxSkillsLine.once(
+                agent: agent, hostHome: home.rawValue,
+                configDirectory: SecretsEnvironment.live(home: home).configDirectory, palette: palette)
+            {
                 FileHandle.standardError.write(Data(text.utf8))
             }
             let keysSeconds = BoxRun.seconds(since: wiringBegan)
@@ -381,7 +398,7 @@ extension BoxAgentFrontDoor {
         case .success(false):
             break
         case .failure(let failure):
-            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv auth logout claude\n")
+            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv auth claude logout\n")
         }
     }
 
@@ -406,7 +423,12 @@ extension BoxAgentFrontDoor {
         guard case .success(let policy) = RuntimeResourcePolicyStore.load(from: environment.configDirectory) else {
             return []
         }
-        let account = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory)
+        // Codex itself stops at a refused sign-in (`codexRefusal`): no
+        // "starts without it" line first.
+        let account = agent == .codex || agent == .opencode
+            ? LoginCodexChatGPT.account(
+                configuration: configuration, environment: environment, sayRefused: agent != .codex, say: say)
+            : nil
         // Pi: every key rv holds that Pi can use, each its own secret.
         let piKeys = agent == .pi
             ? ((try? ProviderCatalog.shipped.get()).map { PiProviders.heldSecrets(configuration: configuration, catalog: $0) } ?? [])
@@ -546,7 +568,7 @@ extension HelpCatalog {
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
                 HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions, which Claude in the micro-VM gets from its settings instead; Codex: --dangerously-bypass-approvals-and-sandbox; OpenCode: --auto). Pi has no prompts; it starts with --offline, so it never calls pi.dev. rv's box is the wall. A mode you pass yourself wins"),
                 HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
-                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth login codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth logout claude signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv auth login pi). Pi's /login signs in inside the box"),
+                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth codex|agy login). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth claude logout signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv auth pi login). Pi's /login signs in inside the box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),
                 HelpRow(name: "platform", description: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
             ]),

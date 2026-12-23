@@ -116,8 +116,18 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
     /// A Gemini API key for Antigravity, `GEMINI_API_KEY`.
     case geminiAPIKey
     /// The model API keys OpenCode can use, at most one per OpenCode
-    /// provider, in ``OpenCodeProviderKey/all`` order. Never empty.
-    case openCodeKeys([OpenCodeProviderKey])
+    /// provider, in ``OpenCodeProviderKey/all`` order, and rv's Codex
+    /// ChatGPT sign-in lent to OpenCode's own ChatGPT mode (Chris chose to
+    /// lend it, 19 Dec 2026). Never both empty; with the sign-in, OpenAI's
+    /// API key stays out (both would be OpenCode's `openai` provider).
+    case openCodeKeys([OpenCodeProviderKey], chatGPT: CodexChatGPTLogin.Account? = nil)
+
+    /// OpenCode's login from the keys `held` says rv holds and rv's ChatGPT
+    /// sign-in, or nil when there is neither.
+    static func openCode(chatGPT: CodexChatGPTLogin.Account?, held: (String) -> Bool) -> BoxAgentHeldLogin? {
+        let keys = OpenCodeProviderKey.chosen(held).filter { chatGPT == nil || $0.providerID != "openai" }
+        return keys.isEmpty && chatGPT == nil ? nil : .openCodeKeys(keys, chatGPT: chatGPT)
+    }
 
     /// The secret the login leases; for OpenCode's keys, the first.
     public var secretName: String { secretNames.first ?? "" }
@@ -128,7 +138,7 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
         case .codexChatGPT: [CodexChatGPTLogin.secretName]
         case .codexAPIKey: [AgentLoginRecipe.codex.secretName]
         case .geminiAPIKey: [AgentLoginRecipe.agy.secretName]
-        case .openCodeKeys(let keys): keys.map(\.secretName)
+        case .openCodeKeys(let keys, let chatGPT): keys.map(\.secretName) + (chatGPT == nil ? [] : [CodexChatGPTLogin.secretName])
         }
     }
 
@@ -138,7 +148,8 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
         case .codexChatGPT: CodexChatGPTLogin.baseURLEnv
         case .codexAPIKey: "OPENAI_BASE_URL"
         case .geminiAPIKey: "GOOGLE_GEMINI_BASE_URL"
-        case .openCodeKeys(let keys): keys.first?.baseURLVariable ?? ""
+        case .openCodeKeys(let keys, let chatGPT):
+            keys.first?.baseURLVariable ?? (chatGPT == nil ? "" : CodexChatGPTLogin.baseURLEnv)
         }
     }
 
@@ -160,11 +171,11 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
         case .opencode:
             // Only keys the gateway delivers: anything else would put a real
             // value, not a placeholder, in the box.
-            let keys = OpenCodeProviderKey.chosen { name in
+            let chatGPT = defined(CodexChatGPTLogin.secretName) ? codexAccount : nil
+            return .openCode(chatGPT: chatGPT) { name in
                 if case .gateway = configuration.secret(named: name)?.delivery { return true }
                 return false
             }
-            return keys.isEmpty ? nil : .openCodeKeys(keys)
         case .pi:
             // Many keys, not one login: `PiProviders.heldSecrets`.
             return nil
@@ -209,6 +220,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         var piStaged: [BoxPiHome.Staged] = []
         /// rv's Pi package source (``BoxPiHome/packageSource()``).
         var piPackage: String?
+        /// OpenCode gets Claude Agent: the Mac's shared box Claude login
+        /// exists (``BoxOpenCodeClaudeAgent``).
+        var claudeAgent = false
         public var now: Date
         /// The worthless refresh token Codex's stand-in `auth.json` holds.
         public var refreshPlaceholder: @Sendable () -> String
@@ -258,7 +272,8 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         var notes: [String] = []
         var login: BoxLoginStage?
         var openCodeKeys: [OpenCodeStandIn] = []
-        if case .openCodeKeys(let keys)? = input.login {
+        var openCodeChatGPT: OpenCodeChatGPT?
+        if case .openCodeKeys(let keys, let chatGPT)? = input.login {
             for key in keys {
                 if let standIn = OpenCodeStandIn(key, lease: input.lease) {
                     openCodeKeys.append(standIn)
@@ -266,9 +281,15 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
                     notes.append("\(key.secretName) is not in this box's profile; OpenCode starts without it")
                 }
             }
+            if let chatGPT {
+                openCodeChatGPT = OpenCodeChatGPT(account: chatGPT, lease: input.lease)
+                if openCodeChatGPT == nil {
+                    notes.append("\(CodexChatGPTLogin.secretName) is not in this box's profile; OpenCode starts without ChatGPT")
+                }
+            }
         } else if input.agent == .opencode {
-            notes.append("rv holds no API key OpenCode can use; add one: rv auth login anthropic, "
-                + "or rv auth login codex for an OpenAI key")
+            notes.append("rv holds no API key OpenCode can use; add one: rv auth anthropic login, "
+                + "or rv auth codex login for an OpenAI key")
         } else if let held = input.login {
             if let placeholder = input.lease[held.secretName], let baseURL = input.lease[held.baseURLVariable] {
                 let credential: BoxLoginStage.Credential
@@ -279,14 +300,14 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
                 }
                 login = BoxLoginStage(agent: input.agent, placeholder: placeholder, baseURL: baseURL, credential: credential)
             } else {
-                notes.append("\(held.secretName) is not in this box's profile; add it: rv auth login \(input.agent.rawValue)")
+                notes.append("\(held.secretName) is not in this box's profile; add it: rv auth \(input.agent.rawValue) login")
             }
         } else if input.agent == .pi {
             if input.piStaged.isEmpty {
-                notes.append("rv holds no model key Pi can use; add one: rv auth login pi (or /login inside Pi)")
+                notes.append("rv holds no model key Pi can use; add one: rv auth pi login (or /login inside Pi)")
             }
         } else if input.agent.recipe.holdsLogin {
-            notes.append("rv holds no \(input.agent.recipe.displayName) login; sign in once: rv auth login \(input.agent.rawValue)")
+            notes.append("rv holds no \(input.agent.recipe.displayName) login; sign in once: rv auth \(input.agent.rawValue) login")
         }
         var git: (remote: GitHubRemote, gatewayURL: String, placeholder: String)?
         if let remote = input.remote, let placeholder = input.lease[BoxGitAccess.secretName],
@@ -311,13 +332,20 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         }
         if input.agent == .opencode {
             for file in BoxOpenCodeHome.files(
-                over: home, keys: openCodeKeys, bridge: input.mcpBridge, wall: input.wall == "linux" ? .linux : .cage)
+                over: home, keys: openCodeKeys, bridge: input.mcpBridge, wall: input.wall == "linux" ? .linux : .cage,
+                claudeAgent: input.claudeAgent && input.wall == "linux", chatGPT: openCodeChatGPT)
             {
                 home.files.removeAll { $0.path == file.path }
                 home.files.append(file)
             }
             // Merged into rv's opencode.json above: one global config file.
             home.files.removeAll { $0.path == BoxOpenCodeHome.configJSONCPath }
+            if let theme = BoxOpenCodeTheme.file(
+                cli: source.readFile(BoxOpenCodeTheme.cliPath), legacyState: source.readFile(BoxOpenCodeTheme.legacyStatePath))
+            {
+                home.files.removeAll { $0.path == theme.path }
+                home.files.append(theme)
+            }
         }
         if input.agent == .pi {
             let pi = BoxPiHome.Input(

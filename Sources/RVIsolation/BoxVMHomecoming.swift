@@ -599,6 +599,20 @@ enum BoxVMHomecoming {
         return true
     }
 
+    /// Leaves ``BoxProjectVMLayout/homecomingLanded`` for `project`'s box
+    /// once a landing closed it, so its next boot records the box's tree
+    /// as what the Mac gave (``BoxLandedSettle``). False when it could not.
+    @discardableResult
+    package static func markLanded(configDirectory: URL, project: String) -> Bool {
+        guard let layout = layout(configDirectory: configDirectory, workspace: project),
+            ensurePrivateFolder(layout.homecoming)
+        else { return false }
+        let fd = open(layout.homecomingLanded, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        close(fd)
+        return true
+    }
+
     private static func ensurePrivateFolder(_ path: String) -> Bool {
         if mkdir(path, 0o700) != 0, errno != EEXIST { return false }
         var info = stat()

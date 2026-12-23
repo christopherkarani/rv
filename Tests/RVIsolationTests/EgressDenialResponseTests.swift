@@ -67,7 +67,9 @@ struct EgressDenialResponseTests {
 
     @Test func credentialDenialIs407WithChallenge() {
         let wire = text(EgressDenialResponse(reason: .deniedCredential, host: "a.example", port: 443))
-        #expect(wire.hasPrefix("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Bearer\r\n"))
+        // git answers only a Basic proxy challenge; curl and others Bearer.
+        #expect(wire.hasPrefix(
+            "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"rv\"\r\nProxy-Authenticate: Bearer\r\n"))
         #expect(wire.contains("\"reason\":\"denied-credential\""))
     }
 

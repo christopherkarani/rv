@@ -493,6 +493,7 @@ enum BoxRun {
                         line.resume()
                     }
                 },
+                readyAtAgentStart: BoxPrintRun.isPrint(executable: vm.executable, arguments: vm.arguments),
                 onLaunched: {
                     launchDone.set(true)
                     launchedSeconds = elapsed()
