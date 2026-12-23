@@ -907,6 +907,24 @@ struct UndoGitTests {
         #expect(UndoKeeper.keptWholly(keep(nil, .gitWorkingTree)))
     }
 
+    @Test("after a command rv can't read, each file that differs goes back, and what is there now stays beside it")
+    func unreadPutsBack() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeRepo()
+        for name in ["new.txt", "gone.txt", "same.txt"] { try scratch.write("repo/" + name, "mine\n") }
+        var asked = request(.gitUntracked, cwd: scratch.path("repo"))
+        asked.unread = .anywhere(named: [])
+        let kept = UndoKeeper.keep(asked, in: scratch.store, clones: false)
+        try scratch.write("repo/new.txt", "the program's\n")
+        try FileManager.default.removeItem(atPath: scratch.path("repo/gone.txt"))
+        #expect(try UndoRestore.restore(kept, from: scratch.store, into: scratch.path("repo")) == .files(
+            restored: 2, leftInPlace: [], swapped: [UndoPutBack(path: "new.txt", beside: "new.txt.from-agent")]))
+        #expect(scratch.read("repo/new.txt") == "mine\n")
+        #expect(scratch.read("repo/gone.txt") == "mine\n")
+        #expect(scratch.read("repo/new.txt.from-agent") == "the program's\n")
+    }
+
     @Test("repository hooks never run while rv keeps a copy")
     func hooksNeverRun() throws {
         let scratch = try Scratch()

@@ -63,6 +63,7 @@ struct CommandLossesTests {
             ["/repo/src/a.py", "/repo/src/b.py", "/home/me/c.txt"]),
         ("truncate -s 0 notes.txt", ["/repo/notes.txt"]),
         ("truncate --size=0 ./src/main.py", ["/repo/src/main.py"]),
+        ("shred notes.txt", ["/repo/notes.txt"]), ("gshred -zu -n 1 notes.txt", ["/repo/notes.txt"]),
         ("sed -i d notes.txt", ["/repo/notes.txt"]),
         ("perl -i -pe 's/.*//' src/main.py", ["/repo/src/main.py"]),
         ("tee notes.txt < new.txt", ["/repo/notes.txt"]),

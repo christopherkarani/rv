@@ -42,7 +42,7 @@ struct CommandCopies: Sendable {
         deadline: ContinuousClock.Instant? = JudgeOffload.hookDeadline ?? HookDeadline.current?.expiresAt,
         now: ContinuousClock.Instant = .now
     ) -> [UndoRequest] {
-        guard kept != .project, let budget = UndoHookPoint.budget(before: deadline, now: now) else { return [] }
+        guard let budget = UndoHookPoint.budget(before: deadline, now: now) else { return [] }
         let shown = LiveEventRedaction.command(command.rawValue, home: nil)
         var requests: [UndoRequest] = []
         func ask(_ target: UndoTarget, in folder: String) {
@@ -56,10 +56,11 @@ struct CommandCopies: Sendable {
                 if let target = UndoPlan.target(for: run.action) { ask(target, in: run.folder ?? cwd.rawValue) }
             }
         }
-        var files = losses
+        // The project's copy holds nothing its text names outside it.
+        var files = kept == .project ? losses.outside(cwd.rawValue) : losses
         files.gitRuns = []
         // A command rv can't read may write over any file of the project.
-        if Self.isUnread(result) { files.unplaced = true }
+        if kept != .project, Self.isUnread(result) { files.unplaced = true }
         if files.changesNoFile == false { ask(.losses(files), in: cwd.rawValue) }
         return requests
     }

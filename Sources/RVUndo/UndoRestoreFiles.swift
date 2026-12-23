@@ -10,13 +10,15 @@ extension UndoRestore {
     /// Puts a file copy back into its project. What is missing comes back;
     /// a file the command wrote over (`UndoManifest.replaced`) goes back in
     /// its place, and what is there now is renamed beside it
-    /// (`notes.txt.from-agent`); anything else that is there stays.
+    /// (`notes.txt.from-agent`); anything else that is there stays. A
+    /// command rv could not read may have written over any file of its
+    /// copy, so there each one that differs goes back.
     static func restoreFiles(_ manifest: UndoManifest, from store: UndoStore)
         throws(UndoRestoreRefusal) -> UndoRestoreOutcome {
         do throws(UndoSkip) {
             return try putBack(
-                manifest.paths, replaced: Set(manifest.replaced ?? []), from: store.dataDirectory(of: manifest).path,
-                into: manifest.repoRoot)
+                manifest.paths, replaced: Set(manifest.unread == true ? manifest.paths : manifest.replaced ?? []),
+                from: store.dataDirectory(of: manifest).path, into: manifest.repoRoot)
         } catch {
             throw .io(error.note)
         }

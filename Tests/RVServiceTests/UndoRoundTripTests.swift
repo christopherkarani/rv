@@ -36,7 +36,9 @@ struct UndoRoundTripTests {
         "git checkout -- notes.txt && rm local.db", "git apply -R change.patch",
     ].map { Case(command: $0) } + [
         Case(command: "sed -i d notes.txt", tool: "gsed-style"), Case(command: "truncate -s 0 src/main.py", tool: "truncate"),
-        Case(command: "shred -u notes.txt", tool: "shred"), Case(command: "rsync -a --delete other/ src/", tool: "rsync"),
+        Case(command: "shred -u notes.txt", tool: "shred"), Case(command: "shred notes.txt", tool: "shred"),
+        Case(command: "python3 -c \"import os; os.truncate('notes.txt', 0)\"", tool: "python3"),
+        Case(command: "rsync -a --delete other/ src/", tool: "rsync"),
         Case(command: "rsync -a other/ src/", tool: "rsync"), Case(command: "unzip -o -q src.zip", tool: "unzip"),
         Case(command: "tar --remove-files -cf a.tar src", tool: "gnu-tar"),
     ]
@@ -96,8 +98,9 @@ struct UndoRoundTripTests {
         try write("it's mine.md", "mine\n")
         try write("build/kept.txt", "built by hand\n")
         try write("other/main.py", "the agent's too\n")
-        let pack = "mkdir -p .pack/src && cp new.txt .pack/src/main.py && tar -C .pack -cf src.tar src"
-            + " && { ! command -v zip >/dev/null || (cd .pack && zip -q -r ../src.zip src); } && rm -r .pack"
+        let pack = "mkdir -p .pack/src && cp new.txt .pack/src/main.py && cp new.txt .pack/notes.txt"
+            + " && tar -C .pack -cf src.tar src notes.txt"
+            + " && { ! command -v zip >/dev/null || (cd .pack && zip -q -r ../src.zip src notes.txt); } && rm -r .pack"
         try run(pack, in: place.repo)
         return place
     }

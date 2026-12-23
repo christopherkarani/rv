@@ -54,6 +54,14 @@ public struct CommandLosses: Sendable, Equatable {
         self.gitRuns = gitRuns
     }
 
+    /// The files of it that are not in `folder`, by their names.
+    public func outside(_ folder: String) -> CommandLosses {
+        let inside = folder.hasSuffix("/") ? folder : folder + "/"
+        return CommandLosses(
+            deleted: deleted.filter { ($0.canonical + "/").hasPrefix(inside) == false },
+            landings: landings.filter { ($0.target.canonical + "/").hasPrefix(inside) == false })
+    }
+
     /// Whether it changes no file rv could read (`gitRuns` aside).
     public var changesNoFile: Bool { deleted.isEmpty && landings.isEmpty && unplaced == false }
 }

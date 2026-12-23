@@ -86,6 +86,11 @@ extension CommandLosses {
             return
         case .delete:
             let deleting = placed(own)
+            // `shred` writes over a file, and removes it only with `-u`.
+            if ["shred", "gshred"].contains(verb) {
+                landings += deleting.map { Landing(target: $0) }
+                return
+            }
             deleted += deleting
             // `rsync --delete` writes over what it doesn't remove.
             if verb == "rsync" { landings += deleting.map { Landing(target: $0, sources: sources(segment)) } }
