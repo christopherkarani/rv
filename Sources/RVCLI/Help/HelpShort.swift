@@ -30,6 +30,12 @@ enum HelpShort {
                 ("Undo the last turn", "rv undo"),
                 ("See the turns you can go back to", "rv undo --list"),
             ])
+        case .browser:
+            Spec(word: "browser", blurb: "The box's own browser, so agents don't need yours", jobs: [
+                ("Watch it, or take over", "rv browser"),
+                ("Sign it in to a site", "rv browser share staging.shop.com"),
+                ("Sign out and delete the login", "rv browser forget staging.shop.com"),
+            ])
         case .keys:
             Spec(word: "keys", blurb: "Keys your agents use but never see", jobs: [
                 ("Keep the key you just copied", "rv keys add"),

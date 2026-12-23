@@ -1,4 +1,5 @@
 import Foundation
+import enum RVDomain.MCPMacControl
 import enum RVDomain.PathText
 
 /// What a server can touch beyond answering questions, in words a person
@@ -18,17 +19,13 @@ public enum MCPReach: Sendable, Equatable {
     /// Runs with nothing around it.
     case open
 
-    private static let browsers = [
-        "playwright", "puppeteer", "chrome-devtools", "browser-use", "browserbase", "browsermcp", "selenium",
-    ]
-    private static let screens = ["computer-use", "agentify-desktop", "desktop-commander", "screen-use", "macos-automator"]
-
     public static func of(_ server: MCPServerDefinition) -> MCPReach {
         if let remote = server.remote { return .site(remote.url.host ?? remote.url.absoluteString) }
-        let words = ([server.name, server.command] + server.args).map { $0.lowercased() }
-        func names(_ parts: [String]) -> Bool { words.contains { word in parts.contains(where: word.contains) } }
-        if names(screens) { return .screen }
-        if names(browsers) { return .browser }
+        let words = [server.name, server.command] + server.args
+        if MCPMacControl.drivesScreen(words) { return .screen }
+        if MCPMacControl.drivesBrowser(words) || words.contains(where: { $0.lowercased().contains("browserbase") }) {
+            return .browser
+        }
         if PathText.lastComponent(server.command) == "docker" { return .docker }
         guard let sandbox = server.sandbox else { return .open }
         return .sealed(sandbox.hosts)
@@ -47,8 +44,8 @@ public enum MCPReach: Sendable, Equatable {
     /// The `Reaches` line of the server's own page.
     public var sentence: String {
         switch self {
-        case .browser: return "your Mac's browser, even from a box"
-        case .screen: return "your Mac's screen and keyboard, even from a box"
+        case .browser: return "your Mac's browser; a box uses its own"
+        case .screen: return "your Mac's screen and keyboard; boxes only when you turn it on there"
         case .docker: return "Docker on your Mac"
         case .site(let host): return host
         case .open: return "anything you can, on your Mac"

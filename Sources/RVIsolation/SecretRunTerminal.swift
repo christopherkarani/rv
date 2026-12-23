@@ -320,14 +320,14 @@ struct SecretRunLoopback {
     }
 
     /// A listener on 127.0.0.1 and an ephemeral port.
-    static func listen() -> (fd: Int32, port: UInt16)? {
+    static func listen(backlog: Int32 = 2) -> (fd: Int32, port: UInt16)? {
         let fd = streamSocket()
         guard fd >= 0 else { return nil }
         var address = loopback(port: 0)
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let ready = withUnsafeMutablePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(fd, $0, length) == 0 && listenOn(fd, 2) == 0 && getsockname(fd, $0, &length) == 0
+                bind(fd, $0, length) == 0 && listenOn(fd, backlog) == 0 && getsockname(fd, $0, &length) == 0
             }
         }
         guard ready else {

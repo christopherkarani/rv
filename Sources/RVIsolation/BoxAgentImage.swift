@@ -181,6 +181,11 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
                 source: "docker.io/library/swift:6.4.4-bookworm@sha256:37ae0d69ba39e61cd452d1ec0f0767bbf79885a3a2049c7bb9cd81ada3831b5a",
                 repository: "ghcr.io/christopherkarani/rv-agent-swift", digest: "sha256:911ee2b5e92590da4c4d5becf43678cf69d43a5d2d5670ddc2fe24f6641fe355",
                 guestMount: "/opt/rv/swift", memoryMiB: 4096, marker: "Package.swift"),
+            Addon(
+                name: "browser", version: "2026.12.1",
+                source: "docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
+                repository: "ghcr.io/christopherkarani/rv-agent-browser", digest: nil,
+                guestMount: "/opt/rv/browser", memoryMiB: 4096, marker: "package.json"),
         ]
     )
 }

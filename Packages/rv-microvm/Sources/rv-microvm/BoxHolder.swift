@@ -98,6 +98,10 @@ actor BoxHolder {
             await turn(request, from: connection)
             return
         }
+        if request.schema == BoxAttachRequest.browserSchema {
+            await watchBrowser(request, from: connection)
+            return
+        }
         await awake()
         guard request.schema == 1, request.project == options.project, BoxAgentSeat.isAgentName(request.agent),
             let executable = request.command.first, executable.hasPrefix("/"),
@@ -189,6 +193,7 @@ actor BoxHolder {
                     }
                     seats[id, default: Seat()].lane = (number: lane, relay: relay)
                 }
+                booted.browser?.addWay(id, request.proxyAddress)
                 let directory = await seat(id, ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
                 let home = seats[id]?.home
                 if let token = request.homeStage, await booted.stageHome(token: token, home: home) == false {
@@ -293,6 +298,26 @@ actor BoxHolder {
         Self.reply(run, to: connection)
     }
 
+    /// `rv browser` on the Mac: the person watches the box's browser, and
+    /// may take over. Takes no seat and boots nothing.
+    private func watchBrowser(_ request: BoxAttachRequest, from connection: BoxConnection) async {
+        guard request.project == options.project else {
+            connection.refuse("the request does not match this project's box")
+            return
+        }
+        await awake()
+        guard case .warm(_) = core.warmth, let machine else {
+            connection.refuse("no agent runs in this box now")
+            return
+        }
+        guard let browser = machine.browser else {
+            connection.refuse(BoxBrowser.missingLine)
+            return
+        }
+        _ = connection.send(.started)
+        browser.attach(connection)
+    }
+
     private static func reply(_ run: BoxMachine.TurnRun, to connection: BoxConnection) {
         for frame in BoxAttachFrame.chunked(Array(run.stdout.utf8), BoxAttachFrame.stdout) { _ = connection.send(frame) }
         for frame in BoxAttachFrame.chunked(Array(run.stderr.utf8), BoxAttachFrame.stderr) { _ = connection.send(frame) }
@@ -329,6 +354,7 @@ actor BoxHolder {
     /// The run's connection ended. Without a detach first, its guest
     /// command ends too: SIGHUP, then SIGKILL three seconds later.
     func connectionClosed(_ connection: BoxConnection) async {
+        if machine?.browser?.detach(connection) == true { return }
         // A parked run that went: the agent's rv services went with it.
         for (id, session) in sessions where session.unpark(connection) {
             if session.isParked == false { core.unpark(id) }
@@ -636,6 +662,7 @@ actor BoxHolder {
     /// kept warm shuts every relay and lane until the next run.
     private func endSession(_ id: Int) async -> BoxVMAction {
         await releaseSeat(id)
+        machine?.browser?.dropWay(id)
         let action = core.end(id, now: now)
         machine?.setRelays(openPorts: core.openRelayPorts, lanesOpen: core.relaysOpen)
         writeRoster()
@@ -1051,6 +1078,8 @@ final class BoxConnection: Sendable {
         var inputClosed = false
         var size: (columns: UInt16, rows: UInt16)?
         var unbound = false
+        /// The box's browser, when this is a person watching it.
+        var browser: BoxBrowserGuest?
     }
 
     private let state = Mutex(State())
@@ -1099,6 +1128,15 @@ final class BoxConnection: Sendable {
         if let size { await session.resize(columns: size.columns, rows: size.rows) }
     }
 
+    /// Stdin goes to the box's browser from now on, in arrival order.
+    func bind(browser: BoxBrowserGuest) {
+        state.withLock { state in
+            for chunk in state.pendingInput { browser.hear(chunk, from: self) }
+            state.pendingInput = []
+            state.browser = browser
+        }
+    }
+
     /// After a detach: this run's input no longer reaches the session.
     func unbind() {
         state.withLock { state in
@@ -1109,7 +1147,9 @@ final class BoxConnection: Sendable {
 
     func deliverInput(_ data: Data) {
         state.withLock { state in
-            if let session = state.session {
+            if let browser = state.browser {
+                browser.hear(data, from: self)
+            } else if let session = state.session {
                 session.yieldInput(data)
             } else if !state.unbound {
                 state.pendingInput.append(data)

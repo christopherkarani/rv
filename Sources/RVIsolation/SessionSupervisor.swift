@@ -661,6 +661,7 @@ func spawnSeatbeltProcessBody(
             (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
                 agent: agent, lease: keychain, layout: layout, workspace: workspace, hostHome: home,
                 egressPort: egressProxyPort, gatewayPort: secretGatewayPort, keys: boxKeys)
+            if BoxBrowser.isWanted(project: workspace) { BoxBrowser.environment.forEach { guest = guest.adding($0) } }
             if boxKeys != nil, let homeStage { guest = guest.adding(BoxKeyDesk.shellEnvironment(token: homeStage)) }
         }
         let relayPorts = [egressProxyPort, secretGatewayPort, mcpBridge?.port].compactMap { $0 }

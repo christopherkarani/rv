@@ -8,7 +8,7 @@ struct RVMicroVM: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "rv-microvm",
         abstract: "Run one command in a network-less Linux micro-VM (rv contained launch backend).",
-        subcommands: [Prepare.self, Run.self, Status.self, Hold.self, Turn.self]
+        subcommands: [Prepare.self, Run.self, Status.self, Hold.self, Turn.self, Browser.self]
     )
 
     static var defaultRoot: String {

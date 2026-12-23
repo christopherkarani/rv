@@ -18,7 +18,7 @@ on:
         type: boolean
         default: true
       addon:
-        description: "Build an add-on from agent-image.json's addons (swift) instead of the agent image"
+        description: "Build an add-on from agent-image.json's addons (swift, browser) instead of the agent image"
         type: string
         default: ""
 

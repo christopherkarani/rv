@@ -45,7 +45,7 @@ struct BoxAgentParityTests {
     }
 
     @Test func codexStandInsAreValidOneLineTOMLStrings() {
-        let text = CodexMCPTables.standIns(["wax"], endpoint: Self.bridge)
+        let text = CodexMCPTables.standIns(Self.bridge.entries)
         #expect(text.contains("[mcp_servers.\"wax\"]\ncommand = \"python3\"\nargs = [\"-c\", \""))
         #expect(text.contains("\"41234\", \"\(Self.bridge.token)\", \"wax\"]"))
         // The client script's newlines are escaped: every line is one TOML line.

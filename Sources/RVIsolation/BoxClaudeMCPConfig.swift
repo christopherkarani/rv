@@ -51,10 +51,9 @@ enum BoxClaudeMCPConfig {
 
     private static func standIns(_ bridge: BoxMCPBridge.Endpoint) -> [String: JSONValue] {
         var servers: [String: JSONValue] = [:]
-        for name in bridge.servers where BoxMCPBridge.isServerName(name) {
-            servers[name] = .object([
-                "command": .string("python3"),
-                "args": .array(BoxMCPBridge.standInArguments(name, bridge).map(JSONValue.string)),
+        for entry in bridge.entries {
+            servers[entry.name] = .object([
+                "command": .string(entry.command), "args": .array(entry.arguments.map(JSONValue.string)),
             ])
         }
         return servers

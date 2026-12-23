@@ -64,7 +64,7 @@ extension BoxAgentLaunchStaging {
         // staged home (Claude's in a file its command line names).
         let bridge = BoxMCPBridge.ensure(
             project: workspace, hostHome: hostHome, agent: agent, preferredPort: BoxWarmPorts.read(layout: layout)?.mcp,
-            keys: keys)
+            keys: keys, browser: BoxBrowser.isWanted(project: workspace))
         let token = BoxHomeStage.newToken()
         let staged = stageGuestHome(
             agent: agent, lease: lease, stageRoot: layout.homeStage, token: token, workspace: workspace,

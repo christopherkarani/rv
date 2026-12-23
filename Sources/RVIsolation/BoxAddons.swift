@@ -1,8 +1,9 @@
 import Foundation
 
 /// Which add-on toolchains (``BoxAgentImage/Addon``) a box launch attaches,
-/// and the memory that asks for. Today: Swift, for a folder with a
-/// `Package.swift` at its top (Chris, 2026-12-21, "all five as shown").
+/// and the memory that asks for. Swift, for a folder with a
+/// `Package.swift` at its top (Chris, 2026-12-21, "all five as shown"), and
+/// the box's own browser, for one with a `package.json` (23 Dec 2026).
 /// A folder only a Mac can build never gets here: it goes to the cage.
 package enum BoxAddons {
     /// The add-ons whose marker is one of `topLevelNames`, in manifest
@@ -37,8 +38,10 @@ package enum BoxAddons {
         return max(base ?? BoxVMSize.standard.memoryMiB, needed)
     }
 
-    /// The Ready line's word for an attached add-on: `swift 6.4`.
+    /// The Ready line's word for an attached add-on: `swift 6.4`; the
+    /// browser's version tells nobody anything, so it is `browser`.
     package static func readyWord(_ addon: BoxAgentImage.Addon) -> String {
+        if addon.name == BoxBrowser.addonName { return addon.name }
         let minor = addon.version.split(separator: ".").prefix(2).joined(separator: ".")
         return "\(addon.name) \(minor)"
     }
@@ -46,5 +49,18 @@ package enum BoxAddons {
     /// The row's word: `Swift`.
     package static func rowLabel(_ addon: BoxAgentImage.Addon) -> String {
         addon.name.prefix(1).uppercased() + addon.name.dropFirst()
+    }
+}
+
+extension BoxBrowser {
+    /// Whether a box for `project` gets the browser.
+    static func isWanted(project: String) -> Bool {
+        BoxAddons.wanted(project: project).contains { $0.name == addonName }
+    }
+
+    /// Where the agent's own tools (Puppeteer, Lighthouse, test runners)
+    /// look for a Chrome: the add-on's.
+    static let environment = ["PUPPETEER_EXECUTABLE_PATH", "CHROME_PATH", "CHROME_BIN"].map {
+        (name: $0, value: "/opt/google/chrome/chrome")
     }
 }

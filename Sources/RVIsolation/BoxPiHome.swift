@@ -150,12 +150,8 @@ package enum BoxPiHome {
     /// `mcp.json` server entries.
     static func context(wall: String, staged: [Staged], bridge: BoxMCPBridge.Endpoint?) -> [String: Any] {
         var mcp: [String: Any] = [:]
-        if let bridge {
-            // Pi's server names: letters, digits, `_` and `-` only.
-            for name in bridge.servers where BoxMCPBridge.isServerName(name) && name.contains(".") == false {
-                mcp[name] = BoxMCPBridge.standIn(name, bridge)
-            }
-        }
+        // Pi's server names: letters, digits, `_` and `-` only.
+        for server in bridge?.entries ?? [] where server.name.contains(".") == false { mcp[server.name] = server.json }
         return [
             "mode": "box",
             "wall": wall,

@@ -14,6 +14,9 @@ enum MCPServerRun {
         case changes
         /// nil app: everyone.
         case turn(off: Bool, app: String?)
+        /// `on box`, `off box`: this folder's box, for a server that
+        /// controls this Mac and so starts off there.
+        case box(off: Bool)
     }
 
     /// What the words after the server's name ask for; nil when they are
@@ -25,6 +28,7 @@ enum MCPServerRun {
         case "changes" where rest.isEmpty: return .changes
         case "on", "off":
             guard rest.isEmpty == false else { return .turn(off: verb == "off", app: nil) }
+            if ["box", "boxes"].contains(rest.joined(separator: " ").lowercased()) { return .box(off: verb == "off") }
             return MCPAppWord.find(rest).map { .turn(off: verb == "off", app: $0) }
         default: return nil
         }
@@ -56,6 +60,7 @@ enum MCPServerRun {
         case .page: try page(server, input, environment: environment, ctx: ctx)
         case .changes: try changes(server.name, environment: environment, ctx: ctx)
         case .turn(let off, let app): try turn(server.name, off: off, app: app, environment: environment, ctx: ctx)
+        case .box(let off): try turnInBox(server, off: off, environment: environment, ctx: ctx)
         }
     }
 
@@ -137,6 +142,57 @@ enum MCPServerRun {
             server, off: off, app: app, still: MCPSwitches.load(configDirectory: environment.configDirectory) ?? MCPSwitches(),
             ink: screen.ink)
         { steps.line(line) }
+    }
+
+    /// `rv mcp open-computer-use on box`: only this folder's box, and only
+    /// the person at a terminal.
+    private static func turnInBox(
+        _ server: MCPServerDefinition, off: Bool, environment: MCPEnvironment, ctx: CommandContext
+    ) throws {
+        let name = MCPGlance.shownName(server.name)
+        let screen = ProtectScreen(ctx: ctx)
+        if BoxMCPReach.inBoxBrowser(arguments: server.args) != nil {
+            try ctx.fail(screen.ink.error(
+                "\(name) opens the box's own browser there, never your Mac's", label: "See that browser", commands: ["rv browser"]))
+        }
+        guard server.drivesMac else {
+            try ctx.fail(screen.ink.error(
+                "\(name) is in every box already", label: "Take it from every agent", commands: ["rv mcp \(name) off"]))
+        }
+        guard environment.hasTerminal() else {
+            let failure = MCPRun.needsTerminal("\(server.name) \(off ? "off" : "on") box", "nothing changed")
+            try ctx.fail(MCPAdoptRun.paint(failure.message + "\n", fd: STDERR_FILENO), exitCode: failure.exitCode)
+        }
+        guard let folder = boxFolder(home: environment.home.path) else {
+            try ctx.fail(screen.ink.error("This folder can't have a box, so go to your project's folder first", commands: []))
+        }
+        guard MCPSwitches.update(configDirectory: environment.configDirectory, { $0.set(server.name, on: off == false, inBoxOf: folder) })
+        else { try ctx.fail(screen.ink.error("rv couldn't save that, so nothing changed", commands: ["rv doctor"])) }
+        var steps = screen.steps()
+        let shown = DisplayedText.field(BoxPlan.displayPath(folder, home: BoxRun.canonical(environment.home.path)))
+        for line in boxLines(name, off: off, folder: shown, ink: screen.ink) { steps.line(line) }
+    }
+
+    /// The project whose box `rv claude` would open from here.
+    private static func boxFolder(home: String) -> String? {
+        guard let directory = BoxRun.workingDirectory(
+            current: FileManager.default.currentDirectoryPath, shellPWD: CLIProcess.environment()["PWD"], resolve: BoxRun.canonical),
+            case .success(let root) = BoxPlan.projectRoot(
+                from: directory, home: BoxRun.canonical(home),
+                hasGitEntry: { FileManager.default.fileExists(atPath: $0 + "/.git") })
+        else { return nil }
+        return root
+    }
+
+    /// `✓ open-computer-use is on for the box in ~/code/shop`, and what it can do there.
+    static func boxLines(_ name: String, off: Bool, folder: String, ink: Ink) -> [String] {
+        let when = "  \(ink.detail("from its next start"))"
+        guard off == false else { return ["\(ink.done) \(ink.name(name)) is off for the box in \(folder)\(when)"] }
+        return [
+            "\(ink.done) \(ink.name(name)) is on for the box in \(folder)\(when)",
+            "  " + ink.detail("agents in that box can click and type on this Mac"),
+            "  " + MCPGlance.hint("rv mcp \(name) off box", "take it back", ink),
+        ]
     }
 
     /// `✓ playwright is off for codex`, and what that leaves.

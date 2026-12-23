@@ -1,0 +1,72 @@
+# rv's browser add-on: Chromium the box attaches read-only at
+# /opt/rv/browser when an agent starts in a folder with a package.json, so
+# the agent looks at its pages on a screen of its own and leaves the Mac's
+# browser alone. Not part of the agent image: people who never build for
+# the web never download it.
+#
+# Every version comes from agent-image.json ("addons") through build.sh.
+# SOURCE is the agent image's own base, so the libraries that come along
+# fit its glibc. Chromium is Debian's own build (chromium-headless-shell,
+# BSD licensed, for arm64 and amd64), not Playwright's download: that one is
+# Google's "Chrome for Testing", which is not ours to publish again. Like
+# the agent image's Debian packages, it is the newest on the day it is
+# built, written to etc/rv-addon; the digest in agent-image.json pins it.
+#
+# The image is FROM scratch: chromium/ (the headless build, no window
+# system), lib/ (what it links to, glibc left out), fonts/, licenses/, and
+# bin/chromium, which starts it with both.
+ARG SOURCE
+FROM ${SOURCE} AS browser
+
+ARG ADDON_VERSION
+
+USER root
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      chromium-headless-shell \
+      fonts-dejavu-core \
+      fonts-liberation \
+      fonts-noto-color-emoji \
+      fonts-wqy-zenhei; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY chromium /addon/bin/chromium
+COPY fonts.conf /addon/fonts.conf
+
+# The NSS modules are opened by name at run time, so ldd does not list them.
+RUN set -eu; \
+    shell=$(dpkg -L chromium-headless-shell | while read -r file; do \
+      if [ -f "$file" ] && [ "$(head -c 4 "$file" | tail -c 3)" = ELF ] && [ -x "$file" ]; then echo "$file"; fi; done \
+      | grep headless | head -n 1); \
+    test -n "$shell"; \
+    mkdir -p /addon/chromium /addon/lib /addon/etc /addon/licenses; \
+    cp -aL "$(dirname "$shell")/." /addon/chromium/; \
+    mv "/addon/chromium/$(basename "$shell")" /addon/chromium/headless-shell; \
+    triplet=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "$(uname -m)-linux-gnu"); \
+    opened=$(ls /usr/lib/"$triplet"/libsoftokn3.so /usr/lib/"$triplet"/libfreebl3.so /usr/lib/"$triplet"/libfreeblpriv3.so \
+      /usr/lib/"$triplet"/libnssckbi.so /usr/lib/"$triplet"/nss/*.so 2>/dev/null || true); \
+    if ldd /addon/chromium/headless-shell | grep 'not found'; then exit 1; fi; \
+    ldd /addon/chromium/headless-shell $opened | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u > /tmp/linked; \
+    for library in $(cat /tmp/linked) $opened; do \
+      case "$(basename "$library")" in \
+        ld-linux*|libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libresolv.so.*|libutil.so.*) ;; \
+        *) cp -L "$library" /addon/lib/; \
+          dpkg -S "$(readlink -f "$library")" 2>/dev/null | sed 's/:.*//' >> /tmp/packages || true ;; \
+      esac; \
+    done; \
+    cp -a /usr/share/fonts /addon/fonts; \
+    find /addon/fonts -type l -delete; \
+    for package in chromium-headless-shell fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei \
+      $(sort -u /tmp/packages); do \
+      if [ -f "/usr/share/doc/$package/copyright" ]; then cp -L "/usr/share/doc/$package/copyright" "/addon/licenses/$package"; fi; \
+    done; \
+    test -s /addon/licenses/chromium-headless-shell; \
+    chmod -R a+rX /addon; \
+    chmod 0755 /addon/bin/chromium; \
+    printf 'addon=browser\nversion=%s\narch=%s\nchromium=%s\n' "$ADDON_VERSION" "$(dpkg --print-architecture)" \
+      "$(dpkg-query -W -f '${Version}' chromium-headless-shell)" > /addon/etc/rv-addon; \
+    cat /addon/etc/rv-addon
+
+FROM scratch
+COPY --from=browser /addon/ /

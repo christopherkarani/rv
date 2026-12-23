@@ -18,7 +18,7 @@
 #   build.sh --addon NAME ...
 #                            the same, for an add-on in agent-image.json's
 #                            "addons" (addons/NAME/Containerfile), pushed
-#                            to the add-on's own repository: today `swift`
+#                            to the add-on's own repository: `swift`, `browser`
 #
 # Reproducibility: the base image is pinned by digest, the four npm agents
 # by exact version, apt packages come from the base's Debian release, and

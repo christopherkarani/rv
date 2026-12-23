@@ -84,6 +84,16 @@
       "guestMount": "/opt/rv/swift",
       "memoryMiB": 4096,
       "marker": "Package.swift"
+    },
+    {
+      "name": "browser",
+      "version": "2026.12.1",
+      "source": "docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
+      "repository": "ghcr.io/christopherkarani/rv-agent-browser",
+      "digest": null,
+      "guestMount": "/opt/rv/browser",
+      "memoryMiB": 4096,
+      "marker": "package.json"
     }
   ]
 }

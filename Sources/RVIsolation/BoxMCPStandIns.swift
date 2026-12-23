@@ -29,7 +29,7 @@ package enum BoxMCPStandIns {
     static func files(_ agent: BoxAgentLogin, over home: BoxHomeStagingPlan, bridge: BoxMCPBridge.Endpoint?)
         -> [BoxHomeFile]
     {
-        let servers = bridge.map { endpoint in endpoint.servers.filter(BoxMCPBridge.isServerName) } ?? []
+        let servers = bridge?.entries ?? []
         switch agent {
         case .claude:
             return BoxClaudeMCPConfig.file(over: home, bridge: bridge).map { [$0] } ?? []
@@ -37,32 +37,28 @@ package enum BoxMCPStandIns {
             // OpenCode's stand-ins go through rv's plugin (``BoxOpenCodeHome``).
             return []
         case .codex:
-            guard let bridge, servers.isEmpty == false else { return [] }
+            guard servers.isEmpty == false else { return [] }
             let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
-            let kept = CodexMCPTables.dropping(Set(servers), from: text)
+            let kept = CodexMCPTables.dropping(Set(servers.map(\.name)), from: text)
             var body = kept
             while body.hasSuffix("\n\n") { body.removeLast() }
             if body.isEmpty == false, body.hasSuffix("\n") == false { body += "\n" }
             if body.isEmpty == false { body += "\n" }
-            body += CodexMCPTables.standIns(servers, endpoint: bridge)
+            body += CodexMCPTables.standIns(servers)
             return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(body.utf8))]
         case .agy:
             var object = home.file(agyConfigPath)
                 .flatMap { (try? JSONSerialization.jsonObject(with: $0.contents)) as? [String: Any] } ?? [:]
             var entries = object["mcpServers"] as? [String: Any] ?? [:]
-            if let bridge {
-                for name in servers { entries[name] = BoxMCPBridge.standIn(name, bridge) }
-            }
+            for server in servers { entries[server.name] = server.json }
             object["mcpServers"] = entries
             return BoxHomeStaging.json(object).map { [BoxHomeFile(path: agyConfigPath, contents: $0)] } ?? []
         case .pi:
             var object = home.file(BoxPiHome.mcpPath)
                 .flatMap { (try? JSONSerialization.jsonObject(with: $0.contents)) as? [String: Any] } ?? [:]
             var entries = object["mcpServers"] as? [String: Any] ?? [:]
-            if let bridge {
-                // Pi's server names: letters, digits, `_` and `-` only.
-                for name in servers where name.contains(".") == false { entries[name] = BoxMCPBridge.standIn(name, bridge) }
-            }
+            // Pi's server names: letters, digits, `_` and `-` only.
+            for server in servers where server.name.contains(".") == false { entries[server.name] = server.json }
             object["mcpServers"] = entries
             return BoxHomeStaging.json(object).map { [BoxHomeFile(path: BoxPiHome.mcpPath, contents: $0)] } ?? []
         }
@@ -129,14 +125,16 @@ enum CodexMCPTables {
         return kept.joined(separator: "\n")
     }
 
-    /// One `[mcp_servers."<name>"]` table per stand-in.
-    static func standIns(_ names: [String], endpoint: BoxMCPBridge.Endpoint) -> String {
-        names.map { name in
-            let arguments = BoxMCPBridge.standInArguments(name, endpoint).map(basicString).joined(separator: ", ")
-            return "# Set by rv for this box: \(name) runs on your Mac, reached through rv's MCP gateway.\n"
-                + "[mcp_servers.\(basicString(name))]\n"
-                + "command = \"python3\"\n"
+    /// One `[mcp_servers."<name>"]` table per server. One that npx fetches
+    /// goes out by the box's proxy and may take a while the first time.
+    static func standIns(_ servers: [BoxMCPBridge.Entry]) -> String {
+        servers.map { server in
+            let arguments = server.arguments.map(basicString).joined(separator: ", ")
+            let table = "# Set by rv for this box.\n"
+                + "[mcp_servers.\(basicString(server.name))]\n"
+                + "command = \(basicString(server.command))\n"
                 + "args = [\(arguments)]\n"
+            return server.command == "npx" ? reachingTheBoxProxy(table) : table
         }.joined(separator: "\n")
     }
 

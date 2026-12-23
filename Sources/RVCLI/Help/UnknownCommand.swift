@@ -83,7 +83,7 @@ public enum UnknownCommand {
     /// The front door's words: a typo two letters off one of these still
     /// gets a guess (`rv lnk` → `rv log`).
     static let frontWords = [
-        "claude", "codex", "agy", "undo", "keys", "log", "why", "protect", "mcp", "doctor", "connect", "pause",
+        "claude", "codex", "agy", "undo", "browser", "keys", "log", "why", "protect", "mcp", "doctor", "connect", "pause",
         "uninstall", "try", "auth",
     ]
 

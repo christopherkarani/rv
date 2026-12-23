@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- A box has its own browser. In a folder with a `package.json`, agents open, read and click web pages in the box, on its own screen, so your Mac's browser and screen stay yours. Playwright, Chrome DevTools and Puppeteer servers run in the box too. `rv browser` shows the live screen, and you can take over.
+- `rv browser share staging.shop.com` signs that browser in to one site, by hand, for one project. The agent is paused and can't see the screen while you type; after that it can use the site but not read the login. `rv browser forget staging.shop.com` signs out and deletes it.
 - `rv keys` and `rv mcp` are one screen each: what every agent on this Mac has, what is broken, and the one command that fixes it. `rv keys stripe` and `rv mcp playwright` show one.
 - Copy it, then add it. `rv keys add` and `rv mcp add` read what you copied: a key, setup text from a README, or another app's install command.
 - `rv mcp fix` finds servers an app can't start and repairs them. rv watches for them and tells you once.
@@ -26,6 +28,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- MCP servers that control your Mac's screen or browser (`open-computer-use`, Browser MCP) no longer reach boxes on their own. `rv mcp open-computer-use on box` turns one on for this folder's box.
 - `rv box list` stays open at your terminal: see what each agent is doing, open a box, tick some, close them in place. The count is right, a folder hidden behind a dead box comes first, and what rv's own tests left is one grey line that rv clears by itself.
 - `rv box close` works on boxes that broke: it puts back files hidden behind a dead box, and frees a folder whose box lost its disk, keeping that box's changes in a disk image.
 - One name is all of a tool: `rv protect aws` turns on its nine packs and tests each one, and `rv protect aws off` turns them all off. A pack id, `rv protect cloud.aws`, is still that pack alone.

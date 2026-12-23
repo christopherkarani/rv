@@ -43,6 +43,8 @@ final class BoxMachine: Sendable {
     /// Box ports found at run time, asked about once each.
     let ports: BoxPortForwarder
     private let github: GitHubAPIRelay?
+    /// Its own browser, when the add-on is attached and came up.
+    let browser: BoxBrowserGuest?
     private let relayDirectory: String
     private let containerDirectory: URL
     private let stopped = Atomic<Bool>(false)
@@ -52,7 +54,8 @@ final class BoxMachine: Sendable {
     private init(
         container: LinuxContainer, imageConfig: ImageConfig?, plan: BoxVMBootPlan, project: String,
         busyPublishPorts: [Int], relay: HostRelay, lanes: BoxLaneRelay, publish: PublishRelay,
-        ports: BoxPortForwarder, github: GitHubAPIRelay?, relayDirectory: String, containerDirectory: URL
+        ports: BoxPortForwarder, github: GitHubAPIRelay?, browser: BoxBrowserGuest?, relayDirectory: String,
+        containerDirectory: URL
     ) {
         self.container = container
         self.imageConfig = imageConfig
@@ -64,6 +67,7 @@ final class BoxMachine: Sendable {
         self.publish = publish
         self.ports = ports
         self.github = github
+        self.browser = browser
         self.relayDirectory = relayDirectory
         self.containerDirectory = containerDirectory
     }
@@ -149,8 +153,8 @@ final class BoxMachine: Sendable {
             let gatewayPort = request.gatewayPort.flatMap { plan.relayPorts.contains($0) ? $0 : nil }
             return try await bootContainer(
                 options: options, image: image, cachedRootfs: cachedRootfs, addons: addons, imageConfig: imageConfig,
-                plan: plan, record: record, gatewayPort: gatewayPort, activity: activity, teardown: &teardown,
-                note: note)
+                plan: plan, record: record, gatewayPort: gatewayPort, way: request.proxyAddress, activity: activity,
+                teardown: &teardown, note: note)
         } catch {
             await teardown.run()
             throw error
@@ -160,7 +164,8 @@ final class BoxMachine: Sendable {
     private static func bootContainer(
         options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL,
         addons: [(mount: BoxAddonMount, rootfs: URL)], imageConfig: ImageConfig?,
-        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, activity: BoxActivity?, teardown: inout Cleanup,
+        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, way: String?, activity: BoxActivity?,
+        teardown: inout Cleanup,
         note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
@@ -346,15 +351,22 @@ final class BoxMachine: Sendable {
         // needs nothing rv-box-init sets up, so it comes up beside it.
         let guestReady = ContinuousClock.now
         async let sites = answerSites(container: container)
+        // The box's own browser, for a folder whose add-on brought it.
+        async let browser = browserService(
+            container: container, addons: addons.map(\.mount), options: options, way: way, activity: activity)
         for line in try await runGuestInit(container: container, plan: plan, settles: settles) { note(line) }
         let initDone = ContinuousClock.now
         let sitesAnswer = await sites
+        let browserGuest = await browser
         // One line per boot in the holder's log: where a start's time went.
         FileHandle.standardError.write(Data(BoxBootTimes(
             machine: guestReady - began, folder: initDone - guestReady, sites: ContinuousClock.now - initDone
         ).line.utf8))
         if sitesAnswer == false {
             note("this box can't answer for \(BoxLocalCertificate.sites.joined(separator: " and ")); their own libraries fail here")
+        }
+        if browserGuest == nil, addons.contains(where: { $0.mount.name == BoxBrowser.addonName }) {
+            note("this box's browser did not start; the agent works without it")
         }
         if settles { BoxLandedSettle.finish(layout: options.boxLayout) }
         if !record.seeded || record.image != options.image {
@@ -368,12 +380,21 @@ final class BoxMachine: Sendable {
         teardown.add { publish.stop() }
         let ports = BoxPortForwarder.start(
             hostSocket: forwardSocket, project: options.project, layout: options.boxLayout,
-            reserved: Set(plan.relayPorts + plan.publishPorts + [BoxLocalCertificate.port]), activity: activity)
+            reserved: Set(plan.relayPorts + plan.publishPorts + [BoxLocalCertificate.port, BoxBrowser.port]), activity: activity)
         teardown.add { ports.stop() }
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
             busyPublishPorts: busy, relay: relay, lanes: lanes, publish: publish, ports: ports,
-            github: githubRelay, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
+            github: githubRelay, browser: browserGuest, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
+    }
+
+    private static func browserService(
+        container: LinuxContainer, addons: [BoxAddonMount], options: BoxHoldOptions, way: String?, activity: BoxActivity?
+    ) async -> BoxBrowserGuest? {
+        guard addons.contains(where: { $0.name == BoxBrowser.addonName && $0.mount == BoxBrowser.mount }) else { return nil }
+        return await BoxBrowserGuest.start(
+            container: container, store: BoxBrowserLoginStore(stateRoot: options.layout.root.path, project: options.id),
+            way: way, activity: activity)
     }
 
     /// `rv-box-init` as root, with the capabilities its mounts and chowns
