@@ -148,6 +148,10 @@ private func tarBundle(
             tarRecordValue(letter, value: args[index], scan: &scan)
             continue
         }
+        if letter == "G" {
+            scan.snapshotFiles.append(".")
+            continue
+        }
         // One letter read as a cluster of its own takes no further word.
         var stays = index
         guard tarCluster([letter], args: args, index: &stays, scan: &scan) else { return false }
@@ -195,8 +199,15 @@ private func tarCluster(
         case "P":
             scan.absoluteNames = true
         case "G":
-            // `--incremental`, which takes no value.
-            scan.snapshotFiles.append(".")
+            // `--incremental`, which takes no value. A plain word right after
+            // it counts as written too, but stays a word of its own.
+            let next = args.index(after: index)
+            let isLast = letters.index(after: letterIndex) == letters.endIndex
+            if isLast, next < args.endIndex, args[next].hasPrefix("-") == false {
+                scan.snapshotFiles.append(args[next])
+            } else {
+                scan.snapshotFiles.append(".")
+            }
         case "I", "F":
             scan.unboundedExec = true
             // The program/script value is an ignored member-word; only the
