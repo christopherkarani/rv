@@ -8,15 +8,15 @@ import RVDomain
 // Varlock `@proxy(domain=...)`). `rv keep` and `rv keys forget` are judged
 // by their verb alone, in `isWeakeningVerb`.
 
-/// Every secrets.json or Keychain write under `rv secrets`.
+/// The writes under `rv secrets` that `CommandLeaf` cannot name by their
+/// words alone.
 func changesSecrets(sub: String, third: String?, tail: ArraySlice<String>) -> Bool {
     switch sub {
-    // `add` is `set`'s new name; matched here too for `rv secrets --x add`.
-    case "set", CommandVocabulary.Alias.secretsAdd.words[1], "remove", "oauth-reset": true
-    // `edit` widens or narrows a key's allow rules.
-    case "edit": true
+    // `set`'s new name, where an option kept it from being read as one:
+    // `rv secrets --x add`.
+    case CommandVocabulary.Alias.secretsAdd.words[1]: true
     case "import": wordsRVReads(tail).contains("--dry-run") == false
-    case "hook": third.map { $0 == "uninstall" || isUnmodelledWord($0) } == true
+    case "hook": third.map(isUnmodelledWord) == true
     default: false
     }
 }

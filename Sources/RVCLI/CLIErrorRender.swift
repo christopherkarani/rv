@@ -93,14 +93,21 @@ public enum CLIErrorRender {
             commands = [helpCommand(arguments)]
             reason = code == ExitStatus.usage.rawValue ? "usage" : "failed"
         }
+        return agentLine(reason: reason, message: what, next: commands.first, code: code)
+    }
+
+    /// The one JSON line every error under an agent is. `next` is a command
+    /// the agent may run itself, so it never needs you.
+    static func agentLine(
+        reason: String, message: String, why: [String] = [], next: String?, code: Int32
+    ) -> String {
         var fields = [
-            "\"status\":\"error\"", "\"reason\":\(jsonString(reason))", "\"message\":\(jsonString(what))",
+            "\"status\":\"error\"", "\"reason\":\(jsonString(reason))", "\"message\":\(jsonString(message))",
         ]
-        if let first = commands.first {
-            fields.append("\"next\":{\"command\":\(jsonString(first)),\"needs_you\":false}")
-        }
+        if why.isEmpty == false { fields.append("\"why\":[\(why.map(jsonString).joined(separator: ","))]") }
+        if let next { fields.append("\"next\":{\"command\":\(jsonString(next)),\"needs_you\":false}") }
         fields.append("\"exit\":\(code)")
-        return "{" + fields.joined(separator: ",") + "}\n"
+        return DisplayedText.escapeJSONScalars("{" + fields.joined(separator: ",") + "}") + "\n"
     }
 
     static func jsonString(_ text: String) -> String {
@@ -129,6 +136,21 @@ public enum CLIErrorRender {
             command = next
         }
         return ([CommandVocabulary.program] + words + ["--help"]).joined(separator: " ")
+    }
+
+    /// `rv <path to command> --help`, from rv's own tree of commands; nil
+    /// for a command that is not in it.
+    static func helpCommand(for command: any ParsableCommand.Type) -> String? {
+        func path(from parent: any ParsableCommand.Type) -> [String]? {
+            if parent == command { return [] }
+            for child in parent.configuration.subcommands {
+                if let rest = path(from: child) { return [child._commandName] + rest }
+            }
+            return nil
+        }
+        return path(from: RV.self).map {
+            ([CommandVocabulary.program] + $0 + ["--help"]).joined(separator: " ")
+        }
     }
 
     /// ArgumentParser's message as one sentence: a capital first letter

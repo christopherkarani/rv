@@ -257,6 +257,44 @@ struct SecretGatewayApprovalTests {
         #expect(refusals(h.fixture).last == "unknownPlaceholder")
     }
 
+    /// The value rotates while a human decides. The request leaves with the
+    /// new one, and an upstream that echoes the new `Basic` credentials still
+    /// sends the agent its own placeholder back, not a redacted stump.
+    @Test func aValueRotatedDuringTheHoldIsSentAndItsEchoIsStillScrubbed() throws {
+        let old = "ghp_OLD_0123456789", new = "ghp_NEW_9876543210"
+        let clock = TestClock()
+        let refresher = FakeRefresher([.success(new)])
+        let upstream = RecordingUpstream(echoesAuthorization: true)
+        let park = try ParkHarness()
+        defer { park.cleanup() }
+        park.backend.authorizeAll()
+        park.backend.setOnConsume { _ in clock.advance(121) }
+        let audit = AuditRecords()
+        let gateway = SecretGateway(
+            transport: upstream.transport, peers: .fixed(.member), audit: audit.record, now: { clock.now },
+            approvalTiming: Self.fast)
+        defer { gateway.stop() }
+        let port = try gateway.start().get()
+        let placeholder = SecretPlaceholder.mint(prefix: "")
+        gateway.register(placeholder, entry: SecretGateway.Entry(
+            secret: "GH", prefix: "", value: try #require(SecretValue(old)),
+            upstream: try #require(URL(string: "https://api.example.com")), fingerprint: "fp-old", runtime: "R1",
+            processGroup: testProcessGroup, refresh: SecretRefreshPolicy(interval: 60) { refresher.resolve() },
+            approvals: [try #require(GatewayAccessRule(methods: ["POST"], path: "/repos/**"))],
+            approver: park.session.secretRequestApprover()))
+        func basic(_ value: String) -> String { "Basic " + Data("x-access-token:\(value)".utf8).base64EncodedString() }
+
+        let response = try gatewayExchange(port: port,
+            "POST /s/GH/repos/o/r/merges HTTP/1.1\r\nAuthorization: \(basic(placeholder.text))\r\nContent-Length: 0\r\n\r\n")
+
+        #expect(refresher.calls == 1)
+        #expect(response.status == 200)
+        #expect(upstream.requests.map { $0.headers["authorization"] } == [basic(new)])
+        #expect(response.headers["x-echo"] == basic(placeholder.text))
+        #expect(response.body == basic(placeholder.text))
+        #expect(audit.items.withLock { $0.last?.fingerprint } == "fp-3210")
+    }
+
     @Test func requestsOutsideTheApproveRulesAreNotHeld() throws {
         let h = try harness()
         defer { h.tearDown() }

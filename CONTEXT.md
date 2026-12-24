@@ -83,6 +83,14 @@ Seatbelt, the macOS guest and the Linux guest (through read-only mounts) all sto
 
 **Command grammar** — the subcommands, options, flags and positionals rv's parser accepts, as ArgumentParser itself describes them. The `@Option` / `@Flag` / `@Argument` declarations are the only place a flag is spelled; help dispatch (is this `--help` rv's, and for which page?) and the help tests read the grammar. `CommandGrammar`.
 
+**Read command** — a command that only looks: it takes the **world** (home, environment, terminal, folder, clock) and returns a reply or a stop. It does not print, ask or reach rvd itself; preflight's `command-shapes` refuses a file that does. `ReadCommand`, `World`, `Reply`.
+
+**Gate command** — a command that changes a setting. It works out one step from the world (say something, or make a `GateChange`: the words, whom to ask, the write) and `GateRunner` does the rest in one order for all of them: ask, write, print. `command-shapes` holds it to that, and a store refuses a loosening nobody approved whatever the command does. `GateCommand`, `GateStep`, `GateRunner`.
+
+**Stop (command)** — why a command ended without doing its work: what, why, what to type next, its reason (failed, usage, needs the owner) and the exit code. It is printed in one place, as prose for a person and as one JSON line for an agent. `Stop`.
+
+**Command table** — every command rv runs, one row each, with its **power**: what running it may do to rv itself (runs an agent, reads, tightens, asks the owner itself, loosens, or its words decide). A row with no power does not compile. The self-protection guard reads the table for a typed command and for one in a script; tests hold the parser, the help pages and the command shapes to it. `CommandLeaf`, `CommandLeaf.Power`.
+
 **Usage row** — one `rv …` line on a help page, declared in the command it describes, beside its parser properties. Tests parse every row with the real parser and check that a command's rows name every option it has. `CommandUsage`, `UsageRows`.
 
 **Front door** — `rv --help`: the box sentence, the five everyday words (`rv claude|codex|agy`, bare `rv`, `rv undo`, `rv why`, `rv keys`) and the ten commands one door down. Every other command still runs and is listed only by `rv help all`; a hidden command is never removed or renamed, and a new name for an old one is an alias in `CommandVocabulary.Alias`. `HelpCatalog.root`, `HelpCatalog.all`.

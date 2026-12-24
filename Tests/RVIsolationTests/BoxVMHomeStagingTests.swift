@@ -102,7 +102,8 @@ struct BoxVMHomeStagingTests {
     /// skills, rv's manifest and OpenCode's service.json as zero bytes;
     /// OpenCode then refused every later start. The repair takes those
     /// out (so the copy writes them again) and nothing the agent wrote.
-    @Test func repairDropsZeroFilledCopiesAndLeavesTheAgentsFiles() throws {
+    @Test(.enabled(if: hasPython, "needs python3 and a user that is not root"))
+    func repairDropsZeroFilledCopiesAndLeavesTheAgentsFiles() throws {
         let made = FileManager.default.temporaryDirectory.appendingPathComponent("rv-home-repair-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: made) }
@@ -134,12 +135,7 @@ struct BoxVMHomeStagingTests {
         try put(outside, "x.md", zeros)
         try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("link"), withDestinationURL: outside)
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", BoxHomeStage.repairScript, "rv-home-repair", stage.path, home.path]
-        try process.run()
-        process.waitUntilExit()
-        #expect(process.terminationStatus == 0)
+        #expect(try Self.python(BoxHomeStage.repairScript, stage.path, home.path, BoxHomeStage.codexStandInSignature) == 0)
 
         func exists(_ base: URL, _ path: String) -> Bool {
             FileManager.default.fileExists(atPath: base.appendingPathComponent(path).path)
@@ -153,8 +149,8 @@ struct BoxVMHomeStagingTests {
         #expect(exists(home, "mine.bin"))
         #expect(exists(outside, "x.md"))
         let token = String(repeating: "a", count: 32)
-        #expect(BoxHomeStage.repairArguments(token: token, home: "/home/rv")?.suffix(2)
-            == ["\(BoxHomeStage.guestDirectory)/\(token)", "/home/rv"])
+        #expect(BoxHomeStage.repairArguments(token: token, home: "/home/rv")?.suffix(3)
+            == ["\(BoxHomeStage.guestDirectory)/\(token)", "/home/rv", BoxHomeStage.codexStandInSignature])
         #expect(BoxHomeStage.repairArguments(token: "short", home: "/home/rv") == nil)
     }
 
@@ -162,7 +158,8 @@ struct BoxVMHomeStagingTests {
     /// launch stages none; a login Codex made itself, or one this launch
     /// stages, stays (20 Dec: a refused sign-in made Codex send the stale
     /// stand-in to ChatGPT and say "log out and sign in again").
-    @Test func repairDropsAStaleCodexStandInOnly() throws {
+    @Test(.enabled(if: hasPython, "needs python3 and a user that is not root"))
+    func repairDropsAStaleCodexStandInOnly() throws {
         let made = FileManager.default.temporaryDirectory.appendingPathComponent("rv-home-repair-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: made) }
@@ -177,12 +174,7 @@ struct BoxVMHomeStagingTests {
             try contents.write(to: home.appendingPathComponent(".codex/auth.json"))
             try FileManager.default.createDirectory(at: stage.appendingPathComponent("owned/.codex"), withIntermediateDirectories: true)
             if staged { try standIn.write(to: stage.appendingPathComponent("owned/.codex/auth.json")) }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", BoxHomeStage.repairScript, "rv-home-repair", stage.path, home.path]
-            try process.run()
-            process.waitUntilExit()
-            #expect(process.terminationStatus == 0)
+            #expect(try Self.python(BoxHomeStage.repairScript, stage.path, home.path, BoxHomeStage.codexStandInSignature) == 0)
             return FileManager.default.fileExists(atPath: home.appendingPathComponent(".codex/auth.json").path)
         }
         #expect(try run(staged: false, home: standIn) == false)
@@ -200,7 +192,82 @@ struct BoxVMHomeStagingTests {
         #expect(!BoxHomeStage.isStageablePath(".claude/../x"))
         #expect(!BoxHomeStage.isStageablePath("/etc/passwd"))
         #expect(BoxHomeStage.guestArguments(token: Self.token, home: "/home/rv")
-            == ["/usr/local/sbin/rv-box-init", "--home", "/run/rv/home-stage/\(Self.token)", "/home/rv"])
+            == ["/usr/bin/python3", "-I", "-c", BoxHomeStage.copyScript, "/run/rv/home-stage/\(Self.token)", "/home/rv"])
         #expect(BoxHomeStage.guestArguments(token: "../x", home: "/home/rv") == nil)
+    }
+
+    /// Runs one of the guest's Python scripts here with `arguments`.
+    static func python(_ script: String, _ arguments: String...) throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-I", "-c", script] + arguments
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
+    static let hasPython = FileManager.default.isExecutableFile(atPath: "/usr/bin/python3")
+        && getuid() != 0
+
+    /// What `rv-box-init --home` did, in one process (23 Dec 2026: the
+    /// shell copy took 33 s of a box start). Owned files are replaced;
+    /// copied ones follow the Mac only while the agent left them as rv
+    /// copied them; nothing goes through a link in the home.
+    @Test(.enabled(if: hasPython, "needs python3 and a user that is not root"))
+    func theGuestCopyKeepsWhatTheAgentChanged() throws {
+        let made = FileManager.default.temporaryDirectory.appendingPathComponent("rv-home-copy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: made) }
+        // The script refuses a home behind a link, and macOS's /var is one.
+        let real = try #require(realpath(made.path, nil))
+        let root = URL(fileURLWithPath: String(cString: real), isDirectory: true)
+        free(real)
+        let stage = root.appendingPathComponent("stage"), home = root.appendingPathComponent("home")
+        let outside = root.appendingPathComponent("outside")
+        for folder in [home, outside] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        func put(_ base: URL, _ path: String, _ text: String) throws {
+            let url = base.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+        func read(_ path: String) -> String? {
+            (try? Data(contentsOf: home.appendingPathComponent(path))).map { String(decoding: $0, as: UTF8.self) }
+        }
+        try put(stage, "copied/.claude/settings.json", "v1")
+        try put(stage, "copied/.claude/agents/a.md", "a1")
+        try put(stage, "copied/.claude/kept.md", "mac")
+        try put(stage, "owned/.codex/auth.json", "o1")
+        try put(stage, "copied/linked/x.md", "l1")
+        try put(home, ".claude/kept.md", "the agent's")
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("linked"), withDestinationURL: outside)
+        #expect(try Self.python(BoxHomeStage.copyScript, stage.path, home.path) == 0)
+        #expect(read(".claude/settings.json") == "v1" && read(".claude/agents/a.md") == "a1")
+        #expect(read(".claude/kept.md") == "the agent's")
+        #expect(read(".codex/auth.json") == "o1")
+        #expect(FileManager.default.fileExists(atPath: outside.appendingPathComponent("x.md").path) == false)
+        let mode = try FileManager.default.attributesOfItem(atPath: home.appendingPathComponent(".claude/settings.json").path)
+        #expect((mode[.posixPermissions] as? Int) == 0o600)
+
+        try put(stage, "copied/.claude/settings.json", "v2")
+        try put(stage, "copied/.claude/agents/a.md", "a2")
+        try put(stage, "owned/.codex/auth.json", "o2")
+        try put(home, ".claude/agents/a.md", "edited in the box")
+        #expect(try Self.python(BoxHomeStage.copyScript, stage.path, home.path) == 0)
+        #expect(read(".claude/settings.json") == "v2")
+        #expect(read(".claude/agents/a.md") == "edited in the box")
+        #expect(read(".codex/auth.json") == "o2")
+        let manifest = read(".cache/rv/home-manifest") ?? ""
+        #expect(manifest.contains("\t.claude/settings.json\n") && manifest.contains("\t.claude/agents/a.md\n"))
+        #expect(manifest.contains("kept.md") == false)
+        // A copied file the agent closed is the agent's, and stops nothing else.
+        let closed = home.appendingPathComponent(".claude/agents/a.md")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: closed.path)
+        try put(stage, "copied/.claude/settings.json", "v3")
+        #expect(try Self.python(BoxHomeStage.copyScript, stage.path, home.path) == 0)
+        #expect(read(".claude/settings.json") == "v3")
+        // A relative home, or a home through a link, is refused.
+        #expect(try Self.python(BoxHomeStage.copyScript, stage.path, "home") != 0)
+        #expect(try Self.python(BoxHomeStage.copyScript, stage.path, home.appendingPathComponent("linked").path) != 0)
     }
 }

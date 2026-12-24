@@ -45,6 +45,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A command whose name is not written out stops only when the program it could be would. A name the line gives (`$(which python3) -m pytest`, `"$(npm bin)/eslint" src`) is checked as that program. A name your own environment gives (`$EDITOR notes.md`, `${PAGER:-less} README.md`, `$SHELL -lc …`, on the line's first command and not set on the line; `$SHELL` as a shell) is checked as each program whose rules stop most (`rm`, `git`, `find`, `dd`, `xargs`, a wrapper, a shell, `eval`, `cd`), so `$EDITOR -rf ~` still stops and the everyday lines above now run. Any other dynamic name (`$X …`, `$(echo eval) …`, `$(which cd) …`, an unquoted `$D/tool`, more than three on one line) stops as before. The package-script and inline-program checks read the program too, so `$(which perl) -e …` is treated like `perl -e …`. `${IFS}` is read as the blank it splits on, and `x=value` earlier on the line is read into a later `$x`, so `rm${IFS}-rf${IFS}~` and `m=--hard; git reset $m` stop.
 - What runs inside `$( )`, backticks and `<( )`, and a script a shell reads from a heredoc (`bash <<'E'`), is checked as a command of its own. A stopped command hidden in a substitution (`echo "$( true; bash -c 'rm -r ~' )"`, `x=$(curl … | sh)`) now stops the line, with the same verdict it gets on its own. It only adds stops: `git commit -m "$(cat <<'EOF' … EOF)"`, `cd $(git rev-parse --show-toplevel)` and `diff <(sort a) <(sort b)` still run, and always-allow keys are unchanged.
 - A malformed digest in `allowlist.toml` (`payload_digest` or `invocation_digest` that is not 64 lowercase hex) makes rv refuse the whole file, as a bad date already does: none of its exceptions apply, and `rv allowlist add` and `remove` refuse to write, until the line is fixed or removed by hand. Before, only that one exception was dead. rv never writes such a digest itself.
+- `rv safety` and the `rv allowlist` commands tell an agent why they stopped as one JSON line on stderr, as rv's parser errors already do: what happened, why, the exit code, a command to try when there is one, and `"reason":"needs_owner"` when only you can do it. So does any command whose proposal to loosen rv can't be saved (`rv packs disable`, `rv protect <tool> off --propose`). A person at a terminal reads the same words as before.
+- At a terminal with `CI=false`, `CI=0` or an empty `CI`, `rv allowlist add`, `add-command` and `remove` work, as `rv safety` does. Before, `add` took your approval and then refused.
 
 ### Fixed
 
@@ -60,15 +62,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Raising the daily `rv usage` line asks you again even when an earlier raise is still in force, and an agent can't close a box, turn `rv review` off or run an upgrade.
 - A box can't land a file that sends git on your Mac to other hooks: `.git/commondir`, a worktree's own config, and hook scripts your config names with `~` or through an included file are held for your yes, as `.git/hooks` already was.
 - The skill rv gives your agents no longer teaches unlock codes: a stopped command is yours to run.
+- When a gateway secret rotates while a request waits for your OK, an upstream that echoes the login the request carried answers the agent with its own placeholder again, not with a cut-off redacted one. The value itself was already hidden.
 
 ### Security
 
 - An agent can't read a key straight from your Keychain, 1Password or Varlock. `security find-generic-password -w`, `op read`, `op item get --reveal` and `varlock printenv` stop (`core.secrets:secret-store-read`); `op run`, `varlock run` and lookups that show no value still run.
+- The secret gateway refuses a request that carries two different placeholders of the same secret. Only one of them was checked for expiry and approval and scrubbed from the answer, so an expired value could go out, or a rotated one come back to the agent in clear.
 - An agent can no longer change the keys and sign-ins rv holds through `rv auth <app> login`, `rv auth <app> logout` (or their `rv login` spellings), `rv init --varlock` or `rv mcp connect --forget`. They make the same changes as `rv secrets set`, `remove` and `import`, which were already stopped. Run them yourself in your own terminal, as before; `rv auth`, `rv auth status` and a plain `rv init` stay open to agents.
 - An agent can no longer get a stopped rv command through by putting `rv run --` in front of it, or by ending it with a comment such as `# --dry-run` or `# --propose`.
 
 - Every change to rv's own rules is weighed where it is written: one that loosens them is refused there unless you approved it (or your organization signed it, or it is one of four named exceptions). Before, each command had to remember to ask, and one that forgot would have gone through with `none` in the log.
 - `rv audit` records when a key rv holds gets a new value (`secrets.value`, the name only), and says who approved it. Before, only new and removed keys were recorded.
+- An agent can no longer switch rv to another version by handing the command to a shell (`echo rv upgrade --undo | sh`). Typed out, it was already stopped. A script that moves your `rv usage` line and `rv mcp custodian install` or `uninstall` now stop before they run as well. Raising the line or turning it off already needed your Touch ID or password, and the custodian commands needed root; setting a first line or a lower one needed neither.
 
 ## [0.3.3] - 2026-12-21
 

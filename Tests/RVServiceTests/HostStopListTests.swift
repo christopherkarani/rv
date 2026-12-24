@@ -37,6 +37,9 @@ struct HostStopListTests {
             // Obfuscated rv commands: rvd asks the owner for those itself.
             "$'rv' uninstall",
             "bash -c 'rv uninstall'",
+            // rv's words that only read, handed to a shell runner.
+            "ssh localhost 'rv usage; 7z l a.7z'",
+            "ssh build 'cd ~/src/rv && npm upgrade && gh auth login'",
             // Text that only names a way to stop rvd runs nothing.
             "echo \"pkill rvd\"",
             "grep \"pkill rvd\" f",

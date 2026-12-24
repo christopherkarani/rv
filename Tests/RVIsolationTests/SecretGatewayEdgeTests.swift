@@ -127,6 +127,21 @@ struct SecretGatewayEdgeTests {
         #expect(refusals(h.fixture) == ["approvalPending", "approvalPending"])
     }
 
+    /// The lease ends between the human's yes and the push leaving.
+    @Test func aPushApprovedAfterItsSecretWasRevokedDoesNotLeave() throws {
+        let h = try harness()
+        defer { h.tearDown() }
+        _ = try push(h, "\(Self.a) \(Self.b) refs/heads/main")
+        let approval = try #require(h.park.backend.snapshot.created.first)
+        h.park.backend.setStatusDefault(.authorized)
+        h.park.backend.setConsumable(approval.approvalID)
+        h.park.backend.setOnConsume { [broker = h.broker, lease = h.lease] _ in broker.revoke(lease) }
+        #expect(try push(h, "\(Self.a) \(Self.b) refs/heads/main").status == 403)
+        #expect(h.park.backend.snapshot.consumeCalls == [approval.approvalID])
+        #expect(h.upstream.requests.isEmpty)
+        #expect(refusals(h.fixture).last == "unknownPlaceholder")
+    }
+
     @Test func aDifferentNewCommitIsADifferentAsk() throws {
         let h = try harness()
         defer { h.tearDown() }

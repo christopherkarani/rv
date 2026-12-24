@@ -38,13 +38,20 @@ ASIDE_PLIST="${LIVE_PLIST}.rv-host-attach-aside"
 HAD_LIVE=0
 LOCKDIR="/tmp/swift-arch-host-attach.lockdir"
 
+# launchd on a hosted runner can leave a `launchctl` call waiting for good.
+# After 30 s it is ended, and the check after it says what is wrong. The first
+# look for the owner's live LaunchAgent waits: a missed one is never put back.
+bounded_launchctl() {
+  /usr/bin/perl -e 'alarm shift; exec @ARGV or exit 127' 30 /bin/launchctl "$@"
+}
+
 bootout_label() {
-  /bin/launchctl bootout "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
+  bounded_launchctl bootout "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
 }
 
 wait_unloaded() {
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    if ! /bin/launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
+    if ! bounded_launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
       return 0
     fi
     bootout_label
@@ -74,7 +81,7 @@ cleanup() {
         mv "$ASIDE_PLIST" "$LIVE_PLIST" || true
       fi
       if [[ -f "$LIVE_PLIST" ]]; then
-        /bin/launchctl bootstrap "$DOMAIN" "$LIVE_PLIST" >/dev/null 2>&1 || true
+        bounded_launchctl bootstrap "$DOMAIN" "$LIVE_PLIST" >/dev/null 2>&1 || true
       fi
     fi
     rm -f "$ASIDE_PLIST"
@@ -348,9 +355,9 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 EOF
   bootout_label
   wait_unloaded
-  /bin/launchctl bootstrap "$DOMAIN" "$RVD_PROOF_DIR/rvd.plist" \
+  bounded_launchctl bootstrap "$DOMAIN" "$RVD_PROOF_DIR/rvd.plist" \
     || fail "launchctl bootstrap failed for proof rvd"
-  /bin/launchctl kickstart -k "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
+  bounded_launchctl kickstart -k "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
   warm=0
   for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     set +e
