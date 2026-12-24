@@ -261,6 +261,25 @@ struct UnixSocketListenerTests {
         }
     }
 
+    /// What a started rvd writes to stderr, up to `phrase`: as long as it is
+    /// alive, up to a minute, as in `connectOnceUp`.
+    private func whatItSays(_ process: Process, stderr: Pipe, until phrase: String) -> String {
+        let deadline = ContinuousClock.now + .seconds(60)
+        var said = Data()
+        while String(decoding: said, as: UTF8.self).contains(phrase) == false, ContinuousClock.now < deadline {
+            let wasRunning = process.isRunning
+            var waiting = pollfd(fd: stderr.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            if Darwin.poll(&waiting, 1, 100) > 0 {
+                let more = stderr.fileHandleForReading.availableData
+                if more.isEmpty { break }
+                said.append(more)
+            } else if wasRunning == false {
+                break
+            }
+        }
+        return String(decoding: said, as: UTF8.self)
+    }
+
     @Test func rvdProcessWithUnsetHomeExitsOne() async throws {
         let rvd = try #require(findDarwinRVDExecutable(), "rvd binary must be built")
         let process = Process()
@@ -337,11 +356,13 @@ struct UnixSocketListenerTests {
         process.standardError = stderr
         process.standardOutput = Pipe()
         try process.run()
+        defer { end(process) }
+        let said = whatItSays(process, stderr: stderr, until: "continuing with XPC only")
+        // Time to go down after it, if it were to.
         Darwin.usleep(1_500_000)
         let survived = process.isRunning
-        process.terminate()
-        process.waitUntilExit()
-        let err = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        end(process)
+        let err = said + String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         #expect(survived, "rvd must keep running without its Unix socket; stderr: \(err)")
         #expect(err.contains("rvd: unix socket unavailable"))
         #expect(err.contains("continuing with XPC only"))
