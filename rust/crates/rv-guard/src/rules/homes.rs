@@ -112,7 +112,7 @@ pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
 /// Why a place is kept.
 pub(crate) enum Why {
     /// `/`, the home folder, or what holds it.
-    Home(Act, PathBuf),
+    Home(Act, String),
     /// The project, or the folder the command runs in.
     Project(PathBuf),
     /// The folder where Git keeps the project's history.
@@ -166,7 +166,9 @@ fn why(place: &Path, act: Act, sweeps: bool, call: &ToolCall, around: &Around) -
     let is_in = places::is_in;
     let takes = matches!(act, Act::Delete | Act::Move);
     if act != Act::Write && is_in(&around.home, place) {
-        return Some(Why::Home(act, place.to_owned()));
+        let own = place == around.home;
+        let named = if own { "your home folder".to_owned() } else { place.display().to_string() };
+        return Some(Why::Home(act, named));
     }
     let project = around.project.as_deref();
     if takes && project.is_some_and(|project| is_in(project, place)) {
@@ -202,7 +204,7 @@ fn why(place: &Path, act: Act, sweeps: bool, call: &ToolCall, around: &Around) -
     }
     let rest = below_a_home(place, around)?;
     if rest.as_os_str().is_empty() {
-        return (act != Act::Write).then(|| Why::Home(act, place.to_owned()));
+        return (act != Act::Write).then(|| Why::Home(act, place.display().to_string()));
     }
     let hidden = rest.to_str().is_some_and(|rest| rest.starts_with('.'));
     let free = FREE.iter().any(|free| rest != Path::new(free) && is_in(&rest, Path::new(free)));
@@ -260,12 +262,9 @@ impl Why {
         let name_it = "name the folder in the project you mean, like rm -rf ./build";
         let leave_it = "write to a file in the project, or ask the person to make this change";
         let (rule, severity, harm, instead) = match self {
-            Self::Home(act, place) => (
-                DELETES_HOME,
-                Severity::Critical,
-                format!("{} {}", verb(act), place.display()),
-                name_it,
-            ),
+            Self::Home(act, place) => {
+                (DELETES_HOME, Severity::Critical, format!("{} {place}", verb(act)), name_it)
+            }
             Self::Project(place) => (
                 "rv.homes:delete-project",
                 Severity::Critical,

@@ -43,7 +43,7 @@ impl Paths {
             .map_err(Error::file("Finding", Path::new("rv")))?;
         Self::from_binary(&exe).ok_or_else(|| {
             Error::NotHere(format!(
-                "This rv runs from {}, not from an installed folder. Run rv setup.",
+                "This rv runs from {}, not from an installed folder. Run {COMMAND_NAME} setup.",
                 exe.display()
             ))
         })

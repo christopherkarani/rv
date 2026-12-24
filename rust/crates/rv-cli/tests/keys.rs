@@ -175,9 +175,9 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
 
     // Nothing yet.
     let empty = rv.typed("shop", "rv keys").end();
-    check(empty, 0, &["◆ rv keys", "No keys yet", "→ Add one: rv keys add STRIPE_SECRET_KEY"]);
+    check(empty, 0, &["◆ rv keys", "No keys yet", "→ Add one: rv2 keys add STRIPE_SECRET_KEY"]);
     let empty = rv.typed("shop", "rv run env").end();
-    check(empty, 125, &["✕ rv keeps no key yet", "rv keys add STRIPE_SECRET_KEY"]);
+    check(empty, 125, &["✕ rv keeps no key yet", "→ rv2 keys add STRIPE_SECRET_KEY"]);
 
     rv.keep_a_key();
     let list = rv.typed("shop", "rv keys").end();

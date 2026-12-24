@@ -181,8 +181,9 @@ pub fn lend(store: &dyn Store, key: &Key) -> Result<Loan> {
     let name = &key.name;
     let Some(kept) = store.get(name)? else {
         return Err(Error::NotHere(format!(
-            "{} has no value for {name}. Add it again in your own terminal: rv keys add {name}",
-            store.called()
+            "{} has no value for {name}. Add it again in your own terminal: {} keys add {name}",
+            store.called(),
+            rv_core::paths::COMMAND_NAME
         )));
     };
     let (label, value) = kept.expose().split_once('\n').unwrap_or(("", ""));

@@ -134,7 +134,10 @@ pub(super) fn uninstall(paths: &Paths) -> Result<ExitCode> {
     }
     let copies = count(&paths.undo());
     let keep_copies = copies > 0
-        && !person::agrees(&format!("Also delete the {} for rv undo?", many(copies, "kept copy")))?;
+        && !person::agrees(&format!(
+            "Also delete the {} for {COMMAND_NAME} undo?",
+            many(copies, "kept copy")
+        ))?;
     println!();
     take_off(paths, keep_copies)
 }

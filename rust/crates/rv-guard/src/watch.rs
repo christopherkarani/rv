@@ -3,6 +3,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use rv_core::paths::COMMAND_NAME;
 use rv_core::{Judgement, ToolCall};
 
 use crate::{Around, judge, judge::unfinished};
@@ -36,8 +37,9 @@ pub fn judge_in_time(call: &ToolCall, around: &Around, deadline: Duration) -> Ju
         Err(mpsc::RecvTimeoutError::Timeout) => {
             unfinished("took rv too long to check", "split it into smaller commands")
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            unfinished("made rv fail while checking it", "say it another way, and run rv doctor")
-        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => unfinished(
+            "made rv fail while checking it",
+            &format!("say it another way, and run {COMMAND_NAME} doctor"),
+        ),
     }
 }

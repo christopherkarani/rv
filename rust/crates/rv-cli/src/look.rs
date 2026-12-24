@@ -10,6 +10,7 @@ use anstream::{eprintln, println};
 use anstyle::{AnsiColor, Style};
 use console::{Term, measure_text_width, truncate_str};
 use jiff::Timestamp;
+use rv_core::paths::COMMAND_NAME;
 use rv_core::{Error, Host};
 
 pub(crate) const BOLD: Style = Style::new().bold();
@@ -103,13 +104,24 @@ pub(crate) fn command(text: &str) {
     }
 }
 
+/// A command as it can be typed. The screens say `rv undo`; until the switch
+/// that is another program, and this one's name is [`COMMAND_NAME`].
+fn typed(command: &str) -> String {
+    match command.strip_prefix("rv") {
+        Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("{COMMAND_NAME}{rest}"),
+        _ => command.to_owned(),
+    }
+}
+
 /// `→ rv why`, the last line of a screen.
 pub(crate) fn next(say: &str, command: &str) {
+    let command = typed(command);
     println!("\n{GREY}→ {say}{GREY:#} {BLUE}{command}{BLUE:#}");
 }
 
 /// The same, with a word on what the command does.
 pub(crate) fn next_with(say: &str, command: &str, note: &str) {
+    let command = typed(command);
     println!("\n{GREY}→ {say}{GREY:#} {BLUE}{command}{BLUE:#}  {GREY}({note}){GREY:#}");
 }
 
@@ -119,7 +131,7 @@ pub(crate) fn error(error: &Error) {
     if let Error::NotFound { try_this: Some(way), .. } | Error::Usage { try_this: Some(way), .. } =
         error
     {
-        eprintln!("\n{GREY}→{GREY:#} {BLUE}{way}{BLUE:#}");
+        eprintln!("\n{GREY}→{GREY:#} {BLUE}{}{BLUE:#}", typed(way));
     }
 }
 

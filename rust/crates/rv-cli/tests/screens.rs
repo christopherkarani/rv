@@ -7,7 +7,7 @@ mod common;
 
 use common::Installed;
 
-/// The id that a screen ends with: `→ Undo this undo: rv undo x7k2p9`.
+/// The id that a screen ends with: `→ Undo this undo: rv2 undo x7k2p9`.
 fn last_word(screen: &str) -> String {
     screen.split_whitespace().last().unwrap().to_owned()
 }
@@ -40,7 +40,7 @@ fn before_anything_happened() {
     }
     assert_eq!(rv.screen(&here, "log --json"), (String::new(), 0));
     // What is named and not there: exit 2, and the way to find it.
-    for (line, way) in [("why nope", "→ rv log"), ("undo nope", "→ rv undo --list")] {
+    for (line, way) in [("why nope", "→ rv2 log"), ("undo nope", "→ rv2 undo --list")] {
         let (screen, code) = rv.screen(&here, line);
         assert_eq!(code, 2, "{line}");
         assert!(screen.contains("✕ No") && screen.contains(way), "{line}: {screen}");
@@ -65,7 +65,7 @@ fn the_log_shows_what_stands_out() {
          ↶ ID0000  just now  Claude  rm a.txt\n\
          \u{20} ID0000  just now  Claude  git status\n\
          \n\
-         → Why it was stopped: rv why ID0000\n"
+         → Why it was stopped: rv2 why ID0000\n"
     );
     let (screen, _) = rv.screen(&here, "log --stopped");
     assert!(screen.contains("git push") && !screen.contains("rm a.txt"), "{screen}");
@@ -120,7 +120,7 @@ fn why_explains_a_stop_and_a_run() {
              \u{20} Agent   Claude, just now\n\
              \u{20} Folder  ~/shop\n\
              \n\
-             → Put it back: rv undo ID0000\n"
+             → Put it back: rv2 undo ID0000\n"
         );
     }
     rv.screen(&here, "undo");
@@ -189,7 +189,7 @@ fn undo_brings_back_and_can_be_undone() {
          \n\
          ✓ a.txt is back\n\
          \n\
-         → Undo this undo: rv undo ID0000\n"
+         → Undo this undo: rv2 undo ID0000\n"
     );
     // Again, and what the first one replaced is back.
     let (screen, code) = rv.screen(&here, "undo");
@@ -296,6 +296,6 @@ fn the_list_shows_every_copy() {
                 ↶ ID0000  just now  Claude  rm -r dist\n\
                 \u{20}                           dist (2 files)\n\
                 \n\
-                → Put one back: rv undo ID0000\n";
+                → Put one back: rv2 undo ID0000\n";
     assert!(steady.ends_with(rows), "{screen}");
 }
