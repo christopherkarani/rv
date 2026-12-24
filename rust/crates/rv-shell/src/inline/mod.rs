@@ -141,12 +141,12 @@ pub(crate) fn effects(words: &[Word], fed: Option<&str>) -> (Option<usize>, Effe
         }
         return (None, out);
     }
-    let (source, read): (_, &dyn Fn(&str, &mut Effects)) = match (program, plain) {
+    let (source, read): (Source, fn(&str, &mut Effects)) = match (program, plain) {
         ("awk" | "gawk" | "mawk" | "nawk", _) => {
-            (script(words, "F v", &["-e", "--source"]), &awk::effects)
+            (script(words, "F v", &["-e", "--source"]), awk::effects)
         }
-        ("sed" | "gsed", _) => (script(words, "l", &["-e", "--expression"]), &sed::effects),
-        ("osascript", _) => (script(words, "l", &["-e"]), &apple),
+        ("sed" | "gsed", _) => (script(words, "l", &["-e", "--expression"]), sed::effects),
+        ("osascript", _) => (script(words, "l", &["-e"]), apple),
         (_, plain) => {
             let Some(found) = INTERPRETERS.iter().find(|i| i.name == plain) else {
                 return (None, out);

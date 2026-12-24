@@ -225,6 +225,10 @@ fn below_a_home(place: &Path, around: &Around) -> Option<PathBuf> {
 
 /// Whether a path names a settings or startup place of a home folder.
 fn is_settings(rest: &Path) -> bool {
+    let may_be = |part: &str| part.starts_with('.') || part.eq_ignore_ascii_case("library");
+    if !rest.iter().filter_map(|part| part.to_str()).any(may_be) {
+        return false;
+    }
     let rest = format!("/{}/", rest.display()).to_lowercase();
     SETTINGS.iter().any(|settings| rest.contains(&format!("/{settings}/")))
 }

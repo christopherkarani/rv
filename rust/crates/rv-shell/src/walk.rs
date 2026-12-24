@@ -130,15 +130,14 @@ impl Reader {
         let count = self.reading.runs.len();
         let unread = std::mem::take(&mut self.reading.unread);
         self.inside(text);
+        let sense = !self.reading.gave_up && self.reading.unread.is_empty();
+        self.reading.gave_up = false;
         // `deletes the rm -rf row` starts with a program that nobody has.
-        let sense = !self.reading.gave_up
-            && self.reading.unread.is_empty()
-            && (asked
-                || self.reading.runs.get(count).is_some_and(|r| peel::is_looked_for(r.program())));
-        if !sense {
-            self.reading.runs.truncate(count);
-            self.reading.gave_up = false;
-        }
+        let mut at = 0;
+        self.reading.runs.retain(|run| {
+            at += 1;
+            at <= count || sense && (asked || peel::is_looked_for(run.program()))
+        });
         self.reading.unread = unread;
     }
 
@@ -425,7 +424,7 @@ impl Reader {
                     // writer, and further down to the shell.
                     let end = format!("{}\r\n", doc.here_end.value);
                     if let Some((_, rest)) = text.split_once(&end) {
-                        self.inside(&rest.to_owned());
+                        self.inside(rest);
                     }
                     found.fed = Some(text);
                     continue;

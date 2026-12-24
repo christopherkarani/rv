@@ -137,13 +137,11 @@ fn hidden_args(program: &str, run: &Run) -> Vec<bool> {
                 value.starts_with('=') || name.len() == 2 && value.contains(' ')
             })
         };
+        let safer = command == Some("push")
+            && SAFER_OPTIONS.iter().any(|name| *name == text || holds(name));
         if before_grep {
             before_grep = text != "grep";
-        } else if SAFER_OPTIONS.iter().any(|name| *name == text || holds(name))
-            && command == Some("push")
-        {
-            *hide = true;
-        } else if std::mem::take(&mut value_next) || run.code == Some(at + 1) {
+        } else if safer || std::mem::take(&mut value_next) || run.code == Some(at + 1) {
             *hide = true;
         } else if options.iter().any(ends_in) || options.contains(&text) {
             value_next = true;

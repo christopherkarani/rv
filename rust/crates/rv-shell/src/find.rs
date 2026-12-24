@@ -43,7 +43,7 @@ pub fn found(words: &[Word]) -> Vec<Word> {
     let mut starts: Vec<Word>;
     let picks;
     if is_fd {
-        let end = args.iter().position(|w| exec_word(w)).unwrap_or(args.len());
+        let end = args.iter().position(exec_word).unwrap_or(args.len());
         let valued = |w: &Word| {
             matches!(&*w.text, "-t" | "--type" | "-e" | "--extension" | "-E" | "--exclude" | "-d")
         };

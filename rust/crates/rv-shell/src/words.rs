@@ -51,6 +51,12 @@ struct Builder<'a> {
 
 pub(crate) fn expand(source: &str, options: &ParserOptions, lookup: Lookup<'_>) -> Expanded {
     let mut out = Expanded::default();
+    // Most words are letters and nothing else.
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_./:,=+@%".contains(&b);
+    if !source.is_empty() && source.bytes().all(plain) {
+        out.words.push(Word::plain(source));
+        return out;
+    }
     for spelled in braces(source, options) {
         let mut builder = Builder {
             lookup,

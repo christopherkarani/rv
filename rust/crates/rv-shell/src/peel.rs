@@ -235,9 +235,12 @@ fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: Option<&str>) -> bool
         "command" if matches!(first, "-v" | "-V") => return false,
         _ => {}
     }
-    let named = |wrapper: &&Wrapper| match wrapper.name.split_once(' ') {
-        Some((name, second)) => name == program && args.iter().any(|w| w.text == second),
-        None => wrapper.name == program,
+    let named = |wrapper: &&Wrapper| match wrapper.name.strip_prefix(program.as_str()) {
+        Some("") => true,
+        Some(rest) => {
+            rest.strip_prefix(' ').is_some_and(|second| args.iter().any(|w| w.text == second))
+        }
+        None => false,
     };
     let Some(wrapper) = WRAPPERS.iter().find(named) else { return false };
     let start = program_at(wrapper, peeled);
