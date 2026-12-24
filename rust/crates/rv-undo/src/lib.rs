@@ -33,6 +33,7 @@ use jiff::Timestamp;
 use rv_core::Host;
 use serde::{Deserialize, Serialize};
 
+pub use files::copy_file;
 pub use keeper::Keeper;
 pub use losses::{Folders, losses};
 

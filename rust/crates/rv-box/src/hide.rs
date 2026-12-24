@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use memchr::memmem;
+use rustix::fs::SeekFrom;
+use rustix::io::Errno;
 use rv_core::Result;
 use rv_keys::{Key, KeyKind, Loan, Value, known};
 use serde::{Deserialize, Serialize};
@@ -275,6 +277,12 @@ fn places(file: &File, wanted: &[u8]) -> io::Result<Vec<u64>> {
     let mut window = vec![0; STEP + wanted.len()];
     let mut start = 0_u64;
     loop {
+        // A hole holds nothing, and can be larger than any disk.
+        match rustix::fs::seek(file, SeekFrom::Data(start)) {
+            Ok(data) => start = data,
+            Err(Errno::NXIO) => return Ok(found),
+            Err(_) => {}
+        }
         let mut length = 0;
         while let Some(rest) = window.get_mut(length..).filter(|rest| !rest.is_empty()) {
             match file.read_at(rest, start + length as u64)? {

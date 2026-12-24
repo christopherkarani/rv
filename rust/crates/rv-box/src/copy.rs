@@ -379,7 +379,7 @@ fn copy(from: &Path, to: &Path, clones: &AtomicBool) -> io::Result<()> {
         Err(why) if !tree::is_absent(&why) => return Err(why),
         _ => {}
     }
-    std::fs::copy(from, to)?;
+    rv_undo::copy_file(from, to)?;
     plain_mode(to)
 }
 

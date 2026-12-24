@@ -249,7 +249,7 @@ fn a_branch_in_the_middle_of_a_rebase_stays() {
             "git -C {} -c user.name=t -c user.email=t@localhost {words}",
             project.display()
         );
-        std::process::Command::new("sh").args(["-c", &line]).status().unwrap().success()
+        std::process::Command::new("sh").args(["-c", &line]).output().unwrap().status.success()
     };
     assert!(!rebase("-c commit.gpgsign=false rebase -q main"));
     let landed = world.land(&copy, &[]);

@@ -632,6 +632,24 @@ fn a_disk_that_fills_up_changes_nothing() {
     assert_eq!(read(&world.project, "a"), "a\n");
 }
 
+/// A file of holes says it is larger than the disk. It takes no room there,
+/// takes none here, and is not read for keys byte by byte.
+#[test]
+fn a_file_of_holes_comes_home_with_them() {
+    let world = world(&[(".env", &format!("STRIPE_KEY={STRIPE}\n"))]);
+    let (copy, _) = world.copy();
+    let size = 8 << 40;
+    let file = std::fs::File::create(copy.work.join("data.mdb")).unwrap();
+    if file.set_len(size).is_err() {
+        return; // This disk takes no file as large as that.
+    }
+    std::os::unix::fs::FileExt::write_all_at(&file, b"end", size - 3).unwrap();
+    world.land(&copy, &[]);
+    let landed = world.project.join("data.mdb").metadata().unwrap();
+    assert_eq!(landed.len(), size);
+    assert!(landed.blocks() < 1000, "{}", landed.blocks());
+}
+
 #[test]
 fn a_name_that_is_as_long_as_a_disk_allows_gets_a_second_one() {
     let name = "\u{e4}".repeat(127);

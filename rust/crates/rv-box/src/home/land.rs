@@ -416,7 +416,7 @@ fn save(from: &Path, to: &Path) -> Result<()> {
         }
         match seen.what {
             What::Link(target) => std::os::unix::fs::symlink(target, to),
-            What::File => reflink_copy::reflink_or_copy(from, to).map(drop),
+            What::File => rv_undo::copy_file(from, to),
             What::Folder => copy::private_folder(to),
             What::Other => Ok(()),
         }

@@ -81,7 +81,7 @@ impl Place {
         let path = self.stage.join(&name);
         match text {
             Some(text) => std::fs::write(&path, text)?,
-            None => drop(reflink_copy::reflink_or_copy(from, &path)?),
+            None => rv_undo::copy_file(from, &path)?,
         }
         let file = std::fs::File::open(&path)?;
         // What the box's file system notes on its files means nothing here.
