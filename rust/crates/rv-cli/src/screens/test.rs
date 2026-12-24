@@ -35,8 +35,10 @@ fn as_screen(judgement: &Judgement) {
     if let Some(rule) = &stop.rule {
         look::detail(rule.as_str());
     }
-    if let Some(instead) = &stop.instead {
-        look::next("Safer:", instead);
+    match (&stop.instead, &stop.instead_note) {
+        (Some(instead), Some(note)) => look::next_with("Safer:", instead, note),
+        (Some(instead), None) => look::next("Safer:", instead),
+        (None, _) => {}
     }
 }
 
