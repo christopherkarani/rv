@@ -22,6 +22,7 @@ rm)
         echo "error: sandbox not found: $name" >&2
         exit 1
     fi
+    # shellcheck disable=SC2046 # One word per process.
     kill -9 $(tree "$(cat "$MSB_HOME/$name.pid")") 2>/dev/null
     # A real box is gone in one go. Here a program may have started just now.
     pkill -KILL -f "copies/${name#rv-}/"

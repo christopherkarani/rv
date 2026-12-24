@@ -461,8 +461,12 @@ def endings(world):
 
 def together(world):
     both = [Rv(world, "claude", "pair", name) for name in "ab"]
-    for one in both:
-        one.end(90)
+    # At the same time: one whose terminal nobody reads would wait.
+    readers = [threading.Thread(target=one.end, args=(90,)) for one in both]
+    for reader in readers:
+        reader.start()
+    for reader in readers:
+        reader.join()
     told(world.read("pair-a.txt") == "a\n" and world.read("pair-b.txt") == "b\n",
          "two boxes at once in one folder, both land", max(one.took() for one in both))
 
@@ -480,6 +484,9 @@ def a_changed_engine(world):
 
 
 def main():
+    # So that it also cleans up when it is stopped.
+    for one in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(one, lambda *_: sys.exit(1))
     if len(sys.argv) > 1:
         release = pathlib.Path(sys.argv[1]).resolve()
     else:

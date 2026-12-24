@@ -23,7 +23,7 @@ done
 ssh-keygen -q -t ed25519 -N '' -f "$work/key"
 sed -i.old "s|^release_ssh_allowed_signers=.*|release_ssh_allowed_signers=\"rv-release $(cut -d ' ' -f 1,2 "$work/key.pub")\"|" install.sh
 release() {
-  ./pack.sh "$@" > /dev/null
+  ./pack.sh > /dev/null
   RV_RELEASE_SSH_SIGNING_KEY=$(cat "$work/key") \
     "$here/../../Scripts/release-sign-sums.sh" out/assets install.sh 2> /dev/null
 }
@@ -52,10 +52,10 @@ for _ in first again; do
   is 'asked: setup' "$said"
   is 'rv2 is found once ~/.local/bin is on your PATH' "$said"
   is 'rv 9 for' "$("$work/home/.local/bin/rv2" --version)"
-  [ "$(ls -A "$work/home/.rv2" | xargs)" = "bin lib" ]
+  [ "$(ls -A "$work/home/.rv2")" = $'bin\nlib' ]
 done
 rm "$work/home/.local/bin/rv2" && echo mine > "$work/home/.local/bin/rv2"
-is '~/.local/bin/rv2 is another program' "$(install "$PWD/out/assets")"
+is 'another program called rv2 is in' "$(install "$PWD/out/assets")"
 is mine "$(cat "$work/home/.local/bin/rv2")"
 
 # The signing plan needs no key, no Mac and no secret.

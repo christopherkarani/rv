@@ -23,7 +23,8 @@ mkdir -p "$assets"
 for folder in out/macos-* out/linux-*; do
   [ -d "$folder" ] || continue
   if [ "$(uname -s)" = Darwin ] && [[ $folder == *macos* ]]; then
-    codesign -dvv "$folder/bin/rv" 2>&1 | grep -q '^Authority=Developer ID Application' ||
+    signature=$(codesign -dvv "$folder/bin/rv" 2>&1) || true
+    [[ $signature == *Authority=Developer\ ID\ Application* ]] ||
       { echo "pack: $folder/bin/rv is not signed; run sign-macos.sh first" >&2; exit 1; }
   fi
   # Else a Mac's tar adds a second file for the attributes of each.

@@ -77,8 +77,7 @@ unwrap_used = "warn"
 expect_used = "warn"
 panic = "warn"
 indexing_slicing = "warn"
-# A lane fills these; `cargo clippy -- -D clippy::todo` must pass at the end.
-todo = "allow"
+todo = "warn"
 wildcard_enum_match_arm = "allow"
 
 [profile.release]

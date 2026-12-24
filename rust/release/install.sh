@@ -80,7 +80,7 @@ main() {
   if [ -L "$link" ] || [ ! -e "$link" ]; then
     ln -sf "$root/bin/rv" "$link"
   else
-    say ◐ Command "~/.local/bin/rv2 is another program · it stays; rv is ~/.rv2/bin/rv"
+    say ◐ Command "another program called rv2 is in ~/.local/bin · it stays; rv is ~/.rv2/bin/rv"
   fi
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
