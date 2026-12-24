@@ -5,7 +5,8 @@
 //! without case and punctuation, and every name is known for every agent.
 //! What a tool does follows from its name alone:
 //!
-//! - it runs a command, reads a file or writes files: judged;
+//! - it runs a command, types one into a running shell, reads a file or
+//!   writes files: judged;
 //! - it searches: judged as the `rg` that prints the same lines;
 //! - anything else, an MCP tool for example, or a list of names: runs.
 
@@ -34,6 +35,8 @@ const PATHS: [&str; 8] = [
 enum Does {
     Shell,
     Python,
+    /// Types into a program that is already running.
+    Type,
     Read,
     Write,
     Patch,
@@ -47,6 +50,7 @@ fn does(tool: &str) -> Option<Does> {
         | "terminal" | "runcommand" | "runterminalcommand" | "runterminalcmd" | "localshell"
         | "session.shell" | "shellcommand" | "runshellcommand" => Does::Shell,
         "executecode" => Does::Python,
+        "process" | "writestdin" => Does::Type,
         "read" | "readfile" | "viewfile" | "viewimage" | "openfile" | "notebookread" => Does::Read,
         "write"
         | "writefile"
@@ -121,6 +125,12 @@ fn kind(host: Host, tool: &str, input: &Fields, sent: &Fields) -> Option<CallKin
             let code = text(input, &["code"])?;
             Some(CallKind::Shell(format!("python3 -c {}", quoted(code))))
         }
+        // It may be a shell that waits there, so the text is read as one.
+        // To look at the program or to stop it types nothing.
+        Does::Type => Some(match text(input, &["data", "text", "literal", "chars"]) {
+            Some(typed) => CallKind::Shell(typed.to_owned()),
+            None => CallKind::Other(tool.to_owned()),
+        }),
         Does::Read => path().map(CallKind::Read),
         Does::Search => Some(search(host, tool, input)),
         Does::Write => written(vec![path()?], input, false),

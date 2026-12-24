@@ -132,6 +132,13 @@ fn todays_names() {
                       "toolInput": {"command": "ls"}, "cwd": "/w", "sessionId": "s"});
     assert_eq!(kind(Host::Claude, &grok), shell("ls"));
 
+    // Hermes and OpenClaw type into a shell they started before.
+    let process = |input: Value| json!({"tool_name": "process", "tool_input": input});
+    let typed = process(json!({"action": "submit", "session_id": "1", "data": "git status"}));
+    assert_eq!(kind(Host::Hermes, &typed), shell("git status"));
+    let looks = process(json!({"action": "poll", "session_id": "1"}));
+    assert_eq!(kind(Host::Openclaw, &looks), CallKind::Other("process".to_owned()));
+
     // Codex names every file in one patch.
     let patch = "*** Begin Patch\n*** Update File: a.rs\n*** Move to: b.rs\n@@\n-old\n+new\n\
                  *** Delete File: c.rs\n*** Add File: .env\n+K=1\n*** End Patch";
