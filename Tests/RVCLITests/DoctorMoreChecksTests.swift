@@ -8,6 +8,7 @@ import Testing
 import RVIsolation
 #endif
 @testable import RVCLI
+@testable import RVSecrets
 
 /// The same-team re-pin rule (guardrail 6) and its refusals.
 @Suite struct TrustRepinRuleTests {

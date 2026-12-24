@@ -228,7 +228,7 @@ final class FileLockHolder: @unchecked Sendable {
         process.arguments = [
             "-e",
             #"use Fcntl qw(:flock); open(F, ">>", $ARGV[0]) or die; flock(F, LOCK_EX) or die; "#
-                + #"$SIG{TERM} = sub { flock(F, LOCK_UN); close(F); exit 0 }; $| = 1; print "locked\n"; sleep 30"#,
+                + #"$| = 1; print "locked\n"; sleep 30"#,
             path,
         ]
         let out = Pipe()
@@ -245,7 +245,10 @@ final class FileLockHolder: @unchecked Sendable {
 
     func release() {
         guard released.withLock({ done in defer { done = true }; return !done }) else { return }
-        if process.isRunning { process.terminate() }
+        // SIGKILL: on Linux the holder inherits this thread's signal mask, and
+        // a blocked SIGTERM left each release waiting out the 30 s sleep. The
+        // kernel lets the lock go with the process.
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         _ = out.readDataToEndOfFile()
     }
 }

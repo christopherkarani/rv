@@ -1,4 +1,5 @@
 import Foundation
+import RVSecrets
 
 /// How a boxed agent starts with no prompts for shell and file tools (plan
 /// piece 6.2). rv is the wall, so the agent's own approval prompts and its
@@ -470,28 +471,6 @@ public enum BoxGitConfigText {
             found = value
         }
         return found
-    }
-}
-
-extension SecretGatewayBinding {
-    /// This binding with its upstream moved to `upstream`, when that only
-    /// narrows it: same scheme, host and port, and a path at or below the
-    /// stored one. Rules, surfaces and approvals are kept, and the gateway
-    /// matches them on the full upstream path, so the result never allows
-    /// what the stored binding refuses. Nil for anything that would widen.
-    public func narrowed(to upstream: URL) -> SecretGatewayBinding? {
-        guard let scheme = upstream.scheme?.lowercased(), scheme == self.upstream.scheme?.lowercased(),
-            let host = upstream.host?.lowercased(), host == self.upstream.host?.lowercased(),
-            upstream.port == self.upstream.port, upstream.query == nil, upstream.user == nil
-        else { return nil }
-        let stored = self.upstream.path.hasSuffix("/") ? String(self.upstream.path.dropLast()) : self.upstream.path
-        let path = upstream.path
-        guard path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) == false,
-            stored.isEmpty || path == stored || path.hasPrefix(stored + "/")
-        else { return nil }
-        var narrowed = self
-        narrowed.upstream = upstream
-        return narrowed
     }
 }
 

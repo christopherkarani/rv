@@ -19,7 +19,7 @@ import RVPolicy
 /// evaluator's, plus rvd's when it escalated. `RV_LOCAL_EQUIVALENCE_REPORT=<path>` writes the
 /// per-configuration share decided locally. By default every 5th call
 /// runs (about 70 s); `RV_LOCAL_EQUIVALENCE_FULL=1` runs all ~12,500.
-@Suite("Hook-local equivalence", .serialized)
+@Suite("Hook-local equivalence")
 struct LocalHookEquivalenceTests {
     struct Configuration: Sendable, CustomStringConvertible {
         let guardMode: String?

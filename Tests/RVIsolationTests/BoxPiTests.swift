@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import RVDomain
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// `rv pi`: Pi in the box on every key rv holds that Pi can use.
 @Suite("Box Pi")

@@ -8,7 +8,7 @@ Sources/RVEngine/ICUPatternEngine.swift 1
 Sources/RVIsolationCore/DirectHTTP.swift 1
 Sources/RVIsolation/LocalTerminalMode.swift 7
 Sources/RVIsolation/MacOSPeerAuthenticator.swift 1
-Sources/RVIsolation/SecretProviders.swift 1
+Sources/RVSecrets/SecretProviders.swift 1
 Sources/RVIsolation/WorkspaceDiskToolSerialization.swift 1
 Sources/RVJudgePool/JudgePoolTrust.swift 1
 Sources/RVJudgePool/JudgePoolXPCListener.swift 1

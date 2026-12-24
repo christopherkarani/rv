@@ -90,6 +90,9 @@ jobs:
     runs-on: ubuntu-24.04
     # Hard stop: the 20-minute start cap plus one mutant's test timeout.
     timeout-minutes: 28
+    # As in pr.yml, whose build this job restores.
+    env:
+      RV_OPTIMIZE_DECISIONS: "1"
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -119,11 +122,13 @@ jobs:
             swiftpm-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}-
             swiftpm-test-${{ runner.os }}-${{ runner.arch }}-
 
+      # Without this the restored build looks stale in full (see pr.yml).
+      - name: Keep file times of unchanged sources
+        run: Scripts/ci-source-mtimes.py restore .build/source-mtimes.json
+
       - name: Tarball runtime deps (not apt swift)
         run: |
-          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+          Scripts/ci-apt.sh \
             binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \
             libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libsqlite3-dev \
             libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata zip unzip zlib1g-dev

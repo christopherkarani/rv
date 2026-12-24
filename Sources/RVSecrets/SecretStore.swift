@@ -484,11 +484,11 @@ public enum SecretLeakScanner {
         return Set(occurrences(of: marker, in: bytes).map(line))
     }
 
-    static func sorted(_ findings: [SecretLeakFinding]) -> [SecretLeakFinding] {
+    package static func sorted(_ findings: [SecretLeakFinding]) -> [SecretLeakFinding] {
         findings.sorted { ($0.path, $0.line, $0.secret) < ($1.path, $1.line, $1.secret) }
     }
 
-    static func occurrences(of needle: [UInt8], in haystack: [UInt8]) -> [Int] {
+    package static func occurrences(of needle: [UInt8], in haystack: [UInt8]) -> [Int] {
         guard needle.isEmpty == false, haystack.count >= needle.count else { return [] }
         var found: [Int] = []
         var index = 0

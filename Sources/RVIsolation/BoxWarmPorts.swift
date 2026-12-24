@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVIsolationCore
 
 /// The Mac ports the project's warm VM relays to (plan piece 1.6, fast
 /// warm start). The VM's relays to rv's egress proxy, secret gateway and
@@ -27,16 +28,12 @@ package struct BoxWarmPorts: Codable, Equatable, Sendable {
 
     package static func path(layout: BoxProjectVMLayout) -> String { "\(layout.directory)/\(fileName)" }
 
-    /// Unprivileged and not the ephemeral wildcard: a recorded 0 or a low
-    /// port is never asked for.
-    package static func isUsable(_ port: Int) -> Bool { (1024...65_535).contains(port) }
-
     /// Unusable entries dropped; nil when nothing usable is left.
     package var sanitized: BoxWarmPorts? {
         let kept = BoxWarmPorts(
-            egress: egress.flatMap { Self.isUsable($0) ? $0 : nil },
-            gateway: gateway.flatMap { Self.isUsable($0) ? $0 : nil },
-            mcp: mcp.flatMap { Self.isUsable($0) ? $0 : nil })
+            egress: egress.flatMap { LoopbackProbe.isUsable($0) ? $0 : nil },
+            gateway: gateway.flatMap { LoopbackProbe.isUsable($0) ? $0 : nil },
+            mcp: mcp.flatMap { LoopbackProbe.isUsable($0) ? $0 : nil })
         return kept == BoxWarmPorts() ? nil : kept
     }
 

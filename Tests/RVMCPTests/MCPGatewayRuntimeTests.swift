@@ -8,6 +8,7 @@ import RVIsolation
 import Synchronization
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 /// A real stdio MCP server: newline JSON-RPC, three tools. `whoami` echoes
 /// the FIXTURE_TOKEN it was given so tests can prove scrubbing.

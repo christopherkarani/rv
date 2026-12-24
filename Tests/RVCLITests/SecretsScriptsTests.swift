@@ -9,6 +9,7 @@ import RVPolicy
 import RVIsolation
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// v6 "Scripts can trust it": a kind no for get / show / export, stable
 /// JSON error codes, and `rv secrets scan` on files with 1 for a finding

@@ -8,6 +8,8 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
+@testable import RVSecrets
 
 /// Upstream stand-in: records what the gateway forwarded and answers with a
 /// canned response delivered in the given chunks.

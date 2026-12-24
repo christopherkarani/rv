@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 @Suite("Gateway response writer")
 struct GatewayResponseWriterTests {

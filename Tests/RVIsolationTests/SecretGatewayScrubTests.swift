@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Upstream echoes of a brokered value in the encodings an API is likely to
 /// apply on the way back: percent, JSON string escapes, and base64.

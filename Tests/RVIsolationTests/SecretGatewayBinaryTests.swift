@@ -8,6 +8,7 @@ import Synchronization
 import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
+@testable import RVSecrets
 
 /// `binaries`: a secret is spent only by connections whose holders run, or
 /// descend from, a binary pinned when the lease was made.

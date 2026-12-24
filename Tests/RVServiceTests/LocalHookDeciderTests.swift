@@ -76,7 +76,7 @@ struct LocalHookDeciderTests {
 
     /// With rvd down an allowed command still runs after its copy, in the
     /// time the C hook leaves; past it, the command runs without one.
-    @Test func allowedCommandKeepsACopyInTheTimeLeft() async throws {
+    @Test(.copyBudget(.seconds(30))) func allowedCommandKeepsACopyInTheTimeLeft() async throws {
         let fixture = try LocalHookFixture(localDeadline: .seconds(120))
         try FileManager.default.createDirectory(atPath: fixture.workspace + "/.git", withIntermediateDirectories: true)
         try "mine".write(toFile: fixture.workspace + "/notes.txt", atomically: true, encoding: .utf8)
@@ -91,7 +91,9 @@ struct LocalHookDeciderTests {
             return
         }
         #expect(reply.stdout.isEmpty)
-        #expect(store.list().first?.paths == ["notes.txt"])
+        // Not `first`: entries are dated to the second, so the one the late
+        // call left may sort ahead of the copy.
+        #expect(store.list().filter { $0.kind != .skipped }.map(\.paths) == [["notes.txt"]])
     }
 
     @Test func fileToolSecretDenyIsFinalAuditedAndMatchesRvd() async throws {

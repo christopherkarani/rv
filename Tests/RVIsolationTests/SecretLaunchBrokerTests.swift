@@ -8,6 +8,7 @@ import RVPolicy
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 import RVHistory
 
 /// Temporary `~/.config/rv` stand-in holding a 0600 secrets.json.

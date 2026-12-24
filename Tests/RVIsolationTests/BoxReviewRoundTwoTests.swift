@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 import RVHistory
 
 /// Regressions from the box polish review: the homecoming baseline after a

@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVSecrets
 
 /// What the commit check's "Keep it instead?" needs from git: the staged
 /// copy of one file, whether the hook's index is the one the commit

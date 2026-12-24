@@ -2,6 +2,7 @@ import Foundation
 import RVTestLaws
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Seeded fuzz over the secret gateway's two rewrites: placeholder
 /// substitution into a request head (`GatewaySubstitution.apply`, header,

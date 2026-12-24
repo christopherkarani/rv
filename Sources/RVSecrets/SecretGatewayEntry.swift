@@ -14,7 +14,7 @@ extension SecretGateway.Entry {
     }
 
     /// A substitution entry.
-    init(
+    package init(
         secret: String, prefix: String, value: SecretValue, upstream: URL, fingerprint: String?, runtime: String?,
         surfaces: Set<GatewaySurface> = GatewaySurface.defaults, rules: [GatewayAccessRule] = [],
         processGroup: ProcessGroupFact? = nil, expires: Date? = nil, refresh: SecretRefreshPolicy? = nil,

@@ -9,6 +9,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// Seams for `rv secrets`: where config lives and how values are read and stored.
