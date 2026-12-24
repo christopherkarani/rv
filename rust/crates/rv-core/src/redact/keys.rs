@@ -4,7 +4,7 @@ use super::PLACEHOLDER;
 
 /// Which characters follow a known start.
 #[derive(Clone, Copy)]
-enum Tail {
+pub(super) enum Tail {
     /// Letters, digits and these.
     Any(&'static str),
     /// Capital letters and digits.
@@ -13,7 +13,7 @@ enum Tail {
 
 /// What a real key's tail holds, and a word's does not.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Needs {
+pub(super) enum Needs {
     Nothing,
     Digit,
     DigitAndLetter,
@@ -25,7 +25,7 @@ use Tail::{Any, Capitals};
 
 /// How each issuer's keys start, what follows, and the fewest characters of
 /// it. `sk-worker-0001` and `npm_config_loglevel` are words, not keys.
-const KNOWN: &[(&[&str], Tail, usize, Needs)] = &[
+pub(super) const KNOWN: &[(&[&str], Tail, usize, Needs)] = &[
     (&["github_pat_"], Any("_"), 30, Nothing),
     (&["ghp_", "gho_", "ghu_", "ghs_", "ghr_"], Any(""), 30, Nothing),
     (&["sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_"], Any(""), 16, Nothing),
@@ -86,21 +86,33 @@ const KNOWN: &[(&[&str], Tail, usize, Needs)] = &[
 /// Hides every known key, wherever it sits: in quotes, after `=`, `:` or `/`.
 pub(super) fn known(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut before: Option<char> = None;
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let starts = !before.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
-        let length = if starts { key_length(rest) } else { None };
-        let step = length.unwrap_or(first.len_utf8());
-        let (step, after) = rest.split_at(step);
-        out.push_str(if length.is_some() { PLACEHOLDER } else { step });
-        before = step.chars().last();
-        rest = after;
+    let bytes = text.as_bytes();
+    let (mut at, mut copied) = (0, 0);
+    while at < bytes.len() {
+        let before = at.checked_sub(1).and_then(|i| bytes.get(i));
+        let starts = !before.is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+        let length = if starts { text.get(at..).and_then(key_length) } else { None };
+        if let Some(length) = length {
+            out.push_str(text.get(copied..at).unwrap_or(""));
+            out.push_str(PLACEHOLDER);
+            at += length;
+            copied = at;
+        } else {
+            at += 1;
+        }
     }
-    out
+    out + text.get(copied..).unwrap_or("")
 }
 
+/// The shortest known key: `xoxb-` and ten more.
+pub(super) const SHORTEST: usize = 15;
+
 fn key_length(text: &str) -> Option<usize> {
+    // Most words end sooner than any key, and need no look at the list.
+    let start = text.as_bytes().get(..SHORTEST)?;
+    if !start.iter().all(|b| b.is_ascii_alphanumeric() || b"-_.=+/".contains(b)) {
+        return None;
+    }
     KNOWN.iter().find_map(|(starts, tail, least, needs)| {
         let start = starts.iter().find(|start| text.starts_with(**start))?;
         let allows = |c: char| match tail {
@@ -142,8 +154,7 @@ pub(super) fn random(text: &str) -> String {
 /// a version.
 fn looks_like_key(run: &[u8]) -> bool {
     let has = |what: fn(&u8) -> bool| run.iter().any(what);
-    let has_digit = has(u8::is_ascii_digit);
-    if run.len() < 20 || !has_digit {
+    if run.len() < 20 || !has(u8::is_ascii_digit) {
         return false;
     }
     if run.iter().all(u8::is_ascii_hexdigit) {

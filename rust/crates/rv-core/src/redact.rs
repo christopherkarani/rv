@@ -30,13 +30,14 @@ pub fn command(text: &str) -> String {
     keys::random(&keys::known(&text))
 }
 
-/// Applies `change` to each word and keeps the space between them.
-fn each_word(text: &str, mut change: impl FnMut(&str) -> String) -> String {
+/// Applies `change` to each word and keeps the space between them. `None`
+/// keeps the word.
+fn each_word(text: &str, mut change: impl FnMut(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     for piece in text.split_inclusive(char::is_whitespace) {
         let word = piece.trim_end_matches(char::is_whitespace);
         if !word.is_empty() {
-            out.push_str(&change(word));
+            out.push_str(change(word).as_deref().unwrap_or(word));
         }
         out.push_str(piece.get(word.len()..).unwrap_or(""));
     }
@@ -44,11 +45,9 @@ fn each_word(text: &str, mut change: impl FnMut(&str) -> String) -> String {
 }
 
 /// `KEY=value`, `--password=value`.
-fn assignment(word: &str) -> String {
-    match word.split_once('=') {
-        Some((name, value)) if mentions_secret(name, value) => format!("{name}={PLACEHOLDER}"),
-        _ => word.to_owned(),
-    }
+fn assignment(word: &str) -> Option<String> {
+    let (name, value) = word.split_once('=')?;
+    mentions_secret(name, value).then(|| format!("{name}={PLACEHOLDER}"))
 }
 
 /// `scheme://user:password@host`. The password ends at the last `@` before
@@ -168,13 +167,15 @@ struct Scan {
     /// the program it belongs to: `docker exec db mysql -pX`, `sh -c "mysql
     /// -pX"`.
     words: Vec<&'static str>,
-    /// The word before this one, as it was written. `Bearer` makes the next
-    /// one a secret.
-    previous: String,
+    /// The word before this one, when it is one of [`SCHEMES`]. `Bearer`
+    /// makes the next one a secret.
+    previous: Option<&'static str>,
     /// For how many more words `basic`, `token` and `digest` do the same.
     schemes: u8,
 }
 
+const SCHEMES: [&str; 4] = ["bearer", "basic", "token", "digest"];
+const AUTHORIZATION: &str = "authorization:";
 const SEPARATORS: [&str; 5] = ["&&", "||", ";", "|", "&"];
 const USER_FLAGS: [&str; 4] = ["-u", "--user", "-U", "--proxy-user"];
 /// Words that change how a later one is read, with those of [`MYSQL`].
@@ -192,47 +193,53 @@ const MYSQL: [&str; 9] = [
 ];
 
 impl Scan {
-    fn next(&mut self, word: &str) -> String {
+    fn next(&mut self, word: &str) -> Option<String> {
         let quoted = Quoted::of(word);
-        let after_scheme = self.previous == "bearer"
-            || (self.schemes > 0 && ["basic", "token", "digest"].contains(&self.previous.as_str()));
+        let after_scheme = match self.previous {
+            Some("bearer") => true,
+            Some(_) => self.schemes > 0,
+            None => false,
+        };
         self.schemes = self.schemes.saturating_sub(1);
-        self.previous = names::fold(quoted.body);
-        if let Some((_, scheme)) = self.previous.rsplit_once("authorization:") {
-            self.previous = scheme.to_owned();
+        let mut name = quoted.body;
+        if name.contains(':')
+            && let Some(at) = name.to_ascii_lowercase().rfind(AUTHORIZATION)
+        {
+            name = name.get(at + AUTHORIZATION.len()..).unwrap_or("");
             self.schemes = 2;
         }
+        self.previous = SCHEMES.into_iter().find(|scheme| scheme.eq_ignore_ascii_case(name));
         let is_flag = quoted.is_flag();
         let is_separator = SEPARATORS.contains(&quoted.body);
         match self.pending.take() {
             // A flag where a value should be: the one before took none.
             Some(Pending::Value | Pending::NameAndPassword) if is_flag || is_separator => {}
-            Some(Pending::Value) => return self.hide(&quoted),
+            Some(Pending::Value) => return Some(self.hide(&quoted)),
             Some(Pending::NameAndPassword) => {
                 self.follow(&quoted);
-                return quoted.hidden_after_colon();
+                return Some(quoted.hidden_after_colon());
             }
-            Some(Pending::Header) => return self.header(&quoted),
+            Some(Pending::Header) => return Some(self.header(&quoted)),
             Some(Pending::Rest(closing)) => {
                 if closing.is_some_and(|quote| !quoted.trailing.contains(quote)) {
                     self.pending = Some(Pending::Rest(closing));
                 }
-                return if self.previous == "bearer" { word.to_owned() } else { quoted.hidden() };
+                return (self.previous != Some("bearer")).then(|| quoted.hidden());
             }
             None => {}
         }
         if is_separator {
             self.words.clear();
-            return word.to_owned();
+            return None;
         }
         if after_scheme && !is_flag {
-            return self.hide(&quoted);
+            return Some(self.hide(&quoted));
         }
         if let Some(shown) = self.quoted_assignment(&quoted) {
-            return shown;
+            return Some(shown);
         }
         if is_flag {
-            return self.flag(&quoted);
+            return Some(self.flag(&quoted));
         }
         // `aws configure set aws_secret_access_key VALUE`
         if self.has(&["configure"]) && is_secret_name(quoted.body) {
@@ -244,7 +251,7 @@ impl Scan {
         if word.ends_with([';', '|']) || word.ends_with("&&") {
             self.words.clear();
         }
-        word.to_owned()
+        None
     }
 
     fn has(&self, any: &[&str]) -> bool {

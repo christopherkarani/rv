@@ -494,3 +494,12 @@ fn any_text_is_read_without_harm() {
         assert!(start.elapsed().as_secs() < 3, "{piece:?} takes {:?}", start.elapsed());
     }
 }
+
+#[test]
+fn no_key_is_shorter_than_the_shortest() {
+    let shortest = super::keys::KNOWN
+        .iter()
+        .flat_map(|(starts, _, least, _)| starts.iter().map(move |start| start.len() + least))
+        .min();
+    assert_eq!(shortest, Some(super::keys::SHORTEST));
+}
