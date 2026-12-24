@@ -1,12 +1,17 @@
 name: sdk-python
 
-# Only for changes to the SDK: these five jobs read nothing outside
-# sdk/python. The SDK against a live rvd runs on every PR in pr.yml.
+# Only for changes to what these five jobs read: the SDK, and the root
+# .gitignore, which decides what goes in the wheel. Weekly too, because pip,
+# build and twine are not pinned. The SDK against a live rvd runs on every PR
+# in pr.yml.
 on:
   pull_request:
     paths:
       - "sdk/python/**"
+      - ".gitignore"
       - ".github/workflows/sdk-python.yml"
+  schedule:
+    - cron: "41 5 * * 1"
 
 permissions:
   contents: read
