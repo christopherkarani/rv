@@ -50,7 +50,7 @@ const WRAPPERS: &[Wrapper] = &[
         0,
     ),
     wrapper("doas", "uC", &[], 0),
-    wrapper("env", "uC", &["--unset", "--chdir"], 0),
+    wrapper("env", "uCP", &["--unset", "--chdir"], 0),
     wrapper("nohup", "", &[], 0),
     wrapper("time", "fo", &["--format", "--output"], 0),
     wrapper("gtime", "fo", &["--format", "--output"], 0),
@@ -164,8 +164,20 @@ fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> Option<usize> {
             continue;
         }
         if text.len() > 1 && text.starts_with('-') {
-            if wrapper.name == "env" && matches!(text, "-S" | "--split-string") {
-                let script = peeled.words.get(at + 1)?.text.clone();
+            if wrapper.name == "env"
+                && let Some(attached) = split_string(text)
+            {
+                // The text and the words after it make one command:
+                // `env -S'rm -rf' x`.
+                let from = if attached.is_empty() { at + 1 } else { at };
+                let rest = join(peeled.words.get(from + 1..).unwrap_or(&[]));
+                let text = if attached.is_empty() {
+                    peeled.words.get(from).map_or("", |w| w.text.as_str())
+                } else {
+                    attached
+                };
+                // To `env -S`, `\_` is a space.
+                let script = format!("{} {rest}", text.replace("\\_", " "));
                 peeled.scripts.push(script);
                 return None;
             }
@@ -189,6 +201,20 @@ fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> Option<usize> {
         }
         return Some(at);
     }
+}
+
+/// What is attached to `env`'s `-S`, in any of its spellings: `-S`, `-iS`,
+/// `-S'text'`, `--split-string=text`, `--sp=text`. `None` for other options.
+fn split_string(option: &str) -> Option<&str> {
+    if let Some(long) = option.strip_prefix("--") {
+        let (name, value) = long.split_once('=').unwrap_or((long, ""));
+        return (!name.is_empty() && "split-string".starts_with(name)).then_some(value);
+    }
+    let letters = option.strip_prefix('-')?;
+    let at = letters.find('S')?;
+    // In `-uS` and `-CS`, the S is the value of the letter before it.
+    let before = letters.get(..at)?;
+    (!before.contains(['u', 'C', 'P'])).then(|| letters.get(at + 1..).unwrap_or(""))
 }
 
 /// Whether an option uses up the next word. `-uroot` and `--user=root` carry
@@ -291,4 +317,26 @@ fn join(words: &[Word]) -> String {
 
 fn base(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_split_string_is_read_in_every_spelling() {
+        for (words, script) in [
+            (&["env", "-S", "rm -r x"][..], "rm -r x "),
+            (&["env", "-iS", "rm -r x"], "rm -r x "),
+            (&["env", "-Srm", "-r", "x"], "rm -r x"),
+            (&["env", "--split-string=rm -r", "x"], "rm -r x"),
+            (&["env", "--sp", "rm\\_-r", "x"], "rm -r x"),
+            (&["env", "-P", "/bin", "-S", "rm x"], "rm x "),
+        ] {
+            let words = words.iter().map(|w| Word::plain(w)).collect();
+            assert_eq!(peel(words, None).scripts, [script]);
+        }
+        let words = ["env", "-u", "S", "ls"].map(Word::plain).to_vec();
+        assert_eq!(peel(words, None).words, [Word::plain("ls")]);
+    }
 }
