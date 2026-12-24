@@ -169,7 +169,7 @@ fn stopped_because(stop: &Stop, what: &str) {
     if stop.yours_to_run {
         look::row("You", "Meant it? Run it yourself, in your terminal");
     } else if stop.rule.is_some() {
-        look::row("You", "Nothing to do. Nothing brings it back once it ran");
+        look::row("You", "Nothing to do. Once it runs, nothing brings it back");
     }
 }
 
