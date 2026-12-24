@@ -128,6 +128,7 @@ fn a_second_landing_changes_nothing() {
     let (world, copy) = every_kind();
     world.land(&copy, &[]);
     let (before, inode) = (files(&world.project), world.project.join("src/new.ts").metadata());
+    put(&world.project, ".rv-landing-cut-off/1", "half");
     let again = world.land(&copy, &[]);
     assert_eq!(again.files, 0);
     assert_eq!(world.project.join("src/new.ts").metadata().unwrap().ino(), inode.unwrap().ino());

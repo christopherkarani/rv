@@ -45,6 +45,16 @@ impl Place {
         Ok(Self { project: project.to_owned(), root, stage, ready, count: 0 })
     }
 
+    /// Removes what landings left behind that were cut off. One landing runs
+    /// at a time.
+    pub(super) fn clear(project: &Path) {
+        for entry in project.read_dir().into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(LANDING) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
     /// Where something can be made by another hand, to be [`Self::made`] ready.
     pub(super) fn stage(&self) -> &Path {
         &self.stage

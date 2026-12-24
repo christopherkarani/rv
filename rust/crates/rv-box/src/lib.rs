@@ -12,6 +12,7 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
+mod agents;
 mod copy;
 pub mod engine;
 pub mod fetch;
@@ -19,10 +20,12 @@ mod hide;
 pub mod home;
 mod mask;
 mod ready;
+pub mod run;
+pub mod talk;
+pub mod terminal;
 mod tree;
 
-use rv_core::Host;
-
+pub use agents::{Agent, Installer, agent};
 pub use copy::ProjectCopy;
 pub use ready::{Readiness, readiness, size};
 
@@ -37,17 +40,3 @@ pub const IMAGE_SIZE: u64 = 1_214_000_000;
 
 /// The home folder inside the image.
 pub const HOME_INSIDE: &str = "/home/rv";
-
-/// The program `rv <word>` starts inside a box, or `None` for an agent that
-/// rv does not start in one.
-#[must_use]
-pub const fn program(host: Host) -> Option<&'static str> {
-    match host {
-        Host::Claude => Some("claude"),
-        Host::Codex => Some("codex"),
-        Host::Opencode => Some("opencode"),
-        Host::Pi => Some("pi"),
-        Host::Antigravity => Some("agy"),
-        Host::Cursor | Host::Grok | Host::Hermes | Host::Openclaw | Host::Muse => None,
-    }
-}

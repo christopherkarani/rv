@@ -18,6 +18,7 @@ mod settings;
 use std::path::PathBuf;
 
 use rv_core::Result;
+use serde::{Deserialize, Serialize};
 
 use crate::ProjectCopy;
 pub use land::{Held, Landed, Landing};
@@ -74,7 +75,7 @@ pub enum Fate {
 }
 
 /// Lines that came and went.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(missing_docs)]
 pub struct Lines {
     pub added: usize,

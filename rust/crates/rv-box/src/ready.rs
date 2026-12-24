@@ -98,7 +98,7 @@ fn computer() -> Result<String, String> {
 
 #[cfg(not(target_os = "macos"))]
 fn computer() -> Result<String, String> {
-    if skips_hypervisor() {
+    if fetch::is_test_engine() {
         return Ok("Linux · no hypervisor asked".to_owned());
     }
     match std::fs::File::options().read(true).write(true).open("/dev/kvm") {
@@ -110,12 +110,6 @@ fn computer() -> Result<String, String> {
         }
         Err(_) => Err("This computer has no /dev/kvm, so it cannot run boxes.".to_owned()),
     }
-}
-
-/// rv's own tests run an `msb` that boots nothing.
-#[cfg(not(target_os = "macos"))]
-fn skips_hypervisor() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("RV_TEST_MSB").is_some()
 }
 
 /// What a box may use, when so many others run already.

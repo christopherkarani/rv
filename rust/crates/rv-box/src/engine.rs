@@ -1,6 +1,7 @@
 //! Starting and removing a box with `msb`.
 
 use std::ffi::OsString;
+use std::io::IsTerminal as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -67,6 +68,9 @@ pub struct Boot<'a> {
     pub size: Size,
     /// The words for [`Boot::guard`] inside the box.
     pub words: Vec<OsString>,
+    /// Whether the agent gets the terminal. Otherwise its output goes where
+    /// rv's own does.
+    pub on_terminal: bool,
 }
 
 /// What a box may use of this computer.
@@ -152,6 +156,12 @@ impl Engine {
             .args(["--http-connect-username", "rv"])
             .args(["--http-connect-password-env", PASSWORD_VARIABLE])
             .env(PASSWORD_VARIABLE, proxy.password());
+        if !boot.on_terminal {
+            command.arg("--stream");
+            if std::io::stdin().is_terminal() {
+                command.arg("--no-stdin");
+            }
+        }
         for (name, value) in &boot.environment {
             let mut pair = OsString::from(format!("{name}="));
             pair.push(value);
@@ -294,6 +304,7 @@ mod tests {
             guard: folder,
             size: Size { processors: 2, memory: 2048, disk: 8192 },
             words: words.iter().map(Into::into).collect(),
+            on_terminal: true,
         }
     }
 

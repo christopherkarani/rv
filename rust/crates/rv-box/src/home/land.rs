@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use rv_core::{Error, Host, Result, new_id};
 use rv_undo::{Budget, Copy, Keeper, Loss};
+use serde::{Deserialize, Serialize};
 
 use super::commits::{Commits, Plan};
 use super::compare::{Act, Compared, Step, beside};
@@ -30,7 +31,7 @@ pub struct Landing<'a> {
 }
 
 /// What came home.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Landed {
     /// The id of the copy that `rv undo` puts back.
     pub kept: Option<String>,
@@ -55,7 +56,7 @@ pub struct Landed {
 }
 
 /// One thing that did not come home, and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Held {
     /// Its path in the project.
     pub path: PathBuf,
@@ -108,6 +109,7 @@ impl Homecoming {
         copy: &ProjectCopy,
         landing: &Landing<'_>,
     ) -> Result<Landed> {
+        Place::clear(&copy.project);
         let mut landed = Landed::default();
         for change in &self.changes {
             landed.tell(copy, change, held)?;

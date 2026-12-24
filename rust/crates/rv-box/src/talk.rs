@@ -1,0 +1,153 @@
+//! What a box and rv tell each other: small files in a folder they share.
+//!
+//! An agent can write there too. So rv reads these as anything else that
+//! comes from a box: bounded, without following links, and only to show it.
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use rv_core::{Error, Result};
+use rv_log::Entry;
+use serde::{Deserialize, Serialize};
+
+use crate::tree;
+
+/// More than any note holds.
+const MOST: u64 = 256 * 1024;
+
+/// How far a box is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Note {
+    /// It runs.
+    Booted,
+    /// The agent's makers' installer runs.
+    Installing,
+    /// The agent can start.
+    Ready {
+        /// Whether it keeps a sign-in already.
+        signed_in: bool,
+    },
+    /// It cannot, and why.
+    Failed(String),
+    /// The agent ended.
+    Ended {
+        /// What rv stopped in there.
+        stops: Vec<Entry>,
+    },
+}
+
+/// The folder of notes of one box.
+#[derive(Debug, Clone)]
+pub struct Talk {
+    folder: PathBuf,
+}
+
+/// The box's last note.
+const NOTE: &str = "note";
+/// rv's word that the agent may draw now.
+const GO: &str = "go";
+/// The person's rule packs.
+const CONFIG: &str = "config.json";
+
+impl Talk {
+    /// The notes in a folder.
+    #[must_use]
+    pub fn at(folder: impl Into<PathBuf>) -> Self {
+        Self { folder: folder.into() }
+    }
+
+    /// The box's side: leaves a note in place of the last one.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub fn say(&self, note: &Note) -> Result<()> {
+        let path = self.folder.join(NOTE);
+        let text = serde_json::to_vec(note)
+            .map_err(|why| Error::Damaged { path: path.clone(), why: why.to_string() })?;
+        self.put(NOTE, &text)
+    }
+
+    /// rv's side: the box's last note. `None` before the first one, and for
+    /// anything that is not one.
+    #[must_use]
+    pub fn heard(&self) -> Option<Note> {
+        serde_json::from_slice(&self.get(NOTE)?).ok()
+    }
+
+    /// rv's side: the agent may start.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub fn go(&self) -> Result<()> {
+        self.put(GO, b"")
+    }
+
+    /// The box's side: whether rv said [`Self::go`].
+    #[must_use]
+    pub fn may_go(&self) -> bool {
+        self.folder.join(GO).exists()
+    }
+
+    /// rv's side, before the box starts: the guard's settings.
+    ///
+    /// # Errors
+    ///
+    /// When they cannot be written.
+    pub fn give_config(&self, text: &[u8]) -> Result<()> {
+        self.put(CONFIG, text)
+    }
+
+    /// The box's side: the guard's settings, when the person has any.
+    #[must_use]
+    pub fn config(&self) -> Option<Vec<u8>> {
+        self.get(CONFIG)
+    }
+
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        let path = self.folder.join(name);
+        let half = self.folder.join(format!(".{name}"));
+        std::fs::write(&half, bytes)
+            .and_then(|()| std::fs::rename(&half, &path))
+            .map_err(Error::file("Writing", &path))
+    }
+
+    fn get(&self, name: &str) -> Option<Vec<u8>> {
+        read(&self.folder.join(name))
+    }
+}
+
+fn read(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let file = tree::open(path).ok()?;
+    file.take(MOST + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MOST).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_box_cannot_make_rv_read_something_else() {
+        let folder = tempfile::tempdir().unwrap();
+        let talk = Talk::at(folder.path());
+        assert_eq!(talk.heard(), None);
+        talk.say(&Note::Ready { signed_in: true }).unwrap();
+        assert_eq!(talk.heard(), Some(Note::Ready { signed_in: true }));
+        let note = folder.path().join(NOTE);
+        let elsewhere = folder.path().join("secret");
+        std::fs::rename(&note, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &note).unwrap();
+        assert_eq!(talk.heard(), None);
+        std::fs::remove_file(&note).unwrap();
+        // A pipe would keep rv waiting.
+        assert!(std::process::Command::new("mkfifo").arg(&note).status().unwrap().success());
+        assert_eq!(talk.heard(), None);
+        std::fs::remove_file(&note).unwrap();
+        std::fs::write(&note, vec![b' '; 300 * 1024]).unwrap();
+        assert_eq!(talk.heard(), None);
+    }
+}

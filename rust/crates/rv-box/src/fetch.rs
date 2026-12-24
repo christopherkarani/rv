@@ -104,6 +104,9 @@ pub(crate) fn library(paths: &Paths) -> PathBuf {
 /// Reads both files whole, on every start: nothing else tells whether they
 /// are the right ones.
 pub(crate) fn look(paths: &Paths) -> Found {
+    if is_test_engine() {
+        return Found::Whole;
+    }
     let mut found = Found::Whole;
     for part in parts() {
         let path = paths.helpers().join(part.file);
@@ -114,6 +117,12 @@ pub(crate) fn look(paths: &Paths) -> Found {
         }
     }
     found
+}
+
+/// rv's own tests put an `msb` in place that boots nothing. A released rv
+/// has no such door.
+pub(crate) fn is_test_engine() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("RV_TEST_MSB").is_some()
 }
 
 fn is_right(path: &Path, part: &Part) -> io::Result<bool> {

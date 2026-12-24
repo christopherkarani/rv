@@ -2,11 +2,12 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
-use std::fs::Metadata;
+use std::fs::{File, Metadata};
 use std::io::{self, Read as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
+use rustix::fs::{Mode, OFlags};
 use rv_core::{Error, Result};
 
 /// What stands at a name.
@@ -72,6 +73,13 @@ pub(crate) fn look(path: &Path) -> io::Result<Option<Seen>> {
         Err(e) if is_absent(&e) => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// Opens a file from a box. A link in its place is an error, and a pipe does
+/// not wait for its other end.
+pub(crate) fn open(path: &Path) -> io::Result<File> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
 }
 
 pub(crate) fn is_absent(why: &io::Error) -> bool {

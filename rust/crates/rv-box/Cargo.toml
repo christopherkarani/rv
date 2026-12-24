@@ -16,11 +16,13 @@ memchr.workspace = true
 reflink-copy.workspace = true
 rv-core.workspace = true
 rv-keys.workspace = true
+rv-log.workspace = true
 rv-undo.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["termios"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "signal"] }
 
 [dev-dependencies]
 tempfile.workspace = true
