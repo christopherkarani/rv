@@ -39,7 +39,10 @@ public struct PiHostCodec: HostCodec {
                 permissionMode: envelope.prompt
             )
         case .file:
-            guard let file = Self.fileAction(tool, input: envelope.input ?? PiInput()) else {
+            guard let file = Self.fileAction(
+                tool, input: envelope.input ?? PiInput(),
+                printing: tool == .grep ? SearchToolCall.printed(by: data, host: .pi) : nil)
+            else {
                 return .foreign
             }
             return HookRequest.decoded(
@@ -71,14 +74,15 @@ public struct PiHostCodec: HostCodec {
 
     /// `read` / `write` / `edit` judge their path (missing or blank is an
     /// empty path, which denies). `grep` / `find` / `ls` read like Claude's
-    /// `Grep` / `Glob`: their path, or a glob that names a secret; one with
-    /// neither searches the cwd and is not gated (`ClaudeSearchTarget`).
-    static func fileAction(_ tool: PiToolName, input: PiInput) -> FileToolAction? {
+    /// `Grep` / `Glob`: their path, or a glob that names a secret; `grep`
+    /// with what it prints too (`SearchToolCall`), and one with none of
+    /// these is not gated (`ClaudeSearchTarget`).
+    static func fileAction(_ tool: PiToolName, input: PiInput, printing search: ShellCommand?) -> FileToolAction? {
         switch tool {
         case .read, .write, .edit:
             return FileToolAction.make(toolName: tool.fileKind?.ledgerName, path: input.path)
         case .grep:
-            return ClaudeSearchTarget.searchRead(path: input.path, glob: input.glob)
+            return ClaudeSearchTarget.searchRead(path: input.path, glob: input.glob, printing: search)
         case .find:
             return ClaudeSearchTarget.searchRead(path: input.path, glob: input.pattern)
         case .ls:

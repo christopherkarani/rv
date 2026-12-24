@@ -664,7 +664,8 @@ func hostInstallation_currentResourceWithExecutableIsWired(_ host: HookHost) thr
     }
 }
 
-@Test func hostInstallation_museWiredPairIsShellOnlyFileTools() throws {
+/// Muse's hook has no matcher, so rv hears its file tools too.
+@Test func hostInstallation_museWiredHookGuardsFileTools() throws {
     try withInstallationHome { home, paths in
         let owned = paths.hostAdapter(for: .muse)
         let executable = try makeWiredMissPath(home: home)
@@ -681,7 +682,7 @@ func hostInstallation_currentResourceWithExecutableIsWired(_ host: HookHost) thr
         )
 
         #expect(snapshot.state(for: .muse) == .wired)
-        #expect(snapshot.fileTools(for: .muse) == .shellOnly)
+        #expect(snapshot.fileTools(for: .muse) == .wired)
     }
 }
 
@@ -766,6 +767,28 @@ func hostInstallation_currentResourceWithExecutableIsWired(_ host: HookHost) thr
 
         #expect(snapshot.state(for: .claude) == .wired)
         #expect(snapshot.fileTools(for: .claude) == .wired)
+    }
+}
+
+/// Codex asks rv only about the tools its `hooks.json` names: without the
+/// file tool there, setup has something to put back.
+@Test func hostInstallation_codexWithoutTheFileToolEntryNeedsSetup() throws {
+    try withInstallationHome { home, paths in
+        let executable = try makeWiredMissPath(home: home)
+        try FileManager.default.createDirectory(atPath: paths.codexDirectory, withIntermediateDirectories: true)
+        try writeWiredAdapter(
+            host: .codex, destination: paths.hostAdapter(for: .codex).destination, rvPath: executable.path)
+        func state(_ hooks: Data) throws -> DoctorHostState {
+            try hooks.write(to: URL(fileURLWithPath: paths.codexHooksJSON))
+            return try HostAdapterInstallation.inspect(paths: paths, pathEntries: [], fileManager: .default)
+                .state(for: .codex)
+        }
+        let whole = try CodexHooksMerge.merge(
+            existingData: nil, interpreter: "/usr/bin/python3", adapterPath: paths.codexHook).data
+        #expect(try state(whole) == .wired)
+        let text = String(decoding: whole, as: UTF8.self)
+        #expect(text.contains(#""apply_patch""#))
+        #expect(try state(Data(text.replacing(#""apply_patch""#, with: #""another_tool""#).utf8)) == .broken)
     }
 }
 

@@ -96,6 +96,7 @@ if (host === "opencode") {
   const resolutionAllow = process.env.RV_RESOLUTION_ALLOW === "1";
   const hasUI = process.env.RV_HAS_UI !== "0";
   const ctx = {
+    directory: process.env.RV_PROJECT_FOLDER,
     client: {
       tui: {
         async showToast(input) {

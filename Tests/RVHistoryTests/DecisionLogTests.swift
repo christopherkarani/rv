@@ -29,6 +29,47 @@ private func mode(_ url: URL) -> mode_t {
     return info.st_mode & 0o777
 }
 
+/// When each agent last asked rv, for `rv doctor`.
+@Suite("Decision log: last asked")
+struct DecisionLogLastAskedTests {
+    private func asked(
+        _ host: HookHost, at time: Date, command: String = "ls", tag: String? = nil, session: String? = "s"
+    ) -> DecisionRecord {
+        DecisionRecord(
+            time: time, verdict: .allowed, host: .hook(host), tool: .bash, command: command, session: session, tag: tag)
+    }
+
+    @Test func theNewestCallOfEachAgentCounts() throws {
+        let log = temporaryLog()
+        let day: TimeInterval = 86_400
+        #expect(log.append(asked(.codex, at: noon - 3 * day), now: noon))
+        #expect(log.append(asked(.claude, at: noon - 60), now: noon))
+        #expect(log.append(asked(.claude, at: noon - 30), now: noon))
+        #expect(log.append(asked(.grok, at: noon - 9 * day), now: noon))
+        #expect(log.lastAsked(by: [.claude, .codex, .grok, .pi], days: 7, now: noon)
+            == [.claude: noon - 30, .codex: noon - 3 * day])
+        #expect(log.lastAsked(by: [.codex], days: 7, now: noon) == [.codex: noon - 3 * day])
+        #expect(log.lastAsked(by: [], days: 7, now: noon).isEmpty)
+        #expect(temporaryLog().lastAsked(by: [.claude], days: 7, now: noon).isEmpty)
+    }
+
+    /// rv's own calls through an agent's hook say nothing about the agent.
+    @Test func rvsOwnCallsDontCount() throws {
+        let log = temporaryLog()
+        #expect(log.append(asked(.codex, at: noon - 90), now: noon))
+        #expect(log.append(asked(.codex, at: noon - 60, tag: "doctor"), now: noon))
+        #expect(log.append(asked(.codex, at: noon - 30, session: HookProof.sessionPrefix + "1"), now: noon))
+        #expect(log.lastAsked(by: [.codex], days: 7, now: noon) == [.codex: noon - 90])
+    }
+
+    /// A command that spells another agent's row is still the row's own.
+    @Test func aCommandCantSpeakForAnotherAgent() throws {
+        let log = temporaryLog()
+        #expect(log.append(asked(.claude, at: noon, command: #"echo '"host":"codex"'"#), now: noon))
+        #expect(log.lastAsked(by: [.claude, .codex], days: 7, now: noon) == [.claude: noon])
+    }
+}
+
 @Suite("Decision log redaction")
 struct DecisionRedactionTests {
     @Test func credentialsAreRedacted() {

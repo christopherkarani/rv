@@ -54,7 +54,7 @@ jobs:
           Scripts/gate.sh \
             RVDomainTests RVEngineTests RVPacksTests RVPolicyTests \
             RVHooksTests RVIPCTests RVPresentationTests \
-            RVThemeTests RVTUITests RVHistoryTests RVAnalyticsTests \
+            RVThemeTests RVTUITests RVHistoryTests RVUndoTests RVAnalyticsTests \
             RVMCPTests RVMCPCustodianCoreTests
           # A failed test gets one more run alone (Scripts/ci-retry-failed.py),
           # so one slow-runner flake does not cost a whole release attempt.

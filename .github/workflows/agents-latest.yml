@@ -1,0 +1,90 @@
+name: agents-latest
+
+# Today's Claude Code, Codex, Hermes, OpenClaw, Pi and OpenCode against
+# main's rv. A pull request tests the versions pinned in
+# Scripts/real-agents-proof.py (AGENT-01, pr.yml); the ones people run update
+# themselves, and one that renames a tool or stops calling its hook leaves rv
+# guarding nothing without a line changing here. Not a required check. When it
+# fails, read the transcript, fix rv, then move the pin.
+on:
+  pull_request:
+    paths:
+      - Scripts/real-agents-proof.py
+      - Scripts/stand_in_model.py
+      - .github/workflows/agents-latest.yml
+  schedule:
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agents-latest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agents:
+    name: newest agents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache official Swift Linux tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/swift
+          key: official-swift-${{ hashFiles('.swift-version') }}-ubuntu24.04-${{ runner.arch }}
+
+      # What main's last merge built (pr.yml, linux root e2e). Restore only.
+      - name: Restore SwiftPM build
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build
+            ~/.cache/org.swift.swiftpm
+          key: swiftpm-root-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            swiftpm-root-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}-
+            swiftpm-root-e2e-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Tarball runtime deps (not apt swift)
+        run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \
+            libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libsqlite3-dev \
+            libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata zip unzip zlib1g-dev
+
+      - name: Install official Swift 6.4 Linux tarball
+        run: |
+          bin="$(Scripts/install-official-swift-linux.sh --print-bin)"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Build rv
+        run: |
+          for product in rv rvd rv-hook-local; do
+            swift build --product "$product"
+          done
+
+      # OpenClaw needs Node 24.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install today's agents
+        run: python3 Scripts/real-agents-proof.py install --latest
+
+      - name: The real agents, the real rv (AGENT-01)
+        run: python3 Scripts/verify.py run AGENT-01 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: proofs-newest-agents-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verify
+          if-no-files-found: ignore
+          retention-days: 30

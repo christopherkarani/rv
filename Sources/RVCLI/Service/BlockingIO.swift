@@ -7,8 +7,10 @@ import Foundation
 /// tasks. `run` does the work on a thread of its own and suspends the
 /// caller until it finishes.
 enum BlockingIO {
-    static func run<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
-        let result: Result<T, any Error> = await withCheckedContinuation { continuation in
+    static func run<T: Sendable, Failure: Error>(
+        _ body: @escaping @Sendable () throws(Failure) -> T
+    ) async throws(Failure) -> T {
+        let result: Result<T, Failure> = await withCheckedContinuation { continuation in
             Thread.detachNewThread { continuation.resume(returning: Result(catching: body)) }
         }
         return try result.get()

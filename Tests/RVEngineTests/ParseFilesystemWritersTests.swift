@@ -127,6 +127,50 @@ struct ParseFilesystemWritersTests {
         #expect(parseRsync([]) == nil)
     }
 
+    @Test(arguments: [
+        "--delete", "--del", "--delete-before", "--delete-during", "--delete-after", "--delete-delay",
+        "--delete-excluded", "--delete-missing-args",
+        // openrsync reads a unique prefix as the flag.
+        "--delete-af",
+    ])
+    func rsync_deleteFlagsDeleteTheDestination(flag: String) {
+        expectWriterParsed(
+            parseRsync(["-a", flag, "empty/", "."]), "delete", paths: ["."], recursive: true, force: true)
+        // `/` is this machine's root, never read as a remote sentinel.
+        expectWriterParsed(
+            parseRsync(["-a", flag, "empty/", "/"]), "delete", paths: ["/"], recursive: true, force: true)
+        // A log beside it is still a path the command writes.
+        expectWriterParsed(
+            parseRsync(["-a", flag, "--log-file=/tmp/x.log", "a/", "b/"]), "delete", paths: ["/tmp/x.log", "b/"],
+            recursive: true, force: true)
+        // rv has no view of the other machine: a write, as without the flag.
+        expectWriterParsed(parseRsync(["-a", flag, "a/", "host:/srv/site/"]), "overwrite", paths: ["/"])
+        #expect(parseRsync(["-an", flag, "empty/", "."]) == nil)
+        #expect(parseRsync(["-a", flag, "--dry-run", "empty/", "."]) == nil)
+    }
+
+    @Test func rsync_flagsThatOnlySoundLikeDeletesStayWrites() {
+        expectWriterParsed(parseRsync(["-a", "--delay-updates", "a/", "b/"]), "overwrite", paths: ["b/"])
+        expectWriterParsed(parseRsync(["-a", "--max-delete=0", "a/", "b/"]), "overwrite", paths: ["b/"])
+        expectWriterParsed(parseRsync(["-a", "--exclude", "--delete", "a/", "b/"]), "overwrite", paths: ["b/"])
+        expectWriterParsed(parseRsync(["-a", "--", "--delete", "b/"]), "overwrite", paths: ["b/"])
+    }
+
+    @Test func rsync_removeSourceFilesIsAMove() {
+        expectWriterParsed(
+            parseRsync(["-a", "--remove-source-files", "a/", "c/", "b/"]), "move", paths: ["a/", "c/", "b/"])
+        expectWriterParsed(
+            parseRsync(["-a", "--remove-source-files", "a/", "host:/srv/"]), "move", paths: ["a/", "/"])
+        // Only this machine's files are taken away here.
+        expectWriterParsed(
+            parseRsync(["-a", "--remove-source-files", "host:/srv/", "b/"]), "overwrite", paths: ["b/"])
+        // Both flags: the delete is the graver half.
+        expectWriterParsed(
+            parseRsync(["-a", "--remove-source-files", "--delete", "a/", "b/"]), "delete", paths: ["b/"],
+            recursive: true, force: true)
+        #expect(parseRsync(["-n", "--remove-source-files", "a/", "b/"]) == nil)
+    }
+
     @Test func rsync_dryRunStillWritesLogAndBatch() {
         // `--log-file` and `--write-batch` write even under a dry run.
         expectWriterParsed(
@@ -356,12 +400,12 @@ struct ParseFilesystemWritersTests {
             "overwrite",
             paths: ["/tmp/log"]
         )
-        // Input redirects never become destinations, but their target stays
+        // An input redirect hides no destination, and its own target stays
         // visible (fail-closed over-approximation, never eaten evidence).
         expectWriterParsed(
             parseFilesystemCommand(["cp", "a", "b", "<", "/tmp/in"]),
             "overwrite",
-            paths: ["/tmp/in"]
+            paths: ["/tmp/in", "b"]
         )
     }
 
@@ -735,6 +779,29 @@ struct ParseNewWriterVerbsTests {
         #expect(parseWget(["-e", "-O", "http://h/y"]) == nil)
     }
 
+    @Test("sort, sponge and patch write the file they are given", arguments: [
+        (["sort", "-u", "a", "-o", "a"], ["a"]), (["sort", "-t", "o", "--output=/tmp/x", "a"], ["/tmp/x"]),
+        (["sponge", "/tmp/x"], ["/tmp/x"]), (["patch", "a", "p.diff"], ["a"]),
+        (["patch", "-p1", "/etc/hosts"], ["/etc/hosts"]), (["patch", "-p1", "-i", "p.diff"], ["."]),
+        (["patch", "-d", "/etc", "-p1", "hosts"], ["/etc/hosts"]), (["patch", "--dir=/etc", "hosts", "p"], ["/etc/hosts"]),
+        (["patch", "-o", "/tmp/x", "a", "p.diff"], ["/tmp/x"]),
+        // A patch fed in names its files itself. The word after `<` stays
+        // in: its quotes are gone here (`parseFilesystemCommand`).
+        (["patch", "-p1", "<", "p.diff"], ["p.diff", "."]), (["patch", "-p1", "<<", "EOF"], ["EOF", "."]),
+        (["patch", "a", "<", "p.diff"], ["a"]),
+    ])
+    func rewritingVerbs(_ words: [String], _ paths: [String]) {
+        expectWriterParsed(parseFilesystemCommand(words), "overwrite", paths: paths)
+    }
+
+    @Test("sort without -o and a dry run of patch write nothing", arguments: [
+        ["sort", "-k", "2", "a"], ["sort", "-o", "-"], ["patch", "--dry-run", "-p1", "p.diff"], ["patch", "-C", "-p1", "p.diff"],
+        ["patch", "--version"], ["sponge"],
+    ])
+    func rewritingVerbsThatOnlyPrint(_ words: [String]) {
+        #expect(parseFilesystemCommand(words) == nil)
+    }
+
     @Test func iconv_outputOnly() {
         expectWriterParsed(
             parseIconv(["-f", "UTF-8", "-t", "UTF-8", "a", "-o", "/tmp/x"]),
@@ -877,12 +944,12 @@ struct ParseNewWriterVerbsTests {
         expectWriterParsed(
             parseInplaceCompress(["-d", "/tmp/x.gz"]),
             "overwrite",
-            paths: ["/tmp/x.gz"]
+            paths: ["/tmp/x.gz", "/tmp/x"]
         )
         expectWriterParsed(
             parseFilesystemCommand(["xz", "-d", "/tmp/x.xz"]),
             "overwrite",
-            paths: ["/tmp/x.xz"]
+            paths: ["/tmp/x.xz", "/tmp/x"]
         )
         #expect(parseInplaceCompress(["-c", "a"]) == nil)
         #expect(parseInplaceCompress(["-t", "a.gz"]) == nil)

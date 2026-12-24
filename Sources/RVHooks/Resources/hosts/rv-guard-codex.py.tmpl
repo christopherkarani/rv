@@ -1,4 +1,5 @@
-"""RV destructive-command guard for Codex Bash.
+"""RV destructive-command guard for Codex: its shell (Bash) and its file
+tool (apply_patch).
 
 Codex PreToolUse command hook. Live deny is the older official honor path
 ``{"decision":"block","reason":...}`` on stdout, the blocking reason on
@@ -363,13 +364,30 @@ def _guard(raw):
         return _observe_bad_request("codex", raw)
     if not _is_pre_tool_event(envelope.get("hook_event_name"), "PreToolUse"):
         return {"action": "allow"}
-    tool = _canonical(envelope.get("tool_name"), ("Bash",))
-    if isinstance(tool, str) and tool != "Bash":
+    tool = _canonical(envelope.get("tool_name"), _GUARDED_TOOLS)
+    if isinstance(tool, str) and tool not in _GUARDED_TOOLS:
         return {"action": "allow"}
-    mapped = _spawn_rv_hook("codex", raw)
+    mapped = _spawn_rv_hook("codex", _patch_names(envelope) if tool == "apply_patch" else raw)
     if mapped["action"] == "block":
         return mapped
     return {"action": "allow"}
+
+
+_GUARDED_TOOLS = ("Bash", "apply_patch")
+
+
+def _patch_names(envelope):
+    # rv needs only the files a patch names, so the text of the change
+    # stays here: of the patch, just the lines that start with "***". A
+    # value that is not text goes on as it is, and rv refuses the call.
+    tool_input = envelope.get("tool_input")
+    if isinstance(tool_input, dict):
+        tool_input = dict(tool_input)
+        for key in ("command", "input"):
+            if isinstance(tool_input.get(key), str):
+                lines = (line.strip() for line in tool_input[key].split("\n"))
+                tool_input[key] = "\n".join(line for line in lines if line.startswith("***"))
+    return json.dumps(dict(envelope, tool_input=tool_input))
 
 
 def _parse(raw):

@@ -180,9 +180,10 @@ enum SetupChange: Equatable, Sendable {
         }
     }
 
-    var words: String {
+    /// `off`: why the agent doesn't ask rv yet, when it doesn't.
+    func words(off: HookOff?) -> String {
         switch self {
-        case .newAgent(let host): "New agent: \(host.displayName), now guarded"
+        case .newAgent(let host): "New agent: \(host.displayName), \(off == nil ? "now guarded" : "not guarded yet")"
         case .putBack(let host, _): "Put back \(host.displayName)'s hook"
         case .fixed(let host): "Fixed \(host.displayName)'s hook"
         case .updated(let host): "Updated \(host.displayName)'s hook"
@@ -208,10 +209,18 @@ struct SetupFindings: Equatable, Sendable {
     /// known, so every written one.
     var changedOnDisk: Set<HookHost>? = nil
     var changes: [SetupChange]
+    /// rv's hook is in place, and the agent's own settings keep it from
+    /// running. Not in `guarded`, nor in `occupied`.
+    var notAsking: [HookHost: HookOff] = [:]
+    /// Agents that say they run rv's hook.
+    var asking: Set<HookHost> = []
 
     /// Agents rv should be guarding: the ones the person did not turn off.
-    var expected: Int { guarded.count + occupied.count + unrunnable.count }
+    var expected: Int { guarded.count + notAsking.count + occupied.count + unrunnable.count }
     var partial: Bool { guarded.count < expected }
+    /// rv's hook is in place, whether or not the agent runs it: the next run
+    /// may call one of these lost.
+    var wired: Set<HookHost> { Set(guarded).union(notAsking.keys) }
 
     /// Compares what was there before with what setup left. `recorded` is
     /// the last run's `GuardedAgents`; nil means no record (an older rv,
@@ -226,10 +235,11 @@ struct SetupFindings: Equatable, Sendable {
         now: Date
     ) -> SetupFindings {
         let slots = report.slots
-        let guarded = HookHost.setupSlotOrder.filter { slots.kind(for: $0) == .wired }
+        let wired = HookHost.setupSlotOrder.filter { slots.kind(for: $0) == .wired }
+        let notAsking = report.notAsking
         let unrunnable = report.unwiredForMissingInterpreter.values.flatMap { $0 }
         var changes: [SetupChange] = []
-        for host in SetupScreenWords.sorted(guarded) where slots.wrote.contains(host) {
+        for host in SetupScreenWords.sorted(wired) where slots.wrote.contains(host) {
             let wasRecorded = recorded?.contains(host) ?? false
             switch before.state(for: host) {
             case .absentFile, .missing:
@@ -257,8 +267,9 @@ struct SetupFindings: Equatable, Sendable {
         }
         changes.sort { order($0) < order($1) }
         return SetupFindings(
-            guarded: guarded, occupied: slots.occupied, unrunnable: unrunnable, wrote: slots.wrote,
-            changes: changes)
+            guarded: wired.filter { notAsking[$0] == nil }, occupied: slots.occupied.filter { notAsking[$0] == nil },
+            unrunnable: unrunnable, wrote: slots.wrote, changes: changes, notAsking: notAsking,
+            asking: Set(report.uses.filter { $0.value == .on }.keys))
     }
 
     /// Each agent's hook file before setup ran: its modification time, nil
@@ -428,7 +439,13 @@ struct SetupScreen: SetupPhases {
             steps.finish(minimum: SetupScreenWords.checkMinimumNs) { .done(checked, detail: Ink.worthTiming($0)) }
         }
         for change in findings.changes {
-            steps.line(ink.doneLine(change.words))
+            let off = findings.notAsking[change.host]
+            let words = change.words(off: off)
+            if case .newAgent = change, off != nil {
+                steps.line("\(ink.watched) \(words)")
+            } else {
+                steps.line(ink.doneLine(words))
+            }
             if case .putBack(_, let why?) = change { steps.detail(why) }
         }
         for host in SetupScreenWords.sorted(findings.occupied) {
@@ -576,12 +593,7 @@ struct SetupScreen: SetupPhases {
     /// The end of a fresh install (B2, B3, B14): what was found, each with
     /// its command, the take-back promise, and exactly one next step.
     mutating func freshEnd(found: SetupFound, things: Int?, newTab: Bool, findings: SetupFindings) {
-        let asking = findings.changedOnDisk ?? findings.wrote
-        let manual = SetupScreenWords.sorted(Array(asking)).compactMap(SetupScreenWords.manualStep)
-        if manual.isEmpty == false {
-            steps.line()
-            for step in manual { steps.line("\(ink.watched) \(step.replacingOccurrences(of: "/hooks", with: ink.command("/hooks")))") }
-        }
+        manualSteps(findings, wrote: findings.changedOnDisk ?? findings.wrote)
         let lines = found.lines(ink: ink, returning: returning != nil)
         if lines.isEmpty == false {
             steps.line()
@@ -631,16 +643,25 @@ struct SetupScreen: SetupPhases {
         steps.line(ink.hint("Guard again:", command: ObserveRun.offCommand))
     }
 
+    /// One amber line per agent that waits for the person: what the agent
+    /// itself said keeps rv out, else the step its kind is known to ask for
+    /// after a new hook.
+    private mutating func manualSteps(_ findings: SetupFindings, wrote: Set<HookHost>) {
+        let hosts = SetupScreenWords.sorted(Array(wrote.subtracting(findings.asking).union(findings.notAsking.keys)))
+        let lines = hosts.compactMap { host in
+            findings.notAsking[host].map { HookOffWords.closingLine(host, $0) } ?? SetupScreenWords.manualStep(host)
+        }
+        guard lines.isEmpty == false else { return }
+        steps.line()
+        for line in lines { steps.line("\(ink.watched) \(line.replacingOccurrences(of: "/hooks", with: ink.command("/hooks")))") }
+    }
+
     /// Amber one-time steps (Codex's trust), then the next steps.
     mutating func after(_ findings: SetupFindings) {
         if story == .check, findings.changes.isEmpty == false || findings.partial {
             steps.line(ink.hint("Every agent:", command: "rv setup --details"))
         }
-        let manual = SetupScreenWords.sorted(Array(findings.wrote)).compactMap(SetupScreenWords.manualStep)
-        if manual.isEmpty == false {
-            steps.line()
-            for step in manual { steps.line("\(ink.watched) \(step.replacingOccurrences(of: "/hooks", with: ink.command("/hooks")))") }
-        }
+        manualSteps(findings, wrote: findings.wrote)
         var next: [String] = []
         switch story {
         case .fresh:

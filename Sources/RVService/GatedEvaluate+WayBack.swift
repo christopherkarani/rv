@@ -12,7 +12,7 @@ extension GatedEvaluate {
         guard case .deny = result.decision, HookAuthorization.project(result: result, cwd: cwd) == .ask,
               AskTier.of(result) == .ask,
               let keep = UndoHookPoint.request(
-                  for: result, command: command, cwd: cwd, host: .hook(.claude), reason: .asked, deadline: nil)
+                  for: result, command: command, cwd: cwd, host: .hook(.claude), deadline: nil)
         else { return false }
         return UndoHookPoint.keepsTheRightRepository(keep, command: command)
     }

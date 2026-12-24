@@ -79,6 +79,59 @@ func parseUnzip(_ args: [String]) -> ParsedFilesystemCommand? {
     parseUnzip(Argv(program: "unzip", args: args))
 }
 
+/// `7z x a.7z` unpacks into the cwd or `-oDIR`, over what is there; `7z a
+/// a.7z files` writes the archive. `l` and `t` only read.
+func parse7z(_ argv: Argv) -> ParsedFilesystemCommand? {
+    guard let command = argv.args.first else { return nil }
+    let flags = argv.args.dropFirst().prefix { $0 != "--" }.filter { $0.hasPrefix("-") }
+    switch command.lowercased() {
+    case "x", "e":
+        if flags.contains("-so") { return nil }
+        let folder = flags.last { $0.hasPrefix("-o") }.map { String($0.dropFirst(2)) }
+        return writerParsed(operation: .overwrite, paths: [folder ?? "."])
+    case "a", "u", "d", "rn":
+        let archive = argv.args.dropFirst().first { $0.hasPrefix("-") == false }
+        return writerParsed(operation: .overwrite, paths: archive.map { [$0] } ?? [])
+    default:
+        return nil
+    }
+}
+
+/// `cpio -i` unpacks its input into the cwd or `-D DIR`, `cpio -p DIR`
+/// copies the files it is told of into `DIR`, and `cpio -o` writes the
+/// archive of `-O`.
+func parseCpio(_ argv: Argv) -> ParsedFilesystemCommand? {
+    let scan = scanWriterArgs(
+        argv.args,
+        valueShorts: ["C", "D", "E", "F", "H", "I", "M", "O", "R"],
+        valueLongs: ["directory", "format", "file", "pattern-file", "owner", "io-size", "message", "rsh-command"],
+        bareShorts: [
+            "0", "6", "A", "B", "L", "S", "V", "Z", "a", "b", "c", "d", "f", "i", "j", "k", "l", "m", "n", "o", "p", "q",
+            "r", "s", "t", "u", "v", "y", "z",
+        ],
+        bareLongs: [
+            "extract", "create", "pass-through", "list", "make-directories", "preserve-modification-time",
+            "unconditional", "verbose", "quiet", "null", "link", "dereference", "sparse", "append", "reset-access-time",
+            "absolute-filenames", "no-absolute-filenames", "nonmatching", "no-preserve-owner", "to-stdout", "dot",
+        ])
+    guard scan.failed == false, scan.sawHelp == false else { return nil }
+    func has(_ letter: Character, _ long: String) -> Bool {
+        scan.bareShortHits.contains(letter) || scan.bareLongHits.contains(long)
+    }
+    if has("o", "create") {
+        return writerParsed(
+            operation: .overwrite,
+            paths: ["O", "F", "file"].flatMap { scan.flagValues[$0] ?? [] })
+    }
+    if has("t", "list") || scan.bareLongHits.contains("to-stdout") { return nil }
+    let folders = (scan.flagValues["D"] ?? []) + (scan.flagValues["directory"] ?? [])
+    if has("p", "pass-through") {
+        return writerParsed(operation: .overwrite, paths: scan.operands.suffix(1) + folders)
+    }
+    guard has("i", "extract") else { return nil }
+    return writerParsed(operation: .overwrite, paths: folders.isEmpty ? ["."] : folders)
+}
+
 private let dittoBareShorts: Set<Character> = ["v", "V", "X", "c", "z", "j", "x", "k", "h"]
 
 private let dittoValueLongs: Set<String> = [
@@ -114,7 +167,8 @@ func parseDitto(_ argv: Argv) -> ParsedFilesystemCommand? {
         dests += scan.flagValues["keepBinariesList"] ?? []
         dests += scan.candidates
     }
-    return writerParsed(operation: .overwrite, paths: dests)
+    // It copies what is in a folder, never the folder itself: `src/`.
+    return writerParsed(operation: .overwrite, paths: dests, sources: scan.operands.dropLast().map { $0 + "/" })
 }
 
 func parseDitto(_ args: [String]) -> ParsedFilesystemCommand? {
@@ -167,6 +221,10 @@ func parseInplaceCompress(_ argv: Argv) -> ParsedFilesystemCommand? {
     {
         dests += scan.operands
         dests += scan.candidates
+        // `gunzip x.gz` writes `x`, over the one that is there.
+        dests += dests.compactMap { file in
+            compressedSuffixes.first(where: file.hasSuffix).map { String(file.dropLast($0.count)) }
+        }
         recursive = scan.bareShortHits.contains("r")
             || scan.bareLongHits.contains("recursive")
     }
@@ -179,6 +237,8 @@ func parseInplaceCompress(_ argv: Argv) -> ParsedFilesystemCommand? {
         mode: nil
     )
 }
+
+private let compressedSuffixes = [".gz", ".xz", ".bz2", ".lzma", ".Z"]
 
 func parseInplaceCompress(_ args: [String]) -> ParsedFilesystemCommand? {
     parseInplaceCompress(Argv(program: "gzip", args: args))

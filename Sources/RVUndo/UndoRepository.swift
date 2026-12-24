@@ -39,6 +39,19 @@ public enum UndoRepository {
         }
     }
 
+    /// The project `cwd` is in, resolved: the nearest folder at or above it
+    /// holding a `.git` of any kind, a worktree's or a submodule's file
+    /// too. File copies belong to it; rv runs git only in a `root`.
+    public static func project(from cwd: String) -> String? {
+        guard var path = UndoKeeper.realPath(cwd) else { return nil }
+        while path != "/" {
+            var info = stat()
+            if lstat(path + "/.git", &info) == 0 { return path }
+            path = (path as NSString).deletingLastPathComponent
+        }
+        return nil
+    }
+
     /// True when no `.git` of any kind (folder, `gitdir:` file, link) is at
     /// or above `cwd`: git finds no repository there, so a checkout run
     /// there overwrites nothing. A `.git` rv cannot use (a worktree's file)

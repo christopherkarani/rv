@@ -6,6 +6,8 @@ public enum HookMalformation: Equatable, Sendable {
     case unreadable
     /// Envelope parsed but carried no shell command text.
     case missingCommand
+    /// A patch that names no file, so rv cannot tell what it would change.
+    case missingFile
 }
 
 /// Closed result of decoding host hook stdin.
@@ -16,6 +18,9 @@ public enum HookMalformation: Equatable, Sendable {
 public enum HookDecodeOutcome: Equatable, Sendable {
     /// This adapter owns the invocation; `command` is always present.
     case request(HookRequest)
+    /// One call that changes several files (a patch): each is judged on its
+    /// own, in order, and the first one that stops answers for the call.
+    case requests(HookRequest, [HookRequest])
     /// Not a shell invocation for this host (other tool or event).
     case foreign
     /// The host's session-start event (B4): no tool runs, nothing is

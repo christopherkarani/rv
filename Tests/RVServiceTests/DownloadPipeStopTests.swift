@@ -93,7 +93,7 @@ extension DownloadPipeStopTests {
         for command in Self.commands {
             let safer = try #require(
                 StopVoice.plain.saferCommand(
-                    for: BuiltinRule.unwrapLimited.ruleID, command: ShellCommand(rawValue: command)),
+                    for: Deny(ruleID: BuiltinRule.unwrapLimited.ruleID, reason: ""), command: ShellCommand(rawValue: command)),
                 "\(command)")
             #expect(safer.hasSuffix("install.sh") || safer.contains("-O install.sh"), "\(safer)")
             let vetted = await GatedEvaluate().allowsSaferCommand(

@@ -100,6 +100,21 @@ public enum HookRequest: Equatable, Sendable {
             sessions: sessions
         ))
     }
+
+    /// One request for each file the call names (a patch may name many).
+    /// None is malformed: rv cannot tell what the call would change.
+    static func files(
+        host: HookHost,
+        _ files: [FileToolAction],
+        cwd: WorkingDirectory?,
+        session: SessionID?,
+        approvalSession: SessionID? = nil
+    ) -> HookDecodeOutcome {
+        let sessions = HookSessionIDs(attribution: session, approval: approvalSession)
+        let requests = files.map { HookRequest.file(host: host, file: $0, cwd: cwd, sessions: sessions) }
+        guard let first = requests.first else { return .malformed(.missingFile) }
+        return requests.count == 1 ? .request(first) : .requests(first, Array(requests.dropFirst()))
+    }
 }
 
 /// The two jobs a host's ids do. `attribution` is the host's session id

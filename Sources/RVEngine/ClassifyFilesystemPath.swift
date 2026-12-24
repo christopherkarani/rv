@@ -118,9 +118,9 @@ func classifyFilesystemScope(
     return .outsideRepository
 }
 
-/// Git's own state: hooks and config run code, `rebase-merge` alone is the
-/// proof the rebase-recovery override trusts, and deleting `.git` destroys
-/// history. Git commands maintain it; an agent's direct writes, creates,
+/// Git's own state: hooks and config run code, the files of a rebase are
+/// the proof the rebase-recovery override trusts, and deleting `.git`
+/// destroys history. Git commands maintain it; an agent's direct writes, creates,
 /// moves, and deletes there are a protected-path mutation. Reads stay
 /// allowed (a protected scope only denies write-like effects).
 let gitInternalsMatch = SecretPathMatch(pattern: "git-internals", category: .host)

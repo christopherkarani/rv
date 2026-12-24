@@ -17,6 +17,8 @@ import RVDomain
 struct WriterRedirectFold {
     /// Verb argv with redirect syntax removed, ready for the verb scan.
     let stripped: Argv
+    /// The same without the files fed in: nil when no `<` stands alone.
+    let strippedOfInputs: Argv?
     /// Output-redirect destinations in command order. A dangling
     /// operator anywhere zeroes the set, matching `parseRedirectOnly`.
     let redirectDests: [String]
@@ -26,6 +28,8 @@ struct WriterRedirectFold {
             program: argv.program,
             args: stripWriterRedirectWords(argv.args)
         )
+        strippedOfInputs = argv.args.contains(where: isInputRedirect)
+            ? Argv(program: argv.program, args: stripWriterRedirectWords(argv.args, inputs: true)) : nil
         redirectDests = parseRedirectOnly(argv)?.paths ?? []
     }
 
@@ -60,14 +64,15 @@ struct WriterRedirectFold {
 /// (the union re-adds the target); input/heredoc operators drop WITHOUT
 /// their target — the target stays an operand, which over-approximates in
 /// the fail-closed direction and cannot eat a quoted metachar operand the
-/// way target-eating would. Attached input words (`<f`, `<<EOF`) drop whole
+/// way target-eating would; with `inputs` they drop with it, for the other
+/// reading. Attached input words (`<f`, `<<EOF`) drop whole
 /// (their target is inseparable); fd dups/closes drop whole (no file).
-func stripWriterRedirectWords(_ args: [String]) -> [String] {
+func stripWriterRedirectWords(_ args: [String], inputs: Bool = false) -> [String] {
     var clean: [String] = []
     var index = args.startIndex
     while index < args.endIndex {
         let word = args[index]
-        if isRedirectOperator(word) {
+        if isRedirectOperator(word) || (inputs && isInputRedirect(word)) {
             args.formIndex(after: &index)
             if index < args.endIndex {
                 args.formIndex(after: &index)
@@ -83,6 +88,8 @@ func stripWriterRedirectWords(_ args: [String]) -> [String] {
     }
     return clean
 }
+
+private func isInputRedirect(_ word: String) -> Bool { RedirectOperatorLexer.classify(word) == .input }
 
 /// Output-redirect destinations united with writer destinations.
 /// For raw-argv parsers outside the dispatcher fold (in-place

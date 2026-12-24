@@ -30,9 +30,8 @@ enum GatedEffect: Sendable, Equatable {
     /// rebase recovery, contained delete). Appended to `audit.jsonl` as
     /// `command.override`. Apply only; never written for a peek.
     case overrideAudit(OverrideRow)
-    /// Keep an undo copy before the command runs (H3): an observe-mode
-    /// would-be deny or an allow-once override of a reset, discard, clean
-    /// or delete. Apply and hook hosts only (`UndoHookPoint`).
+    /// Keep an undo copy, before the command runs, of what it deletes or
+    /// writes over (H3). Apply and hook hosts only (`CommandCopies`).
     case keepCopy(UndoRequest)
 
     struct ExemptionAudit: Sendable, Equatable {

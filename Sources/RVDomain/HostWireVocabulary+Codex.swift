@@ -4,8 +4,9 @@ import Foundation
 
 /// Codex tool-name vocabulary (codec `tool_name` + adapter tool names).
 ///
-/// Strict admits only `Bash`; loose also admits the lowercase / generic
-/// spellings seen in rollout stores. No file tools.
+/// Strict admits only `Bash` as shell; loose also admits the lowercase /
+/// generic spellings seen in rollout stores. `apply_patch` is Codex's one
+/// file tool.
 public enum CodexToolName: Sendable, Equatable, Hashable, Codable {
     /// `Bash`: strict + loose shell.
     case bash
@@ -15,6 +16,9 @@ public enum CodexToolName: Sendable, Equatable, Hashable, Codable {
     case shell
     /// `local_shell`: loose-only shell (rollout spelling).
     case localShell
+    /// `apply_patch`: strict file tool; one call may change many files
+    /// (`FileToolAction.patched`).
+    case applyPatch
     /// Unknown spelling, carried verbatim. Never matches.
     case other(String)
 
@@ -28,6 +32,8 @@ public enum CodexToolName: Sendable, Equatable, Hashable, Codable {
             self = .shell
         case "local_shell":
             self = .localShell
+        case "apply_patch":
+            self = .applyPatch
         default:
             self = .other(wireValue)
         }
@@ -48,6 +54,8 @@ public enum CodexToolName: Sendable, Equatable, Hashable, Codable {
             "shell"
         case .localShell:
             "local_shell"
+        case .applyPatch:
+            "apply_patch"
         case .other(let raw):
             raw
         }
@@ -57,6 +65,8 @@ public enum CodexToolName: Sendable, Equatable, Hashable, Codable {
         switch self {
         case .bash:
             .shell
+        case .applyPatch:
+            .file(.edit)
         case .bashLowercase, .shell, .localShell, .other:
             .foreign
         }
@@ -66,7 +76,7 @@ public enum CodexToolName: Sendable, Equatable, Hashable, Codable {
         switch self {
         case .bash, .bashLowercase, .shell, .localShell:
             .shell
-        case .other:
+        case .applyPatch, .other:
             .foreign
         }
     }

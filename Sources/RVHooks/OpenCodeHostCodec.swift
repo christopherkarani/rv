@@ -41,7 +41,9 @@ public struct OpenCodeHostCodec: HostCodec {
         }
         let args = envelope.args ?? OpenCodeArgs()
         if let file = FileToolAction.make(toolName: tool, filePath: args.filePath, path: args.path)
-            ?? ClaudeSearchTarget.action(toolName: tool, input: args.searchInput)
+            ?? ClaudeSearchTarget.action(
+                toolName: tool, input: args.searchInput,
+                printing: tool == "Grep" ? SearchToolCall.printed(by: data, host: .opencode) : nil)
         {
             return HookRequest.decoded(host: .opencode, command: nil, cwd: cwd, session: session, file: file)
         }

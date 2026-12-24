@@ -107,7 +107,7 @@ enum KeeperRun {
         defer { lock.release() }
         let client = ServiceClient.probing(home: home)
         guard let outcome = await DoctorRun.collect(
-            environment: { DoctorEnvironment.live(environment: environment) }, client: client,
+            environment: { DoctorEnvironment.live(environment: environment, person: false) }, client: client,
             appearance: .robot, details: false),
             let model = outcome.model
         else { return 0 }
@@ -224,6 +224,9 @@ enum KeeperRun {
         let proofs = await DoctorHookEntrypoints.prove(after, paths: layout, fileManager: env.fileManager)
         guard proofs.first(where: { $0.host == host })?.isProved == true else {
             return .failed("put back, but it didn't pass the proof")
+        }
+        if case .off? = env.hookUse([host])[host] {
+            return .failed("put back, but \(HookOffWords.what(host))")
         }
         return .healed
     }

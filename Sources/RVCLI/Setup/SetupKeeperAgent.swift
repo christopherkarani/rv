@@ -32,7 +32,10 @@ extension SetupRun {
             let destination = layout.hostAdapter(for: host).destination
             paths.append(destination)
             switch host {
-            case .codex: paths.append(layout.codexHooksJSON)
+            // Not only the hook's own file: these say whether the agent runs it.
+            case .codex: paths += [layout.codexHooksJSON, layout.codexConfig]
+            case .hermes: paths.append(layout.hermesConfig)
+            case .openclaw: paths.append(layout.openClawConfig)
             case .cursor: paths.append(layout.cursorHooksJSON)
             case .muse: paths.append(MuseSettingsMerge.settingsPath(hooksPath: destination))
             default: break

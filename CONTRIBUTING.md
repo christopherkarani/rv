@@ -102,6 +102,14 @@ write the change. A skipped check counts as a failure.
 - Required checks: `preflight`, `swift test`, `linux root e2e` and
   `macos essentials`. Everything else (fuzz, SDK, macos full) informs but
   does not block a merge.
+- `linux root e2e` ends with six real agents (Claude Code, Codex, Hermes,
+  OpenClaw, Pi, OpenCode) against the rv it built, with a stand-in for the
+  model: no account, no key ([`Scripts/real-agents-proof.py`](Scripts/real-agents-proof.py),
+  `AGENT-01`). Their versions are pinned there.
+  [`agents-latest.yml`](.github/workflows/agents-latest.yml) runs the same
+  proof every day with the newest ones. When it fails, an agent changed how
+  it calls its hook: fix rv, then move the pin. On Linux, after `swift build`:
+  `python3 Scripts/real-agents-proof.py .build/debug codex`.
 - Timing-sensitive tests (a wall-clock or CPU budget, or a race window,
   that a loaded shared runner can miss) are listed in
   [`Scripts/ci-timing-tests.txt`](Scripts/ci-timing-tests.txt). The

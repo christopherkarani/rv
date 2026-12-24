@@ -104,7 +104,9 @@ enum PackageScriptGate {
         var allBodiesSafe = true
         var chainOverride = false
         var configNamed = false
-        for unit in chainUnits(command.rawValue) {
+        // A heredoc's lines are data unless a shell reads them: `*** Update
+        // File: x` in a patch is no runner behind a dynamic head.
+        for unit in chainUnits(selfProtectionLaunchView(command.rawValue)) {
             let launched = launchedCommands(unit.text)
             let unitTokens = tokens(in: unit.text)
             if let target = plainCD(unitTokens, launched) {

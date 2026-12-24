@@ -264,7 +264,7 @@ enum HostLifecycle {
     /// (`rv host mode <host> off`); nil is every host (`rv uninstall`).
     static func detach(
         installations: HostAdapterInstallationSnapshot,
-        env _: SetupEnvironment,
+        env: SetupEnvironment,
         layout: OwnedPaths,
         files: FileOps,
         only: Set<HookHost>? = nil
@@ -275,6 +275,11 @@ enum HostLifecycle {
         var stripOpenCodeAsk = false
         var emptyDirectories: [String] = []
 
+        // While rv's plugin is still there: an agent may refuse to change
+        // the settings of one that is gone.
+        env.forgetPlugins(HookHost.setupSlotOrder.filter { host in
+            (only?.contains(host) ?? true) && installations.installation(for: host).uninstallPlan == .remove
+        })
         for owned in layout.hostAdapters where only?.contains(owned.host) ?? true {
             let write = HostArtifacts.detach(host: owned.host, layout: layout)
             emptyDirectories.append(contentsOf: write.alwaysEmptyDirectories)

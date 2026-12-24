@@ -325,7 +325,8 @@ enum WriterPolicy {
 
 func writerParsed(
     operation: FilesystemOperation,
-    paths: [String]
+    paths: [String],
+    sources: [String] = []
 ) -> ParsedFilesystemCommand? {
     guard paths.isEmpty == false else { return nil }
     return ParsedFilesystemCommand(
@@ -333,7 +334,8 @@ func writerParsed(
         paths: paths,
         recursive: false,
         force: false,
-        mode: nil
+        mode: nil,
+        sources: sources
     )
 }
 

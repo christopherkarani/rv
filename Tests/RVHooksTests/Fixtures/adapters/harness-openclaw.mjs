@@ -16,6 +16,11 @@ const api = {
     registered.push({ name, fn, opts });
   },
   runtime: {
+    // An OpenClaw that says where an agent works, only when a test sets it.
+    ...(process.env.RV_WORKSPACES && {
+      config: { current: () => ({ workspaces: process.env.RV_WORKSPACES }) },
+      agent: { resolveAgentWorkspaceDir: (config, agentId) => `${config.workspaces}/${agentId}` },
+    }),
     gateway: {
       async isAvailable() {
         return process.env.RV_GATEWAY_AVAILABLE !== "0";

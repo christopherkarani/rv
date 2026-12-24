@@ -4,11 +4,21 @@ import Foundation
 
 /// OpenClaw tool-name vocabulary (codec `toolName` + adapter `name`).
 ///
-/// Single spelling; strict and loose agree. No event gate, no file tools.
+/// `exec` is the only shell, strict and loose. The file tools are strict
+/// only: a scan reads shell commands. No event gate.
 /// The `code_mode_exec` exclusion reads `OpenClawToolKind`, below.
 public enum OpenClawToolName: Sendable, Equatable, Hashable, Codable {
     /// `exec`: strict + loose shell.
     case exec
+    /// `read`: strict file tool.
+    case read
+    /// `write`: strict file tool.
+    case write
+    /// `edit`: strict file tool.
+    case edit
+    /// `apply_patch`: strict file tool; one call may change many files
+    /// (`FileToolAction.patched`).
+    case applyPatch
     /// Unknown spelling, carried verbatim. Never matches.
     case other(String)
 
@@ -16,6 +26,14 @@ public enum OpenClawToolName: Sendable, Equatable, Hashable, Codable {
         switch wireValue {
         case "exec":
             self = .exec
+        case "read":
+            self = .read
+        case "write":
+            self = .write
+        case "edit":
+            self = .edit
+        case "apply_patch":
+            self = .applyPatch
         default:
             self = .other(wireValue)
         }
@@ -30,6 +48,14 @@ public enum OpenClawToolName: Sendable, Equatable, Hashable, Codable {
         switch self {
         case .exec:
             "exec"
+        case .read:
+            "read"
+        case .write:
+            "write"
+        case .edit:
+            "edit"
+        case .applyPatch:
+            "apply_patch"
         case .other(let raw):
             raw
         }
@@ -39,6 +65,12 @@ public enum OpenClawToolName: Sendable, Equatable, Hashable, Codable {
         switch self {
         case .exec:
             .shell
+        case .read:
+            .file(.read)
+        case .write:
+            .file(.write)
+        case .edit, .applyPatch:
+            .file(.edit)
         case .other:
             .foreign
         }
@@ -48,7 +80,7 @@ public enum OpenClawToolName: Sendable, Equatable, Hashable, Codable {
         switch self {
         case .exec:
             .shell
-        case .other:
+        case .read, .write, .edit, .applyPatch, .other:
             .foreign
         }
     }

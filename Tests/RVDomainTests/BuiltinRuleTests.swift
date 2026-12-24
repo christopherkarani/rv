@@ -49,6 +49,8 @@ struct BuiltinRuleTests {
             .leftoverAsk: "leftover-ask",
             .typedRulesInvalid: "typed-rules-invalid",
             .nestedAgentBypass: "nested-agent-bypass",
+            .nestedAgentWithoutRV: "nested-agent-without-rv",
+            .waitingShell: "waiting-shell",
             .budgetSpent: "budget-spent",
         ]
         #expect(expected.count == BuiltinRule.allCases.count)

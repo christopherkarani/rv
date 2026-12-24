@@ -32,6 +32,11 @@ const gatedCallIDs = new Set();
 export const RvGuard = async (ctx) => {
   return {
     "tool.execute.before": async (input, output) => {
+      const fileTool = sharedFileTool(input && input.tool);
+      if (fileTool) {
+        await gateFiles(ctx, input, output, fileTool);
+        return;
+      }
       if (!isShellTool(input && input.tool)) {
         return;
       }
@@ -178,14 +183,31 @@ async function failClosed(ctx, mapped, command) {
   );
 }
 
+// The folder OpenCode works in: the one the call names, else the project
+// this plugin was loaded for (one server can hold several), else ours.
+function projectFolder(ctx, input) {
+  return pickCwd(
+    stringCommand(input && input.cwd) ??
+      stringCommand(input && input.directory) ??
+      stringCommand(ctx && ctx.directory),
+  );
+}
+
+// OpenCode 1's file and search tools ask rv the way OpenCode 2's do.
+async function gateFiles(ctx, input, output, tool) {
+  const args = toolInput(output && output.args) ?? {};
+  const cwd = projectFolder(ctx, input);
+  for (const request of fileRequests(tool, args)) {
+    const mapped = await askRv(RV_BINARY, request, cwd, stringCommand(input.sessionID));
+    if (mapped.action !== "allow") {
+      await failClosed(ctx, mapped, requestSubject(request));
+    }
+  }
+}
+
 async function gateCommand(ctx, input, output, command, tool) {
-  const hostCwd =
-    typeof input.cwd === "string"
-      ? input.cwd
-      : typeof input.directory === "string"
-        ? input.directory
-        : undefined;
-  const cwd = pickCwd(hostCwd);
+  // The bash tool can start its command in another folder.
+  const cwd = resolveCwd(projectFolder(ctx, input), output && output.args && output.args.workdir);
   const mapped = await consultRv(command, cwd, tool);
   // Step 8B: host dialogs never authorize. rv has no approvals:
   // the person runs a stopped command in their own terminal.
@@ -745,7 +767,9 @@ async function invokeShowToast(ctx, payload) {
 const RV_CONTEXT_FILE = "rv-context.json";
 const RV_V2_BLOCKED = "rv blocked this call. Run `rv why` to see the stop.";
 const RV_V2_SHELL_TOOLS = new Set(["shell", "bash"]);
-const RV_V2_FILE_TOOLS = new Set(["read", "write", "edit", "patch", "grep", "glob"]);
+const RV_FILE_TOOLS = new Set(["read", "write", "edit", "patch", "grep", "glob"]);
+// OpenCode 1's own names for two of them.
+const RV_FILE_TOOL_NAMES = new Map([["apply_patch", "patch"], ["multiedit", "edit"]]);
 const RV_V2_APPROVED_TTL_MS = 30000;
 const RV_V2_HOOK_ENV = "OPENCODE_SESSION_ID";
 const RV_V2_EVENT_TYPES = [
@@ -898,6 +922,13 @@ function toolKey(tool) {
   return typeof tool === "string" ? tool.trim().toLowerCase() : "";
 }
 
+// The name both OpenCodes' file and search tools share here, or undefined.
+function sharedFileTool(tool) {
+  const key = toolKey(tool);
+  const name = RV_FILE_TOOL_NAMES.get(key) ?? key;
+  return RV_FILE_TOOLS.has(name) ? name : undefined;
+}
+
 // A model can send a tool's input as a JSON string; OpenCode repairs it.
 function toolInput(input) {
   if (isRecord(input)) {
@@ -946,12 +977,12 @@ async function gateToolCall(event, binary, base, approved, guard) {
     remember(approved, command);
     return;
   }
-  if (RV_V2_FILE_TOOLS.has(tool)) {
+  const fileTool = sharedFileTool(tool);
+  if (fileTool) {
     const input = toolInput(event.input) ?? {};
-    for (const request of fileRequests(tool, input)) {
+    for (const request of fileRequests(fileTool, input)) {
       const mapped = await askRv(binary, request, base, sessionID);
-      const subject = `${request.tool} ${request.args.path ?? request.args.pattern ?? ""}`.trim();
-      await settle(mapped, sessionID, subject, { ...guard, asker: NO_ASKER });
+      await settle(mapped, sessionID, requestSubject(request), { ...guard, asker: NO_ASKER });
     }
   }
 }
@@ -987,7 +1018,12 @@ function fileRequests(tool, input) {
     return patchRequests(input);
   }
   if (tool === "grep") {
-    return [{ tool, args: { path: stringField(input.path), include: stringField(input.include) } }];
+    return [
+      {
+        tool,
+        args: { path: stringField(input.path), include: stringField(input.include), pattern: stringField(input.pattern) },
+      },
+    ];
   }
   if (tool === "glob") {
     return [{ tool, args: { path: stringField(input.path), pattern: stringField(input.pattern) } }];
@@ -997,6 +1033,10 @@ function fileRequests(tool, input) {
     return [{ tool, args: { path: "" } }];
   }
   return paths.map((file) => ({ tool, args: { path: file } }));
+}
+
+function requestSubject(request) {
+  return `${request.tool} ${request.args.path ?? request.args.pattern ?? ""}`.trim();
 }
 
 function stringField(value) {

@@ -84,8 +84,22 @@ func museDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(command.rawValue == expected)
 }
 
-@Test func museDecode_nonBashIsForeign() throws {
-    #expect(codec.decode(try museFixture("allow-non-shell-read.json")) == .foreign)
+/// `read_file` with `path` was seen from Muse; the other names and keys are
+/// those other agents use.
+@Test func museDecode_readsItsFileTools() throws {
+    #expect(filesDecoded(codec.decode(try museFixture("read-secret-file.json")))
+        == ["muse /tmp/ws sess-muse-1 Read /tmp/ws/.env"])
+    #expect(filesDecoded(codec.decode(
+        #"{"hook_event_name":"PreToolUse","tool_name":"write_file","tool_input":{"file_path":"a.txt"}}"#))
+        == ["muse - - Write a.txt"])
+    #expect(filesDecoded(codec.decode(
+        #"{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"patch":"*** Add File: a\n*** Delete File: b"}}"#))
+        == ["muse - - Write a", "muse - - Write b"])
+}
+
+@Test func museDecode_otherToolsAreForeign() {
+    #expect(codec.decode(
+        #"{"hook_event_name":"PreToolUse","tool_name":"submit_reminder_decision","tool_input":{}}"#) == .foreign)
 }
 
 /// A case variant of Muse's `bash` is still the shell tool (`HookWireName`):

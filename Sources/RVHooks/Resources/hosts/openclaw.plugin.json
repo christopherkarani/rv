@@ -1,7 +1,7 @@
 {
   "id": "rv-guard",
   "name": "RV",
-  "description": "Destructive-command guard for OpenClaw exec.",
+  "description": "Destructive-command guard for OpenClaw's exec and file tools.",
   "activation": {
     "onStartup": true
   },

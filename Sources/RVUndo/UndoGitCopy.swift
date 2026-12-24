@@ -136,6 +136,7 @@ enum UndoWorktreeFile: Equatable {
 enum UndoGitCopy {
     static let stageName = "stage"
     static let maxIndexBytes = 64 * 1024 * 1024
+    static let noCommits = UndoSkip.gitFailed("no commits yet")
 
     struct Kept: Equatable {
         var head: String
@@ -155,8 +156,7 @@ enum UndoGitCopy {
         runner: UndoGit, root: String, copy: borrowing UndoFD, copyPath: String, budget: UndoBudget,
         notes: inout [String]
     ) throws(UndoSkip) -> Kept {
-        let head = try runner.text(["rev-parse", "--verify", "-q", "HEAD^{commit}"])
-        guard UndoGit.isObjectID(head) else { throw .gitFailed("no commits yet") }
+        guard let head = try headCommit(runner) else { throw noCommits }
         let headTree = try runner.text(["rev-parse", "--verify", "-q", "HEAD^{tree}"])
         var indexPath = try runner.text(["rev-parse", "--git-path", "index"])
         if indexPath.hasPrefix("/") == false { indexPath = root + "/" + indexPath }
@@ -290,6 +290,45 @@ enum UndoGitCopy {
         return Kept(
             head: head, stash: try commitPair(runner, head: head, index: indexTree, work: workTree), tally: tally,
             trees: indexTree + " " + workTree, leftAlone: leftAlone)
+    }
+
+    /// The commit HEAD is at. Nil before the first one.
+    private static func headCommit(_ runner: UndoGit) throws(UndoSkip) -> String? {
+        let output = try runner.run(["rev-parse", "--verify", "-q", "HEAD^{commit}"])
+        let head = String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return output.status == 0 && UndoGit.isObjectID(head) ? head : nil
+    }
+
+    /// The tracked files on the disk whose content no commit has: changed,
+    /// staged or in conflict.
+    static func uncommittedPaths(runner: UndoGit, root: String, budget: UndoBudget) throws(UndoSkip) -> [String] {
+        let listing = try runner.run(["ls-files", "-s", "--debug", "-z"], maxOutput: 64 * 1024 * 1024)
+        guard listing.status == 0 else { throw .gitFailed("ls-files") }
+        guard let entries = UndoIndexListing.parse(listing.stdout, deadline: budget.deadline) else {
+            throw ContinuousClock.now >= budget.deadline ? .outOfTime : .gitFailed("ls-files")
+        }
+        // With no index file to date them by, any file may have changed.
+        var index = stat()
+        let written = lstat(root + "/.git/index", &index) == 0 ? UndoStat.mtime(index) : (0, 0)
+        let staged = try headCommit(runner).map { head throws(UndoSkip) in
+            try stagedPaths(runner, head: head, entries: entries, deadline: budget.deadline)
+        }
+        let rootFD = try UndoTree.openDirectory(root)
+        var cursor = try UndoDirCursor(root: rootFD)
+        var found: Set<String> = []
+        for (number, entry) in entries.enumerated() where entry.isFile || entry.isLink {
+            if number & 0x3F == 0, ContinuousClock.now >= budget.deadline { throw .outOfTime }
+            let components = entry.path.split(separator: "/").map(String.init)
+            guard let name = components.last, components.count <= budget.maxDepth,
+                let parent = try? cursor.directory(components.dropLast(), shown: entry.path)
+            else { continue }
+            let state = worktreeFile(name, in: parent)
+            guard state != .missing, state != .other else { continue }
+            if entry.stage != 0 || staged?.contains(entry.path) ?? true || state.mayDiffer(from: entry, indexWritten: written) {
+                found.insert(entry.path)
+            }
+        }
+        return found.sorted()
     }
 
     /// Paths whose index entry differs from HEAD's tree (added, changed or

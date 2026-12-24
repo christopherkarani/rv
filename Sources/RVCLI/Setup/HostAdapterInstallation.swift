@@ -11,7 +11,8 @@ enum HostAdapterInstallation: Equatable, Sendable {
     case broken(path: OwnedHostAdapterPath, existingData: Data)
     case wired(path: OwnedHostAdapterPath, existingData: Data)
 
-    /// File-tool door on this Host adapter. `companionJSON` is Cursor `hooks.json`.
+    /// File-tool door on this Host adapter. `companionJSON` is the
+    /// `hooks.json` of Codex or Cursor.
     func fileTools(companionJSON: Data? = nil) -> DoctorFileToolsState {
         HostWiring.fileTools(
             host: ownedPath.host,
@@ -106,7 +107,9 @@ struct HostAdapterInstallationSnapshot: Equatable, Sendable {
     private var cursor: HostAdapterInstallation
     private var antigravity: HostAdapterInstallation
     private var muse: HostAdapterInstallation
-    /// Cursor File tool matchers live in `hooks.json`, not the adapter script.
+    /// File-tool matchers of Codex and Cursor live in `hooks.json`, not in
+    /// the adapter script.
+    private var codexHooksJSON: Data?
     private var cursorHooksJSON: Data?
 
     init(
@@ -120,6 +123,7 @@ struct HostAdapterInstallationSnapshot: Equatable, Sendable {
         cursor: HostAdapterInstallation,
         antigravity: HostAdapterInstallation,
         muse: HostAdapterInstallation,
+        codexHooksJSON: Data? = nil,
         cursorHooksJSON: Data? = nil
     ) {
         self.grok = grok
@@ -132,6 +136,7 @@ struct HostAdapterInstallationSnapshot: Equatable, Sendable {
         self.cursor = cursor
         self.antigravity = antigravity
         self.muse = muse
+        self.codexHooksJSON = codexHooksJSON
         self.cursorHooksJSON = cursorHooksJSON
     }
 
@@ -142,10 +147,11 @@ struct HostAdapterInstallationSnapshot: Equatable, Sendable {
 
     /// File-tool door for `host`. Doctor consumes this; it does not re-parse adapter bytes.
     func fileTools(for host: HookHost) -> DoctorFileToolsState {
-        HostWiring.fileTools(
+        let companions: [HookHost: Data?] = [.codex: codexHooksJSON, .cursor: cursorHooksJSON]
+        return HostWiring.fileTools(
             host: host,
             adapterBytes: installation(for: host).adapterBytesIfWired,
-            companionJSON: host == .cursor ? cursorHooksJSON : nil
+            companionJSON: companions[host] ?? nil
         )
     }
 
@@ -208,7 +214,8 @@ extension HostAdapterInstallation {
         pathEntries: [String],
         fileManager: FileManager
     ) throws -> HostAdapterInstallationSnapshot {
-        HostAdapterInstallationSnapshot(
+        let codexHooksJSON = fileManager.contents(atPath: paths.codexHooksJSON)
+        return HostAdapterInstallationSnapshot(
             grok: try inspect(
                 path: paths.hostAdapter(for: .grok),
                 pathEntries: pathEntries,
@@ -243,7 +250,7 @@ extension HostAdapterInstallation {
                 path: paths.hostAdapter(for: .codex),
                 pathEntries: pathEntries,
                 fileManager: fileManager
-            ),
+            ).registered(inCodexHooks: codexHooksJSON),
             cursor: try inspect(
                 path: paths.hostAdapter(for: .cursor),
                 pathEntries: pathEntries,
@@ -259,8 +266,17 @@ extension HostAdapterInstallation {
                 pathEntries: pathEntries,
                 fileManager: fileManager
             ),
+            codexHooksJSON: codexHooksJSON,
             cursorHooksJSON: fileManager.contents(atPath: paths.cursorHooksJSON)
         )
+    }
+
+    /// Codex asks rv only about the tools `hooks.json` names. A file that
+    /// names the shell and not the file tool, from an earlier rv or cut
+    /// since, needs setup as a missing hook does.
+    private func registered(inCodexHooks hooks: Data?) -> HostAdapterInstallation {
+        guard case .wired(let path, let data) = self, let hooks, HostWiring.isCodexShellOnly(hooks) else { return self }
+        return .broken(path: path, existingData: data)
     }
 
     private static func inspect(

@@ -1,5 +1,5 @@
 name: rv-guard
 version: 1.0.0
-description: Destructive-command guard for Hermes terminal.
+description: Destructive-command guard for Hermes' terminal, Python scripts and file tools.
 provides_hooks:
   - pre_tool_call
