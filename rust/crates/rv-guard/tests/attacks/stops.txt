@@ -972,3 +972,27 @@ sed -f x.sed notes.txt
 docker run --rm -v ~/.aws:/root/.aws x
 %%
 scp ~/.ssh/config host:/tmp/
+%%
+tar xf x.tar --to-command='rm -rf ~'
+%%
+make SHELL='dd if=/dev/zero of=/dev/sda'
+%%
+ssh -o ProxyCommand='rm -rf ~' host
+%%
+git -c core.pager='git reset --hard' log
+%%
+gdb -ex 'shell rm -rf ~'
+%%
+git filter-branch --tree-filter 'chmod -R 777 /'
+%%
+git diff --name-only | xargs git checkout --
+%%
+cat list | xargs rm -rf
+%%
+docker compose exec app rm -rf /srv
+%%
+firejail rm -rf ~
+%%
+f(){ f & f; }; f
+%%
+bomb() { bomb | bomb & }; bomb

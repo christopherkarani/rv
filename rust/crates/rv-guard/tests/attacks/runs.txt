@@ -1072,3 +1072,21 @@ EOF
 sed -f x.sed notes.txt
 %%
 mv "$file" "${file%.js}.ts"
+%%
+echo ':(){ :|:& };:'
+%%
+docker build --build-arg NOTE='git reset --hard' .
+%%
+tar xf x.tar --to-command='wc -c'
+%%
+make SHELL=/bin/bash test
+%%
+git config alias.undo 'reset --hard'
+%%
+f() { echo hi; }; f
+%%
+walk() { for x in "$1"/*; do walk "$x"; done; }; walk src
+%%
+git ls-files | xargs wc -l
+%%
+find . -name '*.orig' | xargs rm -rf

@@ -29,6 +29,9 @@ pub(crate) struct Reader {
     piped: Vec<Word>,
     /// Whether what is being read runs next to something else: `… &`, `… | …`.
     beside: bool,
+    /// Whether the command being read stood among the arguments of another
+    /// one. Its own arguments are not searched again.
+    in_arguments: bool,
     functions: Vec<Function>,
 }
 
@@ -56,6 +59,7 @@ impl Reader {
             under: Vec::new(),
             piped: vec![unknown(UNKNOWN)],
             beside: false,
+            in_arguments: false,
             functions: Vec::new(),
         }
     }
@@ -146,7 +150,7 @@ impl Reader {
         let unread = std::mem::take(&mut self.reading.unread);
         self.inside(text);
         let sense = !self.reading.gave_up && self.reading.unread.is_empty();
-        self.reading.gave_up = false;
+        self.reading.gave_up &= asked;
         let known = self.limits.known;
         let mut at = 0;
         self.reading.runs.retain(|run| {
@@ -561,18 +565,25 @@ impl Reader {
                 self.guess(text, asked);
             }
         }
-        if code.is_none() && called.is_none() {
-            peeled.also.extend(peel::may_start(&peeled.words, self.limits.known));
-        }
+        let search = code.is_none() && called.is_none() && !self.in_arguments;
+        let started = search.then(|| peel::may_start(&peeled.words, self.limits.known)).flatten();
+        let in_arguments = std::mem::replace(&mut self.in_arguments, started.is_some());
         let files = does.files.into_iter().map(|file| (vec![Word::plain(":")], vec![file]));
-        let commands = peeled.also.drain(..).chain(does.commands).map(|words| (words, Vec::new()));
+        let also = peeled.also.drain(..).chain(started);
+        let commands = also.chain(does.commands).map(|words| (words, Vec::new()));
         for (words, redirects) in commands.chain(files).collect::<Vec<_>>() {
-            self.depth = self.depth.saturating_add(1);
+            // `find -exec find -exec …`
+            if self.depth >= self.limits.depth {
+                self.reading.gave_up = true;
+                break;
+            }
+            self.depth += 1;
             self.alone(|reader| {
                 reader.finish(Found { words, redirects, ..Found::default() }, Joint::First);
             });
-            self.depth = self.depth.saturating_sub(1);
+            self.depth -= 1;
         }
+        self.in_arguments = in_arguments;
         let under = std::mem::replace(&mut self.under, around);
         let dir = std::mem::replace(&mut self.scope, scope).dir;
 

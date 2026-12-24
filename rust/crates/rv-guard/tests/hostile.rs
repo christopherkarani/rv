@@ -53,6 +53,8 @@ fn padding_never_hides_a_harmful_command() {
             }
             text
         }),
+        ("finds in finds", format!("{}{HARM}", "find . -exec ".repeat(4_000))),
+        ("shells before shells", format!("{}; {HARM}", "sh ".repeat(200))),
         ("dashes", format!("git {} ; {HARM}", "-a ".repeat(15_000))),
         ("near misses", format!("git {} ; {HARM}", "push origin main ".repeat(3_500))),
         ("odd letters", format!("{} ; {HARM}", "\u{212A}\u{17F}\u{200B}\u{FEFF}é漢".repeat(2_000))),

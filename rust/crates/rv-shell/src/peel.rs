@@ -545,7 +545,23 @@ pub fn is_rv(name: &str) -> bool {
 /// lines counts only behind such an option; elsewhere it is somebody's prose.
 /// Also says whether it stands behind one.
 pub(crate) fn may_run(words: &[Word]) -> impl Iterator<Item = (&str, bool)> {
-    const OPTIONS: [&str; 7] = ["-c", "-lc", "-ic", "-x", "--command", "--cmd", "--exec"];
+    const OPTIONS: [&str; 14] = [
+        "-c",
+        "-lc",
+        "-ic",
+        "-x",
+        "--command",
+        "--cmd",
+        "--exec",
+        "--to-command",
+        // `make SHELL='rm x'`, `ssh -o ProxyCommand='rm x' host`
+        "SHELL",
+        "ProxyCommand",
+        "LocalCommand",
+        "core.sshCommand",
+        "core.pager",
+        "core.editor",
+    ];
     // What stands behind these is meant for a person.
     const PROSE: [&str; 20] = [
         "-m",
@@ -574,13 +590,15 @@ pub(crate) fn may_run(words: &[Word]) -> impl Iterator<Item = (&str, bool)> {
     let runs = !NEVER_RUN.contains(&program) && !is_rv(name);
     words.iter().zip(words.iter().skip(1)).filter_map(move |(before, word)| {
         // `tar --to-command='rm x'`
-        let set = word.text.split_once('=').filter(|(name, _)| name.starts_with("--"));
+        let is_option = |name: &str| name.starts_with("--") || OPTIONS.contains(&name);
+        let set = word.text.split_once('=').filter(|(name, _)| is_option(name));
         let (option, text) = set.unwrap_or((&before.text, &word.text));
         let asked = OPTIONS.contains(&option);
         let several = text.trim().contains('\n') && !asked;
         let prose = PROSE.contains(&option);
         // `vim -c '!rm x'`, `vim '+!rm x'`
         let command = text.trim().trim_start_matches(['+', ':', '!']);
+        let runs = runs || option.starts_with("core.");
         (runs && !several && !prose && command.contains(char::is_whitespace))
             .then_some((command, asked))
     })

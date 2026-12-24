@@ -6,6 +6,8 @@
 //! files and agents' settings safe look further, because here a wrong guess
 //! costs little: `rv uninstall` is not text people pass around.
 
+use std::collections::HashSet;
+
 use rv_shell::{Limits, Run, Word};
 
 use super::{tools, touch::RUNS_A_PROGRAM, words};
@@ -52,12 +54,15 @@ const RUNS_INPUT: [&str; 19] = [
 pub(crate) fn with_inner(run: &Run) -> Vec<Run> {
     let mut all = vec![run.clone()];
     let mut from = 0;
+    // `find -exec find -exec …` names the same text at every level.
+    let mut seen = HashSet::new();
     for _ in 0..3 {
         let texts: Vec<(String, usize)> = all
             .iter()
             .enumerate()
             .skip(from)
             .flat_map(|(at, run)| texts(run).into_iter().map(move |text| (text, at)))
+            .filter(|(text, _)| seen.insert(text.clone()))
             .collect();
         from = all.len();
         for (text, at) in texts.iter().take(64) {
@@ -67,7 +72,9 @@ pub(crate) fn with_inner(run: &Run) -> Vec<Run> {
                     (Some(from), Some(to)) => Some(from.join(to)),
                     _ => None,
                 };
-                all.push(inner);
+                if !all.iter().any(|other| is_same(other, &inner)) {
+                    all.push(inner);
+                }
             }
         }
         if from == all.len() {
@@ -75,6 +82,12 @@ pub(crate) fn with_inner(run: &Run) -> Vec<Run> {
         }
     }
     all
+}
+
+/// Whether two commands do the same, wherever they stand.
+fn is_same(one: &Run, other: &Run) -> bool {
+    (&one.words, &one.redirects, &one.assigns, &one.fed, &one.dir, &one.under)
+        == (&other.words, &other.redirects, &other.assigns, &other.fed, &other.dir, &other.under)
 }
 
 /// Shell text a command would run.
