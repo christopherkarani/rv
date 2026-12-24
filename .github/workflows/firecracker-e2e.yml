@@ -20,6 +20,8 @@ on:
       - Sources/RVIsolation/include/rv_landlock_apply.h
       - Sources/rv-c/tests/vmm_cage_probe.c
       - Packages/rv-microvm/image/agent-image.json
+      - Packages/rv-microvm/image/build-linux.sh
+      - Packages/rv-microvm/image/linux-assets.tsv
       - Scripts/build-guest-init.sh
       - Scripts/build-erofs-utils.sh
       - Scripts/firecracker-e2e.sh
@@ -74,7 +76,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/rv-firecracker-e2e
-          key: rv-firecracker-e2e-${{ runner.arch }}-${{ hashFiles('Scripts/firecracker-e2e/assets.tsv') }}
+          key: rv-firecracker-e2e-${{ runner.arch }}-${{ hashFiles('Packages/rv-microvm/image/linux-assets.tsv') }}
 
       # For the boot that must be refused: a VM with a network card.
       - name: Make a tap device

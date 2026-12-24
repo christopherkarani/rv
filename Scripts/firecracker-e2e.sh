@@ -19,10 +19,11 @@
 #
 # Needs a Linux host with a usable /dev/kvm, docker, curl, zstd, python3,
 # e2fsprogs, cpio, zig or musl-gcc, and what build-erofs-utils.sh names;
-# about 4 GB of disk under ${TMPDIR:-/tmp}, beside docker's copy of the image. Nothing here runs as root on the host. Downloads are
-# pinned by SHA-256 in firecracker-e2e/assets.tsv and checked on every run,
-# cached or not; the image is pinned by digest in rv-microvm's
-# agent-image.json.
+# about 4 GB of disk under ${TMPDIR:-/tmp}, beside docker's copy of the
+# image. Nothing here runs as root on the host. The image and the kernel come
+# from rv-microvm's image/build-linux.sh, as a release's do. Downloads are
+# pinned by SHA-256 in image/linux-assets.tsv and checked on every run,
+# cached or not; the image is pinned by digest in agent-image.json.
 #
 # Exit 0 = every check passed, 1 = one failed, 2 = usage or this host cannot
 # run it. There is no emulated fallback: Firecracker needs KVM.
@@ -30,6 +31,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$ROOT/Scripts/firecracker-e2e"
+IMAGE="$ROOT/Packages/rv-microvm/image"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/rv-firecracker-e2e"
 TAP=""
 
@@ -60,15 +62,13 @@ CACHE="$(cd "$CACHE" && pwd)"
 RUN="$(mktemp -d "${TMPDIR:-/tmp}/rv-fc.XXXXXX")"
 RUN="$(cd "$RUN" && pwd -P)"
 VM=""
-CONTAINER=""
 cleanup() {
   [[ -z "$VM" ]] || kill -9 "$VM" 2>/dev/null || true
-  [[ -z "$CONTAINER" ]] || docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   rm -rf "$RUN"
 }
 trap cleanup EXIT
 
-asset() { awk -F'\t' -v a="$ARCH" -v w="$1" -v f="$2" '$1 == a && $2 == w { print $f }' "$DATA/assets.tsv"; }
+asset() { awk -F'\t' -v a="$ARCH" -v w="$1" -v f="$2" '$1 == a && $2 == w { print $f }' "$IMAGE/linux-assets.tsv"; }
 is_sha() { [[ -f "$2" && "$(sha256sum "$2" | cut -d' ' -f1)" == "$1" ]]; }
 fetch() { curl -fsSL --retry 3 --proto '=https' "$1"; }
 
@@ -86,38 +86,14 @@ get_firecracker() {
   chmod 755 "$RUN/firecracker"
 }
 
-# The kernel is one file in a 1.5 GB archive, so the pin is on the file:
-# reading stops once it is out, and only it is cached.
-get_kernel() {
-  local sha
-  sha="$(asset kernel 3)"
-  if ! is_sha "$sha" "$CACHE/$sha"; then
-    say "fetching the guest kernel"
-    fetch "$(asset kernel 5)" 2>/dev/null | zstd -dc 2>/dev/null \
-      | tar -xO --occurrence=1 "./opt/kata/share/kata-containers/$(asset kernel 4)" > "$RUN/kernel.part" || true
-    is_sha "$sha" "$RUN/kernel.part" || die "SHA-256 mismatch for the guest kernel"
-    mv "$RUN/kernel.part" "$CACHE/$sha"
-  fi
-  # Not a link: the limits follow none.
-  cp "$CACHE/$sha" "$RUN/vmlinux"
-}
-
-# The image goes straight from docker into one read-only file: nothing is
-# unpacked on this host. The other disks each carry a `label` with their own
-# name, except scratch, which rv-guest-init must format itself. lz4 at its
-# default level: lz4hc is 15% smaller and takes five times as long.
+# The image and the kernel, then the box's other disks. Each carries a `label`
+# with its own name, except scratch, which rv-guest-init must format itself.
 make_disks() {
-  local image name
-  image="$(python3 -c 'import json, sys; i = json.load(open(sys.argv[1])); print(i["repository"] + "@" + i["digest"])' \
-    "$ROOT/Packages/rv-microvm/image/agent-image.json")"
-  say "making the box disks from $image"
-  "$ROOT/Scripts/build-erofs-utils.sh" "$RUN/erofs" &
-  local tools=$!
-  docker pull --quiet "$image" >/dev/null
-  wait "$tools" || die "no mkfs.erofs"
-  CONTAINER="$(docker create "$image")"
-  docker export "$CONTAINER" | "$RUN/erofs/mkfs.erofs" --quiet -zlz4 -C65536 --tar=f "$RUN/rootfs.erofs"
-  "$RUN/erofs/fsck.erofs" --extract "$RUN/rootfs.erofs" || die "the root image does not read back"
+  local name
+  "$ROOT/Scripts/build-erofs-utils.sh" "$RUN/erofs"
+  "$IMAGE/build-linux.sh" --arch "$ARCH" --fast --cache "$CACHE" --tools "$RUN/erofs" "$RUN/image" >&2
+  mv "$RUN"/image/rv-agent-*.erofs "$RUN/rootfs.erofs"
+  mv "$RUN"/image/rv-guest-kernel-* "$RUN/vmlinux"
   mkdir "$RUN/label"
   for name in project home build signin; do
     printf '%s\n' "$name" > "$RUN/label/label"
@@ -147,7 +123,12 @@ refused() {
   shift
   timeout 30 python3 "$DATA/vmm.py" "$RUN/rv-isolation-exec" "$RUN" --probe "$RUN/vmm_cage_probe" "$@" \
     < /dev/null > "$RUN/probe.log" 2>&1 || status=$?
-  [[ "$status" == 13 ]] && status=0 || { cat "$RUN/probe.log" >&2; status=1; }
+  if [[ "$status" == 13 ]]; then
+    status=0
+  else
+    cat "$RUN/probe.log" >&2
+    status=1
+  fi
   result "$status" "$name"
 }
 
@@ -177,11 +158,8 @@ result() { # result STATUS NAME
 
 get_firecracker &
 firecracker_job=$!
-get_kernel &
-kernel_job=$!
 make_disks
 wait "$firecracker_job" || die "no Firecracker"
-wait "$kernel_job" || die "no guest kernel"
 "$ROOT/Scripts/build-guest-init.sh" "$RUN/init.cpio" "$ARCH"
 cc -O2 -std=gnu11 -I "$ROOT/Sources/RVIsolation/include" "$ROOT/Sources/rv-isolation-exec/main.c" \
   -o "$RUN/rv-isolation-exec"

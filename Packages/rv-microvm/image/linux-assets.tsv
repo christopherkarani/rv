@@ -1,4 +1,5 @@
-# What Scripts/firecracker-e2e.sh downloads, per architecture. Tab separated:
+# What an rv box on Linux needs from others, per architecture. FirecrackerPins
+# (RVFirecracker) holds the same pins. Tab separated:
 # arch, what, sha256 (of the archive for firecracker, of the member for the kernel), member, url
 x86_64	firecracker	382a02a869e4d6d5cb14c40577f9545e8458021ea8b0b2d3fc10ec14d9c242e6	release-v1.16.1-x86_64/firecracker-v1.16.1-x86_64	https://github.com/firecracker-microvm/firecracker/releases/download/v1.16.1/firecracker-v1.16.1-x86_64.tgz
 aarch64	firecracker	8d0e69f6d6f9a1724551f607f18504052c16c1828ee3d4d7b6e6c73380871e0e	release-v1.16.1-aarch64/firecracker-v1.16.1-aarch64	https://github.com/firecracker-microvm/firecracker/releases/download/v1.16.1/firecracker-v1.16.1-aarch64.tgz
