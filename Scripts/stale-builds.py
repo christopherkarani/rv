@@ -175,12 +175,14 @@ def self_test() -> None:
         subprocess.run([*git, "init", "-q"], check=True)
         subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
         old = time.time() - 10 * DAY
+        # Bash runs under any name; Ubuntu's `sleep` refuses to.
+        shell, wait = "/bin/bash", ["-c", "read -r line"]
 
         def build(package: Path, age: float) -> Path:
             (package / ".build/out/Products").mkdir(parents=True)
             (package / ".build/checkouts").mkdir()
             (package / ".build/test.log").write_text("evidence")
-            shutil.copy(shutil.which("sleep"), package / ".build/out/Products/tool")
+            shutil.copy(shell, package / ".build/out/Products/tool")
             for path in [*package.glob(".build/**/*"), package / ".build"]:
                 os.utime(path, (age, age))
             return package / ".build/out"
@@ -201,8 +203,8 @@ def self_test() -> None:
         (root.parent / "edited/Packages/package").symlink_to(root.parent / "package")
         # A process called swift that built with another TMPDIR.
         swift = root.parent / "swift-build"
-        swift.symlink_to(shutil.which("sleep"))
-        other = subprocess.Popen([swift, "60"])
+        swift.symlink_to(shell)
+        other = subprocess.Popen([swift, *wait], stdin=subprocess.PIPE)
         pid_file = kept["other-tmpdir"].parent / ".lock"
         pid_file.write_text(str(other.pid))
         for path in (pid_file, pid_file.parent):
@@ -212,7 +214,7 @@ def self_test() -> None:
             subprocess.run(["codesign", "-f", "-s", "-", str(kept["running"] / "Products/tool")], check=True, capture_output=True)
             for path in [*kept["running"].rglob("*"), kept["running"]]:
                 os.utime(path, (old, old))
-        tool = subprocess.Popen(["./tool", "60"], cwd=kept["running"] / "Products")
+        tool = subprocess.Popen(["./tool", *wait], cwd=kept["running"] / "Products", stdin=subprocess.PIPE)
         stale = kept.pop("stale")
         try:
             with swiftpm_lock(kept["building"].parent) as free:
