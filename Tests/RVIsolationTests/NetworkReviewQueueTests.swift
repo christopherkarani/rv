@@ -8,6 +8,7 @@ import Foundation
 import RVDomain
 import RVPolicy
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 private func reviewTempConfig(named: String) throws -> URL {

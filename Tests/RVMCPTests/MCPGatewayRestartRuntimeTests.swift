@@ -7,6 +7,7 @@ import Foundation
 import RVIsolation
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVMCP
 
 /// A stdio server that can be made to go away. Every start appends

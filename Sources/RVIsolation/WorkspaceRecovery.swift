@@ -230,12 +230,11 @@ extension WorkspaceRecovery {
     }
 
     /// Only `.publicationConflict` and `.missingVolume` are abandonable: both
-    /// leave the saved tree authoritative. `noHelperRuns` adds a lost owner
-    /// (`abandonRefusal`). Every other state refuses without
-    /// mutating anything. Unlike `recover`, this never copies the volume onto
-    /// the saved tree, so a tampered volume cannot pollute the restored
-    /// original. The report lists what the volume held so the caller can show
-    /// what was lost before this ran.
+    /// leave the saved tree authoritative; `noHelperRuns` adds a lost owner
+    /// (`abandonRefusal`). Every other state refuses without mutating
+    /// anything. Unlike `recover`, this never copies the volume onto the
+    /// saved tree, so a tampered volume cannot pollute the original. The
+    /// report lists what the volume held, for the caller to show.
     public static func abandon(
         _ workspace: WorkingDirectory,
         lifecycleLog: URL,

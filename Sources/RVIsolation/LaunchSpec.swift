@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVEgress
 import RVSecrets
 
 /// One contained runtime launch, decided. `WorkspaceSessionSupervisor`

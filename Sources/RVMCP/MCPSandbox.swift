@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVEgress
 import RVIsolation
 import Synchronization
 

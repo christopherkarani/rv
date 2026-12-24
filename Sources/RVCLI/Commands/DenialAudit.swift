@@ -6,6 +6,7 @@ import Glibc
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVEgress
 import RVFileStore
 import RVHistory
 import RVIsolation

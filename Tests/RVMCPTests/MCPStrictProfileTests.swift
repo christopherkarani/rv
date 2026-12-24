@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import Testing
+@testable import RVEgress
 @testable import RVMCP
 @testable import RVSecrets
 

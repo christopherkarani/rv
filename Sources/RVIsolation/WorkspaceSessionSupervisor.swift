@@ -4,6 +4,7 @@ import Synchronization
 #endif
 import Foundation
 import RVDomain
+import RVEgress
 import RVPolicy
 import RVIsolationCore
 import RVSecrets
