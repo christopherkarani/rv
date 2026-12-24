@@ -47,9 +47,7 @@ private func consumerWithoutLaunchers(
     _ consumer: String, workingDirectory: WorkingDirectory?
 ) -> (String, WorkingDirectory?) {
     let started = withoutLaunchers(consumer, workingDirectory: workingDirectory)
-    guard let head = ShellPipeline.tokenize(started.text).first,
-          sinkKind(unescapeBackslashPairs(basename(head.lexeme)).lowercased()) != nil
-    else { return (consumer, workingDirectory) }
+    guard started.head.flatMap(sinkKind) != nil else { return (consumer, workingDirectory) }
     return (started.text, started.folder)
 }
 

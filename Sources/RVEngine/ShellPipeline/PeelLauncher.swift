@@ -32,18 +32,23 @@ func peelLauncher(
 }
 
 /// `text` with the launchers before its command off (`uv run bash <<'EOF'`
-/// reads as `bash <<'EOF'`), and the folder that command starts in.
-func withoutLaunchers(_ text: String, workingDirectory: WorkingDirectory?) -> (text: String, folder: WorkingDirectory?) {
+/// reads as `bash <<'EOF'`), the program it runs, and the folder that
+/// command starts in.
+func withoutLaunchers(
+    _ text: String, workingDirectory: WorkingDirectory?
+) -> (text: String, head: String?, folder: WorkingDirectory?) {
     var started = (text: text, folder: workingDirectory)
-    for _ in 0..<UnwrapBudget.default.maxDepth {
+    var depth = 0
+    while true {
         let tokens = ShellPipeline.tokenize(started.text)
-        guard let head = tokens.first.map({ unescapeBackslashPairs(basename($0.lexeme)).lowercased() }),
+        let head = tokens.first.map { unescapeBackslashPairs(basename($0.lexeme)).lowercased() }
+        guard depth < UnwrapBudget.default.maxDepth, let head,
               case .next(let inner, _, let folder)? = peelLauncher(
                   head, text: started.text, tokens: tokens, workingDirectory: started.folder)
-        else { break }
+        else { return (started.text, head, started.folder) }
         started = (inner, folder)
+        depth += 1
     }
-    return started
 }
 
 /// `text` from its token `at` on, as written, so a heredoc, a `"$X"` or a
