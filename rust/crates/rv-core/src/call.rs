@@ -91,8 +91,8 @@ pub enum CallKind {
     /// patch tool names several.
     Write(Vec<PathBuf>),
     /// The same, with the new text, when the host tells it. The text decides
-    /// only in a project's own agent settings: turning hooks off there turns
-    /// rv off.
+    /// where it can turn rv off: in a project's own agent settings, and in a
+    /// file that a shell reads when it starts.
     WriteText {
         /// The files.
         paths: Vec<PathBuf>,
