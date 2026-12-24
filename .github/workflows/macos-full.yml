@@ -158,13 +158,13 @@ jobs:
       - name: Run RVIsolationTests (A-E)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: >-
-          Scripts/ci-watchdog.sh 1200 Scripts/swift-6.4 test --skip-build
+          Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build
           --test-product RVIsolationTests --filter 'RVIsolationTests\.[A-Ea-e]'
 
       - name: Run RVIsolationTests (F-M)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: >-
-          Scripts/ci-watchdog.sh 1200 Scripts/swift-6.4 test --skip-build
+          Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build
           --test-product RVIsolationTests --filter 'RVIsolationTests\.[F-Mf-m]'
 
       - name: Run RVIsolationTests (N-Z)
