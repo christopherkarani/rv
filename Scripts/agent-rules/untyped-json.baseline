@@ -31,12 +31,12 @@ Sources/RVIsolation/BoxPluginMarketplaces.swift 12
 Sources/RVIsolation/BoxTurnHooks.swift 8
 Sources/RVIsolation/CodexChatGPTLogin.swift 16
 Sources/RVIsolation/EgressProxy.swift 1
-Sources/RVIsolation/KeychainReader.swift 3
+Sources/RVSecrets/KeychainReader.swift 3
 Sources/RVIsolation/OpenCodeRunReceipt.swift 5
-Sources/RVIsolation/SecretGatewayAWS.swift 2
-Sources/RVIsolation/SecretOAuth.swift 8
-Sources/RVIsolation/SecretProviders.swift 8
-Sources/RVIsolation/SecretStore.swift 15
+Sources/RVSecrets/SecretGatewayAWS.swift 2
+Sources/RVSecrets/SecretOAuth.swift 8
+Sources/RVSecrets/SecretProviders.swift 8
+Sources/RVSecrets/SecretStore.swift 15
 Sources/RVIsolation/WorkspaceLeftovers.swift 5
 Sources/RVIsolation/WorkspacePeerAuthenticator.swift 2
 Sources/RVIsolation/WorkspaceTidyScan.swift 2

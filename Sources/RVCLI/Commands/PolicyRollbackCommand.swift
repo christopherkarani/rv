@@ -291,8 +291,8 @@ enum PolicyRollbackRun {
     }
 
     /// The one look's error for a store error (docs/cli-style.md#errors).
-    /// `policy show` is a read, so its lines do not claim "nothing was
-    /// changed".
+    /// `policy show` and `policy list` are reads, so their lines do not
+    /// claim "nothing was changed".
     static func failure(
         _ error: Error, revision: Int, repo: Bool, command: String = "policy rollback"
     ) -> String {
@@ -312,9 +312,14 @@ enum PolicyRollbackRun {
             return CLIErrorLine.text(
                 "the policy revision log failed verification\(unchanged)",
                 label: "Finish an interrupted save:", commands: ["rv policy apply --save"],
-                detail: ["if a policy save was interrupted, the next policy save completes it; otherwise the log was altered"])
+                detail: [
+                    "if a policy save was interrupted, the next policy save completes it; otherwise the log was altered",
+                    "\(PolicyLogRefusal.command) says which, and starts an altered one over",
+                ])
         case TypedRuleStoreError.logMissing:
-            return CLIErrorLine.text("the policy revision log is missing\(unchanged)")
+            return CLIErrorLine.text(
+                "the policy revision log is missing\(unchanged)", label: "See it and start it over:",
+                commands: [PolicyLogRefusal.command])
         case TypedRuleStoreError.lockFailed:
             return CLIErrorLine.text("could not lock the policy files\(unchanged)")
         case TypedRuleStoreError.invalidFile:

@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 final class SentRequests: Sendable {
     let items = Mutex<[[String]]>([])

@@ -4,6 +4,7 @@ import RVIsolation
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// Fake keys in each provider's shape, built at run time so no file in
 /// the repository holds a key-shaped literal.

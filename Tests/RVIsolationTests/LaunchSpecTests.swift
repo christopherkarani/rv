@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// `LaunchSpec` holds the rules the launch path used to check at spawn.
 @Suite("LaunchSpec")

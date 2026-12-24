@@ -474,7 +474,7 @@ final class PreparedLaunchStore: Sendable {
     }
 
     /// Removes one prepared entry. Idempotent. Never touches `accepted`:
-    /// invalidation cannot un-accept a committed redemption.
+    /// a dispatch that spends the entry cannot un-accept its redemption.
     func remove(_ id: PreparedLaunchID) {
         state.withLock { state in
             state.entries[id.rawValue] = nil

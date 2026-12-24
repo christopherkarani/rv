@@ -319,7 +319,7 @@ public actor AllowOnceStore {
 
     /// Display flip after rvd itself planted a grant for an issued code
     /// (the menu bar's approval, K2): the pending row turns granted, as the
-    /// CLI flips it after a terminal redeem, so `rv wait` sees the answer.
+    /// CLI flips it after a terminal redeem.
     /// Projection only: rvd's memory table holds the grant whatever this
     /// file says. The lock is taken without blocking rvd's actor for long:
     /// while another process holds it, this waits `pause` and tries again,

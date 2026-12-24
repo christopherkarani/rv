@@ -92,11 +92,9 @@ struct HookAuthorizationTests {
             cwd: workspace
         )
         #expect(unlocked == .ask, "\(host)")
-        #expect(unlocked.shouldRecordPending)
         #expect(unlocked.shouldMintUnlock)
         #expect(unlocked.verdict == .ask)
         #expect(gray == .ask, "\(host)")
-        #expect(gray.shouldRecordPending)
         #expect(gray.shouldMintUnlock)
         #expect(gray != .allow)
     }
@@ -109,7 +107,6 @@ struct HookAuthorizationTests {
         )
         let auth = HookAuthorization.project(result: result, cwd: workspace)
         #expect(auth == .ask)
-        #expect(auth.shouldRecordPending)
         #expect(auth.shouldMintUnlock)
     }
 
@@ -122,7 +119,6 @@ struct HookAuthorizationTests {
         let auth = HookAuthorization.project(result: result, cwd: workspace)
         #expect(auth == .denyPinned)
         #expect(auth.shouldMintUnlock == false)
-        #expect(auth.shouldRecordPending == false)
         #expect(auth.verdict == .deny)
     }
 
@@ -144,6 +140,5 @@ struct HookAuthorizationTests {
         let auth = HookAuthorization.project(result: result, cwd: workspace)
         #expect(auth == .denyPinned)
         #expect(auth.shouldMintUnlock == false)
-        #expect(auth.shouldRecordPending == false)
     }
 }

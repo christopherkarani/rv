@@ -1,4 +1,5 @@
 import Foundation
+import RVSecrets
 
 /// One model provider Pi can use on an API key rv holds: rv's provider
 /// profile, Pi's own provider id and the variable Pi reads the key from.

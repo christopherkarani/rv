@@ -3,6 +3,7 @@ import RVDomain
 import RVIPC
 import RVIsolation
 import RVPresentation
+import RVSecrets
 
 /// A found key rv can keep with no flags: it has a value and rv knows the
 /// one host it may be sent to.

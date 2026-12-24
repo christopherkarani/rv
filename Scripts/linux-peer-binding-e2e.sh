@@ -18,7 +18,8 @@
 #              allowlist is checked too)
 #   container  the suite in a default Docker container (seccomp, no caps)
 #
-# Needs root and a built test bundle (swift build --build-tests). With no
+# Needs root and two built test bundles (swift build --build-tests, or
+# --target RVIsolationTests-test-runner and RVMCPTests-test-runner). With no
 # arguments it runs every regime this host supports and names the ones it
 # skipped; RV_LINUX_PEER_STRICT=1 makes an unsupported regime a failure
 # (CI on a real VM sets it).
@@ -41,7 +42,9 @@ command -v swift >/dev/null || die "swift is not on PATH"
 # `swift test` with a wall-clock bound: a hung child must fail, not stall
 # CI. Every run goes through require-tests-ran.sh, which fails a filter
 # that matched nothing.
-SWIFT_TEST=(timeout 600 swift test --skip-build --only-use-versions-from-resolved-file --filter)
+# Each names its bundle, so the others need not be built.
+SWIFT_TEST=(timeout 600 swift test --skip-build --only-use-versions-from-resolved-file --test-product RVIsolationTests --filter)
+MCP_TEST=(timeout 600 swift test --skip-build --only-use-versions-from-resolved-file --test-product RVMCPTests --filter)
 RAN="$ROOT/Scripts/require-tests-ran.sh"
 
 unsupported() {
@@ -57,7 +60,7 @@ regime_mount() {
   log "regime $name: /proc mounted with $options"
   RV_PROC_REGIME="$name" "$RAN" --no-skips 1 unshare --mount --propagation private -- sh -c "
     mount -t proc -o '$options' proc /proc &&
-    exec timeout 600 swift test --skip-build --only-use-versions-from-resolved-file --filter '$test'"
+    exec timeout 600 swift test --skip-build --only-use-versions-from-resolved-file --test-product RVIsolationTests --filter '$test'"
 }
 
 regime_foreign() {
@@ -125,7 +128,7 @@ regime_yama() {
     "$RAN" --suites 2 20 "${SWIFT_TEST[@]}" "$SUITES"
     # The MCP sandbox's connector copies a descriptor from the server,
     # which this setting forbids: a server with an allowlist is refused.
-    "$RAN" --no-skips 1 "${SWIFT_TEST[@]}" whereTheHostForbidsTheConnectorAServerWithAnAllowlistIsNotStarted
+    "$RAN" --no-skips 1 "${MCP_TEST[@]}" whereTheHostForbidsTheConnectorAServerWithAnAllowlistIsNotStarted
   else
     echo "$before" >"$knob"
     log "regime yama: ptrace_scope=3 not run (set RV_YAMA_IRREVERSIBLE=1; it cannot be undone)"
@@ -168,7 +171,7 @@ regime_container() {
         sleep 30
       done
       git config --global --add safe.directory '$ROOT'
-      timeout 900 swift test --skip-build --only-use-versions-from-resolved-file --filter '$SUITES|GatewayPeerBindingTests'"
+      timeout 900 swift test --skip-build --only-use-versions-from-resolved-file --test-product RVIsolationTests --filter '$SUITES|GatewayPeerBindingTests'"
 }
 
 skipped=()

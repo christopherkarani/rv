@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Piece 3.5 end to end, through the launch wiring (`BoxAgentLaunchStaging`):
 /// the lease a box takes for Codex (ChatGPT sign-in) and Antigravity (Claude

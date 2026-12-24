@@ -12,6 +12,7 @@ import RVPolicy
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 @Suite("rv audit forward")
 struct AuditForwardTests {

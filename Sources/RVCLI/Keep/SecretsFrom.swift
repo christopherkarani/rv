@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 
 /// `rv secrets set NAME --from <ref>` (v6, "Any vault, one flag"): define
 /// a secret whose value stays in a vault. rv reads it once to check it

@@ -407,8 +407,16 @@ jobs:
           bin="$(Scripts/install-official-swift-linux.sh --print-bin)"
           echo "$bin" >> "$GITHUB_PATH"
 
-      - name: Build tests
-        run: swift build --build-tests
+      # The programs, and the two test bundles this job runs. The other
+      # twenty-odd are the `swift test` job's, which builds and runs them all;
+      # building them here too was more than half of this job's compile. A run
+      # below therefore names its bundle (`--test-product`): without it,
+      # `swift test --skip-build` fails on the first bundle that is not there.
+      - name: Build the programs and two test bundles
+        run: |
+          swift build
+          swift build --target RVIsolationTests-test-runner
+          swift build --target RVMCPTests-test-runner
 
       - name: Host facts
         run: |
@@ -433,7 +441,7 @@ jobs:
         run: |
           Scripts/require-tests-ran.sh --self-test
           Scripts/require-tests-ran.sh --no-skips 2 timeout 900 swift test --skip-build \
-            --filter 'aNodeServerStartedWithNpxRunsInTheCage|aPythonServerRunsInTheCage'
+            --test-product RVMCPTests --filter 'aNodeServerStartedWithNpxRunsInTheCage|aPythonServerRunsInTheCage'
 
       # Root runs the built bundle from the runner's checkout; HOME=/root
       # keeps it away from the runner's configuration. SwiftPM's lock files
@@ -448,6 +456,7 @@ jobs:
           sudo find /tmp -maxdepth 1 -name '*.build*.lock' -delete
           sudo env "PATH=$PATH" HOME=/root RV_LINUX_PEER_STRICT=1 \
             Scripts/require-tests-ran.sh --suites 6 95 timeout 900 swift test --skip-build \
+            --test-product RVIsolationTests \
             --filter 'ProcFS|GatewayPeerBindingTests|SecretGatewayLinuxPeerTests|SecretGatewayLinuxAttackTests'
 
       # The two tests that need root, by name and with no skip allowed;
@@ -455,12 +464,16 @@ jobs:
       - name: MCP sandbox and rv run as root
         if: ${{ !cancelled() }}
         run: |
-          sudo env "PATH=$PATH" HOME=/root \
-            Scripts/require-tests-ran.sh --no-skips 2 timeout 900 swift test --skip-build \
-            --filter 'aSetuidBinaryGivesTheServerNoPrivileges|aLauncherStartedByPidOneStopsAndRuns'
-          sudo env "PATH=$PATH" HOME=/root \
-            Scripts/require-tests-ran.sh --suites 3 70 timeout 900 swift test --skip-build \
-            --filter 'MCPLinuxSandboxTests|MCPLinuxCageTests|SecretRunLaunchTests'
+          run() { # require-tests-ran arguments, then --, bundle, filter
+            local want=()
+            while [[ "$1" != -- ]]; do want+=("$1"); shift; done
+            sudo env "PATH=$PATH" HOME=/root Scripts/require-tests-ran.sh "${want[@]}" \
+              timeout 900 swift test --skip-build --test-product "$2" --filter "$3"
+          }
+          run --no-skips 1 -- RVMCPTests aSetuidBinaryGivesTheServerNoPrivileges
+          run --no-skips 1 -- RVIsolationTests aLauncherStartedByPidOneStopsAndRuns
+          run --suites 2 32 -- RVMCPTests 'MCPLinuxSandboxTests|MCPLinuxCageTests'
+          run --suites 1 38 -- RVIsolationTests SecretRunLaunchTests
 
       # rv run with a real HTTPS request: a throwaway account, a TLS
       # upstream on localhost, a private mount namespace for its CA.
@@ -533,13 +546,11 @@ jobs:
             Scripts/linux-peer-binding-e2e.sh
 
       # Main only. The root steps leave root-owned files in .build; hand
-      # them back to the runner so the cache can read them. .build/top is
-      # the throwaway test-owner-presence rvd.
+      # them back to the runner so the cache can read them. .build/top, the
+      # guard step's rvd, is saved too, so a PR does not compile it from nothing.
       - name: Own .build again (main)
         if: ${{ !cancelled() && github.event_name == 'push' }}
-        run: |
-          sudo chown -R "$(id -u):$(id -g)" .build
-          rm -rf .build/top
+        run: sudo chown -R "$(id -u):$(id -g)" .build
 
       - name: Record file times of the built sources (main)
         if: ${{ !cancelled() && github.event_name == 'push' }}

@@ -7,6 +7,7 @@ import Foundation
 import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
+@testable import RVSecrets
 
 /// The capability `rv run` asks before it launches a runtime with brokered
 /// secrets: the probe must be true on both hosts' real kernels, and false

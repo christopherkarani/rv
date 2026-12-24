@@ -5,6 +5,7 @@ import RVPolicy
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// `rv mcp` where rv's key is a file any same-user process can read
 /// (Linux): trust, serve and approve refuse with the platform wording.

@@ -7,7 +7,7 @@ on:
     paths:
       - "Fuzz/**"
       - "Sources/rv-c/**"
-      - "Sources/RVIsolation/SecretGateway*.swift"
+      - "Sources/RVSecrets/SecretGateway*.swift"
       - "Sources/RVIsolationCore/ProcFS*.swift"
       - "Sources/RVIsolation/EgressProxy.swift"
       - "Sources/RVIsolation/EgressAdmission.swift"

@@ -93,12 +93,8 @@ public enum HookAuthorization: Sendable, Equatable {
         self == .ask
     }
 
-    public var shouldRecordPending: Bool {
-        self == .ask
-    }
-
-    /// Decides authorization only. `shouldRecordPending` and
-    /// `shouldMintUnlock` drive transport. Callers must not branch on
+    /// Decides authorization only. `shouldMintUnlock` drives
+    /// transport. Callers must not branch on
     /// anything else.
     public static func project(
         result: EvaluationResult,

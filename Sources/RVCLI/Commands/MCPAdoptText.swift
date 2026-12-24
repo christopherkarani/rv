@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVMCP
+import RVSecrets
 import RVTheme
 
 /// The words of `rv mcp add` and `rv mcp remove`, from the MCP gateway page

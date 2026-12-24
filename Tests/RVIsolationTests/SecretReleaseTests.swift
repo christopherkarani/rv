@@ -4,6 +4,7 @@ import RVPolicy
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 @Suite("Secret release")
 struct SecretReleaseTests {

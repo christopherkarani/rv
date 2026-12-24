@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 #if os(macOS)
 /// L2: a real Seatbelt cage reaches the secret gateway over loopback. The

@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVSecrets
 
 /// The micro-VM half of box home staging (plan piece 3.5 in the VM): the
 /// same `BoxAgentLaunchPlan` the cage writes into its private home, staged
