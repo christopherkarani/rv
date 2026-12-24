@@ -422,7 +422,8 @@ def by_text(net: Counter) -> Counter:
 
 
 def content_slice(m: Mutant, n: int) -> int:
-    key = "\0".join((m.file, m.operator, m.original, m.mutated))
+    # Without the file: `on_main` matches a moved guard by its text alone.
+    key = "\0".join((m.operator, m.original, m.mutated))
     return int(hashlib.sha1(key.encode()).hexdigest(), 16) % n
 
 
