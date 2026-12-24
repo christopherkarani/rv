@@ -218,7 +218,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / linux root e2e",
+        "ci": "pr / swift test",
         "timeout": 600
       }
     },
@@ -502,7 +502,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / linux root e2e"
+        "ci": "pr / swift test"
       }
     },
     {
@@ -552,7 +552,7 @@
           "linux",
           "macos"
         ],
-        "ci": "pr / linux root e2e"
+        "ci": "pr / swift test"
       }
     },
     {
@@ -579,7 +579,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / linux root e2e"
+        "ci": "pr / swift test"
       }
     },
     {
@@ -609,7 +609,7 @@
         "platforms": [
           "linux"
         ],
-        "ci": "pr / linux root e2e"
+        "ci": "pr / swift test"
       },
       "allowed_gaps": [
         {

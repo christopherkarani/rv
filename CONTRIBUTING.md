@@ -114,7 +114,7 @@ write the change. A skipped check counts as a failure.
 - Required checks: `preflight`, `swift test`, `linux root e2e` and
   `macos essentials`. Everything else (fuzz, SDK, macos full) informs but
   does not block a merge.
-- `linux root e2e` ends with six real agents (Claude Code, Codex, Hermes,
+- `swift test (isolation)` ends with six real agents (Claude Code, Codex, Hermes,
   OpenClaw, Pi, OpenCode) against the rv it built, with a stand-in for the
   model: no account, no key ([`Scripts/real-agents-proof.py`](Scripts/real-agents-proof.py),
   `AGENT-01`). Their versions are pinned there.
