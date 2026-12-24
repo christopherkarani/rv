@@ -36,8 +36,7 @@ struct Try: AsyncParsableCommand {
         let probe = ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false)
         let environment = CLIProcess.environment()
         let home = CLIProcess.home()
-        let guardMode = (try? await BlockingIO.run { TryDemo.claudeGuardMode(home: home, environment: environment) })
-            ?? .enforce
+        let guardMode = await BlockingIO.run { TryDemo.claudeGuardMode(home: home, environment: environment) }
         let options = TryDemo.Options(
             tempRoot: TryDemo.tempRoot(environment: environment),
             environment: environment,

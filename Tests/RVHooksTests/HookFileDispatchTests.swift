@@ -125,3 +125,58 @@ private final class EvaluateProbe: Sendable {
     #expect(wire.exitCode == 0)
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
 }
+
+// MARK: - One call, several files
+
+private func patchOf(_ files: String) -> String {
+    #"{"hook_event_name":"PreToolUse","tool_name":"apply_patch","cwd":"/w","tool_input":{"command":"\#(files)"}}"#
+}
+
+private func codexWire(_ stdin: String, _ probe: EvaluateProbe) async -> HookWire {
+    await hookWire(
+        host: .codex,
+        stdin: stdin,
+        world: hookWorld(
+            evaluate: { command, cwd in probe.evaluate(command, cwd) },
+            evaluateFile: { action, cwd in probe.evaluateFile(action, cwd) }
+        )
+    )
+}
+
+@Test func hookDispatch_aPatchRunsOnlyWhenEveryFileMay() async {
+    let probe = EvaluateProbe()
+    let wire = await codexWire(patchOf(#"*** Update File: a.py\n*** Add File: b.py\n*** Delete File: c.py"#), probe)
+    #expect(probe.files == ["a.py", "b.py", "c.py"])
+    #expect(probe.commands.isEmpty)
+    #expect(wire.exitCode == 0)
+    #expect(wire.stdout.isEmpty)
+}
+
+@Test func hookDispatch_theFirstFileThatStopsAnswersForThePatch() async {
+    let probe = EvaluateProbe()
+    let wire = await codexWire(patchOf(#"*** Update File: a.py\n*** Update File: .env\n*** Add File: c.py"#), probe)
+    #expect(probe.files == ["a.py", ".env"])
+    #expect(wire.exitCode == 2)
+    #expect(wire.stdout.contains("\"decision\":\"block\""))
+    #expect(wire.stdout.contains(".env"))
+}
+
+@Test func hookDispatch_aPatchThatNamesNoFileIsStopped() async {
+    let probe = EvaluateProbe()
+    let wire = await codexWire(patchOf(#"*** Begin Patch\n*** End Patch"#), probe)
+    #expect(probe.files.isEmpty)
+    #expect(wire.exitCode == 2)
+    #expect(wire.stdout.contains("the request named no file"))
+}
+
+/// Without an answer for a file, the whole call stops.
+@Test func hookDispatch_aPatchStopsWhenAFileCannotBeJudged() async {
+    let probe = EvaluateProbe()
+    let wire = await hookWire(
+        host: .codex,
+        stdin: patchOf(#"*** Update File: a.py\n*** Update File: b.py"#),
+        world: hookWorld { command, cwd in probe.evaluate(command, cwd) }
+    )
+    #expect(wire.exitCode == 2)
+    #expect(wire.stdout.contains(indeterminateStopWhy(.corePacksUnavailable)))
+}

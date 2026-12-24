@@ -60,6 +60,65 @@ func parseIconv(_ args: [String]) -> ParsedFilesystemCommand? {
     parseIconv(Argv(program: "iconv", args: args))
 }
 
+/// `sort -o file`: often the file it sorts, written over in place. Without
+/// `-o` it only prints.
+func parseSort(_ argv: Argv) -> ParsedFilesystemCommand? {
+    writerParsed(
+        operation: .overwrite,
+        paths: extractOutputValues(
+            argv.args,
+            shorts: ["o"],
+            longs: ["output"],
+            skipShorts: ["k", "t", "S", "T"],
+            skipLongs: [
+                "key", "field-separator", "buffer-size", "temporary-directory", "batch-size", "parallel",
+                "compress-program", "random-source", "files0-from",
+            ]))
+}
+
+/// `shuf -o file`: often the file it shuffles.
+func parseShuf(_ argv: Argv) -> ParsedFilesystemCommand? {
+    writerParsed(
+        operation: .overwrite,
+        paths: extractOutputValues(
+            argv.args, shorts: ["o"], longs: ["output"], skipShorts: ["n", "i"],
+            skipLongs: ["head-count", "input-range", "random-source"]))
+}
+
+/// `sponge file` takes in all its input, then writes over `file`.
+func parseSponge(_ argv: Argv) -> ParsedFilesystemCommand? {
+    writerParsed(operation: .overwrite, paths: argv.args.filter { $0.hasPrefix("-") == false })
+}
+
+/// `patch [original [patchfile]]` writes the file it names. With none it
+/// writes the ones the patch names, anywhere under the cwd or `-d dir`:
+/// that folder is claimed, as for `tar -x`. With `-o file` it writes there
+/// instead, and a dry run writes nothing.
+func parsePatch(_ argv: Argv) -> ParsedFilesystemCommand? {
+    let scan = scanWriterArgs(
+        argv.args,
+        valueShorts: ["B", "d", "D", "F", "g", "i", "o", "p", "r", "V", "x", "Y", "z"],
+        valueLongs: [
+            "prefix", "directory", "ifdef", "fuzz", "get", "input", "output", "strip", "reject-file",
+            "reject-format", "read-only", "version-control", "debug", "basename-prefix", "suffix", "quoting-style",
+        ],
+        bareShorts: ["b", "c", "C", "e", "E", "f", "l", "n", "N", "R", "s", "t", "T", "u", "v", "Z"],
+        bareLongs: [
+            "backup", "backup-if-mismatch", "context", "binary", "batch", "check", "dry-run", "ed",
+            "remove-empty-files", "follow-symlinks", "force", "forward", "ignore-whitespace", "merge", "normal",
+            "posix", "quiet", "reverse", "set-time", "set-utc", "silent", "unified", "verbose",
+        ])
+    guard scan.failed == false, scan.sawHelp == false, scan.bareShortHits.contains("C") == false,
+        scan.bareLongHits.isDisjoint(with: ["check", "dry-run"])
+    else { return nil }
+    let folder = (scan.flagValues["d"] ?? scan.flagValues["directory"])?.last ?? "."
+    let output = scan.flagValues["o"] ?? scan.flagValues["output"]
+    let written = (output ?? Array(scan.operands.prefix(1))).filter { $0 != "-" }
+        .map { folder == "." || $0.hasPrefix("/") || $0.hasPrefix("~") ? $0 : folder + "/" + $0 }
+    let namesNoFile = output == nil && scan.operands.isEmpty
+    return writerParsed(operation: .overwrite, paths: (namesNoFile ? [folder] : []) + written + scan.candidates)
+}
+
 private let splitValueShorts: Set<Character> = ["a", "b", "C", "l", "n", "t"]
 
 private let splitValueLongs: Set<String> = [

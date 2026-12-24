@@ -190,6 +190,37 @@
       }
     },
     {
+      "id": "AGENT-01",
+      "tier": "T1",
+      "promise": "Claude Code, Codex, Hermes, OpenClaw, Pi and OpenCode, each the real program after a plain rv setup: ordinary commands run; a delete outside the project, a printed key and a write to rv's settings by the agent's own file tool are stopped and the model hears why; rv undo gives back a deleted folder; and with the hook switched off rv doctor says so",
+      "artifact": "Mission-critical areas review (artifact MR2fU5G7rXwjSk9F5AcQCF), finding 11",
+      "paths": [
+        "Sources/rv-c/**",
+        "Sources/rv/**",
+        "Sources/rvd/**",
+        "Sources/rv-hook-local/**",
+        "Sources/RVHooks/**",
+        "Sources/RVService/**",
+        "Sources/RVCLI/Setup/**",
+        "Sources/RVCLI/Doctor/**",
+        "Scripts/real-agents-proof.py",
+        "Scripts/stand_in_model.py",
+        "Scripts/proof_home.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/real-agents-proof.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / linux root e2e",
+        "timeout": 600
+      }
+    },
+    {
       "id": "KEYS-01",
       "tier": "T2",
       "promise": "rv secrets add / import / use work end to end and a secret's value never shows in output",
@@ -409,13 +440,29 @@
     {
       "id": "UNDO-01",
       "tier": "T2",
-      "promise": "rv undo puts back a folder the agent deleted and a branch it reset",
+      "promise": "rv undo puts back what an agent's command took: a folder it deleted, files it overwrote or emptied, uncommitted work it reset away, a branch it deleted",
       "artifact": "UX v3 everyday magic",
       "paths": [
-        "Sources/RVUndo/**"
+        "Sources/RVUndo/**",
+        "Sources/RVEngine/ReadCommandLosses.swift",
+        "Sources/RVDomain/CommandLosses.swift",
+        "Sources/RVService/UndoHookPoint.swift",
+        "Sources/RVService/CommandCopies.swift",
+        "Sources/RVCLI/Commands/Undo*",
+        "Scripts/undo-proof.py",
+        "Scripts/proof_home.py"
       ],
-      "proof": null,
-      "unproved_because": "no real-binary proof yet; unit tests only"
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/undo-proof.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / linux root e2e"
+      }
     },
     {
       "id": "BOX-04",
@@ -463,7 +510,8 @@
         "platforms": [
           "linux",
           "macos"
-        ]
+        ],
+        "ci": "pr / linux root e2e"
       }
     },
     {
@@ -476,10 +524,22 @@
         "Sources/RVService/HookProofNonce.swift",
         "Sources/RVService/WiredAgentsRecord.swift",
         "Sources/RVHooks/HookProofWire.swift",
-        "Sources/RVCLI/Doctor/DoctorProof.swift"
+        "Sources/RVCLI/Doctor/DoctorProof.swift",
+        "Scripts/doctor-proof.py",
+        "Scripts/proof_home.py"
       ],
-      "proof": null,
-      "unproved_because": "no real-binary proof script yet; unit proof: HookProofTests, HookProofWireTests, DoctorProofTests, DoctorGlanceProofTests"
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/doctor-proof.py",
+          "prove",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / linux root e2e"
+      }
     },
     {
       "id": "DOCTOR-05",
@@ -494,10 +554,36 @@
         "Sources/RVService/DoctorHistoryLog.swift",
         "Sources/RVDomain/DoctorHistoryEvent.swift",
         "Sources/RVPresentation/DoctorHistoryStory.swift",
-        "Sources/RVTUI/DoctorHistoryRenderer.swift"
+        "Sources/RVTUI/DoctorHistoryRenderer.swift",
+        "Scripts/doctor-proof.py",
+        "Scripts/proof_home.py"
       ],
-      "proof": null,
-      "unproved_because": "no real-binary proof script yet, and the launchd agent and notification are unverified on macOS; unit proof: KeeperPlanTests, KeeperHistoryTests, KeeperRunTests, DoctorHistoryLogTests, DoctorHistoryStoryTests, DoctorHistoryRendererTests"
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/doctor-proof.py",
+          "heal",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / linux root e2e"
+      },
+      "allowed_gaps": [
+        {
+          "check": "a stopped rvd is started again",
+          "why": "rv restarts rvd only in the home the account logs in to, never in a throwaway one. KeeperTests cover it (aDownRvdIsRestartedOnceAndAHookThatFailsItsProofWaits)"
+        },
+        {
+          "check": "launchd or systemd runs the keeper",
+          "why": "needs a login session of its own. KeeperTests cover the files that start it (theLaunchAgentWatchesWiredAgentsSettingsHourly, linuxGetsAPathAndATimerUnit); nobody has watched one fire"
+        },
+        {
+          "check": "the notification on a Mac",
+          "why": "needs a Mac with a person at it. KeeperTests cover when one is due and what it says (aNeedIsAskedAtMostOncePerDay, theNotificationIsEscapedForAppleScript)"
+        }
+      ]
     }
   ],
   "unledgered": {

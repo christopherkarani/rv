@@ -124,13 +124,44 @@ public struct HookProver: Sendable {
     }
 }
 
+/// One question to a program the person installed, on its own command line:
+/// `claude doctor`, `codex app-server`.
+public struct ProgramQuestion: Sendable {
+    /// The program's absolute path, then its arguments.
+    public var argv: [String]
+    public var input: String
+    /// Whether what the program printed so far holds the answer. Its input
+    /// stays open until then: `codex app-server` stops at end of input and
+    /// drops what it has not answered. Nil: input ends after `input`.
+    public var answered: (@Sendable (String) -> Bool)?
+
+    public init(argv: [String], input: String = "", answered: (@Sendable (String) -> Bool)? = nil) {
+        self.argv = argv
+        self.input = input
+        self.answered = answered
+    }
+}
+
+extension HookProver {
+    /// Asks `question` the way a hook is run: in its own process group, both
+    /// pipes read, killed with everything it started at `deadline`. Blocking.
+    public static func ask(
+        _ question: ProgramQuestion, environment: [String: String], deadline: ContinuousClock.Instant
+    ) -> Run {
+        HookProofProcess.run(
+            argv: question.argv, environment: environment, stdin: question.input, answered: question.answered,
+            deadline: deadline)
+    }
+}
+
 /// One hook process: spawn in a new process group, feed stdin, read both
 /// pipes until exit or the deadline, then kill the group. Blocking.
 enum HookProofProcess {
     static let outputLimit = 256 * 1024
 
     static func run(
-        argv: [String], environment: [String: String], stdin: String, deadline: ContinuousClock.Instant
+        argv: [String], environment: [String: String], stdin: String, answered: ((String) -> Bool)? = nil,
+        deadline: ContinuousClock.Instant
     ) -> HookProver.Run {
         guard argv.isEmpty == false, argv[0].hasPrefix("/") else { return HookProver.Run(end: .failedToStart) }
         spawnLock.lock()
@@ -173,11 +204,21 @@ enum HookProofProcess {
         unsafe posix_spawn_file_actions_adddup2(&actions, output[1], 1)
         unsafe posix_spawn_file_actions_adddup2(&actions, errors[1], 2)
         unsafe posix_spawnattr_setpgroup(&attributes, 0)
+        // Nothing blocked or ignored, as an agent starts it. On Linux rv's
+        // worker threads block every signal, and a shell that inherits a
+        // blocked SIGCHLD never returns from `wait`.
+        // unsafe: `&` passes pointers to locals (`blocked`, `defaulted`, `attributes`) that outlive each call.
+        var blocked = sigset_t(), defaulted = sigset_t()
+        unsafe sigemptyset(&blocked)
+        unsafe sigemptyset(&defaulted)
+        for number in [SIGCHLD, SIGPIPE, SIGINT, SIGTERM, SIGHUP, SIGQUIT] { unsafe sigaddset(&defaulted, number) }
+        unsafe posix_spawnattr_setsigmask(&attributes, &blocked)
+        unsafe posix_spawnattr_setsigdefault(&attributes, &defaulted)
+        var flags = Int32(POSIX_SPAWN_SETPGROUP) | Int32(POSIX_SPAWN_SETSIGMASK) | Int32(POSIX_SPAWN_SETSIGDEF)
         #if canImport(Darwin)
-        unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        #else
-        unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+        flags |= Int32(POSIX_SPAWN_CLOEXEC_DEFAULT)
         #endif
+        unsafe posix_spawnattr_setflags(&attributes, Int16(flags))
         let cArgs = unsafe argv.map { unsafe strdup($0) } + [nil]
         let cEnv = unsafe environment.map { unsafe strdup("\($0.key)=\($0.value)") } + [nil]
         defer {
@@ -207,7 +248,8 @@ enum HookProofProcess {
             if count <= 0 { break }
             written += count
         }
-        close(input[1])
+        var inputOpen = answered != nil
+        if inputOpen == false { close(input[1]) }
 
         var out: [UInt8] = [], err: [UInt8] = []
         var open: [Int32] = [output[0], errors[0]]
@@ -232,12 +274,17 @@ enum HookProofProcess {
                     open.removeAll { $0 == entry.fd }
                 } else if entry.fd == output[0] {
                     if out.count < outputLimit { out += buffer[0..<count] }
+                    if inputOpen, answered?(String(decoding: out, as: UTF8.self)) == true {
+                        close(input[1])
+                        inputOpen = false
+                    }
                 } else if err.count < outputLimit {
                     err += buffer[0..<count]
                 }
             }
         }
         for fd in open { close(fd) }
+        if inputOpen { close(input[1]) }
         var status: Int32 = 0
         if timedOut {
             kill(-pid, SIGKILL)
@@ -269,23 +316,36 @@ enum HookProofProcess {
         return HookProver.Run(stdout: stdout, stderr: stderr, end: .exited((status >> 8) & 0xff))
     }
 
-    /// Held from pipe creation to spawn, so no other proof's child is
-    /// spawned between a `pipe` and its `FD_CLOEXEC` (Glibc's Swift module
-    /// has no `pipe2`).
+    /// Held from pipe creation to spawn, so on a Mac, which has no `pipe2`,
+    /// no other proof's child is spawned between a `pipe` and its
+    /// `FD_CLOEXEC`.
     private static let spawnLock = NSLock()
 
     private static func closeOnExecPipe(_ fds: inout [Int32]) -> Bool {
         // pipe(2) writes two descriptors; a shorter array would overflow.
         guard fds.count == 2 else { return false }
-        // unsafe: `&fds` hands pipe(2) the array's storage for the call; the guard above makes it hold the two
-        // Int32s pipe writes.
+        // unsafe: `&fds` hands the call the array's storage; the guard above makes it hold the two Int32s it
+        // writes.
+        #if canImport(Glibc)
+        // In one step: a program something else in rvd starts in between
+        // would keep the pipe open, and the answer would never end.
+        return unsafe systemPipe2(&fds, Int32(O_CLOEXEC)) == 0
+        #else
         guard unsafe pipe(&fds) == 0 else { return false }
         _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
         _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
         return true
+        #endif
     }
 
     private static func closeAll(_ fds: [Int32]) {
         for fd in fds where fd >= 0 { close(fd) }
     }
 }
+
+#if canImport(Glibc)
+/// glibc's `pipe2`, which the Glibc module does not export (it is declared
+/// only under `_GNU_SOURCE`).
+@_silgen_name("pipe2")
+private func systemPipe2(_ fds: UnsafeMutablePointer<Int32>, _ flags: Int32) -> Int32
+#endif

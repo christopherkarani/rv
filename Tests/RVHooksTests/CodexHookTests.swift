@@ -86,8 +86,28 @@ func codexDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(command.rawValue == expected)
 }
 
-@Test func codexDecode_nonBashIsForeign() throws {
+@Test func codexDecode_otherToolsAreForeign() throws {
     #expect(codec.decode(try codexFixture("allow-non-shell-read.json")) == .foreign)
+}
+
+/// The patch as Codex 0.180.0 sends it: the text is the tool's `command`.
+@Test func codexDecode_readsEveryFileAPatchNames() {
+    let stdin = """
+    {"hook_event_name":"PreToolUse","tool_name":"apply_patch","cwd":"/w","session_id":"s1","turn_id":"t1",\
+    "tool_input":{"command":"*** Begin Patch\\n*** Update File: src/a.py\\n@@\\n-x\\n+y\\n*** Add File: b.txt\\n+z\\n*** End Patch"}}
+    """
+    #expect(filesDecoded(codec.decode(stdin)) == ["codex /w s1 Edit src/a.py", "codex /w s1 Write b.txt"])
+    let input = #"{"tool_name":"apply_patch","tool_input":{"input":"*** Delete File: c.txt"}}"#
+    #expect(filesDecoded(codec.decode(input)) == ["codex - - Write c.txt"])
+}
+
+@Test func codexDecode_aPatchWithoutAFileIsMalformed() {
+    for input in [#"{}"#, #"{"command":""}"#, #"{"command":"*** Begin Patch\n*** End Patch"}"#] {
+        let stdin = #"{"hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":\#(input)}"#
+        #expect(codec.decode(stdin) == .malformed(.missingFile), "\(input)")
+    }
+    #expect(codec.decode(#"{"tool_name":"apply_patch","tool_input":{"command":["*** Add File: x"]}}"#)
+        == .malformed(.unreadable))
 }
 
 @Test func codexDecode_nonPreToolUseIsForeign() {

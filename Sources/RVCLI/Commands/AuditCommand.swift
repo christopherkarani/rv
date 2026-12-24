@@ -113,6 +113,12 @@ enum AuditVerifyRun {
         if report.unchained > 0 {
             text += "  the first \(report.unchained) line\(report.unchained == 1 ? "" : "s") predate the chain and are not covered\n"
         }
+        if report.cutShort.isEmpty == false {
+            let one = report.cutShort.count == 1
+            text += "  line\(one ? "" : "s") \(report.cutShort.map(String.init).joined(separator: ", ")) "
+                + "\(one ? "stops" : "stop") before the end: the disk was full, rv was ended while writing, "
+                + "or the end of the file was cut off there. \(one ? "Its record is" : "Their records are") lost\n"
+        }
         return text
     }
 }

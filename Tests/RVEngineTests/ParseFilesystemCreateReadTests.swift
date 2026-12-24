@@ -45,16 +45,24 @@ struct ParseFilesystemCreateReadTests {
         #expect(parseChmod(["755"]) == nil)
         #expect(parseChmod(["file"]) == nil)
         #expect(parseChmod(["888", "file"]) == nil)
-        #expect(parseChmod(["12", "file"]) == nil)
+        #expect(parseChmod(["12345", "file"]) == nil)
         #expect(parseChmod(["--", "not-a-mode"]) == nil)
         #expect(parseChmod(["--", "nota", "file"]) == nil)
         #expect(parseChmod([]) == nil)
         #expect(isChmodMode("755"))
         #expect(isChmodMode("0755"))
         #expect(isChmodMode("a-w"))
-        #expect(isChmodMode("75") == false)
         #expect(isChmodMode("12345") == false)
         #expect(isChmodMode("file") == false)
+    }
+
+    @Test("chmod takes a mode of any length, and one that takes a right away", arguments: [
+        (["0", "x"], "0"), (["75", "x"], "75"), (["00644", "x"], "00644"), (["-w", "x"], "-w"), (["-rwx", "x"], "-rwx"),
+        (["-R", "-x", "x"], "-x"),
+    ])
+    func chmod_shortAndTakingModes(args: [String], mode: String) {
+        #expect(parseChmod(args)?.mode == mode)
+        #expect(parseChmod(args)?.paths == ["x"])
     }
 
     @Test func touch_modeledFlagsAndValueOptions() {

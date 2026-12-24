@@ -444,7 +444,7 @@ test("V2 host: file tools ask rv per path; other tools are not asked", async () 
     ["write", { path: "src/a.ts" }],
     ["edit", { path: "/tmp/ws/b.ts" }],
     ["read", { path: "README.md" }],
-    ["grep", { path: "src", include: "*.env" }],
+    ["grep", { path: "src", include: "*.env", pattern: "TODO" }],
     ["glob", { pattern: "**/.env*" }],
     ["write", { path: "new.txt" }],
     ["edit", { path: "old.txt" }],

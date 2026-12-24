@@ -33,6 +33,23 @@ public enum UndoSkip: Error, Sendable, Equatable {
     /// one, or `submodule.recurse`.
     case notCovered(String)
 
+    /// The note for `path` when it goes without a copy so that the rest can
+    /// have one. Nil when what went wrong is not its size.
+    func leavingOut(_ path: String) -> String? {
+        switch self {
+        case .tooBig:
+            "Not copied: \(path) is too big (one copy holds up to \(UndoSize.words(UndoLimits.maxBytes)))."
+        case .tooManyFiles(let count):
+            "Not copied: \(path) holds too many files (one copy holds up to \(count))."
+        case .tooDeep(let levels):
+            "Not copied: \(path) is nested too deeply (over \(levels) levels)."
+        case .outOfTime, .lowDisk, .outsideRepository, .wholeRepository, .secret, .notInRepository, .missing,
+            .unmergedFiles, .unsafeRepository, .hardLinked, .gitUnavailable, .gitFailed, .io, .untrackedOverwrite,
+            .notCovered:
+            nil
+        }
+    }
+
     /// One plain line.
     public var note: String {
         switch self {
@@ -117,6 +134,12 @@ struct UndoBudget {
     /// True for a path (as shown: relative to the walk's root) rv's
     /// secret-path matcher names. Such an entry is never read or copied.
     var isSecret: (String) -> Bool = { _ in false }
+    /// Leave out, with no note, folders a tool fills again by itself
+    /// (`UnreadWrites.rebuilt`).
+    var skipsRebuilt = false
+    /// Leave out, with a note, a path that takes the copy over a limit,
+    /// instead of the whole copy.
+    var keepsWhatFits = false
     /// Clone regular files (APFS) instead of copying their bytes.
     var clones = false
     /// Told of each entry a copy takes, as `lstat` read it.
@@ -183,6 +206,7 @@ enum UndoTree {
         }
         var info = stat()
         guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw .io(shown, errno: errno) }
+        if budget.skipsRebuilt, isRebuilt(name, info, in: parent) { return }
         tally.entries += 1
         switch info.st_mode & S_IFMT {
         case S_IFREG:
@@ -210,6 +234,13 @@ enum UndoTree {
         try budget.check(tally)
     }
 
+    /// A folder a tool fills again by itself, `target` only where it says so.
+    private static func isRebuilt(_ name: String, _ info: stat, in parent: Int32) -> Bool {
+        guard info.st_mode & S_IFMT == S_IFDIR, UnreadWrites.rebuilt.contains(name) else { return false }
+        var tag = stat()
+        return name != "target" || fstatat(parent, name + "/CACHEDIR.TAG", &tag, AT_SYMLINK_NOFOLLOW) == 0
+    }
+
     /// Copies `name` in `source` to the same name in `destination` (a
     /// clone per regular file when the budget allows, else byte by byte),
     /// within `budget`. Secrets are left out and listed in `secrets`.
@@ -235,6 +266,7 @@ enum UndoTree {
         }
         var info = stat()
         guard fstatat(source, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw .io(shown, errno: errno) }
+        if budget.skipsRebuilt, isRebuilt(name, info, in: source) { return }
         let mode = mode_t(info.st_mode & 0o777)
         tally.entries += 1
         budget.onCopy(shown, info)
@@ -320,11 +352,7 @@ enum UndoTree {
         var copied: UInt64 = 0
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
-            let count = buffer.withUnsafeMutableBytes { read(src, $0.baseAddress, $0.count) }
-            if count < 0 {
-                if errno == EINTR { continue }
-                throw .io(shown, errno: errno)
-            }
+            let count = try fill(&buffer, from: src, shown: shown)
             if count == 0 { break }
             var written = 0
             while written < count {
@@ -343,6 +371,50 @@ enum UndoTree {
             if let deadline, ContinuousClock.now >= deadline { throw .outOfTime }
         }
         return (copied, lines)
+    }
+
+    /// Whether the files of one name in two folders hold the same bytes.
+    static func sameBytes(
+        _ name: String, in one: borrowing UndoFD, and other: borrowing UndoFD, shown: String
+    ) throws(UndoSkip) -> Bool {
+        let flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
+        let first = openat(one.raw, name, flags)
+        guard first >= 0 else { throw .io(shown, errno: errno) }
+        let left = UndoFD(first)
+        let second = openat(other.raw, name, flags)
+        // Not readable, so not known to be the same.
+        guard second >= 0 else { return false }
+        let right = UndoFD(second)
+        while true {
+            let old = try block(of: left.raw, shown: shown)
+            let new = try block(of: right.raw, shown: shown)
+            if old != new { return false }
+            if old.isEmpty { return true }
+        }
+    }
+
+    /// The next 64 KB of `file`, less only at its end.
+    private static func block(of file: Int32, shown: String) throws(UndoSkip) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: 64 * 1024)
+        var filled = 0
+        while filled < bytes.count {
+            let count = try fill(&bytes, past: filled, from: file, shown: shown)
+            if count == 0 { break }
+            filled += count
+        }
+        return Array(bytes[..<filled])
+    }
+
+    /// Reads what one `read` of `file` gives into `bytes` past `start`.
+    /// Returns how much that was, 0 at the end of the file.
+    private static func fill(
+        _ bytes: inout [UInt8], past start: Int = 0, from file: Int32, shown: String
+    ) throws(UndoSkip) -> Int {
+        while true {
+            let count = bytes.withUnsafeMutableBytes { read(file, $0.baseAddress.map { $0 + start }, $0.count - start) }
+            if count >= 0 { return count }
+            if errno != EINTR { throw .io(shown, errno: errno) }
+        }
     }
 
     static func linkTarget(_ name: String, in directory: Int32, shown: String) throws(UndoSkip) -> String {

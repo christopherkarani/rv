@@ -57,11 +57,47 @@ enum HostStopList {
         /// The whole command as the agent wrote it: an `rv` head counts as
         /// plain only when it stands unquoted there (`weakensPlainly`).
         var command: String?
+        /// The agent can type into a program it started
+        /// (`HookHost.typesIntoPrograms`): a shell left waiting stops.
+        var typesIntoPrograms = false
         var rvdPIDs: () -> Set<Int32>? = runningRVDaemonPIDs
     }
 
     /// The ruling for `result`, the verdict for `command`.
     static func ruling(_ result: EvaluationResult, command: ShellCommand, reader: Reader) -> Ruling {
+        let ruling = listRuling(result, command: command, reader: reader)
+        guard case .runs = ruling, let hidden = hiddenStop(result, command: command, reader: reader) else { return ruling }
+        return .stops(hidden)
+    }
+
+    /// The stop another verdict hid. rv looks for a write onto its own
+    /// wiring, an agent started without rv and a shell left waiting only in
+    /// a command nothing else stopped, so a stop the list lets run
+    /// (`mkdir -p /tmp/x && …`) is asked about them here. An allow already
+    /// was.
+    private static func hiddenStop(
+        _ result: EvaluationResult, command: ShellCommand, reader: Reader
+    ) -> EvaluationResult? {
+        guard result.decision != .allow else { return nil }
+        for text in [command] + (result.judgedText.map { [$0] } ?? []) {
+            let deny: Deny
+            if WiringWrites.mayHappen(
+                by: text, in: FilesystemLiveProbe.wiringContext(for: text, cwd: reader.cwd, homeDirectory: reader.home)) {
+                deny = Deny(ruleID: RVWiringPaths.ruleID, reason: RVWiringPaths.reason)
+            } else if let launch = NestedAgentLaunch.ask(text, cwd: reader.cwd, home: reader.home) {
+                deny = launch
+            } else if reader.typesIntoPrograms, WaitingShell.isOpened(by: text) {
+                deny = WaitingShellStop.deny
+            } else {
+                continue
+            }
+            return EvaluationResult(
+                outcome: .deny(deny, matched: nil), matchingView: result.matchingView, analysis: result.analysis)
+        }
+        return nil
+    }
+
+    private static func listRuling(_ result: EvaluationResult, command: ShellCommand, reader: Reader) -> Ruling {
         if let stop = stopsRV(result, command: command.rawValue, reader: reader) { return .stops(stop) }
         // A download run as code stops whatever the engine read it as: an
         // allow (`curl … | sudo sh`) too (launch item 5, `DownloadPipeStop`),

@@ -132,6 +132,14 @@ Plain `rv setup` asks you nothing. It:
   Grok, OpenCode, Pi, Hermes, OpenClaw, Antigravity and Muse. Hosts that
   are not installed are skipped. `--force` replaces a hook slot another
   tool occupies and keeps a `*.bak` copy;
+- asks Claude Code, Codex, Hermes and OpenClaw whether they run that hook,
+  because their own settings can keep it off. Hermes and OpenClaw keep a new
+  plugin off until it is turned on, so rv runs `hermes plugins enable
+  rv-guard` or `openclaw plugins enable rv-guard`. Both commands rewrite the
+  agent's settings file without its comments; rv first keeps a copy beside
+  it (`config.yaml.rv-backup-<time>`). What only you can do, such as
+  trusting the hook in Codex (`/hooks`), setup says at the end, and it does
+  not count that agent as guarded;
 - installs and starts the daemon `rvd`, which every hook asks:
   - macOS: a LaunchAgent, `dev.rv.evaluate`;
   - Linux with a systemd user manager: the user unit
@@ -256,6 +264,12 @@ like this (Linux, abridged):
 installed and rv's hook is not in its config yet. After a good setup the
 service reads as running and each installed host as wired. `rv doctor
 --json` gives the same as a JSON document for scripts.
+
+`rv doctor` also sends a test `rm -rf ~` through each agent's hook and asks
+the agent whether it runs that hook. "Codex isn't asking rv" means the hook
+works and Codex never calls it; the finding says why and what to do
+([more](troubleshooting.md#an-agent-never-asks-rv)). `rv doctor
+--details` adds when each agent last asked rv.
 
 ```bash
 rv host list

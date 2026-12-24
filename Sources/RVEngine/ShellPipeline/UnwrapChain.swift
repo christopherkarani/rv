@@ -91,8 +91,15 @@ func chainSegmentView(of command: ShellCommand) -> String {
 
 /// A chain segment after peeling its own wrappers (`sudo rm -r ~` becomes
 /// `rm -r ~`), re-split because the inner text may itself chain. Segments
-/// that do not peel cleanly come back unchanged.
+/// that do not peel cleanly, or that a wrapper runs in another folder, come
+/// back unchanged.
 func peeledSegments(_ segment: String) -> [String] {
+    let peeled = peeledSegmentsAndFolder(segment)
+    return peeled.folder == nil ? peeled.segments : [segment]
+}
+
+/// The same, with the folder a wrapper runs them in (`env -C`), as written.
+func peeledSegmentsAndFolder(_ segment: String) -> (segments: [String], folder: String?) {
     let outcome = ShellPipeline.unwrap(
         segment,
         workingDirectory: nil,
@@ -101,12 +108,10 @@ func peeledSegments(_ segment: String) -> [String] {
         layers: [],
         splitChains: false
     )
-    guard case .complete(let unwrapped) = outcome, unwrapped.layers.isEmpty == false,
-        unwrapped.workingDirectory == nil
-    else {
-        return [segment]
+    guard case .complete(let unwrapped) = outcome, unwrapped.layers.isEmpty == false else {
+        return ([segment], nil)
     }
-    return splitSegments(unwrapped.command.rawValue)
+    return (splitSegments(unwrapped.command.rawValue), unwrapped.workingDirectory?.rawValue)
 }
 
 /// `text` cut before its last chain segment when that segment feeds a

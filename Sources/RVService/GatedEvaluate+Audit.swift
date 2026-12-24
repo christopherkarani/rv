@@ -313,8 +313,8 @@ extension GatedEvaluate {
             case .overrideAudit:
                 record.drops.append(.audit)
             case .keepCopy:
-                // rvd is down: the local hook keeps its budget for the
-                // reply and keeps no copy.
+                // Last of all, once every row is written
+                // (`UndoHookPoint.keepInTime`).
                 break
             }
         }

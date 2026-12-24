@@ -142,7 +142,8 @@ func followingXargs(_ launched: [LaunchedCommand]) -> [LaunchedCommand] {
     return out
 }
 
-private func xargsPrograms(_ words: [String]) -> [[String]] {
+/// Every way to read the command `xargs` with these words runs.
+func xargsPrograms(_ words: [String]) -> [[String]] {
     guard let parsed = parseXargsOptions(words) else {
         return words.indices.filter { index in
             let word = unescapeBackslashPairs(words[index])

@@ -83,9 +83,11 @@ rv test 'git status'         # ALLOWED
 That's it. Next time your agent reaches for a destructive command, rv
 stops it and tells the agent why.
 
-> **One posture.** rv stops only what can't be taken back; the rest runs
-> and rv keeps a copy. To loosen rv for a while, `rv pause 10m` (or `30m`,
-> `1h`) asks for you and comes back on its own.
+> **One posture.** rv stops only what can't be taken back; the rest runs,
+> and rv first keeps a copy of the files it deletes or writes over
+> ([what `rv undo` keeps](docs/guides/known-limits.md#what-rv-undo-keeps)).
+> To loosen rv for a while, `rv pause 10m` (or `30m`, `1h`) asks for you and
+> comes back on its own.
 
 Requirements: macOS 15+ on Apple Silicon, or Linux (x86_64 or aarch64,
 glibc 2.35+). The installer checks the rest and tells you what's missing.
@@ -114,8 +116,7 @@ Terraform, databases, CI, payments and more. Three are on from day one:
 | `system.disk` | `dd` onto a disk, `mkfs`, `wipefs`, `diskutil eraseDisk` |
 
 Secret files such as `.env`, SSH keys and cloud credentials are guarded
-too, in shell commands and, for Claude Code, Cursor and Grok, in the
-agent's own file tools.
+too, in shell commands and in the agent's own file tools.
 
 `rv packs` lists every tool rv knows: type a tool or a command you're
 worried about, and Enter turns it on. `rv protect` shows what's on, and

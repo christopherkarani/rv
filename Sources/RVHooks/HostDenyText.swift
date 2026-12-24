@@ -92,7 +92,7 @@ public struct StopVoice: Sendable {
         guard let allowed else { return self }
         switch result.decision {
         case .deny(let deny):
-            guard let safer = saferCommand(for: deny.ruleID, command: command) else { return self }
+            guard let safer = saferCommand(for: deny, command: command) else { return self }
             return await allowed(ShellCommand(rawValue: safer), cwd) ? self : withoutSaferCommand(for: deny.ruleID)
         case .indeterminate(.selfProtection):
             guard let help = command.flatMap(selfProtectionSaferCommand) else { return self }
@@ -110,15 +110,15 @@ public struct StopVoice: Sendable {
 }
 
 extension StopVoice {
-    /// The safer command a stop of `rule` on `command` shows: one rv reads
-    /// off the command itself, else the rule's advice (pack or rv's own).
-    public func saferCommand(for rule: RuleID, command: ShellCommand?, host: HookHost? = nil) -> String? {
+    /// The safer command `deny` shows for `command`: one rv reads off the
+    /// command itself, else the rule's advice (pack or rv's own).
+    public func saferCommand(for deny: Deny, command: ShellCommand?, host: HookHost? = nil) -> String? {
         if offersDerivedSafer, let command,
-           let derived = StopFacts.read(rule: rule, preview: hookDenyCommandPreview(command), host: host)?.saferCommand
+           let derived = StopFacts.read(deny, preview: hookDenyCommandPreview(command), host: host)?.saferCommand
         {
             return derived
         }
-        return advice(rule)?.saferCommand
+        return advice(deny.ruleID)?.saferCommand
     }
 }
 
@@ -484,6 +484,12 @@ public func hookCallStopNotice(_ stop: HookCallStop, voice: StopVoice = .plain) 
         (rule, why) = ("rv.hook/unreadable", "rv couldn't read this request, so nothing ran")
     case .malformed(.missingCommand):
         (rule, why) = ("rv.hook/no-command", "the request carried no command, so nothing ran")
+    case .malformed(.missingFile):
+        // The agent's own slip: it can put it right without the owner.
+        return StopNotice(
+            subject: nil, rule: "rv.hook/no-file", why: "the request named no file, so nothing ran",
+            who: "Name the file and send it again. A patch names each file on a line of its own, such as  *** Update File: src/main.py",
+            you: "nothing to do: the agent can send it again")
     case .timedOut:
         (rule, why) = ("rv.timeout", "rv didn't answer in time, so nothing ran")
     case .readTooLong:

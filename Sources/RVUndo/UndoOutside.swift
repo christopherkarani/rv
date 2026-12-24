@@ -42,15 +42,17 @@ enum UndoOutside {
         var path: String
         var parent: String
         var name: String
-        var bytes: UInt64
+        var info: stat
+        var bytes: UInt64 { UInt64(max(0, info.st_size)) }
     }
 
     /// Keeps the outside files `paths` names into `manifest` (which has
     /// its id, command and reason). Writes nothing when no file was there.
+    /// With `keepsWhatFits` a file too big for the copy costs only itself.
     static func keep(
         _ paths: [UndoPath], manifest start: UndoManifest, store: UndoStore, deadline: ContinuousClock.Instant,
         maxBytes: UInt64, maxEntries: Int, clones: Bool, secrets: SecretPathCatalog, repository: String?,
-        cwd: String
+        cwd: String, keepsWhatFits: Bool = false
     ) -> UndoManifest {
         var manifest = start
         // Outside copies belong to no repository; `rv undo` offers them
@@ -67,6 +69,20 @@ enum UndoOutside {
         if found.isEmpty, notes.isEmpty {
             manifest.notes = [nothingReplacedNote]
             return manifest
+        }
+        if keepsWhatFits {
+            var taken = UInt64(0)
+            let fitting = found.filter { file in
+                guard file.bytes <= maxBytes - taken else { return false }
+                taken += file.bytes
+                return true
+            }
+            if fitting.isEmpty == false {
+                let small = Set(fitting.map(\.path))
+                notes += found.filter { small.contains($0.path) == false }
+                    .compactMap { UndoSkip.tooBig(bytes: $0.bytes).leavingOut($0.path) }
+                found = fitting
+            }
         }
         let bytes = found.reduce(UInt64(0)) { $0 + $1.bytes }
         if bytes > maxBytes {
@@ -90,6 +106,9 @@ enum UndoOutside {
                 manifest.kind = .outside
                 manifest.paths = found.map(\.path)
                 manifest.tally = tally
+                var fingerprint = UndoFingerprint()
+                for file in found { fingerprint.add(file.path, file.info) }
+                manifest.content = fingerprint.text
             } catch {
                 // Half a copy is no copy: drop the data, keep the note.
                 UndoRemove.tree(UndoStore.dataName, in: copy.raw, deadline: deadline)
@@ -99,6 +118,7 @@ enum UndoOutside {
         manifest.notes = UndoKeeper.capped(notes)
         do {
             try store.writeManifest(manifest, in: copy)
+            store.removeSame(as: manifest, deadline: deadline)
         } catch {
             store.remove(id: manifest.id, deadline: deadline)
         }
@@ -146,7 +166,7 @@ enum UndoOutside {
                     notes.append(UndoSkip.hardLinked(path.path).note)
                     continue
                 }
-                found.append(Found(path: full, parent: parent, name: name, bytes: UInt64(max(0, info.st_size))))
+                found.append(Found(path: full, parent: parent, name: name, info: info))
             case S_IFLNK:
                 notes.append(linkNote(path.path))
             default:
@@ -292,27 +312,46 @@ enum UndoOutside {
         return done
     }
 
-    /// Renames what is at `name` to the first free `name.from-agent[-n]`
-    /// (a hard link made exclusively, then the old name removed: never a
-    /// rename over something). Nil when nothing is there.
-    private static func moveAside(_ name: String, in folder: borrowing UndoFD, shown: String) throws(UndoSkip) -> String? {
+    /// Renames what is at `name`, a file or a link, to the first free
+    /// `name.from-agent[-n]` (made exclusively under the new name, then the
+    /// old one removed: never a rename over something). Nil when nothing is
+    /// there.
+    static func moveAside(_ name: String, in folder: borrowing UndoFD, shown: String) throws(UndoSkip) -> String? {
         guard UndoTree.exists(name, in: folder) else { return nil }
         for attempt in 1...99 {
             let beside = name + agentSuffix + (attempt == 1 ? "" : "-\(attempt)")
-            if linkat(folder.raw, name, folder.raw, beside, 0) == 0 {
-                guard unlinkat(folder.raw, name, 0) == 0 else {
-                    let code = errno
-                    _ = unlinkat(folder.raw, beside, 0)
-                    throw .io(shown, errno: code)
-                }
-                return beside
-            }
+            if try rename(name, to: beside, in: folder, shown: shown) { return beside }
             guard errno == EEXIST else { throw .io(shown, errno: errno) }
         }
         throw .io(shown, errno: EEXIST)
     }
 
-    private static func moveBack(_ beside: String, to name: String, in folder: borrowing UndoFD) {
-        if linkat(folder.raw, beside, folder.raw, name, 0) == 0 { _ = unlinkat(folder.raw, beside, 0) }
+    static func moveBack(_ beside: String, to name: String, in folder: borrowing UndoFD) {
+        do throws(UndoSkip) {
+            _ = try rename(beside, to: name, in: folder, shown: name)
+        } catch {
+            // Both names are in the folder: the one asked for stays as it is.
+        }
+    }
+
+    /// False, with `errno` set, when the new name could not be made.
+    private static func rename(
+        _ name: String, to other: String, in folder: borrowing UndoFD, shown: String
+    ) throws(UndoSkip) -> Bool {
+        var info = stat()
+        guard fstatat(folder.raw, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
+        if info.st_mode & S_IFMT == S_IFLNK {
+            // A link takes no second name everywhere (APFS): a new one.
+            let target = try UndoTree.linkTarget(name, in: folder.raw, shown: shown)
+            guard symlinkat(target, folder.raw, other) == 0 else { return false }
+        } else {
+            guard linkat(folder.raw, name, folder.raw, other, 0) == 0 else { return false }
+        }
+        guard unlinkat(folder.raw, name, 0) == 0 else {
+            let code = errno
+            _ = unlinkat(folder.raw, other, 0)
+            throw .io(shown, errno: code)
+        }
+        return true
     }
 }

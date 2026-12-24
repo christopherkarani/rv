@@ -82,6 +82,17 @@ import Testing
     #expect(request.budget == nil)
 }
 
+/// An rvd or a hook of another version neither sends nor knows the field.
+@Test(arguments: [\EvaluationRequest.agentTypesIntoPrograms, \EvaluationRequest.runsInClaudeShell])
+func evaluationRequest_saysWhatTheAgentsShellIs(_ field: any WritableKeyPath<EvaluationRequest, Bool> & Sendable) throws {
+    var request = EvaluationRequest.makeDayOne(command: ShellCommand(rawValue: "bash"))
+    let plain = try JSONEncoder().encode(request)
+    #expect(["agentTypesIntoPrograms", "runsInClaudeShell"].allSatisfy { String(decoding: plain, as: UTF8.self).contains($0) == false })
+    #expect(try JSONDecoder().decode(EvaluationRequest.self, from: plain) == request)
+    request[keyPath: field] = true
+    #expect(try JSONDecoder().decode(EvaluationRequest.self, from: JSONEncoder().encode(request)) == request)
+}
+
 @Test func executingCommand_isDistinctFromShellAndMatchingView() {
     let executing = ExecutingCommand(rawValue: "git reset --hard")
     let shell = ShellCommand(rawValue: "sudo git reset --hard")

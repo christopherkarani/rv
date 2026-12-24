@@ -22,14 +22,18 @@ public struct AuditChainReport: Sendable, Equatable, Encodable {
     public var unchained: Int
     /// SHA-256 of the last line: the `prev` the next append will carry.
     public var head: String
+    /// Lines that stop before their end (`AuditChain.isCutShort`). Their
+    /// records are lost; the chain goes on from the bytes that are there.
+    public var cutShort: [Int]
     public var firstBreak: Break?
 
     public var isIntact: Bool { firstBreak == nil }
 
-    public init(lines: Int, unchained: Int, head: String, firstBreak: Break?) {
+    public init(lines: Int, unchained: Int, head: String, cutShort: [Int] = [], firstBreak: Break?) {
         self.lines = lines
         self.unchained = unchained
         self.head = head
+        self.cutShort = cutShort
         self.firstBreak = firstBreak
     }
 }
@@ -41,6 +45,11 @@ public struct AuditChainReport: Sendable, Equatable, Encodable {
 /// forwarded off the machine. The chain is unkeyed: anyone who can write
 /// the file can recompute it, so local verification catches careless and
 /// partial tampering — the off-machine head is what anchors trust.
+///
+/// A line that stops before its end is not a break by itself: a crash in
+/// the middle of an append leaves one, and the next line's `prev` is the
+/// hash of what is there. Cutting an earlier line short does not match
+/// that `prev`, so it is one.
 public enum AuditChain {
     public static let genesis = String(repeating: "0", count: 64)
     /// A line longer than this is a break, not a line to buffer whole.
@@ -107,13 +116,15 @@ public enum AuditChain {
         private var unchained = 0
         private var started = false
         private var previous = AuditChain.genesis
+        private var cutShort: [Int] = []
         private var firstBreak: AuditChainReport.Break?
 
         var report: AuditChainReport {
-            let stripped = lines > 0 && started == false && firstBreak == nil
+            let stripped = lines > cutShort.count && started == false && firstBreak == nil
                 ? AuditChainReport.Break(line: 1, reason: "no prev on any line")
                 : firstBreak
-            return AuditChainReport(lines: lines, unchained: unchained, head: previous, firstBreak: stripped)
+            return AuditChainReport(
+                lines: lines, unchained: unchained, head: previous, cutShort: cutShort, firstBreak: stripped)
         }
 
         mutating func refuseOversizedLine() {
@@ -133,7 +144,11 @@ public enum AuditChain {
                 return
             }
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
-                firstBreak = .init(line: lines, reason: "not a JSON object")
+                if AuditChain.isCutShort(line) {
+                    cutShort.append(lines)
+                } else {
+                    firstBreak = .init(line: lines, reason: "not a JSON object")
+                }
                 return
             }
             // JSONSerialization keeps the last of duplicate keys; a stricter
@@ -161,6 +176,34 @@ public enum AuditChain {
                     reason: lines == 1 ? "prev is not the start of the chain" : "prev does not match line \(lines - 1)")
             }
         }
+    }
+
+    /// Whether `line` starts as a row does and ends before the row is
+    /// closed: what a crash in the middle of an append leaves.
+    static func isCutShort(_ line: Data) -> Bool {
+        let start = Data(#"{""#.utf8)
+        guard line.isEmpty == false, line.starts(with: start) || start.starts(with: line) else { return false }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for byte in line {
+            if escaped {
+                escaped = false
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\\"): escaped = inString
+            case UInt8(ascii: "\""): inString.toggle()
+            case _ where inString: break
+            case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                depth -= 1
+                // Closed: not JSON for another reason.
+                if depth == 0 { return false }
+            default: break
+            }
+        }
+        return true
     }
 
     /// True when a JSON object line repeats a top-level key. Keys are

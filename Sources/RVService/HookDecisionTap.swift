@@ -9,7 +9,12 @@ import Synchronization
 /// each hookEvaluate's world with `tapping`, so the evaluation it replies
 /// with is captured on the request's own task (where the host session is
 /// bound), and publishes it once, after `HookDoor.run` has produced the
-/// reply, with the reply's final timeout state (`publish`).
+/// reply, with the reply's final timeout state (`publish`). The hook-local
+/// evaluator taps its own pass the same way for its decision-log row.
+///
+/// A patch is several files in one call. The call's one capture is the file
+/// that stopped it or, while rv only watches, the last that would have;
+/// with neither, the first file.
 ///
 /// Every decision consumer subscribes to the bus (`LiveEventBus`); none
 /// adds a second write on the hook path.
@@ -29,6 +34,9 @@ final class HookDecisionTap: Sendable {
         let startedAt: Date
         /// The host session id, when it is an opaque token.
         let session: String?
+        /// What the call had noted that guarding would have done, by the
+        /// end of this evaluation (`DecisionCall`).
+        var wouldBe: DecisionWouldBe?
     }
 
     private let captured = Mutex<Capture?>(nil)
@@ -68,8 +76,12 @@ final class HookDecisionTap: Sendable {
         let session = HookSessionAttribution.current.flatMap {
             DenialLedgerRecord.attributableSession($0.rawValue)
         }
-        captured.withLock {
-            $0 = Capture(result: result, subject: subject, cwd: cwd, host: host, startedAt: startedAt, session: session)
+        let capture = Capture(
+            result: result, subject: subject, cwd: cwd, host: host, startedAt: startedAt, session: session,
+            wouldBe: DecisionCall.current?.wouldBe)
+        captured.withLock { held in
+            if let held, result.decision == .allow, held.wouldBe == capture.wouldBe { return }
+            held = capture
         }
     }
 

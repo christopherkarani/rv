@@ -45,6 +45,12 @@ import Testing
     #expect(HookHost.allCases.map(\.rawValue).contains("cursor"))
 }
 
+/// Looked up in each agent's own code; one that nobody has looked at counts
+/// as able to.
+@Test func hookHost_typesIntoProgramsUnlessKnownNotTo() {
+    #expect(HookHost.allCases.filter { $0.typesIntoPrograms == false } == [.pi, .opencode, .claude])
+}
+
 @Test func agentTagValidator_acceptsHostAndStagingOnlyNames() {
     #expect(AgentTagValidator.isValid("codex"))
     #expect(AgentTagValidator.isValid("muse"))

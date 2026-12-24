@@ -2,12 +2,14 @@ import Foundation
 import RVDomain
 
 /// Why rv kept a copy: the command went through in watch mode (or was cut
-/// from the lean stop list), after the person unlocked it, or as an ask on
-/// an agent with no prompt (the copy is what let it run).
+/// from the lean stop list), after the person unlocked it, as an ask on an
+/// agent with no prompt (the copy is what let it run), or because rv allows
+/// it and it deletes or writes over something.
 public enum UndoReason: String, Sendable, Equatable, Codable {
     case watched
     case unlocked
     case asked
+    case allowed
 }
 
 /// What a destructive command would throw away, as far as a copy goes.
@@ -39,6 +41,11 @@ public enum UndoTarget: Sendable, Equatable {
     /// untracked file there would be overwritten (`UndoPathspecs`). The
     /// lean stop list runs such a command only once this copy is whole.
     case gitPathspecs([String], source: String?)
+    /// What the command's text says it deletes or writes over, inside the
+    /// project and outside it, wherever it is there to lose
+    /// (`UndoLossFinder`): files, links and, for a delete, folders. The
+    /// command runs whether or not they could be kept.
+    case losses(CommandLosses)
 }
 
 /// One path a delete names.
@@ -75,11 +82,14 @@ public struct UndoRequest: Sendable, Equatable {
     /// submodules), and is counted apart in the store: such commands run
     /// all day and must not push out copies kept before a destructive one.
     public var unread: UnreadWrites?
+    /// The hook call the copy is for: all of one call's copies go back
+    /// together (`UndoMoment`). Nil: this copy alone.
+    public var call: String?
 
     public init(
         target: UndoTarget, cwd: String, command: String, host: String, reason: UndoReason,
         budget: Duration = UndoLimits.defaultBudget, deadline: ContinuousClock.Instant? = nil,
-        unread: UnreadWrites? = nil
+        unread: UnreadWrites? = nil, call: String? = nil
     ) {
         self.target = target
         self.cwd = cwd
@@ -89,10 +99,11 @@ public struct UndoRequest: Sendable, Equatable {
         self.budget = budget
         self.deadline = deadline
         self.unread = unread
+        self.call = call
     }
 
     /// What is asked, not when: two requests for the same copy are equal
-    /// whenever they were made.
+    /// whenever, and for whichever call, they were made.
     public static func == (lhs: UndoRequest, rhs: UndoRequest) -> Bool {
         lhs.target == rhs.target && lhs.cwd == rhs.cwd && lhs.command == rhs.command && lhs.host == rhs.host
             && lhs.reason == rhs.reason && lhs.budget == rhs.budget && lhs.unread == rhs.unread
@@ -117,8 +128,21 @@ public enum UndoLimits {
     /// two a command.
     public static let unreadMaxCopies = 20
     public static let unreadMaxBytes: UInt64 = 512 * 1024 * 1024
+    /// And for copies kept before commands rv allows: an agent writes over
+    /// files all day.
+    public static let allowedMaxCopies = 200
+    public static let allowedMaxBytes: UInt64 = 1024 * 1024 * 1024
+    /// The largest file a move puts in another's place that is copied too:
+    /// nothing of it is lost, only its old name.
+    static let movedMaxBytes = 16 * 1024 * 1024
     /// Free space a copy must leave on the disk.
     public static let freeSpaceFloor: UInt64 = 1024 * 1024 * 1024
+    /// Where files come and go by themselves: a file a command loses there
+    /// (`UndoTarget.losses`) is not kept, unless the agent's project is
+    /// there too.
+    public static let temporaryFolders = [
+        "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders",
+    ]
     /// The longest a copy may take on the hook path.
     public static let defaultBudget: Duration = .milliseconds(1_500)
 }
@@ -137,42 +161,8 @@ public enum UndoPlan {
         return nil
     }
 
-    /// The files outside the repository a write `analysis` names would
-    /// replace: an overwrite's targets, or a move's destination (and, when
-    /// that is a folder, the source's name in it). Only for a write rv lets
-    /// run (watch mode, or cut from the lean stop list): it is never a way
-    /// back that lets a stop run. Targets inside the repository, protected
-    /// ones and ones rv could not place are left out. Pure.
-    public static func outsideTarget(for analysis: SemanticAnalysis, cwd: String) -> UndoTarget? {
-        guard analysis.gitAction == nil, let action = analysis.filesystemAction else { return nil }
-        var paths: [UndoPath] = []
-        switch action {
-        case .overwrite(let targets):
-            paths = targets.filter(isOutside).compactMap { path(for: $0, cwd: cwd) }
-        case .move(let sources, let destination):
-            guard isOutside(destination), let into = path(for: destination, cwd: cwd) else { return nil }
-            paths = [into]
-            for source in sources {
-                let name = PathText.lastComponent(UndoPlan.lexicallyNormalized(source.apparent))
-                guard name.isEmpty == false, name != "/", name.contains("$") == false else { continue }
-                paths.append(UndoPath(path: into.path == "/" ? "/" + name : into.path + "/" + name, isSecret: into.isSecret))
-            }
-        case .delete, .chmod, .create, .read:
-            return nil
-        }
-        return paths.isEmpty ? nil : .outsidePaths(paths)
-    }
-
-    /// Outside the repository, or with no repository to measure against.
-    /// A protected target stops on its own, so it is never planned.
-    private static func isOutside(_ target: FilesystemTarget) -> Bool {
-        switch target.scope {
-        case .outsideRepository, .unknown: true
-        case .insideRepository, .protectedPath: false
-        }
-    }
-
-    static func target(for git: GitAction) -> UndoTarget? {
+    /// The copy `git` calls for in the repository it runs in.
+    public static func target(for git: GitAction) -> UndoTarget? {
         switch git {
         case .reset(.hard, _), .reset(.merge, _), .discardWorktree, .switchBranch(_, true),
             .restore(_, .worktree, _), .restore(_, .worktreeAndIndex, _):

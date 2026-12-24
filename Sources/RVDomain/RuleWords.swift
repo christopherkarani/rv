@@ -31,6 +31,8 @@ public enum RuleWords {
         case "unresolved-path": return "a path rv can't resolve"
         case "forbidden-http-destination": return "reaching a blocked address"
         case "nested-agent-bypass": return "an agent with prompts off"
+        case "nested-agent-without-rv": return "an agent without rv"
+        case "waiting-shell": return "a shell rv can't check"
         case "secret-request-approval": return "asking for a secret"
         case "laya-block", "laya-review": return "the judge called it risky"
         case "not-read": return "the judge didn't read it"

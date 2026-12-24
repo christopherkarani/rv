@@ -88,8 +88,9 @@ import RVPresentation
                 == ClaudeSettingsMerge.matchers.count + 1)
             let codex = try String(contentsOfFile: layout.codexHooksJSON, encoding: .utf8)
             #expect(codex.contains("\"python3 ") == false)
-            // The rewritten PreToolUse hook and the SessionStart hello.
-            #expect(codex.components(separatedBy: "rv-guard.py").count - 1 == 2)
+            // The rewritten Bash hook, the one for apply_patch and the
+            // SessionStart hello.
+            #expect(codex.components(separatedBy: "rv-guard.py").count - 1 == 3)
             #expect(codex.contains("/usr/bin/python3 -I -S \(layout.codexHook)"))
         }
     }

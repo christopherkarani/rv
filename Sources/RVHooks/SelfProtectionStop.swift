@@ -126,6 +126,7 @@ public func builtinStopAdvice(_ rule: RuleID) -> StopAdvice? {
     if rule.rawValue == "core.secrets:program-reads-secret" {
         return StopAdvice(whoActs: "you, in your own terminal", harm: "reads your keys or logins")
     }
+    if rule == RVWiringPaths.ruleID { return StopAdvice(harm: builtinHarm(.protectedPathMutation)) }
     guard let builtin = BuiltinRule(rule), let harm = builtinHarm(builtin) else { return nil }
     return StopAdvice(harm: harm)
 }

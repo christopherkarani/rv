@@ -31,7 +31,7 @@ extension GatedEvaluate {
         let reader = HostStopList.Reader(
             cwd: cwd, home: home,
             segmentVerdict: segmentVerdict(.shell(request, inputs: inputs, isPeek: false), cwd: cwd, home: home, now: now),
-            command: request.command.rawValue)
+            command: request.command.rawValue, typesIntoPrograms: request.agentTypesIntoPrograms)
         let copies: [CopyFirst]
         switch HostStopList.ruling(result, command: request.command, reader: reader) {
         case .stops(let stop):

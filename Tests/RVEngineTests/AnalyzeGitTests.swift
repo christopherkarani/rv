@@ -85,6 +85,18 @@ struct AnalyzeGitTests {
         #expect(analyzeGit(ShellCommand(rawValue: "git status")) == .unknown)
     }
 
+    @Test("a variable hides no more than the word it stands in", arguments: [
+        ("git -C \"$DIR\" reset --hard", GitAction.reset(mode: .hard, target: nil)),
+        ("git --work-tree=\"$W\" checkout -- .", .discardWorktree(pathspecs: ["."], source: nil)),
+        ("git checkout -f \"$B\"", .switchBranch(name: "$B", force: true)),
+        ("git switch --discard-changes $B", .switchBranch(name: "$B", force: true)),
+        // Any word after the subcommand may be any option.
+        ("git reset $R", nil), ("git checkout $B", nil), ("git clean $OPTIONS", nil),
+    ])
+    func variables(command: String, action: GitAction?) {
+        #expect(analyzeGit(ShellCommand(rawValue: command)).gitAction == action)
+    }
+
     @Test func globalsAndSwitchCreate_stillParse() {
         let analysis = analyzeGit(
             ShellCommand(rawValue: "git --no-pager -c advice.detachedHead=false checkout -b feature")

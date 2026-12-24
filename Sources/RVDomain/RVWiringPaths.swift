@@ -22,9 +22,37 @@ public enum RVWiringPaths {
         "rv's hook, service and binary files can only be changed by you, outside the agent."
 
     /// Home-relative files and directories (the path itself or anything
-    /// under it): hook registrations, then the exact adapter locations
-    /// `rv setup` writes.
-    static let homeEntries: [[String]] = [
+    /// under it).
+    static let homeEntries: [[String]] = hookEntries + companionEntries
+
+    /// Those rv keeps where people keep their own of the kind: its app, the
+    /// agent skill, rvd's records and Core ML caches. A copy into the
+    /// folder around one is no write to it.
+    private static let companionEntries: [[String]] = [
+        ["Applications", "RVApprovals.app"],
+        // The rv agent skill each host loads: an agent that rewrites it
+        // drops the rules it is told to follow.
+        [".claude", "skills", "rv"],
+        [".agents", "skills", "rv"],
+        [".config", "opencode", "skills", "rv"],
+        // rvd's startup backoff record (`StartupBackoffStore`) and its
+        // temp files, beside rvd's log on macOS and Linux: a planted record
+        // holds a supervised rvd in its wait for up to five minutes.
+        ["Library", "Logs", "rv", "rvd-backoff"],
+        [".local", "state", "rv", "rvd-backoff"],
+        // rvd's uptime record (`RVDHealthLog`) and alive file: a forged one
+        // hides outages from the owner or fakes a clean previous run.
+        ["Library", "Logs", "rv", "rvd-health"],
+        [".local", "state", "rv", "rvd-health"],
+        // The rvd state marker: rewriting or deleting it turns a stopped
+        // rvd back into "never ran" or "restarting", which re-opens the
+        // observe-mode step-aside (`RVDStateMarker`).
+        [".config", "rv", "rvd-state"],
+    ] + coreMLCacheOwners.map { ["Library", "Caches", $0] }
+
+    /// Those an agent or systemd reads to start rv's hook or rvd: hook
+    /// registrations, then the exact adapter locations `rv setup` writes.
+    private static let hookEntries: [[String]] = [
         [".claude", "settings.json"],
         [".codex", "hooks.json"],
         [".cursor", "hooks.json"],
@@ -36,7 +64,6 @@ public enum RVWiringPaths {
         PiPackage.settingsComponents,
         [".config", "muse", "settings.json"],
         [".config", "muse", "rv-hooks.json"],
-        ["Applications", "RVApprovals.app"],
         [".claude", "hooks", "rv-guard.py"],
         [".codex", "hooks", "rv-guard.py"],
         [".cursor", "hooks", "rv-guard.py"],
@@ -55,13 +82,11 @@ public enum RVWiringPaths {
         // baked rv exists; this keeps the agent from writing it at all).
         [".config", "opencode", "plugins", "rv-context.json"],
         [".config", "opencode", "rv-guard-tui-ask"],
+        // These two load rv's plugin only when their settings turn it on.
         [".openclaw", "extensions", "rv-guard"],
+        [".openclaw", "openclaw.json"],
         [".hermes", "plugins", "rv-guard"],
-        // The rv agent skill each host loads: an agent that rewrites it
-        // drops the rules it is told to follow.
-        [".claude", "skills", "rv"],
-        [".agents", "skills", "rv"],
-        [".config", "opencode", "skills", "rv"],
+        [".hermes", "config.yaml"],
         // systemd's user manager reads these into every user service's
         // environment, rvd included: an `LD_PRELOAD=` line here runs agent
         // code inside rvd at the next login.
@@ -72,20 +97,7 @@ public enum RVWiringPaths {
         [".config", "systemd", "user.conf"],
         [".config", "systemd", "user.conf.d"],
         [".config", "systemd", "user", "service.d"],
-        // rvd's startup backoff record (`StartupBackoffStore`) and its
-        // temp files, beside rvd's log on macOS and Linux: a planted record
-        // holds a supervised rvd in its wait for up to five minutes.
-        ["Library", "Logs", "rv", "rvd-backoff"],
-        [".local", "state", "rv", "rvd-backoff"],
-        // rvd's uptime record (`RVDHealthLog`) and alive file: a forged one
-        // hides outages from the owner or fakes a clean previous run.
-        ["Library", "Logs", "rv", "rvd-health"],
-        [".local", "state", "rv", "rvd-health"],
-        // The rvd state marker: rewriting or deleting it turns a stopped
-        // rvd back into "never ran" or "restarting", which re-opens the
-        // observe-mode step-aside (`RVDStateMarker`).
-        [".config", "rv", "rvd-state"],
-    ] + coreMLCacheOwners.map { ["Library", "Caches", $0] }
+    ]
 
     /// The processes that run the Laya judge's Core ML model. Each has an
     /// e5rt compiled-bundle cache at `~/Library/Caches/<name>`, and Core ML
@@ -104,12 +116,12 @@ public enum RVWiringPaths {
         [".config", "systemd", "user", "default.target.wants"],
     ]
 
-    static let binDirectory = [".local", "bin"]
+    package static let binDirectory = [".local", "bin"]
 
     /// Host settings files (any scope) that can carry a hook registration
     /// or a key that disables hooks (`disableAllHooks`, a Codex feature
     /// flag, a Cursor/Gemini hooks block).
-    static let hostSettingsShapes: [[String]] = [
+    package static let hostSettingsShapes: [[String]] = [
         [".claude", "settings.json"],
         [".claude", "settings.local.json"],
         [".codex", "hooks.json"],
@@ -132,18 +144,20 @@ public enum RVWiringPaths {
     /// or a wiring service / bin directory itself: moving, deleting or
     /// chmod-ing it unhooks rv as surely as editing the file inside.
     public static func matchesAncestor(_ path: String, home: String) -> Bool {
-        guard let relative = homeRelativeComponents(path, home: home)?.map(foldedPathComponent),
-              relative.isEmpty == false
-        else { return false }
-        let folded = { (parts: [String]) in parts.map(foldedPathComponent) }
-        let properAncestors = homeEntries.map(folded).contains { entry in
-            relative.count < entry.count && hasPrefix(entry, relative)
-        }
-        let directories = (serviceDirectories + [binDirectory]).map(folded).contains { directory in
-            relative.count <= directory.count && hasPrefix(directory, relative)
-        }
-        return properAncestors || directories
+        homeRelativeComponents(path, home: home).map { ancestors.contains($0.map(foldedPathComponent)) } ?? false
     }
+
+    /// The folders below home around rv's wiring, its service and bin
+    /// directories included, spelled as `foldedPathComponent` folds them.
+    /// Kept: a command may name thousands of paths, each asked twice.
+    private static let ancestors: Set<[String]> = {
+        let innermost = homeEntries.map { Array($0.dropLast()) } + serviceDirectories + [binDirectory]
+        return Set(innermost.flatMap { folder in
+            folder.indices.map { folder[...$0].map(foldedPathComponent) }
+        })
+    }()
+
+    private static let foldedEntries = Set(homeEntries.map { $0.map(foldedPathComponent) })
 
     /// Whether `path` (any spelling, any directory) ends in a host settings
     /// file shape (`hostSettingsShapes`).
@@ -156,21 +170,29 @@ public enum RVWiringPaths {
         }
     }
 
-    /// Absolute paths of the fixed wiring files under `home`, for callers
-    /// that compare a resolved target against a protected file's resolved
-    /// location (a dotfiles symlink) or its inode (a hard link).
-    public static func fixedFiles(home: String) -> [String] {
+    /// Absolute paths of what an agent or systemd reads to start rv's hook
+    /// or rvd under `home`: whatever fills a folder around one of these may
+    /// replace it.
+    package static func hookFiles(home: String) -> [String] {
         let units = ["evaluate", "mcp-custodian", "audit-forward", "judge"].map { "Library/LaunchAgents/dev.rv.\($0).plist" }
-        let extra = [
+        let inside = [
             ".local/bin/rv", ".local/bin/rv-cli", ".local/bin/rvd", ".local/bin/rv-judge",
             ".config/systemd/user/dev.rv.evaluate.service",
             ".openclaw/extensions/rv-guard/index.js",
             ".pi/agent/extensions/rv/index.ts", ".pi/agent/extensions/rv/package.json",
             ".pi/agent/extensions/rv/rv-context.json",
             ".hermes/plugins/rv-guard/__init__.py", ".hermes/plugins/rv-guard/plugin.yaml",
-            ".claude/skills/rv/SKILL.md", ".agents/skills/rv/SKILL.md", ".config/opencode/skills/rv/SKILL.md",
         ] + units
-        return homeEntries.map { ([home] + $0).joined(separator: "/") } + extra.map { home + "/" + $0 }
+        return hookEntries.map { ([home] + $0).joined(separator: "/") } + inside.map { home + "/" + $0 }
+    }
+
+    /// Absolute paths of the fixed wiring files under `home`, for callers
+    /// that compare a resolved target against a protected file's resolved
+    /// location (a dotfiles symlink) or its inode (a hard link).
+    public static func fixedFiles(home: String) -> [String] {
+        let skills = [".claude/skills/rv/SKILL.md", ".agents/skills/rv/SKILL.md", ".config/opencode/skills/rv/SKILL.md"]
+        return hookFiles(home: home) + companionEntries.map { ([home] + $0).joined(separator: "/") }
+            + skills.map { home + "/" + $0 }
     }
 
     /// Whether the existing regular file at `path` is a hard link to one
@@ -193,7 +215,7 @@ public enum RVWiringPaths {
 
     static func matches(relative: [String]) -> Bool {
         let folded = { (parts: [String]) in parts.map(foldedPathComponent) }
-        if homeEntries.contains(where: { hasPrefix(relative, folded($0)) }) { return true }
+        if relative.indices.contains(where: { foldedEntries.contains(Array(relative[...$0])) }) { return true }
         for directory in serviceDirectories.map(folded) where hasPrefix(relative, directory) {
             if relative.count > directory.count, relative[directory.count].hasPrefix("dev.rv.") { return true }
         }

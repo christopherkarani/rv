@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 
 /// Bounds on one `rv workspace upload` or `download`.
 public struct WorkspaceTransferLimits: Sendable, Equatable {

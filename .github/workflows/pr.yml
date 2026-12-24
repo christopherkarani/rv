@@ -478,6 +478,32 @@ jobs:
           sudo apt-get install -y --no-install-recommends patchelf
           sudo env "PATH=$PATH" RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh
 
+      # Real-binary proofs that take longer than the few seconds the
+      # `swift test` job can spare (VERIFY.md): this job ends minutes before
+      # that one. Six real agents against the rv built here, with a stand-in
+      # for the model (AGENT-01), then rv undo, rv doctor and the audit export.
+      # OpenClaw needs Node 24.
+      - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
+        with:
+          node-version: "24"
+
+      - name: Install the real agents
+        if: ${{ !cancelled() }}
+        run: python3 Scripts/real-agents-proof.py install
+
+      - name: Proofs (AGENT-01, UNDO-01, DOCTOR-02, DOCTOR-05, AUDIT-01)
+        if: ${{ !cancelled() }}
+        run: python3 Scripts/verify.py run AGENT-01 UNDO-01 DOCTOR-02 DOCTOR-05 AUDIT-01 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: proofs-linux-agents-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verify
+          if-no-files-found: ignore
+          retention-days: 30
+
       # Last: ptrace_scope=3 cannot be undone on a running kernel.
       - name: Secrets gateway peer binding under hidepid, pid namespaces, no CAP_SYS_PTRACE, AppArmor, Docker, Yama
         if: ${{ !cancelled() }}
@@ -572,8 +598,10 @@ jobs:
 
       # One --skip-build run per test product under the watchdog (see
       # Scripts/ci-watchdog.sh): a stalled product is named, sampled and
-      # killed instead of eating the job timeout. Both products run even
-      # if the first fails. CHookPipeTests.cHookProof needs staged release
+      # killed instead of eating the job timeout. Every product runs even
+      # if one before it fails. RVUndoTests (seconds) are here because the
+      # copies behind `rv undo` rest on the file system, and a Mac's is not
+      # Linux's. CHookPipeTests.cHookProof needs staged release
       # binaries, which only macos-full builds.
       # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped
       # here and run in the non-blocking step below. A failed test gets one
@@ -584,7 +612,7 @@ jobs:
           skip="injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
           failed=''
           mkdir -p "$RUNNER_TEMP/attachments"
-          for product in RVServiceTests RVCLITests; do
+          for product in RVServiceTests RVCLITests RVUndoTests; do
             printf '== %s\n' "$product"
             if ! Scripts/ci-retry-failed.py "$product" "$RUNNER_TEMP/xunit-$product" -- \
               Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \

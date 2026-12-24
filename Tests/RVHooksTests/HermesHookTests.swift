@@ -37,15 +37,54 @@ func hermesDecode_extractsTerminalCommand(_ file: String, expected: String) thro
     #expect(command.rawValue == expected)
 }
 
-@Test func hermesDecode_nonTerminalIsForeign() throws {
-    #expect(codec.decode(try hermesFixture("allow-non-shell-read.json")) == .foreign)
+@Test func hermesDecode_readsItsFileTools() throws {
+    #expect(filesDecoded(codec.decode(try hermesFixture("allow-non-shell-read.json")))
+        == ["hermes - - Read /tmp/rv-hook-fixture/README.md"])
+    #expect(filesDecoded(codec.decode(
+        #"{"toolName":"write_file","args":{"path":"a.txt"},"cwd":"/w","sessionId":"s1"}"#)) == ["hermes /w s1 Write a.txt"])
+    #expect(filesDecoded(codec.decode(#"{"toolName":"patch","args":{"path":"a.txt"}}"#)) == ["hermes - - Edit a.txt"])
 }
 
-@Test func hermesDecode_executeCodeIsForeign() {
-    let stdin = """
-    {"toolName":"execute_code","args":{"code":"print(1)"}}
-    """
-    #expect(codec.decode(stdin) == .foreign)
+/// `patch` edits the file `path` names, or every file its text names.
+@Test func hermesDecode_readsEveryFileAPatchNames() {
+    let stdin = #"""
+    {"toolName":"patch","args":{"path":"p.txt","patch":"*** Update File: a.py\n*** Move File: b.py -> c.py"}}
+    """#
+    #expect(filesDecoded(codec.decode(stdin))
+        == ["hermes - - Edit p.txt", "hermes - - Edit a.py", "hermes - - Write b.py", "hermes - - Write c.py"])
+    #expect(codec.decode(#"{"toolName":"patch","args":{}}"#) == .malformed(.missingFile))
+}
+
+/// A search reads: the folder or file it looks in, or the files its glob
+/// names. The text it looks for is no file name.
+@Test func hermesDecode_readsWhatASearchLooksIn() {
+    func files(_ args: String) -> [String] {
+        filesDecoded(codec.decode(#"{"toolName":"search_files","args":\#(args)}"#))
+    }
+    #expect(files(#"{"pattern":"KEY","path":"/w/.env","target":"content"}"#) == ["hermes - - Read /w/.env"])
+    #expect(files(#"{"pattern":"KEY","file_glob":".env*"}"#) == ["hermes - - Read .env"])
+    #expect(files(#"{"pattern":".env","target":"files"}"#) == ["hermes - - Read .env"])
+    #expect(files(#"{"pattern":".env"}"#) == ["hermes - - Read ."])
+    #expect(codec.decode(#"{"toolName":"search_files","args":{"pattern":".env","output_mode":"count"}}"#) == .foreign)
+}
+
+/// Hermes runs `execute_code` as a Python script outside its terminal: it is
+/// read like the same text behind `python3 -c`.
+@Test func hermesDecode_readsAScriptLikePythonDashC() {
+    guard case .request(.shell(.hermes, let command, let cwd, _)) = codec.decode(
+        #"{"toolName":"execute_code","args":{"code":"print('a')\nprint(2)"},"cwd":"/w"}"#)
+    else {
+        Issue.record("expected .shell")
+        return
+    }
+    #expect(command.rawValue == #"python3 -c 'print('\''a'\'')"# + "\nprint(2)'")
+    #expect(cwd?.rawValue == "/w")
+    #expect(codec.decode(#"{"toolName":"execute_code","args":{}}"#) == .malformed(.missingCommand))
+}
+
+@Test func hermesDecode_otherToolsAreForeign() {
+    #expect(codec.decode(#"{"toolName":"web_search","args":{"query":"x"}}"#) == .foreign)
+    #expect(codec.decode(#"{"toolName":"todo","args":{}}"#) == .foreign)
 }
 
 @Test func hermesDecode_emptyCommandIsMissingCommand() {

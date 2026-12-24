@@ -511,13 +511,13 @@ private func abbreviatesLong(_ word: String, of longs: [String]) -> Bool {
     return longs.contains { $0.hasPrefix(name) }
 }
 
-private let gitReadOnly: Set<String> = [
+let gitReadOnly: Set<String> = [
     "status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse", "add", "check-ignore", "cat-file",
     "shortlog",
 ]
 
 /// Programs that only read their operands (redirects are layer A's).
-private let readerPrograms: Set<String> = [
+let readerPrograms: Set<String> = [
     "cat", "less", "more", "head", "tail", "bat", "jq", "gojq", "grep", "egrep", "fgrep", "rg", "ag", "ack",
     "wc", "stat", "ls", "file", "diff", "cmp", "sha1sum", "sha256sum", "sha512sum", "shasum", "md5sum", "md5",
     "hexdump", "od", "strings", "test", "[", "realpath", "readlink", "dirname", "basename", "echo", "printf",

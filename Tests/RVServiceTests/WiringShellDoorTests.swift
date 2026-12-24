@@ -68,6 +68,29 @@ struct WiringShellDoorTests {
         }
     }
 
+    @Test("both modes hold what lands on wiring the command does not name", arguments: [
+        "cd ~/.claude && tar -xf /tmp/x.tar", "tar -xf x.tar -C ../.claude", "cp cfg/settings.json ~/.claude/",
+        "ln -s ~/.claude c && cp cfg/settings.json c/", "yq -i '.hooks={}' ~/.claude/settings.json",
+        "ls ~/.claude/*.json | xargs rm", "git --work-tree ~/.claude checkout -f",
+        #"osascript -e 'do shell script "rm ~/.claude/settings.json"'"#,
+        // An earlier stop is the first one named, and hides it.
+        "git reset --hard; cp cfg/settings.json ~/.claude/",
+    ], [GuardMode.enforce, .observe])
+    func holdsWhatLandsOnWiring(command: String, mode: GuardMode) throws {
+        try Self.withRepo { _, home, cwd in
+            #expect(Self.isDeny(Self.decide(command, home: home, cwd: cwd, mode: mode)), "\(command)")
+        }
+    }
+
+    @Test("a file of the person's own beside the wiring is no wiring write", arguments: [
+        "cp notes.md ~/.claude/commands/", "cd ~/.claude && git add -A && git commit -m x", "cat ~/.claude/settings.json",
+    ])
+    func ownFilesBesideWiring(command: String) throws {
+        try Self.withRepo { _, home, cwd in
+            #expect(Self.decide(command, home: home, cwd: cwd, mode: .observe).decision == .allow, "\(command)")
+        }
+    }
+
     @Test("enforce mode denies a shell write into rvd's Core ML cache; listing it stays allowed", arguments: [
         "cp x ~/Library/Caches/rvd/com.apple.e5rt.e5bundlecache/b",
         "echo x > ../Library/Caches/rvd/planted",

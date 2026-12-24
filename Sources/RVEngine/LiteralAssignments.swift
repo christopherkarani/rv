@@ -35,9 +35,19 @@ public func resolvingLiteralAssignments(_ command: ShellCommand, home: String?) 
     return resolvingVisibleAssignments(raw, home: home).map { ShellCommand(rawValue: $0) } ?? command
 }
 
+/// `command` with each variable that holds several words written in place
+/// of its uses outside quotes, on the same terms: `O='-a --delete'; rsync $O
+/// empty/ .` runs `rsync -a --delete empty/ .` in bash and sh. zsh keeps it
+/// one word, so this is a second reading that may only tighten a verdict
+/// (`expandAliases`), or add to what is copied first. Nil: nothing to write.
+package func resolvingWordLists(_ command: String) -> String? {
+    guard command.contains("$"), command.contains("="), command.unicodeScalars.contains("\r") == false else { return nil }
+    return resolvingVisibleAssignments(command, home: nil, asWords: true)
+}
+
 /// `raw` with its literal assignments resolved, or nil when nothing
 /// resolves (see `resolvingLiteralAssignments`).
-private func resolvingVisibleAssignments(_ raw: String, home: String?) -> String? {
+private func resolvingVisibleAssignments(_ raw: String, home: String?, asWords: Bool = false) -> String? {
     guard raw.contains("$"), raw.contains("="), assignsOnlyVisibly(raw) else { return nil }
     let (prefix, parts) = splitTopLevelWithGaps(raw)
     var pieces = parts.map(\.piece)
@@ -49,11 +59,11 @@ private func resolvingVisibleAssignments(_ raw: String, home: String?) -> String
         depth = max(0, depth + compoundDepthChange(pieces[index]))
         guard outside, startsCompound(pieces[index]) == false else { continue }
         for (name, value) in literalAssignments(
-            pieces[index], home: home, homeReassigned: raw.contains("HOME="), tmpdirSet: raw.contains("TMPDIR")
+            pieces[index], home: home, homeReassigned: raw.contains("HOME="), tmpdirSet: raw.contains("TMPDIR"), asWords: asWords
         ) {
             guard nameAppearsOnlyAsUses(name, in: raw, assignments: 1) else { continue }
             for use in usesReached(from: index, operators: operators, pieces: pieces) {
-                let resolved = substitute(name, with: value, in: pieces[use])
+                let resolved = substitute(name, with: value, in: pieces[use], asWords: asWords)
                 if resolved != pieces[use] {
                     pieces[use] = resolved
                     changed = true
@@ -121,7 +131,7 @@ private func compoundDepthChange(_ piece: String) -> Int {
 /// `NAME=value` words (after an optional `export`) making up the whole
 /// piece, each with its literal value. `~` and `~/...` take `home`.
 private func literalAssignments(
-    _ piece: String, home: String?, homeReassigned: Bool, tmpdirSet: Bool
+    _ piece: String, home: String?, homeReassigned: Bool, tmpdirSet: Bool, asWords: Bool
 ) -> [(String, String)] {
     var words = ShellPipeline.tokenize(piece)
     if words.first?.lexeme == "export", words.first?.wasQuoted == false { words.removeFirst() }
@@ -132,6 +142,13 @@ private func literalAssignments(
         let name = String(word.lexeme[..<equals])
         guard isShellName(name) else { return [] }
         var value = String(word.lexeme[word.lexeme.index(after: equals)...])
+        if asWords {
+            guard value.contains(" "), value.allSatisfy({ $0 == " " || isLiteralValueCharacter($0) }),
+                  shellManagedNames.contains(name) == false
+            else { continue }
+            found.append((name, value))
+            continue
+        }
         if let temporary = freshTemporaryFolder(value, name: name, tmpdirSet: tmpdirSet) {
             found.append((name, temporary))
             continue
@@ -277,8 +294,9 @@ private let compoundWords: Set<String> = [
 
 /// `text` with `$name` and `${name}` replaced by `value` wherever the shell
 /// expands them: not in single quotes (also inside `$(...)` and backticks),
-/// not after a backslash.
-private func substitute(_ name: String, with value: String, in text: String) -> String {
+/// not after a backslash. `asWords`: only where it stands alone outside
+/// quotes, and so becomes the words of `value`.
+private func substitute(_ name: String, with value: String, in text: String, asWords: Bool) -> String {
     let chars = Array(text)
     let target = Array(name)
     var out = ""
@@ -289,6 +307,12 @@ private func substitute(_ name: String, with value: String, in text: String) -> 
         else { return false }
         let after = start + target.count
         return after == chars.count || isNameCharacter(chars[after]) == false
+    }
+    /// Whether what ends at `end` may be written over.
+    func isWritten(to end: Int) -> Bool {
+        guard asWords else { return true }
+        let edges: (Character) -> Bool = { $0.isWhitespace || ";|&()".contains($0) }
+        return stack.last != "\"" && (out.last.map(edges) ?? true) && (end == chars.count || edges(chars[end]))
     }
     while index < chars.count {
         let current = chars[index]
@@ -315,13 +339,13 @@ private func substitute(_ name: String, with value: String, in text: String) -> 
                 continue
             }
             if next == "{", index + 2 + target.count < chars.count, matchesName(at: index + 2),
-               chars[index + 2 + target.count] == "}"
+               chars[index + 2 + target.count] == "}", isWritten(to: index + 3 + target.count)
             {
                 out += value
                 index += 3 + target.count
                 continue
             }
-            if matchesName(at: index + 1) {
+            if matchesName(at: index + 1), isWritten(to: index + 1 + target.count) {
                 out += value
                 index += 1 + target.count
                 continue

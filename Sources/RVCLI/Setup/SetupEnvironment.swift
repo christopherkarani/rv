@@ -142,6 +142,15 @@ struct SetupEnvironment {
     /// `SetupRun.liveKeeperService`.
     var keeperService: (SetupEnvironment, Bool) -> Void = { _, _ in }
 
+    /// Asks agents whether they run rv's hook. Default asks nobody (tests);
+    /// live: `AgentHookUse`.
+    var hookUse: ([HookHost]) -> [HookHost: HookUse] = { _ in [:] }
+    /// Turns rv's plugin on in agents that keep a new one off, and takes it
+    /// out of an agent's settings again. Default does nothing (tests); live:
+    /// `AgentPlugin`.
+    var turnOnPlugins: ([HookHost]) -> Void = { _ in }
+    var forgetPlugins: ([HookHost]) -> Void = { _ in }
+
     /// This run loads the real launchd/systemd service, so it can (and
     /// must) prove rvd answers before wiring hooks.
     var managesService: Bool { touchLaunchd || touchSystemd }

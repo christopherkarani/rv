@@ -445,6 +445,11 @@ enum ObserveFloor {
             {
                 return true
             }
+            // What lands on rv's wiring without being named there (`cd ~/.claude
+            // && tar xf x`), which an earlier pack deny would hide too.
+            if WiringWrites.mayHappen(by: shell, in: FilesystemLiveProbe.wiringContext(for: shell, cwd: cwd, homeDirectory: home)) {
+                return true
+            }
             // A secret file read an earlier pack deny hid (`git reset --hard;
             // cat .env`), or one in program text the command feeds a shell.
             if secretPaths.firstHit(in: MatchingView(matchingView ?? text)) != nil { return true }

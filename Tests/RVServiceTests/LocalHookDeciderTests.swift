@@ -4,6 +4,7 @@ import RVDomain
 import RVIPC
 import RVJudgePool
 import RVPolicy
+import RVUndo
 @testable import RVService
 
 /// The hook-local evaluator: what it answers itself, what it hands to rvd,
@@ -73,6 +74,26 @@ struct LocalHookDeciderTests {
         #expect(try fixture.configFileText("judge-log.jsonl").contains("\"note\":\"safe-lane"))
     }
 
+    /// With rvd down an allowed command still runs after its copy, in the
+    /// time the C hook leaves; past it, the command runs without one.
+    @Test func allowedCommandKeepsACopyInTheTimeLeft() async throws {
+        let fixture = try LocalHookFixture(localDeadline: .seconds(120))
+        try FileManager.default.createDirectory(atPath: fixture.workspace + "/.git", withIntermediateDirectories: true)
+        try "mine".write(toFile: fixture.workspace + "/notes.txt", atomically: true, encoding: .utf8)
+        let stdin = claudeBash("rm notes.txt", cwd: fixture.workspace)
+        let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: fixture.home))
+        let late = await fixture.decider.decide(host: .claude, stdin: stdin, started: .now - .seconds(200))
+        #expect(store.list().allSatisfy { $0.kind == .skipped })
+        let local = await fixture.decider.decide(host: .claude, stdin: stdin)
+        #expect(local == late)
+        guard case .final(let reply) = local else {
+            Issue.record("an allowed command must be decided locally, got \(local)")
+            return
+        }
+        #expect(reply.stdout.isEmpty)
+        #expect(store.list().first?.paths == ["notes.txt"])
+    }
+
     @Test func fileToolSecretDenyIsFinalAuditedAndMatchesRvd() async throws {
         let fixture = try LocalHookFixture()
         let stdin = claudeFile("Read", path: fixture.workspace + "/.env", cwd: fixture.workspace)
@@ -86,6 +107,33 @@ struct LocalHookDeciderTests {
         #expect(audit.contains("command.denied"))
         let rvd = try await LocalHookFixture().rvdReply(host: .claude, stdin: stdin)
         #expect(reply == rvd)
+    }
+
+    /// A patch is one call over several files: it runs when every one of
+    /// them may change, and the first that may not answers for the call.
+    @Test func aPatchIsJudgedFileByFileAsRvdDoes() async throws {
+        let fixture = try LocalHookFixture()
+        let fine = codexPatch("*** Update File: src/a.py", "*** Add File: b.txt", "*** Delete File: c.txt", cwd: fixture.workspace)
+        guard case .final(let allowed) = await fixture.decider.decide(host: .codex, stdin: fine) else {
+            Issue.record("a patch inside the project must be decided locally")
+            return
+        }
+        #expect(allowed.stdout.isEmpty && allowed.exitCode == 0)
+        #expect(allowed == (try await fixture.rvdReply(host: .codex, stdin: fine)))
+
+        // Codex wrote its own hooks file, then a repository's `.env`, with
+        // this tool and rv never heard.
+        for path in ["\(fixture.home.path)/.codex/hooks.json", ".env"] {
+            let stop = codexPatch(
+                "*** Update File: src/a.py", "*** Update File: \(path)", "*** Add File: b.txt", cwd: fixture.workspace)
+            guard case .final(let reply) = await fixture.decider.decide(host: .codex, stdin: stop) else {
+                Issue.record("a stopped file must be decided locally: \(path)")
+                continue
+            }
+            #expect(reply.exitCode == 2, "\(path)")
+            #expect(reply.stdout.contains(#""decision":"block""#), "\(path)")
+            #expect(reply == (try await LocalHookFixture().rvdReply(host: .codex, stdin: stop)), "\(path)")
+        }
     }
 
     @Test func foreignToolIsTheSameAllow() async throws {
@@ -355,6 +403,12 @@ func claudeBash(_ command: String, cwd: String) -> String {
 
 func claudeFile(_ tool: String, path: String, cwd: String) -> String {
     claudePayload(tool: tool, input: ["file_path": path], cwd: cwd)
+}
+
+/// A Codex patch with these header lines, as its wrapper hands it to rv.
+func codexPatch(_ headers: String..., cwd: String) -> String {
+    let patch = (["*** Begin Patch"] + headers + ["*** End Patch"]).joined(separator: "\n")
+    return claudePayload(tool: "apply_patch", input: ["command": patch], cwd: cwd)
 }
 
 func claudePayload(tool: String, input: [String: String], cwd: String) -> String {

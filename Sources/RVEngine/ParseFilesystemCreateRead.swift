@@ -25,6 +25,9 @@ func parseChmod(_ argv: Argv) -> ParsedFilesystemCommand? {
             continue
         case .long(let name, nil) where chmodSkipLong.contains("--" + name):
             continue
+        // `chmod -w x`: a mode that takes a right away.
+        case .shorts(let letters, nil) where mode == nil && letters.allSatisfy(chmodRights.contains):
+            mode = "-" + String(letters)
         case .shorts(let letters, _) where letters.allSatisfy(chmodShorts.contains):
             if letters.contains("R") {
                 recursive = true
@@ -69,6 +72,8 @@ private let chmodSkipLong: Set<String> = [
 // errors elsewhere, so accepting it only false-positives).
 private let chmodShorts: Set<Character> = ["R", "f", "v", "c", "h", "H", "L", "P", "a"]
 
+private let chmodRights: Set<Character> = ["r", "w", "x", "X", "s", "t"]
+
 private let chmodFlagValues = FlagValueSpec(
     valueShorts: ["a"],
     valueLongs: ["reference", "from"],
@@ -79,9 +84,8 @@ private let chmodFlagValues = FlagValueSpec(
 )
 
 func isChmodMode(_ token: String) -> Bool {
-    if token.allSatisfy({ $0 >= "0" && $0 <= "7" }), (3...4).contains(token.count) {
-        return true
-    }
+    // Octal up to `7777`, in however many digits: `0` is `000`.
+    if token.allSatisfy(\.isNumber), let bits = Int(token, radix: 8) { return bits <= 0o7777 }
     return token.contains(where: { $0 == "+" || $0 == "-" || $0 == "=" })
 }
 

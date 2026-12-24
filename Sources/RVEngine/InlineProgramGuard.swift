@@ -140,7 +140,7 @@ func sedExecutes(_ script: String) -> Bool {
 /// `do script`, `run script` of built text, and the Cocoa bridge's
 /// `NSTask`/`NSAppleScript`. Matched case-folded with all whitespace and
 /// those escapes dropped, so a word split across them matches as well.
-private func appleScriptRunsCommand(_ text: String) -> Bool {
+func appleScriptRunsCommand(_ text: String) -> Bool {
     var folded = text.lowercased()
     for escape in ["\\t", "\\n", "\\r", "\\v", "\\f"] {
         folded = folded.replacingOccurrences(of: escape, with: "")

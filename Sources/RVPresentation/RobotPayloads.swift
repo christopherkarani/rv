@@ -178,6 +178,27 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
         public var proved: Bool
         public var outcome: String
         public var ms: Int
+        /// When the agent last asked rv about a call of its own (ISO 8601);
+        /// null when it did not in the last 7 days, omitted when unknown.
+        public var lastAsked: LastAsked?
+
+        public enum LastAsked: Equatable, Sendable, Encodable {
+            case at(String)
+            case never
+
+            public func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                switch self {
+                case .at(let time): try container.encode(time)
+                case .never: try container.encodeNil()
+                }
+            }
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case host, proved, outcome, ms
+            case lastAsked = "last_asked"
+        }
     }
 
     /// `DoctorBoxView`.
@@ -340,9 +361,15 @@ public func explainRobotPayload(from model: ExplainViewModel) -> ExplainRobotPay
 public func doctorRobotPayload(from model: DoctorViewModel) -> DoctorRobotPayload {
     var payload = doctorRobotBase(from: model)
     payload.proofs = model.proofs.map { proofs in
-        proofs.map { .init(host: $0.host.rawValue, proved: $0.isProved, outcome: $0.outcome.rawValue, ms: $0.milliseconds) }
+        proofs.map { proof in
+            .init(
+                host: proof.host.rawValue, proved: proof.isProved, outcome: proof.outcome.rawValue,
+                ms: proof.milliseconds,
+                lastAsked: model.asked.map { asked in asked[proof.host].map { .at($0.iso) } ?? .never })
+        }
     }
-    payload.lostHooks = model.lostHooks.isEmpty ? nil : model.lostHooks.map(\.rawValue)
+    let lost = model.lostHooks + model.strippedHooks
+    payload.lostHooks = lost.isEmpty ? nil : lost.map(\.rawValue)
     return payload
 }
 
@@ -400,12 +427,12 @@ private func doctorRobotProblems(_ model: DoctorViewModel) -> [DoctorRobotPayloa
             at: 0
         )
     }
-    for host in model.lostHooks {
+    for host in model.lostHooks + model.strippedHooks {
         problems.append(DoctorRobotPayload.Problem(
             id: "hook-lost", severity: DoctorProblemSeverity.fail.rawValue,
             summary: "\(DoctorProofWords.lost(host)) (\(host.rawValue))", fix: "rv setup"))
     }
-    for proof in model.unprovedHosts {
+    for proof in model.failedProofs {
         problems.append(DoctorRobotPayload.Problem(
             id: "hook-not-proved", severity: DoctorProblemSeverity.fail.rawValue,
             summary: "\(DoctorProofWords.didntStop(proof.host)): \(DoctorProofWords.detail(proof.outcome))",

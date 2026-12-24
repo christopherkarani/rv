@@ -52,7 +52,8 @@ extension GatedEvaluate {
         guard let read = segmentVerdict(.shell(request, inputs: gathered, isPeek: true), cwd: cwd, home: home, now: now),
               let segments = ObserveFloor.catastropheSegments(command, inTime: { HookCutoff.passed == false })
         else { return (HookCutoff.result, .none) }
-        let reader = HostStopList.Reader(cwd: cwd, home: home, segmentVerdict: read, command: command.rawValue)
+        let reader = HostStopList.Reader(cwd: cwd, home: home, segmentVerdict: read, command: command.rawValue,
+            typesIntoPrograms: request.agentTypesIntoPrograms)
         /// Whether `verdict`, for one part, still stops.
         func holds(_ verdict: EvaluationResult, part: String) -> Bool {
             if ObserveCatastrophe.isCatastrophic(verdict, command: part, home: home) { return true }

@@ -175,6 +175,9 @@ public struct FilesystemAnalysisContext: Sendable, Equatable, Codable {
     public var facts: [FilesystemPathFact]
     /// Set while rv's MCP gateway is in use: host MCP config writes deny.
     public var mcpHostConfigGuard: MCPHostConfigGuard?
+    /// The links to rv's wiring among the paths the command names, and
+    /// those its files are kept behind.
+    public var wiringLinks: [WiringLink]
 
     public init(
         workingDirectory: WorkingDirectory? = nil,
@@ -182,7 +185,8 @@ public struct FilesystemAnalysisContext: Sendable, Equatable, Codable {
         homeDirectory: HomePath? = nil,
         catalog: SecretPathCatalog = .dayOne,
         facts: [FilesystemPathFact] = [],
-        mcpHostConfigGuard: MCPHostConfigGuard? = nil
+        mcpHostConfigGuard: MCPHostConfigGuard? = nil,
+        wiringLinks: [WiringLink] = []
     ) {
         self.workingDirectory = workingDirectory
         self.repositoryRoot = repositoryRoot
@@ -190,6 +194,7 @@ public struct FilesystemAnalysisContext: Sendable, Equatable, Codable {
         self.catalog = catalog
         self.facts = facts
         self.mcpHostConfigGuard = mcpHostConfigGuard
+        self.wiringLinks = wiringLinks
     }
 
     public static let empty = FilesystemAnalysisContext()
@@ -204,6 +209,7 @@ public struct FilesystemAnalysisContext: Sendable, Equatable, Codable {
         case homeDirectory
         case facts
         case mcpHostConfigGuard
+        case wiringLinks
     }
 
     public init(from decoder: Decoder) throws {
@@ -220,6 +226,7 @@ public struct FilesystemAnalysisContext: Sendable, Equatable, Codable {
         catalog = .dayOne
         facts = try container.decodeIfPresent([FilesystemPathFact].self, forKey: .facts) ?? []
         mcpHostConfigGuard = try container.decodeIfPresent(MCPHostConfigGuard.self, forKey: .mcpHostConfigGuard)
+        wiringLinks = try container.decodeIfPresent([WiringLink].self, forKey: .wiringLinks) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -229,6 +236,7 @@ public struct FilesystemAnalysisContext: Sendable, Equatable, Codable {
         try container.encodeIfPresent(homeDirectory, forKey: .homeDirectory)
         try container.encode(facts, forKey: .facts)
         try container.encodeIfPresent(mcpHostConfigGuard, forKey: .mcpHostConfigGuard)
+        if wiringLinks.isEmpty == false { try container.encode(wiringLinks, forKey: .wiringLinks) }
     }
 }
 

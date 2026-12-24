@@ -1,11 +1,16 @@
+import Foundation
 import RVDomain
 import RVEngine
+import RVFileStore
 
-/// An agent starting another agent with that agent's permission prompts
-/// turned off. rv's hooks still run in the nested agent, but there an ask
-/// has no person to answer it, so the nested agent would get the looser
-/// no-prompt routing (run with a way back) the parent never had. The
-/// launch itself is the ask instead: the parent's person approves it in
+/// An agent starting another agent that would answer to nobody: with that
+/// agent's permission prompts off, or without rv's hook in it.
+///
+/// With the prompts off, rv's hooks still run in the nested agent, but there
+/// an ask has no person to answer it, so the nested agent would get the
+/// looser no-prompt routing (run with a way back) the parent never had.
+/// Without rv's hook nothing checks what it runs at all (`AgentWithoutRV`).
+/// The launch itself is the ask instead: the parent's person approves it in
 /// the parent's own prompt, and on an agent with no prompt it stops.
 ///
 /// Read lexically, from every chained segment and every shell payload
@@ -16,11 +21,34 @@ enum NestedAgentLaunch {
         reason: "This starts another agent with its permission prompts off."
     )
 
-    /// `result`, or the nested-agent ask when the command launches an
-    /// agent with its prompts off. A deny or an unfinished evaluation is
-    /// kept: it already stops.
-    static func tighten(_ result: EvaluationResult, command: ShellCommand) -> EvaluationResult {
-        guard case .allow = result.decision, launchesUnprompted(command.rawValue) else { return result }
+    /// `cause` is a flag or variable from `AgentWithoutRV`'s own table.
+    static func denyWithoutRV(_ cause: String) -> Deny {
+        Deny(
+            ruleID: BuiltinRule.nestedAgentWithoutRV.ruleID,
+            reason: "This starts another agent without rv (\(cause)), so nothing would check what it runs.")
+    }
+
+    /// The ask a command that starts such an agent needs, or nil.
+    static func ask(_ command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?) -> Deny? {
+        let payloads = ObserveShellPayloads.payloads(command.rawValue)
+        let cause = AgentWithoutRV.cause(in: command.rawValue, payloads: payloads, home: home?.rawValue) { path in
+            let base = URL(fileURLWithPath: cwd?.rawValue ?? "/", isDirectory: true)
+            return readRegularFile(URL(fileURLWithPath: path, relativeTo: base), limit: settingsLimit)
+                .map { String(decoding: $0, as: UTF8.self) }
+        }
+        return cause.map(denyWithoutRV) ?? (launchesUnprompted(command.rawValue) ? deny : nil)
+    }
+
+    /// The most of a settings file rv reads for it; a larger one cannot be
+    /// read, so it counts as leaving rv out.
+    private static let settingsLimit = 1 << 20
+
+    /// `result`, or the nested-agent ask when the command starts such an
+    /// agent. A deny or an unfinished evaluation is kept: it already stops.
+    static func tighten(
+        _ result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?
+    ) -> EvaluationResult {
+        guard case .allow = result.decision, let deny = ask(command, cwd: cwd, home: home) else { return result }
         return VerdictFloor.hold(result, EvaluationResult(
             outcome: .deny(deny, matched: nil),
             matchingView: result.matchingView,

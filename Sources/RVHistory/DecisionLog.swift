@@ -309,6 +309,52 @@ public struct DecisionLog: Sendable {
         return (records, next)
     }
 
+    /// When each of `hosts` last asked rv about a call of its own, over the
+    /// last `days` days; a host that did not ask is missing. rv's own calls
+    /// (doctor's timing, a proof) don't count. Newest day first and each
+    /// file from its end, until every host is found.
+    public func lastAsked(by hosts: Set<HookHost>, days: Int, now: Date) -> [HookHost: Date] {
+        let oldest = Self.day(of: now.addingTimeInterval(-TimeInterval(days) * 86_400))
+        let decoder = Self.decoder
+        var found: [HookHost: Date] = [:]
+        for day in dayFiles().reversed() where day >= oldest {
+            var missing = hosts.subtracting(found.keys)
+            guard missing.isEmpty == false else { break }
+            guard case .success(let data?) = OwnerOnlyFile.read(
+                fileURL(day: day), maximumBytes: Self.maxFileBytes, confidential: true
+            ) else { continue }
+            for line in [UInt8](data).split(separator: UInt8(ascii: "\n")).reversed() {
+                // Decoded only when the line is one of a host still missing:
+                // a busy day has thousands of rows.
+                guard let host = Self.host(in: line), missing.contains(host),
+                      let record = try? decoder.decode(DecisionRecord.self, from: Data(line)),
+                      record.host == .hook(host), record.tag == nil,
+                      record.session?.hasPrefix(HookProof.sessionPrefix) != true
+                else { continue }
+                found[host] = record.time
+                missing.remove(host)
+                if missing.isEmpty { break }
+            }
+        }
+        return found
+    }
+
+    /// The agent a row names, read from its bytes alone. Inside a command the
+    /// same text has its quotes escaped, so only the row's own key matches.
+    private static func host(in line: ArraySlice<UInt8>) -> HookHost? {
+        let key = Array("\"host\":\"".utf8)
+        var start = line.startIndex
+        while start < line.endIndex {
+            guard let quote = line[start...].firstIndex(of: UInt8(ascii: "\"")) else { return nil }
+            if line[quote...].starts(with: key) {
+                let name = line[(quote + key.count)...].prefix { $0 != UInt8(ascii: "\"") }
+                return HookHost(rawValue: String(decoding: name, as: UTF8.self))
+            }
+            start = quote + 1
+        }
+        return nil
+    }
+
     /// Removes day files (and their lock sidecars) older than `maxAge`.
     public func prune(now: Date) {
         let oldestKept = Self.day(of: now.addingTimeInterval(-Self.maxAge))

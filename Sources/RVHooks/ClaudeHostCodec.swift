@@ -60,7 +60,8 @@ public struct ClaudeHostCodec: HostCodec {
         }
         if let search = ClaudeSearchTarget.action(
             toolName: toolName,
-            input: envelope.toolInput?.searchInput ?? ClaudeSearchInput()
+            input: envelope.toolInput?.searchInput ?? ClaudeSearchInput(),
+            printing: toolName == "Grep" ? SearchToolCall.printed(by: data, host: .claude) : nil
         ) {
             return HookRequest.decoded(
                 host: .claude,

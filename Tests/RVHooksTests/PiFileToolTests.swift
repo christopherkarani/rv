@@ -43,9 +43,9 @@ func piFileTools_missingPathIsEmptyPath(tool: String) {
     #expect(decodedFile(piCall(tool, #"{"path":"  "}"#))?.path.isEmpty == true)
 }
 
-@Test func piSearchTools_cwdWideBenignSearchIsForeign() {
-    // Same residual as Claude's Grep / Glob: nothing to gate.
-    #expect(codec.decode(piCall("grep", #"{"glob":"*.ts"}"#)) == .foreign)
+@Test func piSearchTools_cwdWideSearchForNamesIsForeign() {
+    // As with Claude's Glob: names only, and no secret among them. `grep`
+    // answers with lines (`SearchToolCallTests`).
     #expect(codec.decode(piCall("find", #"{"pattern":"src/**/*.ts"}"#)) == .foreign)
     #expect(codec.decode(piCall("ls", "{}")) == .foreign)
 }

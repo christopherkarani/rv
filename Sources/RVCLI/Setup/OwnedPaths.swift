@@ -33,11 +33,14 @@ struct OwnedPaths: Equatable, Sendable {
     var claudeSettings: String { home.rawValue + "/.claude/settings.json" }
     var openClawDirectory: String { home.rawValue + "/.openclaw" }
     var openClawPlugin: String { home.rawValue + "/.openclaw/extensions/rv-guard/index.js" }
+    var openClawConfig: String { home.rawValue + "/.openclaw/openclaw.json" }
     var hermesDirectory: String { home.rawValue + "/.hermes" }
     var hermesPlugin: String { home.rawValue + "/.hermes/plugins/rv-guard/__init__.py" }
+    var hermesConfig: String { home.rawValue + "/.hermes/config.yaml" }
     var codexDirectory: String { home.rawValue + "/.codex" }
     var codexHook: String { home.rawValue + "/.codex/hooks/rv-guard.py" }
     var codexHooksJSON: String { home.rawValue + "/.codex/hooks.json" }
+    var codexConfig: String { home.rawValue + "/.codex/config.toml" }
     var cursorDirectory: String { home.rawValue + "/.cursor" }
     var cursorHook: String { home.rawValue + "/.cursor/hooks/rv-guard.py" }
     var cursorHooksJSON: String { home.rawValue + "/.cursor/hooks.json" }

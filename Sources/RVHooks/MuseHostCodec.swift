@@ -8,8 +8,10 @@ import RVDomain
 /// `{hook_event_name, tool_name, tool_input, tool_use_id, …}`; the shell
 /// tool is lowercase `bash` with `tool_input.command`. Deny is the
 /// `hookSpecificOutput.permissionDecision` JSON + exit 0 — `decision:
-/// block` is rejected on this event. v1 is shell-only: every non-shell
-/// tool or event decodes `.foreign` (allow), never `.malformed`.
+/// block` is rejected on this event. `read_file` with `tool_input.path`
+/// was seen too; the other file tools are read by the names and keys
+/// other agents use. Any other tool or event decodes `.foreign` (allow),
+/// never `.malformed`.
 public struct MuseHostCodec: HostCodec {
     /// The Muse adapter host.
     public var host: HookHost { .muse }
@@ -18,7 +20,7 @@ public struct MuseHostCodec: HostCodec {
     public init() {}
 
     /// Guarded spellings; near-variants read as these (`HookWireName`).
-    static let guardedTools = ["bash"]
+    static let guardedTools = ["bash", "apply_patch"] + HookWireName.fileTools
 
     /// Decodes adapter stdin into a classified outcome.
     public func decode(_ stdin: String) -> HookDecodeOutcome {
@@ -30,9 +32,7 @@ public struct MuseHostCodec: HostCodec {
         guard HookWireName.isPreToolEvent(envelope.hookEventName, preToolEvent: "PreToolUse") else {
             return .foreign
         }
-        guard let toolName = HookWireName.canonical(envelope.toolName, among: Self.guardedTools),
-              MuseToolName(wireValue: toolName).strictMatch == .shell
-        else {
+        guard let toolName = HookWireName.canonical(envelope.toolName, among: Self.guardedTools) else {
             return .foreign
         }
         let cwd = firstNonEmpty(envelope.cwd, envelope.toolInput?.workdir)
@@ -41,13 +41,23 @@ public struct MuseHostCodec: HostCodec {
         // Muse sent no session id, but never names one on a block row.
         let session = firstNonEmpty(envelope.sessionId).flatMap { SessionID(validating: $0) }
         let turn = firstNonEmpty(envelope.turnId).flatMap { SessionID(validating: $0) }
-        return HookRequest.decoded(
-            host: .muse,
-            command: envelope.toolInput?.command,
-            cwd: cwd,
-            session: session,
-            approvalSession: turn
-        )
+        let input = envelope.toolInput ?? MuseToolInput()
+        switch MuseToolName(wireValue: toolName) {
+        case .bash:
+            return HookRequest.decoded(
+                host: .muse, command: input.command, cwd: cwd, session: session, approvalSession: turn)
+        case .file(let kind):
+            let file = FileToolAction.make(
+                toolName: kind.ledgerName, filePath: input.filePath, path: input.path, targetFile: input.targetFile)
+            return HookRequest.decoded(
+                host: .muse, command: nil, cwd: cwd, session: session, approvalSession: turn, file: file)
+        case .applyPatch:
+            let patch = firstNonEmpty(input.command, input.input, input.patch) ?? ""
+            return HookRequest.files(
+                host: .muse, FileToolAction.patched(by: patch), cwd: cwd, session: session, approvalSession: turn)
+        case .other:
+            return .foreign
+        }
     }
 
     /// Muse honor path: `hookSpecificOutput.permissionDecision: deny`
@@ -82,4 +92,15 @@ private struct MuseEnvelope: Decodable {
 private struct MuseToolInput: Decodable {
     var command: String?
     var workdir: String?
+    var path: String?
+    var filePath: String?
+    var targetFile: String?
+    var input: String?
+    var patch: String?
+
+    enum CodingKeys: String, CodingKey {
+        case command, workdir, path, input, patch
+        case filePath = "file_path"
+        case targetFile = "target_file"
+    }
 }

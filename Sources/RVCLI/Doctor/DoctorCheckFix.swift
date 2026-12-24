@@ -65,6 +65,17 @@ enum DoctorCheckFix {
                 : "\(ink.stopped) The judge pool didn't restart\n  " + ink.detail("next: ") + ink.command("rv setup"))
         case .stopVMs(let vms):
             BoxHelperFix.stopVMs(vms, palette: palette)
+        case .turnOnPlugin(let host):
+            let agent = host.agentName
+            let spinner = InkSpinner.start("Turning on rv's plugin in \(agent)…", palette: palette)
+            let ok = turnOnPlugin(host)
+            spinner.stop()
+            write(ok ? ink.doneLine("Turned on rv's plugin in \(agent)", seconds: elapsed(since: started))
+                : "\(ink.stopped) \(agent) didn't turn on rv's plugin\n  " + ink.detail("see why: ")
+                    + ink.command(HookOffWords.turnOnCommand(host)))
+            if ok, host == .openclaw {
+                write("  " + ink.detail("a Gateway that is running loads it after: ") + ink.command("openclaw gateway restart"))
+            }
         case .putBackFolders(let folders):
             // The same HOME the scan that found them used.
             let home = CLIProcess.environment()["HOME"]
@@ -149,6 +160,13 @@ enum DoctorCheckFix {
             expired: [], hold: plan.hold)
     }
     #endif
+
+    /// The agent's own command, then the agent's own word that it is on.
+    static func turnOnPlugin(_ host: HookHost) -> Bool {
+        guard let env = SetupEnvironment.live() else { return false }
+        env.turnOnPlugins([host])
+        return env.hookUse([host])[host] == .on
+    }
 
     /// `rv-microvm prepare`, its progress on stderr.
     static func prepareImage(_ reference: String) -> Bool {
