@@ -1233,6 +1233,11 @@ private func writeCurlShim(
         fi
         name="${url##*/}"
         src="\(assets.path)/$name"
+        # `<1 for a size probe, 0 for a download>:<name>`, as a shell pattern.
+        case "$head:$name" in
+          ${RV_TEST_CURL_FAIL-}) echo "curl: (56) Recv failure" >&2; exit 56 ;;
+          ${RV_TEST_CURL_HANG-}) echo $$ > "\(shim.path)/curl.pid"; exec sleep 60 ;;
+        esac
         if [ ! -f "$src" ]; then
           # Like curl -fI against GitHub: the 404's headers, then exit 22.
           [ "$head" = "1" ] && printf 'HTTP/1.1 404 Not Found\\r\\nContent-Length: 9\\r\\n\\r\\n'
@@ -2580,6 +2585,88 @@ private func corrupt(_ assets: URL, _ name: String) throws {
     try expectOldInstallIntact(run)
 }
 
+/// The rules are part of the guard: a download of them that breaks off stops
+/// the install like any other, instead of leaving rv without rules.
+@Test func installSh_brokenPackDownloadStopsTheInstall() throws {
+    let run = try runChecksumInstall(environment: ["RV_TEST_CURL_FAIL": "0:rv_RVPacks-*"])
+    defer { try? FileManager.default.removeItem(at: run.root) }
+    #expect(run.status != 0)
+    #expect(run.stderr.contains("✕ Download stopped"), "\(run.stderr)")
+    #expect(run.stderr.contains("failed to download rv_RVPacks-linux-x86_64.tar.gz"), "\(run.stderr)")
+    try expectOldInstallIntact(run)
+}
+
+/// A size probe can fail on its own. A file SHA256SUMS lists is in the
+/// release, so it is downloaded anyway instead of being left out silently.
+@Test func installSh_failedSizeProbesStillInstallEveryListedHelper() throws {
+    let helpers = ["rv-hook-local", "rv-mcp-custodian"]
+    let run = try runChecksumInstall(writeSums: false, environment: ["RV_TEST_CURL_FAIL": "1:*"]) { assets in
+        for helper in helpers {
+            try writeExecutable(
+                assets.appendingPathComponent("\(helper)-linux-x86_64"), contents: "#!/bin/sh\n# release-\(helper)\n")
+        }
+        try writeChecksums(in: assets)
+    }
+    defer { try? FileManager.default.removeItem(at: run.root) }
+    #expect(run.status == 0, "\(run.stderr)")
+    for helper in helpers {
+        let body = (try? String(contentsOf: run.destBin.appendingPathComponent(helper), encoding: .utf8)) ?? ""
+        #expect(body.contains("release-\(helper)"), "\(helper) was left out")
+    }
+    #expect(isDirectory(run.destBin.appendingPathComponent("rv_RVPacks.resources")))
+}
+
+/// Background jobs of a script ignore Ctrl-C, so an installer that is
+/// stopped has to stop its own download.
+@Test func installSh_stoppedInstallerStopsItsDownload() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("rv-install-stop-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let home = root.appendingPathComponent("home", isDirectory: true)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    let assets = root.appendingPathComponent("assets", isDirectory: true)
+    try writeExecutable(assets.appendingPathComponent("rv-linux-x86_64"), contents: "#!/bin/sh\nexit 0\n")
+    try writeChecksums(in: assets)
+    let shim = root.appendingPathComponent("shim", isDirectory: true)
+    try writeLinuxShims(in: shim)
+    try writeCurlShim(in: shim, assets: assets)
+
+    let process = Process()
+    // Foundation starts children with some signals blocked; a terminal does not.
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+    process.arguments = [
+        "-e", "use POSIX; sigprocmask(SIG_SETMASK, POSIX::SigSet->new); exec @ARGV or exit 127;",
+        "/bin/sh", unpinnedInstallScriptURL.path,
+    ]
+    process.environment = [
+        "HOME": home.path,
+        "PATH": shim.path + ":/usr/bin:/bin",
+        "RV_TEST_CURL_HANG": "0:rv-linux-x86_64",
+    ]
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    let pidFile = shim.appendingPathComponent("curl.pid")
+    var download: pid_t?
+    for _ in 0..<300 where download == nil {
+        Thread.sleep(forTimeInterval: 0.05)
+        let text = (try? String(contentsOf: pidFile, encoding: .utf8)) ?? ""
+        download = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    kill(process.processIdentifier, SIGINT)
+    // Before waitUntilExit, which on Linux also waits for what the child left running.
+    var alive = download != nil
+    for _ in 0..<100 where alive {
+        alive = download.map { kill($0, 0) == 0 } ?? false
+        if alive { Thread.sleep(forTimeInterval: 0.05) }
+    }
+    #expect(alive == false, "the download outlived the installer")
+    if alive, let download { kill(download, SIGKILL) }
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 130)
+    #expect(download != nil, "the download never started")
+}
+
 @Test func installSh_everyAssetComesFromTheSameResolvedTag() throws {
     let run = try runChecksumInstall(servedTag: "v1.2.3")
     defer { try? FileManager.default.removeItem(at: run.root) }
@@ -2633,6 +2720,30 @@ private func corrupt(_ assets: URL, _ name: String) throws {
     let marker = try String(
         contentsOf: run.root.appendingPathComponent("home/.rv-setup-marker"), encoding: .utf8)
     #expect(marker == "from=repair argv=setup\n")
+}
+
+/// Asking for the judge's weights works on a version already installed too.
+/// The fixture has none to serve, so this run says it couldn't get them.
+@Test func installSh_aRepairFetchesTheJudgeWeightsWhenAsked() throws {
+    let previous = """
+        #!/bin/sh
+        # installed-v1
+        if [ "$1" = --version ]; then echo 1.2.3; exit 0; fi
+        printf 'from=%s\\n' "${RV_FROM_INSTALL-}" > "$HOME/.rv-setup-marker"
+        exit 0
+        """
+    for asked in [true, false] {
+        let run = try runChecksumInstall(
+            darwin: true, environment: ["RV_INSTALL_NO_MODELS": "", "RV_INSTALL_MODELS": asked ? "1" : ""],
+            previousRV: previous)
+        defer { try? FileManager.default.removeItem(at: run.root) }
+        #expect(run.status == 0, "\(run.stderr)")
+        #expect(run.curlLog.contains("https://huggingface.co/") == asked, "\(run.curlLog)")
+        #expect(run.stdout.contains("◐ Couldn't get the judge's weights") == asked, "\(run.stdout)")
+        let marker = try String(
+            contentsOf: run.root.appendingPathComponent("home/.rv-setup-marker"), encoding: .utf8)
+        #expect(marker == "from=repair\n")
+    }
 }
 
 /// What rv 9.9.9 looks like when its first install's box parts never landed.
