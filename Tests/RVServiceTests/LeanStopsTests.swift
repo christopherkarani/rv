@@ -22,6 +22,8 @@ struct LeanStopsTests {
             "rm -rf ./src/old ./docs/draft",
             "unlink src/old.swift",
             "truncate -s 0 src/log.txt",
+            "tar cf old.tar src/old --remove-files",
+            "tar -czf old.tgz --exclude .git src/old --remove-files",
             "touch /tmp/rv-lean-out",
             "mkdir -p /tmp/rv-lean-dir",
             "cp notes.txt /tmp/rv-lean-notes.txt",
@@ -104,6 +106,16 @@ struct LeanStopsTests {
             "git push origin feature; git stash clear",
             "mkfs.ext4 /dev/sda1",
             "dd if=/dev/zero of=/dev/sda",
+            // What `--remove-files` packs is deleted: not from outside the
+            // project, not its history, not what the line doesn't name.
+            "tar -cf out.tar ../other --remove-files",
+            "tar -cf out.tar ../other --remove-f",
+            "tar -cf out.tar .git --remove-files",
+            "tar -cf out.tar $X --remove-files",
+            "tar -cf out.tar --add-file=.git --remove-files",
+            "tar -cf out.tar -T list.txt --remove-files",
+            "tar cfC out.tar .. other --remove-files",
+            "tar -cf out.tar --remove-files -- ../other",
             "touch ~/.ssh/config",
             "cat ~/.ssh/id_rsa",
             // A push that sends more than one branch's new commits, or one
