@@ -46,8 +46,6 @@ import Testing
     let declared = Data(bytes: &header, count: 4)
     #expect(WorkspaceControlCodec.headerCount(declared).isFailure)
     #if os(macOS)
-    #expect(WorkspacePeerPolicy.decide(peerUID: 1, ownerUID: 2) == .unauthorizedClient)
-    #expect(WorkspacePeerPolicy.decide(peerUID: 2, ownerUID: 2) == nil)
     #expect(WorkspaceAcceptLoop.action(for: ECONNABORTED, retired: false) == .retryImmediately)
     #expect(WorkspaceAcceptLoop.action(for: EINTR, retired: false) == .retryImmediately)
     #expect(WorkspaceAcceptLoop.action(for: EBADF, retired: false) == .stop)

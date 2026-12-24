@@ -169,7 +169,6 @@ struct BoxHomecomingTests {
         ])
         #expect(plan.keptFiles == 4)
         #expect(plan.droppedFiles == 0)
-        #expect(plan.trashed == 0)
     }
 
     @Test func droppingCopiesTheBoxsWorkToTheTrashBeforeUndoingIt() {

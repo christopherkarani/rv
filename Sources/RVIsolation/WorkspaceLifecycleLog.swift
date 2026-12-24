@@ -69,7 +69,6 @@ struct WorkspaceLifecycleRecord: Codable, Equatable, Sendable {
 /// Append-only workspace lifetime log. Not the denial ledger.
 typealias WorkspaceLifecycleLog = RecordJournal<WorkspaceLifecycleRecord>
 typealias WorkspaceLifecycleStore = RecordJournalStore<WorkspaceLifecycleRecord>
-typealias WorkspaceLogRead = WorkspaceLifecycleLog.Read
 typealias WorkspaceLogLoad = WorkspaceLifecycleLog.Load
 
 extension RecordJournalStore<WorkspaceLifecycleRecord> {
