@@ -177,6 +177,12 @@ struct HostStopListTests {
             "find . -maxdepth 0 -exec git reset --hard \\;",
             "claude --dangerously-skip-permissions",
             "codex --dangerously-bypass-approvals-and-sandbox",
+            // Hidden behind a stop the list lets run: a write onto rv's own
+            // wiring, an agent without rv, home's folders moved out of it.
+            "echo x > ~/notes.log; tar -xf x.tar -C ~/.claude",
+            "node -e 1; codex --disable hooks exec hi",
+            "echo x > ~/notes.log; claude --bare -p hi",
+            "rsync -a --remove-source-files ~/Documents/ /tmp/rv-lean-gone/",
         ] + programSecretReads
     )
     func stops(command: String) async throws {

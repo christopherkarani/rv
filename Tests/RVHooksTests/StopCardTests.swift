@@ -179,14 +179,14 @@ struct StopCardTests {
         let stop = Self.deny(BuiltinRule.waitingShell.ruleID, "This opens a shell that waits for commands")
         let texts = try Self.claude(stop, "ssh deploy@host")
         #expect(texts.person == """
-            ✕ Stopped · opens a shell rv can't check
+            ✕ rv stopped this · opens a shell rv can't check
               ssh deploy@host
               rv is never asked about what is typed into it
 
               You    meant it? run it yourself, in your terminal
             """)
         #expect(texts.agent == """
-            ✕ Stopped · opens a shell rv can't check
+            ✕ rv stopped this · opens a shell rv can't check
               ssh deploy@host
               rv is never asked about what is typed into it
             Send each command on its own instead, like  ssh HOST 'ls', so rv can check it. \

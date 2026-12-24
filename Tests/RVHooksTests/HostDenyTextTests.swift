@@ -289,7 +289,7 @@ private func words(_ text: String) -> Int {
         """)
     // The agent can put a patch without a file name right by itself.
     let noFile = hookCallStopNotice(.malformed(.missingFile))
-    #expect(noFile.text.hasPrefix("✕ Stopped · the request named no file, so nothing ran\nName the file and send it again."))
+    #expect(noFile.text.hasPrefix("✕ rv stopped this · the request named no file, so nothing ran\nName the file and send it again."))
     #expect(noFile.rule == "rv.hook/no-file")
     let timeout = hookCallStopNotice(.timedOut)
     #expect(timeout.text.hasPrefix("✕ rv stopped this · rv didn't answer in time, so nothing ran\n"))

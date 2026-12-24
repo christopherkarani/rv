@@ -129,8 +129,8 @@ rv service restart
 An old `rvd` is still running after an upgrade. `rv service restart`;
 if that does not fix it, `rv setup`.
 
-**`✕ Stopped · rv's background service stopped or crashed`**
-**`✕ Stopped · rv lost its connection before it answered`**
+**`✕ rv stopped this · rv's background service stopped or crashed`**
+**`✕ rv stopped this · rv lost its connection before it answered`**
 `rvd` went away while it was being asked. `rv service restart`; if it
 happens again, `rv doctor`.
 
@@ -140,7 +140,7 @@ happens again, `rv doctor`.
 The hook points at a binary that is gone or broken. Reinstall, then
 `rv setup`.
 
-**Any other `✕ Stopped · …`**
+**Any other `✕ rv stopped this · …`**
 That is rv working. If you meant the command, run it yourself in your own
 terminal; rv doesn't use codes. `rv why '<command>'` shows which rule
 stopped it and a safer way. `rv unlock` and `rv allow-once` do nothing but
