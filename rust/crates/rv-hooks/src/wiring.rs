@@ -3,6 +3,7 @@
 mod json;
 mod keep;
 mod parts;
+mod prove;
 mod yaml;
 
 use std::collections::BTreeMap;
@@ -12,6 +13,7 @@ use rv_core::{Host, Paths, Result};
 
 use keep::Kept;
 use parts::{Part, State};
+pub use prove::{is_proof, prove};
 
 /// The line that goes into the settings of an agent that runs its hooks in a
 /// shell.
