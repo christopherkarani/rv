@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVEngine
+import Synchronization
 
 /// Looks through the folders a command prints from, nearest files first,
 /// for a known secret file it would print.
@@ -48,10 +49,11 @@ struct SecretFolderLook {
     /// the catalog about.
     private let lastNames: Set<String>
 
-    init(secretPaths: SecretPathDecider, budget: CheckBudget? = nil) {
-        let deadline = CheckBudget.wallBackstop(fallback: Self.allowance + .seconds(2)).advanced(by: .seconds(-1))
+    /// A look that began on one thread ends there: its budget counts that
+    /// thread's time.
+    init(secretPaths: SecretPathDecider, cpu: Duration = allowance, deadline: ContinuousClock.Instant = SecretFolderLook.deadline()) {
         self.secretPaths = secretPaths
-        self.budget = budget ?? CheckBudget(cpu: Self.allowance, wallDeadline: deadline)
+        budget = CheckBudget(cpu: cpu, wallDeadline: deadline)
         patterns = PatternBudget(hardDeadline: deadline)
         lastNames = Set(secretPaths.catalog.rules.compactMap { rule in
             switch rule.kind {
@@ -62,8 +64,54 @@ struct SecretFolderLook {
         })
     }
 
+    /// When a look must be over.
+    static func deadline() -> ContinuousClock.Instant {
+        CheckBudget.wallBackstop(fallback: allowance + .seconds(2)).advanced(by: .seconds(-1))
+    }
+
+    /// Looks running now, those that nobody waits for any more included.
+    /// Past this many the disk is not answering, and no more are begun.
+    private static let mostRunning = 16
+    private static let running = Mutex(0)
+
+    /// `find`, on a thread of its own. The budget is read between folders,
+    /// and one call to the disk can wait for minutes (a disk that is gone,
+    /// a macOS privacy question nobody has answered); the agent's command
+    /// must not wait with it.
+    static func find(
+        in prints: [FolderPrint], secretPaths: SecretPathDecider, cpu: Duration = allowance,
+        deadline: ContinuousClock.Instant = SecretFolderLook.deadline(),
+        looking: @escaping @Sendable (inout SecretFolderLook, [FolderPrint]) -> Found = { look, prints in look.find(in: prints) }
+    ) -> Found {
+        let prints = prints.filter(isWorthALook)
+        guard let first = prints.first else { return .nothing }
+        let begins = running.withLock { count in
+            guard count < mostRunning else { return false }
+            count += 1
+            return true
+        }
+        guard begins else { return .unfinished(folder: first.files.folder) }
+        let answer = OneShot<Found>()
+        let thread = Thread {
+            var look = SecretFolderLook(secretPaths: secretPaths, cpu: cpu, deadline: deadline)
+            answer.fill(looking(&look, prints))
+            running.withLock { $0 -= 1 }
+        }
+        thread.name = "rv secret folder look"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        // A little more than the deadline, so that a look that notices it
+        // itself is the one that says so.
+        let left = max(.zero, deadline - .now) + .milliseconds(100)
+        return answer.wait(until: .now() + left / .seconds(1)) ?? .unfinished(folder: first.files.folder)
+    }
+
+    private static func isWorthALook(_ print: FolderPrint) -> Bool {
+        print.files.isOneFolder || names.contains(where: print.files.mayTake)
+    }
+
     mutating func find(in prints: [FolderPrint]) -> Found {
-        for print in prints where print.files.isOneFolder || Self.names.contains(where: print.files.mayTake) {
+        for print in prints where Self.isWorthALook(print) {
             let found = find(in: print)
             guard found == .nothing else { return found }
         }
@@ -137,9 +185,16 @@ struct SecretFolderLook {
         return .nothing
     }
 
-    /// The rule for a file, unless the owner said agents may read it.
+    /// The rule for a file, unless the owner said agents may read it, or it
+    /// is one of rv's logs, which `cat` may print too.
     private func rule(for path: String, target: String) -> SecretPathRule? {
-        secretPaths.filePathHit(path)?.rule ?? (target == path ? nil : secretPaths.filePathHit(target)?.rule)
+        if isReadableLog(path), target == path { return nil }
+        return secretPaths.filePathHit(path)?.rule ?? (target == path ? nil : secretPaths.filePathHit(target)?.rule)
+    }
+
+    private func isReadableLog(_ path: String) -> Bool {
+        guard let folder = secretPaths.home.map({ $0.rawValue + "/.config/rv/" }), path.hasPrefix(folder) else { return false }
+        return SecretPathGuard.isReadableRVConfigName(String(path.dropFirst(folder.count)))
     }
 
     // MARK: What it prints

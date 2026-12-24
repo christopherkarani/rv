@@ -281,10 +281,41 @@ struct SecretFolderStopTests {
         let prints = try #require(FolderReads.prints(
             by: ShellCommand(rawValue: "grep -rn TODO ."), in: .init(folder: shop.folder.path, home: shop.home.rawValue, project: nil)))
         var look = SecretFolderLook(
-            secretPaths: secrets, budget: CheckBudget(cpu: .seconds(1), wallDeadline: .now.advanced(by: .seconds(-1))))
+            secretPaths: secrets, cpu: .seconds(1), deadline: .now.advanced(by: .seconds(-1)))
         #expect(look.find(in: prints) == .unfinished(folder: shop.folder.path))
         var whole = SecretFolderLook(secretPaths: secrets)
         #expect(whole.find(in: prints) == .nothing)
+    }
+
+    /// A disk that is gone, or a macOS privacy question, holds one call to
+    /// it for minutes (24 Dec 2026, Chris's Mac: 299 s).
+    @Test func aDiskThatDoesNotAnswerHoldsNobodyUp() throws {
+        let shop = try Self.shop()
+        let secrets = SecretPathDecider(home: HomePath(validating: shop.home.rawValue))
+        let prints = try #require(FolderReads.prints(
+            by: ShellCommand(rawValue: "grep -rn TODO ."), in: .init(folder: shop.folder.path, home: shop.home.rawValue, project: nil)))
+        let answers = DispatchSemaphore(value: 0)
+        defer { answers.signal() }
+        let began = ContinuousClock.now
+        let found = SecretFolderLook.find(in: prints, secretPaths: secrets, deadline: .now + .milliseconds(200)) { _, _ in
+            _ = answers.wait(timeout: .now() + 60)
+            return .nothing
+        }
+        #expect(found == .unfinished(folder: shop.folder.path))
+        #expect(ContinuousClock.now - began < .seconds(30))
+        #expect(SecretFolderLook.find(in: prints, secretPaths: secrets, deadline: .now + .seconds(60)) == .nothing)
+    }
+
+    /// `cat` may print rv's logs, so a search through home that meets them
+    /// may too; not rv's settings and keys.
+    @Test func rvsOwnLogsAreNoSecret() async throws {
+        let shop = try Self.shop()
+        let row = "{\"command\":\"\(Self.key)\"}"
+        try shop.write(row, to: "~/.config/rv/audit.jsonl")
+        try shop.write(row, to: "~/.config/rv/decisions/2026-12-24.jsonl")
+        #expect(try await shop.secretPrinted(by: "grep -rn STRIPE ~") == nil)
+        try shop.write(Self.key, to: "~/.config/rv/mcp.json")
+        #expect(try await shop.secretPrinted(by: "grep -rn STRIPE ~") == "~/.config/rv/mcp.json")
     }
 
     /// A command nobody can read to its end is not one that prints nothing.

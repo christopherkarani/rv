@@ -1,7 +1,7 @@
 import RVDomain
 import Foundation
 
-enum SecretPathGuard {
+package enum SecretPathGuard {
     /// Path candidates one segment scans in full. A perf bound, not a
     /// policy: an agent that reads, greps or copies a long file list (60,
     /// 200 notes) is scanned operand by operand; only past this many does

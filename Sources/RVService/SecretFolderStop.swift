@@ -20,11 +20,16 @@ enum SecretFolderStop {
         else { return result }
         let project = FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue)?.rawValue
         var place = FolderReads.Place(folder: cwd.rawValue, home: home.rawValue, project: project)
-        var look = SecretFolderLook(secretPaths: secretPaths)
-        var found = FolderReads.prints(by: command, in: place).map { look.find(in: $0) }
+        let deadline = SecretFolderLook.deadline()
+        func look() -> SecretFolderLook.Found? {
+            FolderReads.prints(by: command, in: place).map {
+                SecretFolderLook.find(in: $0, secretPaths: secretPaths, deadline: deadline)
+            }
+        }
+        var found = look()
         if case .secret = found, inClaudeShell, ClaudeShell.hasOwnGrep(home: home) {
             place.hasOwnGrep = true
-            found = FolderReads.prints(by: command, in: place).map { look.find(in: $0) }
+            found = look()
         }
         let outcome: EvaluationOutcome
         var cause: StopCause?
