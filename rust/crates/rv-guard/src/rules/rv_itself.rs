@@ -75,16 +75,19 @@ pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
         if stops::stops_rv(inner) {
             found.push(stop("rv:stays-on", "agents can't stop rv", None, &run.line()));
         }
-        for touch in touch::touches(inner, call, around) {
-            if touch.how.changes() && own(&touch, inner, call, around) {
-                found.push(stop(
-                    "rv:own-files",
-                    "agents can't change rv's own files",
-                    None,
-                    &run.line(),
-                ));
-                break;
-            }
+        let aim =
+            |touch: &Touch| touch.how.changes().then(|| aim(touch, inner, call, around)).flatten();
+        let touches = touch::touches(inner, call, around);
+        let aims: Vec<Fit> = touches.iter().filter_map(aim).collect();
+        if aims.contains(&Fit::Inside) {
+            found.push(own_files(&run.line()));
+        } else if aims.contains(&Fit::Holds) {
+            // `rm -rf ~`: rv's folder is the least of it, so the rule that
+            // names the home folder gives the reason.
+            let mut one = own_files(&run.line());
+            one.hit.severity = Severity::High;
+            "this would change rv's own files too".clone_into(&mut one.harm);
+            found.push(one);
         }
         if !found.is_empty() {
             break;
@@ -100,25 +103,28 @@ pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
     if fits(&name, around) != Some(Fit::Inside) {
         return Vec::new();
     }
-    let part = path.display().to_string();
-    vec![stop("rv:own-files", "agents can't change rv's own files", None, &part)]
+    vec![own_files(&path.display().to_string())]
 }
 
-fn own(touch: &Touch, run: &Run, call: &ToolCall, around: &Around) -> bool {
+fn own_files(part: &str) -> Found {
+    stop("rv:own-files", "agents can't change rv's own files", None, part)
+}
+
+/// What a change is aimed at: rv's own files, a folder with them in it, or
+/// neither.
+fn aim(touch: &Touch, run: &Run, call: &ToolCall, around: &Around) -> Option<Fit> {
     let name = Name::of_word(&touch.text, run, call, around);
     // A program rv does not know gets rv's own program mostly to start it:
     // `hyperfine '~/.rv2/bin/rv log'`, `lldb ~/.rv2/bin/rv`. One that breaks
     // it is caught by the hook line, which stops everything then.
     let unknown = touch.how == How::Unknown;
     if unknown && (is_program(&name) || touch.text.contains(' ')) {
-        return false;
+        return None;
     }
-    match fits(&name, around) {
-        Some(Fit::Inside) => true,
+    fits(&name, around).filter(|fit| {
         // A folder above rv's goes as a whole, and rv's with it.
-        Some(Fit::Holds) => touch.deep && !unknown && touch.how != How::Adds,
-        None => false,
-    }
+        *fit == Fit::Inside || (touch.deep && !unknown && touch.how != How::Adds)
+    })
 }
 
 fn fits(name: &Name, around: &Around) -> Option<Fit> {
