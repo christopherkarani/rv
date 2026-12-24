@@ -124,13 +124,18 @@ enum BoxRecoveryOffer {
         guard case .blocked(let block) = WorkspaceHosts.inspect(project: project) else { return }
         let palette = BoxInk.palette(isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
         let ink = Ink(palette)
-        let shown = DisplayedText.field(BoxPlan.displayPath(project, home: BoxRun.passwdHome().flatMap { BoxRun.canonical($0.rawValue) }))
-        guard block.reason == .missingVolume else {
+        let home = BoxRun.passwdHome().flatMap { BoxRun.canonical($0.rawValue) }
+        let shown = DisplayedText.field(BoxPlan.displayPath(project, home: home))
+        let typed = BoxPlan.shellPath(project, home: home)
+        // A box rv lost track of (its host died without an end) settles
+        // the same way once no helper serves it: `abandon` checks that.
+        guard block.reason == .missingVolume || block.reason == .ambiguousOwnership else {
             line.stop()
             try BoxRun.refuse(BoxStartFailure.refusal("recovery blocked: \(block.reason.rawValue)"))
         }
         line.say(BoxInk.paint(
-            "\(CommandVocabulary.Glyph.watched.rawValue) \(shown)'s last box lost its disk in a logout or restart.\n"
+            "\(CommandVocabulary.Glyph.watched.rawValue) \(shown)'s last box "
+                + (block.reason == .missingVolume ? "lost its disk in a logout or restart.\n" : "stopped without closing.\n")
                 + "  " + ink.detail("Its last changes are safe in a disk image. Your folder is as it was before that box.") + "\n",
             palette: palette))
         let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1
@@ -138,7 +143,7 @@ enum BoxRecoveryOffer {
             line.stop()
             try BoxRun.refuse(BoxRefusal(
                 why: "\(shown) is waiting on a box that lost its disk.",
-                fix: "put the folder back and keep the old changes in a disk image: rv workspace abandon"))
+                fix: "put the folder back and keep the old changes in a disk image: rv box close \(typed)"))
         }
         // A question and its typed answer: the steps above can't fold now.
         line.pause()
@@ -148,7 +153,7 @@ enum BoxRecoveryOffer {
             line.stop()
             try BoxRun.refuse(BoxRefusal(
                 why: "Not started: \(shown) is still waiting on that box.",
-                fix: "when you're ready: rv workspace abandon"))
+                fix: "when you're ready: rv box close \(typed)"))
         }
         _ = try await OwnerConfirmation.require(
             "put \(shown) back as it was and keep the old box's changes in a disk image")
@@ -164,7 +169,7 @@ enum BoxRecoveryOffer {
         case .refused, .failed:
             line.stop()
             try BoxRun.refuse(BoxRefusal(
-                why: "rv could not put \(shown) back on its own.", fix: "see why: rv workspace status"))
+                why: "rv could not put \(shown) back on its own.", fix: "see what rv found: rv doctor"))
         }
     }
 }

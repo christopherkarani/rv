@@ -559,6 +559,59 @@ struct WorkspaceRecoveryTests {
         #expect(WorkspaceRecovery.recover(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime) == .clean)
     }
 
+    /// 24 Dec 2026, ~/rv_test: a host died without an end and its owner
+    /// lock went with it, so rv could neither open the folder nor close
+    /// the box. With no box helper serving the folder, abandon puts the
+    /// saved tree back and keeps the volume's image; without that word
+    /// from the caller it still refuses.
+    @Test func abandonSettlesALostOwnerOnlyWhenNoHelperServesIt() throws {
+        let tree = try ContainmentTree()
+        defer { tree.tearDown() }
+        try Data("keep".utf8).write(to: tree.workspaceURL.appendingPathComponent("keep.txt"))
+        let logs = RecoveryLogs(tree: tree)
+        let opened = try openWorkspace(tree, logs: logs)
+        let id = opened.supervisor.id.rawValue
+        let created = try createdRecord(logs.life, workspace: id)
+        let identity = try #require(created.identity)
+        try Data("unpublished".utf8).write(to: tree.workspaceURL.appendingPathComponent("agent.txt"))
+        opened.supervisor.abandonForCrashSimulation()
+        detach(identity.disk, mountPoint: tree.workspaceURL.path)
+        #expect(waitUntil(seconds: 5) {
+            workspacePathIdentity(tree.workspaceURL.path)?.device != identity.volumeDevice
+        })
+        #expect(unlink(identity.lockPath) == 0)
+        let blocked = WorkspaceRecovery.recover(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime)
+        guard case .blocked(let block) = blocked, block.reason == .ambiguousOwnership else {
+            Issue.record("a lost owner lock must block, got \(blocked)")
+            return
+        }
+        #expect(WorkspaceRecovery.abandon(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime)
+            == .refused(.unsafeReason(.ambiguousOwnership)))
+        let outcome = WorkspaceRecovery.abandon(
+            try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime, noHelperRuns: true)
+        guard case .abandoned(let report) = outcome else {
+            Issue.record("abandon must settle a lost owner, got \(outcome)")
+            return
+        }
+        #expect(report.workspace == id)
+        #expect(try String(contentsOf: tree.workspaceURL.appendingPathComponent("keep.txt"), encoding: .utf8) == "keep")
+        let image = try #require(report.retainedImage)
+        defer { unlink(image) }
+        #expect(salvagedFile(image: image, relative: "agent.txt", root: tree.rootURL) == "unpublished")
+        #expect(WorkspaceRecovery.recover(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime) == .clean)
+    }
+
+    @Test func noHelperServesReadsEveryHelperAndRefusesWhatItCannotRead() {
+        let other = BoxHelperFacts(pid: 10, startSeconds: 1, workspace: "/tmp/elsewhere")
+        let here = BoxHelperFacts(pid: 11, startSeconds: 1, workspace: "/tmp/rv-lost-owner")
+        let unknown = BoxHelperFacts(pid: 12, startSeconds: 1, workspace: nil)
+        #expect(WorkspaceHosts.noHelperServes(project: "/tmp/rv-lost-owner", scan: .scanned([other], unreadable: 0)))
+        #expect(WorkspaceHosts.noHelperServes(project: "/tmp/rv-lost-owner", scan: .scanned([other, here], unreadable: 0)) == false)
+        #expect(WorkspaceHosts.noHelperServes(project: "/tmp/rv-lost-owner", scan: .scanned([unknown], unreadable: 0)) == false)
+        #expect(WorkspaceHosts.noHelperServes(project: "/tmp/rv-lost-owner", scan: .scanned([], unreadable: 1)) == false)
+        #expect(WorkspaceHosts.noHelperServes(project: "/tmp/rv-lost-owner", scan: .unavailable) == false)
+    }
+
     @Test func abandonRefusesLiveOwner() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }

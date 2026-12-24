@@ -208,8 +208,20 @@ public enum WorkspaceHosts {
         return WorkspaceRecovery.abandon(
             directory,
             lifecycleLog: WorkspaceHostLocation.lifecycleLog(in: configuration),
-            runtimeLog: WorkspaceHostLocation.runtimeLog(in: configuration)
+            runtimeLog: WorkspaceHostLocation.runtimeLog(in: configuration),
+            noHelperRuns: noHelperServes(project: directory.rawValue, scan: BoxHelperProbe.scan(expected: nil))
         )
+    }
+
+    /// Whether `scan` read every process and no box helper in it serves
+    /// `project`. A process it could not read might be one: false.
+    static func noHelperServes(project: String, scan: BoxHelperScan) -> Bool {
+        guard case .scanned(let helpers, let unreadable) = scan, unreadable == 0 else { return false }
+        let wanted = posixRealpath(project) ?? project
+        return helpers.allSatisfy { helper in
+            guard let workspace = helper.workspace else { return false }
+            return (posixRealpath(workspace) ?? workspace) != wanted
+        }
     }
 
     /// How long a host that published a live endpoint may leave it

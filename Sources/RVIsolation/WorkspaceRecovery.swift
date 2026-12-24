@@ -238,7 +238,7 @@ extension WorkspaceRecovery {
     public static func abandon(
         _ workspace: WorkingDirectory,
         lifecycleLog: URL,
-        runtimeLog: URL
+        runtimeLog: URL, noHelperRuns: Bool = false
     ) -> WorkspaceAbandonOutcome {
         guard let canonical = canonicalProject(workspace) else {
             return .failed(nil)
@@ -257,7 +257,7 @@ extension WorkspaceRecovery {
         case .unreadable, .corrupt:
             return .refused(.unsafeReason(.corrupt))
         }
-        if let refusal = abandonPhaseRefusal(reconstruction.phase) {
+        if let refusal = abandonRefusal(reconstruction.phase, noHelperRuns: noHelperRuns) {
             return .refused(refusal)
         }
         guard let identity = reconstruction.identity,
@@ -271,14 +271,14 @@ extension WorkspaceRecovery {
             return .refused(.live)
         }
         defer { WorkspaceOwnerRegistry.cancelOpening(canonical) }
-        switch WorkspaceOwnerLock.acquire(path: identity.lockPath, create: false) {
+        switch abandonLock(path: identity.lockPath, lostOwner: reconstruction.phase == .blocked(.ambiguousOwnership)) {
         case .busy:
             return .refused(.live)
         case .missing, .mismatched, .unavailable:
             return .refused(.unprovenOwner)
         case .acquired(let lock):
             defer { lock.release() }
-            guard lock.matches(
+            guard reconstruction.phase == .blocked(.ambiguousOwnership) || lock.matches(
                 device: identity.lockDevice,
                 inode: identity.lockInode,
                 token: identity.ownerToken
