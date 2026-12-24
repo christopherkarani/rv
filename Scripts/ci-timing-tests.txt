@@ -50,3 +50,5 @@ UnixSocketListenerTests.aClientGoneBeforeItsReplyIsClosedAndTheListenerKeepsServ
 UnixSocketListenerTests.idleConnectionIsClosedAfterReceiveTimeout
 # rvd load: 8 agents at 1 call/s for 25 s with every core spinning; asserts a 300 ms p99 answer time, a wall-clock bar a shared runner can miss for reasons not in rvd.
 RVDLoadTests.eightAgentsOnBusyCoresAreAllAnsweredInTime
+# rv doctor must answer in under 1 s; 3 to 8 s seen on a loaded Mac, where it failed in 25 of 36 runs (2026-12-24). That it compiles no packs stays a blocking test (doctor_healthyServiceCompilesNoPacks).
+RVCLITests.doctor_healthyServiceFinishesUnderASecond
