@@ -525,8 +525,8 @@ fn engine_said(run: &Run) -> String {
     let said = String::from_utf8_lossy(&said);
     let said = console::strip_ansi_codes(&said);
     // Its advice names a program that nobody has.
-    let lines = said.lines().map(|line| line.trim_start_matches([' ', '→']).trim());
-    let line = lines.filter(|line| !line.is_empty() && !line.contains("`msb ")).next_back();
+    let mut lines = said.lines().map(|line| line.trim_start_matches([' ', '→']).trim());
+    let line = lines.rfind(|line| !line.is_empty() && !line.contains("`msb "));
     let line = line.map(|line| line.trim_start_matches("error: ").trim_start_matches("other: "));
     format!("the box did not start: {}", look::plain(line.unwrap_or("it did not say why")))
 }
