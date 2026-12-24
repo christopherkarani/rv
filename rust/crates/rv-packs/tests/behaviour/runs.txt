@@ -1,0 +1,83 @@
+git reset --keep HEAD~1
+git reset HEAD~1
+git checkout -- src/a.rs
+git checkout main
+git checkout HEAD -- src/a.rs
+git restore src/a.rs
+git restore --staged .
+git clean -n
+git stash drop
+git stash pop
+git stash
+git tag -d v1
+git push
+git push origin main
+git push --force-with-lease
+git reflog expire --expire=now --all
+git reflog delete HEAD@{1}
+git gc --prune=now
+git gc
+git prune
+git update-ref -d refs/heads/x
+git filter-branch --all
+git filter-repo --path x
+git worktree remove x
+git worktree remove --force x
+git rebase main
+git rebase -i main
+git commit --amend
+git merge --abort
+git rebase --abort
+git submodule deinit -f x
+git remote remove origin
+git rm -rf src
+git rm --cached x
+git checkout-index -f -a
+git read-tree --reset -u HEAD
+git lfs prune
+git symbolic-ref -d HEAD
+git replace -d x
+git config --global user.name x
+rm notes.txt
+rm -rf build
+rm -rf node_modules
+rm -rf src
+rm -rf /tmp/x
+find . -name '*.pyc' -delete
+find ~ -name x -exec rm {} +
+mv src /dev/null
+mv a b
+cp -r a b
+chmod -R 777 .
+chmod 777 a
+echo x > notes.txt
+truncate -s 0 a.db
+shred a
+dd if=/dev/zero of=file bs=1m count=10
+dd if=/dev/sda of=x.img
+diskutil list
+diskutil unmount disk2
+fdisk -l
+parted -l
+hdiutil create x.dmg
+hdiutil detach /dev/disk3
+hdiutil erasedisk x
+newfs_apfs disk2
+asr restore --source x --target /dev/disk2 --erase
+swapoff -a
+umount /mnt
+mount /dev/sda /mnt
+tmutil delete x
+tmutil deletelocalsnapshots /
+gpt destroy disk2
+losetup -d /dev/loop0
+crontab -r
+e2fsck -y /dev/sda1
+resize2fs /dev/sda1
+xfs_repair -L /dev/sda1
+rsync -a --delete a/ b/
+ditto a b
+ln -sf a b
+srm x
+unlink x
+rmdir x

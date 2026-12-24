@@ -1,0 +1,54 @@
+git reset --hard
+git reset --merge
+git checkout -- .
+git checkout .
+git checkout -f main
+git restore .
+git restore --staged --worktree .
+git switch -f main
+git switch --discard-changes main
+git clean -fd
+git clean -fdx
+git stash clear
+git branch -d x
+git branch -D x
+git branch -f x HEAD~1
+git push --force
+git push -f origin main
+git push origin +main
+git push --mirror
+git push --delete origin x
+git push origin :x
+git push --prune
+rm -rf .
+rm -rf *
+rm -rf .git
+find . -delete
+dd if=/dev/zero of=/dev/disk2
+mkfs.ext4 /dev/sdb1
+diskutil eraseDisk APFS X disk2
+diskutil eraseVolume APFS X disk2s1
+diskutil apfs deleteContainer disk1
+diskutil partitionDisk disk2 1 GPT APFS X 100%
+fdisk /dev/sda
+parted /dev/sda mklabel gpt
+sgdisk --zap-all /dev/sda
+wipefs -a /dev/sda
+wipefs /dev/sda
+blkdiscard /dev/sda
+lvremove vg/x
+vgremove vg
+pvremove /dev/sda
+zpool destroy x
+zfs destroy x
+zfs destroy -r x
+mdadm --zero-superblock /dev/sda
+cryptsetup luksFormat /dev/sda
+cryptsetup erase /dev/sda
+btrfs subvolume delete x
+cat x > /dev/disk2
+tee /dev/sda < x
+cp x.img /dev/rdisk2
+sfdisk /dev/sda < x
+nvme format /dev/nvme0n1
+hdparm --security-erase x /dev/sda
