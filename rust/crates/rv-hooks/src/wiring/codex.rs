@@ -52,9 +52,12 @@ struct Hook {
 }
 
 fn find(root: &Value, line: &str) -> Option<Hook> {
-    root["hooks"]["PreToolUse"].as_array()?.iter().enumerate().find_map(|(at, group)| {
-        let hooks = group["hooks"].as_array()?;
-        let (nth, hook) = hooks.iter().enumerate().find(|(_, hook)| hook["command"] == line)?;
+    root.pointer("/hooks/PreToolUse")?.as_array()?.iter().enumerate().find_map(|(at, group)| {
+        let hooks = group.get("hooks")?.as_array()?;
+        let (nth, hook) = hooks
+            .iter()
+            .enumerate()
+            .find(|(_, hook)| hook.get("command").is_some_and(|command| command == line))?;
         Some(Hook {
             place: format!("hooks.json:pre_tool_use:{at}:{nth}"),
             hash: hash(group, hook)?,
