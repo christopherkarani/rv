@@ -3,7 +3,8 @@
 //! An agent can write there too. So rv reads these as anything else that
 //! comes from a box: bounded, without following links, and only to show it.
 
-use std::io::Read as _;
+use std::fs::File;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -125,7 +126,10 @@ impl Talk {
     fn put(&self, name: &str, bytes: &[u8]) -> Result<()> {
         let path = self.folder.join(name);
         let half = self.folder.join(format!(".{name}"));
-        std::fs::write(&half, bytes)
+        // Never into what stands there: a link of the box's leads anywhere.
+        let _ = std::fs::remove_file(&half);
+        File::create_new(&half)
+            .and_then(|mut file| file.write_all(bytes))
             .and_then(|()| std::fs::rename(&half, &path))
             .map_err(Error::file("Writing", &path))
     }
@@ -145,6 +149,27 @@ fn read(path: &Path) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_box_cannot_make_rv_write_somewhere_else() {
+        let folder = tempfile::tempdir().unwrap();
+        let outside = folder.path().join("profile");
+        std::fs::write(&outside, "mine").unwrap();
+        let shared = folder.path().join("talk");
+        std::fs::create_dir(&shared).unwrap();
+        for name in [GO, ".go"] {
+            std::os::unix::fs::symlink(&outside, shared.join(name)).unwrap();
+        }
+        let talk = Talk::at(&shared);
+        talk.go().unwrap();
+        assert!(talk.may_go());
+        assert_eq!(std::fs::read(&outside).unwrap(), b"mine");
+        // A pipe would keep rv waiting.
+        assert!(
+            std::process::Command::new("mkfifo").arg(shared.join(".go")).status().unwrap().success()
+        );
+        talk.go().unwrap();
+    }
 
     #[test]
     fn a_box_cannot_make_rv_read_something_else() {
