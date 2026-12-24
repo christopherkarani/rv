@@ -8,9 +8,8 @@ import Glibc
 /// nothing on the host can reconfigure the VM after boot.
 ///
 /// Not yet: the jailer (chroot, cgroups, a dedicated uid), which a
-/// production launch should add, and the vminitd driver that runs the
-/// agent inside. Both follow the Mac micro-VM's runner in
-/// `Packages/rv-microvm`.
+/// production launch should add, and the driver that asks
+/// `rv-guest-init` to run the agent inside.
 public enum FirecrackerProcess {
     public enum Failure: Error, Equatable, Sendable {
         case invalid(FirecrackerMachine.Invalid)

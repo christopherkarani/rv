@@ -7,9 +7,10 @@ import Testing
 struct FirecrackerMachineTests {
     private let machine = FirecrackerMachine(
         image: .init(
-            kernel: "/state/microvm/kernel/vmlinux", initFilesystem: "/state/microvm/initfs/vminit-0.54.0.ext4",
+            kernel: "/state/microvm/kernel/vmlinux", initialRamdisk: "/state/microvm/guest-init.cpio",
             rootFilesystem: "/run/rv/box-1/rootfs.ext4"),
-        workspace: "/run/rv/box-1/workspace.ext4",
+        disks: .init(
+            project: "/run/rv/box-1/project.ext4", home: "/run/rv/box-1/home.ext4", build: "/run/rv/box-1/build.ext4"),
         vsockPath: "/run/rv/box-1/v.sock", relayPorts: [41_000, 41_001])
 
     private func json(_ machine: FirecrackerMachine) throws -> [String: Any] {
@@ -24,19 +25,44 @@ struct FirecrackerMachineTests {
         #expect(object["network-interfaces"] == nil)
         let boot = try #require(object["boot-source"] as? [String: Any])
         #expect(boot["kernel_image_path"] as? String == "/state/microvm/kernel/vmlinux")
-        #expect(boot["boot_args"] as? String
-            == "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda ro rootfstype=ext4 init=/sbin/vminitd")
+        #expect(boot["initrd_path"] as? String == "/state/microvm/guest-init.cpio")
+        #expect(boot["boot_args"] as? String == "console=ttyS0 reboot=k panic=1 pci=off")
         #expect((boot["boot_args"] as? String)?.contains("ip=") == false)
         let drives = try #require(object["drives"] as? [[String: Any]])
-        #expect(drives.map { $0["drive_id"] as? String } == ["init", "rootfs", "workspace"])
-        #expect(drives.map { $0["is_root_device"] as? Bool } == [true, false, false])
-        #expect(drives.map { $0["is_read_only"] as? Bool } == [true, false, false])
+        #expect(drives.map { $0["drive_id"] as? String } == ["rootfs", "project", "home", "build"])
+        #expect(drives.map { $0["is_root_device"] as? Bool } == [true, false, false, false])
+        #expect(drives.map { $0["is_read_only"] as? Bool } == [false, false, false, false])
         let vsock = try #require(object["vsock"] as? [String: Any])
         #expect(vsock["guest_cid"] as? Int == 3)
         #expect(vsock["uds_path"] as? String == "/run/rv/box-1/v.sock")
         let config = try #require(object["machine-config"] as? [String: Any])
         #expect(config["vcpu_count"] as? Int == 2)
         #expect(config["mem_size_mib"] as? Int == 2048)
+    }
+
+    @Test("each disk gets the device name the guest plan mounts")
+    func deviceNames() throws {
+        let drives = try #require(try json(machine)["drives"] as? [[String: Any]])
+        let named = Dictionary(
+            uniqueKeysWithValues: zip(drives.compactMap { $0["drive_id"] as? String }, ["a", "b", "c", "d"].map { "/dev/vd\($0)" }))
+        #expect(named["project"] == BoxGuestDevices.firecracker.project)
+        #expect(named["home"] == BoxGuestDevices.firecracker.home)
+        #expect(named["build"] == BoxGuestDevices.firecracker.build)
+    }
+
+    /// `Scripts/firecracker-e2e.sh` boots this file under real Firecracker,
+    /// so what it proves holds for what this type writes.
+    @Test("the boot proof uses the configuration this type writes")
+    func bootProofConfiguration() throws {
+        let repository = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let proof = try Data(contentsOf: repository.appendingPathComponent("Scripts/firecracker-e2e/machine.json"))
+        let run = "/RUN"
+        let booted = FirecrackerMachine(
+            image: .init(kernel: run + "/vmlinux", initialRamdisk: run + "/init.cpio", rootFilesystem: run + "/rootfs.ext4"),
+            disks: .init(project: run + "/project.ext4", home: run + "/home.ext4", build: run + "/build.ext4"),
+            vsockPath: run + "/v.sock")
+        #expect(try booted.configuration().get() + Data("\n".utf8) == proof)
     }
 
     @Test("the same machine always writes the same bytes")
@@ -56,6 +82,9 @@ struct FirecrackerMachineTests {
         var relative = machine
         relative.image.kernel = "vmlinux"
         #expect(relative.configuration() == .failure(.notAbsolute("vmlinux")))
+        var disk = machine
+        disk.disks?.home = "home.ext4"
+        #expect(disk.configuration() == .failure(.notAbsolute("home.ext4")))
         var cpus = machine
         cpus.vcpuCount = 0
         #expect(cpus.validate() == .vcpuCount(0))

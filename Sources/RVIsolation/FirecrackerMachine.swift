@@ -6,11 +6,13 @@ import Foundation
 /// with `--no-api --config-file`; `FirecrackerProcess` (Linux only)
 /// starts it.
 ///
-/// The image is the one `Packages/rv-microvm` prepares (`MicroVMLayout`:
-/// `kernel/vmlinux`, the `initfs/vminit-*.ext4` init filesystem and the
-/// per-image `rootfs/<digest>.ext4`), built for the host's architecture:
-/// Firecracker boots an uncompressed x86-64 or arm64 `vmlinux`. That
-/// package owns the recipe; this only names the files it is given.
+/// The VM boots the agent image itself: an initramfs holding only
+/// `rv-guest-init` (`Scripts/build-guest-init.sh`) mounts it as the root
+/// filesystem, then runs what the host asks for over vsock. vminitd, the
+/// Mac micro-VM's init, is published for arm64 only.
+///
+/// Firecracker has no shared folders, so the project's copy, the home
+/// folder and the build folders are disks (`BoxGuestDevices.firecracker`).
 ///
 /// What leaves the VM: nothing but vsock. There is no `network-interfaces`
 /// entry at all, so the guest has no network device. Each relay is a
@@ -20,17 +22,32 @@ import Foundation
 /// gateway), exactly the ports the Mac micro-VM relays.
 public struct FirecrackerMachine: Equatable, Sendable {
     public struct Image: Equatable, Sendable {
-        /// Uncompressed `vmlinux`.
+        /// For the host's architecture: an uncompressed ELF `vmlinux` on
+        /// x86-64, a PE `Image` on arm64.
         public var kernel: String
-        /// The init filesystem (vminitd), the root device, read-only.
-        public var initFilesystem: String
+        /// The uncompressed cpio archive whose `/init` is `rv-guest-init`.
+        public var initialRamdisk: String
         /// This box's copy of the agent image's root filesystem, writable.
         public var rootFilesystem: String
 
-        public init(kernel: String, initFilesystem: String, rootFilesystem: String) {
+        public init(kernel: String, initialRamdisk: String, rootFilesystem: String) {
             self.kernel = kernel
-            self.initFilesystem = initFilesystem
+            self.initialRamdisk = initialRamdisk
             self.rootFilesystem = rootFilesystem
+        }
+    }
+
+    /// The box's own ext4 disks, all writable. All or none: the guest
+    /// finds each by its device name, which follows the attach order.
+    public struct Disks: Equatable, Sendable {
+        public var project: String
+        public var home: String
+        public var build: String
+
+        public init(project: String, home: String, build: String) {
+            self.project = project
+            self.home = home
+            self.build = build
         }
     }
 
@@ -49,13 +66,13 @@ public struct FirecrackerMachine: Equatable, Sendable {
     public static let hostCID: UInt32 = 2
     /// Longest path a Unix socket address holds (`sun_path` less its NUL).
     public static let maximumSocketPath = 107
-    /// The init vminitd runs as; its gRPC is reached over vsock.
-    public static let defaultInit = "/sbin/vminitd"
+    /// Serial console, no PCI scan, a reset ends the VM. No `ip=`: there
+    /// is no network to configure.
+    public static let bootArguments = "console=ttyS0 reboot=k panic=1 pci=off"
 
     public var image: Image
-    /// The project's private copy as an ext4 image, writable, when the
-    /// box carries one (no virtio-fs in Firecracker: review reads it back).
-    public var workspace: String?
+    /// Nil for a VM that only runs the image, such as a probe.
+    public var disks: Disks?
     public var vcpuCount: Int = 2
     public var memoryMiB: Int = 2048
     public var guestCID: UInt32 = 3
@@ -64,14 +81,6 @@ public struct FirecrackerMachine: Equatable, Sendable {
     /// Host loopback ports the guest may reach, each through its own
     /// `<vsock path>_<port>` socket.
     public var relayPorts: [Int] = []
-    public var initPath: String = FirecrackerMachine.defaultInit
-
-    /// The kernel command line: serial console, no PCI scan, the init
-    /// filesystem as a read-only root, vminitd as init. No `ip=`: there
-    /// is no network to configure.
-    public var bootArguments: String {
-        "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda ro rootfstype=ext4 init=\(initPath)"
-    }
 
     /// The host Unix socket a guest connection to the host's `port`
     /// arrives on.
@@ -80,7 +89,8 @@ public struct FirecrackerMachine: Equatable, Sendable {
     }
 
     public func validate() -> Invalid? {
-        let paths = [image.kernel, image.initFilesystem, image.rootFilesystem, vsockPath] + (workspace.map { [$0] } ?? [])
+        let paths = [image.kernel, image.initialRamdisk, image.rootFilesystem, vsockPath]
+            + (disks.map { [$0.project, $0.home, $0.build] } ?? [])
         if let path = paths.first(where: { $0.hasPrefix("/") == false }) { return .notAbsolute(path) }
         guard (1...32).contains(vcpuCount) else { return .vcpuCount(vcpuCount) }
         guard memoryMiB >= 128 else { return .memory(memoryMiB) }
@@ -94,15 +104,16 @@ public struct FirecrackerMachine: Equatable, Sendable {
     /// Firecracker's `--config-file` JSON, keys sorted.
     public func configuration() -> Result<Data, Invalid> {
         if let invalid = validate() { return .failure(invalid) }
-        var drives = [
-            Configuration.Drive(id: "init", path: image.initFilesystem, isRoot: true, readOnly: true),
-            Configuration.Drive(id: "rootfs", path: image.rootFilesystem, isRoot: false, readOnly: false),
-        ]
-        if let workspace {
-            drives.append(Configuration.Drive(id: "workspace", path: workspace, isRoot: false, readOnly: false))
+        // The order is the guest's device names: vda, then vdb to vdd.
+        var drives = [Configuration.Drive(id: "rootfs", path: image.rootFilesystem, isRoot: true)]
+        if let disks {
+            drives.append(Configuration.Drive(id: "project", path: disks.project, isRoot: false))
+            drives.append(Configuration.Drive(id: "home", path: disks.home, isRoot: false))
+            drives.append(Configuration.Drive(id: "build", path: disks.build, isRoot: false))
         }
         let configuration = Configuration(
-            bootSource: .init(kernel: image.kernel, bootArguments: bootArguments),
+            bootSource: .init(
+                kernel: image.kernel, initialRamdisk: image.initialRamdisk, bootArguments: Self.bootArguments),
             drives: drives,
             machine: .init(vcpuCount: vcpuCount, memoryMiB: memoryMiB),
             vsock: .init(guestCID: guestCID, path: vsockPath)
@@ -117,9 +128,11 @@ public struct FirecrackerMachine: Equatable, Sendable {
     struct Configuration: Encodable {
         struct BootSource: Encodable {
             var kernel: String
+            var initialRamdisk: String
             var bootArguments: String
             enum CodingKeys: String, CodingKey {
                 case kernel = "kernel_image_path"
+                case initialRamdisk = "initrd_path"
                 case bootArguments = "boot_args"
             }
         }
@@ -128,7 +141,7 @@ public struct FirecrackerMachine: Equatable, Sendable {
             var id: String
             var path: String
             var isRoot: Bool
-            var readOnly: Bool
+            var readOnly = false
             enum CodingKeys: String, CodingKey {
                 case id = "drive_id"
                 case path = "path_on_host"

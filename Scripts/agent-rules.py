@@ -269,7 +269,8 @@ MODULE_LAYERS = {
     # 6 — the CLI.
     "RVCLI": 6,
     # 9 — executables: may import any library; nothing imports them.
-    "rv": 9, "rvd": 9, "rv-c": 9, "rv-guest-relay": 9, "rv-hook-local": 9,
+    "rv": 9, "rvd": 9, "rv-c": 9, "rv-guest-init": 9, "rv-guest-relay": 9,
+    "rv-hook-local": 9,
     "rv-isolation-exec": 9, "rv-judge": 9, "rv-mcp-custodian": 9,
     "rv-mcp-custodian-linux": 9, "rv-mcp-probe": 9, "rv-mcp-signal-probe": 9,
     "rv-menu": 9, "rv-operator-ui": 9, "rv-pty-claim": 9, "rv-run-probe": 9,
