@@ -157,11 +157,21 @@ enum ProposalsRun {
         let answer = await LoosenRoute.service().listProposals(ListProposalsParams(includeDecided: includeDecided))
         guard case .success(let reply) = answer, reply.readable else {
             try CommandContext.failError(
-                "rvd is not reachable, so proposals cannot be read", label: "Find out why:", commands: ["rv doctor"])
+                unread(answer), label: "Find out why:", commands: ["rv doctor"])
         }
         // A row whose content does not hash to its own hash is not shown as
         // approvable: rvd would refuse it anyway.
         return reply.proposals
+    }
+
+    /// Why no proposals came back. Only an rvd that never answered is "not
+    /// reachable": `rv doctor` finds the others running.
+    private static func unread(_ answer: Result<ListProposalsReply, ServiceClient.ServiceCommandError>) -> String {
+        switch answer {
+        case .success: "rvd could not read its proposals"
+        case .failure(.service): "rvd is running but would not list its proposals"
+        case .failure(.noTransport), .failure(.transport): "rvd is not reachable, so proposals cannot be read"
+        }
     }
 
     /// The pending proposal `id`, checked against its content hash before
@@ -216,7 +226,11 @@ enum ProposalsRun {
             try CommandContext.failError(
                 "rvd answers this only from the rv CLI installed beside it, run at your terminal; nothing changed",
                 label: "Find out why:", commands: ["rv doctor"], exitCode: OwnerConfirmation.refusalExitCode)
-        case .failure:
+        case .failure(.service):
+            try CommandContext.failError(
+                "rvd is running but would not take the answer; nothing changed",
+                label: "Find out why:", commands: ["rv doctor"])
+        case .failure(.noTransport), .failure(.transport):
             try CommandContext.failError(
                 "rvd is not reachable; nothing changed", label: "Find out why:", commands: ["rv doctor"])
         }
