@@ -37,6 +37,9 @@ struct SecretFolderLook {
         "config.json", "auth.json", ".credentials.json", "hosts.yml",
     ]
     private static let largestFile = 1 << 20
+    /// CPU time for one command's look. Only tests set it, so that a busy
+    /// machine and what is in its `/tmp` do not decide what they check.
+    @TaskLocal static var allowance: Duration = .seconds(3)
 
     private let secretPaths: SecretPathDecider
     private let budget: CheckBudget
@@ -46,9 +49,9 @@ struct SecretFolderLook {
     private let lastNames: Set<String>
 
     init(secretPaths: SecretPathDecider, budget: CheckBudget? = nil) {
-        let deadline = CheckBudget.wallBackstop(fallback: .seconds(5)).advanced(by: .seconds(-1))
+        let deadline = CheckBudget.wallBackstop(fallback: Self.allowance + .seconds(2)).advanced(by: .seconds(-1))
         self.secretPaths = secretPaths
-        self.budget = budget ?? CheckBudget(cpu: .seconds(3), wallDeadline: deadline)
+        self.budget = budget ?? CheckBudget(cpu: Self.allowance, wallDeadline: deadline)
         patterns = PatternBudget(hardDeadline: deadline)
         lastNames = Set(secretPaths.catalog.rules.compactMap { rule in
             switch rule.kind {

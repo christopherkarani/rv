@@ -73,8 +73,11 @@ struct ObserveWouldBeParityTests {
         var observed = 0
         var overridden = 0
         for command in commands {
-            let (enforce, verdict) = await Self.both(
-                command, door: door, selection: selection, home: home, cwd: cwd, store: store)
+            // One side of `git -C /tmp grep` ran out of time to look
+            // through a busy Mac's `/tmp`, and the other did not.
+            let (enforce, verdict) = await SecretFolderLook.$allowance.withValue(.seconds(60)) {
+                await Self.both(command, door: door, selection: selection, home: home, cwd: cwd, store: store)
+            }
             guard let wouldBe = verdict.wouldBe else {
                 // The observe floor held: the enforce branch decided.
                 continue
