@@ -144,6 +144,33 @@ struct SecretGatewayRuntimeBindingTests {
         #expect(record.runtime == "R2")
     }
 
+    /// Two live placeholders of one secret, both this peer's own (two seats
+    /// that share a box holder). Expiry, `approve` rules and the scrubber
+    /// follow one entry, so an expired value or an unscrubbed one could ride
+    /// along behind the other.
+    @Test func twoPlaceholdersOfOneSecretInARequestAreRefused() throws {
+        let upstream = RecordingUpstream(status: 200)
+        let audit = AuditRecords()
+        let (gateway, port, first) = try gateway(
+            .fixed(.member), upstream: upstream, audit: audit, surfaces: [.header, .query])
+        defer { gateway.stop() }
+        let second = SecretPlaceholder.mint(prefix: "sk-")
+        gateway.register(second, entry: try entry(runtime: "R2", group: testProcessGroup, surfaces: [.header, .query]))
+        func send(query: SecretPlaceholder, header: SecretPlaceholder) throws -> Int {
+            try gatewayExchange(port: port,
+                "GET /s/OPENAI_API_KEY/models?key=\(query.text) HTTP/1.1\r\nAuthorization: Bearer \(header.text)\r\n\r\n").status
+        }
+
+        for (query, header) in [(first, second), (second, first)] {
+            #expect(try send(query: query, header: header) == 403)
+            #expect(audit.items.withLock { $0.last?.refusal?.code } == "repeatedPlaceholder")
+        }
+        #expect(upstream.requests.isEmpty)
+        // The same one on both surfaces is one entry.
+        #expect(try send(query: first, header: first) == 200)
+        #expect(upstream.requests.count == 1)
+    }
+
     @Test func policyRefusalsNameTheRuntimeThePlaceholderWasLeasedTo() throws {
         let upstream = RecordingUpstream(status: 200)
         let audit = AuditRecords()

@@ -78,6 +78,10 @@ struct ReviewFailOpens1222Tests {
         "printf 'rv auth github %s --stdin' login | sh",
         "bash <<< 'rv auth github logout'",
         "sh <<'E'\nrv auth github logout\nE",
+        // An owner's command handed to a shell runner (never-stop proof GUARD-01).
+        "ssh localhost rv usage 500 a day",
+        "ssh localhost '${BIN:-/opt/rv/rv} auth github logout'",
+        "tmux new -d 'rv upgrade --undo'",
         // An option that names the file a reader opens (review of 3aa523c8).
         "cd ~/.config/rv/microvm; du --files0-from=claude-login/.credentials.json",
         "cd ~/.config/rv; du --files0-from=mcp.json",

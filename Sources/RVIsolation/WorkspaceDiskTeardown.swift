@@ -96,275 +96,93 @@ func unmountDirect(
     )
 }
 
-struct PreemptCleanupOutcome {
-    var succeeded: Bool
-    var targetWasAbsent: Bool
-    var busy: Bool
-    var diskCanStillAppear: Bool
-    var waitedForPublication: Bool
-}
-
-/// Runs inside `DiskImageToolSerialization.lock`. Unlink is immediate.
-/// A follow-up detach or unmount uses `runToolBody` directly so it does
-/// not take the lock again. Success is exit 0 before the deadline. The
-/// reap after SIGKILL is bounded by `returnDeadline`. The follow-up stays
-/// on this helper's own image or mount.
-@discardableResult
+/// Runs inside `DiskImageToolSerialization.lock`, once the stopped helper has
+/// exited: one that is alive can still publish. Unlink is immediate. A
+/// follow-up detach or unmount uses `runToolBody` directly so it does not
+/// take the lock again, and stays on this helper's own image or mount. The
+/// reap after SIGKILL is bounded by `returnDeadline`.
 func applyPreemptCleanup(
     _ plan: PreemptedDiskHelperCleanup,
     returnDeadline: Date,
-    clock: DiskImageCancelClock,
-    helperCanStillPublish: Bool,
-    waitedForPublication: Bool = false
+    clock: DiskImageCancelClock
 ) -> PreemptCleanupOutcome {
-    guard diskImageCleanupConfinedToCaller(plan) else {
-        return PreemptCleanupOutcome(
-            succeeded: false,
-            targetWasAbsent: false,
-            busy: false,
-            diskCanStillAppear: true,
-            waitedForPublication: waitedForPublication
-        )
-    }
+    guard diskImageCleanupConfinedToCaller(plan) else { return .mayStillAppear(busy: false) }
+    let follow: [String]
     switch plan {
     case .none:
-        return PreemptCleanupOutcome(
-            succeeded: true,
-            targetWasAbsent: false,
-            busy: false,
-            diskCanStillAppear: false,
-            waitedForPublication: true
-        )
+        return .finished
     case .unlinkSparseImage(let path):
-        // Create does not publish a disk. A helper that is still running
-        // can. Leave the file until that helper has exited.
-        guard diskImageMayUnlinkPublishedImage(
-            helperStillAlive: helperCanStillPublish,
-            detachSucceeded: true,
-            diskCanStillAppear: false
-        ) else {
-            return PreemptCleanupOutcome(
-                succeeded: false,
-                targetWasAbsent: false,
-                busy: false,
-                diskCanStillAppear: helperCanStillPublish,
-                waitedForPublication: waitedForPublication
-            )
-        }
-        guard diskImageUnlinkWithinCopyClock(path) != nil else {
-            return PreemptCleanupOutcome(
-                succeeded: false,
-                targetWasAbsent: false,
-                busy: false,
-                diskCanStillAppear: true,
-                waitedForPublication: waitedForPublication
-            )
-        }
-        return PreemptCleanupOutcome(
-            succeeded: true,
-            targetWasAbsent: false,
-            busy: false,
-            diskCanStillAppear: false,
-            waitedForPublication: true
-        )
+        // Create does not publish a disk.
+        return diskImageUnlinkWithinCopyClock(path) == nil ? .mayStillAppear(busy: false) : .finished
     case .detachImage(let image):
-        return detachPublishedTarget(
-            plan,
-            identity: image,
-            returnDeadline: returnDeadline,
-            clock: clock,
-            helperCanStillPublish: helperCanStillPublish,
-            waitedForPublication: waitedForPublication
-        )
-    case .unmount(let mount):
-        return detachPublishedTarget(
-            plan,
-            identity: mount,
-            returnDeadline: returnDeadline,
-            clock: clock,
-            helperCanStillPublish: helperCanStillPublish,
-            waitedForPublication: waitedForPublication
-        )
-    }
-}
-
-private func detachPublishedTarget(
-    _ plan: PreemptedDiskHelperCleanup,
-    identity: String,
-    returnDeadline: Date,
-    clock: DiskImageCancelClock,
-    helperCanStillPublish: Bool,
-    waitedForPublication: Bool
-) -> PreemptCleanupOutcome {
-    // The original helper can still publish. Do not detach or unmount
-    // until it has exited.
-    if helperCanStillPublish {
-        return PreemptCleanupOutcome(
-            succeeded: false,
-            targetWasAbsent: false,
-            busy: false,
-            diskCanStillAppear: true,
-            waitedForPublication: false
-        )
-    }
-    let follow: [String]?
-    if case .detachImage(let image) = plan {
         // Detach takes the published devname, never the image path.
         switch workspaceImageDevice(image, returnDeadline: returnDeadline, clock: clock) {
-        case .device(let device):
-            follow = DiskImageCancelBudget.detachArguments(device: device)
-        case .absent:
-            return PreemptCleanupOutcome(
-                succeeded: false,
-                targetWasAbsent: true,
-                busy: false,
-                diskCanStillAppear: false,
-                waitedForPublication: waitedForPublication
-            )
-        case .unknown:
-            follow = nil
+        case .device(let device): follow = DiskImageCancelBudget.detachArguments(device: device)
+        case .absent: return .finished
+        case .unknown: return .mayStillAppear(busy: false)
         }
-    } else {
-        follow = plan.followUpArguments
-    }
-    guard let follow else {
-        return PreemptCleanupOutcome(
-            succeeded: false,
-            targetWasAbsent: false,
-            busy: false,
-            diskCanStillAppear: true,
-            waitedForPublication: waitedForPublication
-        )
+    case .unmount:
+        guard let unmount = plan.followUpArguments else { return .mayStillAppear(busy: false) }
+        follow = unmount
     }
     let ran = runToolBody(
         follow,
         honorCancellation: false,
         deadline: min(DiskImageCancelBudget.preemptCleanup, max(0, returnDeadline.timeIntervalSinceNow)),
         yieldToPriorityWaiter: false,
-        parkIfStuck: false,
         returnDeadline: returnDeadline,
         clock: clock
     )
-    let output = ran.output.stderr + "\n" + ran.output.stdout
-    if ran.helperStillAlive {
-        return PreemptCleanupOutcome(
-            succeeded: false,
-            targetWasAbsent: false,
-            busy: false,
-            diskCanStillAppear: true,
-            waitedForPublication: false
-        )
-    }
-    let busy = diskImageDetachIsBusy(
+    if ran.helperStillAlive { return .mayStillAppear(busy: false) }
+    return .afterDetach(
         status: ran.output.status,
         timedOut: ran.output.timedOut,
-        output: output
-    )
-    let absent = diskImageCleanupTargetWasAbsent(
-        status: ran.output.status,
-        timedOut: ran.output.timedOut,
-        output: output
-    )
-    let read: DiskImageListingRead
-    if busy {
-        read = DiskImageListingRead(imageListed: true, infoTimedOut: false)
-    } else {
-        read = workspaceImageListed(
-            identity,
-            returnDeadline: returnDeadline,
-            clock: clock
-        )
-    }
-    let listingCanAppear = diskImageCanStillAppear(
-        helperStillAlive: ran.helperStillAlive,
-        detachStatus: ran.output.status,
-        detachTimedOut: ran.output.timedOut,
-        detachOutput: output,
-        imageListedAfterDetach: read.imageListed,
-        waitedForPublication: waitedForPublication
-    )
-    let imageFileGone = diskImageDetachFollowUpFileIsGone(
-        identity: identity,
-        imageListed: read.imageListed,
-        localDeadline: clock.deadline,
-        sharedDeadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    let canAppear = diskImageDetachFollowUpCanStillAppear(
-        listingCanAppear: listingCanAppear,
-        imageListed: read.imageListed,
-        imageFileGone: imageFileGone,
-        parsedImageCount: read.parsedImageCount
-    )
-    let detachOK = DiskImageCancelBudget.preemptCleanupSucceeded(
-        status: ran.output.status,
-        timedOut: ran.output.timedOut
-    )
-    let finished = diskImageMayUnlinkPublishedImage(
-        helperStillAlive: ran.helperStillAlive,
-        detachSucceeded: detachOK,
-        diskCanStillAppear: canAppear
-    )
-    return PreemptCleanupOutcome(
-        succeeded: finished,
-        targetWasAbsent: absent && canAppear == false,
-        busy: busy,
-        diskCanStillAppear: canAppear,
-        waitedForPublication: waitedForPublication
+        output: ran.output.stderr + "\n" + ran.output.stdout
     )
 }
 
-struct DiskImageListingRead: Equatable, Sendable {
-    var imageListed: Bool?
-    var infoTimedOut: Bool
-    /// `hdiutil info` exited 0 but the plist did not parse. Not `images: []`.
-    var listingUnparsed: Bool = false
-    /// Entries in the plist `images` array, including a row with no
-    /// `image-path`. Zero is a successful empty listing.
-    var parsedImageCount: Int = 0
-}
-
-/// `hdiutil info` for one image. A timeout is not an empty listing.
-/// Already inside the serialization lock, so this uses `runToolBody`.
-func workspaceImageListed(
-    _ image: String,
+/// `hdiutil info`, parsed. Nil when it did not answer or did not parse. Runs
+/// inside the serialization lock, so it uses `runToolBody`.
+private func attachedWorkspaceImages(
     returnDeadline: Date,
     clock: DiskImageCancelClock
-) -> DiskImageListingRead {
+) -> (images: [AttachedWorkspaceImage], rows: Int)? {
     let infoBudget = diskImageListedInfoBudget(
         sliceDeadline: returnDeadline,
         localDeadline: clock.deadline,
         sharedDeadline: CooperativeLaunchStop.cancelClock?.deadline
     )
-    if infoBudget <= 0 {
-        return DiskImageListingRead(imageListed: nil, infoTimedOut: true)
-    }
+    guard infoBudget > 0 else { return nil }
     let info = runToolBody(
         ["/usr/bin/hdiutil", "info", "-plist"],
         honorCancellation: false,
         deadline: infoBudget,
         yieldToPriorityWaiter: false,
-        parkIfStuck: false,
         returnDeadline: returnDeadline,
         clock: clock
     )
-    if info.helperStillAlive || info.output.timedOut || info.output.status != 0 {
-        return DiskImageListingRead(imageListed: nil, infoTimedOut: true)
-    }
+    if info.helperStillAlive || info.output.timedOut || info.output.status != 0 { return nil }
     guard let data = info.output.stdout.data(using: .utf8),
         let images = AttachedWorkspaceImage.parse(hdiutilInfo: data),
-        let rawCount = AttachedWorkspaceImage.listedImageCount(hdiutilInfo: data)
-    else {
-        return DiskImageListingRead(imageListed: nil, infoTimedOut: false, listingUnparsed: true)
+        let rows = AttachedWorkspaceImage.listedImageCount(hdiutilInfo: data)
+    else { return nil }
+    return (images, rows)
+}
+
+/// `hdiutil info` for one image or mount point.
+func workspaceImageListing(
+    _ identity: String,
+    returnDeadline: Date,
+    clock: DiskImageCancelClock
+) -> DiskListing {
+    guard let (images, rows) = attachedWorkspaceImages(returnDeadline: returnDeadline, clock: clock) else {
+        return .noAnswer
     }
-    return DiskImageListingRead(
-        imageListed: diskImageInfoListingShowsImage(
-            parsedImageCount: rawCount,
-            identity: image,
-            imagePaths: images.map(\.imagePath),
-            mountPoints: images.compactMap(\.mountPoint)
-        ),
-        infoTimedOut: false,
-        parsedImageCount: rawCount
+    return DiskListing(
+        rows: rows,
+        identity: identity,
+        imagePaths: images.map(\.imagePath),
+        mountPoints: images.compactMap(\.mountPoint)
     )
 }
 
@@ -382,32 +200,11 @@ private func workspaceImageDevice(
     returnDeadline: Date,
     clock: DiskImageCancelClock
 ) -> WorkspaceImageDevice {
-    let infoBudget = diskImageListedInfoBudget(
-        sliceDeadline: returnDeadline,
-        localDeadline: clock.deadline,
-        sharedDeadline: CooperativeLaunchStop.cancelClock?.deadline
-    )
-    guard infoBudget > 0 else { return .unknown }
-    let info = runToolBody(
-        ["/usr/bin/hdiutil", "info", "-plist"],
-        honorCancellation: false,
-        deadline: infoBudget,
-        yieldToPriorityWaiter: false,
-        parkIfStuck: false,
-        returnDeadline: returnDeadline,
-        clock: clock
-    )
-    if info.helperStillAlive || info.output.timedOut || info.output.status != 0 {
-        return .unknown
-    }
-    guard let data = info.output.stdout.data(using: .utf8),
-        let images = AttachedWorkspaceImage.parse(hdiutilInfo: data),
-        let rawCount = AttachedWorkspaceImage.listedImageCount(hdiutilInfo: data)
-    else {
+    guard let (images, rows) = attachedWorkspaceImages(returnDeadline: returnDeadline, clock: clock) else {
         return .unknown
     }
     guard let match = images.first(where: { diskImageSamePath($0.imagePath, image) }) else {
-        return rawCount > 0 ? .absent : .unknown
+        return rows > 0 ? .absent : .unknown
     }
     guard let raw = match.device, let device = DiskImageCancelBudget.wholeDiskDevice(raw) else {
         return .unknown

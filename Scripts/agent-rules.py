@@ -1763,6 +1763,45 @@ def check_long_signatures(rebaseline: bool) -> list[str]:
     return errs + [LONG_SIGNATURES_HELP] if errs else []
 
 
+# ─── ignored-params: a parameter decides something or is not there ──────────
+#
+# `_ = image` in a body says the caller's argument does nothing, while the
+# signature says it does. The disk-image cancel rules had five, and a retry
+# that could never run hid behind one. Counts a name the body uses nowhere
+# else. A body with `#if` is left alone: the other platform's branch uses the
+# parameter.
+
+IGNORED_PARAMS_HELP = """
+  a function throws a parameter away with `_ = name`; remove it, or leave it unnamed when a signature is fixed:
+    bad:  func target(image: String, stdout: String) -> String? { _ = image; return device(in: stdout) }
+    good: func target(stdout: String) -> String? { device(in: stdout) }
+    good: func mayContinue(_: CopyClockPoint) -> Bool { clockAllowsCopy() }"""
+
+
+# `_ = name` as a whole statement: not `_ = items` with `.map { … }` below it.
+IGNORED_NAME = re.compile(r"(?:^|[;{:])[ \t]*_[ \t]*=[ \t]*(\w+)[ \t]*(?=[;}]|\n(?!\s*[.?!&|+*/<>=-])|\Z)", re.M)
+
+
+def ignored_parameters(code: str) -> int:
+    found = 0
+    for _, parameters, _, body, _ in swift_functions(code):
+        if "#if" not in body:
+            names = {name for name, _ in parameters}
+            for m in IGNORED_NAME.finditer(body):
+                name = m.group(1)
+                found += name in names and len(re.findall(rf"\b{name}\b", body)) == 1
+    return found
+
+
+def check_ignored_params() -> list[str]:
+    errs = []
+    for p in swift_files(SOURCES / "RVIsolation"):
+        n = ignored_parameters(_code_only(p.read_text(encoding="utf-8", errors="replace")))
+        if n:
+            errs.append(f"{rel(p)}: {n} parameter{'s' if n > 1 else ''} thrown away with `_ = name`")
+    return errs + [IGNORED_PARAMS_HELP] if errs else []
+
+
 # ─── cli-style: the one look (docs/cli-style.md) ─────────────────────────────
 #
 # Per file and kind; a file not in the baseline must have none. Counts only go
@@ -2026,6 +2065,50 @@ def check_owner_check_spi(_: bool) -> list[str]:
     return errors
 
 
+# ─── command-shapes: a command on a shape leaves the doing to its runner ─────
+# A `ReadCommand` returns what to print and a `GateCommand` the change to make.
+# Swift can't stop one from printing, asking or writing on its own, so a file
+# that declares or extends one may not name what does those things.
+
+SHAPES_DIR = "Sources/RVCLI/Shapes/"
+SHAPE_PROTOCOLS = {"ReadCommand", "GateCommand"}
+SHAPE_DECL = re.compile(r"\b(struct|class|enum|protocol|extension)\s+([\w.]+)\s*(?::([^{]*))?\{")
+SHAPE_REFUSED = [
+    (re.compile(r"\bCommandContext\b|\bprint\s*\(|\bFileHandle\s*\.\s*standard"), "prints or ends the process itself"),
+    (re.compile(r"\bOwnerConfirmation\b|\bCLIOwnerAuth\b|\bUserPresence\b"), "asks the owner itself"),
+    (re.compile(r"\bLoosenRoute\b|\bServiceClient\b"), "reaches rvd itself"),
+    (re.compile(r"\bCLIProcess\b|\bProcessInfo\b"), "looks past its World"),
+    (re.compile(r"\bby\s*:\s*\.|\bChangeAuthority\s*\."), "makes its own ChangeAuthority"),
+    (re.compile(r"\bfunc\s+run\s*\("), "has its own run()"),
+]
+COMMAND_SHAPES_HELP = """
+  a command on a shape returns a value and its runner does the rest:
+    bad:  func step(in world: World) throws(Stop) -> GateStep {
+              CommandContext.writeStdout("strict"); try store.saveMachine(.strict, by: .tightening("…")) }
+    good: return .make(GateChange(summary: "set safety to strict", asks: .owner) { authority in
+              try store.saveMachine(.strict, by: authority); return Reply("strict\\n") })
+  what every command needs goes in Sources/RVCLI/Shapes/."""
+
+
+def check_command_shapes(_: bool) -> list[str]:
+    sources = {rel(p): _code_only(p.read_text(encoding="utf-8", errors="replace"))
+               for p in swift_files(SOURCES / "RVCLI")}
+    declared = [(f, m.group(1), m.group(2).split(".")[-1], set(re.findall(r"\w+", m.group(3) or "")))
+                for f, code in sources.items() for m in SHAPE_DECL.finditer(code)]
+    shapes = set(SHAPE_PROTOCOLS)
+    while (more := {name for _, kind, name, over in declared if kind == "protocol" and over & shapes} - shapes):
+        shapes |= more
+    commands = {name for _, _, name, over in declared if over & shapes} | shapes
+    files = sorted({f for f, _, name, _ in declared if name in commands and not f.startswith(SHAPES_DIR)})
+    errors = [f"{f}:{sources[f].count(chr(10), 0, m.start()) + 1}: {why} (`{m.group(0).strip()}`)"
+              for f in files for refused, why in SHAPE_REFUSED for m in refused.finditer(sources[f])]
+    if not files:
+        errors.append("no file outside Shapes/ declares a ReadCommand or GateCommand; did the protocols move?")
+    if errors:
+        errors.append(COMMAND_SHAPES_HELP)
+    return errors
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -2060,10 +2143,12 @@ CHECKS = {
     "stringly-id": check_stringly_id,
     "flag-soup": check_flag_soup,
     "long-signatures": check_long_signatures,
+    "ignored-params": lambda _rebaseline: check_ignored_params(),
     "cli-style": check_cli_style,
     "no-rank-int": check_no_rank_int,
     "error-description": check_error_description,
     "owner-check-spi": check_owner_check_spi,
+    "command-shapes": check_command_shapes,
 }
 
 

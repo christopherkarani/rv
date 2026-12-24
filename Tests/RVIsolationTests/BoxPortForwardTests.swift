@@ -99,14 +99,14 @@ struct BoxPortForwardTests {
     /// rv's while the lane is open, never offered, and closed on the Mac.
     @Test func laneListenPortsAreRvsWhileTheLaneIsOpen() {
         var watch = BoxPortWatch(reserved: [41000])
-        let grants = BoxPortGrants(allowed: [52000])
-        #expect(watch.observe([52000], grants: grants) == [.open(52000, browse: false)])
-        #expect(watch.reserveLane([52000, 52001]) == [.close(52000)])
-        #expect(watch.observe([52000, 52001], grants: BoxPortGrants()) == [])
-        #expect(watch.answered(52001, yes: true) == [])
-        watch.releaseLane([52000, 52001, 41000])
+        let grants = BoxPortGrants(allowed: [8200])
+        #expect(watch.observe([8200], grants: grants) == [.open(8200, browse: false)])
+        #expect(watch.reserveLane([8200, 8201]) == [.close(8200)])
+        #expect(watch.observe([8200, 8201], grants: BoxPortGrants()) == [])
+        #expect(watch.answered(8201, yes: true) == [])
+        watch.releaseLane([8200, 8201, 41000])
         #expect(watch.laneReserved.isEmpty && watch.reserved == [41000])
-        #expect(watch.observe([52001], grants: BoxPortGrants()) == [.ask(52001)])
+        #expect(watch.observe([8201], grants: BoxPortGrants()) == [.ask(8201)])
     }
 
     @Test func rememberedYesOpensWithoutAsking() {
@@ -171,37 +171,66 @@ struct BoxPortForwardTests {
         #expect(BoxPortForward.isEphemeral(32768))
         #expect(BoxPortForward.isEphemeral(60999))
         #expect(BoxPortForward.isEphemeral(61000) == false)
-        #expect(BoxPortForward.shouldBrowse(port: 32767))
-        #expect(BoxPortForward.shouldBrowse(port: 32768) == false)
-        #expect(BoxPortForward.shouldBrowse(port: 60999) == false)
-        #expect(BoxPortForward.shouldBrowse(port: 61000))
     }
 
-    /// A dev server is offered to open; an ephemeral listener (often a
-    /// sign-in page waiting for the browser) is offered as a way in.
-    @Test func theQuestionNamesWhatKindOfListenerItIs() {
+    /// Only a chosen port is ever asked about, so the question is always
+    /// whether to open a page. Control characters never reach the alert.
+    @Test func theQuestionOffersToOpenThePage() {
         #expect(BoxPortForward.question(projectName: "my-app", port: 3000) == MacQuestion(
             title: "Open “my\u{2011}app” in your browser?",
             body: "A server in its box is ready at localhost:3000. rv remembers your answer for this project.",
             no: "Don’t Open", yes: "Open"))
-        #expect(BoxPortForward.question(projectName: "qa\n-git\u{7f}", port: 33591) == MacQuestion(
-            title: "Let your browser reach “qa\u{2011}git”?",
-            body: "A program in its box is waiting at localhost:33591, usually to finish a sign-in. "
-                + "rv remembers your answer for this project.",
-            no: "Don’t Allow", yes: "Allow"))
-        #expect(BoxPortForward.question(projectName: "a", port: 32767).yes == "Open")
-        #expect(BoxPortForward.question(projectName: "a", port: 61000).yes == "Open")
+        #expect(BoxPortForward.question(projectName: "qa\n-git\u{7f}", port: 3000).title
+            == "Open “qa\u{2011}git” in your browser?")
         #expect(BoxPortForward.question(projectName: String(repeating: "x", count: 200), port: 3000).title.count < 120)
     }
 
-    /// A yes to an ephemeral port opens the forward but no browser; a dev
-    /// server's yes still does.
-    @Test func aYesToASignInCallbackOpensNoBrowser() {
+    /// Chris, 23 Dec 2026: interactive Claude opens a kernel-picked port at
+    /// every start. Nobody is asked about one; it stays in the box, even
+    /// with an old yes on record for it.
+    @Test func aPortTheKernelPickedStaysInTheBoxWithNoQuestion() {
         var watch = BoxPortWatch(reserved: [])
-        #expect(watch.observe([43705], grants: BoxPortGrants()) == [.ask(43705)])
-        #expect(watch.answered(43705, yes: true) == [.open(43705, browse: false)])
-        #expect(watch.open == [43705])
-        #expect(watch.observe([43705, 5173], grants: BoxPortGrants(allowed: [43705])) == [.ask(5173)])
+        #expect(BoxPortForward.decide(46395, grants: BoxPortGrants(), reserved: []) == .skip(.unnamed))
+        #expect(watch.observe([46395, 33591], grants: BoxPortGrants(allowed: [46395])) == [])
+        #expect(watch.observe([46395, 5173], grants: BoxPortGrants()) == [.ask(5173)])
         #expect(watch.answered(5173, yes: true) == [.open(5173, browse: true)])
+        #expect(watch.open == [5173])
+    }
+
+    /// A port the agent's own sign-in link named opens with no question
+    /// and no browser (the person is already on the sign-in page), whether
+    /// the link or the listener comes first; it closes when it goes.
+    @Test func aSignInCallbackOpensWithNoQuestion() {
+        var watch = BoxPortWatch(reserved: [41000])
+        #expect(watch.signInLink(43705) == [])
+        #expect(watch.observe([43705, 46395], grants: BoxPortGrants()) == [.open(43705, browse: false)])
+        #expect(watch.open == [43705])
+        #expect(watch.observe([46395], grants: BoxPortGrants()) == [])
+        #expect(watch.observe([], grants: BoxPortGrants()) == [])
+        #expect(watch.observe([], grants: BoxPortGrants()) == [.close(43705)])
+
+        var later = BoxPortWatch(reserved: [41000])
+        #expect(later.observe([51234], grants: BoxPortGrants()) == [])
+        #expect(later.signInLink(51234) == [.open(51234, browse: false)])
+        #expect(later.signInLink(51234) == [])
+        // Never rv's own ports, never a port the kernel didn't pick.
+        #expect(later.signInLink(41000) == [])
+        #expect(later.signInLink(3000) == [])
+        #expect(later.observe([3000], grants: BoxPortGrants()) == [.ask(3000)])
+    }
+
+    @Test func theCallbackPortIsReadFromTheAgentsSignInLink() {
+        let claude = "Browser didn't open? Use the url below to sign in\n\nhttps://claude.ai/oauth/authorize?code=true"
+            + "&client_id=9d1c&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A46395%2Fcallback&scope=user"
+        #expect(BoxSignInLink.ports(in: claude) == [46395])
+        // Wrapped by the terminal, coloured, plain, or 127.0.0.1.
+        let wrapped = "redirect_uri=http%3A%2F%2Floc\r\n  alhost%3A4\u{1B}[2m63\u{1B}[0m95%2Fcallback"
+        #expect(BoxSignInLink.ports(in: wrapped) == [46395])
+        #expect(BoxSignInLink.ports(in: "redirect_uri=http://127.0.0.1:51234/cb x redirect_uri=http://localhost:51234/") == [51234])
+        // Not a loopback callback, no port, or no link at all.
+        #expect(BoxSignInLink.ports(in: "redirect_uri=https%3A%2F%2Fexample.com%3A44321%2Fcb") == [])
+        #expect(BoxSignInLink.ports(in: "redirect_uri=http%3A%2F%2Flocalhost%2Fcb") == [])
+        #expect(BoxSignInLink.ports(in: "server at http://localhost:46395 started") == [])
+        #expect(BoxSignInLink.ports(in: "redirect_uri=http%3A%2F%2Flocalhost%3A999999") == [])
     }
 }

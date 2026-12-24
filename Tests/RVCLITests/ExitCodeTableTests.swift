@@ -60,7 +60,7 @@ struct ExitCodeTableTests {
             "EX_OSFILE": EX_OSFILE, "EX_TEMPFAIL": EX_TEMPFAIL, "EX_PROTOCOL": EX_PROTOCOL,
         ]
         let pattern = try NSRegularExpression(
-            pattern: #"(?:exitCode: |ExitCode\(|exit\(|exitCode = )(\d+|EX_[A-Z]+)\b"#)
+            pattern: #"(?:exitCode: |\bexit: |ExitCode\(|exit\(|exitCode = )(\d+|EX_[A-Z]+)\b"#)
         var outside: [String] = []
         var seen = 0
         for directory in ["Sources/RVCLI", "Sources/rv"] {

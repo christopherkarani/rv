@@ -210,7 +210,7 @@ struct ResidualLinuxCoverageTests {
     @Test func allowOnceCLI_emptyCommandAndHomeHelpers() async throws {
         let home = try isolatedHome()
         #expect(AllowOnceCLI.home(from: [:]) == nil)
-        #expect(AllowlistCLI.home(from: ["HOME": home.rawValue]) == home)
+        #expect(AllowOnceCLI.home(from: ["HOME": home.rawValue]) == home)
         let store = AllowOnceCLI.store(home: home)
         let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
         await #expect(throws: AllowOnceError.emptyCommand) {

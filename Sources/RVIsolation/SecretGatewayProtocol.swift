@@ -217,7 +217,8 @@ public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable, Cu
     /// The placeholder sits on a surface its binding does not allow.
     case surfaceNotAllowed = "surfaceNotAllowed"
     /// A second placeholder on one surface, e.g. a copy in another header
-    /// that the upstream might log or echo.
+    /// that the upstream might log or echo, or two different placeholders of
+    /// one secret in one request.
     case repeatedPlaceholder = "repeatedPlaceholder"
     /// Method or path outside the secret's allow rules.
     case outsideAllowRules = "outsideAllowRules"
@@ -313,7 +314,7 @@ public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable, Cu
         case .echoMethod: "method would echo the brokered credential back"
         case .encodedPlaceholder: "placeholder is percent-encoded; send it as-is"
         case .surfaceNotAllowed: "placeholder is not allowed in this part of the request for this secret"
-        case .repeatedPlaceholder: "placeholder may appear once per surface (header, query, path)"
+        case .repeatedPlaceholder: "a request may carry one placeholder, once per surface (header, query, path)"
         case .outsideAllowRules: "method and path are outside this secret's allow rules"
         case .ambiguousPath: "path has encoded separators, dot segments, or ;; send it plainly"
         case .auditUnavailable: "the audit log could not record this request (is the disk full?), so it was not forwarded"
@@ -377,11 +378,14 @@ enum GatewaySubstitution {
         }
     }
 
+    /// The rewritten head and what went into it.
+    typealias Applied = (head: GatewayRequestHead, used: Live, surfaces: Set<GatewaySurface>, echoes: [Echo])
+
     static func apply(
         _ head: GatewayRequestHead,
         route: GatewayRoute,
         lookup: (String) -> Live?
-    ) -> Result<(head: GatewayRequestHead, used: Live, surfaces: Set<GatewaySurface>, echoes: [Echo]), GatewayRefusal> {
+    ) -> Result<Applied, GatewayRefusal> {
         var used: Live?
         var filled: Set<GatewaySurface> = []
         var echoes: [Echo] = []

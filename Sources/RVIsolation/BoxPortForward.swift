@@ -111,6 +111,10 @@ package enum BoxForwardSkip: Equatable, Sendable {
     case rvPort
     /// The owner said no for this project.
     case refused
+    /// A port the kernel picked that no sign-in link of the agent's named:
+    /// it only serves the agent inside the box (Chris, 23 Dec 2026:
+    /// interactive Claude opens one at every start).
+    case unnamed
 }
 
 package enum BoxForwardDecision: Equatable, Sendable {
@@ -127,6 +131,9 @@ package enum BoxPortForward {
     package static func decide(_ port: Int, grants: BoxPortGrants, reserved: Set<Int>) -> BoxForwardDecision {
         guard BoxPortGrants.isPort(port), port >= lowestPort else { return .skip(.privileged) }
         guard reserved.contains(port) == false else { return .skip(.rvPort) }
+        // A port the kernel picked opens only when the agent's own sign-in
+        // link names it (``BoxPortWatch/signInLink(_:)``), with no question.
+        guard isEphemeral(port) == false else { return .skip(.unnamed) }
         if grants.allowed.contains(port) { return .open }
         if grants.refused.contains(port) { return .skip(.refused) }
         return .ask
@@ -138,10 +145,6 @@ package enum BoxPortForward {
     package static let ephemeralPorts = 32768...60999
 
     package static func isEphemeral(_ port: Int) -> Bool { ephemeralPorts.contains(port) }
-
-    /// Whether a yes opens the browser at the port: a dev server's yes
-    /// does; an ephemeral listener waits for the browser to come back to it.
-    package static func shouldBrowse(port: Int) -> Bool { isEphemeral(port) == false }
 
     package static func url(port: Int) -> String { "http://localhost:\(port)" }
 
@@ -158,23 +161,15 @@ package enum BoxPortForward {
         "box port \(port) stays in the box (you said no for this project)"
     }
 
-    /// The question, asked once per port per project. An ephemeral listener
-    /// (``isEphemeral(_:)``) is offered as a way in, anything else as a page
-    /// to open.
+    /// The question, asked once per port per project, for a port the
+    /// project chose. A port the kernel picked is never asked about.
     package static func question(projectName: String, port: Int) -> MacQuestion {
         let shown = projectName.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }
         // A narrow alert would break "qa-git" after its hyphen.
         let name = String(String(String.UnicodeScalarView(shown).prefix(80)).map { $0 == "-" ? "\u{2011}" : $0 })
-        let remembers = "rv remembers your answer for this project."
-        if isEphemeral(port) {
-            return MacQuestion(
-                title: "Let your browser reach “\(name)”?",
-                body: "A program in its box is waiting at localhost:\(port), usually to finish a sign-in. \(remembers)",
-                no: "Don’t Allow", yes: "Allow")
-        }
         return MacQuestion(
             title: "Open “\(name)” in your browser?",
-            body: "A server in its box is ready at localhost:\(port). \(remembers)",
+            body: "A server in its box is ready at localhost:\(port). rv remembers your answer for this project.",
             no: "Don’t Open", yes: "Open")
     }
 }
@@ -221,6 +216,10 @@ package struct BoxPortWatch: Equatable, Sendable {
     package private(set) var listening: Set<Int> = []
     private var misses: [Int: Int] = [:]
     private var noted: Set<Int> = []
+    /// Ports the agent's own sign-in links named (``BoxSignInLink``): the
+    /// only kernel-picked ports that open, and with no question, since the
+    /// owner is the one following the link.
+    package private(set) var signInPorts: Set<Int> = []
 
     package init(reserved: Set<Int>) {
         self.reserved = reserved
@@ -262,6 +261,10 @@ package struct BoxPortWatch: Equatable, Sendable {
         busy.formIntersection(ports)
         listening = ports
         for port in ports.sorted() where !open.contains(port) && !busy.contains(port) {
+            if signInPorts.contains(port) {
+                if let open = openSignIn(port) { actions.append(open) }
+                continue
+            }
             switch BoxPortForward.decide(port, grants: grants, reserved: rvPorts) {
             case .skip(.refused):
                 if noted.insert(port).inserted { actions.append(.note(BoxPortForward.refusedLine(port: port))) }
@@ -281,6 +284,21 @@ package struct BoxPortWatch: Equatable, Sendable {
         return actions
     }
 
+    /// The agent printed a sign-in link whose callback is `port` in the
+    /// box: it opens on the Mac as soon as it listens, with no question.
+    package mutating func signInLink(_ port: Int) -> [Action] {
+        guard BoxPortForward.isEphemeral(port), signInPorts.count < Self.maxOpen else { return [] }
+        signInPorts.insert(port)
+        guard listening.contains(port), busy.contains(port) == false, let open = openSignIn(port) else { return [] }
+        return [open]
+    }
+
+    private mutating func openSignIn(_ port: Int) -> Action? {
+        guard open.contains(port) == false, open.count < Self.maxOpen, rvPorts.contains(port) == false else { return nil }
+        open.insert(port)
+        return .open(port, browse: false)
+    }
+
     /// The owner's answer to the open question about `port`: true, false,
     /// or nil when there was none (the dialog gave up or failed). The
     /// caller records a true or false in ``BoxVMRecord`` and passes the
@@ -292,7 +310,7 @@ package struct BoxPortWatch: Equatable, Sendable {
             BoxPortForward.decide(port, grants: BoxPortGrants(allowed: [port]), reserved: rvPorts) == .open
         else { return [] }
         open.insert(port)
-        return [.open(port, browse: BoxPortForward.shouldBrowse(port: port))]
+        return [.open(port, browse: true)]
     }
 
     /// The Mac port was taken: the box port stays in the box until it
@@ -302,5 +320,75 @@ package struct BoxPortWatch: Equatable, Sendable {
         misses[port] = nil
         busy.insert(port)
         return [.note(BoxPortForward.busyLine(port: port))]
+    }
+}
+
+// MARK: - Sign-in links
+
+/// Finds the callback port in an OAuth sign-in link the agent printed,
+/// such as Claude's `…&redirect_uri=http%3A%2F%2Flocalhost%3A46395%2Fcallback`.
+/// The terminal may wrap the link or colour it, so line breaks, spaces and
+/// escape sequences inside it are skipped. Only loopback callbacks count.
+package enum BoxSignInLink {
+    package static let marker = "redirect_uri="
+    /// Output the holder keeps from one chunk to the next, so a link split
+    /// across two reads is still found.
+    package static let keptBytes = 2_048
+
+    package static func ports(in text: String) -> [Int] {
+        var found: [Int] = []
+        let characters = Array(text)
+        let pattern = Array(marker)
+        var index = 0
+        while index + pattern.count <= characters.count {
+            guard characters[index..<(index + pattern.count)].elementsEqual(pattern) else {
+                index += 1
+                continue
+            }
+            index += pattern.count
+            let after = Substring(String(characters[index..<min(characters.count, index + 256)]))
+            if let port = port(after: after), found.contains(port) == false { found.append(port) }
+        }
+        return found
+    }
+
+    /// The decoded callback after `redirect_uri=`, read as far as its port.
+    private static func port(after text: Substring) -> Int? {
+        var decoded = ""
+        var index = text.startIndex
+        while index < text.endIndex, decoded.count < 40 {
+            let character = text[index]
+            if character == "\u{1B}" {
+                index = text.index(after: index)
+                // CSI: ESC [ … a final byte from @ to ~.
+                if index < text.endIndex, text[index] == "[" {
+                    index = text.index(after: index)
+                    while index < text.endIndex, let ascii = text[index].asciiValue, (0x40...0x7E).contains(ascii) == false {
+                        index = text.index(after: index)
+                    }
+                    if index < text.endIndex { index = text.index(after: index) }
+                }
+                continue
+            }
+            if character.isWhitespace || character == "\r\n" {
+                index = text.index(after: index)
+                continue
+            }
+            if character == "%" {
+                let hex = text[index...].dropFirst().prefix(2)
+                guard hex.count == 2, let value = UInt8(String(hex), radix: 16) else { return nil }
+                decoded.append(Character(Unicode.Scalar(value)))
+                index = text.index(index, offsetBy: 3)
+                continue
+            }
+            decoded.append(character)
+            index = text.index(after: index)
+        }
+        for host in ["http://localhost:", "http://127.0.0.1:", "http://[::1]:"] where decoded.hasPrefix(host) {
+            let digits = decoded.dropFirst(host.count).prefix { $0.isASCII && $0.isNumber }
+            guard (1...5).contains(digits.count), let port = Int(digits), BoxPortGrants.isPort(port) else { return nil }
+            return port
+        }
+        return nil
     }
 }

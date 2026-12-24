@@ -14,7 +14,9 @@ import RVEngine
 struct GrantKeyFreezeTests {
     static let pinnedDigest: UInt64 = 16_995_670_971_634_206_680
 
-    @Test(.timeLimit(.minutes(2)))
+    /// Seconds alone; minutes when the whole target shares a CI runner's
+    /// cores (118 to 203 s seen), so the limit only ends a hang.
+    @Test(.timeLimit(.minutes(20)))
     func matchingViewBytesMatchTheFrozenDigest() {
         var digest = FNV1a()
         for command in Self.commands() {

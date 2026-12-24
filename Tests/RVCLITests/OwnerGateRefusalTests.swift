@@ -190,13 +190,23 @@ struct OwnerGateRefusalTests {
             // own grants (`rv unlock list|clear`).
             "allow-once -> grant",
             "allow-once clear -> grant",
-            "allowlist add -> allowlistEntry",
-            "allowlist add-command -> allowlistEntry",
-            "allowlist remove -> allowlistEntry",
             "egress approve -> proposal",
             "egress deny -> proposal",
             "egress pending -> proposal",
         ])
+    }
+
+    /// The allowlist commands are `GateCommand`s: they word every refusal in
+    /// one place, `AllowlistChange.stop(for:)`, which must keep the subject.
+    @Test(arguments: [AllowlistAdd.self, AllowlistAddCommand.self, AllowlistRemove.self] as [any AllowlistChange.Type])
+    func theAllowlistCommandsPassTheirSubject(command: any AllowlistChange.Type) {
+        let changed = command.stop(for: AllowOnceError.redemptionChanged)
+        #expect(changed.what == OwnerGateRefusal.changedDuringReview.headline(subject: .allowlistEntry))
+        #expect(changed.exit == OwnerGateRefusal.changedDuringReview.exitCode)
+        #expect(changed.reason == .failed)
+        let throttled = command.stop(for: AllowOnceAuthError.throttled)
+        #expect(throttled.exit == EX_NOPERM)
+        #expect(throttled.reason == .needsOwner)
     }
 
     @Test func failOwnerGateMapsGateErrorToItsExitCodeWithText() throws {
