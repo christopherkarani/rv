@@ -64,6 +64,8 @@ pub static PACKS: &[Pack] = &[
     packs::pulumi::PACK,
     packs::kubernetes::PACK,
     packs::aws::PACK,
+    packs::google::PACK,
+    packs::azure::PACK,
 ];
 
 /// A rule that a command matches.
