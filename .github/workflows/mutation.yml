@@ -84,6 +84,10 @@ jobs:
             swiftpm-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}-
             swiftpm-test-${{ runner.os }}-${{ runner.arch }}-
 
+      # Without this the restored build looks stale in full (see pr.yml).
+      - name: Keep file times of unchanged sources
+        run: Scripts/ci-source-mtimes.py restore .build/source-mtimes.json
+
       - name: Tarball runtime deps (not apt swift)
         run: |
           # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
