@@ -7,12 +7,12 @@ use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
-use rv_box::talk::{Note, Talk};
+use rv_box::talk::{Note, Stopped, Talk};
 use rv_box::terminal::Interrupt;
 use rv_box::{Agent, Installer, agent};
 use rv_core::{Error, Host, Paths, Result};
 use rv_hooks::wiring::install_in_box;
-use rv_log::Log;
+use rv_log::{Entry, Event, Log};
 
 use super::super::log::was_stopped;
 use crate::look;
@@ -20,6 +20,9 @@ use crate::look;
 /// How long the rv outside may take to say that the agent can draw. It is
 /// gone after that, and so is the way out of the box.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How many stops of one box are told.
+pub(super) const MOST_STOPS: usize = 100;
 
 /// `rv box-inside <agent> <folder of notes> -- <the agent's words>`
 pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
@@ -37,10 +40,7 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
         // The agent has a Ctrl-C of its own.
         let _interrupt = Interrupt::listen();
         let status = program.status().map_err(Error::file("Starting", Path::new(agent.program)))?;
-        let stops = Log::at(paths.log())
-            .newest(100, |entry| was_stopped(entry) && entry.at >= started)
-            .unwrap_or_default();
-        let _ = talk.say(&Note::Ended { stops: stops.into_iter().rev().collect() });
+        let _ = talk.say(&Note::Ended { stops: stops(&paths, started) });
         Ok(status)
     });
     match ended {
@@ -50,6 +50,19 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn stops(paths: &Paths, since: Timestamp) -> Vec<Stopped> {
+    let is_new = |entry: &Entry| was_stopped(entry) && entry.at >= since;
+    let mut all = Log::at(paths.log()).newest(MOST_STOPS, is_new).unwrap_or_default();
+    all.reverse();
+    let told = all.into_iter().filter_map(|entry| match entry.event {
+        Event::Judged { kind, what, .. } => {
+            Some(Stopped { id: entry.id, at: entry.at, cwd: entry.cwd, kind, what })
+        }
+        _ => None,
+    });
+    told.collect()
 }
 
 fn program(paths: &Paths, agent: &Agent) -> std::path::PathBuf {

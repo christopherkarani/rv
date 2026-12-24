@@ -134,6 +134,15 @@ fn work_comes_home_and_undo_takes_it_back() {
     assert!(undone.status.success(), "{undone:?}");
     assert_eq!((&*world.read("a.txt"), &*world.read("b.txt")), ("one\n", "two\n"));
     assert!(!world.shop("src").exists());
+
+    // Only new files: there is nothing to bring back, and all to take away.
+    world.agent("mkdir lib; echo x > lib/x; echo y > lib/y");
+    world.run("claude");
+    assert!(world.shop("lib/y").exists());
+    let undone = world.rv(&world.shop(""), "undo").output().unwrap();
+    let said = String::from_utf8(undone.stdout).unwrap();
+    assert!(said.contains("2 files that were not there are gone again"), "{said}");
+    assert!(!world.shop("lib").exists());
 }
 
 /// What an agent does is judged in the box as it would be outside, and the
@@ -227,10 +236,11 @@ fn the_agent_is_installed_in_the_box() {
     program(
         &bin.join("npm"),
         "#!/bin/sh\nprintf '#!/bin/sh\\necho \"$0\" > where.txt\\n' > \"$HOME/.local/bin/claude\"\n\
-         chmod +x \"$HOME/.local/bin/claude\"\necho \"$*\" >> \"$HOME/npm.txt\"\n",
+         chmod +x \"$HOME/.local/bin/claude\"\necho \"$*\" >> \"$HOME/npm.txt\"\nsleep 0.5\n",
     );
-    world.run("claude");
-    world.run("claude");
+    for mut rv in [world.start(), world.start()] {
+        assert!(rv.wait().unwrap().success());
+    }
     assert!(world.read("where.txt").trim().ends_with("/.local/bin/claude"));
     let npm = std::fs::read_to_string(world.boxes("home/claude/npm.txt")).unwrap();
     assert_eq!(npm, "install --global --no-fund --no-audit @anthropic-ai/claude-code\n");

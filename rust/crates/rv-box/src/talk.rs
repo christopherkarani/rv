@@ -6,8 +6,8 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use jiff::Timestamp;
 use rv_core::{Error, Result};
-use rv_log::Entry;
 use serde::{Deserialize, Serialize};
 
 use crate::tree;
@@ -33,8 +33,24 @@ pub enum Note {
     /// The agent ended.
     Ended {
         /// What rv stopped in there.
-        stops: Vec<Entry>,
+        stops: Vec<Stopped>,
     },
+}
+
+/// Something rv stopped in a box, without a word on why: an agent could have
+/// written this itself, and rv's advice must be rv's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stopped {
+    /// The entry in the box's log.
+    pub id: String,
+    /// When.
+    pub at: Timestamp,
+    /// In which folder of the box.
+    pub cwd: Option<PathBuf>,
+    /// `shell`, `read` or `write`.
+    pub kind: String,
+    /// The command or path.
+    pub what: String,
 }
 
 /// The folder of notes of one box.

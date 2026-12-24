@@ -7,11 +7,13 @@ use anstyle::{AnsiColor, Style};
 use jiff::Timestamp;
 use rv_box::home::{Change, Homecoming, Landed, Landing, Lines};
 use rv_box::run::{self, Record, Run};
-use rv_box::talk::Note;
-use rv_core::{Host, Paths, Result, new_id};
+use rv_box::talk::{Note, Stopped};
+use rv_core::{CallKind, Config, Host, Paths, Result, ToolCall, Verdict, new_id};
+use rv_guard::{Around, DEADLINE, judge_in_time};
 use rv_log::{Entry, Event, Log};
 use rv_undo::Keeper;
 
+use super::inside::MOST_STOPS;
 use super::stage::{Stage, line, long};
 use super::start::Started;
 use super::{THIS_COMPUTER, command, host_command};
@@ -23,15 +25,13 @@ const RED: Style = AnsiColor::Red.on_default();
 
 /// How many lines one kind of news gets.
 const MOST: usize = 3;
-/// How many stops of one box go into the log.
-const MOST_STOPS: usize = 100;
 
 /// The agent ended: ends its box, brings the work home and says what came.
 pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
     let Started { run, record, engine, watcher, began, proxy, .. } = started;
     let took = began.elapsed();
     drop(proxy);
-    let step = stage.step("Stopped", "stopping the box");
+    let step = stage.act("Stopped", "Stopping the box");
     let landed = run.end_box(&engine).and_then(|()| {
         step.done("micro-VM");
         come_home(&record, stage, paths)
@@ -61,7 +61,7 @@ fn come_home(record: &Record, stage: &Stage, paths: &Paths) -> Result<Landed> {
     let mut work = Homecoming::look(&record.copy)?;
     let (coming, _) = counted(&work);
     let files = look::count(coming, "file", "files");
-    let step = (coming > 0).then(|| stage.step("Home", &format!("bringing {files} home")));
+    let step = (coming > 0).then(|| stage.act("Home", &format!("Bringing {files} home")));
     if let Some(step) = step {
         let (coming, lines) = counted(&work);
         step.done(&format!("{}{}", look::count(coming, "file", "files"), signed(lines)));
@@ -94,11 +94,16 @@ fn ask(work: &mut Homecoming, stage: &Stage) {
             "{} {path} {GREY}would run on {THIS_COMPUTER} {when}{GREY:#}",
             Mark::Partly
         )]);
+        stage.wrote(1);
         // Without a person here, it waits.
-        if !stage.is_live() || !person::agrees("  Let it in?").unwrap_or(false) {
+        let Some(agrees) = stage.is_live().then(|| person::agrees("  Let it in?").ok()).flatten()
+        else {
             continue;
+        };
+        stage.wrote(1);
+        if agrees {
+            work.let_in(&change.path);
         }
-        work.let_in(&change.path);
     }
 }
 
@@ -131,27 +136,59 @@ pub(super) fn land(paths: &Paths, record: &Record, work: Homecoming) -> Result<L
 }
 
 /// Puts what rv stopped in the box into this computer's log, so that `rv
-/// why` can tell. An agent could have written these itself; they are for
-/// reading only.
+/// why` can tell. The reason is worked out here again: the box only says what
+/// the command was.
 pub(super) fn log_stops(paths: &Paths, run: &Run, record: &Record) -> Vec<Entry> {
     let Some(Note::Ended { stops }) = run.talk().heard() else { return Vec::new() };
     let is_id = |id: &str| (6..=16).contains(&id.len()) && id.chars().all(char::is_alphanumeric);
-    let now = Timestamp::now();
+    let config = Config::load_or_default(&paths.config());
     let mut all = Vec::new();
-    for mut entry in stops.into_iter().take(MOST_STOPS) {
-        if !matches!(entry.event, Event::Judged { stopped: true, .. }) || !is_id(&entry.id) {
-            continue;
-        }
-        entry.host = record.host;
-        entry.at = entry.at.clamp(record.started_at, now);
-        entry.cwd = Some(record.copy.project.clone());
-        if let Event::Judged { kept, .. } = &mut entry.event {
-            *kept = None;
-        }
+    for one in stops.into_iter().take(MOST_STOPS).filter(|one| is_id(&one.id)) {
+        let entry = Entry {
+            id: one.id.clone(),
+            at: one.at.clamp(record.started_at, Timestamp::now()),
+            host: record.host,
+            session: None,
+            cwd: Some(record.copy.project.clone()),
+            event: judged_again(one, record.host, &config),
+        };
         let _ = Log::at(paths.log()).add(&entry);
         all.push(entry);
     }
     all
+}
+
+fn judged_again(one: Stopped, host: Host, config: &Config) -> Event {
+    let kind = match &*one.kind {
+        "shell" => CallKind::Shell(one.what.clone()),
+        "read" => CallKind::Read(one.what.clone().into()),
+        _ => CallKind::Write(vec![one.what.clone().into()]),
+    };
+    let home = Path::new(rv_box::HOME_INSIDE);
+    let around = Around {
+        config: config.clone(),
+        home: home.to_owned(),
+        rv_root: home.join(".rv2"),
+        project: Some("/work".into()),
+    };
+    let call = ToolCall { host, session: None, cwd: one.cwd, kind };
+    let judgement = judge_in_time(&call, &around, DEADLINE);
+    let stop = match judgement.verdict {
+        Verdict::Stop(stop) => Some(stop),
+        // It took more than the words to tell.
+        Verdict::Run => None,
+    };
+    let is_known = ["shell", "read"].contains(&&*one.kind);
+    Event::Judged {
+        kind: if is_known { one.kind } else { "write".to_owned() },
+        what: one.what,
+        stopped: true,
+        stop,
+        rules: judgement.hits.iter().map(Into::into).collect(),
+        unread: judgement.unread,
+        kept: None,
+        micros: 0,
+    }
 }
 
 /// The lines that stay.
@@ -191,9 +228,7 @@ fn receipt(
         last.push(format!("{} takes it back", typed("rv undo")));
     }
     lines.push(grey(&last.join(" · ")));
-    if let Some(held) = held(landed, paths.home()) {
-        lines.push(grey(&held));
-    }
+    lines.extend(held(landed, paths.home()).map(|held| grey(&held)));
     lines
 }
 
@@ -236,6 +271,10 @@ pub(super) fn news(host: Host, landed: &Landed) -> Vec<String> {
             format!("you changed it, and {} deleted it · it stays", host_command(host)),
         )
     }));
+    // The question told about the others.
+    let quiet: Vec<_> =
+        landed.held.iter().filter(|held| !held.why.starts_with("would run")).collect();
+    lines.extend(few(&quiet, |held| some(show(&held.path), plain(&held.why))));
     lines.extend(few(&landed.stand_ins, |path| {
         some(show(path), "has a stand-in where a key would be".to_owned())
     }));
@@ -259,10 +298,14 @@ pub(super) fn held(landed: &Landed, home: &Path) -> Option<String> {
         more => look::count(more, "file", "files"),
     };
     let place = landed.held_in.as_ref().map(|place| format!(" in {}", look::place(place, home)));
-    // Several wait for their own reasons, and one can be told.
-    let why =
-        if landed.held.len() == 1 { format!(" · {}", plain(&first.why)) } else { String::new() };
-    Some(format!("held {what}{}{why}", place.unwrap_or_default()))
+    Some(format!("held {what}{}", place.unwrap_or_default()))
+}
+
+/// The same for a landing about which nobody was asked.
+pub(super) fn held_and_why(landed: &Landed, home: &Path) -> Option<String> {
+    let held = held(landed, home)?;
+    let why = landed.held.first().filter(|_| landed.held.len() == 1);
+    Some(why.map_or(held.clone(), |first| format!("{held} · {}", plain(&first.why))))
 }
 
 /// ` +61 −12`

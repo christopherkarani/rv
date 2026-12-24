@@ -16,7 +16,6 @@ memchr.workspace = true
 reflink-copy.workspace = true
 rv-core.workspace = true
 rv-keys.workspace = true
-rv-log.workspace = true
 rv-undo.workspace = true
 rustix = { workspace = true, features = ["termios"] }
 serde.workspace = true

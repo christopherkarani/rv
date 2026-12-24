@@ -153,6 +153,9 @@ pub(super) fn holds(copy: &Copy, home: &Path) -> String {
     if !parts.is_empty() {
         return shortened(parts);
     }
+    if copy.new_files() > 0 {
+        return count(copy.new_files(), "new file", "new files");
+    }
     if let Some(git) = copy.git.first() {
         let branch = git.branch.as_deref().and_then(|name| name.strip_prefix("refs/heads/"));
         return branch.map_or("the last commit".to_owned(), |b| format!("the branch {}", plain(b)));

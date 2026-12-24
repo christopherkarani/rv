@@ -204,13 +204,20 @@ pub struct Copy {
 }
 
 impl Copy {
-    /// Whether putting it back brings something back. Only a copy that
-    /// `rv undo` made can hold nothing but names of files to remove again.
+    /// How many files the command made. Putting the copy back removes them.
+    #[must_use]
+    pub fn new_files(&self) -> usize {
+        self.files.iter().filter(|file| file.kind == Kind::Nothing).count()
+    }
+
+    /// Whether putting it back is worth offering. A copy that `rv undo` made
+    /// can hold nothing but names of files to remove again. So can one of
+    /// work that came home from a box, and there that is the point.
     #[must_use]
     pub fn brings_back(&self) -> bool {
         self.files.iter().any(|f| f.entries > 0 && f.kind != Kind::Nothing && f.of_git.is_none())
             || self.references.iter().any(|r| r.commit.is_some())
-            || (self.undoes.is_none() && !self.git.is_empty())
+            || (self.undoes.is_none() && (!self.git.is_empty() || self.new_files() > 0))
     }
 }
 

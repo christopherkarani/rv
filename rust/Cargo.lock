@@ -2484,7 +2484,6 @@ dependencies = [
  "rustix",
  "rv-core",
  "rv-keys",
- "rv-log",
  "rv-undo",
  "serde",
  "serde_json",

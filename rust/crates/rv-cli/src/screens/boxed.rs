@@ -62,7 +62,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     }
     stage.tips(tips(host, has_image));
     if !others.left.is_empty() {
-        let step = stage.always("Tidying", "");
+        let step = stage.act("Tidied", "Tidying");
         let away = watch::tidy(paths, others.left);
         drop(step);
         stage.print(&tidied(&away, paths));
@@ -181,7 +181,7 @@ fn told(away: &Away, paths: &Paths) -> (Mark, String) {
         Ok(landed) => {
             let mut text = landed_files(landed);
             text = format!("{text} of {name}'s came home to {place}");
-            if let Some(held) = end::held(landed, paths.home()) {
+            if let Some(held) = end::held_and_why(landed, paths.home()) {
                 text.push_str(&format!(" · {held}"));
             }
             (Mark::Done, text)
@@ -219,7 +219,7 @@ pub(super) fn while_away(paths: &Paths) -> Vec<String> {
                 }
                 lines.push(format!("  {}", end::grey(&facts.join(" · "))));
                 lines.extend(end::news(one.host, landed).iter().map(|line| format!("  {line}")));
-                let held = end::held(landed, paths.home());
+                let held = end::held_and_why(landed, paths.home());
                 lines.extend(held.map(|held| format!("  {}", end::grey(&held))));
             }
             Err(why) => {

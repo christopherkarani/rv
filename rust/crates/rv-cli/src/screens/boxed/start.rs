@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io::IsTerminal as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -94,15 +95,21 @@ impl Start<'_> {
         let engine = Engine::installed(self.paths);
         let whole = self.stage.whole("Box", "starting the box");
         let run = Run::begin(self.paths).map_err(at("Box"))?;
-        let packed = match self.prepare(&run, &engine, has_engine) {
-            Ok(packed) => packed,
+        let ready = self.prepare(&run, &engine, has_engine).and_then(|packed| {
+            let home = run::home(self.paths, self.host).map_err(at("Box"))?;
+            // Held until the agent is there.
+            let turn = self.turn_to_install(&home)?;
+            Ok((packed, home, turn))
+        });
+        let (packed, home, _turn) = match ready {
+            Ok(ready) => ready,
             Err(why) => {
                 let _ = run.done();
                 return Err(why);
             }
         };
         let says = packed.says.clone();
-        let (started, signed_in) = self.boot(run, engine, packed, size)?;
+        let (started, signed_in) = self.boot(run, engine, packed, &home, size)?;
         let is_brief = whole.is_some();
         drop(whole);
         let mut facts = vec!["micro-VM".to_owned()];
@@ -261,11 +268,18 @@ impl Start<'_> {
     }
 
     /// Starts the box, and gives it back when the agent can draw.
-    fn boot(&self, run: Run, engine: Engine, packed: Packed, size: Size) -> Step<(Started, bool)> {
+    fn boot(
+        &self,
+        run: Run,
+        engine: Engine,
+        packed: Packed,
+        home: &Path,
+        size: Size,
+    ) -> Step<(Started, bool)> {
         let record =
             Record { host: self.host, started_at: Timestamp::now(), copy: packed.copy.clone() };
         let step = self.stage.step("Box", "starting the micro-VM");
-        let booted = self.spawn(&run, &engine, &packed, &record, size);
+        let booted = self.spawn(&run, &engine, &packed, home, &record, size);
         let (child, watcher, proxy) = match booted {
             Ok(booted) => booted,
             Err(why) => {
@@ -290,15 +304,37 @@ impl Start<'_> {
         }
     }
 
+    /// Two first starts at once must not install the agent into one home
+    /// twice. `None` when it is there.
+    fn turn_to_install(&self, home: &Path) -> Step<Option<File>> {
+        let program = home.join(".local/bin").join(self.agent.program);
+        let is_missing = || program.symlink_metadata().is_err();
+        let name = look::agent(self.host);
+        let mut waits = None;
+        while is_missing() {
+            if let Some(turn) = run::try_turn(self.paths, "install").map_err(at("Box"))? {
+                return Ok(is_missing().then_some(turn));
+            }
+            waits.get_or_insert_with(|| {
+                self.stage.step(name, "another start is installing it, once for both")
+            });
+            if self.interrupt.is_typed() {
+                return Err(NotStarted::Stopped(None));
+            }
+            std::thread::sleep(LOOK);
+        }
+        Ok(None)
+    }
+
     fn spawn(
         &self,
         run: &Run,
         engine: &Engine,
         packed: &Packed,
+        home: &Path,
         record: &Record,
         size: Size,
     ) -> Result<(Child, Watcher, Proxy)> {
-        let home = run::home(self.paths, self.host)?;
         let loans: Vec<Loan> = packed.kept.iter().chain(&packed.in_files).cloned().collect();
         let proxy = Proxy::start_for_box(loans, self.on_use(), Outside::default())?;
         let names = proxy
@@ -321,7 +357,7 @@ impl Start<'_> {
             name: run.name(),
             work: &packed.copy.work,
             start_in: self.start_in,
-            home: &home,
+            home,
             talk: &run.folder().join("talk"),
             environment,
             trusted_file: &trusted,
@@ -335,7 +371,7 @@ impl Start<'_> {
             // The agent's own errors come over its terminal. These are the
             // engine's, and would stand between the rows.
             let said = run.folder().join("engine.log");
-            let file = std::fs::File::create(&said).map_err(Error::file("Writing", &said))?;
+            let file = File::create(&said).map_err(Error::file("Writing", &said))?;
             command.stderr(file);
         }
         run.write(record)?;

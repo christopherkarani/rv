@@ -52,6 +52,7 @@ struct State {
 
 struct Row {
     id: usize,
+    /// Without one, the row shows how long it has been.
     label: &'static str,
     doing: String,
     beside: String,
@@ -114,9 +115,12 @@ impl Stage {
         self.start(label, doing, is_shown)
     }
 
-    /// Starts a step that is shown in a brief start too.
-    pub(super) fn always(&self, label: &'static str, doing: &str) -> Step {
-        self.start(label, doing, true)
+    /// Starts a step of an end: `⠋ Stopping the box      0.4s`, and then
+    /// `✓ Stopped   …`.
+    pub(super) fn act(&self, label: &'static str, doing: &str) -> Step {
+        let mut step = self.start("", doing, true);
+        step.label = label;
+        step
     }
 
     /// In a brief start, the one row that stands for all steps.
@@ -173,6 +177,12 @@ impl Stage {
         }
         state.foldable = 0;
         state.print(lines);
+    }
+
+    /// So many lines were written below the rows by somebody else, and fold
+    /// with them.
+    pub(super) fn wrote(&self, lines: usize) {
+        lock(&self.state).foldable += lines;
     }
 
     /// The finished rows stay as they are.
@@ -303,8 +313,13 @@ impl State {
             let frame = row.since.elapsed().as_millis() / BETWEEN_FRAMES.as_millis();
             let frame = usize::try_from(frame).unwrap_or(0) + at * 3;
             let frame = FRAMES.get(frame % FRAMES.len()).copied().unwrap_or(' ');
-            let left = format!("{CYAN}{frame}{CYAN:#} {:<9} {}", row.label, row.doing);
-            lines.push(beside(&left, &row.beside, false));
+            lines.push(if row.label.is_empty() {
+                let left = format!("{CYAN}{frame}{CYAN:#} {}", row.doing);
+                beside(&left, &short(row.since.elapsed()), true)
+            } else {
+                let left = format!("{CYAN}{frame}{CYAN:#} {:<9} {}", row.label, row.doing);
+                beside(&left, &row.beside, false)
+            });
             let is_slow = !row.slow.is_empty() && row.since.elapsed() > SLOW;
             let under = if is_slow { row.slow } else { &row.under };
             if !under.is_empty() {
