@@ -2,8 +2,8 @@ import RVDomain
 import RVPolicy
 
 /// The catastrophic commands observe mode still stops (Q5): a pack deny
-/// that wipes a disk or a filesystem, or deletes the root, the home
-/// directory or a top-level system directory as a whole. Observe enforces
+/// that wipes a disk, a filesystem or a volume, or deletes the root, the
+/// home directory or a top-level system directory as a whole. Observe enforces
 /// such a deny with its own rule id, row and allow-once path, as enforce
 /// does (`ObserveFloor.rule`, rule 3).
 ///
@@ -11,20 +11,12 @@ import RVPolicy
 /// name the place. A delete rule (`core.filesystem:rm-rf-root-home` and
 /// kin) matches any path under `/` or `~`, so it is catastrophic only
 /// when a target is that root itself (`rm -rf ~`, `rm -rf /usr`), never
-/// for `rm -rf ~/project/build`. A disk rule (`system.disk`) is always
-/// device-wide, and so is any write onto a whole disk device under
-/// another rule (`cat /dev/zero > /dev/sda`). `ObserveFloor` also reads
+/// for `rm -rf ~/project/build`. A disk rule (`system.disk`) is one when
+/// `DiskRuleClass` says so, wherever it points, and so is any write onto a
+/// whole disk device under another rule (`cat /dev/zero > /dev/sda`). `ObserveFloor` also reads
 /// each segment of a compound command, since a pack deny ends evaluation
 /// at the first one (`git push --force; dd of=/dev/sda`).
 enum ObserveCatastrophe {
-    /// Device-wide wipes, formats, erases and partition-table writes.
-    static let diskRules: Set<RuleID> = Set([
-        "dd-device", "dd-wipe", "mkfs", "mkfs-variants", "mkswap", "wipefs", "blkdiscard",
-        "sgdisk-destroy", "sfdisk-write", "fdisk-edit", "parted-modify", "nvme-erase", "sg-format",
-        "hdparm-erase", "cryptsetup-destroy", "badblocks-write", "diskutil-erase", "diskutil-partition",
-        "diskutil-apfs-delete", "zpool-destroy", "mdadm-zero-superblock", "gdisk-edit", "ddrescue-force",
-    ].map { RuleID(pack: .systemDisk, pattern: $0) })
-
     /// Recursive or bulk deletes, catastrophic only on a root target.
     static let rootDeleteRules: Set<RuleID> = Set([
         "rm-rf-root-home", "rm-r-f-separate-root-home", "rm-recursive-force-root-home",
@@ -44,7 +36,7 @@ enum ObserveCatastrophe {
     /// one segment of it), is catastrophic. `command` nil reads the
     /// verdict alone.
     ///
-    /// - A disk rule or a fork bomb always is.
+    /// - A disk rule of class `catastrophe` or a fork bomb always is.
     /// - Any deny whose analyzed write, delete or move target is a whole
     ///   disk device (`cat /dev/zero > /dev/sda`, `shred /dev/sda`,
     ///   `cp /dev/zero /dev/sda`), or whose words write one
@@ -56,7 +48,7 @@ enum ObserveCatastrophe {
     ///   `$(…)`, `{}`), fails closed as catastrophic.
     static func isCatastrophic(_ result: EvaluationResult, command: String? = nil, home: HomeDirectory?) -> Bool {
         guard case .deny(let deny) = result.decision else { return false }
-        if diskRules.contains(deny.ruleID) || deny.ruleID == forkBomb { return true }
+        if DiskRuleClass.of(deny.ruleID) == .catastrophe || deny.ruleID == forkBomb { return true }
         if let action = result.analysis.filesystemAction, writesTargets(action).contains(where: { target in
             [target.canonical, target.apparent].contains(where: isDiskDevice)
         }) {

@@ -179,6 +179,16 @@ struct ObserveWatchedClassesTests {
             ("wipefs -a /dev/sdb", "system.disk:wipefs"),
             ("diskutil eraseDisk APFS Blank disk2", "system.disk:diskutil-erase"),
             ("diskutil apfs deleteContainer disk3", "system.disk:diskutil-apfs-delete"),
+            // The data on a volume or an array is gone as surely as on a disk.
+            ("zfs destroy -r tank/data", "system.disk:zfs-destroy"),
+            ("btrfs subvolume delete /data/home", "system.disk:btrfs-subvolume-delete"),
+            ("pvremove /dev/sdb1", "system.disk:pvremove"),
+            ("vgremove vg0", "system.disk:vgremove"),
+            ("lvremove -f vg0/data", "system.disk:lvremove"),
+            ("lvreduce -L 10G vg0/data", "system.disk:lvreduce"),
+            ("lvresize -L -10G vg0/data", "system.disk:lvresize-shrink"),
+            ("mdadm --create /dev/md0 --level=1 --raid-devices=2 /dev/sdb1 /dev/sdc1", "system.disk:mdadm-create"),
+            ("dmsetup wipe_table data", "system.disk:dmsetup-wipe-table"),
             ("rm -rf /usr", "core.filesystem:rm-rf-root-home"),
             ("rm -rf $HOME", "core.filesystem:rm-rf-root-home"),
             (":(){ :|:& };:", "core.filesystem:fork-bomb"),
@@ -201,8 +211,12 @@ struct ObserveWatchedClassesTests {
     /// The same delete rules on a path under the root, not the root
     /// itself, are not catastrophic: watched in observe.
     @Test(
-        "not catastrophic: a delete under home or /tmp is watched in observe",
-        arguments: ["rm -rf ~/project/build", "rm -rf /tmp/rv-watched-dir"]
+        "not catastrophic: a delete under home or /tmp, or a detached drive, is watched in observe",
+        arguments: [
+            "rm -rf ~/project/build", "rm -rf /tmp/rv-watched-dir",
+            // Disk rules that stop only while rv guards (`DiskRuleClass`).
+            "mdadm --manage /dev/md0 --fail /dev/sdb1", "dmsetup remove data", "vgreduce vg0 /dev/sdb1",
+        ]
     )
     func deleteUnderRootIsWatched(command: String) async throws {
         let place = try Self.place()
@@ -289,10 +303,9 @@ struct ObserveWatchedClassesTests {
         #expect(ObserveShellPayloads.payloads(command) == payloads, "\(command)")
     }
 
-    @Test("catastrophic: the disk set is all system.disk rules the pack ships")
-    func diskRulesExist() throws {
-        let shipped = Set(dayOneDestructiveRuleIDs(pack: .systemDisk))
-        #expect(ObserveCatastrophe.diskRules.isSubset(of: shipped), "\(ObserveCatastrophe.diskRules.subtracting(shipped))")
+    /// Disk rules: `DiskRuleClassTests`.
+    @Test("catastrophic: the root-delete rules and the fork bomb are rules the pack ships")
+    func rootDeleteRulesExist() throws {
         let filesystem = Set(dayOneDestructiveRuleIDs(pack: .coreFilesystem))
         #expect(ObserveCatastrophe.rootDeleteRules.isSubset(of: filesystem))
         #expect(filesystem.contains(ObserveCatastrophe.forkBomb))
