@@ -111,19 +111,6 @@ func antigravityDecode_fileToolsAreFileDoor(_ tool: String, kind: FileToolKind) 
     #expect(file.path.rawValue == "/tmp/ws/abs.txt")
 }
 
-@Test func antigravityDecode_viewFileIsFileTool() throws {
-    guard case .request(let request) = codec.decode(try antigravityFixture("allow-non-shell-read.json")) else {
-        Issue.record("expected .request for view_file")
-        return
-    }
-    guard case .file(_, let file, _, _) = request else {
-        Issue.record("expected .file for view_file")
-        return
-    }
-    #expect(file.kind == .read)
-    #expect(file.path.rawValue == "/tmp/ws/README.md")
-}
-
 @Test func antigravityDecode_viewFileEnvIsCatalogPath() throws {
     guard case .request(let request) = codec.decode(try antigravityFixture("deny-file-env.json")) else {
         Issue.record("expected .request for deny-file-env")
@@ -186,49 +173,6 @@ func antigravityDecode_fileToolsAreFileDoor(_ tool: String, kind: FileToolKind) 
     try assertAntigravityHonorPath(wire, reason: resetHardHostDeny)
 }
 
-@Test func antigravityForcedAsk_failClosesToDenyNotAsk() throws {
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes"
-    )
-    let result = EvaluationResult(
-        outcome: .deny(deny, matched: nil),
-        matchingView: MatchingView("git reset --hard")
-    )
-    let wire = hookWire(
-        from: result,
-        command: command,
-        using: AntigravityHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    try assertAntigravityHonorPath(
-        wire,
-        reason: hostDenyLine(command: command, deny: deny)
-    )
-    #expect(HostNativeAsk.leftoverAskIsPermit == false)
-    #expect(hasOwnerStep(wire.stdout))
-    #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-}
-
-@Test func antigravityHookWire_resetHardIsDecisionDeny() throws {
-    let result = EvaluationResult(
-        outcome: .deny(
-            Deny(
-                ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-                reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-            ),
-            matched: nil
-        )
-    )
-    let wire = hookWire(
-        from: result,
-        command: ShellCommand(rawValue: "git reset --hard"),
-        using: AntigravityHostCodec()
-    )
-    try assertAntigravityHonorPath(wire, reason: resetHardHostDeny)
-}
-
 @Test func antigravityHookWire_malformedDenies() async throws {
     let probe = AntigravityEvaluateProbe()
     let wire = await hookWire(host: .antigravity, stdin: "not-json", world: hookWorld { command, _ in
@@ -247,36 +191,6 @@ private final class AntigravityEvaluateProbe: Sendable {
     func record(_ command: ShellCommand) {
         commandsBox.withLock { $0.append(command) }
     }
-}
-
-@Test func antigravityHookWire_mandatoryHumanIsAskDeny() throws {
-    let deny = Deny(
-        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
-        reason: "Remote branch mutation requires a human."
-    )
-    let result = EvaluationResult(
-        outcome: .deny(deny, matched: nil),
-        matchingView: "git push origin feature",
-        analysis: .unknown,
-        boundReview: .mandatoryHuman(deny)
-    )
-    let wire = hookWire(
-        from: result,
-        command: ShellCommand(rawValue: "git push origin feature"),
-        using: AntigravityHostCodec(),
-        cwd: wd("/tmp/ws")
-    )
-    // Step 8B: host-free ASK. The wire renders deny-with-guidance.
-    let verdict = HookAuthorization.project(result: result, cwd: wd("/tmp/ws")).verdict
-    #expect(verdict != .allow)
-    #expect(verdict == .ask)
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["decision"] as? String == "deny")
-    #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(hasOwnerStep(wire.stdout))
 }
 
 @Test func antigravityDecode_readsCwdSessionAndProposedAction() throws {

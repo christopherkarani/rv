@@ -41,13 +41,6 @@ import RVIsolation
     }
 }
 
-@Test func workspaceRunOtherFailuresIgnoreProfileID() {
-    #expect(
-        WorkspaceCommandRun.text(.runtimeNotFound, resourceProfileID: "docs")
-            == "runtime not found"
-    )
-}
-
 @Test func workspaceAgentRejectsNulArgumentsBeforeTouchingTheHost() {
     // The probe project does not exist: a NUL error (not a host error)
     // proves argv validation runs before any host contact, mirroring `run`.

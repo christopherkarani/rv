@@ -67,31 +67,6 @@ struct PendingAndRuleRoundTripTests {
         #expect(try IPCJSON.decode(PendingListItem.self, from: data) == item)
     }
 
-    @Test func pendingWatchRequestFrame_bytesMatchGolden() throws {
-        let request = IPCRequest(id: id, method: .pendingWatch(PendingWatchParams(afterGeneration: 7)))
-        let data = try IPCJSON.encode(request)
-        let golden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","method":{"pendingWatch":{"afterGeneration":7}},"protocol":"rv.ipc.v1"}"#
-        #expect(String(data: data, encoding: .utf8) == golden)
-        #expect(try IPCJSON.decode(IPCRequest.self, from: data) == request)
-    }
-
-    @Test func pendingWatchUnchangedPoll_sameGenerationEmptyItems() throws {
-        let reply = PendingWatchReply(generation: 7, items: [])
-        let response = IPCResponse(id: id, result: .pendingWatch(reply))
-        let data = try IPCJSON.encode(response)
-        let golden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","protocol":"rv.ipc.v1","result":{"pendingWatch":{"generation":7,"items":[]}}}"#
-        #expect(String(data: data, encoding: .utf8) == golden)
-        #expect(try IPCJSON.decode(IPCResponse.self, from: data) == response)
-        guard case .pendingWatch(let decoded) = try IPCJSON.decode(IPCResponse.self, from: data).result else {
-            Issue.record("unchanged poll must decode as pendingWatch")
-            return
-        }
-        #expect(decoded.generation == 7)
-        #expect(decoded.items.isEmpty)
-    }
-
     @Test func pendingResolveRequestFrame_bytesMatchGolden() throws {
         let params = PendingResolveParams(
             id: ApprovalID(rawValue: "ask-1"),

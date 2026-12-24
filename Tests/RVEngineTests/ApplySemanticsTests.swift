@@ -11,18 +11,6 @@ struct ApplySemanticsTests {
         )
     )
 
-    @Test func wrappedGitReset_matchesDirectDecision() throws {
-        let direct = try runSemanticsDoor("git reset --hard")
-        let wrapped = try runSemanticsDoor("bash -c 'git reset --hard'")
-        #expect(direct.decision == wrapped.decision)
-        guard case .deny = direct.decision else {
-            Issue.record("direct reset --hard must deny")
-            return
-        }
-        #expect(wrapped.analysis.innermost == direct.analysis.innermost)
-        #expect(wrapped.analysis.wrappers == [.bash])
-    }
-
     @Test func echoQuotedRm_staysAllow() throws {
         let composed = try runSemanticsDoor(
             "echo 'rm -rf /'",

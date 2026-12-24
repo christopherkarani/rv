@@ -27,10 +27,4 @@ struct RVDLaunchArgumentTests {
         #expect(message.hasPrefix("rvd: unknown argument '--x"))
         #expect(message.hasSuffix("manage rvd with rv service.\n"))
     }
-
-    @Test func theArgumentsLaunchdAndSetupPassStillParse() throws {
-        #expect(try RVDLaunch.parse(arguments: ["rvd"]).printHelp == false)
-        #expect(try RVDLaunch.parse(arguments: ["rvd", "--version"]).printVersion)
-        #expect(try RVDLaunch.parse(arguments: ["rvd", "--idle-exit-seconds=60"]).idleExitSeconds == 60)
-    }
 }

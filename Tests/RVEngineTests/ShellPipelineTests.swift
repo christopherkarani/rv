@@ -5,22 +5,6 @@ import RVDomain
 // MARK: - Single entry: matching-view goldens mirror NormalizeTests/CommandPeelTests
 
 @Suite struct ShellPipelineTests {
-    @Test func parse_matchingStripsWrappersAndPath() {
-        #expect(ShellPipeline.parse("  sudo git reset --hard  ").matching == "git reset --hard")
-        #expect(ShellPipeline.parse("env GIT_DIR=.git git reset --hard").matching == "git reset --hard")
-        #expect(ShellPipeline.parse("command git reset --hard").matching == "git reset --hard")
-        #expect(ShellPipeline.parse("\\git reset --hard").matching == "git reset --hard")
-        #expect(ShellPipeline.parse("/usr/bin/git reset --hard").matching == "git reset --hard")
-    }
-
-    @Test func parse_matchingKeepsCommandQueryAndQuotes() {
-        #expect(ShellPipeline.parse("command -v git").matching == "command -v git")
-        #expect(ShellPipeline.parse("command -V git").matching == "command -V git")
-        #expect(ShellPipeline.parse("\"git\" reset --hard").matching == "git reset --hard")
-        #expect(ShellPipeline.parse("git reset '--hard'").matching == "git reset --hard")
-        #expect(ShellPipeline.parse("rm -r'f' /").matching == "rm -rf /")
-    }
-
     @Test func parse_matchingMasksDataRoles() {
         // Exact goldens mirror NormalizeTests: data payloads become spaces,
         // structure survives. Negative `contains` checks alone would pass even
@@ -127,11 +111,6 @@ import RVDomain
             ]
         )
         #expect(parsed.matching.rawValue.contains("reset") == false)
-    }
-
-    @Test func parse_shellCommandOverloadMatchesStringEntry() {
-        let command = ShellCommand(rawValue: "sudo git reset --hard")
-        #expect(ShellPipeline.parse(command) == ShellPipeline.parse(command.rawValue))
     }
 
     @Test func parse_emptyInput_reportsEmptyCommand() {

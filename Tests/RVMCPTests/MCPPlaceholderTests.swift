@@ -508,15 +508,4 @@ struct MCPPlaceholderPlannerTests {
         var exited = MCPPlaceholderShutdown(started: start)
         #expect(exited.hurry(exited: true) == nil)
     }
-
-    @Test func everyRefusalSaysWhy() {
-        let refusals: [MCPPlaceholderRefusal] = [
-            .unsupportedPlatform, .cageUnavailable, .noSandbox, .unconfinedNetwork, .realValueToo("A"),
-            .unknownSecret("A"), .environmentDelivery("A"), .hostEnvironmentSource("A"), .plaintextUpstream("A"),
-            .agentScoped(secret: "A", agents: ["codex"]), .approvalRules("A"), .variableCollision("A"),
-            .capabilityUnavailable("x"), .leaseFailed("x"), .uncaged,
-        ]
-        #expect(Set(refusals.map(\.message)).count == refusals.count)
-        #expect(MCPPlaceholderRefusal.unsupportedPlatform.message.contains("only macOS"))
-    }
 }

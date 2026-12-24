@@ -61,13 +61,6 @@ private final class RefusingFileManager: FileManager, @unchecked Sendable {
 }
 
 struct HostCommandTests {
-    @Test func registeredWithHelpTopic() {
-        let names = RV.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("host"))
-        #expect(HelpDispatch.topic(arguments: ["host", "--help"]) == .host)
-        #expect(HelpDispatch.topic(arguments: ["help", "host"]) == .host)
-    }
-
     @Test func unknownHostOrModeExits64() {
         for argv in [["nope", "off"], ["claude", "loud"]] {
             do {

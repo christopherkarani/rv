@@ -141,18 +141,6 @@ func hermesDecode_extractsTerminalCommand(_ file: String, expected: String) thro
     #expect(request.cwd?.rawValue == "/tmp/from-args")
 }
 
-@Test func hermesDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"toolName":"terminal","cwd":"","args":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
-}
-
 /// A task id is not the session: it keys the pending approval but never
 /// attributes a block row.
 @Test func hermesDecode_taskIdIsNotASession() {

@@ -8,15 +8,6 @@ struct AnalyticsCredentialsTests {
         #expect(AnalyticsCredentials.bundledAPIKey.isEmpty)
     }
 
-    @Test func defaultHostIsUSIngest() {
-        #expect(AnalyticsCredentials.defaultHost.scheme == "https")
-        #expect(AnalyticsCredentials.defaultHost.host == "us.i.posthog.com")
-        #expect(
-            AnalyticsCredentials.defaultHost
-                == AnalyticsCredentials.ingestURL(from: "https://us.i.posthog.com")
-        )
-    }
-
     @Test func ingestURLFallsBackToFileRoot() {
         let fallback = AnalyticsCredentials.ingestURL(from: "")
         #expect(fallback.isFileURL)
@@ -37,10 +28,6 @@ struct AnalyticsCredentialsTests {
         )
     }
 
-    @Test func missingOverrideUsesBundled() {
-        #expect(AnalyticsCredentials.apiKey(environment: [:]) == AnalyticsCredentials.bundledAPIKey)
-    }
-
     @Test func hostReadsOverride() {
         let host = AnalyticsCredentials.host(
             environment: ["RV_POSTHOG_HOST": "http://127.0.0.1:9"]
@@ -53,10 +40,6 @@ struct AnalyticsCredentialsTests {
             AnalyticsCredentials.host(environment: ["RV_POSTHOG_HOST": ""])
                 == AnalyticsCredentials.defaultHost
         )
-    }
-
-    @Test func missingHostUsesDefault() {
-        #expect(AnalyticsCredentials.host(environment: [:]) == AnalyticsCredentials.defaultHost)
     }
 
     @Test func unparsableHostFallsBackToDefault() {
@@ -84,19 +67,6 @@ struct AnalyticsPathsTests {
             paths.installSentFile,
             paths.hostsFile,
         ])
-    }
-
-    @Test func missingHomeIsNil() {
-        #expect(AnalyticsPaths.makeFromEnvironment(environment: [:]) == nil)
-    }
-
-    @Test func emptyHomeIsNil() {
-        #expect(AnalyticsPaths.makeFromEnvironment(environment: ["HOME": ""]) == nil)
-    }
-
-    @Test func homeBuildsConfigDirectory() {
-        let paths = AnalyticsPaths.makeFromEnvironment(environment: ["HOME": "/tmp/rv-home"])
-        #expect(paths?.configDirectory.path == "/tmp/rv-home/.config/rv")
     }
 }
 

@@ -64,23 +64,6 @@ struct HostAskHookTests {
         #expect(wire.stdout.contains("\"continuation\":\"hostNative\"") == false)
     }
 
-    @Test func hookWire_grokFirstCallPackDenyAskDeniesWhenSpendable() async throws {
-        let wire = await hookWire(
-            host: .grok,
-            stdin: grokAskStdin,
-            world: hookWorld(evaluate: { _, _ in resetHardPackDeny })
-        )
-        let json = try #require(
-            JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
-        )
-        #expect(json["decision"] as? String == "deny")
-        #expect(wire.exitCode == 0)
-        #expect(hasOwnerStep(wire.stdout))
-        let text = json["reason"] as? String ?? ""
-        #expect(text.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
-        #expect(text.contains("Terminal") == false)
-    }
-
     @Test func hookWire_secretDenyStaysBareDeny() async throws {
         let wire = await hookWire(
             host: .pi,

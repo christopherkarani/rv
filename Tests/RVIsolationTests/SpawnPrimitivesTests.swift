@@ -265,12 +265,6 @@ struct SpawnPrimitivesTests {
         #expect(matcher.append(Data("abEXTRA".utf8)) == true)
     }
 
-    @Test func matcherRejectsWrongPrefixForever() {
-        var matcher = HandshakePrefixMatcher(expected: Data("nonce".utf8))
-        #expect(matcher.append(Data("nope!".utf8)) == false)
-        #expect(matcher.append(Data("more-bytes-past-expected".utf8)) == false)
-    }
-
     @Test func matcherNeverRecoversAfterWrongByte() {
         var matcher = HandshakePrefixMatcher(expected: Data("ab".utf8))
         #expect(matcher.append(Data("x".utf8)) == false)

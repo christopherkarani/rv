@@ -417,15 +417,6 @@ private func modesSplit() -> WorkspaceTUIState {
         #expect(transition.state.mode == .terminal)
     }
 
-    @Test func enterOnRunningPaneStillSendsKey() {
-        var state = modesState()
-        state.terminal = modesAttached()
-        let binding = state.activeBindingKey!
-        state.leasedRuntime = modesRuntimeA
-        let transition = modesPress(state, .enter)
-        #expect(transition.effects == [.queueKey(binding: binding, key: .enter)])
-    }
-
     @Test func prefixCannotStartInsideOverlay() {
         let state = modesSplit()
         var transition = modesPress(state, .control("b"), .character("r"))

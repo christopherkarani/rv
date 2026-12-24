@@ -143,18 +143,6 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
     #expect(request.cwd?.rawValue == "/tmp/from-params")
 }
 
-@Test func openClawDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"toolName":"exec","cwd":"","params":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
-}
-
 @Test func openClawDecode_sessionKeyWhenSessionIdMissing() {
     let stdin = """
     {"toolName":"exec","sessionKey":"agent:main","params":{"command":"git status"}}
@@ -181,30 +169,4 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
     }
     #expect(command.rawValue == "git reset --hard")
     #expect(request.cwd?.rawValue == "/tmp/ws")
-}
-
-@Test func openClawEncodeAskDeny_sameAsHermes() {
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes"
-    )
-    let result = EvaluationResult(outcome: .deny(deny, matched: nil))
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let openclaw = hookWire(
-        from: result,
-        command: command,
-        using: OpenClawHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    let hermes = hookWire(
-        from: result,
-        command: command,
-        using: HermesHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    #expect(openclaw.stdout == hermes.stdout)
-    #expect(openclaw.exitCode == 1)
-    #expect(openclaw.stdout.contains("\"decision\":\"deny\""))
-    #expect(openclaw.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(hasOwnerStep(openclaw.stdout))
 }

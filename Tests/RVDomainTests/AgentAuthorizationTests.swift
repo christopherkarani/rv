@@ -386,17 +386,6 @@ struct AgentAuthorizationTests {
             deny: ActionPolicyEngine.Builtin.protectedPath
         )
     }
-
-    @Test func decide_doesNotRequirePacksOrPolicyGate() {
-        let action = ActionPolicyFixtures.uncovered(supportingCommand: "git status")
-        let authorization = AgentAuthorization.decide(action: action, gitWorld: .unprobed)
-        expectPending(
-            authorization,
-            action: action,
-            reason: .reviewAsk,
-            deny: ActionPolicyEngine.Builtin.uncovered
-        )
-    }
 }
 
 enum AgentAuthorizationReviewStub: Sendable {

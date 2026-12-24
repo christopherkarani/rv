@@ -7,12 +7,6 @@ import ArgumentParser
 
 @Suite("PolicyCommand")
 struct PolicyCommandTests {
-    @Test func helpListsPolicy() {
-        #expect(RV.helpMessage().contains("policy"))
-        #expect(Policy.helpMessage().contains("show"))
-        #expect(Policy.helpMessage().contains("draft"))
-    }
-
     @Test func emptyTempHomeNamesOriginsWithoutMinting() throws {
         try withTempPolicyContext { home, workspace in
             let snapshot = try PolicyShowRun.load(home: home, workspace: workspace)

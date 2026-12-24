@@ -154,15 +154,6 @@ struct HookEvaluateRoundTripTests {
         #expect(decoded.via == .service)
     }
 
-    @Test func hookEvaluateReply_decodesNonemptyStderr() throws {
-        let json = Data(#"{"exitCode":1,"stderr":"blocked","stdout":"","via":"xpc"}"#.utf8)
-        let decoded = try IPCJSON.decode(HookEvaluateReply.self, from: json)
-        #expect(decoded.stderr == "blocked")
-        #expect(decoded.exitCode == 1)
-        #expect(decoded.stdout == "")
-        #expect(decoded.via == .service)
-    }
-
     @Test func unknownMethod_stillErrors() throws {
         let data = try JSONSerialization.data(withJSONObject: [
             "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",

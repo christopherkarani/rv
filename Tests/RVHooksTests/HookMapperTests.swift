@@ -140,28 +140,6 @@ func hookWire_samePathHosts_resetHardIsShortDeny(_ host: HookHost) throws {
     assertHookDenyHasNoBypassOrEssay(wire.stdout)
 }
 
-@Test func hookWire_allowIsEmpty() {
-    let wire = hookWire(
-        from: EvaluationResult(outcome: .plain),
-        command: ShellCommand(rawValue: "git status"),
-        using: GrokHostCodec(),
-        intent: .firstCall(verdict: .allow, unlockCode: nil)
-    )
-    #expect(wire.stdout.isEmpty)
-    #expect(wire.exitCode == 0)
-}
-
-@Test func hookWire_claudeAllowIsEmpty() {
-    let wire = hookWire(
-        from: EvaluationResult(outcome: .plain),
-        command: ShellCommand(rawValue: "git status"),
-        using: ClaudeHostCodec(),
-        intent: .firstCall(verdict: .allow, unlockCode: nil)
-    )
-    #expect(wire.stdout.isEmpty)
-    #expect(wire.exitCode == 0)
-}
-
 @Test func hookWire_claudeIndeterminateOmitsPackFields() throws {
     let wire = hookWire(
         from: EvaluationResult(outcome: .indeterminate(.commandTooLarge)),

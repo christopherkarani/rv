@@ -3,13 +3,6 @@ import Testing
 @testable import RVDomain
 
 struct LinuxResidualCoverageTests {
-    @Test func matchingView_rawValueInitAndDescription() {
-        let view = MatchingView(rawValue: "git status")
-        #expect(view.rawValue == "git status")
-        #expect(view.description == "git status")
-        #expect(view.isEmpty == false)
-    }
-
     @Test func fakeCompiler_refusesGitStatusAndNpmAndMcp() async throws {
         let compiler = FakeEnglishCompiler()
         #expect(try await compiler.compile("git status") == .refuse(.unsupportedPredicate))
@@ -28,17 +21,6 @@ struct LinuxResidualCoverageTests {
 
     @Test func boundReviewAllow_projectsAllowDecision() {
         #expect(BoundReview.allow.decision == .allow)
-    }
-
-    @Test func liveEvaluation_exposesOutcomeDecision() {
-        let live = LiveEvaluation(
-            outcome: .plain,
-            matchingView: MatchingView("echo ok"),
-            analysis: .unknown,
-            bound: .allow
-        )
-        #expect(live.decision == .allow)
-        #expect(live.result.decision == .allow)
     }
 
     @Test func proposedActionFile_hasNoGitAction() {

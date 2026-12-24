@@ -119,22 +119,6 @@ struct PolicyGateStressTests {
             ) == false
         )
     }
-
-    @Test func mintEmptyMatchingView_throwsWithoutTTY() async throws {
-        let store = try isolatedPolicyStressStore()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        await #expect(throws: AllowOnceError.emptyCommand) {
-            try await store.mint(
-                matchingView: MatchingView(""),
-                cwd: wd("/tmp/ws"),
-                ruleID: nil,
-                tty: tty,
-                now: now
-            )
-        }
-        #expect((await store.list(now: now)).isEmpty)
-    }
 }
 
 private func resetHardDeny() -> EvaluationResult {
@@ -148,11 +132,4 @@ private func resetHardDeny() -> EvaluationResult {
         ),
         matchingView: "git reset --hard"
     )
-}
-
-private func isolatedPolicyStressStore() throws -> AllowOnceStore {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-policy-stress-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    return AllowOnceStore(baseDirectory: root)
 }

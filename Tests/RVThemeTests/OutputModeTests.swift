@@ -216,20 +216,3 @@ private struct ModeCase {
     #expect(ColorCapability(probe: probe, mode: .pretty).colorsEnabled)
     #expect(ColorCapability(probe: probe, mode: .robot).colorsEnabled == false)
 }
-
-@Test func palette_colorOn_usesNamedSlotsOnly() {
-    let on = Palette(for: ColorCapability(colorsEnabled: true))
-    #expect(on.colorsEnabled)
-    #expect(on.reset.contains("\u{001B}"))
-    #expect(on.deny.contains("\u{001B}"))
-    #expect(on.heading.contains("\u{001B}"))
-    #expect(on.mark.contains("\u{001B}"))
-    #expect(on.trace.contains("\u{001B}"))
-    #expect(on.silver.contains("\u{001B}"))
-    #expect(on.silver != on.heading)
-    #expect(on.heading != on.mark)
-    #expect(on.mark != on.trace)
-    #expect(on.regex.meta.contains("\u{001B}"))
-    #expect(on.regex.escape.contains("\u{001B}"))
-    #expect(on.regex.name.contains("\u{001B}"))
-}

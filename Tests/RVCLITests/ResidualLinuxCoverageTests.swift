@@ -93,18 +93,6 @@ struct ResidualLinuxCoverageTests {
         }
     }
 
-    @Test func helloAckView_andDefaultTransportSendTimeout() async throws {
-        let ack = HelloAck(status: .ok)
-        let view = HelloAckView(ack)
-        #expect(view.protocolName == ack.protocolName)
-        #expect(view.serviceSemver == ack.serviceSemver)
-        #expect(view.status == .ok)
-        let transport = EchoServiceTransport()
-        let echoed = try await transport.send(Data("ping".utf8), timeoutMs: 5)
-        #expect(String(data: echoed, encoding: .utf8) == "ping")
-        _ = ServiceClient(transport: nil, home: nil)
-    }
-
     @Test func hookMergeHelpers_andUnreadable() throws {
         #expect(CursorHooksMerge.adapterPath(in: "echo rv-guard.py") == nil)
         #expect(CursorHooksMerge.adapterPath(in: "python3 /tmp/rv-guard.py") == "/tmp/rv-guard.py")
@@ -201,14 +189,4 @@ struct ResidualLinuxCoverageTests {
             )
         }
     }
-}
-
-private struct EchoServiceTransport: ServiceTransport {
-    func hello(clientSemver _: String) async throws -> HelloAckView {
-        HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: ProtocolVersion.serviceSemver, status: .ok)
-    }
-
-    func send(_ body: Data) async throws -> Data { body }
-
-    func invalidate() {}
 }

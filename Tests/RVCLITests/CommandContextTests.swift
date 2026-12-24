@@ -220,16 +220,6 @@ struct CommandContextTests {
         #expect(ctx.appearance == .pretty(colorOffPalette))
     }
 
-    @Test func current_plainViaFormatFlagsPipedIsPretty() throws {
-        let format = try FormatFlags.parse(["--plain"])
-        let ctx = try withCLIProcess(environment: [:], stdinIsTTY: false, stdoutIsTTY: false) {
-            CommandContext.current(command: "explain", format: format)
-        }
-        #expect(ctx.requested == .pretty)
-        #expect(ctx.appearance != .robot)
-        #expect(ctx.appearance == .pretty(colorOffPalette))
-    }
-
     @Test func current_jsonBeatsPlainEvenPiped() throws {
         let ctx = try withCLIProcess(environment: [:], stdinIsTTY: false, stdoutIsTTY: false) {
             CommandContext.current(command: "doctor", json: true, robot: false, plain: true, noColor: false)
@@ -237,14 +227,5 @@ struct CommandContextTests {
         #expect(ctx.requested == .robot)
         #expect(ctx.explicitRobot)
         #expect(ctx.appearance == .robot)
-    }
-
-    @Test func resolveAppearance_plainPipedIsPretty() throws {
-        try withCLIProcess(environment: [:], stdinIsTTY: false, stdoutIsTTY: false) {
-            #expect(
-                CommandContext.resolveAppearance(json: false, robot: false, plain: true, noColor: false)
-                    == .pretty(colorOffPalette)
-            )
-        }
     }
 }

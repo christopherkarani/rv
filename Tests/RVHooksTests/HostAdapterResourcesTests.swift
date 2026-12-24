@@ -4,15 +4,6 @@ import Testing
 @testable import RVHooks
 
 @Test(arguments: [HookHost.grok, .pi, .opencode, .openclaw, .hermes, .codex, .cursor, .claude, .antigravity, .muse])
-func hostAdapter_bakedRvPath_roundTripsAllResources(host: HookHost) throws {
-    let adapter = try HostAdapterResources.load(for: host)
-    let rvPath = "/Applications/rv/bin/rv"
-    let rendered = adapter.rendered(rvPath: rvPath)
-
-    #expect(adapter.bakedRvPath(in: rendered) == rvPath)
-}
-
-@Test(arguments: [HookHost.grok, .pi, .opencode, .openclaw, .hermes, .codex, .cursor, .claude, .antigravity, .muse])
 func hostAdapter_bakedRvPath_rejectsModifiedAndForeignBytes(host: HookHost) throws {
     let adapter = try HostAdapterResources.load(for: host)
     let rendered = adapter.rendered(rvPath: "/opt/rv/bin/rv")

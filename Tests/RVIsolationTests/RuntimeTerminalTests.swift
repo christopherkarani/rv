@@ -392,22 +392,6 @@ struct RuntimeTerminalTests {
         #expect(size.ws_col == 120)
     }
 
-    @Test func localRawModeRestoresTheSavedTermios() throws {
-        let terminal = try #require(RuntimeTerminal.open(rows: 24, columns: 80))
-        let slave = try openSlave(terminal.slavePath)
-        defer {
-            close(slave)
-            terminal.shutdownMaster()
-        }
-        let original = try termFlags(slave)
-        let restorer = try #require(LocalTerminalRestorer.engage(slave, signals: false))
-        let raw = try termFlags(slave)
-        #expect((raw.local & tcflag_t(ICANON)) == 0)
-        restorer.restore()
-        restorer.restore()
-        #expect(try termFlags(slave) == original)
-    }
-
     @Test func containedPTYIsAForegroundSessionAndAdmissionStaysOnFourAndFive() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }

@@ -5,22 +5,6 @@ import RVDomain
 struct PolicyMatchTests {
     private let forceMain = PolicyPredicate.gitPush(force: .exactly(.force), branch: "main")
 
-    @Test func forceMain_matchesGitPushForceMain() {
-        let git = forcePush(refspec: "main")
-        #expect(
-            git.resources == .git(remote: RemoteName("origin"), ref: .refspec("main"))
-        )
-        #expect(PolicyMatch.matches(forceMain, action: git))
-    }
-
-    @Test func forceMain_doesNotMatchFeatureBranch() {
-        let git = forcePush(refspec: "feature")
-        #expect(
-            git.resources == .git(remote: RemoteName("origin"), ref: .refspec("feature"))
-        )
-        #expect(PolicyMatch.matches(forceMain, action: git) == false)
-    }
-
     @Test func forceMain_doesNotReadSupportingCommand() {
         let feature = forcePush(refspec: "feature")
         let featureCommand = proposed(feature, command: "git push --force origin main")

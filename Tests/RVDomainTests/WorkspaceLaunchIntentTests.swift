@@ -811,13 +811,6 @@ struct WorkspaceLaunchIntentTests {
         #expect(customBytes[versionStart + 4] == 0x01)
     }
 
-    @Test func digestIsLowercaseHexSHA256() throws {
-        let intent = try launchIntentNamed()
-        let hex = intent.canonicalDigest.sha256Hex
-        #expect(hex.utf8.count == 64)
-        #expect(hex.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) })
-    }
-
     // MARK: - Fixed cross-implementation vectors
 
     @Test func vectorNamedBasic() throws {

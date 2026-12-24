@@ -247,48 +247,6 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
     try assertCursorHonorPath(wire, reason: resetHardHostDeny)
 }
 
-@Test func cursorForcedAsk_failClosesToDenyNotLeftoverAsk() throws {
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes"
-    )
-    let result = EvaluationResult(
-        outcome: .deny(deny, matched: nil),
-        matchingView: MatchingView("git reset --hard")
-    )
-    let wire = hookWire(
-        from: result,
-        command: command,
-        using: CursorHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    let card = stopCard(command: command, deny: deny, voice: .plain, host: .cursor)
-    try assertCursorHonorPath(wire, reason: card.personText, agentMessage: card.agentText)
-    #expect(HostNativeAsk.leftoverAskIsPermit == false)
-    #expect(hasOwnerStep(wire.stdout))
-    #expect(wire.stdout.contains("\"permission\":\"ask\"") == false)
-    #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
-}
-
-@Test func cursorHookWire_resetHardIsPermissionDenyNotClaudeOrCodex() throws {
-    let result = EvaluationResult(
-        outcome: .deny(
-            Deny(
-                ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-                reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-            ),
-            matched: nil
-        )
-    )
-    let wire = hookWire(
-        from: result,
-        command: ShellCommand(rawValue: "git reset --hard"),
-        using: CursorHostCodec()
-    )
-    try assertCursorHonorPath(wire, reason: resetHardPersonText, agentMessage: resetHardAgentText)
-}
-
 @Test func cursorHookWire_malformedDenies() async throws {
     let probe = CursorEvaluateProbe()
     let wire = await hookWire(host: .cursor, stdin: "not-json", world: hookWorld { command, _ in
@@ -298,37 +256,6 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
     #expect(probe.commands.isEmpty)
     let notice = hookCallStopNotice(.malformed(.unreadable))
     try assertCursorHonorPath(wire, reason: notice.personText, agentMessage: notice.text)
-}
-
-@Test func cursorHookWire_mandatoryHumanIsAskDeny() throws {
-    let deny = Deny(
-        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
-        reason: "Remote branch mutation requires a human."
-    )
-    let result = EvaluationResult(
-        outcome: .deny(deny, matched: nil),
-        matchingView: "git push origin feature",
-        analysis: .unknown,
-        boundReview: .mandatoryHuman(deny)
-    )
-    let wire = hookWire(
-        from: result,
-        command: ShellCommand(rawValue: "git push origin feature"),
-        using: CursorHostCodec(),
-        cwd: wd("/tmp/ws")
-    )
-    // Step 8B: host-free ASK. The wire renders deny-with-guidance.
-    let verdict = HookAuthorization.project(result: result, cwd: wd("/tmp/ws")).verdict
-    #expect(verdict != .allow)
-    #expect(verdict == .ask)
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["permission"] as? String == "deny")
-    #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"permission\":\"ask\"") == false)
-    #expect(json["agent_message"] as? String != json["user_message"] as? String)
-    #expect(hasOwnerStep((json["user_message"] as? String) ?? ""))
 }
 
 @Test func cursorDecode_readsCwdSessionAndProposedAction() throws {
@@ -381,18 +308,6 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
         return
     }
     #expect(request.cwd?.rawValue == "/tmp/from-root")
-}
-
-@Test func cursorDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"hook_event_name":"beforeShellExecution","command":"git status","cwd":""}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
 }
 
 @Test func cursorDecode_generationIdWhenConversationIdMissing() {

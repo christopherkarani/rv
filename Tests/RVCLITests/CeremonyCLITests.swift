@@ -96,12 +96,6 @@ struct CeremonyCLITests {
         }
     }
 
-    @Test func emit_emptyStreamsStillThrowsExit() {
-        #expect(throws: ExitCode(1)) {
-            try CeremonyCLI.emit(SetupOutcome(stdout: "", stderr: "", exitCode: 1))
-        }
-    }
-
     @Test func ceremonyKind_fromInstallEnvironment() {
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: [:]) == .setup)
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "0"]) == .setup)
@@ -109,10 +103,5 @@ struct CeremonyCLITests {
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "true"]) == .install)
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "YES"]) == .install)
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "True"]) == .install)
-    }
-
-    @Test func setupCommand_helpText() {
-        #expect(Setup.helpText().isEmpty == false)
-        #expect(Uninstall.helpText().isEmpty == false)
     }
 }

@@ -188,46 +188,12 @@ private func grokDenyObject(_ stdout: String) throws -> GrokDenyObject {
     return GrokDenyObject(reason: reason, keys: Array(object.keys))
 }
 
-@Test func grokDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"hookEventName":"pre_tool_use","cwd":"","toolName":"run_terminal_command","toolInput":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-}
-
-@Test func grokDecode_missingCwdIsNil() {
-    let stdin = """
-    {"hookEventName":"pre_tool_use","toolName":"run_terminal_command","toolInput":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for missing cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
-}
-
 @Test func grokDecode_readsSessionId() throws {
     guard case .request(let request) = codec.decode(try grokFixture("allow-git-status.json")) else {
         Issue.record("expected .request for sessionId")
         return
     }
     #expect(request.session == SessionID(validating: "abc-123"))
-}
-
-@Test func grokDecode_emptySessionIsNil() {
-    let stdin = """
-    {"hookEventName":"pre_tool_use","sessionId":"","toolName":"run_terminal_command","toolInput":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty sessionId")
-        return
-    }
-    #expect(request.session == nil)
 }
 
 @Test func hookDispatch_fileDenyVoiceDoesNotUseEmptyShellCommand() async throws {

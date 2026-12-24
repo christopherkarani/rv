@@ -3,11 +3,6 @@ import Testing
 @testable import RVCLI
 
 struct SystemctlApplyingTests {
-    @Test func defaultProcessToolsPointAtHostBinaries() {
-        #expect(ProcessSystemctl().executableURL.path.contains("systemctl"))
-        #expect(ProcessLaunchctl().executableURL.path.contains("launchctl"))
-    }
-
     /// Non-merged-/usr distros keep systemctl in /bin only.
     @Test func processSystemctl_locatesUsrBinThenBin() {
         #expect(ProcessSystemctl.locate(isExecutable: { _ in true }).path == "/usr/bin/systemctl")

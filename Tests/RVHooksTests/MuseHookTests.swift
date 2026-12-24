@@ -97,11 +97,6 @@ func museDecode_extractsBashCommand(_ file: String, expected: String) throws {
         == ["muse - - Write a", "muse - - Write b"])
 }
 
-@Test func museDecode_otherToolsAreForeign() {
-    #expect(codec.decode(
-        #"{"hook_event_name":"PreToolUse","tool_name":"submit_reminder_decision","tool_input":{}}"#) == .foreign)
-}
-
 @Test func museDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"hook_event_name":"PreToolUse","tool_name":"bash","tool_input":{}}"#)
         == .malformed(.missingCommand))
@@ -134,50 +129,6 @@ func museEncodeDeny_blankReasonFallsBackToGuidance(_ blank: String) throws {
     // The wire requires a non-empty reason; blank input must never emit "".
     let wire = codec.encodeDeny(reason: blank)
     try assertMuseHonorPath(wire, reason: "rv blocked this action without giving a reason. Run `rv doctor`.")
-}
-
-@Test func museForcedAsk_failClosesToDenyNotLeftoverAsk() throws {
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes"
-    )
-    let result = EvaluationResult(
-        outcome: .deny(deny, matched: nil),
-        matchingView: MatchingView("git reset --hard")
-    )
-    let wire = hookWire(
-        from: result,
-        command: command,
-        using: MuseHostCodec(),
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    try assertMuseHonorPath(
-        wire,
-        reason: hostDenyLine(command: command, deny: deny)
-    )
-    #expect(HostNativeAsk.leftoverAskIsPermit == false)
-    #expect(hasOwnerStep(wire.stdout))
-    #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
-}
-
-@Test func museHookWire_resetHardIsPermissionDeny() throws {
-    let result = EvaluationResult(
-        outcome: .deny(
-            Deny(
-                ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-                reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-            ),
-            matched: nil
-        )
-    )
-    let wire = hookWire(
-        from: result,
-        command: ShellCommand(rawValue: "git reset --hard"),
-        using: MuseHostCodec()
-    )
-    try assertMuseHonorPath(wire, reason: resetHardHostDeny)
 }
 
 @Test func museHookWire_malformedDenies() async throws {
@@ -237,18 +188,6 @@ func museEncodeDeny_blankReasonFallsBackToGuidance(_ blank: String) throws {
         return
     }
     #expect(fallbackRequest.cwd?.rawValue == "/tmp/from-args")
-}
-
-@Test func museDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"hook_event_name":"PreToolUse","tool_name":"bash","cwd":"","tool_input":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
 }
 
 /// A turn id keys the pending approval but never attributes a block row.

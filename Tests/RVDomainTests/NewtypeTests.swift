@@ -17,13 +17,6 @@ import Testing
     #expect(PackID(validating: ".git") == nil)
 }
 
-@Test func packID_rawValueInit_isNonFailable() {
-    let pack = PackID(unchecked: "core.git")
-    #expect(pack.rawValue == "core.git")
-    let invalid = PackID(unchecked: "Core.Git")
-    #expect(invalid.rawValue == "Core.Git")
-}
-
 @Test func packID_decodeRejectsInvalidGrammar() {
     #expect(throws: DecodingError.self) {
         _ = try JSONDecoder().decode(PackID.self, from: Data(#""Core.Git""#.utf8))

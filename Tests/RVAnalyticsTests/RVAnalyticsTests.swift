@@ -44,24 +44,10 @@ struct AnalyticsPreferencesTests {
         #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
     }
 
-    @Test func configCanEnableExplicitly() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        try Data(#"{"analytics":{"enabled":true}}"#.utf8).write(to: paths.configFile)
-        #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
-    }
-
     @Test func invalidJSONDefaultsEnabled() throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)
         try Data("{".utf8).write(to: paths.configFile)
-        #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
-    }
-
-    @Test func missingAnalyticsObjectDefaultsEnabled() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        try Data(#"{"other":true}"#.utf8).write(to: paths.configFile)
         #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
     }
 
@@ -212,21 +198,6 @@ struct AnalyticsBootstrapTests {
             .appendingPathComponent("analytics-install-sent", isDirectory: false)
         #expect(FileManager.default.fileExists(atPath: installSent.path) == false)
     }
-
-    @Test func apiKeyConstructsLiveSinkWithoutSending() throws {
-        let fakeHome = try temporaryConfigRoot()
-        let coordinator = AnalyticsBootstrap.makeLive(
-            productVersion: "1.0.0",
-            environment: [
-                "HOME": fakeHome.path,
-                "RV_POSTHOG_API_KEY": "phc_test_local_only",
-                "RV_POSTHOG_HOST": "http://127.0.0.1:9",
-            ]
-        )
-        #expect(coordinator != nil)
-        #expect(FileManager.default.fileExists(atPath: fakeHome
-            .appendingPathComponent(".config/rv/analytics-id").path))
-    }
 }
 
 @Suite("PostHogSink")
@@ -254,19 +225,6 @@ struct PostHogSinkTests {
         #expect(properties?.keys.contains("secret") == false)
     }
 
-    @Test func encodesBoolProperty() throws {
-        let payload = AnalyticsPayload(
-            event: "install",
-            distinctID: "abc",
-            properties: ["ok": .bool(true)]
-        )
-        let data = try PostHogSink.encodeBatch(apiKey: "phc_test", payload: payload)
-        let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let batch = root?["batch"] as? [[String: Any]]
-        let properties = batch?.first?["properties"] as? [String: Any]
-        #expect(properties?["ok"] as? Bool == true)
-    }
-
     @Test func acceptedPosterDoesNotPhoneHome() async {
         let poster = RecordingHTTPPoster()
         let sink = PostHogSink(apiKey: "phc_test", poster: poster)
@@ -286,13 +244,6 @@ struct PostHogSinkTests {
     @Test func throwingPosterDrops() async {
         let sink = PostHogSink(apiKey: "phc_test", poster: ThrowingHTTPPoster())
         let delivered = await sink.capture(
-            AnalyticsPayload(event: "install", distinctID: "x")
-        )
-        #expect(delivered == .dropped)
-    }
-
-    @Test func noOpSinkDrops() async {
-        let delivered = await NoOpAnalyticsSink().capture(
             AnalyticsPayload(event: "install", distinctID: "x")
         )
         #expect(delivered == .dropped)

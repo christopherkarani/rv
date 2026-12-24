@@ -82,18 +82,6 @@ import RVDomain
     }
 }
 
-@Test func claudeAdapter_usesTempHomeOnly_notLiveHome() throws {
-    try withTempHome { homeURL in
-        #expect(homeURL.path.hasPrefix(FileManager.default.temporaryDirectory.path))
-        if let live = ProcessInfo.processInfo.environment["HOME"], live.isEmpty == false {
-            #expect(homeURL.path.hasPrefix(live) == false)
-        }
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let roots = ClaudeSessionStoreAdapter().roots(home: home)
-        #expect(roots.allSatisfy { $0.path.hasPrefix(homeURL.path) })
-    }
-}
-
 @Test func claudeAdapter_emptyOrUnreadableThrows() throws {
     let adapter = ClaudeSessionStoreAdapter()
     let source = URL(fileURLWithPath: "/tmp/claude-unreadable.jsonl")

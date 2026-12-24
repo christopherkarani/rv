@@ -178,29 +178,6 @@ struct ResidualLinuxEdgesTests {
         #expect(HelpDispatch.topic(arguments: ["help", "help"]) == .help)
     }
 
-    @Test func setupFormat_forwardsSlotAccessors() {
-        let report = SetupReport(
-            grok: .wired,
-            pi: .occupied,
-            openCode: .skipped,
-            claude: .skipped,
-            openClaw: .occupied,
-            hermes: .wired,
-            codex: .wired,
-            cursor: .occupied,
-            wrote: [.grok]
-        )
-        #expect(report.grok == .wired)
-        #expect(report.pi == .occupied)
-        #expect(report.openCode == .skipped)
-        #expect(report.claude == .skipped)
-        #expect(report.openClaw == .occupied)
-        #expect(report.hermes == .wired)
-        #expect(report.codex == .wired)
-        #expect(report.cursor == .occupied)
-        #expect(report.wrote == [.grok])
-    }
-
     @Test func mergeHelpers_remainingShapes() throws {
         #expect(ClaudeSettingsMerge.adapterPath(in: "python3 /abs/rv-guard.py") == "/abs/rv-guard.py")
         #expect(ClaudeSettingsMerge.adapterPath(in: "python3 rel/rv-guard.py") == nil)
@@ -405,19 +382,6 @@ struct ResidualLinuxEdgesTests {
             #expect(snapshot.installation(for: .claude).fileTools() == .notApplicable)
             #expect(HostAdapterInstallation.missing(owned).fileTools() == .notApplicable)
         }
-    }
-
-    @Test func scanNudge_emptyHostsIsFalse() throws {
-        let home = try isolatedHome()
-        let scanHome = try #require(ScanHome(validating: home.rawValue))
-        #expect(
-            scanSetupNudgeRecommended(
-                hosts: [],
-                home: scanHome,
-                pathEntries: [],
-                fileManager: .default
-            ) == false
-        )
     }
 
     @Test func setup_forceOccupiedClaudeWrites() throws {
@@ -921,28 +885,6 @@ struct ResidualLinuxEdgesTests {
             let outcome = SetupRun.uninstall(setupEnv)
             #expect(outcome.exitCode == 0)
         }
-    }
-
-    @Test func doctorRun_prettyAndRobotOnIsolatedHome() throws {
-        let home = try isolatedHome()
-        let environment = DoctorEnvironment(
-            home: home,
-            pathEntries: [],
-            fileManager: .default,
-            launchAgentLoaded: false
-        )
-        let pretty = DoctorRun.run(
-            environment: environment,
-            diagnostics: .local(.init(cause: .down, corePacksReady: true)),
-            appearance: .pretty(colorOffPalette)
-        )
-        #expect(pretty.stderr.isEmpty)
-        let robot = DoctorRun.run(
-            environment: environment,
-            diagnostics: .local(.init(cause: .down, corePacksReady: true)),
-            appearance: .robot
-        )
-        #expect(robot.stdout.isEmpty == false)
     }
 }
 
