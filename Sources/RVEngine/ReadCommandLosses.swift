@@ -85,6 +85,13 @@ extension CommandLosses {
         case .read, .chmod:
             return
         case .delete:
+            let removed = verb == "tar" ? tarRemovedMembers(Argv(program: head, args: Array(segment.words.dropFirst()))) : []
+            if removed.isEmpty == false {
+                // It packs them into the archive first, which it writes over.
+                deleted += placed(own.filter { removed.contains($0.apparent) })
+                landings += placed(own.filter { removed.contains($0.apparent) == false }).map { Landing(target: $0) }
+                return
+            }
             let deleting = placed(own)
             // `shred` writes over a file, and removes it only with `-u`.
             if ["shred", "gshred"].contains(verb) {
@@ -107,7 +114,6 @@ extension CommandLosses {
             let writing = placed(verb == "rsync" ? own.filter { $0.apparent != unboundedWriteSentinel } : own)
             landings += writing.map { Landing(target: $0, sources: sources(segment)) }
             if verb == "sqlite3" { landings += writing.map { Landing(target: Self.log(of: $0)) } }
-            if verb == "tar", segment.words.contains("--remove-files") { deleted += archivedMembers(segment, besides: writing) }
         }
     }
 
@@ -221,19 +227,6 @@ extension CommandLosses {
         var log = database
         log.canonical += "-wal"
         return log
-    }
-
-    /// The words of `tar --remove-files` that name what it packs, and then
-    /// removes: every one that is no flag and not the archive. A word that
-    /// is neither (a flag's value) names nothing on disk.
-    private mutating func archivedMembers(
-        _ segment: FilesystemSegment, besides archive: [FilesystemTarget]
-    ) -> [FilesystemTarget] {
-        let named = Set(archive.map(\.apparent))
-        return placed(
-            segment.words.dropFirst()
-                .filter { $0.hasPrefix("-") == false && named.contains($0) == false && isRedirectOperator($0) == false }
-                .map { classifyFilesystemTarget($0, context: segment.context) })
     }
 }
 

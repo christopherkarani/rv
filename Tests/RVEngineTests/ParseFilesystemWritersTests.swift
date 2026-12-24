@@ -237,12 +237,12 @@ struct ParseFilesystemWritersTests {
         expectWriterParsed(
             parseTar(["-c", "-I", "gzip", "-f", "/tmp/x.tar", "a"]),
             "overwrite",
-            paths: ["/"]
+            paths: ["/tmp/x.tar", "/"]
         )
         expectWriterParsed(
             parseTar(["-x", "-f", "a.tar", "--to-command=tee /tmp/x"]),
             "overwrite",
-            paths: ["/"]
+            paths: [".", "/"]
         )
         expectWriterParsed(
             parseTar(["-x", "-f", "a.tar", "--recursive-unlink"]),
@@ -591,6 +591,15 @@ struct ParseFilesystemWritersTests {
         // everything after it, `=` included).
         expectWriterParsed(parseTar(["-cf=/tmp/x.tar", "m"]), "overwrite", paths: ["=/tmp/x.tar"])
         expectWriterParsed(parseTar(["cf=/tmp/x.tar", "m"]), "overwrite", paths: ["=/tmp/x.tar"])
+        // What a program tar runs may write comes beside what tar writes.
+        expectWriterParsed(parseTar(["xfI", "x.tar", "zstd", "-C", ".git"]), "overwrite", paths: [".git", "/"])
+        expectWriterParsed(parseTar(["-xf", "x.tar", "-I", "zstd", "-C", ".git"]), "overwrite", paths: [".git", "/"])
+        // The mode may come after the first word.
+        expectWriterParsed(parseTar(["fC", "x.tar", ".git", "-x"]), "overwrite", paths: [".git"])
+        // Old-style letters take the words after them in turn.
+        expectWriterParsed(parseTar(["xfC", "x.tar", "/etc"]), "overwrite", paths: ["/etc"])
+        expectWriterParsed(parseTar(["xCf", "/etc", "x.tar"]), "overwrite", paths: ["/etc"])
+        expectWriterParsed(parseTar(["cbf", "20", "/tmp/x.tar", "m"]), "overwrite", paths: ["/tmp/x.tar"])
     }
 
     @Test func tar_abbreviatedLongsAndSidecars() {

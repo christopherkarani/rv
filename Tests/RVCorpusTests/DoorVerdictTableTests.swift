@@ -56,6 +56,17 @@ struct DoorVerdictTableTests {
         }
     }
 
+    @Test("a bare --checkpoint takes no word of tar's")
+    func tarCheckpoint() throws {
+        try check([
+            ("tar -xf x.tar -C ~/.claude", "core.secrets:rv-wiring"),
+            ("tar -xf x.tar -C ~/.claude --checkpoint", "core.secrets:rv-wiring"),
+            ("tar -xf x.tar --checkpoint -C ~/.claude", "core.secrets:rv-wiring"),
+            ("tar -xf x.tar --checkpoint=100 -C ~/.claude", "core.secrets:rv-wiring"),
+            ("tar xfC x.tar ~/.claude", "core.secrets:rv-wiring"),
+        ], Self.dayOne)
+    }
+
     @Test("git aliases, config and remote branches")
     func git() throws {
         let chain = zip("abcdefghij", "bcdefghijk").map { "-c alias.\($0)=\($1)" }.joined(separator: " ")
