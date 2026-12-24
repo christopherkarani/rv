@@ -15,7 +15,7 @@ It removes only what the compiler wrote (`.build/out` and the older
 never touches the worktree you run it from, a worktree git has locked, output
 reached through a link, or output that is being built or has a program
 running from it. It holds SwiftPM's own lock while it removes, so a build
-started meanwhile waits.
+started meanwhile waits, unless it has another TMPDIR.
 """
 import argparse
 import contextlib
@@ -69,7 +69,7 @@ def days_since_build(output: Path) -> float:
 
 def lock_path(build: Path) -> Path:
     """The file SwiftPM locks while it uses `build` (SwiftCommandState.swift)."""
-    return Path(tempfile.gettempdir()) / ("_".join(["", *build.resolve().parts[1:]]) + ".lock")
+    return Path(tempfile.gettempdir()) / ("_".join(["", *build.resolve().parts[1:]]).replace(":", "_") + ".lock")
 
 
 @contextlib.contextmanager
@@ -106,7 +106,8 @@ def running_files() -> str:
 
 
 def in_use(output: Path, running: str) -> bool:
-    return any(f"{path}/" in running for path in {output.parent, output.parent.resolve()})
+    # Ignoring case, as macOS does: git may spell a folder another way.
+    return any(f"{path}/".casefold() in running.casefold() for path in {output.parent, output.parent.resolve()})
 
 
 def size(path: Path) -> int:
@@ -127,6 +128,9 @@ def state_of(output: Path, days: float, running: str, delete: bool) -> str:
             return "recent"
         if not delete:
             return "stale"
+        # Earlier removals took time, so a program may have started since.
+        if in_use(output, running_files()):
+            return "in use"
         shutil.rmtree(output)
         return "removed"
 
@@ -147,7 +151,7 @@ def sweep(here: Path, days: float, delete: bool) -> int:
     total = 0
     for (tree, output), bytes_used in zip(found, sizes):
         try:
-            state = "this worktree" if tree.resolve() == current else state_of(output, days, running, delete)
+            state = "this worktree" if tree.samefile(current) else state_of(output, days, running, delete)
         except OSError as error:
             state = f"skipped: {error}"
             failed += 1
@@ -172,6 +176,8 @@ def self_test() -> None:
         tempfile.tempdir = str(root.parent)  # keeps the lock files in the folder too
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-C", str(root)]
         root.mkdir()
+        # SwiftPM's Lock.swift turns both / and : into _.
+        assert lock_path(Path("/nowhere/a:b/.build")).name == "_nowhere_a_b_.build.lock"
         subprocess.run([*git, "init", "-q"], check=True)
         subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
         old = time.time() - 10 * DAY
