@@ -114,7 +114,7 @@ hundred thousand inputs a minute; `rv-fuzz-normalize` evaluates every
 input twice through both doors and runs a few thousand. Seed its corpus
 directory with the `command` strings from
 `Tests/RVEngineTests/Fixtures/corpus/*.json` for a faster start (the
-workflow's "Seed corpus" step does this); the others start from
+workflow's "Seed corpora" step does this); the others start from
 `Fuzz/<Harness>/seeds`. Pass the harness's dictionary
 (`Fuzz/Normalize/shell.dict`, `Fuzz/GatewayRequest/http.dict`,
 `Fuzz/MCPJSON/json.dict`, `Fuzz/SecretRewrite/rewrite.dict`,
