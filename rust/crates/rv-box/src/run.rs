@@ -242,6 +242,22 @@ pub fn turn(paths: &Paths, at: &str) -> Result<File> {
     Ok(lock)
 }
 
+/// The same without waiting. `None` when it is somebody else's turn.
+///
+/// # Errors
+///
+/// When the lock cannot be made.
+pub fn try_turn(paths: &Paths, at: &str) -> Result<Option<File>> {
+    let folder = paths.boxes();
+    private_folder(&folder).map_err(Error::file("Making", &folder))?;
+    let lock = open_lock(&folder, &format!("{at}.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(why)) => Err(Error::file("Locking", &folder)(why)),
+    }
+}
+
 fn all(paths: &Paths) -> PathBuf {
     paths.boxes().join("copies")
 }

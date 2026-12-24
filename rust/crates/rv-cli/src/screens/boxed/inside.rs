@@ -1,0 +1,119 @@
+//! rv inside a box: gets the agent there, wires the guard, and starts it.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::path::Path;
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+use rv_box::talk::{Note, Talk};
+use rv_box::terminal::Interrupt;
+use rv_box::{Agent, Installer, agent};
+use rv_core::{Error, Host, Paths, Result};
+use rv_hooks::wiring::install_in_box;
+use rv_log::Log;
+
+use super::super::log::was_stopped;
+use crate::look;
+
+/// How long the rv outside may take to say that the agent can draw. It is
+/// gone after that, and so is the way out of the box.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// `rv box-inside <agent> <folder of notes> -- <the agent's words>`
+pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
+    let host = words.next().and_then(|word| Host::from_word(&word.to_string_lossy()));
+    let known = host.and_then(|host| Some((host, agent(host)?)));
+    let (Some((host, agent)), Some(talk)) = (known, words.next()) else {
+        return ExitCode::from(64);
+    };
+    let talk = Talk::at(talk);
+    let words: Vec<OsString> = words.skip(1).collect();
+    let started = Timestamp::now();
+    let ended = prepare(host, &agent, &talk).and_then(|paths| {
+        let mut program = Command::new(program(&paths, &agent));
+        program.args(&words);
+        // The agent has a Ctrl-C of its own.
+        let _interrupt = Interrupt::listen();
+        let status = program.status().map_err(Error::file("Starting", Path::new(agent.program)))?;
+        let stops = Log::at(paths.log())
+            .newest(100, |entry| was_stopped(entry) && entry.at >= started)
+            .unwrap_or_default();
+        let _ = talk.say(&Note::Ended { stops: stops.into_iter().rev().collect() });
+        Ok(status)
+    });
+    match ended {
+        Ok(status) => ExitCode::from(super::super::run::code(status)),
+        Err(why) => {
+            let _ = talk.say(&Note::Failed(why.to_string()));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn program(paths: &Paths, agent: &Agent) -> std::path::PathBuf {
+    paths.home().join(".local/bin").join(agent.program)
+}
+
+fn prepare(host: Host, agent: &Agent, talk: &Talk) -> Result<Paths> {
+    talk.say(&Note::Booted)?;
+    let paths = Paths::installed()?;
+    if !program(&paths, agent).exists() {
+        talk.say(&Note::Installing)?;
+        install(agent, &paths)?;
+    }
+    match talk.config() {
+        Some(config) => std::fs::write(paths.config(), config),
+        None => std::fs::remove_file(paths.config()).or(Ok(())),
+    }
+    .map_err(Error::file("Writing", &paths.config()))?;
+    let here = std::env::current_dir().unwrap_or_default();
+    for project in [Path::new("/work"), &here] {
+        install_in_box(host, &paths, &project.to_string_lossy())?;
+    }
+    let signed_in = paths.home().join(agent.sign_in).exists();
+    talk.say(&Note::Ready { signed_in })?;
+    let start = Instant::now();
+    while !talk.may_go() {
+        if start.elapsed() > PATIENCE {
+            return Err(Error::NotHere("The rv outside the box is gone.".to_owned()));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(paths)
+}
+
+/// Runs the installer of the agent's makers.
+fn install(agent: &Agent, paths: &Paths) -> Result<()> {
+    let log = std::env::temp_dir().join("install.log");
+    let said = File::create(&log).map_err(Error::file("Writing", &log))?;
+    let mut installer = match agent.installer {
+        Installer::Npm(package) => {
+            let mut npm = Command::new("npm");
+            npm.args(["install", "--global", "--no-fund", "--no-audit", package]);
+            npm
+        }
+        Installer::Script(from) => {
+            let mut shell = Command::new("bash");
+            shell.args([
+                "-c",
+                "set -e -o pipefail; curl --fail --silent --show-error --location \"$0\" \
+                 --output /tmp/install.sh; bash /tmp/install.sh --dir \"$1\"",
+                from,
+            ]);
+            shell.arg(paths.home().join(".local/bin"));
+            shell
+        }
+    };
+    installer.stdin(Stdio::null()).current_dir(paths.home());
+    installer.stderr(said.try_clone().map_err(Error::file("Writing", &log))?).stdout(said);
+    let status = installer.status().map_err(Error::file("Starting", Path::new("the installer")));
+    if status.as_ref().is_ok_and(ExitStatus::success) && program(paths, agent).exists() {
+        return Ok(());
+    }
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let is_reason = |line: &&str| !line.is_empty() && !line.contains("complete log of this run");
+    let last = said.lines().map(str::trim).rfind(is_reason).unwrap_or("it did not say why");
+    Err(Error::NotHere(format!("its installer stopped: {}", look::cut(last, 200))))
+}

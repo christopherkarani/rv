@@ -1,7 +1,7 @@
 //! What each command does and shows. One file per screen, so that lanes do
 //! not edit each other's (LANES.md).
 
-mod boxed;
+pub(crate) mod boxed;
 mod doctor;
 mod home;
 mod keys;
@@ -14,7 +14,7 @@ mod undo;
 
 use std::process::ExitCode;
 
-use rv_core::{Error, Host, Paths, Result};
+use rv_core::{Host, Paths, Result};
 
 use crate::args::Command;
 
@@ -42,9 +42,4 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         Some(Command::Run { program }) => run::show(&program, paths),
         Some(Command::Uninstall) => setup::uninstall(paths),
     }
-}
-
-/// What a screen says until its lane has written it.
-fn not_built() -> Result<ExitCode> {
-    Err(Error::NotHere("This part of the new rv is not built yet.".to_owned()))
 }

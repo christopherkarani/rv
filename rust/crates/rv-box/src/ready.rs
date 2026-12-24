@@ -12,8 +12,13 @@ use crate::fetch::{self, Found};
 /// Whether this computer can run a box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Readiness {
-    /// It can. What it is: "Apple Silicon · macOS 26.1".
-    Ready(String),
+    /// It can.
+    Ready {
+        /// What it is: "Apple Silicon · macOS 26.1".
+        computer: String,
+        /// Whether microsandbox is here. The first start gets it.
+        has_engine: bool,
+    },
     /// It cannot, and this says why and what to do.
     No(String),
 }
@@ -54,14 +59,15 @@ pub fn readiness(paths: &Paths) -> Readiness {
             "rv's own file for boxes is missing. Install rv again; it comes with it.".to_owned(),
         );
     }
-    if let Found::Changed(file) = fetch::look(paths) {
-        return Readiness::No(format!(
+    match fetch::look(paths) {
+        Found::Whole => Readiness::Ready { computer, has_engine: true },
+        Found::Missing => Readiness::Ready { computer, has_engine: false },
+        Found::Changed(file) => Readiness::No(format!(
             "{} is not the file rv was tested with, so rv does not run it. Remove it, and the \
              next start gets the right one.",
             file.display()
-        ));
+        )),
     }
-    Readiness::Ready(computer)
 }
 
 fn too_long(folder: &Path) -> Option<usize> {

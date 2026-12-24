@@ -8,7 +8,7 @@ use rv_hooks::wiring::{self, Wired};
 use rv_log::{Entry, Log};
 use rv_undo::Keeper;
 
-use super::{log, undo};
+use super::{boxed, log, undo};
 use crate::look::{self, Mark, agent, ago};
 
 /// What still counts as lately.
@@ -24,6 +24,9 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     let copy = undo::newest_here(&copies);
 
     look::header("");
+    for line in boxed::while_away(paths) {
+        anstream::println!("{line}");
+    }
     guard.show();
     if let Some(last) = stops.first() {
         let more = match stops.len() - 1 {

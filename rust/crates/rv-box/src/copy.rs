@@ -33,7 +33,7 @@ pub struct ProjectCopy {
     /// Files rv could not read, or that hold keys rv cannot take out. The box
     /// does not have them.
     pub left_out: Vec<PathBuf>,
-    /// How many files the box got.
+    /// How many files the box got, without Git's own.
     pub files: usize,
     pub(crate) hidden: Vec<Hidden>,
     /// When the project was read. What it was touched at later, the person
@@ -124,9 +124,9 @@ impl ProjectCopy {
             }
         }
         let files: Vec<_> = files.into_iter().collect();
-        let copied = files.len();
         let unread = all(&files, &hiding, &before, &work)?;
-        let files = copied - unread.len();
+        let is_there = |to: &PathBuf| !to.starts_with(".git") && !unread.contains(to);
+        let files = files.iter().filter(|(to, _)| is_there(to)).count();
         left_out.extend(unread);
         for (name, mode) in folders.iter().rev() {
             for side in [&before, &work] {

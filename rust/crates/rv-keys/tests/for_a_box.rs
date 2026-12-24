@@ -68,8 +68,7 @@ fn way_to(proxy: &Proxy, place: &str) -> String {
 #[test]
 fn a_name_leads_to_its_api_with_the_key() {
     let api = api();
-    let key =
-        Key { name: "EXAMPLE_KEY".into(), sites: vec![Site::new(HOST)], kind: KeyKind::Sent };
+    let key = Key { name: "EXAMPLE_KEY".into(), sites: vec![Site::new(HOST)], kind: KeyKind::Sent };
     let loan = Loan::new(key, Value::new(REAL.into())).unwrap();
     let world = Outside {
         more_roots: vec![api.root.clone()],

@@ -197,14 +197,20 @@ impl Engine {
             }
             // What is unpacked takes the place of what was downloaded, so the
             // folder shrinks at times.
-            most = size_of(&self.state.join("cache")).max(most);
-            if !tick(most.min(IMAGE_SIZE), IMAGE_SIZE) {
+            most = self.arrived().max(most);
+            if !tick(most, IMAGE_SIZE) {
                 let _ = pull.kill();
                 let _ = pull.wait();
                 return Ok(false);
             }
             std::thread::sleep(Duration::from_millis(80));
         }
+    }
+
+    /// How much of the image is here, whoever gets it.
+    #[must_use]
+    pub fn arrived(&self) -> u64 {
+        size_of(&self.state.join("cache")).min(IMAGE_SIZE)
     }
 
     /// Whether [`Self::pull`] got the image rv uses now.

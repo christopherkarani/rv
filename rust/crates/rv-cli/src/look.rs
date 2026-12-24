@@ -106,7 +106,7 @@ pub(crate) fn command(text: &str) {
 
 /// A command as it can be typed. The screens say `rv undo`; until the switch
 /// that is another program, and this one's name is [`COMMAND_NAME`].
-fn typed(command: &str) -> String {
+pub(crate) fn typed(command: &str) -> String {
     match command.strip_prefix("rv") {
         Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("{COMMAND_NAME}{rest}"),
         _ => command.to_owned(),
@@ -115,8 +115,13 @@ fn typed(command: &str) -> String {
 
 /// `→ rv why`, the last line of a screen.
 pub(crate) fn next(say: &str, command: &str) {
+    println!("\n{}", way(say, command));
+}
+
+/// `→ Why it was stopped: rv why`
+pub(crate) fn way(say: &str, command: &str) -> String {
     let command = typed(command);
-    println!("\n{GREY}→ {say}{GREY:#} {BLUE}{command}{BLUE:#}");
+    format!("{GREY}→ {say}{GREY:#} {BLUE}{command}{BLUE:#}")
 }
 
 /// The same, with a word on what the command does.

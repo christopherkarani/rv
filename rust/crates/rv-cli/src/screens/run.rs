@@ -57,7 +57,7 @@ fn stop(why: &Error, code: u8) -> ExitCode {
 
 /// As a shell reports it: 128 and the signal's number for a program that was
 /// stopped by one.
-fn code(status: ExitStatus) -> u8 {
+pub(super) fn code(status: ExitStatus) -> u8 {
     let number = status.code().or_else(|| status.signal().map(|signal| 128 + signal));
     number.and_then(|number| u8::try_from(number).ok()).unwrap_or(1)
 }

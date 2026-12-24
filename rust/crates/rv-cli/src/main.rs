@@ -12,11 +12,15 @@ mod screens;
 use std::process::ExitCode;
 
 use clap::Parser as _;
+use screens::boxed;
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().is_some_and(|first| first == "hook") {
-        return hook::answer(arguments.next().as_deref());
+    match arguments.next() {
+        Some(first) if first == "hook" => return hook::answer(arguments.next().as_deref()),
+        Some(first) if first == boxed::INSIDE => return boxed::start_inside(arguments),
+        Some(first) if first == boxed::WATCH => return boxed::watch(arguments.next().as_deref()),
+        _ => {}
     }
     match screens::show(args::Rv::parse().command) {
         Ok(code) => code,

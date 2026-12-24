@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use rv_box::Readiness;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Config, Host, Paths, Result};
 use rv_guard::rules::agent_settings::turns_hooks_off;
@@ -43,9 +44,13 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     command(paths, &mut found);
     packs(paths, &mut found);
     log(paths, &mut found);
-    // Lanes C and E answer these when their parts are in.
-    found.say(Mark::Off, "Keys", "not checked");
-    found.say(Mark::Off, "Boxes", "not checked");
+    keys(paths, &mut found);
+    match rv_box::readiness(paths) {
+        Readiness::Ready { computer, .. } => {
+            found.say(Mark::Done, "Boxes", &format!("{computer} · ready"));
+        }
+        Readiness::No(why) => found.say(Mark::Look, "Boxes", &why),
+    }
     if found.setup_helps {
         look::next("Repair the agents:", &format!("{COMMAND_NAME} setup"));
     } else if !found.failed {
@@ -151,6 +156,18 @@ fn packs(paths: &Paths, found: &mut Found) {
             );
             found.say(Mark::Failed, "Rule packs", &text);
         }
+    }
+}
+
+/// Which keys rv keeps. Not whether they open: that may ask the person.
+fn keys(paths: &Paths, found: &mut Found) {
+    match rv_keys::index::load(&paths.keys()) {
+        Ok(kept) if kept.is_empty() => found.say(Mark::Off, "Keys", "none kept"),
+        Ok(kept) => {
+            let keys = look::count(kept.len(), "key", "keys");
+            found.say(Mark::Done, "Keys", &format!("{keys} kept"));
+        }
+        Err(error) => found.say(Mark::Failed, "Keys", &plainly(&error, paths)),
     }
 }
 

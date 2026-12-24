@@ -29,6 +29,7 @@ rv-keys.workspace = true
 rv-log.workspace = true
 rv-shell.workspace = true
 rv-undo.workspace = true
+rustix.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

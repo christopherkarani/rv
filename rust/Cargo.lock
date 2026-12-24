@@ -2503,6 +2503,7 @@ dependencies = [
  "cliclack",
  "console",
  "jiff",
+ "rustix",
  "rv-box",
  "rv-core",
  "rv-guard",

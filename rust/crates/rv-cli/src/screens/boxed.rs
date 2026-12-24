@@ -1,12 +1,283 @@
-//! `rv claude`, `rv codex`, `rv opencode`, `rv pi`, `rv agy`. Lane E.
+//! `rv claude`, `rv codex`, `rv opencode`, `rv pi`, `rv agy`: one word starts
+//! an agent in a box of its own, on a copy of this project. When the agent
+//! ends, the box does too, and the work is home.
+
+mod end;
+mod inside;
+mod stage;
+mod start;
+mod watch;
 
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rv_core::{Host, Paths, Result};
+use rv_box::engine::Engine;
+use rv_box::run::{Away, Run};
+use rv_box::terminal::{Interrupt, Terminal};
+use rv_core::{Error, Host, Paths, Result};
 
-/// Readiness, project copy, loans, proxy, box, then the list of what comes
-/// home.
-pub(super) fn show(_host: Host, _arguments: &[OsString], _paths: &Paths) -> Result<ExitCode> {
-    super::not_built()
+pub(crate) use inside::start as start_inside;
+pub(crate) use watch::watch;
+
+use super::keys::here;
+use crate::look::{self, GREY, Mark, plain, typed};
+use stage::{Stage, line};
+use start::{NotStarted, Start};
+
+/// What rv calls itself with inside a box, and to wait next to one. Nobody
+/// types these.
+pub(crate) const INSIDE: &str = "box-inside";
+pub(crate) const WATCH: &str = "box-watch";
+
+const COMPUTER: &str = if cfg!(target_os = "macos") { "Mac" } else { "Computer" };
+const THIS_COMPUTER: &str = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+
+/// As a shell reports a program that Ctrl-C ended.
+const INTERRUPTED: u8 = 130;
+
+pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<ExitCode> {
+    let agent = rv_box::agent(host)
+        .ok_or_else(|| Error::NotHere(format!("rv has no box for {}.", look::agent(host))))?;
+    let (project, start_in) = project(&here()?, paths)?;
+    let interrupt = Interrupt::listen();
+    let terminal = Terminal::now();
+    let mut stage = Stage::new();
+    let others = Run::others(paths)?;
+
+    let folders = Folders::load(paths);
+    let has_image = Engine::installed(paths).has_image();
+    let note = match (has_image, folders.know(&project)) {
+        (false, _) => format!("first start on {THIS_COMPUTER}"),
+        (true, false) => "first start in this folder".to_owned(),
+        (true, true) => {
+            stage.be_brief();
+            String::new()
+        }
+    };
+    stage.header(host_command(host), &look::place(&project.join(&start_in), paths.home()), &note);
+    if let Some(terminal) = &terminal {
+        terminal.hide_typing();
+    }
+    stage.tips(tips(host, has_image));
+    if !others.left.is_empty() {
+        let step = stage.always("Tidying", "");
+        let away = watch::tidy(paths, others.left);
+        drop(step);
+        stage.print(&tidied(&away, paths));
+    }
+
+    let start = Start {
+        host,
+        agent,
+        typed,
+        paths,
+        project: &project,
+        start_in: &start_in,
+        stage: &stage,
+        interrupt: &interrupt,
+    };
+    let started = start.begin(others.at_work);
+    let mut started = match started {
+        Ok(started) => started,
+        Err(why) => {
+            stage.print(&not_started(&why, host));
+            stage.rest();
+            if let Some(terminal) = &terminal {
+                terminal.show_typing();
+            }
+            let code = matches!(why, NotStarted::Stopped(_)).then_some(INTERRUPTED);
+            return Ok(ExitCode::from(code.unwrap_or(1)));
+        }
+    };
+    folders.add(&project, paths);
+    stage.rest();
+    // From here on the terminal is the agent's.
+    let _ = started.run.talk().go();
+    let status = started.child.wait();
+    if let Some(terminal) = &terminal {
+        terminal.restore();
+    }
+    end::end(started, &Stage::new(), paths);
+    Ok(ExitCode::from(status.map_or(1, super::run::code)))
+}
+
+/// The nearest folder at or above this one with a repository in it, and
+/// where this one is in it.
+fn project(here: &Path, paths: &Paths) -> Result<(PathBuf, PathBuf)> {
+    let home = paths.home().canonicalize().unwrap_or_else(|_| paths.home().to_owned());
+    if home.starts_with(here) {
+        return Err(Error::Usage {
+            what: "A box gets a copy of the folder it starts in, and this one holds all of your \
+                   files. Go to a project first."
+                .to_owned(),
+            try_this: Some("cd ~/my-project"),
+        });
+    }
+    let project = here
+        .ancestors()
+        .take_while(|folder| !home.starts_with(folder))
+        .find(|folder| folder.join(".git").symlink_metadata().is_ok())
+        .unwrap_or(here);
+    let inside = here.strip_prefix(project).unwrap_or(Path::new(""));
+    Ok((project.to_owned(), inside.to_owned()))
+}
+
+fn project_name(project: &Path) -> String {
+    let name = project.file_name().unwrap_or_default().to_string_lossy();
+    look::cut(&plain(&name), 30)
+}
+
+/// The command that made a box, as the screens say it.
+const fn host_command(host: Host) -> &'static str {
+    match rv_box::agent(host) {
+        Some(agent) => agent.program,
+        None => host.word(),
+    }
+}
+
+/// `rv claude`
+fn command(host: Host) -> String {
+    format!("rv {}", host_command(host))
+}
+
+/// Facts for a long wait. Each is true at that moment.
+fn tips(host: Host, has_image: bool) -> Vec<String> {
+    let mut tips = vec![
+        format!("Your real keys stay on {THIS_COMPUTER}; {} gets stand-ins.", look::agent(host)),
+        format!("{} puts back everything a box brought home.", typed("rv undo")),
+    ];
+    if !has_image {
+        tips.push("Ctrl-C keeps what arrived; the next start picks it up.".to_owned());
+        tips.push("This happens once. Later starts take a few seconds.".to_owned());
+    }
+    tips
+}
+
+/// `✓ Tidied    7 files of Claude's came home to ~/api · rv undo there takes them back`
+fn tidied(away: &[Away], paths: &Paths) -> Vec<String> {
+    let mut lines = Vec::new();
+    for one in away {
+        let (mark, text) = told(one, paths);
+        lines.push(line(mark, "Tidied", &text, ""));
+    }
+    if lines.is_empty() {
+        lines.push(line(Mark::Done, "Tidied", "a start that was cut off", ""));
+    }
+    lines
+}
+
+/// What became of a box that ended by itself.
+fn told(away: &Away, paths: &Paths) -> (Mark, String) {
+    let (name, place) = (look::agent(away.host), look::place(&away.project, paths.home()));
+    match &away.landed {
+        Err(why) => {
+            (Mark::Partly, format!("{name}'s work for {place} still waits: {}", plain(why)))
+        }
+        Ok(landed) if landed.is_nothing() && landed.held.is_empty() => {
+            (Mark::Done, format!("{name}'s box for {place} · it had changed nothing"))
+        }
+        Ok(landed) => {
+            let mut text = landed_files(landed);
+            text = format!("{text} of {name}'s came home to {place}");
+            if let Some(held) = end::held(landed, paths.home()) {
+                text.push_str(&format!(" · {held}"));
+            }
+            (Mark::Done, text)
+        }
+    }
+}
+
+fn landed_files(landed: &rv_box::home::Landed) -> String {
+    match (landed.files, landed.commits) {
+        (0, commits) if commits > 0 => look::count(commits, "commit", "commits"),
+        (files, _) => look::count(files, "file", "files"),
+    }
+}
+
+/// What bare `rv` says once about boxes that ended with nobody there.
+pub(super) fn while_away(paths: &Paths) -> Vec<String> {
+    let away = Away::read(paths);
+    if away.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!("  {}While you were away{:#}", look::BOLD, look::BOLD)];
+    for one in away {
+        let (name, place) = (host_command(one.host), look::place(&one.project, paths.home()));
+        let at = look::ago(one.at, jiff::Timestamp::now());
+        let head = format!("{name} in {place} ended when its window closed {GREY}· {at}{GREY:#}");
+        match &one.landed {
+            Ok(landed) => {
+                lines.push(format!("  {} {head}", Mark::Done));
+                let mut facts = vec!["nothing changed".to_owned(), "box stopped".to_owned()];
+                if !landed.is_nothing() {
+                    facts = vec![format!("landed {}", landed_files(landed)), "box stopped".into()];
+                }
+                if landed.kept.is_some() {
+                    facts.push(format!("{} there takes it back", typed("rv undo")));
+                }
+                lines.push(format!("  {}", end::grey(&facts.join(" · "))));
+                lines.extend(end::news(one.host, landed).iter().map(|line| format!("  {line}")));
+                let held = end::held(landed, paths.home());
+                lines.extend(held.map(|held| format!("  {}", end::grey(&held))));
+            }
+            Err(why) => {
+                lines.push(format!("  {} {head}", Mark::Partly));
+                lines.push(format!("  {}", end::grey(&plain(why))));
+                let then = format!(
+                    "the work is kept · the next {} brings it home",
+                    typed(&command(one.host))
+                );
+                lines.push(format!("  {}", end::grey(&then)));
+            }
+        }
+    }
+    lines.push(String::new());
+    lines
+}
+
+fn not_started(why: &NotStarted, host: Host) -> Vec<String> {
+    let command = command(host);
+    match why {
+        NotStarted::Stopped(kept) => {
+            let kept = kept.as_ref().map_or(String::new(), |kept| format!(" · {kept}"));
+            let say = if kept.is_empty() { "start it again:" } else { "pick it up:" };
+            vec![
+                line(Mark::Stopped, "Stopped", &format!("nothing started{kept}"), ""),
+                look::way(say, &command),
+            ]
+        }
+        NotStarted::Failed { label, why, then } => {
+            let mut lines = vec![line(Mark::Stopped, label, &plain(why), "")];
+            if let Some((what, say)) = then {
+                lines.push(end::grey(what));
+                lines.push(look::way(say, &command));
+            }
+            lines
+        }
+    }
+}
+
+/// The folders in which a box has started before, one on each line.
+struct Folders(String);
+
+impl Folders {
+    fn load(paths: &Paths) -> Self {
+        Self(std::fs::read_to_string(Self::at(paths)).unwrap_or_default())
+    }
+
+    fn at(paths: &Paths) -> PathBuf {
+        paths.boxes().join("folders")
+    }
+
+    fn know(&self, project: &Path) -> bool {
+        self.0.lines().any(|line| Path::new(line) == project)
+    }
+
+    /// Only the look of the next start depends on it.
+    fn add(&self, project: &Path, paths: &Paths) {
+        if !self.know(project) {
+            let _ = std::fs::write(Self::at(paths), format!("{}{}\n", self.0, project.display()));
+        }
+    }
 }
