@@ -370,7 +370,8 @@ extension BoxBrowser {
                         "serverInfo": {"name": "browser", "version": "1"},
                         "instructions": "This box's own browser, on its own screen. Use it to look at and test web pages you build, on localhost, "
                             "and to read the web. " + ("The person signed it in to: %s. " % signed if signed else "")
-                            + "If a site needs a login, ask the person to run `rv browser share <site>` on their Mac; never ask for a password."}}
+                            + "The project's own Playwright or Puppeteer Chromium runs here too: `npx playwright install chromium`, without "
+                            "--with-deps (nothing is missing, and there is no root). If a site needs a login, ask the person to run `rv browser share <site>` on their Mac; never ask for a password."}}
                 if method == "ping":
                     return {"result": {}}
                 if method == "tools/list":
@@ -396,6 +397,22 @@ extension BoxBrowser {
                         "--disable-dev-shm-usage --proxy-server=http://127.0.0.1:%d \"$@\"\n" % (MOUNT, "" if walled else " --no-sandbox", PORT))
             os.chmod(path, 0o755)
 
+        def for_downloaded_browsers():
+            "A Chromium the project's own Playwright or Puppeteer downloads finds its libraries and fonts here; no agent can install them."
+            known = subprocess.run(["/sbin/ldconfig", "-p"], stdout=subprocess.PIPE, timeout=20, check=True).stdout.decode()
+            known = {line.split()[0] for line in known.splitlines() if "=>" in line}
+            folder = "/usr/local/lib/rv-browser"
+            os.makedirs(folder, exist_ok=True)
+            # Only what the box lacks: every program looks here.
+            for name in set(os.listdir(MOUNT + "/lib")) - known:
+                os.symlink(MOUNT + "/lib/" + name, folder + "/" + name)
+            with open("/etc/ld.so.conf.d/rv-browser.conf", "w") as f:
+                f.write(folder + "\n")
+            subprocess.run(["/sbin/ldconfig"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=True)
+            if not os.path.lexists("/etc/fonts/fonts.conf"):
+                os.makedirs("/etc/fonts", exist_ok=True)
+                os.symlink(MOUNT + "/fonts.conf", "/etc/fonts/fonts.conf")
+
         os.makedirs(HOME, exist_ok=True)
         os.chmod(HOME, 0o755)
         way = Way()
@@ -404,6 +421,11 @@ extension BoxBrowser {
         way.serve()
         service = Service()
         for_other_programs(service.walled)
+        if not ROOT:
+            try:
+                for_downloaded_browsers()
+            except (OSError, subprocess.SubprocessError):
+                pass  # rv's own browser has its own copy of all this.
         service.welcome()
         threading.Thread(target=service.look_after, daemon=True).start()
         tell({"ready": True, "walled": service.walled})

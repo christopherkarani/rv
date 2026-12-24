@@ -14,7 +14,10 @@
 #
 # The image is FROM scratch: chromium/ (the headless build, no window
 # system), lib/ (what it links to, glibc left out), fonts/, licenses/, and
-# bin/chromium, which starts it with both.
+# bin/chromium, which starts it with both. lib/ also holds what the
+# Chromium a project's own Playwright or Puppeteer downloads links to: no
+# agent can install packages in a box, so BoxBrowserServing makes them the
+# system's there.
 ARG SOURCE
 FROM ${SOURCE} AS browser
 
@@ -28,13 +31,18 @@ RUN set -eu; \
       fonts-dejavu-core \
       fonts-liberation \
       fonts-noto-color-emoji \
-      fonts-wqy-zenhei; \
+      fonts-wqy-zenhei \
+      libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libgbm1 \
+      libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 \
+      libxfixes3 libxkbcommon0 libxrandr2; \
     rm -rf /var/lib/apt/lists/*
 
 COPY chromium /addon/bin/chromium
 COPY fonts.conf /addon/fonts.conf
 
 # The NSS modules are opened by name at run time, so ldd does not list them.
+# `theirs` is what Playwright's and Puppeteer's Chromium names itself (the
+# packages above, Playwright's own list for Debian 12).
 # Vulkan's debugging layer and its mock driver are for testing Chromium.
 RUN set -eu; \
     shell=$(dpkg -L chromium-headless-shell | while read -r file; do \
@@ -48,9 +56,13 @@ RUN set -eu; \
     triplet=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "$(uname -m)-linux-gnu"); \
     opened=$(ls /usr/lib/"$triplet"/libsoftokn3.so /usr/lib/"$triplet"/libfreebl3.so /usr/lib/"$triplet"/libfreeblpriv3.so \
       /usr/lib/"$triplet"/libnssckbi.so /usr/lib/"$triplet"/nss/*.so 2>/dev/null || true); \
-    if ldd /addon/chromium/headless-shell | grep 'not found'; then exit 1; fi; \
-    ldd /addon/chromium/headless-shell $opened | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u > /tmp/linked; \
-    for library in $(cat /tmp/linked) $opened; do \
+    theirs=$(for name in libasound.so.2 libatk-1.0.so.0 libatk-bridge-2.0.so.0 libatspi.so.0 libcairo.so.2 libcups.so.2 \
+      libdbus-1.so.3 libdrm.so.2 libgbm.so.1 libgio-2.0.so.0 libnspr4.so libnss3.so libnssutil3.so libsmime3.so libpango-1.0.so.0 \
+      libX11.so.6 libxcb.so.1 libXcomposite.so.1 libXdamage.so.1 libXext.so.6 libXfixes.so.3 libxkbcommon.so.0 libXrandr.so.2; do \
+      ls /lib/"$triplet"/"$name"; done); \
+    if ldd /addon/chromium/headless-shell $theirs | grep 'not found'; then exit 1; fi; \
+    ldd /addon/chromium/headless-shell $opened $theirs | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u > /tmp/linked; \
+    for library in $(cat /tmp/linked) $opened $theirs; do \
       case "$(basename "$library")" in \
         ld-linux*|libc.so.*|libm.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libresolv.so.*|libutil.so.*) ;; \
         *) cp -L "$library" /addon/lib/; \

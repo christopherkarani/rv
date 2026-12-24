@@ -85,6 +85,15 @@ struct BoxBrowserTests {
         #expect(BoxMCPReach.inBoxBrowser(arguments: typed) == kept)
     }
 
+    @Test("a Chromium the project downloads gets a way out it needs no password for", arguments: [
+        (["HTTPS_PROXY=http://a:b@127.0.0.1:41000"], true),
+        (["HTTPS_PROXY=http://a:b@127.0.0.1:41000", "all_proxy=http://127.0.0.1:9"], false),
+        (["PATH=/bin"], false),
+    ])
+    func wayOut(environment: [String], added: Bool) {
+        #expect(BoxBrowser.applied(to: environment) == environment + (added ? ["ALL_PROXY=http://127.0.0.1:61390"] : []))
+    }
+
     @Test("every agent gets the box's browser, and Playwright runs beside it", arguments: [
         BoxAgentLogin.claude, .codex, .agy, .opencode, .pi,
     ])

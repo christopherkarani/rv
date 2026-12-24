@@ -509,7 +509,10 @@ A box in a folder with a `package.json` has a Chromium of its own, which
 - **Some sites refuse it.** Touch ID and passkeys do not work in the box,
   and a site can tell that the browser is automated and refuse the sign-in.
 - **It is Chromium on Linux.** Safari, and how your Mac draws fonts, need
-  your Mac.
+  your Mac. A Chromium that the project's own Playwright or Puppeteer
+  downloads runs in the box too; Playwright's Firefox and WebKit don't.
+- **Only a `package.json` at the top of the folder brings it.** In a folder
+  that keeps its website one level down, start the agent in that folder.
 
 ## Anything running as you
 

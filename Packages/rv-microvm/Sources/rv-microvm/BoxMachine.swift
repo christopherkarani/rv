@@ -472,6 +472,7 @@ final class BoxMachine: Sendable {
             terminal: request.terminal,
             terminalEntries: terminalEntries.isEmpty ? [("TERM", BoxTerminalEnvironment.fallbackTerm)] : terminalEntries
         ))
+        if browser != nil { process.environmentVariables = BoxBrowser.applied(to: process.environmentVariables) }
         // A joining agent's own home (``BoxAgentSeat/homeDirectory``).
         if let home {
             process.environmentVariables = process.environmentVariables.filter { !$0.hasPrefix("HOME=") } + ["HOME=\(home)"]

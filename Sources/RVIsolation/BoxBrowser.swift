@@ -28,6 +28,16 @@ package enum BoxBrowser {
     /// rv's proxy wants, which Chromium cannot give. Never offered to the
     /// Mac as a port the project opened.
     package static let port = 61_390
+    /// An agent's environment in a box with a browser. A Chromium the
+    /// project's own Playwright downloads reads `ALL_PROXY` first and can't
+    /// give a password; curl, npm and the rest keep to their `HTTPS_PROXY`.
+    /// Both lead to rv's proxy and its rules.
+    package static func applied(to environment: [String]) -> [String] {
+        guard environment.contains(where: { $0.hasPrefix("HTTPS_PROXY=") }),
+            environment.contains(where: { $0.uppercased().hasPrefix("ALL_PROXY=") }) == false
+        else { return environment }
+        return environment + ["ALL_PROXY=http://127.0.0.1:\(port)"]
+    }
     /// Where an agent's `browser` MCP server connects.
     package static let agentSocket = "/run/rv-browser/agent.sock"
     /// The MCP server's name in every agent's config.
