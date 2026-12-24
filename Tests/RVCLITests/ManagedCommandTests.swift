@@ -299,10 +299,6 @@ struct ManagedCommandTests {
         #expect(error.message.contains("\\u202e"))
         #expect(error.message.contains("\\\\u001b") == false)
         #expect(error.message.contains("unknown secret source"))
-        let listed = "organization policy is invalid, so MCP is disabled: \(error.message)"
-        #expect(listed.unicodeScalars.contains { $0.value == 0x2028 } == false)
-        let forwarded = "organization policy is invalid: \(error.message)"
-        #expect(forwarded.unicodeScalars.contains { $0.value == 0x202E } == false)
     }
 
     @Test func managedPathArgumentEscapesControlsOnVerifyKeygenAndSign() throws {

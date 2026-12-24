@@ -548,11 +548,6 @@ struct IsolationApplyLandlockTests {
         #expect(LandlockEgress.validatedHostProxy(port: 1) == .hostProxy(loopbackPort: 1))
         #expect(LandlockEgress.validatedHostProxy(port: 8080) == .hostProxy(loopbackPort: 8080))
         #expect(LandlockEgress.validatedHostProxy(port: 65535) == .hostProxy(loopbackPort: 65535))
-        #expect(LandlockEgress.denied != .hostProxy(loopbackPort: 8080))
-        #expect(
-            LandlockEgress.hostProxy(loopbackPort: 8080)
-                != LandlockEgress.hostProxy(loopbackPort: 8081)
-        )
     }
 
     @Test func landlock_prepare_contained_regularFileWorkspace_returnsWorkspaceDoesNotExist() throws {

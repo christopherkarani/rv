@@ -192,23 +192,6 @@ struct PreparedWorkspaceLaunchTests {
         )
     }
 
-    @Test func argvRetainedByteForByte() throws {
-        let tree = try ContainmentTree()
-        let supervisor = try preparedSupervisor(tree)
-        defer { _ = supervisor.close() }
-        let definition = preparedDefinition(projects: [tree.workspaceURL.path])
-        let selection = preparedNamedSelection(definition)
-        let argv = ["b", "a", "a", "", "caf\u{00E9}", "x\ny", "a\tb", "--flag=value with spaces"]
-        let (host, generation) = preparedHost()
-        let prepared = try supervisor.prepareIdentityLaunch(
-            selection: selection, arguments: argv, io: .discard,
-            host: host, generation: generation
-        ).get()
-        #expect(prepared.command.arguments == argv)
-        #expect(prepared.intent.arguments == argv)
-        #expect(prepared.launchRequest.command.arguments == argv)
-    }
-
     @Test func ioRetainedExactly() throws {
         let tree = try ContainmentTree()
         let supervisor = try preparedSupervisor(tree)

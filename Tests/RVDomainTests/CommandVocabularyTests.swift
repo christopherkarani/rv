@@ -13,7 +13,6 @@ struct CommandVocabularyTests {
 
     @Test func spellingsAreUniqueLowercaseWords() {
         let spellings = CommandVocabulary.Command.allCases.map(\.rawValue)
-        #expect(Set(spellings).count == spellings.count)
         for spelling in spellings {
             #expect(spelling == spelling.lowercased() && spelling.contains(" ") == false, "\(spelling)")
         }

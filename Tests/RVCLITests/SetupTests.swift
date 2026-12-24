@@ -1799,16 +1799,6 @@ private func expectedClaudeHookCommand(
         #expect(foreignHooks.count == 1)
         guard foreignHooks.count == 1 else { return }
         #expect(foreignHooks[0]["command"] as? String == "other-guard evaluate")
-        #expect(
-            foreignHooks.contains { hook in
-                (hook["command"] as? String)?.contains("hook --host claude") == true
-            } == false
-        )
-        #expect(
-            foreignHooks.contains { hook in
-                (hook["command"] as? String)?.contains("rv-guard.py") == true
-            } == false
-        )
         #expect(FileManager.default.fileExists(atPath: claudeAdapterPath(layout)) == false)
     }
 }

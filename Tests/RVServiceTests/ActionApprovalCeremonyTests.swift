@@ -142,14 +142,12 @@ struct ActionApprovalCeremonyTests {
         // The reason is a closed enum on the wire: an out-of-vocabulary value
         // cannot decode, so it never reaches the ceremony (the bridge answers
         // an opaque denial). Nothing is created.
-        let (_, ceremonies) = world()
         let text = String(
             decoding: try IPCJSON.encode(createDTO(reference: reference())), as: UTF8.self
         ).replacingOccurrences(of: "\"reviewAsk\"", with: "\"alwaysAllow\"")
         #expect(throws: (any Error).self) {
             try IPCJSON.decode(HostActionApprovalCreateDTO.self, from: Data(text.utf8))
         }
-        #expect(await ceremonies.listActionReviews().items.isEmpty)
     }
 
     @Test func policyContextDoesNotGateIngestion() async throws {

@@ -24,10 +24,6 @@ struct ExecutorLifecycleRegressionTests {
         let result = try await cancelled.value
         #expect(result == .failure(.cancelled))
         #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-        guard case .failure = result else {
-            Issue.record("a cancelled task must not dispatch an execution")
-            return
-        }
 
         #if os(Linux)
         do {

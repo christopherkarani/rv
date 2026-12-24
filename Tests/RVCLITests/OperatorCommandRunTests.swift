@@ -498,10 +498,6 @@ struct OperatorCommandRunTests {
             // The one look: CI gets words without colour, not JSON.
             #expect(CLIAppearance.resolve(json: false, robot: false, plain: false, noColor: false) == .pretty(colorOffPalette))
         }
-        try withCLIProcess(environment: [:], stdoutIsTTY: false) {
-            _ = CLIAppearance.resolve(json: true, robot: false, plain: false, noColor: false)
-            _ = CLIAppearance.resolve(json: false, robot: false, plain: true, noColor: true)
-        }
     }
 
     @Test func cliProcess_mergesHomeIntoEnvironment() throws {
@@ -522,10 +518,6 @@ struct OperatorCommandRunTests {
         try withCLIProcess(environment: ["HOME": home.rawValue]) {
             #expect(CLIProcess.home() == home)
         }
-        _ = CLIProcess.stdinIsTTY()
-        _ = CLIProcess.stdoutIsTTY()
-        _ = CLIProcess.stdoutFileDescriptor()
-        _ = CLIProcess.workspacePath()
     }
 
     @Test func testExplain_missingHomeUsesEphemeralStore() async throws {
@@ -565,9 +557,6 @@ struct OperatorCommandRunTests {
             home: home
         )
         #expect(result.exitCode == 0)
-        _ = RV()
-        _ = ProcessSystemctl()
-        _ = ProcessLaunchctl()
     }
 
     @Test func hookRun_injectedStdinDoesNotReadLiveHOME() async throws {

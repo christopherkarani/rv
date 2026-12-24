@@ -62,7 +62,6 @@ struct PeerSessionPingOnHandleTests {
 
         #expect(session.handle(xpc_string_create("not-a-dictionary")) == nil)
         #expect(session.handle(xpc_int64_create(0)) == nil)
-        try? await Task.sleep(nanoseconds: 50_000_000)
 
         #expect(watchdog.requestCount == 0)
         #expect(probe.beginCount == 0)

@@ -158,7 +158,6 @@ import RVDomain
         #expect(result.report.filesScanned == 2)
         #expect(result.report.findings.isEmpty)
         #expect(result.report.eventsExtracted == 0)
-        #expect(now.timeIntervalSince1970 == 0)
     }
 }
 

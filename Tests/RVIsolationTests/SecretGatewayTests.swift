@@ -649,7 +649,6 @@ struct SecretGatewayTests {
     }
 
     @Test func chunkedSizeThatOverflowsTheTotalIsRefusedAndTheGatewayStaysUp() throws {
-        #expect(Int("7fffffffffffffff", radix: 16) == Int.max)
         let upstream = RecordingUpstream()
         let audit = AuditRecords()
         let (gateway, port, placeholder) = try harness(upstream: upstream, audit: audit)

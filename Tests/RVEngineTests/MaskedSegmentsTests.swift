@@ -24,7 +24,6 @@ import RVDomain
 
 @Test func maskedSegments_identicalCommandIsStable() {
     let command = #"git commit -m "ship it""#
-    #expect(Normalize.maskedSegments(of: command) == Normalize.maskedSegments(of: command))
     #expect(Normalize.maskedSegments(of: command) == ["ship it"])
 }
 

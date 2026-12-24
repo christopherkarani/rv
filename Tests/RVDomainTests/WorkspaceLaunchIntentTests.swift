@@ -753,7 +753,6 @@ struct WorkspaceLaunchIntentTests {
         #expect(summary.io == .discard)
         #expect(summary.environment == .containedProjectionV1)
         #expect(named.canonicalBytes == before)
-        #expect(named.canonicalDigest == named.canonicalDigest)
 
         let custom = try launchIntentCustom()
         let customSummary = custom.auditSummary

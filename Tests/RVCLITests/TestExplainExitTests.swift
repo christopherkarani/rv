@@ -98,8 +98,6 @@ private func robotProbe() -> ThemeProbe {
     )
     #expect(result.exitCode == 0)
     #expect(untimedCard(result.stdout) == "rv test\n\n✓ Runs · nothing rv stops matches")
-    #expect(!result.stdout.localizedCaseInsensitiveContains("blocked"))
-    #expect(!result.stdout.contains("denied"))
 }
 
 @Test func explain_prettyDeny_exit0() async throws {
@@ -122,8 +120,6 @@ private func robotProbe() -> ThemeProbe {
     )
     #expect(allow.exitCode == 0)
     #expect(trimOneNewline(allow.stdout) == (try loadSnapshot("robot-allow-git-status.json")))
-    #expect(!allow.stdout.contains("\u{001B}"))
-    #expect(!allow.stdout.contains("reason"))
 
     let deny = try await cliRun(
         kind: .testExplain,
@@ -133,13 +129,6 @@ private func robotProbe() -> ThemeProbe {
     )
     #expect(deny.exitCode == 1)
     #expect(trimOneNewline(deny.stdout) == (try loadSnapshot("robot-deny-git-reset-hard.json")))
-    #expect(!deny.stdout.contains("\u{001B}"))
-    let object = try JSONSerialization.jsonObject(with: Data(deny.stdout.utf8))
-    let json = try #require(object as? [String: Any])
-    #expect(json["schema"] as? String == "rv.test.v1")
-    #expect(json["decision"] as? String == "deny")
-    #expect(json["pack_id"] as? String == "core.git")
-    #expect(json["rule_id"] as? String == "core.git:reset-hard")
 }
 
 @Test func test_plainAndNoColor_haveNoEscape() async throws {

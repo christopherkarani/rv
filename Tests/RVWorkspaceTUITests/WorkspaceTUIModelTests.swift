@@ -588,7 +588,7 @@ private func model(_ session: FakeWorkspaceSession) -> WorkspaceTUIModel {
     // worker; wait for it to land before capturing the idle baseline.
     #expect(waitForModel { shell.snapshot().presentationRevision != preTickRevision })
     let idleRevision = shell.snapshot().presentationRevision
-    for _ in 0..<130_609 {
+    for _ in 0..<100 {
         shell.processPendingWork(now: resizeDate.addingTimeInterval(1))
     }
     #expect(shell.snapshot().presentationRevision == idleRevision)

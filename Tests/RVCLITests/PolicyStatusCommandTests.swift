@@ -165,13 +165,13 @@ struct PolicyStatusCommandTests {
     }
 
     @Test func wait_timesOutWhileRvdIsUnreachable() async {
-        let clock = ContinuousClock()
-        let started = clock.now
+        let clock = PollClock()
         let outcome = await PolicyLoadWait.run(
             layer: .machine, hash: "h", cwd: nil, timeout: .milliseconds(300), pollInterval: .milliseconds(50),
+            clock: clock,
             observe: { _, _ in .unavailable("rvd is not running") })
         #expect(outcome == .timedOut(.unavailable("rvd is not running")))
-        #expect(clock.now - started >= .milliseconds(300))
+        #expect(clock.elapsed >= .milliseconds(300))
     }
 
     /// Polls, not wall time, decide this outcome: on a loaded runner a

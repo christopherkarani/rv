@@ -269,6 +269,7 @@ struct MicroVMControlPlaceholderTests {
         // Children are not needed: an empty placeholder is mounted read-only whole.
         #expect(exists(ws, ".git/hooks") == false && exists(ws, ".config/rv") == false)
         try registry.acquire(workspace: ws.path).get()
+        #expect(exists(ws, ".git/hooks") == false && exists(ws, ".git/config") == false && exists(ws, ".config/rv") == false)
         registry.release(workspace: ws.path)
         #expect(exists(ws, ".rv"), "a second run still holds the placeholders")
         registry.release(workspace: ws.path)
@@ -289,17 +290,6 @@ struct MicroVMControlPlaceholderTests {
         #expect(exists(ws, ".git/hooks") == false && exists(ws, ".git/config") == false)
         #expect(exists(ws, ".config/rv") == false && exists(ws, ".rv") == false)
         #expect(exists(ws, ".git/objects") && exists(ws, ".config/nvim"))
-    }
-
-    @Test("two acquires on a plain folder leave .git empty with no children")
-    func secondAcquireKeepsEmptyGitEmpty() throws {
-        let ws = try makeWorkspace()
-        defer { try? FileManager.default.removeItem(at: ws) }
-        let registry = MicroVMControlPlaceholders()
-        try registry.acquire(workspace: ws.path).get()
-        try registry.acquire(workspace: ws.path).get()
-        #expect(exists(ws, ".git") && exists(ws, ".config"))
-        #expect(exists(ws, ".git/hooks") == false && exists(ws, ".git/config") == false && exists(ws, ".config/rv") == false)
     }
 
     @Test("a later run re-creates control children under a placeholder .git another runtime filled")
@@ -566,20 +556,21 @@ struct MacOSGuestLaunchTests {
                 ),
             ]
         }
-        func appears(_ marker: URL, within seconds: TimeInterval) -> Bool {
-            let deadline = Date().addingTimeInterval(seconds)
-            repeat {
-                if FileManager.default.fileExists(atPath: marker.path) { return true }
-                Thread.sleep(forTimeInterval: 0.1)
-            } while Date() < deadline
-            return FileManager.default.fileExists(atPath: marker.path)
-        }
+        func written(_ marker: URL) -> Bool { FileManager.default.fileExists(atPath: marker.path) }
         let errors = directory.appendingPathComponent("err")
         let controls = try routes("control")
         let probes = try routes("sandboxed")
-        for (control, probe) in zip(controls, probes) {
+        for control in controls {
             _ = try launchProbe(control.arguments, profile: nil, errorFile: errors)
-            guard appears(control.marker, within: 10) else {
+        }
+        // One shared deadline for all the controls.
+        let deadline = Date().addingTimeInterval(10)
+        while !controls.allSatisfy({ written($0.marker) }), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        var launched: [(name: String, marker: URL)] = []
+        for (control, probe) in zip(controls, probes) {
+            guard written(control.marker) else {
                 Issue.record(
                     "skipped \(control.name): unsandboxed it started nothing here (no GUI login session or consent?), so its probe would prove nothing",
                     severity: .warning
@@ -587,8 +578,12 @@ struct MacOSGuestLaunchTests {
                 continue
             }
             _ = try launchProbe(probe.arguments, profile: profile, errorFile: errors)
-            // A negative result needs a fixed wait; the control's own latency is unknown, so allow 3 s.
-            #expect(!appears(probe.marker, within: 3), "\(probe.name) escaped the sandbox")
+            launched.append((probe.name, probe.marker))
+        }
+        // A negative result needs a fixed wait; the controls' own latency is unknown, so allow 3 s.
+        if !launched.isEmpty { Thread.sleep(forTimeInterval: 3) }
+        for probe in launched {
+            #expect(!written(probe.marker), "\(probe.name) escaped the sandbox")
         }
     }
     #endif

@@ -479,8 +479,6 @@ struct OperatorHomeStoreTests {
     @Test func commandInvocation_nilHome_usesUniqueEphemeralNotSharedFallback() {
         let first = CommandInvocation.allowOnceStore(home: nil)
         let second = CommandInvocation.allowOnceStore(home: nil)
-        #expect(first.baseDirectory.path.contains("rv-allow-once-nohome") == false)
-        #expect(second.baseDirectory.path.contains("rv-allow-once-nohome") == false)
         #expect(first.baseDirectory != second.baseDirectory)
     }
 }

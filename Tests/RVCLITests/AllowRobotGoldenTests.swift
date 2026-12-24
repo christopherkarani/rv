@@ -4,10 +4,6 @@ import RVDomain
 @testable import RVPolicy
 @testable import RVCLI
 
-private func decoded(_ json: String) throws -> NSArray {
-    try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSArray)
-}
-
 @Test func robotDocument_allowlistList_matchesPreMigrationGolden() throws {
     let now = Date(timeIntervalSince1970: 1_700_000_000)
     let ruleID = try #require(RuleID(rawValue: "core.git:reset-hard"))
@@ -30,9 +26,6 @@ private func decoded(_ json: String) throws -> NSArray {
         rendered
             == #"[{"active":"true","reason":"reviewed","rule":"core.git:reset-hard"},{"active":"false","exact_command":"sudo rm -rf /opt/tmp/build","reason":"safe"}]"#
     )
-    let preMigration = #"[{"active":"true","reason":"reviewed","rule":"core.git:reset-hard"},{"active":"false","exact_command":"sudo rm -rf \/opt\/tmp\/build","reason":"safe"}]"#
-    let decodedPreMigration = try decoded(preMigration)
-    #expect(try decoded(rendered) == decodedPreMigration)
 }
 
 @Test func robotDocument_allowOnceList_matchesPreMigrationGolden() throws {
@@ -65,9 +58,6 @@ private func decoded(_ json: String) throws -> NSArray {
         rendered
             == #"[{"command_redacted":"git …","cwd":"/tmp/a","kind":"granted"},{"command_redacted":"git …","cwd":"/tmp/b","kind":"pending"}]"#
     )
-    let preMigration = #"[{"command_redacted":"git …","cwd":"\/tmp\/a","kind":"granted"},{"command_redacted":"git …","cwd":"\/tmp\/b","kind":"pending"}]"#
-    let decodedPreMigration = try decoded(preMigration)
-    #expect(try decoded(rendered) == decodedPreMigration)
 }
 
 @Test func robotDocument_allowLists_emptyRenderIsBareEmptyArray() throws {

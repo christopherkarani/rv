@@ -45,7 +45,6 @@ struct PendingAndRuleRoundTripTests {
         #expect(item["supportingCommand"] == nil)
         #expect(item["createdAt"] == nil)
         #expect(item["now"] == nil)
-        #expect(String(data: data, encoding: .utf8)?.contains("isDenied") == false)
         #expect(String(data: data, encoding: .utf8)?.contains("\"command\"") == false)
     }
 

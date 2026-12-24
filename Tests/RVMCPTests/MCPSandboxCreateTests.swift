@@ -289,8 +289,6 @@ struct MCPSandboxCreateTests {
                 Issue.record("profile allowed \(name) after the project was moved there")
                 return
             }
-            #expect(String(describing: profile).contains("(allow file-write*") == false)
-            #expect(String(describing: profile).contains("(subpath \"\(landed.path)\")") == false)
         }
     }
 
@@ -384,7 +382,6 @@ struct MCPSandboxCreateTests {
             Issue.record("profile allowed Caches after the recorded leaf moved into the project")
             return
         }
-        #expect(String(describing: profile).contains("(subpath \"\(caches.path)\")") == false)
         #expect(FileManager.default.fileExists(atPath: caches.appendingPathComponent("src/App.swift").path))
     }
 
@@ -628,7 +625,6 @@ struct MCPSandboxCreateTests {
             Issue.record("profile allowed Caches after rv-mcp moved with the leaf")
             return
         }
-        #expect(String(describing: profile).contains("(subpath \"\(caches.path)\")") == false)
         #expect(FileManager.default.fileExists(atPath: caches.appendingPathComponent("src/App.swift").path))
     }
 

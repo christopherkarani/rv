@@ -74,7 +74,7 @@ private func resetHardEvent() -> [String: Any] {
 @Test func openClawAdapter_timeoutNamesBudgetAndDoctor() async throws {
     let result = try await runOpenClawAdapter(
         event: resetHardEvent(),
-        stub: .sleep(seconds: 1),
+        stub: .sleep(seconds: 0.3),
         timeoutMs: 50
     )
     #expect(result.block == true)
@@ -100,7 +100,7 @@ private func adapterSource(for host: HookHost, rvPath: String) throws -> String 
 private enum StubRV {
     case missing
     case stdout(String, exit: Int32)
-    case sleep(seconds: Int)
+    case sleep(seconds: Double)
 }
 
 private struct OpenClawAdapterRun {

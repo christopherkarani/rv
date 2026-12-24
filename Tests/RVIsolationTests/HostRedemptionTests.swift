@@ -874,6 +874,7 @@ struct HostRedemptionTests {
             arguments: [
                 "-c", "printf '<%s>\\n' \"$@\" > argv-probe.txt; exec /bin/sleep 30", "argv0-probe",
                 "alpha beta", "", "dup", "dup", "trailing ",
+                "caf\u{00E9}", "x\ny", "a\tb",
             ],
             io: .discard,
             host: WorkspaceHostID(), generation: WorkspaceHostGeneration()
@@ -886,13 +887,13 @@ struct HostRedemptionTests {
             Issue.record("expected launch, got \(outcome)")
             return
         }
-        // Order, duplicates, empty, and interior/trailing spaces preserved
-        // byte-exact: no reparse, join, split, normalization, or sorting.
+        // Order, duplicates, empty, interior/trailing spaces, non-ASCII,
+        // newline and tab preserved byte-exact: no reparse, join, split, normalization, or sorting.
         let probe = tree.workspaceURL.appendingPathComponent("argv-probe.txt")
         let content = try #require(pollFile(at: probe, timeout: 10) {
-            $0.components(separatedBy: "\n").count == 6
+            $0.components(separatedBy: "\n").count == 10
         })
-        #expect(content == "<alpha beta>\n<>\n<dup>\n<dup>\n<trailing >\n")
+        #expect(content == "<alpha beta>\n<>\n<dup>\n<dup>\n<trailing >\n<caf\u{00E9}>\n<x\ny>\n<a\tb>\n")
         try? supervisor.cancel(runtime).get()
     }
 

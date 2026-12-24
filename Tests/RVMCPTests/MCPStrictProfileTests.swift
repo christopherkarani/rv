@@ -194,7 +194,6 @@ struct MCPStrictProfileTests {
         let inside = MCPSandbox.insideAny(["/Users/Straße"])
         #expect(inside("/Users/STRASSE/x"))
         #expect(inside("/Users/strasse"))
-        #expect("Straße".lowercased() != "strasse")
         #expect(MCPSandbox.insideAny(["/Users/maſter"])("/Users/MASTER/key"))
     }
 

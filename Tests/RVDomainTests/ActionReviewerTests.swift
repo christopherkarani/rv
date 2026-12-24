@@ -278,8 +278,6 @@ struct ActionReviewerTests {
         )
         let decodedReview = try JSONDecoder().decode(ActionReview.self, from: JSONEncoder().encode(review))
         #expect(decodedReview == review)
-        #expect(RiskLevel.low != .medium)
-        #expect(ReviewDecision.allow != .deny)
 
         let context = ReviewContext(
             repository: RepositoryReviewContext(name: "rv", currentBranch: "feature"),

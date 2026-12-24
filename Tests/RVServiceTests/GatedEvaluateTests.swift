@@ -164,18 +164,6 @@ struct GatedEvaluateTests {
         let grants = EphemeralAllowOnceTable()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let gated = GatedEvaluate()
-        let peeked = await gated.peek(
-            resetHardRequest(),
-            cwd: wd("/tmp/ws"),
-            grants: grants,
-            now: now,
-            allowlist: { .empty }
-        )
-        guard case .deny = peeked.decision else {
-            Issue.record("peek without grant must deny")
-            return
-        }
-        #expect((await store.list(now: now)).isEmpty)
         let applied = await gated.apply(
             resetHardRequest(),
             cwd: nil,

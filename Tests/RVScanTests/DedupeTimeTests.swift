@@ -54,7 +54,6 @@ private func resetHardFindings(
 @Test func timeWindow_defaultIsLastDaysSeven() {
     #expect(ScanTimeWindow.defaultDayCount == 7)
     #expect(ScanTimeWindow.default == .lastDays(7))
-    #expect(ScanTimeWindow.all != .lastDays(ScanTimeWindow.defaultDayCount))
 }
 
 @Test func timeWindow_all_includesOlderAndRecentDenies() throws {

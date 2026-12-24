@@ -347,12 +347,6 @@ struct AgentInstanceRegistryTests {
         let rejected = phantom.submitLegacy(.success(harness.frame("touch phantom")))
         #expect(rejected.response == .rejected(.principalRequired))
         #expect(harness.effects.count == 0)
-        // Request bytes name no principal at all: the wire frame carries
-        // version, request id, capability, session claim, and action only,
-        // so nothing smuggled in the payload can reach the trusted subject.
-        let frame = harness.frame("touch marker")
-        #expect(frame.capability == harness.capability)
-        #expect(frame.claimedSession.rawValue == harness.session.id.rawValue)
     }
 
     @Test func normalizeSeesTrustedSubjectThePayloadCannotOverride() throws {

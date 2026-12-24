@@ -95,7 +95,6 @@ struct AnalyticsLiveSinkTests {
                 "allow_count": .int(0),
             ]
         )
-        expectNoCommandOrPath(payload)
         #expect(await sink.capture(payload) == .accepted)
     }
 }

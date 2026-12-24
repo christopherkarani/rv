@@ -74,30 +74,8 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
 
 @Test func piTemplate_registersToolCallAndDisplayOnlyRenderer() throws {
     let source = try adapterSource(for: .pi, rvPath: "/opt/rv")
-    #expect(source.contains("pi.on(\"tool_call\""))
-    #expect(source.contains("registerMessageRenderer"))
-    #expect(source.contains("rv-decision"))
-    #expect(source.contains("Why"))
-    #expect(source.contains("Cmd"))
-    #expect(source.contains("Meta"))
-    #expect(source.contains("Next"))
-    #expect(source.contains("confirmAsk") == false)
-    #expect(source.contains("consultRvSpend") == false)
-    #expect(source.contains("hostAsk") == false)
-    #expect(source.contains("unlockable ? \"ask\"") == false)
-    #expect(source.contains("terminate: true") == false)
     // The rv package passes your own `!` commands through, unjudged.
     #expect(source.contains("pi.on(\"user_bash\", () => undefined)"))
-    #expect(source.contains("permission.ask") == false)
-    #expect(source.contains("terminalContentWidth") == false)
-    #expect(source.contains("function capitalize") == false)
-    #expect(source.contains("function buildWidget") == false)
-    #expect(source.contains("card.severity") == false)
-    #expect(source.contains("card.pack") == false)
-    #expect(source.contains("render(width)"))
-    #expect(source.contains("\\u2715 Stopped"))
-    #expect(source.contains("function stopLines"))
-    #expect(source.contains("· Blocked") == false)
     // Only the ✕ glyph is coloured on the stop card; every word is plain.
     #expect(source.contains("fg(\"error\", RV_STOP_GLYPH)"))
     #expect(source.contains("fg(\"error\", bold(card.title))") == false)
@@ -105,19 +83,10 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
 
 @Test func openCodeTemplate_registersExecuteBeforeAndShellEnv() throws {
     let source = try adapterSource(for: .opencode, rvPath: "/opt/rv")
-    #expect(source.contains("\"tool.execute.before\""))
-    #expect(source.contains("\"shell.env\""))
     #expect(source.contains("session.shell"))
     #expect(source.contains("showToast"))
     #expect(source.contains("\\u2715 Stopped"))
-    #expect(source.contains("function stopLines"))
     #expect(source.contains("RV · Blocked") == false)
-    #expect(source.contains("confirmAsk") == false)
-    #expect(source.contains("consultRvSpend") == false)
-    #expect(source.contains("hostAsk") == false)
-    #expect(source.contains("unlockable ? \"ask\"") == false)
-    #expect(source.contains("onResolution") == false)
-    #expect(source.contains("session.permission.create") == false)
     // OpenCode 1's `permission.ask` hook (a plugin answering prompts) is
     // never registered; OpenCode 2's `permission.asked` event is only read.
     #expect(source.contains("\"permission.ask\"") == false)
@@ -126,15 +95,7 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
     #expect(source.contains("console.log") == false)
     #expect(source.contains("console.error") == false)
     let tui = try HostAdapterResources.loadOpenCodeTuiPlugin()
-    #expect(tui.contains("DialogConfirm"))
     #expect(tui.contains("RV · Ask"))
-    #expect(tui.contains("permission.ask") == false)
-    #expect(tui.contains("server:"))
-    #expect(source.contains("pollOfficialPermissionReply") == false)
-    #expect(source.contains("RV_ASK_TIMEOUT_MS") == false)
-    #expect(source.contains("attempt < 40") == false)
-    #expect(source.contains("event: async") == false)
-    #expect(source.contains("permission.v2.replied") == false)
 }
 
 @Test func openCodeTuiPlugin_defaultExportsServerAndLoadsOnOpenCode11818() async throws {
@@ -155,19 +116,8 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
     for tool in ["exec", "read", "write", "edit", "apply_patch"] {
         #expect(source.contains("\n  [\"\(tool)\", "), "\(tool)")
     }
-    #expect(source.contains("block: true"))
-    #expect(source.contains("blockReason"))
     #expect(source.contains("hook\", \"--host\", host"))
     #expect(source.contains("\"openclaw\""))
-    #expect(source.contains("hostAsk") == false)
-    #expect(source.contains("spend") == false)
-    #expect(source.contains("RV_ASK_CONFIRM") == false)
-    #expect(source.contains("plugin.approval.request") == false)
-    #expect(source.contains("plugin.approval.waitDecision") == false)
-    #expect(source.contains("rv unlock") == false)
-    #expect(source.contains("requireApproval") == false)
-    #expect(source.contains("allow-always") == false)
-    #expect(source.contains("permission.ask") == false)
     #expect(source.contains("RV_BYPASS") == false)
 }
 

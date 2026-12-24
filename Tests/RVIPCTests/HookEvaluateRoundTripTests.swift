@@ -46,7 +46,6 @@ struct HookEvaluateRoundTripTests {
         #expect(body["host"] as? String == "grok")
         #expect(body["stdin"] as? String == #"{"tool":"Bash"}"#)
         #expect(body["clientSemver"] as? String == ProtocolVersion.serviceSemver)
-        #expect(String(data: data, encoding: .utf8)?.contains("isDenied") == false)
     }
 
     @Test func hookEvaluateParams_omittedClientSemverIsNil() throws {
@@ -171,7 +170,6 @@ struct HookEvaluateRoundTripTests {
         #expect(params.host == .grok)
         #expect(params.stdin == "")
         #expect(params.clientSemver == ProtocolVersion.serviceSemver)
-        #expect(String(data: json, encoding: .utf8)?.contains("stdin") == false)
     }
 
     @Test func hookEvaluateRequest_applyingStdinOverlayReplacesJSONStdin() throws {

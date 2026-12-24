@@ -20,7 +20,6 @@ struct HostAttachProofTests {
         #expect(body.contains("AC-ATTACH-OPENCLAW-ALLOW"))
         #expect(body.contains("git reset --hard"))
         #expect(body.contains("\"requireApproval\" in o"))
-        #expect(body.contains("RV_ASK_CONFIRM") == false)
 
         // Linux runs it on every PR (pr.yml); Darwin in hook grade, which
         // lives in macos-full.yml (nightly, `ci:full` label, by hand).

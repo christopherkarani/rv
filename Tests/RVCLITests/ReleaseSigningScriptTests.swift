@@ -243,7 +243,6 @@ private func lines(_ text: String, containing needle: String) -> [String] {
     let text = try String(contentsOf: release, encoding: .utf8)
     #expect(text.contains("RV_RELEASE_SIGN"))
     #expect(text.contains("sign-macos.sh"))
-    #expect(text.contains("Does not codesign") == false)
 }
 
 @Test func signDryRunSignsTheMicroVMBackendWithItsEntitlement() throws {

@@ -290,7 +290,6 @@ private func makeInstance(
 @Test func owner_currentIsKernelDerived() {
     #expect(OwnerPrincipal.current() == OwnerPrincipal.current())
     #expect(OwnerPrincipal.current().uid == getuid())
-    #expect(OwnerPrincipal(uid: 501).uid == 501)
 }
 
 @Test func authenticatedContext_usabilityFollowsValidity() {
@@ -327,9 +326,6 @@ private func makeInstance(
     #expect(Set(ExecutableAssurance.allCases) == [.unattested, .launchObserved])
     #expect(ExecutableAssurance(rawValue: "unattested") == .unattested)
     #expect(ExecutableAssurance(rawValue: "launchObserved") == .launchObserved)
-    #expect(ExecutableAssurance(rawValue: "strong") == nil)
-    #expect(ExecutableAssurance(rawValue: "digestVerified") == nil)
-    #expect(ExecutableAssurance(rawValue: "signatureVerified") == nil)
 }
 
 private func makeBindingSession(

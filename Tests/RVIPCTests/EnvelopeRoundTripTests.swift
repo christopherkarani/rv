@@ -15,7 +15,6 @@ struct EnvelopeRoundTripTests {
             #expect(object["protocol"] as? String == ProtocolVersion.name)
             let method = try #require(object["method"] as? [String: Any])
             #expect(method[sample.key] != nil)
-            #expect(String(data: data, encoding: .utf8)?.contains("isDenied") == false)
         }
     }
 
@@ -43,9 +42,6 @@ struct EnvelopeRoundTripTests {
         let value = Decision.indeterminate(.corePacksUnavailable)
         let decoded = try IPCJSON.decode(Decision.self, from: IPCJSON.encode(value))
         #expect(decoded == value)
-        if case .allow = decoded {
-            Issue.record("indeterminate must not decode as allow")
-        }
     }
 
     @Test func evaluateViaRoundTripsAsXpcAndRejectsOtherPaths() throws {

@@ -166,11 +166,16 @@ struct OwnerPresenceTests {
 
     @Test func aSecondCheckWhileOneIsRunningIsRefused() async throws {
         let gate = DispatchSemaphore(value: 0)
-        let presence = OwnerPresence(checker: FakeChecker(accepted: "secret", gate: gate))
+        let checker = FakeChecker(accepted: "secret", gate: gate)
+        let presence = OwnerPresence(checker: checker)
         let context = Self.socketContext()
         let first = Task { await presence.verify(OwnerProof(password: "secret"), context: context) }
         // Let the first check reach the helper before the second arrives.
-        try await Task.sleep(for: .milliseconds(200))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while checker.calls.withLock({ $0 }) != 1, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(checker.calls.withLock { $0 } == 1, "the first check never reached the helper")
         let second = await presence.verify(OwnerProof(password: "secret"), context: context)
         gate.signal()
         #expect(second == .denied(.init(outcome: .busy)))
@@ -304,7 +309,11 @@ struct OwnerPresenceTests {
             checker: FakeChecker(accepted: "secret"), authenticator: prompt, promptTimeout: .seconds(5))
         let context = Self.unroledXPCContext()
         let first = Task { await presence.confirm("first", proof: nil, context: context) }
-        try await Task.sleep(for: .milliseconds(200))
+        let deadline = ContinuousClock.now + .seconds(4)
+        while prompt.promptCount != 1, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(prompt.promptCount == 1, "the first prompt never opened")
         #expect(await presence.confirm("second", proof: nil, context: context) == .denied(.init(outcome: .busy)))
         first.cancel()
         _ = await first.value
