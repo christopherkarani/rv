@@ -297,7 +297,7 @@ public final class EgressProxy: @unchecked Sendable {
 
     /// Credentialed mode feeding the project's upload meter (plan piece 4.5)
     /// and, when given, the first-allowed-call-per-site audit rows.
-    convenience init(
+    package convenience init(
         grants: [EgressProxyCredential: EgressGrant], record: (@Sendable (EgressProxyDenial) -> Void)?,
         review: EgressReviewHook?, upload: ProjectUploadMeter, allowed: EgressAllowedAudit? = nil
     ) {
@@ -375,7 +375,7 @@ public final class EgressProxy: @unchecked Sendable {
     }
 
     /// Binds the admission channel this runtime's upload asks go through.
-    func bindUploadApprover(_ approver: SecretRequestApprover) {
+    package func bindUploadApprover(_ approver: SecretRequestApprover) {
         uploadApprover.withLock { $0 = approver }
     }
 
@@ -624,7 +624,7 @@ public final class EgressProxy: @unchecked Sendable {
             supplementAllows: supplementAdmits(host: target.host, port: target.port),
             auditsAllowlist: audit != nil
         )
-        if verdict.refuses == false, SpendLine.isModelHost(target.host), modelCallsRefused.withLock({ $0 })?() == true {
+        if verdict.refuses == false, ModelHosts.contains(target.host), modelCallsRefused.withLock({ $0 })?() == true {
             return deny(client: client, host: target.host, port: target.port, reason: .budgetSpent) // rv usage (SpendLine)
         }
         execute(verdict, client: client, header: header, target: target, leftover: leftover)
@@ -1590,7 +1590,7 @@ public final class EgressProxy: @unchecked Sendable {
 
     /// Module-visible so the supervisor can chain review-queue intake
     /// ahead of the production denial log without replacing it.
-    static func productionDenialLog() -> @Sendable (EgressProxyDenial) -> Void {
+    package static func productionDenialLog() -> @Sendable (EgressProxyDenial) -> Void {
         { denial in
             recordDenial(denial)
         }

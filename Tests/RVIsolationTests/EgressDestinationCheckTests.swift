@@ -8,6 +8,7 @@ import Foundation
 import RVDomain
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 #if os(Linux)
 // MemberImportVisibility files sockaddr members under the toolchain's shim module on Linux.

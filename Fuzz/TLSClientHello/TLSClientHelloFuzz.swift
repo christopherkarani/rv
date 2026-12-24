@@ -5,7 +5,7 @@ import Darwin
 #elseif canImport(Glibc)
 import Glibc
 #endif
-@testable import RVIsolation
+@testable import RVEgress
 
 @_cdecl("LLVMFuzzerTestOneInput")
 public func rvFuzzTLSClientHello(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {

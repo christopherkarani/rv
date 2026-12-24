@@ -30,7 +30,7 @@ Sources/RVIsolation/BoxPiHome.swift 11
 Sources/RVIsolation/BoxPluginMarketplaces.swift 12
 Sources/RVIsolation/BoxTurnHooks.swift 8
 Sources/RVIsolation/CodexChatGPTLogin.swift 16
-Sources/RVIsolation/EgressProxy.swift 1
+Sources/RVEgress/EgressProxy.swift 1
 Sources/RVSecrets/KeychainReader.swift 3
 Sources/RVIsolation/OpenCodeRunReceipt.swift 5
 Sources/RVSecrets/SecretGatewayAWS.swift 2

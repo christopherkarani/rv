@@ -266,7 +266,7 @@ proxy instance, not the connection. No PID lookup was invented.
   changed hash denies without moving the pin; identical rewrites only
   refresh the fingerprint. Cap 4096 paths; past the cap, new paths
   refuse and fail closed. One cache per proxy instance.
-- `EgressProxy` gate (`Sources/RVIsolation/EgressProxy.swift`): every
+- `EgressProxy` gate (`Sources/RVEgress/EgressProxy.swift`): every
   parsed CONNECT and absolute-URI request passes the binary gate before
   the endpoint policy. Unbound instance under a binary-scoped policy
   denies `unattributed-peer`; unadmitted binary, broken pin, unreadable
@@ -1224,7 +1224,7 @@ of CON-1-5 scope). Verification: `EgressStatHashWindowTests` 8/8,
 
 ### T3: bound-proxy admission-pin cutover (REQ-1-1)
 
-`EgressProxy` (`Sources/RVIsolation/EgressProxy.swift`) establishes
+`EgressProxy` (`Sources/RVEgress/EgressProxy.swift`) establishes
 the golden at bind: both inits call `admitAttributionPin`, which
 admits exactly when the gate would consult the pin (binary-scoped +
 attributed + policy match), so unbound instances and policy

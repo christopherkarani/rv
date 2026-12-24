@@ -10,6 +10,7 @@ import RVMCP
 import RVPolicy
 import Testing
 @testable import RVCLI
+@testable import RVEgress
 
 /// The CLI half of `sandbox.enforcement: audit`: every pass-through is an
 /// fsync'd `egress.observed` audit event (or the proxy denies), and the

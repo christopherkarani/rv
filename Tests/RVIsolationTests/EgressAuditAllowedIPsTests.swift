@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// Audit mode (`sandbox.enforcement: audit`) and owner-set `allowed_ips`

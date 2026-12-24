@@ -9,6 +9,7 @@ import RVDomain
 import RVPolicy
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 #if os(macOS)

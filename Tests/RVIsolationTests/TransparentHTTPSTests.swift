@@ -1,4 +1,5 @@
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 @Suite("Transparent HTTPS spike")

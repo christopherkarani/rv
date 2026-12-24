@@ -149,7 +149,7 @@ and 300 for tests.
 
 **Problem.** SDKs that ignore `*_BASE_URL` send the placeholder straight to the
 real host, and it fails with a 401. `TransparentHTTPS.decision`
-(`Sources/RVIsolation/TransparentHTTPS.swift:13-17`) has no callers outside its
+(`Sources/RVEgress/TransparentHTTPS.swift:13-17`) has no callers outside its
 test. The plan defers termination into `EgressProxy`
 (`docs/plans/agent-governance/transparent-https.md`).
 
@@ -180,7 +180,7 @@ test. The plan defers termination into `EgressProxy`
 
 **Proposed rv design.**
 - **Where to terminate.** In `EgressProxy.serveRequest`, after the existing
-  policy, public-unicast, and SNI checks (`Sources/RVIsolation/EgressProxy.swift:478-510`)
+  policy, public-unicast, and SNI checks (`Sources/RVEgress/EgressProxy.swift:478-510`)
   have admitted a CONNECT. Call `TransparentHTTPS.decision(host:secretUpstreams:)`
   with the hosts of the runtime's live gateway entries. `.tunnel` keeps
   today's relay. `.terminate` hands the client fd to a new
@@ -641,7 +641,7 @@ spend it: a `curl` the agent spawned, or a dependency's postinstall script.
   ports.
 - **Pid to identity.** `proc_pidpath`, plus a `stat` and hash checked against
   the TOFU pins that `EgressProxy` already keeps
-  (`Sources/RVIsolation/EgressProxy.swift:608-640`). Walk ancestors with
+  (`Sources/RVEgress/EgressProxy.swift:608-640`). Walk ancestors with
   `proc_pidinfo(PROC_PIDTBSDINFO).pbi_ppid` up to the session leader, then
   re-check the start times.
 - **Hook point.** At the start of `SecretGateway.handle`, before reading the

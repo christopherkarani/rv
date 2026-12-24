@@ -1,5 +1,6 @@
 import RVDomain
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// Table tests for the pure egress admission ladder. Every reason

@@ -273,17 +273,40 @@ func segmentsRun(by command: ShellCommand, in context: FilesystemAnalysisContext
     return segments
 }
 
+private func segmentsRun(by text: String, in context: FilesystemAnalysisContext) -> [FilesystemSegment] {
+    var read: [ReadEval] = []
+    return segmentsRun(by: text, in: context, nested: 0, read: &read)
+}
+
+/// The words of an `eval` already read, where, and how deep inside others.
+private struct ReadEval {
+    var text: String
+    var folder: WorkingDirectory?
+    var nested: Int
+}
+
 private func segmentsRun(
-    by text: String, in context: FilesystemAnalysisContext, nested: Int = 0
+    by text: String, in context: FilesystemAnalysisContext, nested: Int, read: inout [ReadEval]
 ) -> [FilesystemSegment] {
     // The text as written, not the view the packs match: there a quoted
     // name with a space is two words. The lines a heredoc feeds as data
     // are no commands.
-    readFilesystemSegments([maskNonExecutingHeredocBodies(text)], context: context).flatMap { segment in
-        guard segment.words.first == "eval", nested < maxNestedEvals else { return [segment] }
-        return segmentsRun(
-            by: segment.words.dropFirst().joined(separator: " "), in: segment.context, nested: nested + 1)
+    var segments: [FilesystemSegment] = []
+    for segment in readFilesystemSegments([maskNonExecutingHeredocBodies(text)], context: context) {
+        guard segment.words.first == "eval", nested < maxNestedEvals else {
+            segments.append(segment)
+            continue
+        }
+        let inner = segment.words.dropFirst().joined(separator: " ")
+        // `eval $(eval $(…))` meets each inner eval twice, in the words and
+        // in the substitution: read again, the work would double per level.
+        let folder = segment.context.workingDirectory
+        guard read.contains(where: { $0.nested <= nested && $0.folder == folder && $0.text == inner }) == false
+        else { continue }
+        read.append(ReadEval(text: inner, folder: folder, nested: nested))
+        segments += segmentsRun(by: inner, in: segment.context, nested: nested + 1, read: &read)
     }
+    return segments
 }
 
 private let maxNestedEvals = 4
