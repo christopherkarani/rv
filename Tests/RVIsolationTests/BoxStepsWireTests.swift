@@ -85,6 +85,7 @@ struct BoxStepsWireTests {
                 #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Edit","input":{"file_path":"src/a.ts","old_string":"a\nb","new_string":"a\nB\nc"}}]},"timestamp":"2026-12-19T11:00:05.000Z"}"#,
                 #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"TOKEN=abcdefgh12345678 ./deploy"}}]},"timestamp":"2026-12-19T11:00:06.000Z"}"#,
                 #"{"type":"assistant","message":{"content":[{"type":"text","text":"Done.\nDetails."}]},"timestamp":"2026-12-19T11:00:07.000Z"}"#,
+                #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t4","name":"Bash","input":{"command":"curl -H \"X-Api-Key: c2VjcmV0dG9rZW4xMjM0NQ==\" a.dev password=hunter2hunter:tail API_KEY=c2VjcmV0dG9rZW4xMjM0NQ== PORT=8080"}}]},"timestamp":"2026-12-19T11:00:08.000Z"}"#,
             ]),
             (".codex/sessions/2026/12/19/rollout-2026-12-19T11-00-00-a.jsonl", [
                 #"{"timestamp":"2026-12-19T11:00:00.000Z","type":"event_msg","payload":{"type":"user_message","message":"fix CI"}}"#,
@@ -122,7 +123,7 @@ struct BoxStepsWireTests {
             return rows.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
         }
         let claude = try rows(logs[0].0)
-        #expect(claude.map { $0["k"] as? String } == ["prompt", "run", "done", "edit", "run", "said"])
+        #expect(claude.map { $0["k"] as? String } == ["prompt", "run", "done", "edit", "run", "said", "run"])
         #expect(claude[0]["s"] as? String == "add a login form")
         #expect(claude[2]["ok"] as? Bool == false)
         #expect(claude[2]["x"] as? Int == 1)
@@ -131,6 +132,8 @@ struct BoxStepsWireTests {
         #expect(claude[3]["r"] as? Int == 1)
         #expect(claude[4]["s"] as? String == "TOKEN=••• ./deploy", "secret-shaped values are masked")
         #expect(claude[5]["s"] as? String == "Done.")
+        // The name stays, the whole value goes, "=" and ":" inside it too.
+        #expect(claude[6]["s"] as? String == "curl -H \"X-Api-Key:•••\" a.dev password=••• API_KEY=••• PORT=8080")
         let raw = try run(try words(logs[0].0), home: home)
         #expect(raw.contains("all the output") == false, "no command output leaves the box")
 

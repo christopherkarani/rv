@@ -60,7 +60,8 @@ SECRET = re.compile(
 def mask(text):
     def hide(m):
         word = m.group(0)
-        cut = max(word.find("="), word.find(":"))
+        # The first separator: a value may hold "=" or ":" itself.
+        cut = min((at for at in (word.find("="), word.find(":")) if at >= 0), default=-1)
         return (word[: cut + 1] if cut >= 0 and not word.startswith(("sk-", "gh", "xox", "AKIA", "AIza", "eyJ")) else "") + "•••"
     return SECRET.sub(hide, text)
 
