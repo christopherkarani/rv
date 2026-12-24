@@ -237,7 +237,8 @@ func joiningLineContinuations(_ text: String) -> String {
 private let braceSensitiveNames: Set<String> = {
     var names: Set<String> = ["rv", "rv-cli", "sudo", "env", "timeout", "busybox", "eval"]
     names.formUnion(plainLaunchers)
-    names.formUnion(execWrappers.keys)
+    // `arch` is an everyday folder name (`mkdir -p {arch,docs}`).
+    names.formUnion(Set(execWrappers.keys).subtracting(["arch"]))
     names.formUnion(shellNames)
     return names
 }()
@@ -363,19 +364,21 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
             }
             break
         }
-        if let started = rvRunCommand(words, head: index) {
-            // rv itself stays the head; CMD is launched too.
+        if let started = verbLauncherCommand(words, head: index) {
+            // rv (or `uv`) itself stays the head; CMD is launched too.
             switch started {
             case .command(let at) where at < words.count:
                 out.append(contentsOf: resolve(Array(words[at...]), depth: depth + 1, expand: expand))
             case .unknown(let at) where expand:
                 out.append(contentsOf: speculativeSuffixes(Array(words[at...]), depth: depth))
-            case .command, .unknown, .shell:
+            case .shell(let payload):
+                out.append(contentsOf: launchedCommandHeads(payload, depth: depth + 1))
+            case .command, .unknown:
                 break
             }
             break
         }
-        if name == "sudo" || name == "env" || name == "timeout" || name == "busybox" || plainLaunchers.contains(name) {
+        if name == "sudo" || name == "env" || name == "timeout" || plainLaunchers.contains(name) {
             launcher = name
             launchers.append(name)
             optionsEnded = false
@@ -563,182 +566,6 @@ private func launcherOption(_ launcher: String, _ word: String, next: String?) -
     return .consume(1)
 }
 
-/// Option grammar of a transparent exec wrapper: `wrapper [options]
-/// [operands] command...`. Every one stops option parsing at its first
-/// non-option word (getopt `+`), so the command never precedes an option.
-struct ExecWrapperGrammar {
-    /// Short options without a value.
-    var flags: Set<Character> = []
-    /// Short options whose value is attached or the next word.
-    var valued: Set<Character> = []
-    /// Short options whose optional value can only be attached (`-n1024`).
-    var optional: Set<Character> = []
-    var longFlags: [String] = []
-    var longValued: [String] = []
-    /// Long options whose optional value can only follow `=`.
-    var longOptional: [String] = []
-    /// Every invocation is judged unmodelled (options can swap the
-    /// environment, cwd, root or run the command through a shell).
-    var opaque = false
-    /// Operands before the command (`taskset MASK`, `flock FILE`).
-    var operands = 0
-    /// `chrt [priority] command`: a leading integer is the priority.
-    var numericOperand = false
-    /// `flock FILE -c CMD` / `--command CMD` runs CMD via `sh -c`.
-    var shellCommandAfterOperands = false
-}
-
-/// Wrappers that exec their command operand with altered scheduling,
-/// buffering, session, locking or limits. Distinct from `plainLaunchers`:
-/// their options are parsed by grammar, and an unmodelled one fails closed.
-let execWrappers: [String: ExecWrapperGrammar] = [
-    "setsid": ExecWrapperGrammar(flags: ["c", "f", "w", "h", "V"], longFlags: ["ctty", "fork", "wait", "help", "version"]),
-    "stdbuf": ExecWrapperGrammar(
-        flags: [], valued: ["i", "o", "e"], longFlags: ["help", "version"], longValued: ["input", "output", "error"]),
-    "ionice": ExecWrapperGrammar(
-        flags: ["t", "h", "V"], valued: ["c", "n", "p", "P", "u"],
-        longFlags: ["ignore", "help", "version"], longValued: ["class", "classdata", "pid", "pgid", "uid"]),
-    "chrt": ExecWrapperGrammar(
-        flags: ["a", "b", "d", "e", "f", "i", "o", "r", "R", "m", "p", "v", "h", "V"], valued: ["T", "P", "D"],
-        longFlags: [
-            "all-tasks", "batch", "deadline", "ext", "fifo", "idle", "other", "rr", "reset-on-fork", "max", "pid",
-            "verbose", "help", "version",
-        ],
-        longValued: ["sched-runtime", "sched-period", "sched-deadline"], numericOperand: true),
-    "taskset": ExecWrapperGrammar(
-        flags: ["a", "c", "p", "h", "V"], longFlags: ["all-tasks", "cpu-list", "pid", "help", "version"], operands: 1),
-    "flock": ExecWrapperGrammar(
-        flags: ["s", "x", "e", "u", "n", "o", "F", "h", "V"], valued: ["w", "E"],
-        longFlags: ["shared", "exclusive", "unlock", "nonblock", "nb", "close", "no-fork", "verbose", "help", "version"],
-        longValued: ["wait", "timeout", "conflict-exit-code"], operands: 1, shellCommandAfterOperands: true),
-    "unbuffer": ExecWrapperGrammar(flags: ["p"]),
-    "caffeinate": ExecWrapperGrammar(flags: ["d", "i", "m", "s", "u"], valued: ["t", "w"]),
-    "nocache": ExecWrapperGrammar(valued: ["n"]),
-    "numactl": ExecWrapperGrammar(
-        flags: ["a", "b", "l", "s", "H"], valued: ["i", "m", "N", "C", "p", "P", "w", "S"],
-        longFlags: ["all", "balancing", "localalloc", "show", "hardware", "huge", "strict", "touch"],
-        longValued: [
-            "interleave", "weighted-interleave", "membind", "cpunodebind", "physcpubind", "preferred", "preferred-many",
-        ]),
-    "prlimit": ExecWrapperGrammar(
-        flags: ["h", "V"], valued: ["p", "o"],
-        optional: ["c", "d", "e", "f", "i", "l", "m", "n", "q", "r", "s", "t", "u", "v", "x", "y"],
-        longFlags: ["noheadings", "raw", "verbose", "help", "version"], longValued: ["pid", "output"],
-        longOptional: [
-            "core", "data", "nice", "fsize", "sigpending", "memlock", "rss", "nofile", "msgqueue", "rtprio", "stack",
-            "cpu", "nproc", "as", "locks", "rttime",
-        ]),
-    // `-e DIR` (envdir), `-/ ROOT` and `-C DIR` change what the command
-    // sees and are left unmodelled: they fail closed.
-    "chpst": ExecWrapperGrammar(
-        flags: ["v", "P", "0", "1", "2"],
-        valued: ["u", "U", "b", "n", "l", "L", "m", "d", "o", "p", "f", "c", "r", "t"]),
-    "firejail": ExecWrapperGrammar(opaque: true),
-]
-
-/// `rv run [--secret NAME]… [--all] [--] CMD`.
-private let rvRun = ExecWrapperGrammar(
-    flags: ["h"], longFlags: ["all", "help", "plain", "no-color"], longValued: ["secret"])
-
-/// Where the command `rv run [option]… [--] CMD` starts, when `words[head]`
-/// is rv and its verb is `run`; nil for any other command. `rv run` starts
-/// CMD on this machine, in no box, so CMD is judged as if typed alone.
-func rvRunCommand(_ words: [String], head: Int = 0) -> WrapperSkip? {
-    guard head < words.count, rvProgramNames.contains(decodedCommandName(words[head])),
-          let verb = words[(head + 1)...].firstIndex(where: { isRedirectWord($0) == false && $0.hasPrefix("-") == false }),
-          foldedWord(words[verb]) == "run"
-    else { return nil }
-    return skipWrapper(rvRun, words, from: verb + 1)
-}
-
-enum WrapperSkip: Equatable {
-    /// The real command starts at this index (may be past the end).
-    case command(at: Int)
-    /// A command string run through `sh -c`.
-    case shell(payload: String)
-    /// The option at this index is not modelled.
-    case unknown(at: Int)
-}
-
-/// Skips a wrapper's options and leading operands in `words` from `start`.
-/// Redirect words are not argv (the shell removes them), so they never fill
-/// an option value or operand slot. A word that may expand to several words
-/// (`$X`, a backtick, a glob or brace) in an option, value or operand slot
-/// is unknown: it may word-split into the command.
-func skipWrapper(_ grammar: ExecWrapperGrammar, _ words: [String], from start: Int) -> WrapperSkip {
-    if grammar.opaque { return .unknown(at: start - 1) }
-    var index = start
-    /// The next argv word at or after `index`, skipping redirects.
-    func nextArg() -> Int? {
-        while index < words.count, isRedirectWord(words[index]) { index += 1 }
-        return index < words.count ? index : nil
-    }
-    while let at = nextArg() {
-        let word = unescapeBackslashPairs(words[at])
-        guard word.hasPrefix("-"), word != "-" else { break }
-        if isUnmodelledWrapperWord(word) { return .unknown(at: at) }
-        index += 1
-        if word == "--" { break }
-        guard let values = wrapperOptionValues(grammar, word) else { return .unknown(at: at) }
-        if values > 0, let value = nextArg() {
-            if isUnmodelledWrapperWord(words[value]) { return .unknown(at: value) }
-            index += 1
-        }
-    }
-    var operands = grammar.operands
-    if grammar.numericOperand, let at = nextArg(), isPriorityWord(unescapeBackslashPairs(words[at])) {
-        operands += 1
-    }
-    while operands > 0, let at = nextArg() {
-        if isUnmodelledWrapperWord(words[at]) { return .unknown(at: at) }
-        index += 1
-        operands -= 1
-    }
-    if grammar.shellCommandAfterOperands, let at = nextArg() {
-        let word = unescapeBackslashPairs(words[at])
-        if word == "-c" || word == "--command" {
-            index += 1
-            return .shell(payload: nextArg().map { words[$0] } ?? "")
-        }
-    }
-    _ = nextArg()
-    return .command(at: index)
-}
-
-private func isUnmodelledWrapperWord(_ word: String) -> Bool {
-    word.contains(where: { "$`*?[{".contains($0) })
-}
-
-/// `chrt`'s priority as strtoimax reads it: leading blanks, a sign, digits.
-private func isPriorityWord(_ word: String) -> Bool {
-    var rest = Substring(word).drop(while: { $0.isWhitespace })
-    if rest.first == "+" || rest.first == "-" { rest = rest.dropFirst() }
-    return rest.isEmpty == false && rest.allSatisfy { $0.isASCII && $0.isNumber }
-}
-
-/// Separate value words one option takes (0 or 1), or nil when the grammar
-/// does not model it (unknown letter, unknown or ambiguous long name).
-private func wrapperOptionValues(_ grammar: ExecWrapperGrammar, _ word: String) -> Int? {
-    if word.hasPrefix("--") {
-        let body = word.dropFirst(2)
-        let name = String(body.prefix { $0 != "=" })
-        let attached = body.contains("=")
-        let names = grammar.longFlags + grammar.longValued + grammar.longOptional
-        // getopt_long: an exact name wins, else a unique prefix.
-        let matches = names.contains(name) ? [name] : names.filter { $0.hasPrefix(name) }
-        guard name.isEmpty == false, matches.count == 1, let match = matches.first else { return nil }
-        return grammar.longValued.contains(match) && attached == false ? 1 : 0
-    }
-    let chars = Array(word.dropFirst())
-    for (offset, char) in chars.enumerated() {
-        if grammar.flags.contains(char) { continue }
-        if grammar.optional.contains(char) { return 0 }
-        if grammar.valued.contains(char) { return offset + 1 < chars.count ? 0 : 1 }
-        return nil
-    }
-    return 0
-}
-
 /// Unescaped word (`\-S` -> `-S`) for flag and verb matching.
 func foldedWord(_ word: String) -> String {
     unescapeBackslashPairs(word).folding(options: .caseInsensitive, locale: nil)
@@ -766,7 +593,7 @@ private func distinctInOrder(_ variants: [String]) -> [String] {
     return out
 }
 
-private func decodedCommandName(_ word: String) -> String {
+func decodedCommandName(_ word: String) -> String {
     commandName(word.ansiCDecodedIfMarked)
 }
 

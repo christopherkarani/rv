@@ -4,11 +4,12 @@ import Testing
 @testable import RVEngine
 @testable import RVService
 
-/// `rv run -- CMD` starts CMD on this machine, in no box: rv answers for
-/// CMD what it answers when CMD is typed alone, stop or run.
+/// `rv run -- CMD` and `timeout 60 CMD` start CMD on this machine, in no
+/// box: rv answers for CMD what it answers when CMD is typed alone, stop or
+/// run.
 @Suite("rv run is looked through", .copyBudget(.seconds(30)), .timeLimit(.minutes(4)))
 struct RVRunCommandTests {
-    static let forms = ["rv run -- ", "rv run ", "rv run --secret TOKEN -- ", "rv run --all "]
+    static let forms = ["rv run -- ", "rv run ", "rv run --secret TOKEN -- ", "rv run --all ", "timeout 60 ", "nohup setsid "]
 
     @Test(
         "a stopped command is stopped behind it",
@@ -52,6 +53,26 @@ struct RVRunCommandTests {
         ])
     func runs(command: String) async throws {
         try await sameAsAlone(command, runs: true)
+    }
+
+    /// The launcher starts the first command only; the rest of the line is
+    /// judged as in any chain.
+    @Test(
+        "a chain after a launcher is judged by its parts",
+        arguments: [
+            ("uv run pytest -q && cp notes.txt /tmp/rv-launcher-notes", true),
+            ("poetry run make clean && rm -rf /tmp/rv-launcher-out && make", true),
+            ("watch make && echo hi > /tmp/rv-launcher.log", true),
+            ("uv run make && cat <<'EOF' > notes.md\ngit reset --hard\nEOF", true),
+            ("uv run pytest -q && cp notes.txt ~/.bashrc", false),
+            ("bundle exec rake && git push origin +main", false),
+            ("uv run make && bash <<'EOF'\ngit reset --hard\nEOF", false),
+        ])
+    func chainAfterALauncher(line: String, runs: Bool) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let verdict = await LeanStopsTests.verdict(line, home: place.lean, cwd: place.cwd)
+        #expect((verdict.result.decision == .allow) == runs, "\(line)")
     }
 
     private func sameAsAlone(_ command: String, runs: Bool) async throws {

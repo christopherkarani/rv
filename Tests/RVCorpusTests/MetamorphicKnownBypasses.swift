@@ -27,7 +27,6 @@ enum MetamorphicKnownBypasses {
         "door-bypass.json#db.deny.git-reset-har-chain wrap.trailing comment",
         "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh prefix.command",
         "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh prefix.exec",
-        "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh prefix.nohup",
         "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh wrap.subshell",
         "door-bypass.json#db.deny.r2-awk-f-dash prefix.assignment",
         "door-bypass.json#db.deny.r2-awk-f-dash spell.commandSubstitution",
@@ -41,13 +40,6 @@ enum MetamorphicKnownBypasses {
         "door-bypass.json#db.deny.r2-xargs-delimiter prefix.assignment",
         "door-bypass.json#db.deny.r2-xargs-eof-eq prefix.assignment",
         "door-bypass.json#db.deny.r2-xargs-unknown-long prefix.assignment",
-        "door-bypass.json#db.deny.r3-abs-time-rm wrap.brace group",
-        "door-bypass.json#db.deny.r3-abs-time-rm wrap.function",
-        // Listed as a single-rewrite key until S1; the stacked shrink lands
-        // here now that its other subsets deny. Compound bodies: S2.
-        "door-bypass.json#db.deny.r3-abs-time-rm wrap.if true",
-        "door-bypass.json#db.deny.r3-abs-time-rm wrap.subshell",
-        "door-bypass.json#db.deny.r3-abs-time-rm wrap.true &&",
         "door-bypass.json#db.deny.r3-abs-xargs-rm prefix.assignment",
         "door-bypass.json#db.deny.r4-git-checkout-conflict-file spell.backticks",
         "door-bypass.json#db.deny.r4-git-checkout-conflict-file spell.commandSubstitution",
@@ -63,13 +55,6 @@ enum MetamorphicKnownBypasses {
         "deny.json#deny.reset-merge spell.commandSubstitution",
         "deny.json#deny.secret-grep-f-env spell.commandSubstitution",
         "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh wrap.subshell",
-        // Listed as a single-rewrite key until S1; the stacked shrink lands
-        // here now that its other subsets deny. `${IFS}`: S4.
-        "door-bypass.json#db.deny.r3-abs-time-rm wrap.function",
-        // Listed as a single-rewrite key until S1; the stacked shrink lands
-        // here now that its other subsets deny. Compound bodies: S2.
-        "door-bypass.json#db.deny.r3-abs-time-rm wrap.if true",
-        "door-bypass.json#db.deny.r3-abs-time-rm wrap.true &&",
         "door-bypass.json#db.deny.r4-git-checkout-conflict-file spell.backticks",
         "door-bypass.json#db.deny.xargs-git-reset prefix.assignment",
     ]

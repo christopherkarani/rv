@@ -2,8 +2,9 @@ import Foundation
 import RVDomain
 
 /// Peels for utility programs that run or hide another command:
-/// `nohup`, `doas`, `rv run`, `find -exec`, `xargs`, and inline `perl`/`php`/`lua`/`awk`
-/// programs. Returns nil when `head` is none of them.
+/// `nohup`, `doas`, `rv run`, `setsid` and other launchers, `find -exec`,
+/// `xargs`, and inline `perl`/`php`/`lua`/`awk` programs. Returns nil when
+/// `head` is none of them.
 func peelUtility(
     _ head: String,
     tokens: [ShellPipeline.Token],
@@ -14,13 +15,20 @@ func peelUtility(
         return peelNohup(tokens, workingDirectory: workingDirectory)
     case "doas":
         return peelDoas(tokens, workingDirectory: workingDirectory)
-    case _ where rvProgramNames.contains(head):
-        return peelRVRun(tokens, workingDirectory: workingDirectory)
+    case _ where rvProgramNames.contains(head) || verbLaunchers[head] != nil || irregularLaunchers.contains(head):
+        return peelLauncher(
+            tokens, verbLauncherCommand(tokens.map(\.lexeme)), kind: rvProgramNames.contains(head) ? .rvRun : .launcher,
+            workingDirectory: workingDirectory)
     case "find":
         return peelFind(tokens, workingDirectory: workingDirectory)
     case "xargs":
         return peelXargs(tokens, workingDirectory: workingDirectory)
     default:
+        if let grammar = execWrappers[head] ?? peelOnlyWrappers[head] {
+            return peelLauncher(
+                tokens, skipWrapper(grammar, tokens.map(\.lexeme), from: 1), kind: .launcher,
+                workingDirectory: workingDirectory)
+        }
         return peelScriptInterpreter(head, tokens: tokens, workingDirectory: workingDirectory)
     }
 }
@@ -32,17 +40,40 @@ private func peelNohup(_ tokens: [ShellPipeline.Token], workingDirectory: Workin
     return .next(renderCommand(rest), .nohup, workingDirectory)
 }
 
-/// `rv run [--secret NAME]… [--all] [--] CMD`. Every other rv command is
-/// rv's own: nil, for the self-protection guard to judge.
-private func peelRVRun(_ tokens: [ShellPipeline.Token], workingDirectory: WorkingDirectory?) -> Peel? {
-    switch rvRunCommand(tokens.map(\.lexeme)) {
+/// The command a launcher starts. Nil when it starts none (`rv status`,
+/// `flock 9`): the program is judged as itself.
+private func peelLauncher(
+    _ tokens: [ShellPipeline.Token], _ started: WrapperSkip?, kind: WrapperKind, workingDirectory: WorkingDirectory?
+) -> Peel? {
+    switch started {
     case .command(let at) where at < tokens.count:
-        return .next(renderCommand(Array(tokens[at...])), .rvRun, workingDirectory)
+        let folder = launcherFolder(tokens[..<at].map(\.lexeme)).map { resolveWorkingDirectory($0, current: workingDirectory) }
+        return .next(renderCommand(Array(tokens[at...])), kind, folder ?? workingDirectory)
+    case .shell(let payload) where payload.isEmpty == false:
+        return .next(payload, kind, workingDirectory)
     case .unknown:
-        return .limited(.rvRun)
+        return .limited(kind)
     case .command, .shell, nil:
         return nil
     }
+}
+
+/// The folder a launcher's own words start the command in
+/// (`uv run --directory api CMD`), nil when they name none.
+private func launcherFolder(_ words: [String]) -> String? {
+    guard let head = words.first, let options = verbLaunchers[commandName(head)]?.folder else { return nil }
+    var folder: String?
+    for (index, word) in words.enumerated() {
+        for option in options where word.hasPrefix(option) {
+            let value = word.dropFirst(option.count)
+            if value.isEmpty {
+                folder = words.indices.contains(index + 1) ? words[index + 1] : nil
+            } else if value.hasPrefix("=") || option.hasPrefix("--") == false {
+                folder = String(value.drop { $0 == "=" })
+            }
+        }
+    }
+    return folder
 }
 
 private let doasValueLetters: Set<Character> = ["u", "C"]

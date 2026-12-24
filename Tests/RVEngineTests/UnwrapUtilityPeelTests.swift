@@ -65,6 +65,44 @@ struct UnwrapUtilityPeelTests {
         }
     }
 
+    @Test(
+        arguments: [
+            ("setsid -f CMD", "CMD"), ("stdbuf -oL --error=0 CMD", "CMD"), ("flock -n /tmp/l CMD", "CMD"),
+            ("chrt 5 CMD", "CMD"), ("busybox CMD", "CMD"), ("arch -arch x86_64 CMD", "CMD"),
+            ("xcrun --sdk macosx CMD", "CMD"), ("strace -fo /tmp/t CMD", "CMD"), ("valgrind --a=b CMD", "CMD"),
+            ("faketime '1 day ago' CMD", "CMD"), ("unshare -rn --kill-child=KILL CMD", "CMD"),
+            ("uv --quiet run --with a -- CMD", "CMD"), ("poetry run CMD", "CMD"), ("bundle exec CMD", "CMD"),
+            ("direnv exec . CMD", "CMD"), ("dotenv -e a run", "run"), ("dotenv run -- CMD", "CMD"),
+            ("op run --env-file=a -- CMD", "CMD"), ("doppler run --command='CMD'", "CMD"),
+            ("nix develop .#x -c CMD", "CMD"), ("nix-shell -p git --run 'CMD'", "CMD"),
+            ("hyperfine -w 3 --prepare='CMD' 'ls -l'", "3 ; CMD ; ls -l"),
+            ("watch -n 5 'ls; CMD'", "ls; CMD"), ("watch -x sh -c 'CMD'", "CMD"), ("entr -rs 'ls; CMD'", "ls; CMD"),
+            ("script -q /dev/null CMD", "CMD"), ("script -qc 'CMD' /dev/null", "CMD"), ("script -c'CMD' f", "CMD"),
+        ])
+    func aLauncherPeelsToTheCommandItStarts(line: String, inner: String) {
+        func git(_ text: String) -> String { text.replacing("CMD", with: "git push origin main") }
+        guard case .complete(let unwrapped) = unwrapCommand(ShellCommand(rawValue: git(line))) else {
+            Issue.record("\(line) is not read")
+            return
+        }
+        #expect(unwrapped.command.rawValue == git(inner), "\(line)")
+    }
+
+    @Test(arguments: ["setsid --other CMD", "uv run --other A CMD", "timeout $T CMD", "firejail CMD", "stdbuf -o $A CMD"])
+    func anOptionNoGrammarHasIsNotGuessed(line: String) {
+        guard case .limited = unwrapCommand(ShellCommand(rawValue: line)) else {
+            Issue.record("\(line) is read")
+            return
+        }
+    }
+
+    @Test(
+        arguments: [
+            "setsid --help", "flock 9", "uv sync", "uv pip install x", "uv run", "bundle install",
+            "arch", "script", "watch --version", "nix build", "conda install numpy", "doppler setup",
+        ])
+    func aLauncherThatStartsNothingIsItself(line: String) { expectNotWrapper(line) }
+
     @Test func laterChainSegmentsPeel() {
         expectComplete("ls && sudo rm -r ~", inner: "ls ; rm -r ~", layers: [.sudo])
         expectLimited("echo x | xargs rm", .xargs)

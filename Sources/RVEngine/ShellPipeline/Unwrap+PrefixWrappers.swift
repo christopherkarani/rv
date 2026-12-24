@@ -126,7 +126,7 @@ func peelCommandWrapper(
     return .next(renderCommand(rest), .command, workingDirectory)
 }
 
-private func resolveWorkingDirectory(
+func resolveWorkingDirectory(
     _ apparent: String,
     current: WorkingDirectory?
 ) -> WorkingDirectory? {
