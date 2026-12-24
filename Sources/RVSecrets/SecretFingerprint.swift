@@ -30,7 +30,7 @@ public struct SecretFingerprinter: Sendable {
 
     /// A per-install key in `configDirectory/fileName` (32 random bytes,
     /// 0600, owned by this user), created if absent.
-    static func installKey(configDirectory: URL, fileName: String) -> [UInt8]? {
+    package static func installKey(configDirectory: URL, fileName: String) -> [UInt8]? {
         let url = configDirectory.appendingPathComponent(fileName, isDirectory: false)
         if let key = readKey(url) { return key }
         try? FileManager.default.createDirectory(

@@ -1,6 +1,7 @@
 import Foundation
 import RVHistory
 import RVIsolation
+import RVSecrets
 
 /// What each kept key did this week, from the calls the gateway already
 /// logs (`secret.use`). Holds no value; reads none.

@@ -8,6 +8,7 @@ import RVTheme
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// `rv keys remove`, as the page Chris approved on 22 Dec 2026 draws it, and
 /// the typo check `rv secrets remove` has.

@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// An agent's first run, when it needs a key rv doesn't have: the page

@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// `rv keys` as the approved page draws it

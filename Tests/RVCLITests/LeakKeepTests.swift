@@ -4,6 +4,7 @@ import RVTheme
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 import RVDomain
 
 @Suite("Leak rewrite")

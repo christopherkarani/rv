@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVSecrets
 
 /// Stable codes for `rv secrets` failures under `--json`, so a script can
 /// tell "not defined" from "secrets.json unreadable" without parsing text.

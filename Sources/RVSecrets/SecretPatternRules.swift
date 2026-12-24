@@ -8,7 +8,7 @@ import Foundation
 /// A small, high-precision set of token-shape rules that run beside the
 /// exact-value scan. Regexes are adapted from betterleaks (as vendored by the
 /// Infisical CLI), narrowed to the issuers rv users hit most.
-struct SecretPatternRule {
+package struct SecretPatternRule {
     var id: String
     /// Lowercased substrings; the regex runs only when one is present.
     var keywords: [String]
@@ -21,18 +21,18 @@ struct SecretPatternRule {
 }
 
 /// One pattern hit before suppression. Holds offsets, never the value.
-struct SecretPatternMatch: Equatable {
-    var rule: String
+package struct SecretPatternMatch: Equatable {
+    package var rule: String
     var line: Int
     var generic: Bool
 }
 
-enum SecretPatternRules {
+package enum SecretPatternRules {
     static let allowComment = "rv-secrets:allow"
 
     /// Compiled per scan: `NSRegularExpression` is not `Sendable` on every
     /// platform, so the rules are never held in a static.
-    static func compiled() -> [SecretPatternRule] {
+    package static func compiled() -> [SecretPatternRule] {
         func rule(_ id: String, _ keywords: [String], _ pattern: String, entropy: Double, generic: Bool = false)
             -> SecretPatternRule?
         {
@@ -70,7 +70,7 @@ enum SecretPatternRules {
 
     /// Pattern hits in one text buffer, with specific rules winning over the
     /// generic rule on the same line.
-    static func matches(in bytes: [UInt8], rules: [SecretPatternRule]) -> [SecretPatternMatch] {
+    package static func matches(in bytes: [UInt8], rules: [SecretPatternRule]) -> [SecretPatternMatch] {
         let lowered = bytes.map { $0 >= 65 && $0 <= 90 ? $0 | 0x20 : $0 }
         let active = rules.filter { $0.keywords.contains { contains(Array($0.utf8), in: lowered) } }
         guard active.isEmpty == false else { return [] }

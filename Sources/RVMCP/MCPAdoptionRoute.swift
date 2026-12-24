@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVSecrets
 
 /// Every rewrite `rv mcp add` makes, decided before anything is written:
 /// what the person sees and confirms, and the exact bytes rv will write.

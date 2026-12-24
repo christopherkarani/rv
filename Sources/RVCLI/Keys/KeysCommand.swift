@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RVDomain
 import RVPolicy
+import RVSecrets
 
 /// `rv keys`: every key rv keeps, at a glance (`KeysGlance`).
 struct Keys: AsyncParsableCommand {

@@ -2,6 +2,7 @@ import Foundation
 import RVHistory
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Every recorded egress reason and every secret gateway refusal has its
 /// own OCSF reason code: a new case that lands in an `*-other` fallback

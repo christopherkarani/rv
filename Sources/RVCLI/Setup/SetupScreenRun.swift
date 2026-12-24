@@ -10,6 +10,7 @@ import RVHistory
 import RVIsolation
 import RVPolicy
 import RVPresentation
+import RVSecrets
 import RVService
 import RVTheme
 

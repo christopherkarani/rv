@@ -4,6 +4,7 @@ import RVIsolation
 import RVTheme
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// `rv keys`, `rv keys` inside a project and `rv keys stripe`, as the page
 /// Chris approved on 21 Dec 2026 draws them.

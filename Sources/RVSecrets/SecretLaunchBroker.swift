@@ -6,17 +6,17 @@ import RVIsolationCore
 
 /// The environment one launch receives for its profile's secrets, plus the
 /// placeholders to revoke when the runtime ends.
-struct SecretLease: Sendable {
-    let placeholders: [SecretPlaceholder]
-    let environment: [(name: String, value: String)]
+package struct SecretLease: Sendable {
+    package let placeholders: [SecretPlaceholder]
+    package let environment: [(name: String, value: String)]
     /// The real values behind the placeholders (an AWS set and each of its
     /// parts), so an uncontained launch can drop any inherited variable
     /// that holds one. Never printed (`SecretValue` redacts itself).
-    let realValues: [SecretValue]
+    package let realValues: [SecretValue]
     /// The definitions staged, as loaded for this lease.
-    let definitions: [SecretDefinition]
+    package let definitions: [SecretDefinition]
 
-    init(
+    package init(
         placeholders: [SecretPlaceholder], environment: [(name: String, value: String)],
         realValues: [SecretValue] = [], definitions: [SecretDefinition] = []
     ) {
@@ -26,12 +26,12 @@ struct SecretLease: Sendable {
         self.definitions = definitions
     }
 
-    static let empty = SecretLease(placeholders: [], environment: [])
+    package static let empty = SecretLease(placeholders: [], environment: [])
 }
 
-enum SecretLeaseError: Error, Sendable, Equatable, CustomStringConvertible {
+package enum SecretLeaseError: Error, Sendable, Equatable, CustomStringConvertible {
     /// `"\(error)"` prints `message`, never the case name.
-    var description: String { message }
+    package var description: String { message }
 
     case configuration(SecretsConfigurationError)
     case unknownSecret(String)
@@ -55,7 +55,7 @@ enum SecretLeaseError: Error, Sendable, Equatable, CustomStringConvertible {
     /// ever staged pinned to one repository (`BoxAgentLaunchPlan.narrowing`).
     case gitNotNarrowed(String)
 
-    var message: String {
+    package var message: String {
         switch self {
         case .configuration(let error): error.message
         case .unknownSecret(let name): "secret \(name) is not defined in secrets.json"
@@ -87,7 +87,7 @@ enum SecretLeaseError: Error, Sendable, Equatable, CustomStringConvertible {
 
 /// Per-workspace owner of the secret gateway. Each launch leases fresh
 /// placeholders; they die with the runtime.
-final class SecretLaunchBroker: @unchecked Sendable {
+package final class SecretLaunchBroker: @unchecked Sendable {
     /// How often AWS credentials are re-read when `refresh` is unset: well
     /// inside the shortest STS session (15 minutes), so the gateway does not
     /// sign with an expired one.
@@ -103,7 +103,7 @@ final class SecretLaunchBroker: @unchecked Sendable {
     private var fingerprinter: SecretFingerprinter??
     private var byRuntime: [String: [SecretPlaceholder]] = [:]
 
-    init(
+    package init(
         configDirectory: URL,
         resolver: SecretResolver,
         transport: SecretUpstreamTransport = .urlSession,
@@ -133,7 +133,7 @@ final class SecretLaunchBroker: @unchecked Sendable {
             approvalTiming: approvalTiming)
     }
 
-    static func production(workspace: String?) -> SecretLaunchBroker? {
+    package static func production(workspace: String?) -> SecretLaunchBroker? {
         guard let home = HomeDirectory.processValidatedHome(),
             let directory = HomeDirectory.configRoot(for: home)
         else { return nil }
@@ -145,8 +145,8 @@ final class SecretLaunchBroker: @unchecked Sendable {
         gateway.stop()
     }
 
-    var gatewayPort: Int? { gateway.port }
-    var keyDirectory: URL { configDirectory }
+    package var gatewayPort: Int? { gateway.port }
+    package var keyDirectory: URL { configDirectory }
 
     /// Resolves `names` for one launch. Secrets whose `agents` filter
     /// excludes `agent` are skipped, mirroring keychain entries. Any other
@@ -169,7 +169,7 @@ final class SecretLaunchBroker: @unchecked Sendable {
     /// without a narrowing to one repository: a launch that has none (not
     /// a box agent, no GitHub remote, an unreadable `.git/config`) leaves
     /// it out, and a placeholders-only lease that names it is refused.
-    func lease(
+    package func lease(
         names: [String], agent: String?, placeholdersOnly: Bool = false, runtime: String? = nil,
         command: String? = nil, narrowing: [String: URL] = [:], gatewayPort: Int? = nil, project: String? = nil
     ) -> Result<SecretLease, SecretLeaseError> {
@@ -311,13 +311,13 @@ final class SecretLaunchBroker: @unchecked Sendable {
 
     /// Organization rules for a resource profile's `keychain` entries, checked
     /// before any is read so a refused launch prompts for nothing.
-    func profileKeychainRefusal(_ entries: [RuntimeResourceProfile.KeychainEntry]) -> SecretLeaseError? {
+    package func profileKeychainRefusal(_ entries: [RuntimeResourceProfile.KeychainEntry]) -> SecretLeaseError? {
         guard entries.isEmpty == false else { return nil }
         return Self.profileKeychainRefusal(entries, managed: managed())
     }
 
     /// An invalid policy refuses every entry, like it refuses every secret.
-    static func profileKeychainRefusal(
+    package static func profileKeychainRefusal(
         _ entries: [RuntimeResourceProfile.KeychainEntry], managed: ManagedPolicyState
     ) -> SecretLeaseError? {
         guard let first = entries.first else { return nil }
@@ -328,7 +328,7 @@ final class SecretLaunchBroker: @unchecked Sendable {
         return .organizationPolicy(rule.message(secret: "resource profile keychain entry $\(first.env)"))
     }
 
-    func bind(_ lease: SecretLease, runtime: String) {
+    package func bind(_ lease: SecretLease, runtime: String) {
         guard lease.placeholders.isEmpty == false else { return }
         gateway.bind(lease.placeholders, runtime: runtime)
         lock.lock()
@@ -338,67 +338,67 @@ final class SecretLaunchBroker: @unchecked Sendable {
 
     /// Called once the runtime is spawned and before it runs: from then on
     /// only that runtime's processes may spend the lease.
-    func bind(_ lease: SecretLease, processGroup: ProcessGroupFact) {
+    package func bind(_ lease: SecretLease, processGroup: ProcessGroupFact) {
         guard lease.placeholders.isEmpty == false else { return }
         gateway.bind(lease.placeholders, processGroup: processGroup)
     }
 
     /// A box seat that joined an open box: its agent reaches the gateway
     /// through the box's holder (`BoxHolderGroup`), so the holder spends too.
-    func bind(_ lease: SecretLease, boxHolder: ProcessGroupFact) {
+    package func bind(_ lease: SecretLease, boxHolder: ProcessGroupFact) {
         guard lease.placeholders.isEmpty == false else { return }
         gateway.bind(lease.placeholders, boxHolder: boxHolder)
     }
 
     /// The runtime's admission channel files `approve` requests for a human.
     /// Without one, a request an `approve` rule matches is refused.
-    func bind(_ lease: SecretLease, approver: SecretRequestApprover) {
+    package func bind(_ lease: SecretLease, approver: SecretRequestApprover) {
         guard lease.placeholders.isEmpty == false else { return }
         gateway.bind(lease.placeholders, approver: approver)
     }
 
     /// Box launches read every request through the edge rule tables
     /// (GitHub, publish, AWS); `projectRoot` names the project whose remote scopes GitHub.
-    func guardEdge(_ lease: SecretLease, projectRoot: String) {
+    package func guardEdge(_ lease: SecretLease, projectRoot: String) {
         guard lease.placeholders.isEmpty == false else { return }
         gateway.guardEdge(lease.placeholders, scope: GitHubEdgeScope.read(projectRoot: projectRoot))
     }
 
-    func revoke(_ lease: SecretLease) {
+    package func revoke(_ lease: SecretLease) {
         gateway.revoke(lease.placeholders)
     }
 
     /// The gateway's port, starting it when nothing is leased yet: a box
     /// relays it from the start, for a key that arrives later.
-    func startedGatewayPort(preferring port: Int? = nil) -> Int? {
+    package func startedGatewayPort(preferring port: Int? = nil) -> Int? {
         guard case .success = gateway.start(preferring: port) else { return nil }
         return gateway.port
     }
 
     /// The gateway's base URL for `secret`, starting the gateway if needed.
-    func startedGatewayBaseURL(secret: String) -> String? {
+    package func startedGatewayBaseURL(secret: String) -> String? {
         guard case .success = gateway.start() else { return nil }
         return gateway.baseURL(secret: secret)
     }
 
     /// Registers a placeholder minted outside a lease (the box copy's masked keys).
-    func registerWithGateway(_ placeholder: SecretPlaceholder, entry: SecretGateway.Entry) {
+    package func registerWithGateway(_ placeholder: SecretPlaceholder, entry: SecretGateway.Entry) {
         gateway.register(placeholder, entry: entry)
     }
 
     /// Whether the gateway holds an entry for `placeholder` right now.
-    func isRegisteredWithGateway(_ placeholder: SecretPlaceholder) -> Bool {
+    package func isRegisteredWithGateway(_ placeholder: SecretPlaceholder) -> Bool {
         gateway.entry(placeholder.token) != nil
     }
 
-    func revoke(runtime: String) {
+    package func revoke(runtime: String) {
         lock.lock()
         let placeholders = byRuntime.removeValue(forKey: runtime) ?? []
         lock.unlock()
         gateway.revoke(placeholders)
     }
 
-    func stop() {
+    package func stop() {
         lock.lock()
         byRuntime.removeAll()
         lock.unlock()

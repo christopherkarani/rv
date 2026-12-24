@@ -5,6 +5,7 @@ import RVIsolation
 import RVMCP
 import RVPolicy
 import RVPresentation
+import RVSecrets
 import RVService
 
 /// Reads what `rv hooks` shows. Changes nothing.

@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `rv pi`'s first run and `rv auth pi login`: Pi runs on the API keys

@@ -362,7 +362,7 @@ extension SecretDefinition {
     }
 }
 
-enum SecretsDecoding {
+package enum SecretsDecoding {
     struct Failure: Error {
         let reason: String
         init(_ reason: String) { self.reason = reason }
@@ -707,7 +707,7 @@ enum SecretsDecoding {
         }
     }
 
-    static func variable(_ value: String) -> Bool {
+    package static func variable(_ value: String) -> Bool {
         guard let first = value.utf8.first, value.utf8.count <= 64,
             (first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95
         else { return false }

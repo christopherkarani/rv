@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVMCP
+import RVSecrets
 import RVTheme
 
 /// Where on this Mac keys sit in plain files: projects' `.env` files, the

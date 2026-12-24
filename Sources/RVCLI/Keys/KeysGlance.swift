@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVIsolation
+import RVSecrets
 
 /// What `rv keys` knows of each key rv keeps, as `rv keys --json` prints
 /// it and the screens (`KeysBoard`, `ProjectKeysScreen`, `KeyPage`) read it:

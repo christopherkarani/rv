@@ -4,6 +4,7 @@ import RVDomain
 import RVIPC
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 import RVIsolationCore
 
 /// `approve` rules: a matching request is filed for a human through the

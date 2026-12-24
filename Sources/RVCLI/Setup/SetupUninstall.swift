@@ -7,6 +7,7 @@ import RVIsolation
 import RVMCP
 import RVPolicy
 import RVPresentation
+import RVSecrets
 
 /// Watches uninstall's phases so a screen can paint each as it runs.
 protocol UninstallPhases {

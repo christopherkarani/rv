@@ -1,5 +1,6 @@
 import RVDomain
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// A key name the person typed that rv does not keep: caught before

@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVSecrets
 
 /// The reviews a person reads before rv signs mcp.json (`rv mcp trust`,
 /// `rv mcp import`), and the checks that a review shows every value it signs.

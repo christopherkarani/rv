@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVIsolationCore
+import RVSecrets
 import Synchronization
 
 /// rv's own MCP server in a box (`keys`): the agent says which key it needs

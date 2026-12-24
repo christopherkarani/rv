@@ -8,6 +8,7 @@ import Synchronization
 import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
+@testable import RVSecrets
 
 /// A box seat that joins an open box reaches the gateway through the
 /// box's holder, which is not in the joining launch's runtime. The lease

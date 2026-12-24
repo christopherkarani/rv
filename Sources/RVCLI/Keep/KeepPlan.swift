@@ -3,6 +3,7 @@ import RVDomain
 import RVIsolation
 import RVTheme
 import RVPresentation
+import RVSecrets
 
 /// What `rv keep` will do with one value, decided before anything is sent
 /// or stored. Pure: a function of the value, the name asked for, and what

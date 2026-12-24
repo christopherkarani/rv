@@ -4,6 +4,7 @@ import RVDomain
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `rv mcp fix`: whatever keeps this Mac's MCP servers from working, put

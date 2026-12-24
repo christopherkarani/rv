@@ -33,6 +33,7 @@ import Darwin
 import Foundation
 import RVIsolation
 import RVMCP
+import RVSecrets
 import Synchronization
 
 private func say(_ line: String) {

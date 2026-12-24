@@ -4,6 +4,7 @@ import RVHistory
 import RVIsolation
 import RVPolicy
 import RVMCP
+import RVSecrets
 import RVTheme
 
 /// `rv keys add`, `rv keys add stripe` and `rv keys rotate stripe` at a

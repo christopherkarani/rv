@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// `rv opencode` as a box agent: OpenCode 2 with every model key rv
 /// holds as a stand-in, rv's plugin in box mode, MCP through the bridge.

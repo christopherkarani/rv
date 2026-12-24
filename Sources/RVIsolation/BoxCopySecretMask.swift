@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVFileStore
 import RVDomain
+import RVSecrets
 
 /// Plan piece 5.3 at the box copy: keys in the project's own files (`.env`
 /// and the rest `ProjectSecretMask` reads) become placeholders in the box's

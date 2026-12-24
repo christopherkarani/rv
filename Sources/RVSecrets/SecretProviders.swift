@@ -13,7 +13,7 @@ import FoundationNetworking
 public struct SecretValue: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public static let maximumBytes = 16 * 1024
 
-    let bytes: [UInt8]
+    package let bytes: [UInt8]
 
     public init?(_ bytes: [UInt8]) {
         guard bytes.isEmpty == false, bytes.count <= Self.maximumBytes, bytes.contains(0) == false else {
@@ -148,7 +148,7 @@ public struct SecretResolver: Sendable {
     }
 }
 
-enum SecretCommandProviders {
+package enum SecretCommandProviders {
     static func onePassword(
         _ reference: String,
         environment: [String: String]
@@ -324,7 +324,7 @@ enum SecretCommandProviders {
     /// change. PATH comes from whoever started this process, so relative,
     /// user-owned, and group- or world-writable entries are skipped, and so
     /// is a binary that resolves outside such directories.
-    static func executable(_ name: String, environment: [String: String]) -> String? {
+    package static func executable(_ name: String, environment: [String: String]) -> String? {
         for directory in trustedDirectories {
             let candidate = (directory as NSString).appendingPathComponent(name)
             if access(candidate, X_OK) == 0 { return candidate }

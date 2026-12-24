@@ -981,14 +981,14 @@ final class GatewayResponseWriter: SecretResponseSink, @unchecked Sendable {
     }
 }
 
-enum GatewaySocket {
+package enum GatewaySocket {
     /// Every send, on both platforms: Darwin's SO_NOSIGPIPE is only as good
     /// as the setsockopt that set it, and that is refused once the peer is
     /// gone.
     static let sendFlags = Int32(MSG_NOSIGNAL)
 
     @discardableResult
-    static func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
+    package static func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
         var written = 0
         while written < bytes.count {
             let n = bytes.withUnsafeBytes { raw -> Int in

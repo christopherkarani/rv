@@ -5,6 +5,7 @@ import RVIsolation
 import RVTheme
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 import RVPresentation
 
 /// `rv box`'s functional core: argument resolution, project root, profile

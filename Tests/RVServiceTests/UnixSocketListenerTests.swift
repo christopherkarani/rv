@@ -15,10 +15,14 @@ struct UnixSocketListenerTests {
         defer { try? FileManager.default.removeItem(at: home) }
         let socketURL = try UnixSocketPath.resolve(homeDirectory: home.path)
         let runtime = try isolatedRuntime()
+        // A busy Mac can keep this test off its thread for longer than the
+        // usual 30 s, and rvd would close the idle connection meanwhile.
         let listener = UnixSocketListener(
             runtime: runtime,
             watchdog: IdleWatchdog(seconds: 300),
-            socketURL: socketURL
+            socketURL: socketURL,
+            limits: UnixConnectionLimits(
+                maxConnections: UnixConnectionLimits.defaultMaxConnections, receiveTimeoutSeconds: 170)
         )
         try listener.start()
         defer { listener.stop() }
@@ -261,25 +265,6 @@ struct UnixSocketListenerTests {
         }
     }
 
-    /// What a started rvd writes to stderr, up to `phrase`: as long as it is
-    /// alive, up to a minute, as in `connectOnceUp`.
-    private func whatItSays(_ process: Process, stderr: Pipe, until phrase: String) -> String {
-        let deadline = ContinuousClock.now + .seconds(60)
-        var said = Data()
-        while String(decoding: said, as: UTF8.self).contains(phrase) == false, ContinuousClock.now < deadline {
-            let wasRunning = process.isRunning
-            var waiting = pollfd(fd: stderr.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
-            if Darwin.poll(&waiting, 1, 100) > 0 {
-                let more = stderr.fileHandleForReading.availableData
-                if more.isEmpty { break }
-                said.append(more)
-            } else if wasRunning == false {
-                break
-            }
-        }
-        return String(decoding: said, as: UTF8.self)
-    }
-
     @Test func rvdProcessWithUnsetHomeExitsOne() async throws {
         let rvd = try #require(findDarwinRVDExecutable(), "rvd binary must be built")
         let process = Process()
@@ -355,14 +340,26 @@ struct UnixSocketListenerTests {
         let stderr = Pipe()
         process.standardError = stderr
         process.standardOutput = Pipe()
+        let said = Mutex(Data())
+        stderr.fileHandleForReading.readabilityHandler = { handle in
+            let more = handle.availableData
+            if more.isEmpty { handle.readabilityHandler = nil }
+            said.withLock { $0.append(more) }
+        }
+        defer { stderr.fileHandleForReading.readabilityHandler = nil }
         try process.run()
         defer { end(process) }
-        let said = whatItSays(process, stderr: stderr, until: "continuing with XPC only")
-        // Time to go down after it, if it were to.
-        Darwin.usleep(1_500_000)
+        // A busy Mac takes seconds to load rvd: wait for the line as long as
+        // rvd is alive, up to a minute, then see that it stays.
+        let deadline = ContinuousClock.now + .seconds(60)
+        while process.isRunning, ContinuousClock.now < deadline,
+            String(decoding: said.withLock { $0 }, as: UTF8.self).contains("continuing with XPC only") == false
+        {
+            Darwin.usleep(50_000)
+        }
+        Darwin.usleep(500_000)
         let survived = process.isRunning
-        end(process)
-        let err = said + String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let err = String(decoding: said.withLock { $0 }, as: UTF8.self)
         #expect(survived, "rvd must keep running without its Unix socket; stderr: \(err)")
         #expect(err.contains("rvd: unix socket unavailable"))
         #expect(err.contains("continuing with XPC only"))

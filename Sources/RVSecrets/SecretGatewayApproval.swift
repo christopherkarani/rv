@@ -19,18 +19,15 @@ public struct GatewayApprovalTiming: Sendable {
 }
 
 /// Files approvals through a runtime's admission channel.
-struct SecretRequestApprover: Sendable {
-    let asker: any ActionApprovalAsking
+package struct SecretRequestApprover: Sendable {
+    package let asker: any ActionApprovalAsking
     /// Resolved per request, so a revoked principal never approves on a
     /// stale snapshot. Nil once the runtime's channel is gone.
-    let subject: @Sendable () -> RuntimeAdmissionSubject?
-}
+    package let subject: @Sendable () -> RuntimeAdmissionSubject?
 
-extension RuntimeAdmissionSession {
-    /// Nil when this runtime's admission has no approval service to ask.
-    func secretRequestApprover() -> SecretRequestApprover? {
-        guard let asker = askBackend else { return nil }
-        return SecretRequestApprover(asker: asker) { [weak self] in self?.currentSubject() }
+    package init(asker: any ActionApprovalAsking, subject: @escaping @Sendable () -> RuntimeAdmissionSubject?) {
+        self.asker = asker
+        self.subject = subject
     }
 }
 

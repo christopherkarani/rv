@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVIsolation
+import RVSecrets
 
 /// Why `rv mcp serve` starts nothing, kept as a value so the same refusal
 /// reaches the owner (stderr, `log`) and the agent (a JSON-RPC error on its

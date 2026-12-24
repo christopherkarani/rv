@@ -4,6 +4,7 @@ import RVTheme
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// `rv keys add` and `rv keys rotate`: copy the key, then add it, as the
 /// page Chris approved on 22 Dec 2026 draws them.

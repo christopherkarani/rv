@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVSecrets
 
 /// `rv mcp add`: which of the MCP servers the agent hosts already have rv
 /// can take, and what it would change. Everything here is a pure function

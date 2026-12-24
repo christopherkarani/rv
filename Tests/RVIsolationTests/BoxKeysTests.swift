@@ -9,6 +9,7 @@ import RVPolicy
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// A box starts with the keys its project lists, can ask for one it lacks,
 /// and gets it while its agent works (approved page, 21 Dec 2026).

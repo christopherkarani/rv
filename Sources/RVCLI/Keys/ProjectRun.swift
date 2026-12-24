@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 #if canImport(Darwin)
 import Darwin

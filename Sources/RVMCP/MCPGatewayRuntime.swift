@@ -10,6 +10,7 @@ import RVIsolation
 import Synchronization
 import RVPolicy
 import RVIsolationCore
+import RVSecrets
 
 /// Turns `mcp.json` definitions into processes the runtime can start.
 public enum MCPLaunchPlanner {

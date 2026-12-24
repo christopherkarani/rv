@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVIsolationCore
 import Synchronization
 import enum RVDomain.PathText
 import enum RVDomain.RVOwnGatewayLaunch
@@ -254,7 +255,7 @@ package enum BoxMCPBridge {
     private static func listen(token: String, rv: String, hostHome: String, project: String, preferredPort: Int?) -> Int? {
         // A port another program serves (on the wildcard address too) is
         // never taken over: SO_REUSEADDR below would let the bind succeed.
-        if let preferredPort, BoxWarmPorts.isUsable(preferredPort), LoopbackProbe.isServed(port: preferredPort) == false,
+        if let preferredPort = LoopbackProbe.free(preferredPort),
             let port = listen(token: token, rv: rv, hostHome: hostHome, project: project, port: preferredPort)
         {
             return port

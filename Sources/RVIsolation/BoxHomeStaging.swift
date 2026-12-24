@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import enum RVDomain.PathText
+import RVSecrets
 
 /// One file of the box's home, home-relative.
 public struct BoxHomeFile: Sendable, Equatable {

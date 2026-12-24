@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVIsolation
+import RVSecrets
 
 /// The Mac side of Claude's own login in boxes (`BoxClaudeLogin`). Claude
 /// signs itself in inside the box and keeps its login file in one folder

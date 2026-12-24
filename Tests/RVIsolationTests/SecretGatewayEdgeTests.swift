@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 import RVIPC
 import RVIsolationCore
 

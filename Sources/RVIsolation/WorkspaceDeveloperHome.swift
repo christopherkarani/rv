@@ -1,5 +1,6 @@
 import Foundation
 import enum RVDomain.PathText
+import RVIsolationCore
 
 /// RV-managed developer home for one workspace.
 ///
@@ -350,17 +351,6 @@ extension WorkspaceDeveloperHome {
 
 func shSingleQuote(_ value: String) -> String {
     "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
-}
-
-func gitconfigEscape(_ value: String) -> String {
-    let needsQuotes =
-        value.hasPrefix(" ") || value.hasSuffix(" ")
-            || value.hasPrefix("\t") || value.hasSuffix("\t")
-            || value.contains(";") || value.contains("#")
-    let escaped = value
-        .replacingOccurrences(of: "\\", with: "\\\\")
-        .replacingOccurrences(of: "\"", with: "\\\"")
-    return needsQuotes ? "\"\(escaped)\"" : escaped
 }
 
 func isUsableAbsolutePath(_ path: String) -> Bool {

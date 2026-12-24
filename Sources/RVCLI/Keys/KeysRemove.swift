@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `rv keys remove stripe` as the approved page draws it

@@ -7,19 +7,19 @@ import Foundation
 /// in the unsandboxed host at spawn; the sandbox receives only the
 /// extracted value as one environment variable, exactly like a staged
 /// credential copy. Tests pass explicit fakes; production uses `.live`.
-struct KeychainReader: Sendable {
-    var read: @Sendable (_ service: String, _ account: String) -> Data?
+package struct KeychainReader: Sendable {
+    package var read: @Sendable (_ service: String, _ account: String) -> Data?
     /// Whether profile `secrets` may be leased on this path. False makes a
     /// profile that lists secrets fail staging.
-    var allowsSecrets = true
+    package var allowsSecrets = true
 
-    static let live = KeychainReader(read: readKeychainItem)
+    package static let live = KeychainReader(read: readKeychainItem)
 
     /// Reads nothing. The identity launch path (prepare/dispatch/redeem)
     /// forbids keychain entries by gate and additionally stages through
     /// this reader, so no secret can reach a runtime even if a gate ever
     /// regresses: staging fails closed, never to a live secret.
-    static let denied = KeychainReader(read: { _, _ in nil }, allowsSecrets: false)
+    package static let denied = KeychainReader(read: { _, _ in nil }, allowsSecrets: false)
 }
 
 extension KeychainReader {

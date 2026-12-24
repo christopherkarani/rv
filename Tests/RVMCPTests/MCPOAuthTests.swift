@@ -11,6 +11,7 @@ import RVIsolation
 import Synchronization
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 /// Acts as the browser: follows the authorization URL (and its redirect to
 /// rv's loopback listener) off the calling thread, like a real browser would.

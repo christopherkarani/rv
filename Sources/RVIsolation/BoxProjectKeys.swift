@@ -1,5 +1,6 @@
 import Foundation
 import RVPolicy
+import RVSecrets
 
 /// Which of the keys rv keeps an agent's box starts with (Chris, 21 Dec
 /// 2026: every box starts with your keys). In a project that lists its keys

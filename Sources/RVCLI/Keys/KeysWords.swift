@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `rv keys stripe`, `rv keys stripe allow refunds`, `rv keys stripe live`:

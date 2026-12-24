@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Review findings on the box work, round 2: the git secret is never
 /// leased unpinned, the box copy mask fails closed, placeholders are

@@ -4,6 +4,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// `rv run`'s signal guard with real dispositions and real signals, in
 /// `rv-run-probe`: the guard changes process-wide dispositions, so in this

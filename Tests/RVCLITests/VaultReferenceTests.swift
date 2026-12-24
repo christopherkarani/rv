@@ -4,6 +4,7 @@ import RVPolicy
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 @Suite("--from vault references")
 struct VaultReferenceTests {

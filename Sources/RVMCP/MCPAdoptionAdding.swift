@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVSecrets
 
 /// Servers the person asked for by name or by copying their setup, which no
 /// app has yet: `rv mcp add linear`, or a README's JSON on the clipboard.

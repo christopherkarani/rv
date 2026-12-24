@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVSecrets
 
 extension BoxAgentFrontDoor {
     /// What the start screen says of the project's own keys: how many rv

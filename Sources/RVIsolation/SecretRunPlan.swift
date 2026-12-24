@@ -1,4 +1,5 @@
 import Foundation
+import RVSecrets
 
 /// Why `rv run` did not start the command. The child never ran.
 package enum SecretRunRefusal: Error, Sendable, Equatable, CustomStringConvertible {

@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RVDomain
 import RVIsolation
+import RVSecrets
 
 /// `rv secrets providers` and the `--provider` expansion of `rv secrets set`.
 extension SecretsRun {
