@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 rv-core = { path = "crates/rv-core" }
 rv-shell = { path = "crates/rv-shell" }
+rv-packs = { path = "crates/rv-packs" }
 rv-guard = { path = "crates/rv-guard" }
 rv-hooks = { path = "crates/rv-hooks" }
 rv-undo = { path = "crates/rv-undo" }

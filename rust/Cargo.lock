@@ -2593,6 +2593,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rv-packs"
+version = "0.1.0"
+dependencies = [
+ "rv-shell",
+]
+
+[[package]]
 name = "rv-shell"
 version = "0.1.0"
 dependencies = [
