@@ -36,14 +36,6 @@ extension ServiceClient {
         }
     }
 
-    /// A live feed over this client's events channel (`LiveEventFeed`):
-    /// the cursor, reconnects, skew and cancellation handled.
-    public func liveFeed(
-        start: LiveFeedStart = .now, pacing: LiveFeedPacing = LiveFeedPacing()
-    ) -> LiveEventFeed<ServiceClient> {
-        LiveEventFeed(source: self, start: start, pacing: pacing)
-    }
-
     private enum Exchange {
         case polled(Result<EventsReply, PollFailure>)
         case noTransport
@@ -117,36 +109,6 @@ extension ServiceClient {
             return .failure(.transport(text))
         case .failure(.cancelled):
             return .failure(.transport("cancelled"))
-        }
-    }
-}
-
-extension ServiceClient: LiveEventsPolling {
-    /// One poll, as `LiveEventFeed` reads it: an old rvd is `unsupported`,
-    /// a refused hello or a skewed frame is `skewed`, a non-owner is
-    /// `refused`, and anything else that is not a reply is `failed`.
-    public func pollLiveEvents(_ params: EventsParams) async -> LiveEventsPollResult {
-        switch await exchange(params) {
-        case .polled(.success(let reply)):
-            return .reply(reply)
-        case .polled(.failure(.service(let error))):
-            if EventsCall.isUnsupported(.error(error)) { return .unsupported }
-            switch error {
-            case .protocolSkew: return .skewed
-            case .authorizationDenied: return .refused
-            default: return .failed(String(describing: error))
-            }
-        case .polled(.failure(.call(let error))):
-            if case .transport(let text) = mapCallError(error) { return .failed(text) }
-            return .failed(String(describing: error))
-        case .polled(.failure(.transport(let text))), .helloFailed(let text):
-            return .failed(text)
-        case .polled(.failure(.cancelled)):
-            return .failed("cancelled")
-        case .helloRefused:
-            return .skewed
-        case .noTransport:
-            return .failed("noTransport")
         }
     }
 }

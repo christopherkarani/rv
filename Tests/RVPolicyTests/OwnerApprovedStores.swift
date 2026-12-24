@@ -108,15 +108,3 @@ extension HostModeStore {
 
     func savePause(_ window: GuardWindow) throws { try savePause(window, by: .testOwner) }
 }
-
-extension RulePinStore {
-    @discardableResult
-    func save(
-        record: PendingApproval, polarity: PinnedRulePolarity, draft: String, now: Date,
-        matchingView: MatchingView? = nil, maskedSegments: [String]? = nil
-    ) throws -> RuleSaveOutcome {
-        try save(
-            record: record, polarity: polarity, draft: draft, now: now, matchingView: matchingView,
-            maskedSegments: maskedSegments, by: .testOwner)
-    }
-}

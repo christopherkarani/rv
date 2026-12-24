@@ -29,20 +29,6 @@ public struct RulePreview: Sendable, Equatable {
     }
 }
 
-public struct RuleSaveOutcome: Sendable, Equatable {
-    public var ruleID: RuleID
-
-    public init(ruleID: RuleID) {
-        self.ruleID = ruleID
-    }
-}
-
-public enum RulePinError: Error, Sendable, Equatable {
-    case draftMismatch
-    case hardStop
-    case missingMatchingView
-}
-
 public enum RulePinning: Sendable {
     public static func preview(
         record: PendingApproval,
@@ -131,60 +117,6 @@ public enum RulePinning: Sendable {
 
     public static func blocksAllowOverride(_ result: EvaluationResult) -> Bool {
         HookAuthorization.isPinned(result)
-    }
-
-    /// Exact-command pin identity. Caller supplies the T1 matching view; Policy does not peel.
-    public static func ruleID(
-        polarity: PinnedRulePolarity,
-        matchingView: MatchingView
-    ) -> RuleID {
-        packedID(polarity: polarity, seed: matchingView.rawValue)
-    }
-
-    /// Typed pin identity. Honor is the predicate, not a matching view.
-    public static func ruleID(
-        polarity: PinnedRulePolarity,
-        predicate: PolicyPredicate
-    ) -> RuleID {
-        packedID(polarity: polarity, seed: predicateSeed(predicate))
-    }
-
-    private static func packedID(polarity: PinnedRulePolarity, seed: String) -> RuleID {
-        return RuleID(
-            pack: polarity == .allow ? PackID(unchecked: "pin.allow") : PackID(unchecked: "pin.block"),
-            pattern: String(sha256Hex(seed).prefix(16))
-        )
-    }
-
-    private static func predicateSeed(_ predicate: PolicyPredicate) -> String {
-        switch predicate {
-        case .gitPush(let force, let branch):
-            return "gitPush|\(forceSeed(force))|\(branch ?? "")"
-        case .gitDiscardWorktree(let pathspec):
-            return "gitDiscardWorktree|\(pathspec ?? "")"
-        case .gitReset(let mode):
-            return "gitReset|\(mode?.rawValue ?? "")"
-        case .gitClean(let force, let directories):
-            return "gitClean|\(boolSeed(force))|\(boolSeed(directories))"
-        case .filesystemDelete(let recursive, let force):
-            return "filesystemDelete|\(boolSeed(recursive))|\(boolSeed(force))"
-        case .filesystemMove:
-            return "filesystemMove"
-        }
-    }
-
-    private static func forceSeed(_ force: GitPushForceConstraint) -> String {
-        switch force {
-        case .any:
-            return "any"
-        case .exactly(let value):
-            return value.rawValue
-        }
-    }
-
-    private static func boolSeed(_ value: Bool?) -> String {
-        guard let value else { return "" }
-        return value ? "true" : "false"
     }
 
     private static func sentence(

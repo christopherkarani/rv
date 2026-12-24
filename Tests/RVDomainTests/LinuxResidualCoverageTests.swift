@@ -52,7 +52,7 @@ struct LinuxResidualCoverageTests {
         #expect(file.supportingCommand == nil)
     }
 
-    @Test func hostNativeAsk_recordsPendingAndIndeterminateMandatoryStayDeny() throws {
+    @Test func hostNativeAsk_asksAndIndeterminateMandatoryStaysDeny() throws {
         let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
         let deny = Deny(
             ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
@@ -74,11 +74,9 @@ struct LinuxResidualCoverageTests {
             analysis: .unknown,
             boundReview: .mandatoryHuman(deny)
         )
-        #expect(
-            HookAuthorization.project(result: allowedBind, cwd: cwd).shouldRecordPending == false
-        )
-        #expect(HookAuthorization.project(result: denied, cwd: cwd).shouldRecordPending)
-        #expect(HookAuthorization.project(result: human, cwd: cwd).shouldRecordPending)
+        #expect(HookAuthorization.project(result: allowedBind, cwd: cwd) != .ask)
+        #expect(HookAuthorization.project(result: denied, cwd: cwd) == .ask)
+        #expect(HookAuthorization.project(result: human, cwd: cwd) == .ask)
         let indeterminate = EvaluationResult(
             outcome: .indeterminate(.commandTooLarge),
             matchingView: MatchingView("huge"),
@@ -311,45 +309,6 @@ struct LinuxResidualCoverageTests {
         )
         #expect(error.description.contains("impossible EvaluationResult"))
         #expect(error.description.contains("matched=true"))
-    }
-
-    @Test func pendingAction_usesFilesystemEffectsWhenGitAbsent() {
-        let fs = FilesystemAction.read(
-            targets: [
-                FilesystemTarget(
-                    apparent: "a",
-                    canonical: "/repo/a",
-                    scope: .insideRepository,
-                    kind: .sourceCode
-                ),
-            ]
-        )
-        let result = EvaluationResult(
-            outcome: .plain,
-            matchingView: MatchingView("cat a"),
-            analysis: .filesystem(fs)
-        )
-        let action = result.pendingAction(
-            host: .pi,
-            session: SessionID(validating: "sess"),
-            cwd: WorkingDirectory(validating: "/tmp/ws"),
-            command: ShellCommand(rawValue: "cat a")
-        )
-        #expect(action.gitAction == nil)
-        #expect(action.effects.kinds.contains(.filesystemRead))
-        #expect(
-            action.resources
-                == .filesystem(
-                    path: "/repo/a",
-                    scope: .insideRepository,
-                    kind: .sourceCode
-                )
-        )
-        guard case .shell(let shell) = action else {
-            Issue.record("expected shell pending action")
-            return
-        }
-        #expect(shell.filesystemAction == fs)
     }
 
     @Test func englishCompileRefusal_andPackFallbackIndeterminate() throws {

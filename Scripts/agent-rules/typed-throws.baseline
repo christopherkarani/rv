@@ -1,7 +1,7 @@
 # untyped `throws` per decision-core module (only goes down)
 # path count  (may shrink, never grow; regenerate with --rebaseline)
-RVDomain 12
+RVDomain 11
 RVEngine 0
 RVHooks 2
 RVPacks 23
-RVPolicy 184
+RVPolicy 180

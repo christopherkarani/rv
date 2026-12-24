@@ -6,36 +6,12 @@
 # symbol was deleted, or production now calls it) fails the check: delete it.
 # `UNWIRED:` marks a finding that looks like missing wiring or dead code, not
 # intentional test or API surface. Each one is a to-do: wire it or delete it.
-# There are none today; a new finding goes here, not into a section below.
+# A new finding goes here, not into a section below.
 
-# ── Parked: built and tested, wiring is its own behaviour change ─────────────
-# Each one is a deliberate decision, not dead code: production does not call
-# it yet, and wiring it changes what rv allows, stops or keeps. A change that
-# wires one deletes its line; a change that drops the feature deletes both.
-
-ActionApprovalCeremonyService.principalLost  # parked: rvd pushes hostConnectionLost from XPCListener but nothing pushes agent death yet; resolveAndMatch notices death lazily (fails closed). Wiring needs an rvd runtime-finish hook
-NormalizeAgentRequest.normalizeAgentRequest  # parked: typed AgentRequest -> ProposedAction path (runtime-acceptance.md ID row); HookDoor evaluates the raw command, and switching it changes verdict inputs (needs corpus proof)
-AgentRequestBridge.agentRequest  # parked: HookRequest -> AgentRequest bridge for the same typed path as normalizeAgentRequest
-AgentInstanceRegistry.delegateChild  # parked: child-agent delegation, built and tested; no runtime path delegates yet
-EgressBinaryPinCache.pinExpected  # parked: SEC-1-2 policy-authored digest pin; waits for a policy field that names expected digests (the proxy denies anything unpinned meanwhile)
-TypedRuleStore.reinitializeMachineLog  # parked: the recovery runtime-boundary.md names for a deleted machine log; no rv command exposes it yet (until then the store refuses rather than re-minting)
-LiveEventBus.addSink  # parked: sink registration for rvd's live events; no sink is registered, so publish reaches only waiters
-ServiceClient.liveFeed  # parked: client side of the live events channel; no CLI command reads it yet
-WorkspaceSessionSupervisor.invalidatePreparedLaunch  # parked: explicit cancel of a prepared launch; production relies on its expiry, which fails closed
-WorkspacePublishOutcome.isContentPolicyRejection  # parked: classifies a publish refusal as content policy; the supervisor does not yet use it to decide whether to keep the volume
-Isolation.compileIsolationPlan  # pure compiler and test fixture builder for IsolationPlan (11 test files); production builds contained plans through ContainedPlan.isolationPlan() with the same firstSliceContained guarantees
-Isolation.compileContainedIsolation  # pure compiler for ContainedIsolation, as compileIsolationPlan; IsolationPlanTests pins its refusals
-IsolationPlan.containedIsolation  # pure narrowing of a compiled plan to the contained door; tests use it to check plans fail closed
-RulePinStore.init  # parked on purpose: ruleSaveResult (ApprovalRuntime) returns authorizationDenied until an authenticated host channel exists; this is the store it will save through
-FoundationModelsActionReviewer.init  # parked: on-device FoundationModels reviewer (docs/plans/laya-guard-model-plan.md); no reviewer selection constructs it yet
-
-EvaluationResult.pendingAction  # UNWIRED: dead since the plain stop (18 Dec): hooks file no pending asks; only RulePinningTests read it; delete with the ask store
-HookAuthorization.shouldRecordPending  # UNWIRED: dead since the plain stop (18 Dec): hooks file no pending asks; delete with the ask store
-TestRenderer.init  # UNWIRED: dead since rv test prints the stop card (18 Dec); only RVTUITests snapshots render it; delete with them
-TestViewModel.testViewModel  # UNWIRED: dead since rv test prints the stop card (18 Dec); feeds only TestRenderer's tests
-AllowOnceCLI.mintedMessage  # UNWIRED: dead since rv unlock mint prints NoCodes.line (18 Dec); delete with the code store
 LiveWaitEvents.init  # UNWIRED: dead since rv wait prints NoCodes.line (18 Dec); WaitRun stays for later Teams approvals
 WaitScreen.startLine  # UNWIRED: dead since rv wait prints NoCodes.line (18 Dec); WaitRun stays for later Teams approvals
+TypedRuleStore.reinitializeMachineLog  # UNWIRED: the recovery runtime-boundary.md names for a deleted machine log; no rv command exposes it yet, so a lost log refuses every machine save
+
 # ── Intentional: test seams and observers (counters, waits, injected faults) ─
 
 PreparedLaunchStore.resultCount  # test observer: "For tests and debugging"
@@ -88,6 +64,9 @@ LandlockApply.interpretIsolationExecExit  # documented: kept for the helper's ow
 
 # ── Intentional: test-facing wrappers over a wired implementation ───────────
 
+Isolation.compileIsolationPlan  # fixture builder: the uncontained control plans the containment tests compare against; production builds only ContainedPlan
+GitAnalysisContext.isSharedBranch  # test view of GitSharedBranch.contains, which ActionPolicyEngine calls; the git probe tests read it
+RepositoryReviewContext.isSharedBranch  # test view of GitSharedBranch.contains, as GitAnalysisContext.isSharedBranch
 IsolationBackends.applyOffPool  # off-pool wrapper over apply(), which production calls; used by async tests
 IsolationBackends.applyLaunchOffPool  # off-pool wrapper over applyLaunch(), which production calls
 IsolationBackend.applyOffPool  # off-pool wrapper over prepare/run, which production calls
@@ -125,7 +104,6 @@ DecisionWord.decisionWord  # spec-named free function (CLAUDE.md: spec-named sym
 DecisionWord.testResultWord  # spec-named free function
 ExplainViewModel.decisionWord  # spec-named view-model field
 PacksViewModel.packsViewModel  # spec-named free function over PacksViewModel.make
-TestViewModel.remapMatchSpan  # spec-named free function over MatchSpan.projected
 Display.displayRuleID  # spec-named free function over RuleID.slashDisplay
 ScanBrowse.scanBrowseState  # spec-named reducer API; ScanCommand uses ScanBrowseState directly
 ScanBrowse.scanBrowseReduce  # spec-named reducer API
