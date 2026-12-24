@@ -6,15 +6,14 @@
 
 use rv_core::paths::ROOT_NAME;
 
-use crate::Around;
 use crate::rules::rv_itself::spots::Name;
 use crate::rules::rv_itself::words::{glob_matches, has_glob};
 
 /// Whether reading this would show a key or a login that rv keeps. `deep`
 /// says that everything below is read too.
-pub(super) fn is_closed(name: &Name, deep: bool, around: &Around) -> bool {
-    name.below_home(ROOT_NAME, around).iter().any(|rest| ours_closed(rest, deep))
-        || name.below_home(".config/rv", around).iter().any(|rest| swift_closed(rest, deep))
+pub(super) fn is_closed(name: &Name, deep: bool) -> bool {
+    name.below_home(ROOT_NAME).iter().any(|rest| ours_closed(rest, deep))
+        || name.below_home(".config/rv").iter().any(|rest| swift_closed(rest, deep))
 }
 
 /// `~/.rv2`: `keys` and `box` hold keys and the homes of boxed agents.

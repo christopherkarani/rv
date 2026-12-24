@@ -1,10 +1,11 @@
 //! Whether a name in a command means a protected place.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rv_core::ToolCall;
 use rv_shell::Run;
 
+use super::disk::{self, Id, Names, split};
 use super::words::{glob_matches, has_glob};
 use crate::{Around, places};
 
@@ -20,37 +21,67 @@ pub(crate) enum Fit {
 /// One name, with every way to read it.
 #[derive(Debug, Clone)]
 pub(crate) struct Name {
-    /// Where it points: as typed, and with links followed. Each one split at
-    /// `/`, in lower case, because a Mac's disk does not tell them apart.
-    places: Vec<Vec<String>>,
+    /// Where it points: as typed, and with links followed.
+    places: Names,
+    /// For each of those that is in the home folder, what comes after it.
+    at_home: Vec<Vec<String>>,
     /// The end of a name whose start rv does not know: `.rv2/config.json`
     /// for `$X/.rv2/config.json`.
     loose: Vec<String>,
+    /// Which file that is, when it is there.
+    id: Option<Id>,
+    /// Whether a part of it is a pattern.
+    has_glob: bool,
+    /// Whether a part of it can stand for a name that starts with a dot. Most
+    /// protected places have one, and most names do not.
+    has_dot: bool,
 }
 
 impl Name {
     /// A word of a command.
     pub(crate) fn of_word(text: &str, run: &Run, call: &ToolCall, around: &Around) -> Self {
         let text = known_variables(text, around);
-        match places::of_word(&text, run, call, around) {
-            Some(place) => Self::of_place(&place),
-            None => {
-                let parts: Vec<String> = split(Path::new(&text));
-                let known = parts.iter().rposition(|p| p.contains(['$', '`', '…']));
-                let from = known.map_or(0, |at| at + 1);
-                Self { places: Vec::new(), loose: parts.get(from..).unwrap_or(&[]).to_vec() }
-            }
+        if let Some(place) = places::of_word(&text, run, call, around) {
+            return Self::of_place(&place, around);
         }
+        let parts: Vec<String> = split(Path::new(&text));
+        let known = parts.iter().rposition(|p| p.contains(['$', '`', '…']));
+        let from = known.map_or(0, |at| at + 1);
+        let loose = parts.get(from..).unwrap_or(&[]).to_vec();
+        Self { loose, ..Self::empty() }.marked()
     }
 
     /// A full path.
-    pub(crate) fn of_place(place: &Path) -> Self {
-        let mut places = vec![split(place)];
-        let real = split(&places::real(place));
-        if !places.contains(&real) {
-            places.push(real);
+    pub(crate) fn of_place(place: &Path, around: &Around) -> Self {
+        let (places, id) = disk::file(place);
+        let homes = disk::folder(&around.home);
+        let below = |parts: &Vec<String>| {
+            homes.iter().find_map(|home| parts.strip_prefix(home.as_slice())).map(<[_]>::to_vec)
+        };
+        let at_home = places.iter().filter_map(below).collect();
+        Self { places, at_home, id, ..Self::empty() }.marked()
+    }
+
+    fn empty() -> Self {
+        Self {
+            places: [].into(),
+            at_home: Vec::new(),
+            loose: Vec::new(),
+            id: None,
+            has_glob: false,
+            has_dot: false,
         }
-        Self { places, loose: Vec::new() }
+    }
+
+    fn marked(mut self) -> Self {
+        let mut parts = self.places.iter().flatten().chain(&self.loose);
+        self.has_glob = parts.clone().any(|part| has_glob(part));
+        self.has_dot = self.has_glob || parts.any(|part| part.starts_with('.'));
+        self
+    }
+
+    fn cannot_be(&self, spot: &str) -> bool {
+        !self.has_dot && spot.starts_with('.')
     }
 
     /// The parts of the name, in lower case, once for each way to read it.
@@ -60,38 +91,31 @@ impl Name {
     }
 
     /// Against a place in the home folder, written `.claude/settings.json`.
-    pub(crate) fn in_home(&self, spot: &str, around: &Around) -> Option<Fit> {
-        let homes = [around.home.clone(), places::real(&around.home)];
-        let homes = homes.map(|home| split(&home));
-        let found = self.places.iter().find_map(|parts| {
-            homes.iter().find_map(|home| from_start(parts.strip_prefix(home.as_slice())?, spot))
-        });
-        found.or_else(|| anywhere(&self.loose, spot))
+    pub(crate) fn in_home(&self, spot: &str) -> Option<Fit> {
+        if self.cannot_be(spot) {
+            return None;
+        }
+        let found = self.at_home.iter().find_map(|parts| self.starts(parts, spot));
+        found.or_else(|| self.anywhere(&self.loose, spot))
     }
 
     /// What comes after a folder of the home folder, for each reading of the
     /// name that is in it.
-    pub(crate) fn below_home(&self, folder: &str, around: &Around) -> Vec<&[String]> {
-        let homes = [around.home.clone(), places::real(&around.home)].map(|home| split(&home));
+    pub(crate) fn below_home(&self, folder: &str) -> Vec<&[String]> {
         let length = folder.split('/').count();
-        let inside = |parts: &[String]| from_start(parts, folder) == Some(Fit::Inside);
-        let placed = self.places.iter().filter_map(|parts| {
-            let below = homes.iter().find_map(|home| parts.strip_prefix(home.as_slice()))?;
-            inside(below).then(|| below.get(length..).unwrap_or(&[]))
-        });
-        let loose = (0..self.loose.len()).find_map(|at| {
-            let parts = self.loose.get(at..)?;
-            inside(parts).then(|| parts.get(length..).unwrap_or(&[]))
-        });
-        placed.chain(loose).collect()
+        let below = |parts| {
+            let inside = self.starts(parts, folder) == Some(Fit::Inside);
+            inside.then(|| parts.get(length..).unwrap_or(&[]))
+        };
+        let loose = (0..self.loose.len()).find_map(|at| below(self.loose.get(at..)?));
+        self.at_home.iter().filter_map(|parts| below(parts)).chain(loose).collect()
     }
 
     /// Against a folder given by its full path.
     pub(crate) fn in_folder(&self, folder: &Path) -> Option<Fit> {
-        let wanted = split(folder);
-        let real = split(&places::real(folder));
+        let names = disk::folder(folder);
         self.places.iter().find_map(|parts| {
-            [&wanted, &real].into_iter().find_map(|folder| {
+            names.iter().find_map(|folder| {
                 let pairs = || folder.iter().zip(parts);
                 // `/*/*` is every folder there is, not this one.
                 let on_the_way = pairs().all(|(part, given)| glob_matches(given, part))
@@ -105,49 +129,48 @@ impl Name {
     /// Against a name that counts in every folder: `.mcp.json`,
     /// `.cursor/mcp.json`.
     pub(crate) fn in_any(&self, spot: &str) -> Option<Fit> {
-        self.readings().find_map(|parts| anywhere(parts, spot))
-    }
-
-    /// Whether this is the same file as `place`, reached another way: a
-    /// settings file that is a link into a folder of dotfiles.
-    pub(crate) fn is_really(&self, place: &Path) -> bool {
-        let real = places::real(place);
-        real != place && self.places.contains(&split(&real))
-    }
-}
-
-fn split(path: &Path) -> Vec<String> {
-    path.components()
-        .filter_map(|part| match part {
-            std::path::Component::Normal(name) => Some(name.to_string_lossy().to_lowercase()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn from_start(parts: &[String], spot: &str) -> Option<Fit> {
-    let mut parts = parts.iter();
-    let mut matched = 0;
-    for wanted in spot.split('/') {
-        match parts.next() {
-            Some(part) if glob_matches(part, wanted) => matched += 1,
-            Some(_) => return None,
-            None => return (matched > 0).then_some(Fit::Holds),
+        if self.cannot_be(spot) {
+            return None;
         }
+        self.readings().find_map(|parts| self.anywhere(parts, spot))
     }
-    Some(Fit::Inside)
-}
 
-/// `src/**/*.json` fits every name there is, so somewhere the word must spell
-/// part of the name out, and not only how it ends.
-fn anywhere(parts: &[String], spot: &str) -> Option<Fit> {
-    let says = |part: &String| {
-        let stem = part.rsplit_once('.').map_or("", |(stem, _)| stem);
-        let said = if has_glob(part) && !stem.is_empty() { stem } else { part };
-        said.chars().filter(char::is_ascii_alphanumeric).count() >= 2
-    };
-    let spelled = |at: usize| parts.iter().skip(at).take(spot.split('/').count()).any(says);
-    (0..parts.len()).filter(|at| spelled(*at)).find_map(|at| from_start(parts.get(at..)?, spot))
+    /// Which of these is the same file, reached another way: a settings file
+    /// that is a link into a folder of dotfiles.
+    pub(crate) fn is_really(&self, places: impl Iterator<Item = PathBuf>) -> bool {
+        let Some(own) = self.id else { return false };
+        // Most names that exist are folders, and few of the places are.
+        let mut may_be = places.filter(|place| !own.2 || place.extension().is_none());
+        may_be.any(|place| disk::id(place) == Some(own))
+    }
+
+    fn starts(&self, parts: &[String], spot: &str) -> Option<Fit> {
+        let same = |part: &str, wanted: &str| {
+            part == wanted || self.has_glob && glob_matches(part, wanted)
+        };
+        let mut parts = parts.iter();
+        let mut matched = 0;
+        for wanted in spot.split('/') {
+            match parts.next() {
+                Some(part) if same(part, wanted) => matched += 1,
+                Some(_) => return None,
+                None => return (matched > 0).then_some(Fit::Holds),
+            }
+        }
+        Some(Fit::Inside)
+    }
+
+    /// `src/**/*.json` fits every name there is, so somewhere the word must
+    /// spell part of the name out, and not only how it ends.
+    fn anywhere(&self, parts: &[String], spot: &str) -> Option<Fit> {
+        let says = |part: &String| {
+            let stem = part.rsplit_once('.').map_or("", |(stem, _)| stem);
+            let said = if has_glob(part) && !stem.is_empty() { stem } else { part };
+            said.chars().filter(char::is_ascii_alphanumeric).count() >= 2
+        };
+        let spelled = |at: usize| parts.iter().skip(at).take(spot.split('/').count()).any(says);
+        (0..parts.len()).find_map(|at| self.starts(parts.get(at..)?, spot).filter(|_| spelled(at)))
+    }
 }
 
 /// `$PWD`, `$USER` and the variables that name an agent's folder, filled in

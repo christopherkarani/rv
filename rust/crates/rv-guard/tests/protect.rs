@@ -11,9 +11,10 @@
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rv_core::{CallKind, Config, Host, Judgement, ToolCall};
-use rv_guard::{Around, judge};
+use rv_guard::{Around, judge_in_time};
 use rv_testkit::{Expected, Row};
 
 /// Rows of the acceptance corpora that no longer stop, and why.
@@ -83,7 +84,7 @@ fn around(home: &Path, project: &Path) -> Around {
 
 fn ask(kind: CallKind, home: &Path, cwd: &Path) -> Judgement {
     let call = ToolCall { host: Host::Claude, session: None, cwd: Some(cwd.to_owned()), kind };
-    judge(&call, &around(home, cwd))
+    judge_in_time(&call, &around(home, cwd), Duration::from_secs(60))
 }
 
 fn shell(command: &str) -> Judgement {

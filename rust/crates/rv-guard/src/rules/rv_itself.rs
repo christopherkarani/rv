@@ -12,7 +12,8 @@
 //! what a command starts (`inner`) are worked out here once, and the rules for
 //! key files and for agents' settings use the same answers.
 
-pub(super) mod inner;
+mod disk;
+mod inner;
 mod programs;
 pub(super) mod spots;
 mod stops;
@@ -28,7 +29,7 @@ use rv_shell::Run;
 
 use crate::{Around, judge::Found};
 use spots::{Fit, Name};
-use touch::{How, Touch};
+use touch::{How, Look, Touch};
 
 /// Folders and files of the Swift rv, in the home folder.
 const SWIFT_PLACES: [&str; 7] = [
@@ -56,9 +57,9 @@ const PROGRAMS: [&str; 7] = [
 /// at rv's folder, its binary, or the line that calls it in an agent's
 /// settings. `rv why`, `rv test`, `rv log`, `rv doctor` and `rv undo` run.
 #[must_use]
-pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
+pub(crate) fn on_run(run: &Run, seen: &[Look], around: &Around) -> Vec<Found> {
     let mut found = Vec::new();
-    for (at, inner) in inner::with_inner(run).iter().enumerate() {
+    for (at, Look { run: inner, touches }) in seen.iter().enumerate() {
         if let Some(verb) = verbs::weakens(inner) {
             // Typed as it stands, the person can type it too. Hidden in
             // something else, the agent gets no line to pass on.
@@ -75,9 +76,7 @@ pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
         if stops::stops_rv(inner) {
             found.push(stop("rv:stays-on", "agents can't stop rv", None, &run.line()));
         }
-        let aim =
-            |touch: &Touch| touch.how.changes().then(|| aim(touch, inner, call, around)).flatten();
-        let touches = touch::touches(inner, call, around);
+        let aim = |touch: &Touch| touch.how.changes().then(|| aim(touch, around)).flatten();
         let aims: Vec<Fit> = touches.iter().filter_map(aim).collect();
         if aims.contains(&Fit::Inside) {
             found.push(own_files(&run.line()));
@@ -99,7 +98,7 @@ pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
 /// A write by the agent's own file tool into rv's folder.
 #[must_use]
 pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
-    let name = Name::of_place(&crate::places::of_file(path, call, around));
+    let name = Name::of_place(&crate::places::of_file(path, call, around), around);
     if fits(&name, around) != Some(Fit::Inside) {
         return Vec::new();
     }
@@ -112,16 +111,16 @@ fn own_files(part: &str) -> Found {
 
 /// What a change is aimed at: rv's own files, a folder with them in it, or
 /// neither.
-fn aim(touch: &Touch, run: &Run, call: &ToolCall, around: &Around) -> Option<Fit> {
-    let name = Name::of_word(&touch.text, run, call, around);
+fn aim(touch: &Touch, around: &Around) -> Option<Fit> {
+    let name = &touch.name;
     // A program rv does not know gets rv's own program mostly to start it:
     // `hyperfine '~/.rv2/bin/rv log'`, `lldb ~/.rv2/bin/rv`. One that breaks
     // it is caught by the hook line, which stops everything then.
     let unknown = touch.how == How::Unknown;
-    if unknown && (is_program(&name) || touch.text.contains(' ')) {
+    if unknown && (is_program(name) || touch.text.contains(' ')) {
         return None;
     }
-    fits(&name, around).filter(|fit| {
+    fits(name, around).filter(|fit| {
         // A folder above rv's goes as a whole, and rv's with it.
         *fit == Fit::Inside || (touch.deep && !unknown && touch.how != How::Adds)
     })
@@ -130,9 +129,9 @@ fn aim(touch: &Touch, run: &Run, call: &ToolCall, around: &Around) -> Option<Fit
 fn fits(name: &Name, around: &Around) -> Option<Fit> {
     let best = |a: Option<Fit>, b: Option<Fit>| if a == Some(Fit::Inside) { a } else { b.or(a) };
     let mut fit = name.in_folder(&around.rv_root);
-    fit = best(fit, name.in_home(rv_core::paths::ROOT_NAME, around));
+    fit = best(fit, name.in_home(rv_core::paths::ROOT_NAME));
     for place in SWIFT_PLACES {
-        fit = best(fit, name.in_home(place, around));
+        fit = best(fit, name.in_home(place));
     }
     if is_program(name) { Some(Fit::Inside) } else { fit }
 }

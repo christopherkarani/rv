@@ -84,16 +84,16 @@ pub(super) fn changed(touch: &Touch, run: &Run, call: &ToolCall, around: &Around
     if !touch.how.changes() {
         return None;
     }
-    let name = Name::of_word(&touch.text, run, call, around);
+    let name = &touch.name;
     let whole = touch.deep && matches!(touch.how, How::Removes | How::Writes | How::Marks);
     // An archive may hold any file. `unzip skill.zip -d ~/.claude/skills`
     // goes past the settings, `-d ~/.claude` may go over them.
     let unpacks = matches!(run.program(), "tar" | "bsdtar" | "unzip");
     let is_its_folder = |spot: &str| {
         let folder = spot.rsplit_once('/').map(|(folder, _)| folder);
-        folder.is_some_and(|folder| name.in_home(folder, around) == Some(Fit::Inside))
+        folder.is_some_and(|folder| name.in_home(folder) == Some(Fit::Inside))
     };
-    named(&name, around, |fit, spot, at_home| match fit {
+    named(name, around, |fit, spot, at_home| match fit {
         Fit::Inside => true,
         // A folder above the file goes as a whole, and the file with it.
         // In a project, only when the file is there: `rm -r .vscode` is
@@ -115,26 +115,27 @@ pub(super) fn of(name: &Name, around: &Around) -> Option<Holds> {
 }
 
 fn named(name: &Name, around: &Around, counts: impl Fn(Fit, &str, bool) -> bool) -> Option<Holds> {
-    let at_home = |spot: &str| {
-        name.in_home(spot, around).is_some_and(|fit| counts(fit, spot, true))
-            || name.is_really(&around.home.join(spot))
-    };
-    if HOOK_LINES.iter().chain(&MORE_HOOK_LINES).any(|spot| at_home(spot)) {
+    let at_home = |spot: &str| name.in_home(spot).is_some_and(|fit| counts(fit, spot, true));
+    let hook_lines = || HOOK_LINES.iter().chain(&MORE_HOOK_LINES);
+    let is_really = |spot: &&str| around.home.join(spot);
+    if hook_lines().any(|spot| at_home(spot)) || name.is_really(hook_lines().map(is_really)) {
         return Some(Holds::HookLine);
     }
     let anywhere = |spot: &&str| name.in_any(spot).is_some_and(|fit| counts(fit, spot, false));
     let managed = |spot: &&str| {
         name.in_folder(std::path::Path::new(spot)).is_some_and(|fit| fit == Fit::Inside)
     };
+    let at_homes = || SERVERS_AT_HOME.iter().chain(&[".claude.json", ".mcp.json"]);
     let servers = SERVERS_ANYWHERE.iter().any(anywhere)
-        || SERVERS_AT_HOME.iter().chain(&[".claude.json", ".mcp.json"]).any(|spot| at_home(spot))
+        || at_homes().any(|spot| at_home(spot))
+        || name.is_really(at_homes().map(is_really))
         || MANAGED.iter().any(managed);
     servers.then_some(Holds::Servers)
 }
 
 /// A file that a shell reads when it starts, so that what is in it holds for
 /// every agent started from then on.
-pub(super) fn is_shell_startup(name: &Name, around: &Around) -> bool {
+pub(super) fn is_shell_startup(name: &Name) -> bool {
     const FILES: [&str; 11] = [
         ".zshrc",
         ".zshenv",
@@ -148,7 +149,7 @@ pub(super) fn is_shell_startup(name: &Name, around: &Around) -> bool {
         ".config/fish/conf.d",
         ".config/environment.d",
     ];
-    FILES.iter().any(|spot| name.in_home(spot, around) == Some(Fit::Inside))
+    FILES.iter().any(|spot| name.in_home(spot) == Some(Fit::Inside))
 }
 
 /// A project's own settings file for an agent that has hooks.

@@ -17,34 +17,32 @@ use rv_core::{Hit, RuleId, Severity, ToolCall};
 use rv_shell::Run;
 
 use crate::rules::rv_itself::spots::Name;
-use crate::rules::rv_itself::touch::{How, touches};
-use crate::rules::rv_itself::{inner, words};
+use crate::rules::rv_itself::touch::{How, Look};
+use crate::rules::rv_itself::words;
 use crate::{Around, judge::Found, places};
 use names::Kind;
 
 /// A command that reads, copies, sends or overwrites a key file.
 #[must_use]
-pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
+pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Found> {
     let mut found = Vec::new();
-    for run in inner::with_inner(run) {
-        if asks_the_keyring(&run) {
+    for Look { run, touches } in seen {
+        if asks_the_keyring(run) {
             found.push(stop(
                 "core.secrets:secret-service",
                 "reads a key from your keyring",
                 &run.line(),
             ));
         }
-        for touch in touches(&run, call, around) {
-            let name = Name::of_word(&touch.text, &run, call, around);
+        for touch in touches {
             let there =
-                || places::of_word(&touch.text, &run, call, around).is_some_and(|p| p.exists());
+                || places::of_word(&touch.text, run, call, around).is_some_and(|p| p.exists());
             found.extend(judge(
-                &name,
+                &touch.name,
                 touch.how,
                 touch.deep,
                 there,
                 &touch.text,
-                around,
                 &run.line(),
             ));
         }
@@ -70,9 +68,9 @@ pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
 
 fn file(path: &Path, how: How, call: &ToolCall, around: &Around) -> Vec<Found> {
     let place = places::of_file(path, call, around);
-    let name = Name::of_place(&place);
+    let name = Name::of_place(&place, around);
     let shown = path.display().to_string();
-    judge(&name, how, false, || place.exists(), &shown, around, &shown).into_iter().collect()
+    judge(&name, how, false, || place.exists(), &shown, &shown).into_iter().collect()
 }
 
 fn judge(
@@ -81,14 +79,13 @@ fn judge(
     deep: bool,
     there: impl Fn() -> bool,
     shown: &str,
-    around: &Around,
     part: &str,
 ) -> Option<Found> {
     if how == How::Looks {
         return None;
     }
     // Changes in rv's folders are `rv:own-files`.
-    if how.opens() && own::is_closed(name, deep, around) {
+    if how.opens() && own::is_closed(name, deep) {
         return Some(stop(
             "core.secrets:home-rv-config",
             "opens a file where rv keeps keys or logins",

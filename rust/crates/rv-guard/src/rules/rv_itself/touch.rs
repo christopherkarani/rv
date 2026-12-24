@@ -8,7 +8,8 @@
 use rv_core::ToolCall;
 use rv_shell::{RedirectKind, Run, Word};
 
-use super::{programs, tools};
+use super::spots::Name;
+use super::{inner, programs, tools};
 use crate::Around;
 
 /// What happens to a file.
@@ -45,8 +46,10 @@ impl How {
 }
 
 /// One file or folder a command names.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct Touch {
+    /// Where that is.
+    pub(crate) name: Name,
     /// The name as the program sees it. May hold `*` or `$NAME`.
     pub(crate) text: String,
     /// What happens to it.
@@ -55,16 +58,16 @@ pub(crate) struct Touch {
     pub(crate) deep: bool,
 }
 
-/// Collects touches.
+/// Collects files, as text, with what happens to them.
 #[derive(Default)]
-pub(super) struct Touches(pub(super) Vec<Touch>);
+pub(super) struct Touches(Vec<(String, How, bool)>);
 
 impl Touches {
     pub(super) fn add(&mut self, text: &str, how: How, deep: bool) {
         // `file:///x` and `path/to:tag` aside, a word is a path as it stands.
         let text = text.strip_prefix("file://").unwrap_or(text);
         if !text.is_empty() && text != "-" {
-            self.0.push(Touch { text: text.to_owned(), how, deep });
+            self.0.push((text.to_owned(), how, deep));
         }
     }
 
@@ -77,9 +80,21 @@ impl Touches {
     }
 }
 
-/// Every file a command names, with what happens to it.
+/// A command, or one that it starts, and every file it names.
+#[derive(Debug, Clone)]
+pub(crate) struct Look {
+    pub(crate) run: Run,
+    pub(crate) touches: Vec<Touch>,
+}
+
+/// The command itself first, then everything it starts.
 #[must_use]
-pub(crate) fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch> {
+pub(crate) fn look(run: &Run, call: &ToolCall, around: &Around) -> Vec<Look> {
+    let all = inner::with_inner(run).into_iter();
+    all.map(|run| Look { touches: touches(&run, call, around), run }).collect()
+}
+
+fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch> {
     let mut found = Touches::default();
     for redirect in &run.redirects {
         let how = match redirect.kind {
@@ -97,11 +112,18 @@ pub(crate) fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch>
     if takes_over(run) {
         // `PAGER='python3 x.py' git diff f`: the program named here is not
         // the one that ends up with the file.
-        for touch in found.0.iter_mut().skip(from).filter(|t| t.how != How::Looks) {
-            touch.how = How::Unknown;
+        for (_, how, _) in found.0.iter_mut().skip(from).filter(|(_, how, _)| *how != How::Looks) {
+            *how = How::Unknown;
         }
     }
-    found.0
+    let named = |(text, how, deep): (String, How, bool)| Touch {
+        name: Name::of_word(&text, run, call, around),
+        text,
+        how,
+        deep,
+    };
+    // No rule minds a look at a name.
+    found.0.into_iter().filter(|(_, how, _)| *how != How::Looks).map(named).collect()
 }
 
 /// The patches a command applies, when they are written out in it.

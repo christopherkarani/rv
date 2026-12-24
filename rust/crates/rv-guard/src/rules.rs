@@ -19,9 +19,10 @@ use crate::{Around, judge::Found};
 
 /// Every rule for one shell command, in the order they are asked.
 pub(crate) fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
-    let mut found = rv_itself::on_run(run, call, around);
-    found.extend(key_files::on_run(run, call, around));
-    found.extend(agent_settings::on_run(run, call, around));
+    let seen = rv_itself::touch::look(run, call, around);
+    let mut found = rv_itself::on_run(run, &seen, around);
+    found.extend(key_files::on_run(&seen, call, around));
+    found.extend(agent_settings::on_run(run, &seen, call, around));
     found.extend(git::on_run(run, call, around));
     found.extend(homes::on_run(run, call, around));
     found

@@ -18,19 +18,19 @@ use rv_core::{Hit, RuleId, Severity, ToolCall};
 use rv_shell::Run;
 
 use crate::rules::rv_itself::spots::Name;
-use crate::rules::rv_itself::{inner, touch};
+use crate::rules::rv_itself::touch::{Look, Touch};
 use crate::{Around, judge::Found, places};
 use files::Holds;
 
 /// `claude --dangerously-skip-permissions`, `codex --yolo`, and commands
 /// that write an agent's MCP or hook settings.
 #[must_use]
-pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
+pub(crate) fn on_run(run: &Run, seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Found> {
     let part = run.line();
-    for inner in inner::with_inner(run) {
-        let found = on_agent(&inner, call, around, &part)
-            .or_else(|| on_file(&inner, call, around, &part))
-            .or_else(|| for_all(&inner, call, around, &part));
+    for Look { run: inner, touches } in seen {
+        let found = on_agent(inner, call, around, &part)
+            .or_else(|| on_file(inner, touches, call, around, &part))
+            .or_else(|| for_all(inner, touches, &part));
         if let Some(found) = found {
             return vec![found];
         }
@@ -41,7 +41,7 @@ pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
 /// A write by the agent's own file tool.
 #[must_use]
 pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
-    let name = Name::of_place(&places::of_file(path, call, around));
+    let name = Name::of_place(&places::of_file(path, call, around), around);
     let part = path.display().to_string();
     files::of(&name, around).map(|holds| changes(holds, &part)).into_iter().collect()
 }
@@ -49,14 +49,14 @@ pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
 /// What the agent's own file tool puts into a file, where that decides.
 #[must_use]
 pub fn on_new_text(path: &Path, text: &str, call: &ToolCall, around: &Around) -> Vec<Found> {
-    let name = Name::of_place(&places::of_file(path, call, around));
+    let name = Name::of_place(&places::of_file(path, call, around), around);
     // The name alone may be put in front of a `true` that is there already.
     let ends_in_name = text.trim_end_matches(['"', '\'']).ends_with("disableAllHooks");
     let part = path.display().to_string();
     if files::is_project_settings(&name) && (files::switches_hooks_off(text) || ends_in_name) {
         return vec![hooks_off(&part)];
     }
-    let startup = files::is_shell_startup(&name, around);
+    let startup = files::is_shell_startup(&name);
     let variable = startup.then(|| agents::sets_for_all(text)).flatten();
     variable.map(|variable| for_later(variable, &part)).into_iter().collect()
 }
@@ -68,8 +68,13 @@ pub fn turns_hooks_off(text: &str) -> bool {
     files::switches_hooks_off(text)
 }
 
-fn on_file(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Found> {
-    let touches = touch::touches(run, call, around);
+fn on_file(
+    run: &Run,
+    touches: &[Touch],
+    call: &ToolCall,
+    around: &Around,
+    part: &str,
+) -> Option<Found> {
     let changed = touches.iter().find_map(|touch| files::changed(touch, run, call, around));
     if let Some(holds) = changed {
         return Some(changes(holds, part));
@@ -77,9 +82,7 @@ fn on_file(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Fo
     // What is written is in the command itself: `echo '{"disableAllHooks":
     // true}' > …`, `jq '.disableAllHooks = true' …`.
     let writes = touches.iter().any(|touch| touch.how.changes());
-    let project = touches
-        .iter()
-        .any(|touch| files::is_project_settings(&Name::of_word(&touch.text, run, call, around)));
+    let project = touches.iter().any(|touch| files::is_project_settings(&touch.name));
     let says = |text: &str| {
         text.contains("disableAllHooks") && files::switches_hooks_off(text)
             || project && files::switches_hooks_off(text)
@@ -91,17 +94,15 @@ fn on_file(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Fo
 
 /// `echo 'export CODEX_HOME=/tmp/x' >> ~/.zshrc`, `launchctl setenv
 /// SHELLOPTS noexec`: every agent started from then on goes without rv.
-fn for_all(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Found> {
+fn for_all(run: &Run, touches: &[Touch], part: &str) -> Option<Found> {
     let words = run.args().iter().map(|word| word.text.as_str());
     let variable = if run.program() == "launchctl" {
         let line = words.collect::<Vec<_>>().join(" ");
         line.strip_prefix("setenv ").and_then(|rest| agents::sets_for_all(&format!("set {rest}")))
     } else {
-        let is_startup = |touch: &touch::Touch| {
-            let name = Name::of_word(&touch.text, run, call, around);
-            touch.how.changes() && files::is_shell_startup(&name, around)
-        };
-        if !touch::touches(run, call, around).iter().any(is_startup) {
+        let is_startup =
+            |touch: &Touch| touch.how.changes() && files::is_shell_startup(&touch.name);
+        if !touches.iter().any(is_startup) {
             return None;
         }
         words.chain(run.fed.as_deref()).find_map(agents::sets_for_all)
@@ -135,15 +136,16 @@ fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<F
                     .contains(&place)
             })
         };
-        run.assigns.iter().any(|(name, value)| {
+        let moves = |(name, value): &&(String, rv_shell::Word)| {
             agents::moves_settings(started.tool, name)
                 && !home(&value.text)
                 && !matches!(value.text.as_str(), "0" | "")
-        })
+        };
+        run.assigns.iter().find(moves).map(|(name, _)| name.clone())
     };
     let option = || {
         let option = started.leaves_rv_out(read).map(str::to_owned);
-        option.or_else(|| moved().then(|| "other settings".to_owned()))
+        option.or_else(moved)
     };
     if !started.only_asks()
         && let Some(option) = option()
