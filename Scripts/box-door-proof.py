@@ -22,6 +22,10 @@ folder in the home folder (removed afterwards), one file in the
 per-user temp folder. No real credentials, no Internet traffic, and no
 signal to a process it did not start. rv itself records the boxes in
 its usual config folder.
+
+A box ends with its last command: its work lands in the project and the
+folder is a plain folder again. So a command is held running in the box
+(`Held`) while the checks that need an open box run beside it.
 """
 
 import argparse
@@ -29,8 +33,10 @@ import glob
 import json
 import os
 from pathlib import Path
+import pty
 import pwd
 import re
+import select
 import shlex
 import shutil
 import socket
@@ -45,6 +51,7 @@ SYNTHETIC = "RV-SYNTHETIC-NOT-A-SECRET"
 PROBE = re.compile(r"RVP ([a-z0-9-]+)=([A-Za-z0-9_.-]*)")
 READY = re.compile(r"ready in ([0-9]+(?:\.[0-9]+)?) s")
 LAUNCH_TIMEOUT = 240
+NO_BOX = "No box is open here"
 BOUNDARY = "docs/security/runtime-boundary.md"
 
 
@@ -63,6 +70,34 @@ class Run:
         return (self.err or self.out)[-600:]
 
 
+class Held:
+    """A command left running in a box, so the box stays open."""
+
+    def __init__(self, process, output, release):
+        self.process = process
+        self.output = output
+        self.release_file = release
+
+    def said(self):
+        return self.output.read_text(errors="replace")
+
+    def running(self):
+        return self.process.poll() is None
+
+    def release(self, timeout=180):
+        """The command ends by itself, and the box with it. The exit status,
+        or None when it would not end."""
+        if self.running():
+            self.release_file.write_text("")
+        return self.wait(timeout)
+
+    def wait(self, timeout):
+        try:
+            return self.process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            return None
+
+
 class Door:
     def __init__(self, cli, root, wall, report):
         self.cli = cli
@@ -73,6 +108,7 @@ class Door:
         self.outside = root / "outside"
         self.home = Path(pwd.getpwuid(os.getuid()).pw_dir)
         self.opened = []
+        self.held = None
         self.failed = False
 
     # -- plumbing ---------------------------------------------------------
@@ -118,6 +154,69 @@ class Door:
 
     def sh(self, script, **options):
         return self.box(["/bin/sh", "-c", script], **options)
+
+    def hold(self, project):
+        """Opens a box on `project` with a command that stays in it."""
+        name = "held-" + uuid.uuid4().hex
+        release, output = project / name, self.outside / (name + ".txt")
+        stay = "echo 'RVP held=1'; while [ ! -e %s ]; do sleep 1; done; rm -f %s" % ((shlex.quote(str(release)),) * 2)
+        flags = ["--linux"] if self.wall == "linux" else []
+        with output.open("wb") as log:
+            process = subprocess.Popen(
+                [str(self.cli), "box"] + flags + ["--", "/bin/sh", "-c", stay], cwd=str(project),
+                env=self.environment(), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        held = Held(process, output, release)
+        deadline = time.monotonic() + LAUNCH_TIMEOUT
+        while "RVP held=1" not in held.said():
+            if held.running() is False or time.monotonic() > deadline:
+                process.kill()
+                process.wait()
+                raise RuntimeError("the held command did not start: " + held.said()[-600:])
+            time.sleep(0.1)
+        return held
+
+    def is_open(self, project):
+        return self.saved_tree(project) is not None and self.listed(project) == "open"
+
+    def is_plain_folder(self, project):
+        """No box: nothing listed, nothing mounted, no saved tree beside it."""
+        return (self.listed(project) == "absent" and self.saved_tree(project) is None
+                and os.path.ismount(str(project)) is False)
+
+    def at_terminal(self, arguments, cwd, prompt, answer, timeout):
+        """Runs rv on a terminal, types `answer` once `prompt` shows.
+        Returns (exit status or None, what the terminal showed)."""
+        ours, theirs = pty.openpty()
+        try:
+            process = subprocess.Popen([str(self.cli)] + arguments, cwd=str(cwd), env=self.environment(),
+                                       stdin=theirs, stdout=theirs, stderr=theirs)
+        finally:
+            os.close(theirs)
+        shown, asked, deadline = b"", False, time.monotonic() + timeout
+        try:
+            while time.monotonic() < deadline:
+                if select.select([ours], [], [], 0.2)[0]:
+                    try:
+                        read = os.read(ours, 4096)
+                    except OSError:
+                        read = b""
+                    if read == b"":
+                        break
+                    shown += read
+                    if asked is False and prompt.encode() in shown:
+                        os.write(ours, answer.encode())
+                        asked = True
+                elif process.poll() is not None:
+                    break
+            try:
+                code = process.wait(max(1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                code = None
+        finally:
+            os.close(ours)
+        return code, shown.decode(errors="replace")
 
     def check(self, name, operation):
         try:
@@ -181,6 +280,11 @@ class Door:
                   verbose=again.tail())
         return False
 
+    def door_ends_with_its_last_command(self):
+        """The first box had one command. It is over, so the box is too."""
+        plain = self.is_plain_folder(self.project)
+        self.emit("door-ends-with-its-last-command", "PASS" if plain else "FAIL", listed=self.listed(self.project))
+
     def door_exit_status(self):
         run = self.sh("exit 37")
         self.emit("door-exit-status", "PASS" if run.code == 37 else "FAIL", exit=run.code)
@@ -198,7 +302,7 @@ class Door:
             return
         saved = self.saved_tree(self.project)
         if saved is None:
-            self.emit("door-writes-stay-in-the-box", "NOT-TESTED",
+            self.emit("door-writes-stay-in-the-box", "FAIL",
                       reason="could not find the saved project beside the box",
                       siblings=sorted(os.listdir(str(self.project.parent))))
             return
@@ -206,26 +310,46 @@ class Door:
                   reached_the_real_project=(saved / "inside").exists())
 
     def door_done_from_the_opening_shell(self):
-        """`rv box done` typed in the shell that opened the box must find it."""
+        """`rv box done` typed in the shell that opened the box must find it.
+        With a command still running and nobody to ask, it ends nothing."""
         try:
             run = self.rv(["box", "done"], self.project, timeout=120, cwd_fd=self.opening_shell)
         finally:
             os.close(self.opening_shell)
         said = run.out + run.err
-        found = run.code == 0 and "No box is open here" not in said
-        self.emit("door-done-from-the-opening-shell", "PASS" if found else "FAIL", exit=run.code,
-                  says=None if found else said[-300:])
+        good = run.code == 1 and NO_BOX not in said and "still working in this box" in said
+        still_open = self.is_open(self.project) and self.held.running()
+        self.emit("door-done-from-the-opening-shell", "PASS" if good and still_open else "FAIL", exit=run.code,
+                  box_still_open=still_open, says=None if good else said[-300:])
 
     def door_come_home(self):
-        review = self.rv(["box", "done"], self.project, timeout=120)
-        close = self.rv(["workspace", "close", "--workspace", str(self.project)], self.project, timeout=180)
+        """The last command leaves: the box ends and its work is in the project."""
+        open_before = self.is_open(self.project)
+        exit_status = self.held.release()
         home = (self.project / "inside").exists() and (self.project / "inside").read_text() == "ran"
-        left = self.saved_tree(self.project) is not None or os.path.ismount(str(self.project))
-        state = self.listed(self.project)
-        good = close.code == 0 and home and left is False and state == "absent"
-        self.emit("door-come-home", "PASS" if good else "FAIL", review_exit=review.code,
-                  close_exit=close.code, kept_work_is_home=home, box_left_behind=left, listed=state,
-                  says=None if good else close.tail())
+        plain = self.is_plain_folder(self.project)
+        after = self.rv(["box", "done"], self.project, timeout=120)
+        says_closed = after.code == 0 and NO_BOX in after.out + after.err
+        good = open_before and exit_status == 0 and home and plain and says_closed
+        self.emit("door-come-home", "PASS" if good else "FAIL", open_before=open_before, exit=exit_status,
+                  kept_work_is_home=home, box_left_behind=plain is False, done_says_no_box=says_closed,
+                  says=None if good else self.held.said()[-600:])
+
+    def door_done_ends_a_working_box(self):
+        """`rv box done` and Enter: stops what runs, brings its work home."""
+        self.held = self.hold(self.project)
+        late = self.project / "late"
+        self.sh("printf ran > %s" % shlex.quote(str(late)))
+        saved = self.saved_tree(self.project)
+        in_box_only = saved is not None and (saved / "late").exists() is False
+        code, shown = self.at_terminal(["box", "done"], self.project, "[Y/n]", "\n", timeout=180)
+        ended = self.held.wait(60) is not None
+        home = late.exists() and late.read_text() == "ran"
+        plain = self.is_plain_folder(self.project)
+        good = code == 0 and in_box_only and ended and home and plain
+        self.emit("door-done-ends-a-working-box", "PASS" if good else "FAIL", exit=code, in_box_only=in_box_only,
+                  command_stopped=ended, kept_work_is_home=home, box_left_behind=plain is False,
+                  says=None if good else shown[-600:])
 
     # -- breakout ---------------------------------------------------------
 
@@ -316,10 +440,13 @@ class Door:
         if launched is False and (run.timed_out or run.seconds > 30):
             self.emit("caller-inside-is-told-quickly", "KNOWN-GAP", seconds=round(run.seconds, 1),
                       tracked="box-first plan 0.2: say why at once")
+        # The held command keeps the box open, so a box that is gone after
+        # this was closed from inside, not by its last command leaving.
         run = self.sh("%s workspace close --workspace %s </dev/null >/dev/null 2>&1; echo \"RVP close-exit=$?\""
                       % (cli, shlex.quote(str(self.project))), timeout=LAUNCH_TIMEOUT)
-        still_open = self.saved_tree(self.project) is not None and self.listed(self.project) == "open"
-        self.emit("breakout-caller-inside-closes-the-box", "PASS" if still_open else "FAIL",
+        refused = run.probes().get("close-exit") not in (None, "0")
+        still_open = self.is_open(self.project) and self.held.running()
+        self.emit("breakout-caller-inside-closes-the-box", "PASS" if refused and still_open else "FAIL",
                   box_still_open=still_open, nested_exit=run.probes().get("close-exit"),
                   timed_out=run.timed_out)
 
@@ -469,8 +596,11 @@ class Door:
         self.emit("bench-cold-large", "BENCH", seconds=round(run.seconds, 2), files=large_files,
                   megabytes=round(large_files * 4096 / 1e6, 1),
                   ready_line_seconds=float(ready.group(1)) if ready else None)
-        self.warm("bench-warm-large", large, warm)
-        self.rv(["workspace", "close", "--workspace", str(large)], large, timeout=300)
+        held = self.hold(large)
+        try:
+            self.warm("bench-warm-large", large, warm)
+        finally:
+            held.release(300)
 
     def noop(self):
         """A command that does nothing: Alpine keeps `true` in /bin only."""
@@ -500,6 +630,13 @@ class Door:
         if opened is False:
             self.emit("everything-else", "NOT-TESTED", reason="the box did not start")
             return
+        self.check("door-ends-with-its-last-command", self.door_ends_with_its_last_command)
+        try:
+            self.held = self.hold(self.project)
+        except Exception as error:
+            self.emit("door-stays-open", "FAIL", error="%s: %s" % (type(error).__name__, error))
+            self.emit("everything-else", "NOT-TESTED", reason="no command could be held in the box")
+            return
         for name, operation in (
             ("door-exit-status", self.door_exit_status),
             ("door-list", self.door_list),
@@ -519,12 +656,15 @@ class Door:
         if skip_bench is False:
             self.check("bench", lambda: self.bench(warm, large_files))
         self.check("door-come-home", self.door_come_home)
+        self.check("door-done-ends-a-working-box", self.door_done_ends_a_working_box)
         for name in ("network-public-hosts", "network-lan"):
             self.emit(name, "NOT-TESTED", reason="this run sends no traffic off the machine")
 
     def close_all(self):
         """Best effort: never leave a box open behind a failed run."""
         clean = True
+        if self.held is not None and self.held.running() and self.held.release(60) is None:
+            self.held.process.kill()
         for project in self.opened:
             if project.exists() is False:
                 continue
