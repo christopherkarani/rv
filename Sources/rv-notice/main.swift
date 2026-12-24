@@ -16,7 +16,9 @@ let giveUpSeconds: TimeInterval = 120
 
 /// Shows the question without ever becoming the active app, so what the
 /// person is typing elsewhere still goes where it was going. That is why it
-/// doesn't use `NSAlert.runModal()`, which activates.
+/// doesn't use `NSAlert.runModal()`, which activates, and
+/// why its policy is `.prohibited`: macOS activates an `.accessory` app as it
+/// launches when the app in front started it.
 @MainActor
 final class Question: NSObject {
     private let alert = NSAlert()
@@ -32,7 +34,7 @@ final class Question: NSObject {
     /// Prints the answer and exits; never returns.
     func run() -> Never {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.prohibited)
         alert.layout()
         // Layout gives the first button Return. No key answers this.
         for button in alert.buttons { button.keyEquivalent = "" }
@@ -42,6 +44,8 @@ final class Question: NSObject {
         window.level = .modalPanel
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // AppKit would otherwise focus a button, and nil doesn't stick.
+        window.initialFirstResponder = window.contentView
         window.center()
         window.orderFrontRegardless()
         perform(#selector(giveUp), with: nil, afterDelay: giveUpSeconds, inModes: [.common])
