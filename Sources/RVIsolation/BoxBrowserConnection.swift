@@ -1,4 +1,5 @@
 import Foundation
+import RVIsolationCore
 import Synchronization
 #if canImport(Darwin)
 import Darwin
@@ -99,20 +100,27 @@ struct BoxBrowserRequests {
 /// become another file's.
 final class BoxBrowserConnection: Sendable {
     /// Nil once closed.
-    private struct Line {
-        var file: FileHandle?
+    private struct Line: ~Copyable {
+        var file: OwnedDescriptor?
+        private var raw: Int32? {
+            switch file {
+            case .some(let file): file.raw
+            case .none: nil
+            }
+        }
 
-        mutating func write(_ data: Data) -> Bool {
-            guard let file else { return false }
-            do { try file.write(contentsOf: data) } catch { return false }
+        init(file: consuming OwnedDescriptor) { self.file = consume file }
+
+        func write(_ data: Data) -> Bool {
+            guard let raw else { return false }
+            do { try FileHandle(fileDescriptor: raw, closeOnDealloc: false).write(contentsOf: data) } catch { return false }
             return true
         }
 
-        func end() { if let file { _ = shutdown(file.fileDescriptor, Int32(SHUT_RDWR)) } }
+        func end() { if let raw { _ = shutdown(raw, Int32(SHUT_RDWR)) } }
 
         mutating func close() {
             end()
-            if let file { _ = closeDescriptor(file.fileDescriptor) }
             file = nil
         }
     }
@@ -120,9 +128,9 @@ final class BoxBrowserConnection: Sendable {
     private let line: Mutex<Line>
     let fd: Int32
 
-    private init(_ fd: Int32) {
-        self.fd = fd
-        line = Mutex(Line(file: FileHandle(fileDescriptor: fd, closeOnDealloc: false)))
+    private init(_ file: consuming OwnedDescriptor) {
+        fd = file.raw
+        line = Mutex(Line(file: file))
     }
 
     /// The next connection; nil once the listener is shut.
@@ -130,12 +138,12 @@ final class BoxBrowserConnection: Sendable {
         while true {
             let fd = accept(listener, nil, nil)
             if fd < 0, errno == EINTR || errno == ECONNABORTED { continue }
-            guard fd >= 0 else { return nil }
+            guard let file = OwnedDescriptor(fd) else { return nil }
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
             // A page that stops reading loses its screen; it never holds up the box.
             var timeout = timeval(tv_sec: 2, tv_usec: 0)
             _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            return BoxBrowserConnection(fd)
+            return BoxBrowserConnection(file)
         }
     }
 
@@ -176,6 +184,3 @@ final class BoxBrowserConnection: Sendable {
     /// For the reading thread alone.
     func close() { line.withLock { $0.close() } }
 }
-
-/// `close(2)`, by a name no method here hides.
-private func closeDescriptor(_ fd: Int32) -> Int32 { close(fd) }

@@ -1100,7 +1100,6 @@ enum HelpCatalog {
         ]
     )
 
-
     static let login = HelpViewModel(
         title: "",
         blurb: "",

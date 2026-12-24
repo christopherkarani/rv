@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVIsolationCore
 import Synchronization
 #if canImport(Darwin)
 import Darwin
@@ -112,7 +113,8 @@ package final class BoxBrowserWindow: Sendable {
     // MARK: Serving
 
     private func accept() {
-        while let connection = BoxBrowserConnection.next(on: listener) {
+        guard let listening = OwnedDescriptor(listener) else { return }
+        while let connection = BoxBrowserConnection.next(on: listening.raw) {
             guard state.withLock({ $0.takesConnection() }) else {
                 connection.close()
                 continue
@@ -124,7 +126,7 @@ package final class BoxBrowserWindow: Sendable {
                 state.withLock { $0.connections -= 1 }
             }
         }
-        _ = closeListener(listener)
+        _ = listening.close()
     }
 
     /// Answers one request; false when the connection is done.
@@ -207,6 +209,3 @@ enum BoxBrowserWindowRules {
         return zip(a, b).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
     }
 }
-
-/// `close(2)`, by a name no method here hides.
-private func closeListener(_ fd: Int32) -> Int32 { close(fd) }

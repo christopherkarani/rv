@@ -590,8 +590,7 @@ func spawnSeatbeltProcessBody(
             boxHolderHelper = helper
         }
         if guestKind == .linux, let seat = microVMBoxSeat(profile: microVM, command: request.command),
-            let agent = BoxAgentLaunchStaging.agent(
-                executable: request.command.executable, arguments: request.command.arguments)
+            let agent = BoxAgentLaunchStaging.agent(executable: request.command.executable, arguments: request.command.arguments)
         {
             let layout = BoxProjectVMLayout(
                 stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind), project: seat.id)
