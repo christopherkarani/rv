@@ -25,6 +25,8 @@ struct CommandLossesTests {
         ("sudo rm ~/notes.txt", ["/home/me/notes.txt"]),
         ("rsync -a --delete empty/ src/", ["/repo/src"]),
         ("tar --remove-files -cf a.tar src docs", ["/repo/src", "/repo/docs"]),
+        ("tar cf a.tar --remove-files --add-file=src", ["/repo/src"]),
+        ("tar cf a.tar src -C sub x -C deep y --remove-f", ["/repo/src", "/repo/sub/x", "/repo/sub/deep/y"]),
         ("rm \"my notes.txt\"", ["/repo/my notes.txt"]),
         ("rm my\\ notes.txt", ["/repo/my notes.txt"]),
         ("rm -f src/{main,util}.py", ["/repo/src/main.py", "/repo/src/util.py"]),
@@ -181,5 +183,15 @@ struct CommandLossesTests {
     @Test("a secret file is named as one")
     func secret() throws {
         #expect(try read("rm .env").deleted.first?.protectedMatch != nil)
+    }
+
+    @Test("each eval inside another is read once, and its delete still found")
+    func nestedEvals() throws {
+        var command = "rm a.txt"
+        for _ in 0..<12 { command = "eval $(\(command))" }
+        let segments = segmentsRun(by: ShellCommand(rawValue: command), in: .empty)
+        // Read twice per level, these are many thousands.
+        #expect(segments.count < 1_000, "\(segments.count)")
+        #expect(segments.contains { $0.words == ["rm", "a.txt"] })
     }
 }
