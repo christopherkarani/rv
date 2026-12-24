@@ -310,7 +310,9 @@ struct LoosenProposalServiceTests {
 
     /// Rows carry full commands and paths: only rvd's own user reads them.
     @Test func anotherUserCannotFileListOrDecide() async throws {
-        let fixture = try Self.fixture(applier: Applied().applier)
+        let applied = Applied()
+        let fixture = try Self.fixture(applier: applied.applier)
+        let item = try await Self.propose(fixture.runtime)
         let id = UUID()
         let stranger = AuthenticatedRequestContext.captured(
             peer: .socketPeer(processID: 99, effectiveUserID: UInt32(geteuid()) &+ 1, connectionID: id), connectionID: id)
@@ -319,6 +321,15 @@ struct LoosenProposalServiceTests {
         let filed = await Self.call(fixture.runtime, .proposeLoosen(ProposeLoosenParams(
             change: Self.change, from: nil, cwd: nil, clientSemver: ProtocolVersion.serviceSemver)), context: stranger)
         #expect(filed == .error(.authorizationDenied))
+        // Even with the owner's password.
+        for decision in [DecideProposalParams.Decision.approve, .reject] {
+            let decided = await Self.call(fixture.runtime, .decideProposal(DecideProposalParams(
+                id: item.id, contentHash: item.contentHash, decision: decision, proof: OwnerProof(password: "secret"),
+                clientSemver: ProtocolVersion.serviceSemver)), context: stranger)
+            #expect(decided == .error(.authorizationDenied))
+        }
+        #expect(applied.count == 0)
+        #expect(try fixture.store.list(now: Date()).all.map(\.status) == [.pending])
     }
 
     /// Another user's process never raises the owner's prompt, either for
@@ -355,12 +366,17 @@ struct LoosenProposalServiceTests {
 
     @Test func anUnauthenticatedCallerCannotFileListOrDecide() async throws {
         let fixture = try Self.fixture()
+        let item = try await Self.propose(fixture.runtime)
         let filed = await Self.call(fixture.runtime, .proposeLoosen(ProposeLoosenParams(
             change: Self.change, from: nil, cwd: nil, clientSemver: ProtocolVersion.serviceSemver)),
             context: .unauthenticated)
         #expect(filed == .error(.authorizationDenied))
         let listed = await Self.call(fixture.runtime, .listProposals(ListProposalsParams()), context: .unauthenticated)
         #expect(listed == .error(.authorizationDenied))
+        let decided = await Self.call(fixture.runtime, .decideProposal(DecideProposalParams(
+            id: item.id, contentHash: item.contentHash, decision: .approve, proof: OwnerProof(password: "secret"),
+            clientSemver: ProtocolVersion.serviceSemver)), context: .unauthenticated)
+        #expect(decided == .error(.authorizationDenied))
     }
 
     @Test func aMalformedChangeIsRefusedBeforeAnythingIsStored() async throws {
