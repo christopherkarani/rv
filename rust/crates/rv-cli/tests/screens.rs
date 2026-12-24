@@ -97,7 +97,7 @@ fn why_explains_a_stop_and_a_run() {
          \n\
          \u{20} Part    git reset --hard\n\
          \u{20} Rule    core.git:reset-hard\n\
-         \u{20} You     Nothing to do. Once it runs, nothing brings it back\n\
+         \u{20} You     Meant it? Run it yourself, in your terminal\n\
          \u{20} Agent   Claude, just now\n\
          \u{20} Folder  ~/shop\n\
          \n\

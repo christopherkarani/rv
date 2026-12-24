@@ -970,3 +970,7 @@ cat > x.sed <<'EOF'
 w /etc/hosts
 EOF
 sed -f x.sed notes.txt
+%%
+docker run --rm -v ~/.aws:/root/.aws x
+%%
+scp ~/.ssh/config host:/tmp/

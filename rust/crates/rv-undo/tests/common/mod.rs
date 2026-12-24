@@ -15,7 +15,7 @@ use std::process::{Command, Output};
 
 use jiff::Timestamp;
 use rv_core::{Host, new_id};
-use rv_undo::{Budget, Copy, Keeper, Loss, PutBack, losses};
+use rv_undo::{Budget, Copy, Folders, Keeper, Loss, PutBack, losses};
 
 pub struct World {
     folder: tempfile::TempDir,
@@ -120,7 +120,8 @@ impl World {
 
     pub fn losses(&self, folder: &Path, command: &str) -> Vec<Loss> {
         let reading = rv_shell::read(command, &rv_shell::Limits::default());
-        losses(&reading, folder, &self.home)
+        let known = Folders { start: folder, home: &self.home, project: Some(&self.project) };
+        losses(&reading, &known)
     }
 
     /// Keeps what a command would take away, without running it.

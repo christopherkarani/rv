@@ -34,7 +34,7 @@ fn as_screen(judgement: &Judgement) {
         return;
     };
     look::stopped(&format!("Stopped · {}", stop.reason));
-    look::detail(&stop.excerpt);
+    look::detail(&look::plain(&stop.excerpt));
     if let Some(rule) = &stop.rule {
         look::detail(rule.as_str());
     }

@@ -4,11 +4,13 @@
 
 use std::path::{Path, PathBuf};
 
-use rv_undo::{List, Loss, Target, Unknown, losses};
+use rv_undo::{Folders, List, Loss, Target, Unknown, losses};
 
 fn read(command: &str) -> Vec<Loss> {
     let reading = rv_shell::read(command, &rv_shell::Limits::default());
-    losses(&reading, Path::new("/repo"), Path::new("/home/me"))
+    let start = Path::new("/repo");
+    let known = Folders { start, home: Path::new("/home/me"), project: Some(start) };
+    losses(&reading, &known)
 }
 
 /// Resolves `..` and a last `/`, as the disk will.
@@ -56,6 +58,10 @@ fn deleted_files_are_named() {
         ("bash -c 'rm -r src && echo ok'", &["/repo/src"]),
         ("sudo rm ~/notes.txt", &["/home/me/notes.txt"]),
         ("rm \"$HOME/notes.txt\" $PWD/x", &["/home/me/notes.txt", "/repo/x"]),
+        ("cd sub && rm \"$PWD/b.txt\"", &["/repo/sub/b.txt"]),
+        ("cd sub && rm -r $(git rev-parse --show-toplevel)/src", &["/repo/src"]),
+        ("cd \"$(git rev-parse --show-toplevel)\" && rm notes.txt", &["/repo/notes.txt"]),
+        ("cd $HOME/x && rm notes.txt", &["/home/me/x/notes.txt"]),
         ("rsync -a --delete empty/ src/", &["/repo/src"]),
         ("tar --remove-files -cf a.tar src docs", &["/repo/src", "/repo/docs"]),
         ("rm \"my notes.txt\"", &["/repo/my notes.txt"]),
@@ -198,6 +204,7 @@ fn what_keeps_its_content_is_no_loss() {
         "git tag v1",
         "cargo test > /dev/null",
         "ssh host 'rm -rf src'",
+        "docker exec app rm -rf src",
         "rm -rf . ..",
         "git commit --amend -m x",
         "git push --force",
@@ -290,6 +297,7 @@ fn work_that_git_throws_away_is_found() {
         ("git checkout a.txt", "/repo", &["a.txt"], Target::Staged),
         ("git checkout other -- src", "/repo", &["src"], Target::Revision("other".into())),
         ("git restore a.txt b.txt", "/repo", &["a.txt", "b.txt"], Target::Staged),
+        ("git restore \"$PWD/a.txt\"", "/repo", &["/repo/a.txt"], Target::Staged),
         ("git restore -s HEAD~2 .", "/repo", &["."], Target::Revision("HEAD~2".into())),
     ] {
         let found = read(command);

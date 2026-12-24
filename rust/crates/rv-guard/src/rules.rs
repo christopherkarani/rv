@@ -20,11 +20,17 @@ use crate::{Around, judge::Found};
 
 /// Every rule for one shell command, in the order they are asked.
 pub(crate) fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
-    let mut found = rv_itself::on_run(run, call, around);
-    found.extend(key_files::on_run(run, call, around));
-    found.extend(agent_settings::on_run(run, call, around));
+    let seen = rv_itself::touch::look(run, call, around);
+    // The first stop is the one a person reads. rv's folder is in the home
+    // folder, and `rm -rf ~` is about more than rv.
+    let (mut found, homes): (Vec<Found>, Vec<Found>) = homes::on_run(run, call, around)
+        .into_iter()
+        .partition(|one| one.hit.rule.as_str() == homes::DELETES_HOME);
+    found.extend(rv_itself::on_run(run, &seen, around));
+    found.extend(key_files::on_run(&seen, call, around));
+    found.extend(agent_settings::on_run(run, &seen, call, around));
     found.extend(git::on_run(run, call, around));
-    found.extend(homes::on_run(run, call, around));
+    found.extend(homes);
     found
 }
 

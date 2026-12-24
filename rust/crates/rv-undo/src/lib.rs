@@ -34,7 +34,7 @@ use rv_core::Host;
 use serde::{Deserialize, Serialize};
 
 pub use keeper::Keeper;
-pub use losses::losses;
+pub use losses::{Folders, losses};
 
 /// Something a command would take away.
 ///

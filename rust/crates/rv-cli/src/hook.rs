@@ -16,9 +16,10 @@ use std::time::{Duration, Instant, SystemTime};
 use jiff::Timestamp;
 use rv_core::{CallKind, Config, Host, Judgement, Paths, Severity, Stop, ToolCall, Verdict};
 use rv_guard::{Around, DEADLINE, judge_in_time};
+use rv_hooks::wiring::is_proof;
 use rv_hooks::{Codec, Reply, Request, codec};
 use rv_log::{Entry, Event, Log, new_id};
-use rv_undo::{Budget, Keeper, losses};
+use rv_undo::{Budget, Folders, Keeper, losses};
 
 /// More than any agent sends for a command the guard would read. The rest is
 /// left unread, the JSON does not parse, and the call is stopped.
@@ -92,7 +93,7 @@ fn judged(codec: &dyn Codec, call: &ToolCall) -> Reply {
     let start = Instant::now();
     let judgement = judge_in_time(call, &around, DEADLINE);
     let micros = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-    if let Some(paths) = &paths {
+    if let Some(paths) = paths.as_ref().filter(|_| !is_proof(call)) {
         // A fault in keeping a copy or writing the log must not lose the
         // answer: without one, the agent runs the command.
         let _ = catch_unwind(AssertUnwindSafe(|| record(call, &judgement, micros, paths)));
@@ -126,7 +127,7 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
         CallKind::Shell(text) => ("shell", shown(text)),
         // A file's name can hold a key too.
         CallKind::Read(path) => ("read", shown(&path.display().to_string())),
-        CallKind::Write(paths) => {
+        CallKind::Write(paths) | CallKind::WriteText { paths, .. } => {
             let all: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
             ("write", shown(&all.join(" ")))
         }
@@ -176,7 +177,9 @@ fn keep(call: &ToolCall, id: &str, shown: &str, paths: &Paths) -> Option<String>
     let CallKind::Shell(text) = &call.kind else { return None };
     let start = call.cwd.as_deref()?;
     let reading = rv_shell::read(text, &rv_shell::Limits::default());
-    let losses = losses(&reading, start, paths.home());
+    let project = project(start);
+    let known = Folders { start, home: paths.home(), project: project.as_deref() };
+    let losses = losses(&reading, &known);
     if losses.is_empty() {
         return None;
     }
@@ -190,7 +193,7 @@ fn unreadable() -> Stop {
         rule: None,
         severity: Severity::High,
         reason: "rv couldn't read this request, so nothing ran".to_owned(),
-        instead: Some("rv doctor".to_owned()),
+        instead: Some(format!("{} doctor", rv_core::paths::COMMAND_NAME)),
         instead_note: Some("finds and fixes it".to_owned()),
         yours_to_run: true,
         excerpt: String::new(),

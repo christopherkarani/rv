@@ -85,7 +85,7 @@ const WRAPPERS: &[Wrapper] = &[
         0,
     ),
     wrapper("doas", "uC", &[], 0),
-    wrapper("env", "uCSP", &["--unset", "--chdir", "--split-string"], 0),
+    wrapper("env", "uCP", &["--unset", "--chdir"], 0),
     wrapper("nohup", "", &[], 0),
     wrapper("time", "fo", &["--format", "--output"], 0),
     wrapper("gtime", "fo", &["--format", "--output"], 0),
@@ -277,6 +277,24 @@ fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> usize {
             continue;
         }
         if text.len() > 1 && text.starts_with('-') {
+            if wrapper.name == "env"
+                && let Some(attached) = split_string(text)
+            {
+                // The text and the words after it make one command:
+                // `env -S'rm -rf' x`.
+                let from = if attached.is_empty() { at + 1 } else { at };
+                let rest = join(peeled.words.get(from + 1..).unwrap_or(&[]));
+                let first = if attached.is_empty() {
+                    peeled.words.get(from).map_or("", |w| w.text.as_str())
+                } else {
+                    attached
+                };
+                // To `env -S`, `\_` is a space.
+                let script = format!("{} {rest}", first.replace("\\_", " "));
+                peeled.scripts.push(script);
+                peeled.words.truncate(1);
+                return 0;
+            }
             let next = takes_value(wrapper, text);
             let value = if next {
                 peeled.words.get(at + 1).cloned()
@@ -286,14 +304,6 @@ fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> usize {
             let is = |short: &str, long: &str| {
                 text.starts_with(long) || !text.starts_with("--") && text.contains(short)
             };
-            if wrapper.name == "env" && is("S", "--split-string") {
-                // The value holds the start of the command.
-                let rest = join(peeled.words.get(at + 1 + usize::from(next)..).unwrap_or(&[]));
-                let first = value.map_or(String::new(), |word| word.text);
-                peeled.scripts.push(format!("{first} {rest}"));
-                peeled.words.truncate(1);
-                return 0;
-            }
             if wrapper.name == "env" && is("C", "--chdir")
                 || wrapper.name == "sudo" && is("D", "--chdir")
             {
@@ -320,6 +330,20 @@ fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> usize {
         return at;
     }
     at
+}
+
+/// What is attached to `env`'s `-S`, in any of its spellings: `-S`, `-iS`,
+/// `-S'text'`, `--split-string=text`, `--sp=text`. `None` for other options.
+fn split_string(option: &str) -> Option<&str> {
+    if let Some(long) = option.strip_prefix("--") {
+        let (name, value) = long.split_once('=').unwrap_or((long, ""));
+        return (!name.is_empty() && "split-string".starts_with(name)).then_some(value);
+    }
+    let letters = option.strip_prefix('-')?;
+    let at = letters.find('S')?;
+    // In `-uS` and `-CS`, the S is the value of the letter before it.
+    let before = letters.get(..at)?;
+    (!before.contains(['u', 'C', 'P'])).then(|| letters.get(at + 1..).unwrap_or(""))
 }
 
 /// Whether an option uses up the next word. `-uroot` and `--user=root` carry
@@ -690,4 +714,26 @@ fn join(words: &[Word]) -> String {
 /// The words as somebody would type them, quotes and all.
 fn spelled(args: &[Word]) -> String {
     args.iter().map(words::spell).collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_split_string_is_read_in_every_spelling() {
+        for (words, script) in [
+            (&["env", "-S", "rm -r x"][..], "rm -r x "),
+            (&["env", "-iS", "rm -r x"], "rm -r x "),
+            (&["env", "-Srm", "-r", "x"], "rm -r x"),
+            (&["env", "--split-string=rm -r", "x"], "rm -r x"),
+            (&["env", "--sp", "rm\\_-r", "x"], "rm -r x"),
+            (&["env", "-P", "/bin", "-S", "rm x"], "rm x "),
+        ] {
+            let words = words.iter().map(|w| Word::plain(w)).collect();
+            assert_eq!(peel(words, &[], None).scripts, [script]);
+        }
+        let words = ["env", "-u", "S", "ls"].map(Word::plain).to_vec();
+        assert_eq!(peel(words, &[], None).words, [Word::plain("ls")]);
+    }
 }

@@ -90,7 +90,7 @@ Ten small crates. "Now" counts the lines in `src` today, comments included.
 | `rv-shell` | Shell text in, a list of commands out | brush-parser | 1,500 | 1,900 |
 | `rv-guard` | A call in, run or stop out | fancy-regex, memchr | 1,500 | 3,300 |
 | `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 270 | 1,300 |
-| `rv-undo` | What would be lost, keep it, put it back | reflink-copy, your own `git` | 225 | 1,300 |
+| `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 225 | 1,300 |
 | `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 1,320 | 2,300 |
 | `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`) | 410 | 1,600 |
 | `rv-log` | One JSON line per decision | serde_json, jiff | 250 | 300 |
@@ -590,9 +590,9 @@ None of this could be tried here:
 ## 17. How we know it works
 
 - **The corpora are the contract.** The tests read the Swift rv's files where
-  they are. `crates/rv-guard/tests/scoreboard.json` holds the fewest rows that
-  may match. It only goes up. A row that the 21 December list turned from stop
-  to run is not edited. It goes into `settled.json` beside it, with its reason.
+  they are, and every row must match. A row that the 21 December list turned
+  from stop to run is not edited. It goes into
+  `crates/rv-guard/tests/settled.json`, with its reason.
 - **The Swift rv as a referee.** `rv test --json` prints a verdict per command,
   and `RV_REPLAY=file cargo test -p rv-guard --test replay` compares recorded
   verdicts with ours. It prints counts and row numbers, never commands.

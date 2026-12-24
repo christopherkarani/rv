@@ -17,7 +17,7 @@ const LATELY: SignedDuration = SignedDuration::from_hours(24);
 /// What is guarded, what was stopped lately, what can come back, and the one
 /// next step.
 pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
-    let guard = Guard::of(|host| check(host, paths));
+    let guard = Guard::of(|host| wiring::check(host, paths));
     let now = Timestamp::now();
     let stops = stopped_lately(paths, now)?;
     let copies = Keeper::at(paths.undo()).list()?;
@@ -64,41 +64,32 @@ fn stopped_lately(paths: &Paths, now: Timestamp) -> Result<Vec<Entry>> {
     Ok(stops)
 }
 
-/// Looks at one agent's settings. A fault there must not take this screen
-/// away: it is the first thing a person types.
-fn check(host: Host, paths: &Paths) -> Option<Result<Wired>> {
-    std::panic::set_hook(Box::new(|_| {}));
-    let wired = std::panic::catch_unwind(|| wiring::check(host, paths));
-    drop(std::panic::take_hook());
-    wired.ok()
-}
-
 /// Which agents call rv.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Guard {
     guarded: Vec<String>,
     open: Vec<String>,
     broken: Vec<String>,
-    unknown: Vec<String>,
+    waiting: Vec<String>,
 }
 
 impl Guard {
-    fn of(check: impl Fn(Host) -> Option<Result<Wired>>) -> Self {
+    fn of(check: impl Fn(Host) -> Result<Wired>) -> Self {
         let mut guard = Self::default();
         for host in Host::ALL {
             let name = agent(host).to_owned();
             match check(host) {
-                Some(Ok(Wired::Yes)) => guard.guarded.push(name),
-                Some(Ok(Wired::No)) => guard.open.push(name),
-                Some(Ok(Wired::NoAgent)) => {}
-                Some(Ok(Wired::Broken(why))) => guard.broken.push(format!("{name}: {why}")),
-                Some(Err(Error::File { path, source, .. })) => {
+                Ok(Wired::Yes) => guard.guarded.push(name),
+                Ok(Wired::Waiting(why)) => guard.waiting.push(format!("{name}: {why}")),
+                Ok(Wired::No) => guard.open.push(name),
+                Ok(Wired::NoAgent) => {}
+                Ok(Wired::Broken(why)) => guard.broken.push(format!("{name}: {why}")),
+                Err(Error::File { path, source, .. }) => {
                     guard
                         .broken
                         .push(format!("{name}: {} can't be read: {source}", path.display()));
                 }
-                Some(Err(e)) => guard.broken.push(format!("{name}: {e}")),
-                None => guard.unknown.push(name),
+                Err(e) => guard.broken.push(format!("{name}: {e}")),
             }
         }
         guard
@@ -107,17 +98,17 @@ impl Guard {
     fn show(&self) {
         if !self.guarded.is_empty() {
             look::fact(Mark::Done, "Guarded", &look::and(&self.guarded));
-        } else if self.broken.is_empty() && self.unknown.is_empty() {
+        } else if self.broken.is_empty() && self.waiting.is_empty() {
             look::fact(Mark::Off, "Guarded", "No agent yet");
         }
         for broken in &self.broken {
             look::fact(Mark::Stopped, "Broken", &look::plain(broken));
         }
+        for waiting in &self.waiting {
+            look::fact(Mark::Partly, "Waiting", &look::plain(waiting));
+        }
         if !self.open.is_empty() {
             look::fact(Mark::Off, "Open", &format!("{} can do anything", look::and(&self.open)));
-        }
-        if !self.unknown.is_empty() {
-            look::fact(Mark::Off, "Guarded", "This rv can't tell yet");
         }
     }
 
@@ -125,7 +116,7 @@ impl Guard {
     fn next(&self) -> Option<(&'static str, &'static str)> {
         if !self.broken.is_empty() {
             Some(("Repair it:", "rv doctor"))
-        } else if self.guarded.is_empty() && self.unknown.is_empty() {
+        } else if self.guarded.is_empty() && self.waiting.is_empty() {
             Some(("Set rv up for your agents:", "rv setup"))
         } else {
             None
@@ -141,7 +132,7 @@ mod tests {
     fn guard(wired: &[(Host, Wired)]) -> Guard {
         Guard::of(|host| {
             let found = wired.iter().find(|(h, _)| *h == host).map(|(_, w)| w.clone());
-            Some(Ok(found.unwrap_or(Wired::NoAgent)))
+            Ok(found.unwrap_or(Wired::NoAgent))
         })
     }
 
@@ -157,6 +148,14 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_that_waits_for_a_yes_is_not_guarded() {
+        let found = guard(&[(Host::Codex, Wired::Waiting("say yes to rv in /hooks".to_owned()))]);
+        assert_eq!(found.waiting, ["Codex: say yes to rv in /hooks"]);
+        assert!(found.guarded.is_empty());
+        assert_eq!(found.next(), None);
+    }
+
+    #[test]
     fn without_a_guarded_agent_setup_is_next() {
         assert_eq!(guard(&[]).next().unwrap().1, "rv setup");
         assert_eq!(guard(&[(Host::Claude, Wired::No)]).next().unwrap().1, "rv setup");
@@ -166,11 +165,9 @@ mod tests {
     #[test]
     fn a_fault_in_one_agents_settings_is_said() {
         let guard = Guard::of(|host| match host {
-            Host::Claude => Some(Err(Error::NotHere("odd".to_owned()))),
-            Host::Codex => None,
-            _ => Some(Ok(Wired::NoAgent)),
+            Host::Claude => Err(Error::NotHere("odd".to_owned())),
+            _ => Ok(Wired::NoAgent),
         });
         assert_eq!(guard.broken, ["Claude: odd"]);
-        assert_eq!(guard.unknown, ["Codex"]);
     }
 }

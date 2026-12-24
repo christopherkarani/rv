@@ -90,6 +90,15 @@ pub enum CallKind {
     /// One or more files written or edited through the host's own tool. A
     /// patch tool names several.
     Write(Vec<PathBuf>),
+    /// The same, with the new text, when the host tells it. The text decides
+    /// where it can turn rv off: in a project's own agent settings, and in a
+    /// file that a shell reads when it starts.
+    WriteText {
+        /// The files.
+        paths: Vec<PathBuf>,
+        /// Every piece of text the call would write.
+        text: String,
+    },
     /// Anything rv has no opinion on. It runs and is not logged.
     Other(String),
 }

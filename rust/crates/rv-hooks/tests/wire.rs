@@ -1,48 +1,247 @@
-//! The recorded exchanges in `Tests/RVHooksTests/Fixtures`.
+//! Every recorded request in `Tests/RVHooksTests/Fixtures`, and the names
+//! the agents use today.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
-use rv_core::{CallKind, Host, RuleId, Severity, Stop};
-use rv_hooks::{Request, codec};
+use std::path::PathBuf;
 
-#[test]
-fn claude_requests_are_read() {
-    let codec = codec(Host::Claude);
-    for case in rv_testkit::wire_cases(Host::Claude) {
-        let request = codec.read(&case.input);
-        let good = match case.name.as_str() {
-            "malformed" | "allow-empty-command" => request == Request::Unreadable,
-            "deny-file-env" | "allow-non-shell-read" => {
-                matches!(&request, Request::Call(c) if matches!(c.kind, CallKind::Read(_)))
-            }
-            "allow-non-shell-write" | "allow-non-shell-edit" => {
-                matches!(&request, Request::Call(c) if matches!(c.kind, CallKind::Write(_)))
-            }
-            "allow-non-shell-mcp" => {
-                matches!(&request, Request::Call(c) if matches!(c.kind, CallKind::Other(_)))
-            }
-            _ => matches!(&request, Request::Call(c) if matches!(c.kind, CallKind::Shell(_))),
-        };
-        assert!(good, "{}: {request:?}", case.name);
+use rv_core::{CallKind, Host, RuleId, Severity, Stop, ToolCall};
+use rv_hooks::{Request, codec};
+use serde_json::{Value, json};
+
+fn call(host: Host, sent: &Value) -> ToolCall {
+    match codec(host).read(sent.to_string().as_bytes()) {
+        Request::Call(call) => call,
+        other => panic!("{host}: {other:?} for {sent}"),
     }
 }
 
-/// The first recorded card.
+fn kind(host: Host, sent: &Value) -> CallKind {
+    call(host, sent).kind
+}
+
+/// The name of a recorded request says what is in it.
 #[test]
-fn a_claude_stop_is_the_recorded_one() {
+fn recorded_requests_are_read() {
+    for host in Host::ALL {
+        let cases = rv_testkit::wire_cases(host);
+        assert!(cases.len() >= 3, "{host}");
+        for case in cases {
+            let request = codec(host).read(&case.input);
+            let kind = match &request {
+                Request::Call(call) => Some(&call.kind),
+                _ => None,
+            };
+            let good = match case.name.as_str() {
+                "malformed" | "deny-empty-command" => request == Request::Unreadable,
+                "allow-empty-command" => kind == Some(&CallKind::Shell(String::new())),
+                "ignore-passive-session-start" => request == Request::NotForUs,
+                "ignore-other-tool" | "allow-non-shell-mcp" => {
+                    matches!(kind, Some(CallKind::Other(_)))
+                }
+                "allow-non-shell-write" | "allow-non-shell-edit" => {
+                    matches!(kind, Some(CallKind::WriteText { .. } | CallKind::Write(_)))
+                }
+                "deny-file-env" | "deny-file-ssh" | "read-secret-file" | "allow-non-shell-read" => {
+                    matches!(kind, Some(CallKind::Read(_)))
+                }
+                "deny-git-reset-hard" | "deny-reason-is-one-line" => {
+                    kind == Some(&CallKind::Shell("git reset --hard".to_owned()))
+                }
+                "deny-indeterminate-oversize" => matches!(kind, Some(CallKind::Shell(_))),
+                "allow-medium-stash-drop" => {
+                    kind == Some(&CallKind::Shell("git stash drop".to_owned()))
+                }
+                "allow-git-status" | "allow-legacy-run-terminal-cmd" => {
+                    kind == Some(&CallKind::Shell("git status".to_owned()))
+                }
+                other => panic!("{host}: a new recorded request: {other}"),
+            };
+            assert!(good, "{host}: {}: {request:?}", case.name);
+        }
+    }
+}
+
+/// What lets a call run is recorded byte for byte, and a stop has the same
+/// shape and the same exit code. The reason in these older recordings was
+/// taken from another list, so its text is left out.
+#[test]
+fn recorded_answers_are_given() {
     let stop = Stop {
         rule: Some(RuleId::fixed("core.git:reset-hard")),
         severity: Severity::Critical,
-        reason: "throws away changes you haven't committed".into(),
-        instead: Some("git stash".into()),
-        instead_note: Some("sets them aside; git stash pop brings them back".into()),
+        reason: "destroys uncommitted changes".into(),
+        instead: None,
+        instead_note: None,
         yours_to_run: true,
-        excerpt: "git reset --hard origin/main".into(),
+        excerpt: "git reset --hard".into(),
     };
-    let reply = codec(Host::Claude).stop(&stop, Some("Chris"));
-    let recorded = rv_testkit::stop_shapes(Host::Claude).unwrap();
-    let first = recorded.lines().find_map(|l| l.strip_prefix("stdout ")).unwrap();
-    let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
-    assert_eq!(parse(&reply.stdout), parse(first));
-    assert_eq!(reply.exit, 0);
+    for host in Host::ALL {
+        for case in rv_testkit::wire_cases(host) {
+            let Some(stdout) = &case.stdout else { continue };
+            let runs = case.name.starts_with("allow") || case.name.starts_with("ignore");
+            let reply = if runs { codec(host).run() } else { codec(host).stop(&stop, None) };
+            assert_eq!(i32::from(reply.exit), case.exit.unwrap(), "{host}: {}", case.name);
+            if runs {
+                assert_eq!(reply.stdout, stdout.trim_end(), "{host}: {}", case.name);
+            } else if case.name == "deny-git-reset-hard" {
+                assert_eq!(said(&reply.stdout), said(stdout), "{host}: {}", case.name);
+                assert_eq!(reply.stderr, case.stderr.unwrap_or_default().trim_end(), "{host}");
+            }
+        }
+    }
+}
+
+/// What the model is told.
+fn said(answer: &str) -> String {
+    let answer: Value = serde_json::from_str(answer).unwrap();
+    let nested = answer.pointer("/hookSpecificOutput/permissionDecisionReason");
+    let text = nested.or(answer.get("reason")).or(answer.get("agent_message"));
+    text.unwrap().as_str().unwrap().to_owned()
+}
+
+/// The formats as the agents send them today, where the recordings are older.
+#[test]
+fn todays_names() {
+    let shell = |command: &str| CallKind::Shell(command.to_owned());
+    let read = |path: &str| CallKind::Read(PathBuf::from(path));
+
+    // Antigravity renamed its file tools and their arguments.
+    let agy = |name: &str, args: Value| json!({"toolCall": {"name": name, "args": args}});
+    assert_eq!(
+        kind(Host::Antigravity, &agy("read_file", json!({"Path": "/w/.env"}))),
+        read("/w/.env")
+    );
+    let edit = json!({"Path": "/w/a", "Target": "x", "Replacement": "y"});
+    assert_eq!(
+        kind(Host::Antigravity, &agy("edit_file", edit)),
+        CallKind::WriteText { paths: vec!["/w/a".into()], text: "y\n".to_owned() }
+    );
+
+    // Cursor asks about files under a name of its own, and about shells twice.
+    let event =
+        json!({"hook_event_name": "beforeReadFile", "file_path": "/w/.env", "content": "x"});
+    assert_eq!(kind(Host::Cursor, &event), read("/w/.env"));
+    let tool = json!({"hook_event_name": "preToolUse", "tool_name": "Shell",
+                      "tool_input": {"command": "ls"}, "workspace_roots": ["/w"]});
+    assert_eq!(kind(Host::Cursor, &tool), shell("ls"));
+    assert_eq!(call(Host::Cursor, &tool).cwd, Some("/w".into()));
+
+    // Grok reads Claude's settings, and may ask through Claude's line.
+    let grok = json!({"hookEventName": "pre_tool_use", "toolName": "run_terminal_command",
+                      "toolInput": {"command": "ls"}, "cwd": "/w", "sessionId": "s"});
+    assert_eq!(kind(Host::Claude, &grok), shell("ls"));
+
+    // Hermes and OpenClaw type into a shell they started before.
+    let process = |input: Value| json!({"tool_name": "process", "tool_input": input});
+    let typed = process(json!({"action": "submit", "session_id": "1", "data": "git status"}));
+    assert_eq!(kind(Host::Hermes, &typed), shell("git status"));
+    let looks = process(json!({"action": "poll", "session_id": "1"}));
+    assert_eq!(kind(Host::Openclaw, &looks), CallKind::Other("process".to_owned()));
+
+    // Codex names every file in one patch.
+    let patch = "*** Begin Patch\n*** Update File: a.rs\n*** Move to: b.rs\n@@\n-old\n+new\n\
+                 *** Delete File: c.rs\n*** Add File: .env\n+K=1\n*** End Patch";
+    let codex = json!({"tool_name": "apply_patch", "tool_input": {"command": patch}});
+    assert_eq!(
+        kind(Host::Codex, &codex),
+        CallKind::WriteText {
+            paths: ["a.rs", "b.rs", "c.rs", ".env"].map(PathBuf::from).to_vec(),
+            text: "new\nK=1\n".to_owned(),
+        }
+    );
+
+    // Hermes runs Python; OpenClaw sets variables beside the command.
+    let python = json!({"toolName": "execute_code", "args": {"code": "print('hi')"}});
+    assert_eq!(kind(Host::Hermes, &python), shell(r"python3 -c 'print('\''hi'\'')'"));
+    let exec = json!({"toolName": "exec", "params": {"command": "ls", "env": {"A": "b c"}}});
+    assert_eq!(kind(Host::Openclaw, &exec), shell("export A='b c'; ls"));
+    let script = json!({"toolName": "exec", "toolKind": "code_mode_exec", "params": {"code": "1"}});
+    assert_eq!(kind(Host::Openclaw, &script), CallKind::Other("exec".to_owned()));
+}
+
+/// A search that prints lines is the `rg` that prints them. One that lists
+/// names shows nothing.
+#[test]
+fn searches() {
+    let ask = |host, tool: &str, input: Value| {
+        kind(host, &json!({"tool_name": tool, "tool_input": input}))
+    };
+    let names = [
+        ("Glob", json!({"pattern": "**/.env*"})),
+        ("LS", json!({"path": "/home/ann/.ssh"})),
+        ("Grep", json!({"pattern": "x", "path": "/w"})),
+        ("Grep", json!({"pattern": "x", "output_mode": "count"})),
+    ];
+    for (tool, input) in names {
+        assert_eq!(ask(Host::Claude, tool, input), CallKind::Other(tool.to_owned()));
+    }
+    let content =
+        json!({"pattern": "it's", "glob": ".env*", "path": "~/a", "output_mode": "content"});
+    assert_eq!(
+        ask(Host::Claude, "Grep", content),
+        CallKind::Shell(r"rg -n --hidden -g '.env*' -e 'it'\''s' -- ~'/a'".to_owned())
+    );
+    assert_eq!(
+        ask(Host::Pi, "grep", json!({"pattern": "x"})),
+        CallKind::Shell("rg -n --hidden -e 'x' -- '.'".to_owned())
+    );
+}
+
+/// Models misspell tools and agents forgive it, so rv does too. A tool of an
+/// MCP server is not the agent's own.
+#[test]
+fn spellings() {
+    for name in ["bash", "BASH", "run_command", "RunCommand", "run-command"] {
+        let sent = json!({"tool_name": name, "tool_input": {"command": "ls"}});
+        assert_eq!(kind(Host::Claude, &sent), CallKind::Shell("ls".to_owned()), "{name}");
+    }
+    let mcp = json!({"tool_name": "mcp__shell__bash", "tool_input": {"command": "ls"}});
+    assert!(matches!(kind(Host::Claude, &mcp), CallKind::Other(_)));
+    let written_as_text = json!({"tool_name": "Bash", "tool_input": "{\"command\": \"ls\"}"});
+    assert_eq!(kind(Host::Claude, &written_as_text), CallKind::Shell("ls".to_owned()));
+    let words = json!({"tool_name": "shell", "tool_input": {"command": ["bash", "-c", "a b"]}});
+    assert_eq!(kind(Host::Codex, &words), CallKind::Shell("'bash' '-c' 'a b'".to_owned()));
+    for (path, wanted) in [("@.env", ".env"), ("file:///w/%2Eenv", "/w/.env"), ("@a%b", "a%b")] {
+        let sent = json!({"toolName": "read", "params": {"path": path}});
+        assert_eq!(kind(Host::Openclaw, &sent), CallKind::Read(wanted.into()), "{path}");
+    }
+}
+
+/// The folder decides what counts as inside the project.
+#[test]
+fn folders() {
+    let folder = |input: Value| {
+        call(Host::Codex, &json!({"tool_name": "Bash", "tool_input": input, "cwd": "/w"})).cwd
+    };
+    assert_eq!(folder(json!({"command": "ls"})), Some("/w".into()));
+    assert_eq!(folder(json!({"command": "ls", "workdir": "/x"})), Some("/x".into()));
+    assert_eq!(folder(json!({"command": "ls", "workdir": "sub"})), Some("/w/sub".into()));
+    assert_eq!(folder(json!({"command": "ls", "workdir": "~/x"})), None);
+}
+
+/// A call rv judges and cannot read stops; an event that is no call runs.
+#[test]
+fn unreadable() {
+    for sent in [
+        json!([]),
+        json!({}),
+        json!({"hook_event_name": "PreToolUse"}),
+        json!({"tool_name": "Bash", "tool_input": {}}),
+        json!({"tool_name": "Bash", "tool_input": {"command": 7}}),
+        json!({"tool_name": "Read", "tool_input": {"where": ".env"}}),
+        json!({"tool_name": "apply_patch", "tool_input": {"command": "no files here"}}),
+    ] {
+        for host in Host::ALL {
+            let request = codec(host).read(sent.to_string().as_bytes());
+            assert_eq!(request, Request::Unreadable, "{host}: {sent}");
+        }
+    }
+    for event in ["SessionStart", "session_start", "stop"] {
+        let sent = json!({"hook_event_name": event, "cwd": "/w"});
+        assert_eq!(codec(Host::Claude).read(sent.to_string().as_bytes()), Request::NotForUs);
+    }
+    let after = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": "ls"}});
+    assert_eq!(codec(Host::Claude).read(after.to_string().as_bytes()), Request::NotForUs);
 }

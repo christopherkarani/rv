@@ -26,6 +26,9 @@ const SYSTEM: [&str; 10] = [
     "/boot",
 ];
 
+/// The rule for the home folder itself, a folder above it, or the system's.
+pub(crate) const DELETES_HOME: &str = "rv.homes:delete-home-or-system";
+
 /// Folders in the home folder that start or unlock things, next to
 /// everything whose name starts with a dot.
 const STARTS_THINGS: [&str; 4] = [
@@ -258,7 +261,7 @@ impl Why {
         let leave_it = "write to a file in the project, or ask the person to make this change";
         let (rule, severity, harm, instead) = match self {
             Self::Home(act, place) => (
-                "rv.homes:delete-home-or-system",
+                DELETES_HOME,
                 Severity::Critical,
                 format!("{} {}", verb(act), place.display()),
                 name_it,

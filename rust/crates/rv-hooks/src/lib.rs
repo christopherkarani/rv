@@ -19,8 +19,10 @@ pub struct Reply {
     pub stdout: String,
     /// Standard error, without a final newline.
     pub stderr: String,
-    /// The exit code. For most agents only 0 and 2 mean anything; any other
-    /// number lets the command run, which is why rv never ends a hook with 1.
+    /// The exit code. For an agent that runs the hook in a shell only 0 and 2
+    /// mean anything, and any other number lets the command run. 1 goes only
+    /// to rv's own script in OpenCode, Pi, Hermes and OpenClaw, which stops
+    /// on anything but 0.
     pub exit: u8,
 }
 
@@ -54,22 +56,7 @@ pub trait Codec: Sync {
 }
 
 /// The codec for an agent.
-///
-/// # Panics
-///
-/// For agents whose codec is not written yet (LANES.md, lane B).
 #[must_use]
 pub fn codec(host: Host) -> &'static dyn Codec {
-    match host {
-        Host::Claude => &hosts::claude::Claude,
-        Host::Codex
-        | Host::Cursor
-        | Host::Grok
-        | Host::Opencode
-        | Host::Pi
-        | Host::Hermes
-        | Host::Openclaw
-        | Host::Antigravity
-        | Host::Muse => todo!("lane B: {host}"),
-    }
+    hosts::Agent::of(host)
 }

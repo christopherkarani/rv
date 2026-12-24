@@ -20,7 +20,7 @@ They can all start now. Nobody waits for anybody.
 lanes. These belong to the person who merges: `Cargo.toml`, `Cargo.lock`,
 `crates/rv-testkit`, everything in `crates/rv-core/src` except `redact.rs`,
 `crates/rv-cli/src/{main,args,screens}.rs`, and
-`crates/rv-guard/tests/{scoreboard,settled}.json`. To change one, send a small
+`crates/rv-guard/tests/settled.json`. To change one, send a small
 commit with only that change. It goes in first and everybody rebases.
 
 **Signatures** marked `pub` in the skeleton are the contract between lanes.
@@ -379,8 +379,7 @@ runner-up.
 
 ## Putting it together
 
-1. Lanes merge in any order. The merger raises `scoreboard.json` to the new
-   numbers each time.
+1. Lanes merge in any order.
 2. When A, B and D are in, the guard is whole. Wire `rv2` beside the Swift rv on
    the owner's Mac for a week. Compare the two logs.
 3. When C is in, `rv2 run`. When E is in, `rv2 claude`.

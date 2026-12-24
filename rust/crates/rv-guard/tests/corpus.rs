@@ -1,9 +1,7 @@
 //! Holds the guard to the Swift rv's corpora.
 //!
 //! `cargo test -p rv-guard --test corpus -- --nocapture` prints a table of
-//! how many rows of each corpus match. `RV_SHOW=door-bypass` also lists every
-//! row that differs. `tests/scoreboard.json` holds the fewest rows that may
-//! match or be settled; raise it as rules land, never lower it.
+//! how many rows of each corpus match. Every row matches or is settled.
 //!
 //! The corpora record the engine before the 21 December stop list. A row whose
 //! answer that list changed goes into `tests/settled.json` with its reason.
@@ -58,28 +56,21 @@ fn matches(row: &Row, judged: &Judgement) -> bool {
 }
 
 #[test]
-fn corpora_do_not_slip() {
-    let floor: BTreeMap<String, usize> =
-        serde_json::from_str(include_str!("scoreboard.json")).unwrap();
-    let settled: BTreeMap<String, BTreeMap<String, String>> =
+fn every_row_matches_or_is_settled() {
+    let mut settled: BTreeMap<String, BTreeMap<String, String>> =
         serde_json::from_str(include_str!("settled.json")).unwrap();
-    let show = std::env::var("RV_SHOW").unwrap_or_default();
-    let mut slipped = Vec::new();
-    println!(
-        "{:<24} {:>5} {:>7} {:>5} {:>5}   allow rows stopped",
-        "corpus", "match", "settled", "open", "rows"
-    );
+    let mut open = Vec::new();
+    println!("{:<24} {:>5} {:>7} {:>5}", "corpus", "match", "settled", "rows");
     for corpus in rv_testkit::corpora() {
         let around = around(corpus.packs);
-        let done = settled.get(corpus.name);
-        let (mut matched, mut set, mut over) = (0, 0, 0);
+        let mut reasons = settled.remove(corpus.name).unwrap_or_default();
+        let (mut matched, mut set) = (0, 0);
         for row in &corpus.rows {
-            let judged = ask(row.command.as_deref().unwrap(), &around);
+            let command = row.command.as_deref().unwrap();
+            let judged = ask(command, &around);
             if matches(row, &judged) {
                 matched += 1;
-                continue;
-            }
-            if done.is_some_and(|rows| rows.contains_key(&row.id)) {
+            } else if reasons.remove(&row.id).is_some() {
                 // A row that must run settles only as a stop the list names
                 // and rv's own rules make, never as a pack's false stop.
                 assert!(
@@ -89,32 +80,17 @@ fn corpora_do_not_slip() {
                     row.id
                 );
                 set += 1;
-                continue;
-            }
-            over += usize::from(row.expected == Some(Expected::Allow));
-            if show == corpus.name {
-                println!(
-                    "  {} wants {:?} {:?}, hits {:?}\n    {:?}",
-                    row.id,
-                    row.expected.unwrap(),
-                    row.rule_id,
-                    judged.hits.iter().map(|h| h.rule.to_string()).collect::<Vec<_>>(),
-                    row.command.as_deref().unwrap(),
-                );
+            } else {
+                let hits: Vec<_> = judged.hits.iter().map(|h| h.rule.to_string()).collect();
+                let wants = (row.expected.unwrap(), &row.rule_id);
+                open.push(format!("{} wants {wants:?}, hits {hits:?}: {command:?}", row.id));
             }
         }
-        let rows = corpus.rows.len();
-        println!(
-            "{:<24} {matched:>5} {set:>7} {:>5} {rows:>5}   {over}",
-            corpus.name,
-            rows - matched - set
-        );
-        let closed = matched + set;
-        if closed < floor[corpus.name] {
-            slipped.push(format!("{}: {closed}, was {}", corpus.name, floor[corpus.name]));
-        }
+        println!("{:<24} {matched:>5} {set:>7} {:>5}", corpus.name, corpus.rows.len());
+        assert!(reasons.is_empty(), "settled, but they match or are gone: {reasons:?}");
     }
-    assert!(slipped.is_empty(), "{slipped:?}");
+    assert!(open.is_empty(), "open:\n{}", open.join("\n"));
+    assert!(settled.is_empty(), "no such corpus: {settled:?}");
 }
 
 #[test]

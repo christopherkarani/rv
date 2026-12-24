@@ -7,40 +7,57 @@ mod git;
 
 use std::path::{Path, PathBuf};
 
-use rv_shell::{Joint, Reading, RedirectKind, Run, Word};
+use rv_shell::{Joint, Reading, RedirectKind, Run, START, TEMP, TOP, Word};
 
 use crate::{List, Loss};
 use args::{Args, parse};
+
+/// The folders a command can name without saying where they are.
+#[derive(Debug, Clone, Copy)]
+pub struct Folders<'a> {
+    /// Where the command starts.
+    pub start: &'a Path,
+    /// The home folder.
+    pub home: &'a Path,
+    /// The root of the repository around `start`, if there is one.
+    pub project: Option<&'a Path>,
+}
 
 /// The losses in a command, found from its words alone. Nothing here looks at
 /// the disk; the keeper finds out what exists. A loss named for nothing costs
 /// a look at the disk, so where a word may be a file, it is listed.
 ///
-/// `start` is the folder the command runs in and `home` the home folder.
 /// A target rv cannot name (`rm -rf "$DIR"`) is not listed: there is nothing
 /// to copy, and the command runs.
 #[must_use]
-pub fn losses(reading: &Reading, start: &Path, home: &Path) -> Vec<Loss> {
+pub fn losses(reading: &Reading, known: &Folders<'_>) -> Vec<Loss> {
     let mut found = Vec::new();
     let own = not_read_twice(&reading.runs);
     for (at, run) in reading.runs.iter().enumerate() {
-        if own.get(at) == Some(&false) {
+        if own.get(at) == Some(&false) || run.is_elsewhere() {
             continue;
         }
         let before = at.checked_sub(1).and_then(|i| reading.runs.get(i));
         let piped = before.filter(|_| run.joint == Joint::Pipe);
-        let here = Here { dir: folder(run.dir.as_deref(), start, home), home };
+        let here = Here { dir: known.folder(run.dir.as_deref()), known };
         let earlier = reading.runs.get(..at).unwrap_or(&[]);
         let mut finder = Finder { here, run, piped, earlier, found: &mut found };
         finder.redirects();
         finder.program(run.program(), run.args());
     }
-    found
+    // The reader and the finder can both know what a program writes.
+    let mut once: Vec<Loss> = Vec::with_capacity(found.len());
+    for loss in found {
+        if !once.contains(&loss) {
+            once.push(loss);
+        }
+    }
+    once
 }
 
 /// Marks the commands that another entry also stands for. The reader lists
 /// what `find -exec` runs in front of `find` itself, without the names it
-/// runs on; and what `ssh` runs is on another computer.
+/// runs on.
 fn not_read_twice(runs: &[Run]) -> Vec<bool> {
     let mut own = vec![true; runs.len()];
     let mut inside: Option<u8> = None;
@@ -51,28 +68,52 @@ fn not_read_twice(runs: &[Run]) -> Vec<bool> {
             }
             continue;
         }
-        let stands_for_others = run.program() == "ssh" || found::runs_commands(run);
-        inside = stands_for_others.then_some(run.depth);
+        inside = found::runs_commands(run).then_some(run.depth);
     }
     own
 }
 
-/// The full path of the folder a command runs in, or `None` when a `cd` before
-/// it went somewhere unknown.
-fn folder(dir: Option<&Path>, start: &Path, home: &Path) -> Option<PathBuf> {
-    let dir = dir?;
-    match dir.strip_prefix("~") {
-        Ok(rest) => Some(home.join(rest)),
-        Err(_) if dir.to_string_lossy().contains(['$', '~']) => None,
-        Err(_) if dir.as_os_str().is_empty() => Some(start.to_owned()),
-        Err(_) => Some(start.join(dir)),
+impl Folders<'_> {
+    /// The full path of the folder a command runs in, or `None` when a `cd`
+    /// before it went somewhere unknown.
+    fn folder(&self, dir: Option<&Path>) -> Option<PathBuf> {
+        let text = dir?.to_str()?;
+        match self.named(text) {
+            Some(folder) => folder,
+            None if text.contains(['$', '~']) => None,
+            None if text.is_empty() => Some(self.start.to_owned()),
+            None => Some(self.start.join(text)),
+        }
+    }
+
+    /// A path that starts at a folder known by name. The inner `None` is for
+    /// one that cannot be told, or whose files are thrown away anyway, as
+    /// those below `$TMPDIR`.
+    #[allow(clippy::option_option)]
+    fn named(&self, text: &str) -> Option<Option<PathBuf>> {
+        let folders = [
+            ("~", Some(self.home)),
+            ("$HOME", Some(self.home)),
+            (START, Some(self.start)),
+            (TOP, self.project),
+            (TEMP, None),
+        ];
+        folders.into_iter().find_map(|(name, folder)| {
+            // `~bob` and `$HOMEBREW` are something else.
+            let rest = text.strip_prefix(name)?;
+            if !rest.is_empty() && !rest.starts_with('/') {
+                return None;
+            }
+            let folder = folder.filter(|_| !rest.contains('$'));
+            Some(folder.map(|folder| folder.join(rest.trim_start_matches('/'))))
+        })
     }
 }
 
 /// Where relative names start.
 struct Here<'a> {
     dir: Option<PathBuf>,
-    home: &'a Path,
+    known: &'a Folders<'a>,
 }
 
 impl Here<'_> {
@@ -82,28 +123,18 @@ impl Here<'_> {
         if text.is_empty() || text.starts_with("/dev/") || text.starts_with("/proc/") {
             return None;
         }
-        if !word.exact {
-            if let Some(rest) = text.strip_prefix("$HOME") {
-                return self.below(self.home, rest);
-            }
-            if let Some(rest) = text.strip_prefix("$PWD") {
-                return self.below(self.dir.as_deref()?, rest);
-            }
-            if text.contains(['$', '`']) || text.starts_with("<(") {
-                return None;
-            }
+        let is_literal = text.starts_with('~') && word.source.starts_with(['"', '\'']);
+        if let Some(path) = self.known.named(text).filter(|_| !is_literal) {
+            return path;
         }
-        if text.starts_with('~') && !word.source.starts_with(['"', '\'']) {
-            return self.below(self.home, text.strip_prefix('~')?);
+        if !word.exact && (text.contains(['$', '`']) || text.starts_with("<(")) {
+            return None;
+        }
+        // The home folder of somebody else.
+        if text.starts_with('~') && !is_literal {
+            return None;
         }
         if text.starts_with('/') { Some(text.into()) } else { Some(self.dir.as_ref()?.join(text)) }
-    }
-
-    /// `/src` below a folder. `~bob` and `$HOMEBREW` are something else.
-    fn below(&self, folder: &Path, rest: &str) -> Option<PathBuf> {
-        let _ = self;
-        let clean = rest.is_empty() || (rest.starts_with('/') && !rest.contains('$'));
-        clean.then(|| folder.join(rest.trim_start_matches('/')))
     }
 
     /// A source of a copy: with a `/` at its end when its contents may be what
@@ -159,8 +190,10 @@ impl Finder<'_, '_> {
 
     fn program(&mut self, name: &str, words: &[Word]) {
         let name = name.strip_prefix('g').filter(|n| COREUTILS.contains(n)).unwrap_or(name);
+        // `npx rimraf@5`
+        let name = name.split_once('@').map_or(name, |(name, _)| name);
         match name {
-            "rm" | "srm" | "unlink" | "rimraf" | "del-cli" => {
+            "rm" | "srm" | "unlink" | "rimraf" | "del" | "del-cli" => {
                 let mut args = parse(words, "", &[]);
                 // `rm` refuses these.
                 args.plain.retain(|w| name != "rm" || !is_dots(w.text.trim_end_matches('/')));
@@ -434,7 +467,7 @@ impl Finder<'_, '_> {
             } else {
                 output
             };
-            let below = Here { dir: into, home: self.here.home };
+            let below = Here { dir: into, known: self.here.known };
             let paths = below.all(named);
             self.written(paths);
             return;

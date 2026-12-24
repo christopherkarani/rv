@@ -221,6 +221,8 @@ fn a_program_runs_as_ever_and_the_key_never_shows() {
     let mut running = rv.typed("shop", &format!("exec rv run sh -c '{script}'"));
     running.answer("The password for your rv keys:", PASSWORD);
     running.wait_for("ready");
+    // dash drops a signal that comes in the moment it starts a program.
+    std::thread::sleep(Duration::from_millis(300));
     running.input.write_all(&[3]).unwrap();
     let ran = running.end();
     assert_eq!(ran.0.matches("caught").count(), 1, "{}", ran.0);

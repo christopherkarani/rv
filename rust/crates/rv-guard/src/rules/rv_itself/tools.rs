@@ -1,0 +1,212 @@
+//! What is known about single programs.
+
+use super::touch::{How, Touches};
+use super::words;
+
+/// Programs that only use the name, or show the file to the person and not
+/// to the agent.
+pub(super) const LOOKS: [&str; 48] = [
+    ":", "[", "basename", "cd", "code", "command", "cursor", "df", "dirname", "du", "echo", "exa",
+    "export", "eza", "file", "idea", "la", "ll", "ls", "lsd", "lsof", "man", "mdfind", "mdls",
+    "mkdir", "nano", "open", "pgrep", "pico", "pidof", "popd", "printf", "ps", "pushd", "pwd",
+    "readlink", "realpath", "ssh-add", "stat", "subl", "test", "tree", "true", "type", "unset",
+    "whereis", "which", "xdg-open",
+];
+
+/// Programs that read every file they are given and change none.
+pub(super) const READS: [&str; 73] = [
+    ".",
+    "ajv",
+    "cat",
+    "bat",
+    "batcat",
+    "b2sum",
+    "cksum",
+    "cmp",
+    "colordiff",
+    "column",
+    "comm",
+    "cut",
+    "delta",
+    "diff",
+    "difft",
+    "expand",
+    "fold",
+    "gron",
+    "head",
+    "hexdump",
+    "jless",
+    "jsonlint",
+    "less",
+    "md5",
+    "md5sum",
+    "more",
+    "most",
+    "nl",
+    "od",
+    "paste",
+    "rev",
+    "sha1sum",
+    "sha256sum",
+    "sha512sum",
+    "shasum",
+    "source",
+    "strings",
+    "tac",
+    "tail",
+    "tokei",
+    "tr",
+    "wc",
+    "xmllint",
+    "zcat",
+    "zless",
+    "zmore",
+    "bash",
+    "sh",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
+    "wl-copy",
+    "pbcopy",
+    "dwarfdump",
+    "ldd",
+    "lipo",
+    "nm",
+    "objdump",
+    "otool",
+    "readelf",
+    "size",
+    "spctl",
+    "vtool",
+    "pkgutil",
+    "cloc",
+    "scc",
+    "hexyl",
+    "ccat",
+    "glow",
+    "mdcat",
+    "pygmentize",
+    "highlight",
+];
+
+/// Search programs: the first plain word is what to look for.
+pub(super) const SEARCHES: [&str; 10] =
+    ["ack", "ag", "egrep", "fgrep", "grep", "rg", "ripgrep", "ug", "ugrep", "zgrep"];
+
+/// Pagers and editors that do nothing with a file but show it.
+pub(super) fn prints_only(program: &str) -> bool {
+    let name = words::base(program.split_whitespace().next().unwrap_or(""));
+    let options_only = program.split_whitespace().skip(1).all(|word| word.starts_with('-'));
+    options_only
+        && (name.is_empty()
+            || matches!(name, "cat" | "less" | "more" | "most" | "bat" | "delta" | "true" | ":"))
+}
+
+/// Languages whose programs are written on the command line or fed in.
+pub(super) fn is_language(program: &str) -> bool {
+    let name = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    matches!(
+        name,
+        "python"
+            | "pypy"
+            | "node"
+            | "bun"
+            | "deno"
+            | "ruby"
+            | "perl"
+            | "php"
+            | "lua"
+            | "awk"
+            | "gawk"
+            | "mawk"
+            | "nawk"
+            | "osascript"
+            | "tsx"
+            | "swift"
+    )
+}
+
+/// The string literals in a program.
+pub(super) fn strings(code: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut chars = code.chars();
+    while let Some(quote) = chars.next() {
+        if !matches!(quote, '\'' | '"' | '`') {
+            continue;
+        }
+        let mut text = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => text.extend(chars.next()),
+                c if c == quote => break,
+                c => text.push(c),
+            }
+        }
+        found.push(text);
+    }
+    found
+}
+
+/// The strings of a program that starts others, each one shell text.
+pub(super) fn called(program: &str, code: &str) -> Vec<String> {
+    const CALLS: [&str; 8] =
+        ["system", "popen", "subprocess", "exec", "spawn", "child_process", "check_", "os.execute"];
+    // `rm -rf x` in backticks starts it in these, and is a text in JavaScript.
+    let ticks = ["ruby", "perl", "php"].iter().any(|name| program.starts_with(name));
+    if !CALLS.iter().any(|call| code.contains(call)) && !(ticks && code.contains('`')) {
+        return Vec::new();
+    }
+    let strings = strings(code);
+    let joined = strings.join(" ");
+    strings.into_iter().chain([joined]).collect()
+}
+
+/// Whether a program in another language has a word in it with which such
+/// programs write, or starts another one.
+pub(super) fn may_write(program: &str, code: &str) -> bool {
+    const WRITES: [&str; 34] = [
+        "write", "'w'", "\"w\"", "'a'", "\"a\"", "'wb'", "\"wb\"", "'w+", "\"w+", "'r+", "\"r+",
+        "'x'", "\"x\"", "unlink", "remove", "rename", "replace(", "rmtree", "rmSync", "rm(",
+        "delete", "copy", "move", "truncate", "chmod", "link", "dump(", "touch", "'>", "\">",
+        "> \"", ">\"", "> '", "inplace",
+    ];
+    WRITES.iter().any(|word| code.contains(word)) || !called(program, code).is_empty()
+}
+
+/// What a program in another language does with the paths written in it.
+///
+/// rv does not understand the language. It takes every string that could be
+/// a path, and the strings put together. A program that writes counts as
+/// reading and writing each of them.
+pub(super) fn code(program: &str, code: &str, found: &mut Touches) {
+    const HOMES: [&str; 6] = ["HOME", "expanduser", "homedir", "Path.home", "Dir.home", "userInfo"];
+    let writes = may_write(program, code);
+    let at_home = HOMES.iter().any(|word| code.contains(word));
+    let strings: Vec<String> = strings(code)
+        .into_iter()
+        .filter(|text| text.contains(['.', '/', '~']) && text.len() < 400)
+        .collect();
+    let parts: Vec<&str> =
+        strings.iter().map(|text| text.trim_matches('/')).filter(|t| !t.contains(' ')).collect();
+    let joined = parts.join("/");
+    let mut add = |text: &str| {
+        found.add(text, How::Reads, false);
+        if writes {
+            found.add(text, How::Writes, false);
+        }
+    };
+    for text in strings.iter().map(String::as_str).chain([joined.as_str()]) {
+        let text = text.trim_start_matches(['<', '>', '|', ' ']);
+        add(text);
+        if at_home {
+            add(&format!("~/{}", text.trim_start_matches(['~', '/'])));
+        }
+        // Words inside a longer string: `"cat .env"`, `getline < ".env"`.
+        for word in text.split([' ', ',', ';', '(', ')', '=']).filter(|w| w.len() < text.len()) {
+            if word.contains(['.', '/']) {
+                add(word);
+            }
+        }
+    }
+}

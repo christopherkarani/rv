@@ -22,6 +22,16 @@ pub fn judge(call: &ToolCall, around: &Around) -> Judgement {
         CallKind::Write(paths) => {
             files(paths.iter().flat_map(|path| rules::on_write(path, call, around)).collect())
         }
+        CallKind::WriteText { paths, text } => files(
+            paths
+                .iter()
+                .flat_map(|path| {
+                    let mut found = rules::on_write(path, call, around);
+                    found.extend(rules::agent_settings::on_new_text(path, text, call, around));
+                    found
+                })
+                .collect(),
+        ),
         CallKind::Other(_) => Judgement::run(),
     }
 }
@@ -76,7 +86,8 @@ impl Found {
             harm: rule.harm.to_owned(),
             instead: rule.instead.map(str::to_owned),
             instead_note: rule.instead_note.map(str::to_owned),
-            yours_to_run: rule.who_acts.is_some_and(|who| who.starts_with("you")),
+            // Most rules say nothing here; one says that nobody should.
+            yours_to_run: rule.who_acts.is_none_or(|who| who.starts_with("you")),
         }
     }
 }

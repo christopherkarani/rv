@@ -12,7 +12,7 @@ use std::process::Command;
 use rv_core::{Error, Result};
 
 /// What the agents' programs are called.
-const AGENTS: [&str; 10] = [
+const AGENTS: [&str; 12] = [
     "claude",
     "codex",
     "opencode",
@@ -22,7 +22,23 @@ const AGENTS: [&str; 10] = [
     "grok",
     "hermes",
     "openclaw",
+    "openclaw-gateway",
+    "openclaw-agent",
     "muse",
+];
+
+/// What the agents set for every command they start. A script that leaves
+/// its parent behind (`setsid`, `nohup … &`) still has these.
+const MARKS: [(&str, &str); 9] = [
+    ("CLAUDECODE", "claude"),
+    ("CLAUDE_CODE_ENTRYPOINT", "claude"),
+    ("CODEX_THREAD_ID", "codex"),
+    ("CODEX_SANDBOX", "codex"),
+    ("CODEX_CI", "codex"),
+    ("CURSOR_AGENT", "cursor-agent"),
+    ("OPENCODE", "opencode"),
+    ("PI_CODING_AGENT", "pi"),
+    ("HERMES_SESSION_ID", "hermes"),
 ];
 
 /// Asks a yes or no question. Anything but `y` or `yes` is no.
@@ -30,18 +46,17 @@ const AGENTS: [&str; 10] = [
 /// # Errors
 ///
 /// When no person can be asked: no terminal, or an agent started this.
-#[allow(dead_code, reason = "used by the screens of lanes B, C and D")]
 pub(crate) fn agrees(question: &str) -> Result<bool> {
     let refuse = |why: &str| Err(Error::NotHere(why.to_owned()));
-    let mut output = std::io::stdout();
-    if !std::io::stdin().is_terminal() || !output.is_terminal() {
-        return refuse("Only a person can do this. Run it yourself, in a terminal.");
-    }
     if let Some(agent) = agent_above() {
         return refuse(&format!(
             "Only a person can do this, and {agent} started this command. \
              Run it yourself, in another terminal."
         ));
+    }
+    let mut output = std::io::stdout();
+    if !std::io::stdin().is_terminal() || !output.is_terminal() {
+        return refuse("Only a person can do this. Run it yourself, in a terminal.");
     }
     let asked = write!(output, "{question} (y/N) ").and_then(|()| output.flush());
     let mut answer = String::new();
@@ -52,6 +67,10 @@ pub(crate) fn agrees(question: &str) -> Result<bool> {
 /// The agent this process runs under, if any. Without `ps` there is no
 /// telling, and the question on the terminal is what is left.
 fn agent_above() -> Option<String> {
+    let marked = MARKS.iter().find(|(name, _)| std::env::var_os(name).is_some());
+    if let Some((_, agent)) = marked {
+        return Some((*agent).to_owned());
+    }
     let listing = Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,args="]).output().ok()?;
     find_agent(&String::from_utf8_lossy(&listing.stdout), std::process::id())
 }
@@ -62,8 +81,13 @@ fn find_agent(listing: &str, from: u32) -> Option<String> {
         let mut words = line.split_whitespace();
         let mut number = || words.next()?.parse::<u32>().ok();
         let (Some(pid), Some(parent)) = (number(), number()) else { continue };
-        // `node /usr/local/bin/pi` is the agent too.
+        // `node /usr/local/bin/pi` is the agent too, and so is
+        // `~/.local/share/claude/versions/2.1.3`, which Claude starts again
+        // by its full path.
         let agent = words.take(2).find_map(|word| {
+            if word.contains("/claude/versions/") {
+                return Some("claude");
+            }
             let name = word.rsplit('/').next()?;
             AGENTS.iter().copied().find(|agent| *agent == name)
         });
@@ -92,5 +116,7 @@ mod tests {
         assert_eq!(find_agent(listing, 80).as_deref(), Some("pi"));
         assert_eq!(find_agent(listing, 90), None);
         assert_eq!(find_agent("7 7 rv", 7), None);
+        let versioned = "5 1 /Users/ann/.local/share/claude/versions/2.1.3 --x\n6 5 rv uninstall\n";
+        assert_eq!(find_agent(versioned, 6).as_deref(), Some("claude"));
     }
 }

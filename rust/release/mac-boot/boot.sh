@@ -1,10 +1,13 @@
 #!/bin/bash
 # Boots one microsandbox box on this Mac, all inside this folder. Nothing is
-# installed, no PATH or shell file changes, nothing outside $ROOT is written.
+# installed, no PATH or shell file changes, and nothing is written outside
+# $ROOT and the folder `mb` beside it.
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"; cd "$ROOT" || exit 1
 V=v0.8.7; B=microsandbox-darwin-aarch64.tar.gz
-export MSB_HOME="$ROOT/state"; mkdir -p -m 700 "$MSB_HOME" dl work out
+# A socket's path can be at most 104 bytes on a Mac, and msb puts its sockets
+# some 60 below this folder: so it stands beside $ROOT under a short name.
+export MSB_HOME="$(dirname "$ROOT")/mb"; mkdir -p -m 700 "$MSB_HOME" dl work out
 MSB="$ROOT/dl/msb"; IMG=docker.io/library/debian:12-slim
 now(){ python3 -c 'import time;print(int(time.time()*1000))'; }
 step(){ printf '\n== %s\n' "$*"; }
@@ -38,4 +41,4 @@ step "can the box reach this Mac or the local network?"
 GW=$(route -n get default 2>/dev/null | awk '/gateway/{print $2}')
 "$MSB" run --name rvb-l --net public $IMG -- timeout 25 bash -c "for h in $GW 127.0.0.1 169.254.169.254; do timeout 5 bash -c \"</dev/tcp/\$h/80\" 2>/dev/null && echo \"\$h REACHED\" || echo \"\$h no\"; done"; "$MSB" rm --force rvb-l >/dev/null 2>&1
 step "what is left running"; "$MSB" ls 2>&1 | head; pgrep -fl "$ROOT" || echo nothing
-step size; du -sh dl state
+step size; du -sh dl "$MSB_HOME"

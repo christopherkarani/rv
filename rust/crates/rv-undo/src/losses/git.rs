@@ -21,7 +21,7 @@ pub(super) fn losses(
     found: &mut Vec<Loss>,
 ) {
     let Some((within, verb, rest)) = open(words, here) else { return };
-    let here = Here { dir: Some(within.clone()), home: here.home };
+    let here = Here { dir: Some(within.clone()), known: here.known };
     let mut git = Git { here, within, earlier, found };
     match verb {
         "reset" => git.reset(rest),
@@ -64,7 +64,7 @@ fn open<'w>(words: &'w [Word], here: &Here<'_>) -> Option<(PathBuf, &'w str, &'w
         match text {
             "-C" => {
                 let folder = words.get(at + 1)?;
-                within = Here { dir: within, home: here.home }.place(folder);
+                within = Here { dir: within, known: here.known }.place(folder);
                 at += 2;
             }
             "-c" | "--config-env" | "--exec-path" | "--attr-source" => at += 2,
@@ -92,11 +92,16 @@ fn revision(word: &Word) -> Target {
     }
 }
 
-fn texts(words: &[&Word]) -> Vec<String> {
-    words.iter().filter(|w| w.exact).map(|w| w.text.clone()).collect()
-}
-
 impl Git<'_, '_> {
+    /// Names as git reads them, `$HOME/x` in full.
+    fn texts(&self, words: &[&Word]) -> Vec<String> {
+        let text = |word: &&Word| match self.here.known.named(&word.text) {
+            Some(path) => Some(path?.to_str()?.to_owned()),
+            None => word.exact.then(|| word.text.clone()),
+        };
+        words.iter().filter_map(text).collect()
+    }
+
     fn everything(&mut self, to: Target) {
         self.found.push(Loss::Uncommitted { within: self.within.clone(), only: None, to });
         if self.did(|verb, _| matches!(verb, "add" | "stage")) {
@@ -148,7 +153,7 @@ impl Git<'_, '_> {
     }
 
     fn branches(&mut self, names: &[&Word]) {
-        self.references(texts(names).into_iter().map(|n| format!("refs/heads/{n}")));
+        self.references(self.texts(names).into_iter().map(|n| format!("refs/heads/{n}")));
     }
 
     fn reset(&mut self, rest: &[Word]) {
@@ -164,7 +169,7 @@ impl Git<'_, '_> {
         let args = parse(rest, "bB", &["--orphan", "--conflict", "--pathspec-from-file"]);
         self.branches(&args.values('B', ""));
         let Args { plain, before_dashes, .. } = &args;
-        let named = |from: usize| texts(plain.get(from..).unwrap_or(&[]));
+        let named = |from: usize| self.texts(plain.get(from..).unwrap_or(&[]));
         match (before_dashes, plain.as_slice()) {
             _ if args.has('p', "--patch") => {}
             (Some(1), [source, _, ..]) => self.only(named(1), revision(source)),
@@ -191,7 +196,7 @@ impl Git<'_, '_> {
         }
         let source = args.values('s', "--source").first().map(|w| revision(w));
         let to = source.unwrap_or(if staged { Target::Head } else { Target::Staged });
-        self.only(texts(&args.plain), to);
+        self.only(self.texts(&args.plain), to);
     }
 
     fn switch(&mut self, rest: &[Word]) {
@@ -210,7 +215,7 @@ impl Git<'_, '_> {
         }
         self.found.push(Loss::Unknown {
             within: self.within.clone(),
-            only: texts(&args.plain),
+            only: self.texts(&args.plain),
             which: match (args.has('X', ""), args.has('x', "")) {
                 (true, _) => Unknown::Ignored,
                 (_, true) => Unknown::All,
@@ -251,7 +256,7 @@ impl Git<'_, '_> {
         let args = parse(rest, "u", &["--set-upstream-to", "--contains", "--format", "--sort"]);
         if args.has('r', "--remotes") {
             if args.has('d', "--delete") || args.has('D', "") {
-                let names = texts(&args.plain);
+                let names = self.texts(&args.plain);
                 self.references(names.into_iter().map(|n| format!("refs/remotes/{n}")));
             }
         } else if args.has('d', "--delete") || args.has('D', "") || args.has('M', "") {
@@ -264,7 +269,7 @@ impl Git<'_, '_> {
     fn tag(&mut self, rest: &[Word]) {
         let args =
             parse(rest, "muFn", &["--message", "--file", "--local-user", "--sort", "--format"]);
-        let names = texts(&args.plain);
+        let names = self.texts(&args.plain);
         let most = if args.has('d', "--delete") { names.len() } else { 1 };
         if args.has('d', "--delete") || args.has('f', "--force") {
             self.references(names.into_iter().take(most).map(|n| format!("refs/tags/{n}")));
@@ -285,7 +290,7 @@ impl Git<'_, '_> {
         let paths: Vec<PathBuf> = paths.collect();
         if !paths.is_empty() {
             self.found.push(Loss::Paths(paths));
-            self.only(texts(&args.plain), Target::Unclear);
+            self.only(self.texts(&args.plain), Target::Unclear);
         }
     }
 
@@ -301,7 +306,7 @@ impl Git<'_, '_> {
                 from: self.here.all(from.iter().copied()),
                 moves: true,
             });
-            self.only(texts(&args.plain), Target::Unclear);
+            self.only(self.texts(&args.plain), Target::Unclear);
         }
     }
 
