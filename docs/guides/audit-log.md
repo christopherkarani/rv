@@ -136,7 +136,8 @@ a `command.denied` row marked `detail.verdict: indeterminate`. Its `subject` is
 `rv.indeterminate:<reason>` and `reason` holds the reason class, never the
 command: `selfProtection` (an rv command that would weaken rv),
 `packageScriptUnresolved`, `unresolvedInvocation`,
-`inlineProgramNeedsJudge`, `commandTooLarge`, `budgetExhausted` or
+`inlineProgramNeedsJudge`, `commandTooLarge`, `budgetExhausted`,
+`secretSearchUnfinished` or
 `corePacksUnavailable`. `rv test` and `rv why` record nothing. The
 OCSF export codes these rows `rv.command.denied-indeterminate`; one that
 observe mode let run is `rv.command.observed-deny`.

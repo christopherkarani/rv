@@ -98,7 +98,7 @@ struct CommandCopies: Sendable {
 
     private static func isUnread(_ result: EvaluationResult) -> Bool {
         switch result.decision {
-        case .allow: false
+        case .allow, .indeterminate(.secretSearchUnfinished): false
         case .indeterminate: true
         case .deny(let deny): BuiltinRule(deny.ruleID) == .unwrapLimited
         }

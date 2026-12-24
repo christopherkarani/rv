@@ -256,7 +256,7 @@ enum LeanStops {
             }
             let read = segmentVerdict(ShellCommand(rawValue: segment))
             switch read.decision {
-            case .allow:
+            case .allow, .indeterminate(.secretSearchUnfinished):
                 continue
             case .indeterminate:
                 return nil

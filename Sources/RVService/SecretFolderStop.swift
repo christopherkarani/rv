@@ -9,7 +9,9 @@ import RVEngine
 /// and stops it when a line it prints holds a secret.
 ///
 /// So the same search runs where no secret file is, and one that finds only
-/// `PORT=3000` in a `.env` runs too.
+/// `PORT=3000` in a `.env` runs too. One whose folders rv can't look through
+/// in time is `secretSearchUnfinished`, which the host's list runs and logs
+/// (`HostStopList`).
 enum SecretFolderStop {
     /// `result`, or the stop, when the command may still run.
     static func tighten(
@@ -45,7 +47,10 @@ enum SecretFolderStop {
                 ruleID: deny.ruleID, severity: .critical, reason: deny.reason, matchedText: shown,
                 searchText: result.matchingView.rawValue))
         case .unfinished(let folder)?:
-            outcome = .indeterminate(.budgetExhausted)
+            // A command that stops for another reason keeps that reason:
+            // this one, which the host's list runs, must not take its place.
+            guard result.decision == .allow else { return result }
+            outcome = .indeterminate(.secretSearchUnfinished)
             cause = .content("couldn't look through all of \(shown(folder, cwd: cwd, home: home)) for secret files")
         }
         return VerdictFloor.hold(result, EvaluationResult(

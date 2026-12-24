@@ -379,6 +379,11 @@ struct HostStopListTests {
             #expect(HostStopList.stops(verdict, part: "x", reader: reader), "\(reason)")
             #expect(HostStopList.cantRead(verdict) == false, "\(reason)")
         }
+        // Read, but not checked against the disk: it runs with no copy of the
+        // project (Chris, 24 Dec 2026).
+        let search = EvaluationResult(outcome: .indeterminate(.secretSearchUnfinished))
+        #expect(HostStopList.stops(search, part: "x", reader: reader) == false)
+        #expect(HostStopList.cantRead(search) == false)
         // Package scripts rv cannot see run too (Chris, 22 Dec 2026).
         for reason in [IndeterminateReason.unresolvedInvocation, .inlineProgramNeedsJudge, .packageScriptUnresolved] {
             let verdict = EvaluationResult(outcome: .indeterminate(reason))

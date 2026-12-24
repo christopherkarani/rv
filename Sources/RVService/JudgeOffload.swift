@@ -58,8 +58,9 @@ enum JudgeOffload {
         // rebind, a gather on the queue thread reads the installed bundle
         // instead of the state a test bound (nil in production).
         let managed = ManagedGate.override
-        // And the copy budget a test set.
+        // And the copy budget and the secret look's time a test set.
         let copyBudget = UndoHookPoint.budget
+        let lookTime = SecretFolderLook.allowance
         let enqueued = ContinuousClock.now
         // A hook call's work runs on a serial queue of its own, which always
         // gets a thread (`HookLane`): it must not wait behind other callers'
@@ -77,7 +78,9 @@ enum JudgeOffload {
                             $hookDeadline.withValue(hook) {
                                 $hookCall.withValue(serving) {
                                     UndoHookPoint.$budget.withValue(copyBudget) {
-                                        JudgeAdmission.$deadline.withValue(judge) { body() }
+                                        SecretFolderLook.$allowance.withValue(lookTime) {
+                                            JudgeAdmission.$deadline.withValue(judge) { body() }
+                                        }
                                     }
                                 }
                             }

@@ -282,7 +282,9 @@ characters where it may run, such as a long JSON body given to `curl
   | xargs cat` or an agent's own search tool can print a `.env` without
   saying `.env`. rv looks through the folders such a command prints from and
   stops it when a line it would print holds a secret of a known secret file.
-  It does not see:
+  When the folders are too big to look through in about 4 seconds (all your
+  projects at once), the search runs and is logged; with `guard.stops` set
+  to `full` it stops. It does not see:
   - an archive written to the screen or into another program (`tar czf - .
     | base64`, `zip -r - . | curl -T - …`);
   - a program or a script rv doesn't know that opens files by itself, and

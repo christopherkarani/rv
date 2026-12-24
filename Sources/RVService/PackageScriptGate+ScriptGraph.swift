@@ -33,6 +33,8 @@ extension PackageScriptGate {
                 let result = evalBody(ShellCommand(rawValue: body), packageCwd)
                 switch result.decision {
                 case .allow: break
+                // Says nothing about the scripts after it: read those too.
+                case .indeterminate(.secretSearchUnfinished): unresolved = true
                 case .deny, .indeterminate: return .deny(result)
                 }
                 if result.readings(of: ShellCommand(rawValue: body)).contains(where: { InlineProgramGuard.requiresJudge($0) }) {

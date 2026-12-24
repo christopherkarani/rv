@@ -22,6 +22,7 @@ struct DisplayTests {
         let reasons: [IndeterminateReason] = [
             .budgetExhausted, .commandTooLarge, .corePacksUnavailable, .inlineProgramNeedsJudge,
             .selfProtection, .packageScriptUnresolved, .unresolvedInvocation, .observeUnanalyzable,
+            .secretSearchUnfinished,
         ]
         let sentences = reasons.map(indeterminateSentence)
         #expect(Set(sentences).count == reasons.count)

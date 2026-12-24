@@ -13,6 +13,7 @@ public enum RuleWords {
         case "inlineProgramNeedsJudge": return "a program rv can't read"
         case "packageScriptUnresolved": return "a script rv can't follow"
         case "budgetExhausted": return "too slow to check"
+        case "secretSearchUnfinished": return "a search too big to check"
         case "commandTooLarge": return "too large to check"
         case "corePacksUnavailable": return "rv's rules didn't load"
         case "unanalyzable": return "a command rv can't see into"

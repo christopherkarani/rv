@@ -625,7 +625,7 @@ enum ObserveFloor {
     /// the indeterminate takes no allow-once, ask or allowlist entry.
     private static func unanalyzable(_ result: EvaluationResult, _ cause: StopCause) -> EvaluationResult {
         switch result.decision {
-        case .allow:
+        case .allow, .indeterminate(.secretSearchUnfinished):
             break
         case .indeterminate(let reason) where unanalyzableReasons.contains(reason):
             break

@@ -103,7 +103,7 @@ public struct StopVoice: Sendable {
              .indeterminate(.budgetExhausted), .indeterminate(.commandTooLarge),
              .indeterminate(.corePacksUnavailable), .indeterminate(.inlineProgramNeedsJudge),
              .indeterminate(.packageScriptUnresolved), .indeterminate(.unresolvedInvocation),
-             .indeterminate(.observeUnanalyzable):
+             .indeterminate(.observeUnanalyzable), .indeterminate(.secretSearchUnfinished):
             return self
         }
     }
@@ -459,6 +459,7 @@ public func indeterminateStopWhy(_ reason: IndeterminateReason) -> String {
     case .packageScriptUnresolved: "rv couldn't tell what this package script runs"
     case .unresolvedInvocation: "rv couldn't tell what program this runs"
     case .observeUnanalyzable: "rv couldn't see what this command runs"
+    case .secretSearchUnfinished: "rv couldn't check every folder for secrets"
     }
 }
 

@@ -37,7 +37,9 @@ import RVUndo
 ///   it (review of build 29).
 ///
 /// Off it: what rv cannot read (`cantRead`, package scripts it cannot see
-/// included: Chris, 22 Dec 2026), an `rv` command it cannot read
+/// included: Chris, 22 Dec 2026), a search through folders too big to
+/// look through for secret files in time (`secretSearchUnfinished`; Chris,
+/// 24 Dec 2026: a secret file rv does find still stops it), an `rv` command it cannot read
 /// plainly (rvd asks the owner for those itself), and writes anywhere else.
 /// A command made of parts stops when any part rv can read is on the list.
 enum HostStopList {
@@ -115,7 +117,11 @@ enum HostStopList {
         if let shell = programLogsShellVerdict(result, command: command, reader: reader) {
             return ruling(shell.verdict, command: shell.command, reader: reader)
         }
-        if case .allow = result.decision { return .runs(copies: []) }
+        switch result.decision {
+        // The unfinished search was an allow until rv looked at the disk.
+        case .allow, .indeterminate(.secretSearchUnfinished): return .runs(copies: [])
+        case .deny, .indeterminate: break
+        }
         if case .deny = result.decision, let copies = LeanStops.demotion(
             result, command: command, cwd: reader.cwd, home: reader.home, segmentVerdict: reader.segmentVerdict)
         {
@@ -149,7 +155,8 @@ enum HostStopList {
             // the install reads a manifest the init writes) run and are
             // logged; Chris, 22 Dec 2026 ("Run it and log it"). A readable
             // script on the list, or any other part on it, still stops.
-            case .unresolvedInvocation, .inlineProgramNeedsJudge, .observeUnanalyzable, .packageScriptUnresolved:
+            case .unresolvedInvocation, .inlineProgramNeedsJudge, .observeUnanalyzable, .packageScriptUnresolved,
+                 .secretSearchUnfinished:
                 return false
             // A spent budget or an oversize command stops: otherwise padding
             // a command until rv gives up reading it runs whatever it hides
@@ -207,7 +214,7 @@ enum HostStopList {
         case .allow, .deny,
              .indeterminate(.corePacksUnavailable), .indeterminate(.inlineProgramNeedsJudge),
              .indeterminate(.packageScriptUnresolved), .indeterminate(.unresolvedInvocation),
-             .indeterminate(.observeUnanalyzable):
+             .indeterminate(.observeUnanalyzable), .indeterminate(.secretSearchUnfinished):
             stop = named
         }
         return ProgramSecretRead.reads(command, unread: unread) ? stop : nil

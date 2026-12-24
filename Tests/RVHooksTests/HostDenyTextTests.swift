@@ -244,7 +244,7 @@ private func words(_ text: String) -> Int {
 @Test func hostDenyText_indeterminateNamesItsReason() {
     let reasons: [IndeterminateReason] = [
         .budgetExhausted, .commandTooLarge, .corePacksUnavailable, .inlineProgramNeedsJudge,
-        .packageScriptUnresolved, .unresolvedInvocation,
+        .packageScriptUnresolved, .unresolvedInvocation, .secretSearchUnfinished,
     ]
     // Self-protection has its own text (SelfProtectionStopTests).
     for reason in reasons {

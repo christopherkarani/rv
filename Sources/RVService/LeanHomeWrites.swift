@@ -54,7 +54,7 @@ extension LeanStops {
             guard let bare = withoutOutputRedirects(command) else { return nil }
             let read = verdict(ShellCommand(rawValue: bare))
             switch read.decision {
-            case .allow:
+            case .allow, .indeterminate(.secretSearchUnfinished):
                 break
             case .indeterminate:
                 return nil

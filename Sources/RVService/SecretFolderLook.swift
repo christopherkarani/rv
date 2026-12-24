@@ -85,6 +85,8 @@ struct SecretFolderLook {
     ) -> Found {
         let prints = prints.filter(isWorthALook)
         guard let first = prints.first else { return .nothing }
+        // An earlier look of this command used up its time.
+        guard deadline > .now else { return .unfinished(folder: first.files.folder) }
         let begins = running.withLock { count in
             guard count < mostRunning else { return false }
             count += 1

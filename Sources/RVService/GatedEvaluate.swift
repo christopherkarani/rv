@@ -220,12 +220,14 @@ public struct GatedEvaluate: Sendable {
             // became values: past the deadline the check trips it, so
             // `HookDoor` swaps in the timeout deny even for an allow.
             guard HookDeadline.permitsSideEffects() else { return (enforced, effects) }
+            // The agent's own search tool runs where the same `grep` does.
+            let runs = enforced.decision == .indeterminate(.secretSearchUnfinished) && GuardConfig.read(home: home).stopList == .lean
             if let row = Self.denialRow(
-                for: enforced, path: action.path.rawValue, host: host, tool: .file(action.kind), now: now
+                for: enforced, path: action.path.rawValue, host: host, tool: .file(action.kind), now: now, observed: runs, lean: runs
             ) {
                 effects.append(row)
             }
-            return (enforced, effects)
+            return (runs ? enforced.observedAllow : enforced, effects)
         }
     }
 
