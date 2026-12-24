@@ -577,11 +577,25 @@ fn a_folder_that_cannot_be_read_stops_the_landing() {
         return a_copy_without_its_before_is_refused();
     }
     let (world, copy) = every_kind();
-    let shut = copy.work.join("src");
+    let shut = world.project.join("src");
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
     assert!(world.try_land(&copy, &[]).is_err());
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(read(&world.project, "src/old.ts"), "a\nb\nc\n");
+}
+
+/// Tests of programs do that, and forget to undo it.
+#[test]
+fn what_the_box_shut_comes_home_too() {
+    let (world, copy) = every_kind();
+    put(&copy.work, "shut/deep/x", "x\n");
+    for name in ["src/old.ts", "src", "shut/deep", "shut"] {
+        let none = std::fs::Permissions::from_mode(0o000);
+        std::fs::set_permissions(copy.work.join(name), none).unwrap();
+    }
+    assert_eq!(world.land(&copy, &[]).files, 5);
+    assert_eq!(read(&world.project, "src/old.ts"), "a\nB\nc\n");
+    assert_eq!(read(&world.project, "shut/deep/x"), "x\n");
 }
 
 #[test]

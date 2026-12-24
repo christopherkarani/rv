@@ -70,6 +70,7 @@ pub(super) fn compare(copy: &ProjectCopy) -> Result<Compared> {
             why: "it is not the folder that rv made for the box".to_owned(),
         });
     }
+    tree::open_up(&copy.work);
     let before = walk(&copy.before, None)?;
     let work = walk(&copy.work, Some(&before))?;
     let now = walk(&copy.project, Some(&before))?;
