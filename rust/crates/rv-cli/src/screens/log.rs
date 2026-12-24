@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use jiff::Timestamp;
 use rv_core::{Error, Paths, Result, Stop, Unread, verdict::Cut};
 use rv_log::{Entry, Event, Log, Matched};
-use rv_undo::Keeper;
+use rv_undo::{Copy, Keeper};
 
 use crate::look::{self, Item, Mark, agent, ago, plain, short_id};
 
@@ -29,7 +29,9 @@ pub(super) fn show(most: usize, stopped: bool, json: bool, paths: &Paths) -> Res
         return Ok(ExitCode::SUCCESS);
     }
     let now = Timestamp::now();
-    let items: Vec<Item> = entries.iter().map(|entry| item(entry, now, paths.home())).collect();
+    let copies = Keeper::at(paths.undo()).list().unwrap_or_default();
+    let items: Vec<Item> =
+        entries.iter().map(|entry| item(entry, &copies, now, paths.home())).collect();
     look::list(&items);
     if let Some(entry) = entries.iter().find(|entry| was_stopped(entry)) {
         look::next("Why it was stopped:", &format!("rv why {}", short_id(&entry.id)));
@@ -56,13 +58,17 @@ fn as_json(entry: &Entry) -> String {
     out
 }
 
-fn item(entry: &Entry, now: Timestamp, home: &Path) -> Item {
+fn item(entry: &Entry, copies: &[Copy], now: Timestamp, home: &Path) -> Item {
     let (mark, under) = match &entry.event {
         Event::Judged { stopped: true, stop, .. } => {
             (Mark::Stopped, stop.as_ref().map(|stop| look::sentence(&plain(&stop.reason))))
         }
-        Event::Judged { kept: Some(_), .. } | Event::BroughtHome { kept: Some(_), .. } => {
-            (Mark::Kept, None)
+        Event::Judged { kept: Some(id), .. } | Event::BroughtHome { kept: Some(id), .. } => {
+            let lost = copies.iter().find(|copy| copy.id == *id).filter(|c| !c.missing.is_empty());
+            match lost {
+                Some(_) => (Mark::Partly, Some("Not everything was kept for undo".to_owned())),
+                None => (Mark::Kept, None),
+            }
         }
         _ => (Mark::Nothing, None),
     };
@@ -73,7 +79,7 @@ fn item(entry: &Entry, now: Timestamp, home: &Path) -> Item {
         who: agent(entry.host),
         text: says(&entry.event, home),
         under,
-        quiet: mark != Mark::Stopped,
+        quiet: !matches!(mark, Mark::Stopped | Mark::Partly),
     }
 }
 

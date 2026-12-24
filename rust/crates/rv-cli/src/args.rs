@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand};
 
 /// Guards the coding agents on this computer.
 #[derive(Debug, Parser)]
-#[command(name = "rv", bin_name = rv_core::paths::COMMAND_NAME, version, disable_help_subcommand = true)]
+#[command(name = rv_core::paths::COMMAND_NAME, version, disable_help_subcommand = true)]
 pub(crate) struct Rv {
     #[command(subcommand)]
     pub(crate) command: Option<Command>,

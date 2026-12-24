@@ -40,7 +40,7 @@ pub(super) fn show(paths: &Paths) -> Result<ExitCode> {
     }
     if let Some(copy) = copy {
         let holds = undo::holds(copy, paths.home());
-        look::fact(Mark::Kept, "Undo", &format!("{holds}, {}", ago(copy.at, now)));
+        look::fact(undo::mark(copy), "Undo", &format!("{holds}, {}", ago(copy.at, now)));
     }
     let (say, command) = match guard.next() {
         Some(next) => next,

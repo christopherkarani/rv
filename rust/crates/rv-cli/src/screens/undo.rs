@@ -92,16 +92,21 @@ fn nothing_here(copies: &[Copy], paths: &Paths) -> Result<ExitCode> {
 /// Lets a person pick one. Without a terminal, a plain list.
 fn choose(keeper: &Keeper, copies: &[Copy], paths: &Paths) -> Result<ExitCode> {
     let offered: Vec<&Copy> = copies.iter().filter(|copy| copy.brings_back()).collect();
-    let Some(newest) = waiting(copies).next().or(offered.first().copied()) else {
+    if offered.is_empty() {
         return nothing_here(copies, paths);
-    };
+    }
     let offered = offered.get(..MOST_LISTED).unwrap_or(&offered);
     if !(std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal()
         && std::io::stderr().is_terminal())
     {
         print(offered, paths)?;
-        look::next("Put one back:", &format!("rv undo {}", short_id(&newest.id)));
+        match waiting(copies).next() {
+            Some(newest) => {
+                look::next("Put one back:", &format!("rv undo {}", short_id(&newest.id)));
+            }
+            None => look::next("What agents did:", "rv log"),
+        }
         return Ok(ExitCode::SUCCESS);
     }
     let now = Timestamp::now();
@@ -121,7 +126,7 @@ fn choose(keeper: &Keeper, copies: &[Copy], paths: &Paths) -> Result<ExitCode> {
 fn print(copies: &[&Copy], paths: &Paths) -> Result<ExitCode> {
     let now = Timestamp::now();
     let item = |copy: &&Copy| Item {
-        mark: if copy.put_back.is_some() { Mark::Done } else { Mark::Kept },
+        mark: mark(copy),
         id: short_id(&copy.id).to_owned(),
         when: ago(copy.at, now),
         who: agent(copy.host),
@@ -131,6 +136,14 @@ fn print(copies: &[&Copy], paths: &Paths) -> Result<ExitCode> {
     };
     look::list(&copies.iter().map(item).collect::<Vec<_>>());
     Ok(ExitCode::SUCCESS)
+}
+
+pub(super) const fn mark(copy: &Copy) -> Mark {
+    match copy.put_back {
+        Some(_) => Mark::Done,
+        None if copy.missing.is_empty() => Mark::Kept,
+        None => Mark::Partly,
+    }
 }
 
 /// The command, on one line.
@@ -143,7 +156,8 @@ fn under(copy: &Copy, paths: &Paths, now: Timestamp) -> String {
     let holds = holds(copy, paths.home());
     match copy.put_back {
         Some(at) => format!("{holds} · put back {}", ago(at, now)),
-        None => holds,
+        None if copy.missing.is_empty() => holds,
+        None => format!("{holds} · not everything"),
     }
 }
 

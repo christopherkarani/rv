@@ -238,6 +238,10 @@ fn undo_says_what_is_not_back() {
     let here = rv.project();
     rv.sh("mkfifo pipe");
     assert!(rv.agent_runs("rm -r pipe dist"));
+    let (log, _) = rv.screen(&here, "log");
+    assert!(log.contains("◐ ") && log.contains("Not everything was kept for undo"), "{log}");
+    let (list, _) = rv.screen(&here, "undo --list");
+    assert!(list.contains("◐ ") && list.contains(" · not everything"), "{list}");
     let (screen, code) = rv.screen(&here, "undo");
     assert_eq!(code, 1, "{screen}");
     assert!(screen.contains("◐ 2 files and 1 folder are back, but not everything"), "{screen}");
@@ -298,4 +302,7 @@ fn the_list_shows_every_copy() {
                 \n\
                 → Put one back: rv2 undo ID0000\n";
     assert!(steady.ends_with(rows), "{screen}");
+    rv.screen(&here, "undo");
+    let (screen, _) = rv.screen(&here, "undo --list");
+    assert!(screen.ends_with("→ What agents did: rv2 log\n"), "{screen}");
 }
