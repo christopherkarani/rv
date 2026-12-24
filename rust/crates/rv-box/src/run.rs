@@ -62,7 +62,12 @@ impl Run {
     /// When the folder cannot be made.
     pub fn begin(paths: &Paths) -> Result<Self> {
         let _turn = turn(paths, "runs")?;
-        let id = new_id(Timestamp::now());
+        // An id is the time and the process, and one process can be quick.
+        let mut id = new_id(Timestamp::now());
+        while all(paths).join(&id).exists() {
+            std::thread::sleep(Duration::from_millis(1));
+            id = new_id(Timestamp::now());
+        }
         let folder = all(paths).join(&id);
         private_folder(&folder.join("talk")).map_err(Error::file("Making", &folder))?;
         let lock = open_lock(&folder, "lock")?;
