@@ -114,6 +114,7 @@ The box release. Your agents run in their own small Linux VM on your Mac with yo
 ### Changed
 
 - What rv can't read runs after a copy instead of stopping. A script, inline program or shell arithmetic rv can't follow runs once rv has kept a copy of what it could change, and `rv undo` puts it back. Only what a copy can't take back still stops (deleting your home folder, rewriting main on the remote, wiping a disk and the like). On a replay of real agent commands, false stops fell again, round after round.
+- Deleting a folder in your home that is outside the project stops with or without `-f` (`rm -r ~/Documents`). Single files there still run.
 - One plain stop card everywhere: what would have happened and what to do instead. No asks and no unlock codes: if you meant a stopped command, run it yourself in your own terminal. `rv unlock`, `rv allow-once` and `rv wait` now only say so.
 - One look across the CLI: every screen opens with the rv header, next steps start with a grey `>`, errors drop the `rv:` prefix, and times show only for work of 100 ms or more.
 - Scripts and CI: pass `--json`. Piped output, and output under `CI`, is now the same text a person sees; without a flag it used to switch to JSON (`rv test`, `rv why`, `rv doctor` and the rest). `rv service status` piped prints `state running`, not `state=running`.

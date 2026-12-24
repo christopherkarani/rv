@@ -21,7 +21,9 @@ import RVUndo
 ///   (`isKeptPlace`: `/`, home or a folder above it or the repository,
 ///   home's dotfiles and dot-folders, LaunchAgents, system folders, disks),
 ///   or a delete or move of a system temp root or every entry in one
-///   (`/tmp/*`, macOS's `/var/folders/<a>/<b>/T`);
+///   (`/tmp/*`, macOS's `/var/folders/<a>/<b>/T`), or a recursive delete of
+///   anything in home outside the repository (`rm -r ~/Documents`; Chris,
+///   24 Dec 2026): the packs stop only its `-f` spelling;
 /// - a disk wipe or root delete (`ObserveCatastrophe`);
 /// - a plain, readable `rv` command that weakens rv (`weakensPlainly`), and
 ///   stopping rvd by hand (`RVDStopGuard`) in a command that runs;
@@ -423,7 +425,31 @@ enum HostStopList {
     /// or write into a temp root (`cp f /tmp/`) lands below it and runs.
     private static func landsKeptPlace(_ action: FilesystemAction, reader: Reader) -> Bool {
         if changed(action).contains(where: { isKeptPlace($0, reader: reader) }) { return true }
+        if deletesHomeFolder(action, reader: reader) { return true }
         return removed(action).contains { removesTemporaryRoot($0) }
+    }
+
+    /// `rm -r` of something in home and outside the working directory's
+    /// repository. `rv undo` keeps no copy out there, and the packs read
+    /// the same delete with `-f` themselves. A forced one that no pack rule
+    /// names (`rsync --delete`) is not this.
+    private static func deletesHomeFolder(_ action: FilesystemAction, reader: Reader) -> Bool {
+        guard case .delete(let targets, recursive: true, force: false) = action, let home = reader.home else { return false }
+        let homes = withRealPath(home.rawValue)
+        let repository = reader.cwd
+            .flatMap { FilesystemLiveProbe.discoverRepositoryRoot(from: $0.rawValue) }
+            .map { withRealPath($0.rawValue) } ?? []
+        return targets.contains { target in
+            landings(target, home: home).contains { path in
+                homes.contains { path.hasPrefix($0 + "/") } && repository.contains { path.hasPrefix($0 + "/") } == false
+            }
+        }
+    }
+
+    /// `path`, and where it really is when a folder above it is a symlink.
+    private static func withRealPath(_ path: String) -> [String] {
+        let lexical = LexicalPath.normalized(path)
+        return [lexical] + (UndoKeeper.realPath(lexical).map { [LexicalPath.normalized($0)] } ?? [])
     }
 
     private static func removed(_ action: FilesystemAction) -> [FilesystemTarget] {
@@ -458,18 +484,24 @@ enum HostStopList {
         // `$H/.zshrc`, `$(cmd)/.ssh/rc`: rv cannot place the prefix, but the
         // tail names a home settings or startup place (review of build 29).
         if dynamicTailNamesHomePlace(target.apparent) { return true }
+        // A file with another name (a hard link) may be a repository's file
+        // or a kept one: rv cannot tell where else the write lands.
+        return landings(target, home: reader.home).contains {
+            isKeptPlace($0, home: reader.home, cwd: reader.cwd) || hasOtherNames($0)
+        }
+    }
+
+    /// Where `target` lands, as written and through a symlink on the way
+    /// (`dir/home` → `~`); empty when rv cannot place it.
+    private static func landings(_ target: FilesystemTarget, home: HomeDirectory?) -> [String] {
         var spellings = [target.canonical]
-        if let home = reader.home, target.apparent == "~" || target.apparent.hasPrefix("~/") {
+        if let home, target.apparent == "~" || target.apparent.hasPrefix("~/") {
             spellings.append(home.rawValue + target.apparent.dropFirst())
         } else if target.apparent.hasPrefix("/") {
             spellings.append(target.apparent)
         }
         let placed = spellings.filter { $0.hasPrefix("/") && $0.contains(where: { "$`*?[".contains($0) }) == false }
-        // Through a symlink on the way (`dir/home` → `~`), where it lands.
-        let reached = placed + placed.compactMap(followed)
-        // A file with another name (a hard link) may be a repository's file
-        // or a kept one: rv cannot tell where else the write lands.
-        return reached.contains { isKeptPlace($0, home: reader.home, cwd: reader.cwd) || hasOtherNames($0) }
+        return placed.map(LexicalPath.normalized) + placed.compactMap(followed)
     }
 
     /// Whether `path` is a glob in its last name only, directly in a system
@@ -568,8 +600,7 @@ enum HostStopList {
         }
         var homes: [String] = []
         if let home {
-            let lexical = LexicalPath.normalized(home.rawValue)
-            homes = [lexical] + (UndoKeeper.realPath(lexical).map { [LexicalPath.normalized($0)] } ?? [])
+            homes = withRealPath(home.rawValue)
         }
         let above = (homes + anchors).flatMap { [$0, UndoKeeper.realPath($0) ?? $0] }
         if homes.contains(normalized) || above.contains(where: { $0.hasPrefix(normalized + "/") }) {

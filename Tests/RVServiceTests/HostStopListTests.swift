@@ -72,6 +72,40 @@ struct HostStopListTests {
         #expect(lean.result.decision == .allow, "\(command): \(lean.result.decision)")
     }
 
+    /// Chris, 24 Dec 2026: a folder in home outside the project stops with or
+    /// without `-f`; a file, the project itself and the temp folders do not.
+    @Test(
+        "rm -r in a project that lives in home",
+        arguments: [
+            ("rm -r src/old", true),
+            ("rm -r ./src", true),
+            ("cd src && rm -r old", true),
+            ("rm -r ~/proj/src/old", true),
+            ("rm ~/notes.txt", true),
+            ("rm -f ~/notes.txt", true),
+            ("rm -r /tmp/rv-host-nothing", true),
+            ("rm -r ../other", false),
+            ("rm -r ~/other/build", false),
+            ("cd ~/other && rm -r build", false),
+            ("rm -r src/old ~/other", false),
+            ("rm -r ~/proj", false),
+        ]
+    )
+    func recursiveDeleteBesideTheProject(command: String, runs: Bool) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let home = URL(fileURLWithPath: place.lean.rawValue, isDirectory: true)
+        let project = home.appendingPathComponent("proj", isDirectory: true)
+        try FileManager.default.copyItem(at: place.repo, to: project)
+        for folder in ["proj/src/old", "other/build"] {
+            try FileManager.default.createDirectory(
+                at: home.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        let lean = await LeanStopsTests.verdict(
+            command, home: place.lean, cwd: try #require(WorkingDirectory(validating: project.path)))
+        #expect((lean.result.decision == .allow) == runs, "\(command): \(lean.result.decision)")
+    }
+
     @Test(
         "on the list: stops under lean",
         arguments: [
@@ -80,6 +114,18 @@ struct HostStopListTests {
             "{ rm -r ~; }",
             "sudo rm -r ~",
             "find ~ -exec rm -r {} +",
+            // `rm -r` of a folder in home, as `rm -rf` (Chris, 24 Dec 2026).
+            "rm -r ~/Documents",
+            "rm -R ~/work/old",
+            "rm --recursive $HOME/Documents",
+            "rm -rv /tmp/rv-host-nothing ~/Documents",
+            "sudo rm -r ~/Documents",
+            "bash -c 'rm -r ~/Documents'",
+            "cd ~ && rm -r Documents",
+            "mkdir -p /tmp/rv-lean-cd && cd ~ && rm -r Documents",
+            "command cd ~ && echo hi > /tmp/rv-lean-cd.txt && rm -r Documents",
+            "cd ~ && mv Documents /tmp/rv-lean-gone && rm -r Documents",
+            "node -e 1; rm -r ~/Documents",
             "sed -i 's/a/b/' ~/.bashrc",
             "sed -i.bak 's/a/b/' /etc/hosts",
             "git reset --hard",
