@@ -239,18 +239,6 @@ struct LocalExecutorTests {
         expectContainedPlatform(result.established, matching: tree.contained)
     }
 
-    @Test func observedAndMediated_containedIsolation_fails() throws {
-        let workspace = try requireWorkspace("/tmp/rv")
-        let observed = try requireObservedPlan(workspace: workspace)
-        let observedMissingWorkspace = try requireObservedPlan(workspace: nil)
-        let mediated = try requirePlan(
-            IsolationCompileRequest(requested: .mediated, workspace: workspace)
-        )
-        #expect(observed.containedIsolation() == .failure(.notContained))
-        #expect(observedMissingWorkspace.containedIsolation() == .failure(.notContained))
-        #expect(mediated.containedIsolation() == .failure(.notContained))
-    }
-
     @Test func localExecutor_sameFingerprint_secondRunFails() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -538,9 +526,6 @@ private func requirePlan(_ request: IsolationCompileRequest) throws -> Isolation
         switch error {
         case .containedRequiresWorkspace:
             Issue.record("fixture compile must not fail containedRequiresWorkspace")
-            throw error
-        case .notContainedRequest:
-            Issue.record("fixture compile must not fail notContainedRequest")
             throw error
         }
     }

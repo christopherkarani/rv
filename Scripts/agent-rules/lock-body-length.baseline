@@ -18,7 +18,6 @@ HookLocalSpoolDrainer 1
 IdleWatchdog 1
 InkLiveLine 2
 LiveCompileSet 2
-LiveFeedOnce 2
 LiveSeatbeltChild 1
 LiveWorkspaceTUISession 1
 LoosenProposalStore 1

@@ -283,7 +283,7 @@ private let xargsExecNames: Set<String> = plainLaunchers.union(shellNames).union
 /// Words a weakening rv invocation needs literally (`isWeakeningVerb` /
 /// `isWeakeningSub`): verbs, subcommands, and flags.
 private let weakeningWords: Set<String> = subcommandVerbs.union([
-    "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "disable", "add",
+    "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "reset-log", "disable", "add",
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
     "hook", "sign", "mode", "ceiling", "upload", "download", "keys", "tune",
     "edit", "forget", "connect", "forward",
@@ -671,12 +671,13 @@ private func isWeakeningSub(
     case "allow-once":
         return isUnlockCode(sub)
     case "policy":
-        // `draft --save` and `rollback --save` write the layer; a variable
-        // or glob may carry the flag. Without it both are read-only previews.
+        // `draft --save` and `rollback --save` write the layer, and
+        // `reset-log --save` drops its history; a variable or glob may carry
+        // the flag. Without it all three are read-only previews.
         // `ceiling` replaces the owner's bound; only `show` (the default) reads.
         if sub == "ceiling" { return third.map { $0 != "show" } ?? false }
         let writesLayer = flags.contains("--save") || tail.contains(where: isUnmodelledWord)
-        return (sub == "draft" || sub == "rollback") && writesLayer
+        return (sub == "draft" || sub == "rollback" || sub == "reset-log") && writesLayer
     case "mcp":
         switch sub {
         case "connect": return forgetsServerSignIn(tail, literalRV: literalRV)

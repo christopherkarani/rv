@@ -345,26 +345,6 @@ public struct EvaluationResult: Sendable, Equatable {
     public var live: LiveEvaluation {
         LiveEvaluation(self)
     }
-
-    /// Host-door pending identity. Fingerprint is `ActionFingerprint.make`, never
-    /// analyzer `shell:git.*` / `shell:fs.*`. Effects come from analyzed git or
-    /// filesystem actions; unknown and unwrap-limited may be empty.
-    public func pendingAction(
-        host: HookHost,
-        session: SessionID?,
-        cwd: WorkingDirectory?,
-        command: ShellCommand
-    ) -> ProposedAction {
-        return .shell(
-            ProposedAction.hostDoorShell(
-                host: host,
-                session: session,
-                cwd: cwd,
-                command: command,
-                analysis: analysis
-            )
-        )
-    }
 }
 
 /// Hook-door evaluation. `bound` is always present.

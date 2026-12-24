@@ -133,7 +133,7 @@ public struct UIUnlockItemDTO: Sendable, Equatable, Codable {
     public let codeHash: String
     /// The code the stop printed (`a7c835`). Not a secret: the agent has it.
     public let code: String
-    /// `CheckWords.words(for:)` of the code, as `rv wait` prints them.
+    /// `CheckWords.words(for:)` of the code.
     public let checkWords: [String]
     /// The agent that was stopped. Nil only if rvd did not record one.
     public let host: HookHost?

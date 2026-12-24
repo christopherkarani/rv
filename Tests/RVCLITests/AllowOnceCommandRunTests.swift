@@ -29,6 +29,21 @@ struct AllowOnceCommandRunTests {
         #expect(await AllowOnceCLI.store(home: home).list(now: Date()).isEmpty)
     }
 
+    @Test(arguments: [[], ["a7c835"], ["a7c835", "--timeout", "600"]])
+    func wait_printsNoCodesLine(_ arguments: [String]) async throws {
+        let home = try isolatedHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        let out = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: out) {
+            let command = try Wait.parse(arguments)
+            await #expect(throws: ExitCode(1)) {
+                try await command.run()
+            }
+        }
+        #expect(out.stdout.isEmpty)
+        #expect(out.stderr == NoCodes.line + "\n")
+    }
+
     @Test func mint_printsNoCodesLineAndWritesNoCode() async throws {
         let home = try isolatedHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
