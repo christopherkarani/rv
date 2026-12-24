@@ -62,6 +62,7 @@ pub static PACKS: &[Pack] = &[
     packs::docker::PACK,
     packs::terraform::PACK,
     packs::pulumi::PACK,
+    packs::kubernetes::PACK,
 ];
 
 /// A rule that a command matches.
