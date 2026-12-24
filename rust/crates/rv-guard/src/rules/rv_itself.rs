@@ -122,7 +122,10 @@ fn aim(touch: &Touch, around: &Around) -> Option<Fit> {
     }
     fits(name, around).filter(|fit| {
         // A folder above rv's goes as a whole, and rv's with it.
-        *fit == Fit::Inside || (touch.deep && !unknown && touch.how != How::Adds)
+        // One that is only now made, as by `cp -R X.app ~/Applications`, holds
+        // nothing yet.
+        let is_made = touch.how == How::Writes && name.is_nowhere();
+        *fit == Fit::Inside || (touch.deep && !unknown && touch.how != How::Adds && !is_made)
     })
 }
 

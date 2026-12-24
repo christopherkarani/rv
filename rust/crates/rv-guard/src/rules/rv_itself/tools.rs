@@ -149,19 +149,12 @@ pub(super) fn strings(code: &str) -> Vec<String> {
 }
 
 /// The strings of a program that starts others, each one shell text.
-pub(super) fn called(code: &str) -> Vec<String> {
-    const CALLS: [&str; 9] = [
-        "system",
-        "popen",
-        "subprocess",
-        "exec",
-        "spawn",
-        "child_process",
-        "check_",
-        "`",
-        "os.execute",
-    ];
-    if !CALLS.iter().any(|call| code.contains(call)) {
+pub(super) fn called(program: &str, code: &str) -> Vec<String> {
+    const CALLS: [&str; 8] =
+        ["system", "popen", "subprocess", "exec", "spawn", "child_process", "check_", "os.execute"];
+    // `rm -rf x` in backticks starts it in these, and is a text in JavaScript.
+    let ticks = ["ruby", "perl", "php"].iter().any(|name| program.starts_with(name));
+    if !CALLS.iter().any(|call| code.contains(call)) && !(ticks && code.contains('`')) {
         return Vec::new();
     }
     let strings = strings(code);
@@ -171,14 +164,14 @@ pub(super) fn called(code: &str) -> Vec<String> {
 
 /// Whether a program in another language has a word in it with which such
 /// programs write, or starts another one.
-pub(super) fn may_write(code: &str) -> bool {
+pub(super) fn may_write(program: &str, code: &str) -> bool {
     const WRITES: [&str; 34] = [
         "write", "'w'", "\"w\"", "'a'", "\"a\"", "'wb'", "\"wb\"", "'w+", "\"w+", "'r+", "\"r+",
         "'x'", "\"x\"", "unlink", "remove", "rename", "replace(", "rmtree", "rmSync", "rm(",
         "delete", "copy", "move", "truncate", "chmod", "link", "dump(", "touch", "'>", "\">",
         "> \"", ">\"", "> '", "inplace",
     ];
-    WRITES.iter().any(|word| code.contains(word)) || !called(code).is_empty()
+    WRITES.iter().any(|word| code.contains(word)) || !called(program, code).is_empty()
 }
 
 /// What a program in another language does with the paths written in it.
@@ -186,9 +179,9 @@ pub(super) fn may_write(code: &str) -> bool {
 /// rv does not understand the language. It takes every string that could be
 /// a path, and the strings put together. A program that writes counts as
 /// reading and writing each of them.
-pub(super) fn code(code: &str, found: &mut Touches) {
+pub(super) fn code(program: &str, code: &str, found: &mut Touches) {
     const HOMES: [&str; 6] = ["HOME", "expanduser", "homedir", "Path.home", "Dir.home", "userInfo"];
-    let writes = may_write(code);
+    let writes = may_write(program, code);
     let at_home = HOMES.iter().any(|word| code.contains(word));
     let strings: Vec<String> = strings(code)
         .into_iter()

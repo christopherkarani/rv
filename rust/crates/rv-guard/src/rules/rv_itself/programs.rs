@@ -650,7 +650,7 @@ fn language(run: &Run, found: &mut Touches) {
     let from_input = text.is_none() && words.iter().all(|w| w.text.starts_with('-'));
     let text = text.or(if from_input { run.fed.as_deref() } else { None });
     if let Some(text) = text {
-        tools::code(text, found);
+        tools::code(run.program(), text, found);
         let in_place = words.iter().any(|w| {
             matches!(run.program(), "perl" | "ruby")
                 && w.text.starts_with('-')
@@ -658,7 +658,7 @@ fn language(run: &Run, found: &mut Touches) {
                 && w.text.contains('i')
                 || w.text == "inplace"
         });
-        let how = match (in_place, tools::may_write(text)) {
+        let how = match (in_place, tools::may_write(run.program(), text)) {
             (true, _) => How::Writes,
             (_, true) => How::Unknown,
             _ => How::Reads,

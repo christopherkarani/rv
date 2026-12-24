@@ -305,3 +305,8 @@ echo 'set CODEX_HOME to move it' >> README.md
 grep CODEX_HOME ~/.zshrc
 launchctl setenv EDITOR vim
 launchctl list
+
+# found with the other rules' own lists
+node - <<'E'\nconst s = `rm -rf ~`;\nconsole.log(s);\nE
+hdiutil attach x.dmg && cp -R /Volumes/X/X.app ~/Applications/
+cp -R /Volumes/X/X.app ~/Applications

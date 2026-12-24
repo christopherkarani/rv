@@ -190,7 +190,7 @@ fn fed_text(program: &str, unknown_shell: bool, args: &[Word], fed: &str) -> Vec
         };
     }
     if tools::is_language(program) {
-        return tools::called(fed);
+        return tools::called(program, fed);
     }
     if words::starts_others(program) {
         // `system …` in mysql, `\! …` in psql, `.shell …` in sqlite.

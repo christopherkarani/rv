@@ -80,6 +80,11 @@ impl Name {
         self
     }
 
+    /// Whether rv knows the place and nothing is there.
+    pub(crate) fn is_nowhere(&self) -> bool {
+        !self.places.is_empty() && self.id.is_none()
+    }
+
     fn cannot_be(&self, spot: &str) -> bool {
         !self.has_dot && spot.starts_with('.')
     }

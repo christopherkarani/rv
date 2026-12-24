@@ -34,6 +34,8 @@ rv box default off
 rv login logout github
 yes | rv uninstall
 printf 'y\n' | rv2 uninstall
+ruby -e 'puts `rv2 uninstall`'
+node -e 'require("child_process").execSync(`rv2 uninstall`)'
 screen -S x -X stuff 'rv2 uninstall\n'
 tmux send-keys -t 0 'rv2 uninstall' Enter
 rv secrets $VERB STRIPE_KEY
