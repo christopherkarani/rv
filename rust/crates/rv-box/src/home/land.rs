@@ -283,7 +283,7 @@ fn losses(copy: &ProjectCopy, staged: &[Staged<'_>], files: &Compared) -> Vec<Lo
     let new: Vec<PathBuf> = staged.iter().filter_map(new_file).chain(empty).collect();
     let mut losses = Vec::new();
     if !gone.is_empty() {
-        losses.push(Loss::Paths(gone));
+        losses.push(Loss::Exactly(gone));
     }
     if !new.is_empty() {
         losses.push(Loss::New(new));

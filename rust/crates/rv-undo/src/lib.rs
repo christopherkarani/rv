@@ -43,8 +43,11 @@ pub use losses::{Folders, losses};
 /// everything the shell would make of it, so a file called `[id].tsx` is safe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Loss {
-    /// Files or folders that are deleted.
+    /// Files or folders that are deleted. A `*`, `?` or `[` stands for others,
+    /// as in a shell.
     Paths(Vec<PathBuf>),
+    /// The same for exactly these, whatever their names hold.
+    Exactly(Vec<PathBuf>),
     /// Something is written to `at`. Where `at` is a folder, each of `from`
     /// lands in it under its own name.
     Onto {

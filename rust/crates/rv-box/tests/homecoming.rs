@@ -309,6 +309,30 @@ fn a_folder_the_person_deleted_stays_deleted_unless_the_box_used_it() {
     assert_eq!(names(&world.project), ["keep", "old", "old/new.txt"]);
 }
 
+/// `target` is what a build fills, but only beside what builds.
+#[test]
+fn a_folder_of_source_is_not_taken_for_a_builds() {
+    let world = world(&[("target/a.txt", "a\n"), ("target/b.txt", "b\n")]);
+    let (copy, _) = world.copy();
+    World::boxed(&copy, &[("Cargo.toml", Some("[package]\n")), ("target/a.txt", Some("box\n"))]);
+    let landed = world.land(&copy, &[]);
+    assert_eq!(names(&world.project), ["Cargo.toml", "target", "target/a.txt", "target/b.txt"]);
+    assert_eq!((landed.files, &*read(&world.project, "target/a.txt")), (2, "box\n"));
+}
+
+/// `app/[slug]` is a usual name, and no pattern that stands for `app/s`.
+#[test]
+fn undo_leaves_alone_what_did_not_land() {
+    let world = world(&[("app/[slug]/page", "a\n"), ("app/s/page", "s\n")]);
+    let (copy, _) = world.copy();
+    World::boxed(&copy, &[("app/[slug]/page", Some("box\n"))]);
+    let landed = world.land(&copy, &[]);
+    change(&world.project, &[("app/s/page", Some("mine\n"))]);
+    world.keeper().put_back(&landed.kept.unwrap()).unwrap();
+    assert_eq!(read(&world.project, "app/[slug]/page"), "a\n");
+    assert_eq!(read(&world.project, "app/s/page"), "mine\n");
+}
+
 #[test]
 fn a_file_that_becomes_a_folder_and_back() {
     let world = world(&[("x", "file\n"), ("y/a.txt", "a\n"), ("y/b/c.txt", "c\n")]);

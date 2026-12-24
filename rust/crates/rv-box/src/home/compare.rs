@@ -98,9 +98,12 @@ fn walk(root: &Path, before: Option<&Tree>) -> Result<Tree> {
     tree::read(root, |path, seen, beside| {
         let mut parts = path.iter().skip(1).map(|part| part.to_str().unwrap_or(""));
         if !path.starts_with(".git") {
-            let was_beside =
-                |name: &str| before.is_some_and(|b| b.contains_key(&path.with_file_name(name)));
-            let is_beside = |name: &str| beside.contains(OsStr::new(name)) || was_beside(name);
+            let was_there = |path: &Path| before.is_some_and(|before| before.contains_key(path));
+            // A `target` that was source is still that beside a new `Cargo.toml`.
+            let is_beside = |name: &str| {
+                !was_there(path)
+                    && (beside.contains(OsStr::new(name)) || was_there(&path.with_file_name(name)))
+            };
             return taken(root, path, seen, is_beside);
         }
         match parts.next() {

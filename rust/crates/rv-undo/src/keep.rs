@@ -132,6 +132,9 @@ impl Keeping {
     pub(crate) fn loss(&mut self, loss: &Loss) -> Result<()> {
         match loss {
             Loss::Paths(paths) => self.deleted(paths),
+            Loss::Exactly(paths) => {
+                paths.iter().try_for_each(|path| self.take(path, Fate::Deleted, None))
+            }
             Loss::Onto { at, from, moves } => {
                 for at in find::matches(at, &mut self.limits) {
                     self.onto(&at, from, *moves)?;
