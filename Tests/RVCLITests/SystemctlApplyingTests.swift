@@ -3,6 +3,12 @@ import Testing
 @testable import RVCLI
 
 struct SystemctlApplyingTests {
+    @Test func silentSystemctl_swallowsBothActions() throws {
+        let silent = SilentSystemctl()
+        try silent.enableNow(unit: SystemdUserTemplate.unitName)
+        try silent.disableNow(unit: SystemdUserTemplate.unitName)
+    }
+
     /// Non-merged-/usr distros keep systemctl in /bin only.
     @Test func processSystemctl_locatesUsrBinThenBin() {
         #expect(ProcessSystemctl.locate(isExecutable: { _ in true }).path == "/usr/bin/systemctl")

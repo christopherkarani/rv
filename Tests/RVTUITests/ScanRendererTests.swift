@@ -207,6 +207,16 @@ private func sampleModel(showsCommand: Bool = false) -> ScanViewModel {
     #expect(painted.contains { $0.contains(on.deny) })
 }
 
+@Test func scanBrowse_helpersAndNoopEventsKeepSelection() {
+    let model = sampleModel()
+    let state = scanBrowseState(model: model, selectedIndex: -3)
+    #expect(state.selectedIndex == 0)
+    #expect(scanBrowseReduce(state, .enter).selectedIndex == 0)
+    #expect(scanBrowseReduce(state, .quit).selectedIndex == 0)
+    #expect(scanBrowseReduce(state, .noop).selectedIndex == 0)
+    #expect(scanBrowseRender(state, palette: colorOffPalette).first == "RV SCAN")
+}
+
 @Test func scanBrowseRender_singleFindingUsesSingularWord() {
     let vm = ScanViewModel(
         rows: [

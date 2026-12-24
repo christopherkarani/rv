@@ -23,6 +23,17 @@ struct LinuxResidualCoverageTests {
         #expect(BoundReview.allow.decision == .allow)
     }
 
+    @Test func liveEvaluation_exposesOutcomeDecision() {
+        let live = LiveEvaluation(
+            outcome: .plain,
+            matchingView: MatchingView("echo ok"),
+            analysis: .unknown,
+            bound: .allow
+        )
+        #expect(live.decision == .allow)
+        #expect(live.result.decision == .allow)
+    }
+
     @Test func proposedActionFile_hasNoGitAction() {
         let file = ProposedAction.file(
             FileAction(

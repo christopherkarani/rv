@@ -34,4 +34,11 @@ struct DisplayTests {
         #expect(escaped.contains("\\udb40\\udc41"))
         #expect(escaped.unicodeScalars.contains { $0.value == 0x85 } == false)
     }
+
+    @Test func displayRuleID_usesSlashNotColon() throws {
+        let rule = try #require(RuleID(rawValue: "core.git:reset-hard"))
+        #expect(displayRuleID(rule) == "core.git/reset-hard")
+        #expect(displayRuleID(rule) == rule.slashDisplay)
+        #expect(displayRuleID(rule) != rule.rawValue)
+    }
 }

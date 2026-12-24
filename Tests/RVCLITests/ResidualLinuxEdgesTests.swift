@@ -178,6 +178,29 @@ struct ResidualLinuxEdgesTests {
         #expect(HelpDispatch.topic(arguments: ["help", "help"]) == .help)
     }
 
+    @Test func setupFormat_forwardsSlotAccessors() {
+        let report = SetupReport(
+            grok: .wired,
+            pi: .occupied,
+            openCode: .skipped,
+            claude: .skipped,
+            openClaw: .occupied,
+            hermes: .wired,
+            codex: .wired,
+            cursor: .occupied,
+            wrote: [.grok]
+        )
+        #expect(report.grok == .wired)
+        #expect(report.pi == .occupied)
+        #expect(report.openCode == .skipped)
+        #expect(report.claude == .skipped)
+        #expect(report.openClaw == .occupied)
+        #expect(report.hermes == .wired)
+        #expect(report.codex == .wired)
+        #expect(report.cursor == .occupied)
+        #expect(report.wrote == [.grok])
+    }
+
     @Test func mergeHelpers_remainingShapes() throws {
         #expect(ClaudeSettingsMerge.adapterPath(in: "python3 /abs/rv-guard.py") == "/abs/rv-guard.py")
         #expect(ClaudeSettingsMerge.adapterPath(in: "python3 rel/rv-guard.py") == nil)

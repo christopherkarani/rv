@@ -113,6 +113,11 @@ import RVDomain
         #expect(parsed.matching.rawValue.contains("reset") == false)
     }
 
+    @Test func parse_shellCommandOverloadMatchesStringEntry() {
+        let command = ShellCommand(rawValue: "sudo git reset --hard")
+        #expect(ShellPipeline.parse(command) == ShellPipeline.parse(command.rawValue))
+    }
+
     @Test func parse_emptyInput_reportsEmptyCommand() {
         for input in ["", "   "] {
             let parsed = ShellPipeline.parse(input)
