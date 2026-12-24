@@ -1113,7 +1113,9 @@ struct URLSessionStreamingTransportTests {
         }
         #if canImport(Darwin)
         #expect(transport.sessionCounts.made == 1)
-        #expect(upstream.connections == 1)
+        // How long an idle connection lives is URLSession's choice: on a
+        // stalled Mac it may open one more. Sharing none would make `count`.
+        #expect(upstream.connections < count, "\(upstream.connections)")
         #else
         #expect(transport.sessionCounts.made == count)
         #expect(upstream.connections == count)
