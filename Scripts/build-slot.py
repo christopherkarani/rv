@@ -15,7 +15,7 @@ Scripts/swift-6.4 uses it for `build` and `test` outside CI.
   RV_BUILD_SLOTS=N   use N slots; 0 turns waiting off
   default            one per 6 cores or 16 GB, whichever gives fewer, at least 1
 
-It never blocks work for good: after 30 minutes of waiting, or if the lock
+It never blocks work for good: after 10 minutes of waiting, or if the lock
 folder cannot be used, COMMAND runs without a slot.
 """
 import fcntl
@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 HELD = "RV_BUILD_SLOT_HELD"
-LONGEST_WAIT = 30 * 60
+LONGEST_WAIT = 10 * 60
 POLL = 1.0
 
 
@@ -87,8 +87,9 @@ def say(text: str) -> None:
 
 
 def become(command: list[str]) -> None:
-    # Python ignores SIGPIPE and an exec would pass that on.
-    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    # Python ignores these and an exec would pass that on.
+    for number in (signal.SIGPIPE, signal.SIGXFSZ):
+        signal.signal(number, signal.SIG_DFL)
     os.execvp(command[0], command)
 
 
