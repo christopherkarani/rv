@@ -12,6 +12,7 @@ import RVPolicy
 import RVTheme
 import Synchronization
 @testable import RVCLI
+@testable import RVSecrets
 import ArgumentParser
 
 private func repoRoot() -> URL {

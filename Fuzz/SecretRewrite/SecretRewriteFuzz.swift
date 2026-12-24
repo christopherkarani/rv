@@ -3,7 +3,7 @@
 // SecretRewriteFuzzTests, which decodes the same layout and draws the same
 // choices, so a crash file replays there through `violations(_:)`.
 import Foundation
-@testable import RVIsolation
+@testable import RVSecrets
 
 /// `[mode][secret length][secret][pre length][pre][post]`. Mode bit 7 picks
 /// the scrubber; otherwise its low three bits pick the substitution

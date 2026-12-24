@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Curated defaults grant least privilege: a placeholder for a well-known
 /// name reaches only the paths and methods its everyday client needs.

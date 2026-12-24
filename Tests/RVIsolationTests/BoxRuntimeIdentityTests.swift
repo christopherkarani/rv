@@ -3,6 +3,7 @@ import RVDomain
 import RVPolicy
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Plan piece 4.4: a box runtime launched without an operator definition
 /// carries the box runtime identity, so its asks reach the approval surface

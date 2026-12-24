@@ -90,12 +90,20 @@ import Synchronization
 
     /// A request that finishes in time cancels its watchdog: no stale
     /// "still running" line once the grace has passed.
+    /// No wall clock: the watchdog's hour ends early only if it is
+    /// cancelled, and the budget is one no busy machine misses.
     @Test func fastRequestLeavesNoWatchdogLine() async throws {
         let lines = Lines()
-        let deadline = HookDeadline(receivedAt: .now, budget: .milliseconds(20))
+        let deadline = HookDeadline(receivedAt: .now, budget: .seconds(600))
+        let (cancelled, signal) = AsyncStream<Void>.makeStream()
         _ = try await HookDoor.run(
             host: .pi, stdin: Self.stdin, world: hookWorld(evaluate: { _, _ in EvaluationResult(outcome: .plain) }),
-            deadline: deadline, slowLog: lines.log(), hungGrace: .milliseconds(30))
+            deadline: deadline, slowLog: lines.log(),
+            watchdogSleep: { _ in
+                defer { signal.finish() }
+                try await Task.sleep(for: .seconds(3_600))
+            })
+        for await _ in cancelled {}
         try await Task.sleep(for: .milliseconds(200))
         #expect(lines.all.isEmpty)
     }
@@ -145,12 +153,18 @@ import Synchronization
 
     @Test func hookDoorLogsTheLateRequestWithoutItsCommand() async throws {
         let lines = Lines()
-        let deadline = HookDeadline(receivedAt: .now, budget: .milliseconds(100))
+        // The request's own clock stands still, so a busy machine cannot
+        // turn it away before it runs; the long grace leaves the
+        // completion line as the only one.
+        let start = ContinuousClock.now
+        let deadline = HookDeadline(expiresAt: start + .milliseconds(100), receivedAt: start, now: { start })
         let world = hookWorld(evaluate: { _, _ in
             try? await Task.sleep(for: .milliseconds(250))
             return EvaluationResult(outcome: .plain)
         })
-        _ = try await HookDoor.run(host: .pi, stdin: Self.stdin, world: world, deadline: deadline, slowLog: lines.log())
+        _ = try await HookDoor.run(
+            host: .pi, stdin: Self.stdin, world: world, deadline: deadline, slowLog: lines.log(),
+            hungGrace: .seconds(3_600))
         let line = try #require(lines.all.first)
         #expect(lines.all.count == 1)
         #expect(line.contains("rvd: hook ran past its deadline: host=pi "))
@@ -161,7 +175,7 @@ import Synchronization
         let inTime = Lines()
         _ = try await HookDoor.run(
             host: .pi, stdin: Self.stdin, world: hookWorld(evaluate: { _, _ in EvaluationResult(outcome: .plain) }),
-            deadline: HookDeadline(), slowLog: inTime.log())
+            deadline: HookDeadline(receivedAt: .now, budget: .seconds(600)), slowLog: inTime.log())
         #expect(inTime.all.isEmpty)
     }
 

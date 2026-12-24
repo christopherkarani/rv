@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "Package.swift"
-ALLOWED = {"RVIsolation", "RVIsolationCore", "rv-isolation-exec", "rv-pty-claim", "RVTestLaws"}
+ALLOWED = {"RVIsolation", "RVIsolationCore", "RVSecrets", "rv-isolation-exec", "rv-pty-claim", "RVTestLaws"}
 
 
 def isolation_test_dependency_blocks(text: str) -> list[str]:

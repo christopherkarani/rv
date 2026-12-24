@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 @Test func noProfileNeverAdmitsInstalledAgentResources() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

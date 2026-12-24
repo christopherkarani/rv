@@ -3,6 +3,7 @@ import Foundation
 import Glibc
 import RVDomain
 import RVIsolation
+import RVSecrets
 
 /// The Linux side of `MCPSandbox`: reads the host, builds the plan
 /// (`MCPLinuxCage`), and turns the launch into one through

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// gh in the box: the request-head rewrite rv-microvm runs on the Mac end
 /// of the guest's gh socket. Only api.github.com goes on, with the

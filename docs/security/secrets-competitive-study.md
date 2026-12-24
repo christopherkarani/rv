@@ -41,8 +41,8 @@ loopback proxy.
 
 - **Random per-launch placeholders.** rv mints `<prefix>rvph_<32 hex>` with
   128 bits from the system RNG, registers it per runtime, and revokes it at
-  runtime end (`Sources/RVIsolation/SecretGatewayProtocol.swift:3-24`,
-  `Sources/RVIsolation/SecretLaunchBroker.swift:163-172`). OpenShell's
+  runtime end (`Sources/RVSecrets/SecretGatewayProtocol.swift:3-24`,
+  `Sources/RVSecrets/SecretLaunchBroker.swift:163-172`). OpenShell's
   default placeholders are names such as `openshell:resolve:env:KEY`
   (`openshell:crates/openshell-core/src/secrets.rs:13`). They are safe only
   because its proxy is the sole egress path. Infisical's server accepts
@@ -50,8 +50,8 @@ loopback proxy.
   (`infisical:ee/services/proxied-service/proxied-service-schemas.ts:101-107`).
 - **Response scrubbing.** rv streams responses through a scrubber that turns
   the real value back into the placeholder, with a hold-back buffer for values
-  split across chunks (`Sources/RVIsolation/SecretGateway.swift:419-423`,
-  `Sources/RVIsolation/SecretGatewayProtocol.swift:266-316`). OpenShell does
+  split across chunks (`Sources/RVSecrets/SecretGateway.swift:419-423`,
+  `Sources/RVSecrets/SecretGatewayProtocol.swift:266-316`). OpenShell does
   not rewrite responses at all.
 - **A boundary outside the agent's runtime.** rv resolves and holds values in
   the workspace host process, and the agent sits in a separate Seatbelt cage.
@@ -67,18 +67,18 @@ loopback proxy.
   securityd and mDNSResponder but allows trustd when its CA is trusted.
 - **Strict config and fail-closed staging.** rv's `secrets.json` decoder refuses
   unknown keys, and the gateway upstream must be a plain https origin
-  (`Sources/RVIsolation/SecretsConfiguration.swift:433-445`). Any resolution
+  (`Sources/RVSecrets/SecretsConfiguration.swift:433-445`). Any resolution
   failure revokes the placeholders minted so far and stages nothing
-  (`Sources/RVIsolation/SecretLaunchBroker.swift:111-119`).
+  (`Sources/RVSecrets/SecretLaunchBroker.swift:111-119`).
 
 ## Where rv lags
 
 - **No method or path scoping.** A gateway secret is bound to one https
-  upstream (`Sources/RVIsolation/SecretGatewayProtocol.swift:169-175`), but any
+  upstream (`Sources/RVSecrets/SecretGatewayProtocol.swift:169-175`), but any
   method and path on that host is forwarded. With `GITHUB_TOKEN`, a
   prompt-injected agent can push or delete.
 - **Raw value splicing.** Values are spliced byte for byte into the request
-  target and headers (`Sources/RVIsolation/SecretGatewayProtocol.swift:218-262`).
+  target and headers (`Sources/RVSecrets/SecretGatewayProtocol.swift:218-262`).
   A value containing `?`, `/`, or CR/LF can reshape the upstream request.
   OpenShell refuses CR/LF/NUL and percent-encodes values per location
   (`openshell:crates/openshell-core/src/secrets.rs:862-1000`).
@@ -98,7 +98,7 @@ loopback proxy.
   agent's MCP client does not start its own OAuth flow
   (`infisical-cli:packages/agentvault/upstream_auth.go:27-40`).
 - **Audit fails open and records no misuse.** `AuditLog.append` results are
-  discarded (`Sources/RVIsolation/SecretLaunchBroker.swift:62,151`). A foreign
+  discarded (`Sources/RVSecrets/SecretLaunchBroker.swift:62,151`). A foreign
   or unknown placeholder is an ordinary denial. OpenShell raises a separate
   High-severity finding (`openshell:crates/openshell-supervisor-network/src/l7/mod.rs:38-70`).
   Infisical records which credential was applied on which request surface
@@ -116,7 +116,7 @@ loopback proxy.
   `vaultSecret`, `awsSecret`, and positional `infisical()`. Header, post-comment,
   `export`, and multi-line grammar bugs. Commented-out `# KEY=value` lines copied
   into descriptions. Every import hard-coded to `delivery: .environment`
-  (`Sources/RVIsolation/VarlockSchema.swift:189`).
+  (`Sources/RVSecrets/VarlockSchema.swift:189`).
 - **Repo-controlled schema import.** `rv init` imports `<project>/.env.schema`
   without a flag (`Sources/RVCLI/Commands/InitCommand.swift:306,354`). A cloned
   repo can bind references into the user's own vaults. Infisical refuses to
@@ -171,7 +171,7 @@ emulation, dynamic leases, body substitution, binary binding) is in
   design, which contradicts rv's model.
 - **Provider-contributed network policy.** In OpenShell, adding a credential
   opens egress for its binaries. rv's known-secret defaults grant no network
-  (`Sources/RVIsolation/KnownSecretDefaults.swift:6-7`), and policy merges are
+  (`Sources/RVSecrets/KnownSecretDefaults.swift:6-7`), and policy merges are
   restrict-only.
 - **Infisical's KMS hierarchy, HSM, CASL, approval policies, and secret syncs.**
   These need a server and multiple actors. A single Mac already has Keychain

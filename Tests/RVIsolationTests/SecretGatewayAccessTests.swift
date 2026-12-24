@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 @Suite("SecretGatewayAccess")
 struct SecretGatewayAccessTests {

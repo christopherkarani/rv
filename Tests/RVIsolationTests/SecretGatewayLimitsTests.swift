@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// `refresh` and `binaries` live in the gateway payloads: an environment secret
 /// cannot hold them, and a running placeholder's route ignores them.

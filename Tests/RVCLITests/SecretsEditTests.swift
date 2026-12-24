@@ -4,6 +4,7 @@ import RVIsolation
 import RVPolicy
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// `rv secrets edit` (v6 "Widen a key without touching JSON") and the
 /// `rv secrets set NAME --allow` pointer to it, on a temp config with a

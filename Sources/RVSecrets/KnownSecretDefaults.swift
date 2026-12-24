@@ -32,7 +32,7 @@ public enum KnownSecretDefaults {
     }
 
     /// GET and POST under `/v1`: model calls and listings, no deletes.
-    static let modelAPI: [GatewayAllowance] = [
+    package static let modelAPI: [GatewayAllowance] = [
         .rule(GatewayAccessRule(methods: ["GET", "POST"], path: "/v1/**", query: [:])),
     ]
 

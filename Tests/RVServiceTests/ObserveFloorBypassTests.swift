@@ -783,14 +783,15 @@ struct ObserveFloorBypassTests {
     }
 
     /// The wiring check's read proof is O(command) and every text that
-    /// names a wiring file asks: a line of a thousand proven reads has a
-    /// thousand such readings, so a proof per text is O(n²). It runs once
-    /// per command. (Debug: a proof per text took over 10 s here.)
+    /// names a wiring file asks: a line of n proven reads has n such
+    /// readings, so a proof per text is O(n²). It runs once per command,
+    /// which the count shows at any n. A thousand reads took 15 s on an
+    /// idle Mac and ran out of the floor's 60 s on a busy one.
     @Test("floor: the read proof runs once per command, however many texts name a wiring file")
     func floorProvesReadOnce() throws {
         let place = try floorPlace()
         defer { remove(place.home) }
-        let command = String(repeating: "ls ~/.claude/settings.json;", count: 1000)
+        let command = String(repeating: "ls ~/.claude/settings.json;", count: 250)
         let calls = CallCount()
         let clock = ContinuousClock()
         var ruling: ObserveFloor.Ruling?
@@ -800,7 +801,7 @@ struct ObserveFloorBypassTests {
                 return ObserveReadProof.proves(command, analysis: analysis)
             })
         }
-        #expect(observeTexts(ShellCommand(rawValue: command)).texts.count(where: { $0.origin == .reading }) > 1000)
+        #expect(observeTexts(ShellCommand(rawValue: command)).texts.count(where: { $0.origin == .reading }) > 250)
         #expect(ruling == .observed, "\(elapsed)")
         #expect(calls.value == 1)
         #expect(elapsed < Self.wallClockBound, "\(elapsed)")

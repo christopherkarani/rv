@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import RVIsolation
 @testable import RVMCP
+@testable import RVSecrets
 
 /// `rv mcp add` by default: one `rv` entry per app, serving every server.
 /// Pure tests: snapshots in memory, nothing written.

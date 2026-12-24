@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVSecrets
 
 /// Codex's ChatGPT sign-in, held by rv (pieces 3.2, 3.3). Offered by
 /// `rv auth codex login` (Chris approved it after the lawyer's read of
@@ -45,7 +46,7 @@ public enum CodexChatGPTLogin {
     public static let baseURLEnv = "RV_CODEX_BASE_URL"
     /// Where rv keeps the ChatGPT refresh token. A rotated one is written
     /// back here by `OAuthTokenMinter` before the new access token is used.
-    public static let refreshItem = SecretKeychainItem(service: SecretKeychain.service, account: "RV_CODEX_REFRESH_TOKEN")
+    public static let refreshItem = CodexGrant.refreshItem
     /// Codex's model calls with a ChatGPT login.
     static let upstream = URL(string: "https://chatgpt.com/backend-api/codex")
     /// The responses and models calls Codex makes on that base, nothing else.
@@ -103,8 +104,8 @@ public enum CodexChatGPTLogin {
 
     /// Refresh endpoint and Codex's public client id, used host-side only.
     /// Read from third-party clients, not OpenAI docs: verify in the spike.
-    static let tokenURL = URL(string: "https://auth.openai.com/oauth/token")
-    static let clientID = "app_EMoamEEZ73f0CkXaXp7hrann"
+    static let tokenURL = CodexGrant.tokenURL
+    static let clientID = CodexGrant.clientID
 
     /// What rv keeps from its own sign-in. `refreshToken` goes to the key
     /// store; the account id and plan are not secrets and shape the box's
@@ -275,15 +276,5 @@ public enum CodexChatGPTLogin {
     static func safeClaim(_ text: String) -> Bool {
         (1...128).contains(text.utf8.count)
             && text.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 95 }
-    }
-}
-
-extension OAuthSource {
-    /// rv's own ChatGPT sign-in (`rv auth codex login`): Codex's client, its
-    /// token endpoint and rv's own refresh-token item. rv ran that sign-in in
-    /// its own folder, so no other app holds this grant.
-    var isRvsOwnGrant: Bool {
-        refreshToken == CodexChatGPTLogin.refreshItem && clientID == CodexChatGPTLogin.clientID
-            && tokenURL == CodexChatGPTLogin.tokenURL
     }
 }

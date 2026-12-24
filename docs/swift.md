@@ -103,7 +103,7 @@ text.range(of: pattern, options: .regularExpression) != nil
 
 **Checked** (`verdict-default`: a `default:` arm in a switch whose cases
 name `.allow`, `.deny`, `.ask` or `.indeterminate`, tuples included, in the
-decision core, RVService, RVIsolation and RVMCP).
+decision core, RVService, the isolation modules and RVMCP).
 
 A switch over a verdict lists every case. `default:` decides today what the
 *next* case means, without anyone seeing it. With every case listed, adding

@@ -9,6 +9,7 @@
       "paths": [
         "Sources/RVIsolation/**",
         "Sources/RVIsolationCore/**",
+        "Sources/RVSecrets/**",
         "Sources/rv-workspace-host/**",
         "Sources/rv-isolation-exec/**",
         "Sources/RVCLI/Commands/Box*",
@@ -45,6 +46,7 @@
         "Sources/RVCLI/Commands/WorkspaceMicroVM.swift",
         "Sources/RVIsolation/**",
         "Sources/RVIsolationCore/**",
+        "Sources/RVSecrets/**",
         "Scripts/box-door-proof.py"
       ],
       "proof": {
@@ -230,6 +232,7 @@
         "Sources/RVCLI/Keys/**",
         "Sources/RVCLI/Keep/**",
         "Sources/RVIsolation/*Secret*",
+        "Sources/RVSecrets/**",
         "Sources/RVIsolationCore/*Secret*",
         "Sources/RVIsolationCore/GatewayPeer.swift",
         "Scripts/secrets-phase8-proof.py"
@@ -395,6 +398,7 @@
       "paths": [
         "Sources/RVIsolation/**",
         "Sources/RVIsolationCore/**",
+        "Sources/RVSecrets/**",
         "Sources/rv-run-probe/**",
         "Scripts/linux-rv-run-e2e.*"
       ],
@@ -507,8 +511,8 @@
       "artifact": "Decision 2026-12-09 (gh in the box through rv's GitHub rules)",
       "promise": "gh inside the box VM uses the owner's GitHub login through a stand-in: reads work, pushes and merges to main, release tags and writes to other repos ask, deleting main or the repo stops; the login never enters the box",
       "paths": [
-        "Sources/RVIsolation/BoxGitHubAPI.swift",
-        "Sources/RVIsolation/BoxGitHubRelay.swift",
+        "Sources/RVSecrets/BoxGitHubAPI.swift",
+        "Sources/RVSecrets/BoxGitHubRelay.swift",
         "Packages/rv-microvm/Sources/rv-microvm/HostRelay.swift",
         "Packages/rv-microvm/Sources/rv-microvm/BoxMachine.swift"
       ],

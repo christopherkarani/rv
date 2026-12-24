@@ -12,6 +12,17 @@ import Glibc
 /// answer within `timeoutMilliseconds`, an error other than a refusal)
 /// counts as served.
 package enum LoopbackProbe {
+    /// Unprivileged and not the ephemeral wildcard: a recorded 0 or a low
+    /// port is never asked for.
+    package static func isUsable(_ port: Int) -> Bool { (1024...65_535).contains(port) }
+
+    /// `port` when a listener may ask for it: usable, and no program answers
+    /// there already.
+    package static func free(_ port: Int?) -> Int? {
+        guard let port, isUsable(port), isServed(port: port) == false else { return nil }
+        return port
+    }
+
     package static func isServed(port: Int, timeoutMilliseconds: Int32 = 200) -> Bool {
         guard (1...65_535).contains(port) else { return true }
         #if canImport(Darwin)

@@ -6,6 +6,7 @@ import RVDomain
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 #if os(macOS)
 @Suite("WorkspaceSession", .serialized)

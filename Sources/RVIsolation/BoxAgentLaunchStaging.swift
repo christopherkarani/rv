@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVSecrets
 
 /// The I/O around `BoxAgentLaunchPlan` for a launch: which agent it runs,
 /// what the host says about the project and the user, and writing the box

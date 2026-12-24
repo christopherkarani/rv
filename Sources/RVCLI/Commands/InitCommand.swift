@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVSecrets
 
 /// Seams for `rv init`: where config lives and how the machine is inspected.
 /// Tests inject a temp home and canned files; production probes the real one.
