@@ -35,6 +35,8 @@ jobs:
       - run: python3 Scripts/gate-report.py --self-test
       # A changed file must never be passed off as already built.
       - run: Scripts/ci-source-mtimes.py --self-test
+      # It deletes build output, so it must only pick stale output.
+      - run: Scripts/stale-builds.py --self-test
       # rv's code review script for boxes (python3 + git, no Swift).
       - run: Scripts/test-rv-review.sh
       # Every tracked shell script, install.sh included, clean at warning

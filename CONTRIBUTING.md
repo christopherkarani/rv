@@ -44,6 +44,9 @@ RV_C_SANITIZE=1 Sources/rv-c/tests/run.sh      # C hook units under ASan + UBSan
 (cd sdk/python && mypy)                        # SDK type check, strict
 ```
 
+Each worktree keeps 5 to 20 GB of build output. `Scripts/stale-builds.py`
+lists it, and `--delete` removes what was not built for 3 days.
+
 Tests must not touch your real `~/.config/rv`. CI checks this.
 
 ## Proving it works
