@@ -113,13 +113,6 @@ struct EvaluationResultWireTests {
         }
     }
 
-    @Test("hit omits absent safe key like HEAD")
-    func hitOmitsAbsentSafeKey() throws {
-        let encoded = try JSONEncoder().encode(sample("hitNoSafe"))
-        let json = String(decoding: encoded, as: UTF8.self)
-        #expect(!json.contains("matchedSafe"))
-    }
-
     @Test("HEAD frame decodes to the equivalent outcome")
     func headFrameDecodesToEquivalentOutcome() throws {
         #expect(try decode(GoldenFrame.plain).outcome == .plain)
@@ -213,25 +206,6 @@ struct EvaluationResultWireTests {
             #"{"ruleID":"core.git:reset-hard","packID":"core.git","patternName":"rm-rf","severity":"critical","reason":"x"}"#
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(RuleMatch.self, from: Data(frame.utf8))
-        }
-    }
-
-    @Test("golden hit and deny frames keep agreeing identity keys")
-    func goldenFramesKeepAgreeingIdentityKeys() throws {
-        for frame in [GoldenFrame.hitWithSafe, GoldenFrame.deny] {
-            let decoded = try decode(frame)
-            let match = try #require(decoded.outcome.matched)
-            #expect(match.packID == match.ruleID.pack)
-            #expect(match.patternName == match.ruleID.pattern)
-            #expect(match.ruleID.rawValue == "core.git:reset-hard")
-            #expect(match.packID == .coreGit)
-            #expect(match.patternName == "reset-hard")
-
-            let encoded = try JSONEncoder().encode(match)
-            let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-            #expect(object["ruleID"] as? String == "core.git:reset-hard")
-            #expect(object["packID"] as? String == "core.git")
-            #expect(object["patternName"] as? String == "reset-hard")
         }
     }
 

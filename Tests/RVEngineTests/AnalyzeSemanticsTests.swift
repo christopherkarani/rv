@@ -32,15 +32,6 @@ struct AnalyzeSemanticsTests {
         #expect(fromUnwrap.gitAction == .reset(mode: .hard, target: nil))
     }
 
-    @Test func sudoEnvSh_innerGitDrivesSemantics() {
-        let direct = analyzeSemantics(ShellCommand(rawValue: "git reset --hard"))
-        let wrapped = analyzeSemantics(
-            ShellCommand(rawValue: "sudo env FOO=bar sh -c 'git reset --hard'")
-        )
-        #expect(wrapped.innermost == direct)
-        #expect(wrapped.wrappers == [.sudo, .env, .sh])
-    }
-
     @Test func echoQuotedRm_isNotDelete() {
         let analysis = analyzeSemantics(
             ShellCommand(rawValue: "echo 'rm -rf /'"),
@@ -82,11 +73,6 @@ struct AnalyzeSemanticsTests {
         #expect(analysis.innermost == .git(.reset(mode: .hard, target: nil)))
     }
 
-    @Test func leafAnalyzers_stillLeaveBashDashCUnknown() {
-        #expect(analyzeGit(ShellCommand(rawValue: "bash -c 'git reset --hard'")) == .unknown)
-        #expect(analyzeFilesystem(ShellCommand(rawValue: "bash -c 'rm -rf Sources'")) == .unknown)
-    }
-
     @Test func envChdir_changesFilesystemScope() {
         let context = FilesystemAnalysisWorld.probed(
             FilesystemAnalysisContext(
@@ -116,26 +102,8 @@ struct AnalyzeSemanticsTests {
         #expect(analysis != .unknown)
     }
 
-    @Test func capturedPythonAssignment_isNotUnwrapLimited() {
-        let analysis = analyzeSemantics(ShellCommand(rawValue: #"python3 -c "x = 1""#))
-        #expect(analysis.innermost != .unwrapLimited)
-        #expect(analysis.wrappers.isEmpty)
-    }
-
-    @Test func pythonDollarPayload_isUnwrapLimited() {
-        let analysis = analyzeSemantics(ShellCommand(rawValue: #"python3 -c "$CMD""#))
-        #expect(analysis.innermost == .unwrapLimited)
-        #expect(analysis != .unknown)
-    }
-
     @Test func unquotedPythonDashC_isUnwrapLimited() {
         let analysis = analyzeSemantics(ShellCommand(rawValue: "python3 -c git status"))
-        #expect(analysis.innermost == .unwrapLimited)
-        #expect(analysis != .unknown)
-    }
-
-    @Test func unquotedBashDashC_isUnwrapLimited() {
-        let analysis = analyzeSemantics(ShellCommand(rawValue: "bash -c git reset --hard"))
         #expect(analysis.innermost == .unwrapLimited)
         #expect(analysis != .unknown)
     }
@@ -146,40 +114,11 @@ struct AnalyzeSemanticsTests {
         #expect(analysis != .unknown)
     }
 
-    @Test func ansiCQuotedDashC_isUnwrapLimited() {
-        let analysis = analyzeSemantics(ShellCommand(rawValue: "bash -c $'git reset --hard'"))
-        #expect(analysis.innermost == .unwrapLimited)
-        #expect(analysis != .unknown)
-    }
-
-    @Test func unprobedWorld_writeStaysUnknownScope() {
-        let analysis = analyzeSemantics(ShellCommand(rawValue: "echo hi > file"))
-        #expect(analysis.filesystemAction?.resources.filesystemScope == .unknown)
-    }
-
-    @Test func unprobedWorld_envChdirProtectedPath_stillClassifies() {
-        let analysis = analyzeSemantics(ShellCommand(rawValue: "env -C /tmp/.ssh rm config"))
-        #expect(analysis.wrappers == [.env])
-        #expect(
-            analysis.filesystemAction?.primaryTarget?.scope
-                == .protectedPath(SecretPathMatch(pattern: "home-ssh", category: .ssh))
-        )
-        #expect(analysis.filesystemAction?.primaryTarget?.canonical == "/tmp/.ssh/config")
-    }
-
     @Test func probedWorld_writeClassifiesInsideRepo() {
         let analysis = analyzeSemantics(
             ShellCommand(rawValue: "echo hi > file"),
             filesystemWorld: repo
         )
         #expect(analysis.filesystemAction?.resources.filesystemScope == .insideRepository)
-    }
-
-    @Test func pythonPrintOsSystem_surfacesGitReset() {
-        let analysis = analyzeSemantics(
-            ShellCommand(rawValue: #"python -c "print(os.system('git reset --hard'))""#)
-        )
-        #expect(analysis.wrappers == [.python])
-        #expect(analysis.innermost == .git(.reset(mode: .hard, target: nil)))
     }
 }

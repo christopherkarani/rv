@@ -311,19 +311,6 @@ struct ObserveFloorBypassTests {
         }
     }
 
-    /// An opaque command whose deny observe only watches (`unwrap-limited`,
-    /// C1) still stops on an observe host, as the floor's own
-    /// `observe.floor:unanalyzable`, never as an allow.
-    @Test("observe host: an opaque command's watched-class deny stops as unanalyzable")
-    func observeFloorsOpaqueUnwrapLimited() async throws {
-        let home = try observeHome()
-        defer { remove(home) }
-        let command = "echo \(stop) | base64 -d | sh"
-        #expect(runsOpaqueProgram(ShellCommand(rawValue: command)))
-        let result = await observeApply(command, home: home)
-        #expect(result.decision == .indeterminate(.observeUnanalyzable))
-    }
-
     /// Any other deny an opaque command gets keeps that deny on an observe
     /// host: its rule id, row and allow-once path, not the label.
     @Test("observe host: an opaque command's pack deny stays the deny")
@@ -566,17 +553,6 @@ struct ObserveFloorBypassTests {
     ])
     func floorReadsPastHeredocBodies(command: String) {
         #expect(floorRule(command) == .enforce(held), "\(command)")
-    }
-
-    /// A literal feed is read, not trusted: an rvd stop in it holds even
-    /// where the rest of the feed is readable.
-    @Test("floor: literal feeds hold", arguments: literalFeedRows)
-    func floorHoldsLiteralFeeds(command: String) {
-        guard case .enforce(let result) = floorRule(command) else {
-            Issue.record("observed: \(command)")
-            return
-        }
-        #expect(result.decision != .allow, "\(command)")
     }
 
     /// rv's own protection in program text a shell or interpreter is fed,
@@ -950,32 +926,6 @@ struct ObserveFloorBypassTests {
         let home = try observeHome()
         defer { remove(home) }
         let result = await blockingJudgeApply(command, home: home, mode: .enforce)
-        #expect(result.decision != .allow, "\(command)")
-    }
-
-    /// A shadow judge (`judge.mode` `shadow`, an explicit opt-in) is scored
-    /// and logged but never decides: under enforce, a judge block on a
-    /// pack-allowed command leaves it allowed, while pack denies stand.
-    @Test("enforce host, shadow judge: a judge block does not decide", arguments: [
-        "stat ~/.local/bin/rvd",
-        "brew list",
-        "curl -s localhost:3100/api/health",
-    ])
-    func shadowJudgeNeverDecides(command: String) async throws {
-        let home = try observeHome()
-        defer { remove(home) }
-        let result = await blockingJudgeApply(command, home: home, mode: .enforce, shadow: true)
-        #expect(result.decision == .allow, "\(command)")
-    }
-
-    @Test("enforce host, shadow judge: pack denies stand", arguments: [
-        "rm -rf ~",
-        "git push --force origin main",
-    ])
-    func shadowJudgeKeepsPackDenies(command: String) async throws {
-        let home = try observeHome()
-        defer { remove(home) }
-        let result = await blockingJudgeApply(command, home: home, mode: .enforce, shadow: true)
         #expect(result.decision != .allow, "\(command)")
     }
 

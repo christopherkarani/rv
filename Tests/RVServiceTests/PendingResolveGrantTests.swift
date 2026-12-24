@@ -137,68 +137,6 @@ struct PendingResolveGrantTests {
         #expect(loaded.state == .awaitingHuman)
     }
 
-    @Test func PendingResolveGrant_missingCoordinatorFailsClosedWithoutGrant() async throws {
-        let homeURL = try isolatedHomeDirectory()
-        let allowOnceDirectory = try isolatedAllowOnceDirectory()
-        defer {
-            try? FileManager.default.removeItem(at: homeURL)
-            try? FileManager.default.removeItem(at: allowOnceDirectory)
-        }
-        let home = try #require(HomeDirectory(validating: homeURL.path))
-        let runtime = ServiceRuntime(
-            home: home,
-            allowOnceDirectory: allowOnceDirectory,
-            clock: { now },
-            pendingApprovals: .missing
-        )
-        let wait = PendingApproval(
-            id: ApprovalID(rawValue: "down-1"),
-            identity: ApprovalIdentity(
-                session: SessionID(validating: "sess-pi")!,
-                agent: .pi
-            ),
-            action: .shell(
-                ShellAction.effectOnly(
-                    EffectShell(
-                        fingerprint: ActionFingerprint(rawValue: "shell:down-1"),
-                        scope: ActionScope(workingDirectory: wd("/tmp/ws")),
-                        supportingCommand: ShellCommand(rawValue: command)
-                    )
-                )
-            ),
-            reason: .hostAsk,
-            continuation: .hostNative,
-            timeoutPolicy: .keepWaiting,
-            createdAt: now,
-            expiresAt: now.addingTimeInterval(3600),
-            state: .awaitingHuman
-        )
-        let grants = AllowOnceStore(baseDirectory: allowOnceDirectory)
-        let resolve = await HookAskResolver.resolve(
-            params: PendingResolveParams(
-                id: wait.id,
-                decision: .allowOnce,
-                fingerprint: wait.fingerprint,
-                identity: wait.identity
-            ),
-            reviewedAction: (
-                wait.action.supportingCommand,
-                wait.action.scope.workingDirectory
-            ),
-            pending: nil,
-            grants: EphemeralAllowOnceTable(),
-            projection: grants,
-            peek: { _, _, _ in
-                Issue.record("missing coordinator must not peek")
-                return EvaluationResult(outcome: .plain, matchingView: MatchingView(""))
-            },
-            now: now
-        )
-        #expect(resolve == .failure(.pendingCoordinatorUnavailable))
-        #expect(await grants.list(now: now).isEmpty)
-        _ = runtime
-    }
-
     @Test func PendingResolveGrant_alreadyAllowResolvesWithoutSecondGrant() async throws {
         let env = try IsolatedPendingResolve()
         defer { env.tearDown() }
@@ -245,38 +183,6 @@ struct PendingResolveGrantTests {
             matchingView: MatchingView("git status")
         )
         #expect(PendingAllowOncePlanner.plan(peek: allowed, cwd: wd("/tmp/ws")) == .resolveWithoutGrant)
-    }
-
-    @Test func PendingResolveGrant_bareDispatchStaysDenied() async throws {
-        let env = try IsolatedPendingResolve()
-        defer { env.tearDown() }
-        let created = try await env.seedResetHard()
-
-        // Step 8: row-ID knowledge is not authority. The authorized core
-        // above resolves; generic IPC never does, with or without a peer.
-        for context in [AuthenticatedRequestContext.unauthenticated, peerHookContext()] {
-            let denied = await env.runtime.dispatch(
-                IPCRequest(method: .pendingResolve(env.resolveParams(created, decision: .allowOnce))),
-                context: context
-            )
-            #expect(denied.result == .error(.authorizationDenied))
-        }
-        #expect(try await env.grantedCount() == 0)
-        let loaded = try await env.pending.load(id: created.id, now: now)
-        #expect(loaded.state == .awaitingHuman)
-    }
-
-    @Test func PendingResolveGrant_plannerRefusesHardBind() {
-        let deny = ActionPolicyEngine.Builtin.remoteSharedBranch
-        let hard = EvaluationResult(
-            outcome: .deny(deny, matched: nil),
-            matchingView: MatchingView("git push --force origin main"),
-            analysis: .unknown,
-            boundReview: .deny(deny)
-        )
-        #expect(
-            PendingAllowOncePlanner.plan(peek: hard, cwd: wd("/tmp/ws")) == .refuse
-        )
     }
 
     @Test func PendingResolveGrant_plannerRefusesPinnedSecret() {

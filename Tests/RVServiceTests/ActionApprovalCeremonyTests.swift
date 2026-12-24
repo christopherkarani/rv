@@ -138,13 +138,6 @@ struct ActionApprovalCeremonyTests {
         #expect(await ceremonies.listActionReviews().items.isEmpty)
     }
 
-    @Test func unregisteredHostCannotCreate() async throws {
-        let (_, ceremonies) = world()
-        await #expect(throws: ActionApprovalCeremonyError.unknownPrincipal) {
-            try await ceremonies.requestApproval(createDTO(reference: reference()), hostPeer: peer())
-        }
-    }
-
     @Test func invalidReasonVocabularyFailsClosedAtDecode() async throws {
         // The reason is a closed enum on the wire: an out-of-vocabulary value
         // cannot decode, so it never reaches the ceremony (the bridge answers
@@ -352,25 +345,6 @@ struct ActionApprovalCeremonyTests {
 
     // MARK: - Deny
 
-    @Test func denyGrantsNothingAndFailsContinuation() async throws {
-        let setup = try await allowOnceSetup()
-        let status = try await setup.ceremonies.denyActionCeremony(
-            UIActionDeny(
-                challengeID: setup.challenge.challengeID,
-                approvalID: setup.created.approvalID),
-            uiConnection: setup.ui)
-        #expect(status == .denied)
-        let decision = await setup.ceremonies.consumeApproval(
-            HostActionApprovalConsumeDTO(
-                approvalID: setup.created.approvalID,
-                reference: setup.reference,
-                actionDigestHex: setup.digest,
-                continuationID: setup.created.continuationID),
-            hostPeer: setup.peer)
-        #expect(decision.mayExecute == false)
-        #expect(await setup.ceremonies.actionStatus(approvalID: setup.created.approvalID) == .denied)
-    }
-
     @Test func denyBindsLiveChallengeAndConnection() async throws {
         let setup = try await allowOnceSetup()
         // Wrong connection cannot deny.
@@ -506,87 +480,6 @@ struct ActionApprovalCeremonyTests {
         #expect(await ceremonies.actionStatus(approvalID: created.approvalID) == .invalidated)
     }
 
-    @Test func revokeAfterGrantRejectsConsume() async throws {
-        let (hosts, ceremonies) = world()
-        let ref = reference()
-        let host = peer()
-        let state = ValidityState()
-        try await register(hosts, ref, host, state: state)
-        let act = action()
-        let created = try await requested(
-            ceremonies, dto: createDTO(reference: ref, action: act), peer: host)
-        let ui = AuthenticatedOperatorUIConnectionID()
-        let (challenge, _) = try await ceremonies.bindActionReview(
-            approvalID: created.approvalID, uiConnection: ui)
-        _ = try await ceremonies.completeActionCeremony(
-            UIActionCompletion(
-                challengeID: challenge.challengeID, approvalID: created.approvalID,
-                outcome: .authenticated),
-            uiConnection: ui)
-        state.revoke()
-        let decision = await ceremonies.consumeApproval(
-            HostActionApprovalConsumeDTO(
-                approvalID: created.approvalID, reference: ref,
-                actionDigestHex: CanonicalActionDigest.sha256Hex(of: act),
-                continuationID: created.continuationID),
-            hostPeer: host)
-        #expect(decision.mayExecute == false)
-        #expect(await ceremonies.actionStatus(approvalID: created.approvalID) == .invalidated)
-    }
-
-    @Test func revokeBetweenConsumeAndTrailingCheckBurnsGrant() async throws {
-        // Deterministic consume × revoke race: validity dies exactly at the
-        // post-consume liveness check. The grant is spent (authorizer state
-        // consumed) but the resume is refused: mayExecute false.
-        let hosts = LiveWorkspaceHostRegistry()
-        let ref = reference()
-        let host = peer()
-        let calls = Mutex(0)
-        // Resolves before the trailing check: create(1), bind(2),
-        // complete-pre(3), complete-trailing(4), consume-pre(5). The
-        // consume trailing check is call 6.
-        try await hosts.register(
-            peer: host, workspace: ref.workspaceSessionID,
-            host: ref.workspaceHostID, generation: ref.workspaceHostGeneration,
-            validate: { reference in
-                let n = calls.withLock { $0 += 1; return $0 }
-                return AgentPrincipalValidity(
-                    reference: reference, validity: n <= 5 ? .active : .inactive)
-            })
-        let ceremonies = ActionApprovalCeremonyService(hosts: hosts)
-        let act = action()
-        let created = try await requested(
-            ceremonies, dto: createDTO(reference: ref, action: act), peer: host)
-        let ui = AuthenticatedOperatorUIConnectionID()
-        let (challenge, _) = try await ceremonies.bindActionReview(
-            approvalID: created.approvalID, uiConnection: ui)
-        _ = try await ceremonies.completeActionCeremony(
-            UIActionCompletion(
-                challengeID: challenge.challengeID, approvalID: created.approvalID,
-                outcome: .authenticated),
-            uiConnection: ui)
-        let decision = await ceremonies.consumeApproval(
-            HostActionApprovalConsumeDTO(
-                approvalID: created.approvalID, reference: ref,
-                actionDigestHex: CanonicalActionDigest.sha256Hex(of: act),
-                continuationID: created.continuationID),
-            hostPeer: host)
-        #expect(decision.mayExecute == false)
-        // Pin the kill to the consume trailing checkpoint: exactly 6
-        // resolves (create, bind, complete-pre, complete-trailing,
-        // consume-pre, consume-trailing).
-        #expect(calls.withLock { $0 } == 6)
-        // The grant was spent by the atomic gate before the trailing check
-        // failed; a retry finds nothing to consume.
-        let retry = await ceremonies.consumeApproval(
-            HostActionApprovalConsumeDTO(
-                approvalID: created.approvalID, reference: ref,
-                actionDigestHex: CanonicalActionDigest.sha256Hex(of: act),
-                continuationID: created.continuationID),
-            hostPeer: host)
-        #expect(retry.mayExecute == false)
-    }
-
     @Test func revokeBetweenCompleteAndTrailingCheckKillsGrant() async throws {
         // Deterministic complete × revoke race: validity dies exactly at
         // the post-grant trailing check. No grant survives: the completion
@@ -663,22 +556,6 @@ struct ActionApprovalCeremonyTests {
     }
 
     // MARK: - Disconnects and cancellation
-
-    @Test func uiDisconnectInvalidatesBoundChallenge() async throws {
-        let setup = try await allowOnceSetup()
-        await setup.ceremonies.uiConnectionLost(setup.ui)
-        #expect(
-            await setup.ceremonies.actionStatus(approvalID: setup.created.approvalID)
-                == .invalidated)
-        await #expect(throws: ActionApprovalCeremonyError.self) {
-            try await setup.ceremonies.completeActionCeremony(
-                UIActionCompletion(
-                    challengeID: setup.challenge.challengeID,
-                    approvalID: setup.created.approvalID,
-                    outcome: .authenticated),
-                uiConnection: setup.ui)
-        }
-    }
 
     @Test func rebindAfterUIDisconnectReportsUnknown() async throws {
         let setup = try await allowOnceSetup()

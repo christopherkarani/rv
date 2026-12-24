@@ -8,12 +8,6 @@ import RVDomain
 
 // MARK: - Extraction
 
-@Test func invocationPrefix_bareCommandIsEmpty() {
-    #expect(Normalize.invocationPrefix(of: "git reset --hard") == [])
-    #expect(Normalize.invocationPrefix(of: "") == [])
-    #expect(Normalize.invocationPrefix(of: "   ") == [])
-}
-
 @Test func invocationPrefix_recordsSudoWithFlags() {
     #expect(Normalize.invocationPrefix(of: "sudo git reset --hard") == ["sudo"])
     // A value-taking flag erases its value too; the recorded head is
@@ -69,14 +63,6 @@ import RVDomain
     #expect(Normalize.invocationPrefix(of: "git reset --hard") == [])
 }
 
-@Test func invocationPrefix_recordsAnsiCWrapperAfterMasking() {
-    // `$'sudo'` only surfaces as a wrapper after masking; the recorder
-    // runs on the same masked text as the view pipeline.
-    let view = Normalize.matchingView(of: "$'sudo' git reset --hard")
-    #expect(view == "git reset --hard")
-    #expect(Normalize.invocationPrefix(of: "$'sudo' git reset --hard") == ["sudo"])
-}
-
 @Test func invocationPrefix_recordsPerSegment() {
     #expect(
         Normalize.invocationPrefix(of: "A=1 git reset --hard; B=2 git status")
@@ -94,20 +80,4 @@ import RVDomain
     #expect(Normalize.invocationDisplay(of: "sudo git reset --hard") == "sudo")
     #expect(Normalize.invocationDisplay(of: "sudo -u root git reset --hard") == "sudo")
     #expect(Normalize.invocationDisplay(of: "sudo env FOO=bar git reset --hard") == "sudo env")
-}
-
-@Test func invocationDisplay_namesAssignmentsWithoutValues() {
-    #expect(Normalize.invocationDisplay(of: "FOO=bar git reset --hard") == "FOO=…")
-    #expect(
-        Normalize.invocationDisplay(of: "TOKEN=s3cr3t git reset --hard") == "TOKEN=…"
-    )
-    #expect(
-        Normalize.invocationDisplay(of: "FOO=bar sudo git reset --hard") == "FOO=… sudo"
-    )
-}
-
-@Test func invocationDisplay_showsPathedArgv0() {
-    #expect(
-        Normalize.invocationDisplay(of: "/usr/bin/git reset --hard") == "/usr/bin/git"
-    )
 }

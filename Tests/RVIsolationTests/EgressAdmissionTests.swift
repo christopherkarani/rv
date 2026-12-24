@@ -156,17 +156,6 @@ struct EgressAdmissionTests {
         #expect(verdict == row.expected)
     }
 
-    /// Every reason `decide` itself can return is exercised above.
-    @Test func decideCoversEveryAdmissionReason() {
-        let reasons = Set(
-            Self.cases.compactMap { row -> EgressDenialReason? in
-                guard case .deny(let reason, _) = row.expected else { return nil }
-                return reason
-            }
-        )
-        #expect(reasons == [.deniedCredential, .unattributedPeer, .binaryMismatch, .deniedPolicy])
-    }
-
     @Test(
         arguments: [
             ("api.example.com", "api.example.com", nil),

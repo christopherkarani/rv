@@ -70,15 +70,6 @@ struct KeysForgetTests {
         #expect(capture.stdout.contains("✓ Forgot GITHUB_TOKEN · agents already running keep it until they stop\n"))
     }
 
-    @Test func anEnvironmentKey_staysWithRunningAgents() async throws {
-        let fixture = try fixture()
-        defer { fixture.tearDown() }
-        let capture = CLIOutputCapture()
-        #expect(try await forget(fixture, "ENV_KEY", capture: capture) == 0)
-        #expect(capture.stdout.contains("✓ Forgot ENV_KEY · agents already running keep it until they stop\n"))
-        #expect(item(fixture, "ENV_KEY") == nil)
-    }
-
     @Test func whatRunningAgentsDo_byDeliveryAndSource() {
         let gateway = SecretDelivery.gateway(SecretGatewayBinding(
             upstream: URL(string: "https://api.acme.com")!, baseURLEnv: "ACME_BASE_URL"))

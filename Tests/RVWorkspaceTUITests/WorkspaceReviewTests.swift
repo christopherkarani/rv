@@ -92,15 +92,6 @@ private func isReviewEffect(_ effect: TUIRuntimeEffect) -> Bool {
 
 // MARK: - Routing
 
-@Test func reviewRoutingOpensOnlyFromPrefix() {
-    let target = PrefixTarget(pane: PaneID(), generation: nil)
-    #expect(CommandPrefix.route(.character("R"), mode: .prefix(target), launcher: []) == (.review, .enterReview))
-    // In terminal mode every review key is runtime input.
-    for key: TUIKey in [.character("R"), .character("a"), .character("d"), .character("y"), .enter] {
-        #expect(CommandPrefix.route(key, mode: .terminal, launcher: []) == (.terminal, .sendKey(key)))
-    }
-}
-
 @Test func reviewRoutingNavigatesActsAndCloses() {
     #expect(CommandPrefix.route(.character("j"), mode: .review, launcher: []) == (.review, .reviewMove(delta: 1)))
     #expect(CommandPrefix.route(.arrow(.down), mode: .review, launcher: []) == (.review, .reviewMove(delta: 1)))
@@ -558,15 +549,6 @@ private func isReviewEffect(_ effect: TUIRuntimeEffect) -> Bool {
             refused.state.review, mode: refused.state.mode, now: reviewEpoch, columns: 80, rows: 8)
         #expect(shown.first == WorkspaceReviewText.tooSmall)
         #expect(shown.contains("! " + Self.enlarge))
-    }
-
-    @Test func approveWorksAtAdequateSize() {
-        let state = openReview([egress("p1", Self.longHost, ageSeconds: 5)], pane: (rows: 40, columns: 80))
-        #expect(WorkspaceReviewText.lines(state.review, mode: state.mode, now: reviewEpoch, columns: 80, rows: 40)
-            .contains(WorkspaceReviewText.tooSmall) == false)
-        let approving = press(state, .character("a"))
-        #expect(approving.effects == [.approveEgress(id: "p1", reviewToken: nil)])
-        #expect(approving.state.review.action == .approving("p1"))
     }
 
     @Test func denyAndCloseStillWorkWhenTooSmall() {

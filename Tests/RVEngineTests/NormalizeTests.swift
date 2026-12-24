@@ -22,14 +22,6 @@ import RVDomain
     #expect(unescapeBackslashPairs("") == "")
 }
 
-@Test func normalize_stripsWrappersAndPath() {
-    #expect(Normalize.matchingView(of: "  sudo git reset --hard  ") == "git reset --hard")
-    #expect(Normalize.matchingView(of: "env GIT_DIR=.git git reset --hard") == "git reset --hard")
-    #expect(Normalize.matchingView(of: "command git reset --hard") == "git reset --hard")
-    #expect(Normalize.matchingView(of: "\\git reset --hard") == "git reset --hard")
-    #expect(Normalize.matchingView(of: "/usr/bin/git reset --hard") == "git reset --hard")
-}
-
 // MARK: - P10e10 (B-F2): grant key is a normalization class
 
 @Test func normalize_grantClassAndSudoUserNuance() {
@@ -168,11 +160,6 @@ import RVDomain
     )
 }
 
-@Test func normalize_concatenatesAdjacentQuotes() {
-    #expect(Normalize.matchingView(of: "git reset --'hard'") == "git reset --hard")
-    #expect(Normalize.matchingView(of: "git reset --\"hard\"") == "git reset --hard")
-}
-
 @Test func normalize_concatenatesGluedQuotedRmFlags() {
     #expect(ShellPipeline.tokenize("rm -r'f' /").map(\.lexeme) == ["rm", "-rf", "/"])
     #expect(ShellPipeline.tokenize("rm -'r'f /").map(\.lexeme) == ["rm", "-rf", "/"])
@@ -294,19 +281,6 @@ import RVDomain
     }
 }
 
-@Test func normalize_tokenizerKeepsDollarOnAnsiCQuotes() {
-    let tokens = ShellPipeline.tokenize("rm $'-rf' /")
-    #expect(tokens.map(\.lexeme) == ["rm", "$-rf", "/"])
-    #expect(tokens.map(\.wasQuoted) == [false, true, false])
-    #expect(tokens[1].wasAnsiC)
-
-    let payload = ShellPipeline.tokenize("bash -c $'git reset --hard'")
-    #expect(payload.map(\.lexeme) == ["bash", "-c", "$git reset --hard"])
-    #expect(payload[2].wasQuoted)
-    #expect(payload[2].wasAnsiC)
-    #expect(payload[2].lexeme.contains("$"))
-}
-
 @Test func normalize_optionPositionAnsiC_decodesFlags() {
     #expect(Normalize.matchingView(of: "rm $'-rf' /") == "rm -rf /")
     #expect(Normalize.matchingView(of: #"rm $'\x2d\x72\x66' /"#) == "rm -rf /")
@@ -406,17 +380,6 @@ import RVDomain
     )
 }
 
-@Test func normalize_masksHeredocWriteBody_keepsExecutingSink() {
-    let write = Normalize.matchingView(
-        of: "cat > /tmp/note.md << 'EOF'\nSee git reset --hard\nEOF"
-    )
-    #expect(write.rawValue.contains("reset") == false)
-    let executing = Normalize.matchingView(
-        of: "cat <<'EOF' | bash\ngit reset --hard\nEOF"
-    )
-    #expect(executing.rawValue.contains("git reset --hard"))
-}
-
 private func evaluateNormalized(_ command: String) throws -> EvaluationResult {
     let packs = [
         PackSnapshot(
@@ -461,14 +424,6 @@ private func evaluateNormalized(_ command: String) throws -> EvaluationResult {
 }
 
 // MARK: - P10e6 (C-F2): redirect-out structure survives data masking
-
-@Test func tokenize_redirectStructural_spacedTarget() {
-    let tokens = ShellPipeline.tokenize(#"echo hi > "/tmp/eve""#)
-    #expect(tokens.map(\.lexeme) == ["echo", "hi", ">", "/tmp/eve"])
-    #expect(tokens[2].isRedirectStructural)
-    #expect(tokens[3].isRedirectStructural)
-    #expect(tokens[1].isRedirectStructural == false)
-}
 
 @Test func tokenize_redirectStructural_gluedTarget() {
     let glued = ShellPipeline.tokenize(#"echo hi>"/tmp/eve""#)

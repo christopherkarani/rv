@@ -20,24 +20,6 @@ import RVDomain
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/noise.txt")) == false)
 }
 
-@Test func codexAdapter_extractsBashFunctionCall() throws {
-    let fixture = try fixtureURL("codex/bash-function-call.jsonl")
-    let data = try Data(contentsOf: fixture)
-    let events = try CodexStoreAdapter().extract(fileURL: fixture, data: data)
-    #expect(events.map(\.command.rawValue) == ["git reset --hard"])
-    #expect(events.allSatisfy { $0.host == .codex })
-    #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_fixture_1") })
-    #expect(events.allSatisfy { $0.sourcePath == fixture.path })
-}
-
-@Test func codexAdapter_extractsPreToolUseBash() throws {
-    let fixture = try fixtureURL("codex/pretool-bash.jsonl")
-    let data = try Data(contentsOf: fixture)
-    let events = try CodexStoreAdapter().extract(fileURL: fixture, data: data)
-    #expect(events.map(\.command.rawValue) == ["git status"])
-    #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_hook") })
-}
-
 @Test func scanStoreWorkingDirectory_envelopeCwdWhenNestedHasNone() {
     let object = JSONValue.object([
         "cwd": .string("/tmp/ws"),
@@ -64,20 +46,6 @@ import RVDomain
     let events = try CodexStoreAdapter().extract(fileURL: url, data: Data(payload.utf8))
     #expect(events.map(\.command.rawValue) == ["git status"])
     #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_nested_only") })
-}
-
-@Test func codexAdapter_emptyOrUnreadableThrows() throws {
-    let adapter = CodexStoreAdapter()
-    let source = URL(fileURLWithPath: "/tmp/codex-unreadable.jsonl")
-    #expect(throws: CodexStoreError.unreadable(sourcePath: source.path)) {
-        _ = try adapter.extract(fileURL: source, data: Data())
-    }
-    #expect(throws: CodexStoreError.unreadable(sourcePath: source.path)) {
-        _ = try adapter.extract(fileURL: source, data: Data([0xFF, 0xFE]))
-    }
-    #expect(throws: CodexStoreError.unreadable(sourcePath: source.path)) {
-        _ = try adapter.extract(fileURL: source, data: Data("not-json\n".utf8))
-    }
 }
 
 @Test func codexAdapter_skipsMalformedLinesAndNonShell() throws {

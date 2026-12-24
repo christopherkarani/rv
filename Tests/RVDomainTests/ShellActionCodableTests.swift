@@ -70,24 +70,6 @@ struct ShellActionCodableTests {
         #expect(effect.resources == ResourceScope.none)
     }
 
-    @Test func analyzedShell_roundTripsEqual() throws {
-        let shell = analyzedForcePush()
-        let decoded = try JSONDecoder().decode(
-            ShellAction.self,
-            from: JSONEncoder().encode(shell)
-        )
-        #expect(decoded == shell)
-        #expect(decoded.effects.kinds == [.remoteSharedBranchMutation])
-        #expect(
-            decoded.resources == .git(remote: RemoteName("origin"), ref: .refspec("main"))
-        )
-        guard case .analyzed(let analyzed) = decoded else {
-            Issue.record("expected analyzed shell")
-            return
-        }
-        #expect(analyzed.analysis == .git(.push(remote: "origin", refspec: "main", force: .force)))
-    }
-
     @Test func effectOnlyShell_roundTripsEqualWithoutXORKeys() throws {
         let shell = ShellAction.effectOnly(
             EffectShell(

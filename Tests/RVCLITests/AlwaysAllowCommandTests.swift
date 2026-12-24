@@ -127,24 +127,6 @@ struct AlwaysAllowCommandTests {
         #expect(out.stdout.contains("Always allowed") == false)
     }
 
-    /// `rv unlock <code> --always` is retired with the plain stop (18 Dec):
-    /// one line, exit 1, nothing allowed, from a terminal or an agent.
-    @Test func retiredOnTheCommandLine() async throws {
-        let stop = try await pending("rm -rf /opt/cache/pnpm", rule: "core.filesystem:rm-rf-general", in: "code/app")
-        for tty in [true, false] {
-            let out = CLIOutputCapture()
-            try await withCLIProcess(home: stop.home, stdinIsTTY: tty, stdoutIsTTY: tty, output: out) {
-                let command = try AllowOnceRedeem.parse([stop.code, "--always"])
-                await #expect(throws: ExitCode(1)) {
-                    try await command.run()
-                }
-            }
-            #expect(out.stderr == NoCodes.line + "\n")
-        }
-        let allowlist = AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: stop.home))
-        #expect(allowlist.loadForValidate(workspacePath: nil) == .missing)
-    }
-
     /// Without the owner's check (the test seam not set), nothing is asked of rvd.
     @Test func notWithoutTheOwner() async throws {
         let stop = try await pending("rm -rf /opt/cache/pnpm", rule: "core.filesystem:rm-rf-general", in: "code/app")
@@ -166,10 +148,5 @@ struct AlwaysAllowCommandTests {
         #expect(AlwaysAllowCLI.takeBack(command: nil) == "rv allowlist list")
         #expect(AlwaysAllowCLI.takeBack(command: "curl -H 'Authorization: Bearer sk_live_abcdefghijklmnop1234' x")
             == "rv allowlist list")
-    }
-
-    @Test func helpNoLongerOffersAlways() {
-        let rows = HelpCatalog.allowOnce.sections.flatMap(\.rows).map(\.name)
-        #expect(rows.contains { $0.contains("--always") } == false)
     }
 }

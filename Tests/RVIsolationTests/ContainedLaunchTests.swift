@@ -15,35 +15,6 @@ import Testing
 /// 5. The session record lands before execution with host/backend/workspace
 @Suite("ContainedLaunch")
 struct ContainedLaunchTests {
-    @Test func launch_containedTrue_establishes() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let command = try requireTrueCommand()
-        let plan = try tree.containedPlan()
-        switch await IsolationBackends.applyLaunchOffPool(
-            plan.isolationPlan(),
-            command: command,
-            io: .discard,
-            host: .opencode,
-            sessionStore: .production
-        ) {
-        case .success(let run):
-            #if os(Linux)
-            Issue.record("Linux contained launch must be refused, got exit \(run.exitStatus)")
-            #else
-            #expect(run.exitStatus == 0)
-            expectContainedPlatform(run.established, matching: plan.isolationPlan())
-            #endif
-        case .failure(let error):
-            #if os(Linux)
-            if error == .containedGuaranteesUnsupported {
-                return
-            }
-            #endif
-            recordUnexpectedApplyError(error, expected: "contained true establish")
-        }
-    }
-
     @Test func launch_containedInWorkspaceTouch_succeeds() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }

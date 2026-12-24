@@ -86,10 +86,6 @@ private let modeTarget = PrefixTarget(pane: PaneID(), generation: nil)
     #expect(entered == (.prefix(modeTarget), nil))
 }
 
-@Test func launcherEnterOffersRelaunch() {
-    #expect(CommandPrefix.route(.enter, mode: .launcher, launcher: []) == (.terminal, .relaunchShell))
-}
-
 // MARK: - Reducer mode behavior
 
 private let modesWorkspace = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!

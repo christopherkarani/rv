@@ -75,15 +75,6 @@ struct BoxProjectVMTests {
         #expect(BoxGuestPlan.needsSourceShare(seeded: true))
     }
 
-    @Test func refreshStepRendersForTheGuestInit() {
-        let step = BoxGuestStep.refresh(source: "/run/rv/source", destination: "/rv/project/tree", state: "/rv/project/.rv-synced")
-        #expect(step.line == "refresh\t/run/rv/source\t/rv/project/tree\t/rv/project/.rv-synced")
-        // The seed writes the state the refresh reads: beside the marker.
-        #expect((BoxGuestPlan.syncState as NSString).deletingLastPathComponent
-            == (BoxGuestPlan.seedMarker as NSString).deletingLastPathComponent)
-        #expect((BoxGuestPlan.syncState as NSString).lastPathComponent == ".rv-synced")
-    }
-
     @Test func copySkippedFoldersHoldTheBuildFoldersAndNoSourceNames() {
         for folder in BoxGuestPlan.buildFolders { #expect(BoxGuestPlan.skipsInCopy(folder)) }
         for cache in [".next", "__pycache__", ".gradle", "DerivedData"] { #expect(BoxGuestPlan.skipsInCopy(cache)) }

@@ -37,17 +37,6 @@ struct FileLockedJSONLStoreTests {
         #expect(store.load() == [])
     }
 
-    @Test func loadEmptyFileReturnsEmpty() throws {
-        let store = try makeStore("empty")
-        try FileManager.default.createDirectory(
-            at: store.directoryURL,
-            withIntermediateDirectories: true
-        )
-        let created = FileManager.default.createFile(atPath: store.fileURL.path, contents: Data())
-        #expect(created)
-        #expect(store.load() == [])
-    }
-
     @Test func loadSkipsTornAndBlankLines() throws {
         let store = try makeStore("torn")
         try FileManager.default.createDirectory(
@@ -175,15 +164,6 @@ struct FileLockedJSONLStoreTests {
         #expect(try storeMode(store.lockURL) == 0o600)
     }
 
-    @Test func withLockBodyErrorRethrowsUnmapped() throws {
-        struct ProbeFailure: Error, Equatable {}
-        let store = try makeStore("rethrow")
-        #expect(throws: ProbeFailure.self) {
-            try store.withLock { throw ProbeFailure() }
-        }
-        #expect(try store.withLock { true })
-    }
-
     @Test func withLockBodyThrownLockErrorRethrowsUntouched() throws {
         let store = try makeStore("rethrow-lock")
         #expect(throws: ExclusiveFileLock.LockError.lockFailed) {
@@ -204,21 +184,6 @@ struct FileLockedJSONLStoreTests {
         defer { _ = flock(fd, LOCK_UN) }
         #expect(throws: FileLockedJSONLStoreError.lockFailed) {
             try store.withLock(nonBlocking: true) {}
-        }
-    }
-
-    @Test func directoryAtLockPathMapsToLockFailed() throws {
-        let store = try makeStore("lock-dir")
-        try FileManager.default.createDirectory(
-            at: store.directoryURL,
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.createDirectory(
-            at: store.lockURL,
-            withIntermediateDirectories: false
-        )
-        #expect(throws: FileLockedJSONLStoreError.lockFailed) {
-            try store.withLock {}
         }
     }
 

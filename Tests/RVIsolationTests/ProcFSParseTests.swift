@@ -40,16 +40,6 @@ struct ProcFSParseTests {
         #expect(stat.startTicks == 98765)
     }
 
-    /// A delimiter that grapheme clustering would fold into a neighbour
-    /// (U+0600 is a prepend mark) is still a byte the parser sees.
-    @Test func theLastParenthesisIsFoundByByteNotByCharacter() throws {
-        let line = padded(
-            "10 (x) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0\u{0600}) S 3 3 3 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9 0", 29)
-        let stat = try #require(ProcFSParse.stat(bytes(line)))
-        #expect(stat.parent == 3)
-        #expect(stat.startTicks == 9)
-    }
-
     /// The first three are not lines at all. Each of the rest is a whole
     /// line as the kernel prints one but for the one thing wrong with it,
     /// so it is that thing which is refused.

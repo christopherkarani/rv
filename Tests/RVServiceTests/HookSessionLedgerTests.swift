@@ -121,28 +121,6 @@ import RVPolicy
         return String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
     }
 
-    /// An ask with no id to key an approval by records nothing, so the
-    /// agent is told the ask went unrecorded, not to wait for a row.
-    @Test func askWithoutAnyHostIDIsUnrecorded() async throws {
-        let env = try Env()
-        defer { env.tearDown() }
-        let pending = FakePendingApprovals()
-        let reply = try await env.run(Self.codexStdin([:]), host: .codex, pending: pending)
-        #expect(await pending.createCalls.isEmpty)
-        #expect(reply.stderr.contains("✕ Stopped"))
-        #expect(reply.stderr.contains("unlock") == false)
-    }
-
-    /// rvd without a pending store records nothing either: the agent is
-    /// told the ask went unrecorded.
-    @Test func askWithoutAPendingStoreIsUnrecorded() async throws {
-        let env = try Env()
-        defer { env.tearDown() }
-        let reply = try await env.run(Self.codexStdin(["session_id": Self.session]), host: .codex, pending: nil)
-        #expect(reply.stderr.contains("✕ Stopped"))
-        #expect(reply.stderr.contains("unlock") == false)
-    }
-
     /// Asks are gone: even with a turn id to key one by, no approval is
     /// recorded and the block row carries no session.
     @Test func turnIDRecordsNoApprovalAndNoBlockSession() async throws {

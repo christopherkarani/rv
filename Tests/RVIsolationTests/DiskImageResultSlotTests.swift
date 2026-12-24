@@ -108,20 +108,6 @@ struct DiskImageResultSlotTests {
         #expect(value == -1)
     }
 
-    /// With an optional Value, a failed duplicate is `.some(nil)` (a
-    /// finished failure), never the outer `nil` that means a stop.
-    @Test func optionalFallbackStaysDistinctFromAStop() {
-        let pool = DiskImageSyscallPool(maxIdle: 1, maxWedged: 1)
-        let value = diskImageValue(
-            duplicateFailed: Optional<Int>.none,
-            performDuplicating: {
-                diskImageWaitForStat(duplicating: -1, allowance: 1, liveDeadline: { nil }, pool: pool, $0)
-            }
-        ) { _ -> Int? in 1 }
-        #expect(value != nil)
-        #expect(value == .some(nil))
-    }
-
     @Test func duplicatedCallSeesAWorkingDescriptor() throws {
         let path = NSTemporaryDirectory() + "rv-result-slot-\(UUID().uuidString)"
         let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)

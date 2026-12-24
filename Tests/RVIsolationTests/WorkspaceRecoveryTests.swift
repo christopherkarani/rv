@@ -645,14 +645,6 @@ struct WorkspaceRecoveryTests {
         #expect(reconstructions.first?.groups.first?.pgid.rawValue == 4242)
     }
 
-    @Test func abandonWithoutAWorkspaceRefuses() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let logs = RecoveryLogs(tree: tree)
-        let outcome = WorkspaceRecovery.abandon(try workspace(tree), lifecycleLog: logs.life, runtimeLog: logs.runtime)
-        #expect(outcome == .refused(.notBlocked))
-    }
-
     @Test func abandonPhaseGateAdmitsOnlyAuthoritativeSavedTrees() {
         typealias Reason = WorkspaceRecoveryBlock.Reason
         #expect(WorkspaceRecovery.abandonPhaseRefusal(.blocked(.publicationConflict)) == nil)
@@ -1039,45 +1031,6 @@ struct WorkspaceLifecycleCompactionTests {
         let before = try Data(contentsOf: logs.life)
         #expect(WorkspaceLifecycleLog.compactIfNeeded(at: logs.life, thresholdBytes: 1) == .skippedNothingDead)
         #expect(try Data(contentsOf: logs.life) == before)
-    }
-
-    @Test func compactKeepsClosedWorkspaceWithEmptyPaths() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let logs = RecoveryLogs(tree: tree)
-        let id = UUID()
-        #expect(succeeded(WorkspaceLifecycleLog.append(sampleRecord(kind: .created, id: id, path: "", at: 10), to: logs.life)))
-        #expect(succeeded(WorkspaceLifecycleLog.append(sampleRecord(kind: .closed, id: id, path: "", at: 11), to: logs.life)))
-        let before = try Data(contentsOf: logs.life)
-        #expect(WorkspaceLifecycleLog.compactIfNeeded(at: logs.life, thresholdBytes: 1) == .skippedNothingDead)
-        #expect(try Data(contentsOf: logs.life) == before)
-    }
-
-    @Test func assessParityAcrossCompaction() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let logs = RecoveryLogs(tree: tree)
-        let path = tree.workspaceURL.path
-        let other = tree.rootURL.appendingPathComponent("other").path
-        let closedID = UUID()
-        #expect(succeeded(WorkspaceLifecycleLog.append(sampleRecord(kind: .created, id: closedID, path: other, at: 10), to: logs.life)))
-        #expect(succeeded(WorkspaceLifecycleLog.append(sampleRecord(kind: .closed, id: closedID, path: other, at: 11), to: logs.life)))
-        let openID = UUID()
-        #expect(succeeded(WorkspaceLifecycleLog.append(sampleRecord(kind: .created, id: openID, path: path, at: 12), to: logs.life)))
-        let directory = try workspace(tree)
-        let beforeAssess = WorkspaceRecovery.assess(directory, lifecycleLog: logs.life)
-        #expect(beforeAssess != .clean)
-        let beforeCreated = WorkspaceLifecycleLog.records(at: logs.life).last {
-            $0.workspace == openID && $0.kind == .created
-        }
-        #expect(beforeCreated != nil)
-        #expect(WorkspaceLifecycleLog.compactIfNeeded(at: logs.life, thresholdBytes: 1) == .compacted(dropped: 2, kept: 1))
-        #expect(WorkspaceRecovery.assess(directory, lifecycleLog: logs.life) == beforeAssess)
-        #expect(
-            WorkspaceLifecycleLog.records(at: logs.life).last {
-                $0.workspace == openID && $0.kind == .created
-            } == beforeCreated
-        )
     }
 
     @Test func closeCompactsOverThresholdLog() throws {

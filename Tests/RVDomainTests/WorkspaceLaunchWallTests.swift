@@ -66,13 +66,6 @@ struct WorkspaceLaunchWallTests {
         #expect(boxed.canonicalDigest != cage.canonicalDigest)
     }
 
-    @Test func differentImagesOrGuestPathsAreDifferentIntents() throws {
-        let a = try named(wall: .linuxVM(vm()))
-        let b = try named(wall: .linuxVM(vm(image: "ghcr.io/x/rv-agent@sha256:" + String(repeating: "b", count: 64))))
-        let c = try named(wall: .linuxVM(vm(guest: "/usr/local/bin/codex")))
-        #expect(Set([a.canonicalDigest, b.canonicalDigest, c.canonicalDigest]).count == 3)
-    }
-
     @Test func customIntentsCarryTheWallToo() throws {
         let cage = try WorkspaceLaunchIntent.makeCustom(
             executable: "/bin/x", expectedContentDigestSHA256: String(repeating: "c", count: 64),

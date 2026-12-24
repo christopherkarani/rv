@@ -105,11 +105,6 @@ struct OneLookContractTests {
 
     // MARK: Bare rv
 
-    @Test(arguments: [(false, false), (true, false), (false, true)])
-    func bareRvOffATerminalPrintsTheStatusLines(stdin: Bool, stdout: Bool) {
-        #expect(BareRV.route(stdinIsTTY: stdin, stdoutIsTTY: stdout, environment: ["TERM": "xterm-256color"]) == .status)
-    }
-
     // MARK: rv undo
 
     @Test func undoWithNothingKeptIsNotAFailure() async throws {

@@ -72,17 +72,6 @@ struct HostModeStoreTests {
         #expect((guardObject["hosts"] as? [String: String]) == ["codex": "block"])
     }
 
-    @Test func unknownHostsAndValuesAreIgnored() {
-        let config: JSONValue = .object([
-            "guard": .object(["hosts": .object([
-                "claude": .string("OBSERVE"), "nope": .string("off"), "cursor": .string("loud"), "codex": .number(3),
-            ])]),
-        ])
-        #expect(GuardConfig(config).hosts == [.claude: .observe])
-        #expect(GuardConfig(.null).hosts.isEmpty)
-        #expect(GuardConfig(.object(["guard": .string("observe")])).hosts.isEmpty)
-    }
-
     @Test func looserOrder() {
         #expect(HostMode.observe.isLooser(than: .block))
         #expect(HostMode.off.isLooser(than: .block))

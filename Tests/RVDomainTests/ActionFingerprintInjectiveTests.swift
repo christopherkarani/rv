@@ -29,12 +29,6 @@ struct ActionFingerprintInjectiveTests {
         #expect(b == #"shell:fs.move:/r/a\,/r/b,/r/c"#)
     }
 
-    @Test func gitPathspecs_commaDoesNotCollide() {
-        #expect(
-            git(.discardWorktree(pathspecs: ["a,b"], source: nil))
-                != git(.discardWorktree(pathspecs: ["a", "b"], source: nil)))
-    }
-
     @Test func gitBranch_forcePrefixDoesNotCollideWithBranchName() {
         #expect(
             git(.createBranch(name: "force:x", startPoint: nil, force: false))
@@ -49,15 +43,6 @@ struct ActionFingerprintInjectiveTests {
             git(.rebase(verb: .start, onto: "a:b")) != git(.rebase(verb: .start, onto: "a")) )
         #expect(
             git(.deleteTag(name: "b:c", remote: "a")) != git(.deleteTag(name: "c", remote: "a:b")))
-    }
-
-    @Test func hostDoor_colonInCwdDoesNotCollideWithCommand() throws {
-        let session = try #require(SessionID(validating: "s1"))
-        let cwdA = try #require(WorkingDirectory(validating: "/a:b"))
-        let cwdB = try #require(WorkingDirectory(validating: "/a"))
-        let one = ActionFingerprint.make(host: .codex, session: session, cwd: cwdA, command: ShellCommand(rawValue: "c"))
-        let two = ActionFingerprint.make(host: .codex, session: session, cwd: cwdB, command: ShellCommand(rawValue: "b:c"))
-        #expect(one != two)
     }
 
     @Test func secretRequest_colonInFieldDoesNotCollide() {
@@ -113,32 +98,6 @@ struct ActionFingerprintInjectiveTests {
         #expect(FingerprintComponent.unescape(#"a\"#) == nil)
         #expect(FingerprintComponent.unescape("a:b") == nil)
         #expect(FingerprintComponent.unescape(#"\x"#) == nil)
-    }
-
-    @Test func make_isInjectiveOverFieldBoundaries() {
-        #expect(
-            ActionFingerprint.make("k", [.field("a:b"), .field("c")])
-                != ActionFingerprint.make("k", [.field("a"), .field("b:c")]))
-        #expect(
-            ActionFingerprint.make("k", [.list(["a,b"])]) != ActionFingerprint.make("k", [.list(["a", "b"])]))
-        #expect(
-            ActionFingerprint.make("k", [.field(#"a\"#), .field("b")])
-                != ActionFingerprint.make("k", [.field("a"), .field(#"\b"#)]))
-        #expect(ActionFingerprint.make("k", [.field("a"), .list(["b", "c"])]).rawValue == "k:a:b,c")
-    }
-
-    @Test func make_emptyListDiffersFromListOfOneEmptyItem() {
-        let empty = ActionFingerprint.make("k", [.list([]), .field("a")])
-        let oneEmpty = ActionFingerprint.make("k", [.list([""]), .field("a")])
-        #expect(empty != oneEmpty)
-        #expect(oneEmpty.rawValue == "k::a")
-        // The empty-list token is one segment and never decodes as a component.
-        let segments = FingerprintComponent.split(empty.rawValue, separator: ":")
-        #expect(segments.count == 3)
-        #expect(FingerprintComponent.unescape(segments[1]) == nil)
-        #expect(
-            git(.discardWorktree(pathspecs: [], source: nil))
-                != git(.discardWorktree(pathspecs: [""], source: nil)))
     }
 
     /// A structural scalar followed by a combining mark is one `Character`

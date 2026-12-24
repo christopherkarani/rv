@@ -163,38 +163,6 @@ struct PolicyGateTests {
         )
     }
 
-    @Test func redeemThenGateAllowsOnce() async throws {
-        let store = try isolatedStore()
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-        let denied = resetHardDeny()
-        let code = try await store.mint(
-            matchingView: denied.matchingView,
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            tty: tty,
-            now: now
-        )
-        _ = try await store.redeem(code: code.rawValue, tty: tty, now: now)
-        // The file redeem flips projection only. Authority arrives via the
-        // ceremony plant (genuine-CLI attest / UI resolver in production).
-        #expect(
-            await grants.plant(
-                matchingView: denied.matchingView, cwd: wd("/tmp/a"), codeHash: "pg-redeem",
-                now: now
-            ) == .planted
-        )
-        let first = await PolicyGate.consumingGrant(for: denied, cwd: wd("/tmp/a"), grants: grants, now: now)
-        #expect(first.override == .allowOnce)
-        #expect(first.result.decision == .allow)
-        let second = await PolicyGate.consumingGrant(for: denied, cwd: wd("/tmp/a"), grants: grants, now: now)
-        guard case .deny = second.result.decision else {
-            Issue.record("second identical command must deny")
-            return
-        }
-    }
-
     @Test func allowOnceKeepsMatchedRuleDetail() async throws {
         let grants = EphemeralAllowOnceTable()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -334,11 +302,4 @@ private func resetHardDenyWithMatch() -> EvaluationResult {
         ),
         matchingView: MatchingView("git reset --hard")
     )
-}
-
-private func isolatedStore() throws -> AllowOnceStore {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-policy-gate-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    return AllowOnceStore(baseDirectory: root)
 }

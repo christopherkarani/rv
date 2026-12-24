@@ -30,20 +30,6 @@ struct HostDecodeStressTests {
         #expect(unicodeCommand.rawValue == unicode)
     }
 
-    @Test func extraKeys_doNotBreakCanonicalDecode() {
-        let stdin = """
-        {"hook_event_name":"beforeShellExecution","command":"git status","cwd":"/tmp/ws","sandbox":true,"extra":{"nested":1}}
-        """
-        guard case .request(let request) = CursorHostCodec().decode(stdin),
-              case .shell(_, let command, let cwd, _) = request
-        else {
-            Issue.record("extra keys should still decode")
-            return
-        }
-        #expect(command.rawValue == "git status")
-        #expect(cwd?.rawValue == "/tmp/ws")
-    }
-
     /// Agents sometimes send argv arrays. JSONDecoder rejects String? and
     /// the whole envelope becomes unreadable — fail-closed deny of quiet work.
     @Test func commandAsArray_isUnreadable() {

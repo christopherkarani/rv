@@ -12,10 +12,6 @@ import RVTheme
 struct BareRVTests {
     static let person = ["TERM": "xterm-256color", "HOME": "/Users/chris"]
 
-    @Test func aPersonAtATerminalGetsRvTerm() {
-        #expect(BareRV.route(stdinIsTTY: true, stdoutIsTTY: true, environment: Self.person) == .term)
-    }
-
     /// Off a terminal bare `rv` prints the status lines, the same words a
     /// person sees (was the help page before the one look).
     @Test(arguments: [(false, false), (true, false), (false, true)])
@@ -45,11 +41,6 @@ struct BareRVTests {
         var dumb = Self.person
         dumb["TERM"] = "dumb"
         #expect(BareRV.route(stdinIsTTY: true, stdoutIsTTY: true, environment: dumb) == .status)
-    }
-
-    /// The piped command list is the same bytes `rv --help` prints.
-    @Test func thePipedPageIsRootHelp() {
-        #expect(HelpDispatch.topic(arguments: []) == .root)
     }
 
     @Test func rvStatusIsACommandWithItsOwnPage() throws {

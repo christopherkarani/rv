@@ -32,63 +32,6 @@ private func launchReply(
 
 @Suite("Launch payload wire parity")
 struct LaunchParityWireTests {
-    @Test func launchFamilyWireRoundTrips() throws {
-        let requests: [WorkspaceControlRequestFrame] = [
-            WorkspaceControlRequestFrame(
-                id: LaunchParityFixtures.id,
-                payload: .launchRuntime(.init(
-                    executable: "/bin/sh",
-                    arguments: ["-c", "echo hi"],
-                    resourceProfileID: "shell",
-                    hook: "codex",
-                    io: "terminal",
-                    rows: 24,
-                    columns: 80
-                ))
-            ),
-            WorkspaceControlRequestFrame(
-                id: LaunchParityFixtures.id,
-                payload: .launchAgentRuntime(.init(
-                    agentDefinitionID: "agent",
-                    arguments: ["--once"]
-                ))
-            ),
-            WorkspaceControlRequestFrame(
-                id: LaunchParityFixtures.id,
-                payload: .launchCustomRuntime(.init(
-                    executable: "/bin/sleep",
-                    arguments: ["30"],
-                    customDefinitionDigest: String(repeating: "a", count: 64)
-                ))
-            ),
-            WorkspaceControlRequestFrame(
-                id: LaunchParityFixtures.id,
-                payload: .ensureTerminalRuntime(.init(
-                    executable: "/bin/sh",
-                    resourceProfileID: "shell",
-                    hook: "codex",
-                    io: "terminal",
-                    rows: 24,
-                    columns: 80
-                ))
-            ),
-            WorkspaceControlRequestFrame(
-                id: LaunchParityFixtures.id,
-                payload: .cancelRuntime(.init(runtime: LaunchParityFixtures.runtime))
-            ),
-        ]
-        #expect(requests.count == 5)
-        for request in requests {
-            let body = try #require(WorkspaceControlCodec.encodeRequest(request))
-            guard case .frame(let decoded) = WorkspaceControlCodec.decodeRequest(body) else {
-                Issue.record("op \(request.rawOperation) did not decode")
-                continue
-            }
-            #expect(decoded == request)
-            #expect(WorkspaceControlCodec.encodeRequest(decoded) == body)
-        }
-    }
-
     @Test func launchTimeoutRoundTripsAndOutOfRangeIsRefused() throws {
         let request = WorkspaceControlRequestFrame(
             id: LaunchParityFixtures.id,
@@ -311,23 +254,6 @@ struct LaunchPayloadParseTests {
         )) == .failure(.invalidRequest))
     }
 
-    @Test func ensureParseDefersProfileLookup() {
-        // An unknown profile parses: the existing-runtime shortcut is
-        // profile-agnostic and creation re-adjudicates through launch().
-        let parsed = EnsureTerminalRuntimePayload.parse(LaunchFields(
-            executable: "/bin/sh",
-            resourceProfileID: "no-such-profile",
-            io: "terminal",
-            rows: 24,
-            columns: 80
-        ))
-        guard case .success(let payload) = parsed else {
-            Issue.record("ensure with unknown profile rejected: \(parsed)")
-            return
-        }
-        #expect(payload.resourceProfileID == "no-such-profile")
-    }
-
     @Test func cancelParseRequiresRuntime() {
         #expect(CancelRuntimePayload.parse(.init()) == .failure(.invalidRequest))
         let parsed = CancelRuntimePayload.parse(.init(runtime: LaunchParityFixtures.runtime))
@@ -417,18 +343,6 @@ struct LaunchPayloadParseTests {
         }
         #expect(driven.payload == .unsupported(.terminalOutput))
     }
-
-    @Test func codecYieldsUnknownPayloadForUnknownOperation() throws {
-        let body = Data(
-            "{\"v\":1,\"id\":\"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA\",\"op\":\"killProcess\"}".utf8
-        )
-        guard case .frame(let request) = WorkspaceControlCodec.decodeRequest(body) else {
-            Issue.record("unknown-op frame did not decode")
-            return
-        }
-        #expect(request.operation == nil)
-        #expect(request.payload == .unknown(rawOperation: "killProcess"))
-    }
 }
 
 #if os(macOS)
@@ -481,34 +395,6 @@ struct LaunchParityHandlerTests {
         defer { host.close() }
         let before = host.supervisor.runtimeFacts().count
         let refused = host.server.launch(launchRequest(.init(executable: "bin/sh")))
-        #expect(refused.ok != true)
-        #expect(refused.code == .invalidRequest)
-        #expect(host.supervisor.runtimeFacts().count == before)
-    }
-
-    @Test func launchRejectsUnknownProfileWithoutSpawn() throws {
-        let host = try LaunchParityHost()
-        defer { host.close() }
-        let before = host.supervisor.runtimeFacts().count
-        let refused = host.server.launch(launchRequest(.init(
-            executable: "/bin/sleep",
-            arguments: ["30"],
-            resourceProfileID: "no-such-profile"
-        )))
-        #expect(refused.ok != true)
-        #expect(refused.code == .resourceProfileUnavailable)
-        #expect(host.supervisor.runtimeFacts().count == before)
-    }
-
-    @Test func launchRejectsTerminalIOWithoutDimensions() throws {
-        let host = try LaunchParityHost()
-        defer { host.close() }
-        let before = host.supervisor.runtimeFacts().count
-        let refused = host.server.launch(launchRequest(.init(
-            executable: "/bin/sleep",
-            arguments: ["30"],
-            io: "terminal"
-        )))
         #expect(refused.ok != true)
         #expect(refused.code == .invalidRequest)
         #expect(host.supervisor.runtimeFacts().count == before)

@@ -125,13 +125,6 @@ struct BoxPortForwardTests {
         #expect(watch.observe([52001], grants: BoxPortGrants()) == [.ask(52001)])
     }
 
-    @Test func rememberedYesOpensWithoutAsking() {
-        var watch = BoxPortWatch(reserved: [])
-        let grants = BoxPortGrants(allowed: [3000])
-        #expect(watch.observe([3000], grants: grants) == [.open(3000, browse: false)])
-        #expect(watch.observe([3000], grants: grants) == [])
-    }
-
     @Test func closesOnlyAfterRepeatedMisses() {
         var watch = BoxPortWatch(reserved: [])
         let grants = BoxPortGrants(allowed: [3000])

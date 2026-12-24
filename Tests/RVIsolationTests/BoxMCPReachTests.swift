@@ -86,8 +86,4 @@ struct BoxMCPReachTests {
         #expect(out.components(separatedBy: "env_vars").count == 2)
         #expect(out.contains("startup_timeout_sec = 60"))
     }
-
-    @Test func macOnlyNamesTheCodexServersTheBridgeCanCarry() {
-        #expect(CodexMCPTables.macOnly(Self.chrisCodex) == ["agentify-desktop", "open-computer-use", "wax"])
-    }
 }

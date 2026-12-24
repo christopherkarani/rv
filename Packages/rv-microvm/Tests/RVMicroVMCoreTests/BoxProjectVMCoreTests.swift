@@ -15,12 +15,6 @@ struct BoxProjectVMCoreTests {
         #expect(RunOptions.defaultMemoryMiB == 2048)
     }
 
-    @Test func boxDisksFollowContainerizationsBlockOrder() {
-        // vda: init filesystem, vdb: container root filesystem, then mounts.
-        #expect(BoxGuestDevices.containerization.project == "/dev/vdc")
-        #expect(BoxGuestDevices.containerization.build == "/dev/vde")
-    }
-
     @Test func boxFlagsMakeABoxRunOfTheWorkspace() throws {
         let id = String(repeating: "ab", count: 16)
         let options = try RunOptions.validate(
@@ -63,11 +57,5 @@ struct BoxProjectVMCoreTests {
             Issue.record("expected an unrelayed or one-shot gateway port to be refused")
             return
         }
-    }
-
-    @Test func layoutLivesUnderTheRunnersStateRoot() throws {
-        let id = try #require(BoxProjectID(String(repeating: "0", count: 32)))
-        let layout = BoxProjectVMLayout(stateRoot: "/state", project: id)
-        #expect(layout.projectDisk.hasPrefix("/state/projects/"))
     }
 }

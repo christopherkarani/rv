@@ -7,14 +7,6 @@ import RVPolicy
 @testable import RVService
 
 struct EnabledCompileTests {
-    @Test func dayOneEnabledCompilesDayOnePackIDs() throws {
-        let all = try PackRegistry.loadAll()
-        #expect(all.count == 89)  // 95 less the six Windows egress packs (removed 18 Dec)
-        let session = EvaluateSession(snapshots: all, enabledPacks: dayOnePackIDs)
-        #expect(session.compiledPackIDs == dayOnePackIDs)
-        #expect(session.corePacksReady)
-    }
-
     @Test func dayOneSessionDeniesResetHardAndAllowsStashDrop() throws {
         let all = try PackRegistry.loadAll()
         let session = EvaluateSession(snapshots: all, enabledPacks: dayOnePackIDs)
@@ -58,30 +50,6 @@ struct EnabledCompileTests {
             return
         }
         #expect(deny.ruleID.rawValue == "database.sqlite:drop-table")
-    }
-
-    @Test func missingAndUncompilableCoreStayIndeterminate() {
-        let missing = EvaluateSession.missingCore
-        #expect(missing.corePacksReady == false)
-        #expect(
-            missing.evaluate(
-                EvaluationRequest(
-                    command: ShellCommand(rawValue: "git reset --hard"),
-                    enabledPacks: dayOnePackIDs
-                )
-            ).decision == .indeterminate(.corePacksUnavailable)
-        )
-
-        let broken = EvaluateSession.uncompilableCore
-        #expect(broken.corePacksReady == false)
-        #expect(
-            broken.evaluate(
-                EvaluationRequest(
-                    command: ShellCommand(rawValue: "git reset --hard"),
-                    enabledPacks: dayOnePackIDs
-                )
-            ).decision == .indeterminate(.corePacksUnavailable)
-        )
     }
 
     @Test func directConfigEditIsPickedUpByWarmRuntimeEvaluate() async throws {

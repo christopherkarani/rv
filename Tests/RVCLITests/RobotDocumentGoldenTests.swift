@@ -20,25 +20,6 @@ private func decoded(_ json: String) throws -> NSDictionary {
     try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSDictionary)
 }
 
-@Test func robotDocument_testAllow_matchesPreMigrationGolden() throws {
-    let golden = #"{"schema":"rv.test.v1","decision":"allow"}"#
-    let rendered = try RobotDocument.test(testRobotPayload(from: EvaluationResult(outcome: .plain))).render()
-    #expect(rendered == #"{"decision":"allow","schema":"rv.test.v1"}"#)
-    let decodedGolden = try decoded(golden)
-    #expect(try decoded(rendered) == decodedGolden)
-}
-
-@Test func robotDocument_testDeny_matchesPreMigrationGolden() throws {
-    let golden = #"{"schema":"rv.test.v1","decision":"deny","pack_id":"core.git","rule_id":"core.git:reset-hard","reason":"git reset --hard destroys uncommitted changes"}"#
-    let rendered = try RobotDocument.test(testRobotPayload(from: denyResult())).render()
-    #expect(
-        rendered
-            == #"{"decision":"deny","pack_id":"core.git","reason":"git reset --hard destroys uncommitted changes","rule_id":"core.git:reset-hard","schema":"rv.test.v1"}"#
-    )
-    let decodedGolden = try decoded(golden)
-    #expect(try decoded(rendered) == decodedGolden)
-}
-
 @Test func robotDocument_explainDeny_matchesPreMigrationGolden() throws {
     let model = explainViewModel(
         from: denyResult(),

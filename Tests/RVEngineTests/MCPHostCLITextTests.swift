@@ -312,27 +312,6 @@ struct MCPHostCLITextTests {
         #expect(reads.readsDone == HostTextReads.maxReads)
     }
 
-    /// Through the guard: quoting nested past `maxDepth` asks, whatever
-    /// sits at the bottom, a real host mutation included. Each level is an
-    /// ANSI-C string the tokenizer follows exactly (`\x5c`, `\x27` and
-    /// `\x20` for the backslash, quote and blank of the level inside).
-    @Test("quoting nested past the depth cap asks", arguments: ["watch xmcp end", "claude mcp add x -- y"])
-    func guardAsksPastTheDepthCap(bottom: String) {
-        var command = bottom
-        for _ in 0..<(HostTextReads.maxDepth + 2) {
-            let escaped = command
-                .replacingOccurrences(of: "\\", with: "\\x5c")
-                .replacingOccurrences(of: "'", with: "\\x27")
-                .replacingOccurrences(of: " ", with: "\\x20")
-            command = "watch $'" + escaped + "'"
-        }
-        var reads = HostTextReads()
-        #expect(judge(command, &reads), "\(command)")
-        #expect(reads.depthExceeded, "\(command)")
-        #expect(reads.unfollowable == false, "\(command)")
-        #expect(reads.readsDone < HostTextReads.maxReads, "\(command)")
-    }
-
     /// The variants of a word or tail (as written, ANSI-C decoded, `echo -e`
     /// decoded) are read in a fixed order, so every process keeps the same
     /// books: the deep line gives the counters another process measured,

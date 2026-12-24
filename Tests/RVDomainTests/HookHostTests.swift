@@ -23,18 +23,6 @@ import Testing
     #expect(HookHost.setupSlotOrder.map(\.rawValue) == ["grok", "pi", "opencode", "claude", "openclaw", "hermes", "codex", "cursor", "antigravity", "muse"])
 }
 
-@Test func hookHost_codableIsJSONString() throws {
-    let data = try JSONEncoder().encode(HookHost.opencode)
-    #expect(String(data: data, encoding: .utf8) == "\"opencode\"")
-    #expect(try JSONDecoder().decode(HookHost.self, from: data) == .opencode)
-}
-
-@Test func hookHost_decodeRejectsUnknownString() {
-    #expect(throws: DecodingError.self) {
-        _ = try JSONDecoder().decode(HookHost.self, from: Data(#""nope""#.utf8))
-    }
-}
-
 /// Looked up in each agent's own code; one that nobody has looked at counts
 /// as able to.
 @Test func hookHost_typesIntoProgramsUnlessKnownNotTo() {

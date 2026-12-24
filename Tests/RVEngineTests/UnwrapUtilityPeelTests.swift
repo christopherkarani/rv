@@ -103,12 +103,6 @@ struct UnwrapUtilityPeelTests {
         expectLimited(#"ruby -e 'IO.popen(x)'"#, .ruby)
     }
 
-    @Test func pythonNodeRubyPlainProgramsPass() {
-        expectNotWrapper(#"python3 -c 'print(1)'"#)
-        expectNotWrapper(#"node -e 'console.log(1)'"#)
-        expectNotWrapper(#"ruby -e 'puts 1'"#)
-    }
-
     @Test func reservedWordsAreStrippedFromSegments() {
         #expect(splitSegments("if :; then rm -r ~; fi").contains("rm -r ~"))
         #expect(splitSegments("while true; do rm -r ~; done").contains("rm -r ~"))

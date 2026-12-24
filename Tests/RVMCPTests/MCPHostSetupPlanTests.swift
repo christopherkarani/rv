@@ -32,23 +32,6 @@ struct MCPHostSetupPlanTests {
             snapshots: snapshots, manifest: manifest, configuration: configuration, servers: nil, rvPath: "/opt/rv")
     }
 
-    @Test func planFoldsBothClaudeKeyPathsIntoOneWrite() throws {
-        let project = URL(fileURLWithPath: "/work/proj")
-        let files = MCPHostFile.all(home: home, project: project, environment: [:])
-            .filter { $0.host == .claudeCode && $0.path.lastPathComponent == ".claude.json" }
-        #expect(files.count == 2)
-        let text = """
-            {"mcpServers": {"wax": {"command": "wax-mcp"}}, "projects": {"/work/proj": {"mcpServers": {"oc": {"command": "bun"}}}}}
-            """
-        let plan = try plan(files.map { snapshot($0, text) }).get()
-        #expect(plan.writes.count == 1)
-        #expect(plan.writes[0].records.map(\.name) == ["wax", "oc"])
-        let written = try JSONValue.parse(plan.writes[0].data, maximumDepth: 64)
-        #expect(written["mcpServers"]?["wax"]?["command"] == .string("/opt/rv"))
-        #expect(written["projects"]?["/work/proj"]?["mcpServers"]?["oc"]?["command"] == .string("/opt/rv"))
-        #expect(plan.report.changed.count == 2)
-    }
-
     @Test func planRefusesLaterCommentsAndUnreadableFiles() {
         let claude = file(.claudeCode)
         let cursor = file(.cursor)

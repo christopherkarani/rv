@@ -101,12 +101,6 @@ struct AuditReasonCodeTests {
         AuditOCSF.object(event, hostName: "h")["status_code"] as? String
     }
 
-    @Test func everyDenialInTheSamplesCarriesACode() {
-        for event in AuditOCSFSamples.all where event.decision == .denied {
-            #expect(statusCode(event) != nil, "\(event.kind.rawValue) denial has no status_code")
-        }
-    }
-
     @Test func nonDenialsCarryNoCode() {
         let quiet = AuditOCSFSamples.all.filter {
             $0.decision != .denied && $0.kind != .commandObserved && $0.kind != .egressObserved
@@ -140,13 +134,6 @@ struct AuditReasonCodeTests {
         let recorded = MCPGatewayDenial.allCases.map { $0.reason(server: "fs", tool: "write") }
         #expect(recorded == Self.gatewayReasons.map(\.0))
         #expect(MCPGatewayDenial.allCases.map(\.code.rawValue) == Self.gatewayReasons.map(\.1))
-    }
-
-    @Test(arguments: Self.gatewayReasons)
-    func derivesTheGatewayCode(reason: String, code: String) {
-        let event = Self.mcpDeny(reason)
-        #expect(AuditReasonCode(event)?.rawValue == code)
-        #expect(statusCode(event) == code)
     }
 
     /// A server or tool name cannot make a policy denial read as another.

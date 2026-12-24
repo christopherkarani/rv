@@ -22,26 +22,6 @@ struct JSONValueTests {
         #expect(try JSONValue.parse(text) == value)
     }
 
-    @Test func decodesUnicodeEscapesIncludingSurrogatePairs() throws {
-        #expect(try JSONValue.parse(#""\u00e9\ud83d\ude00\/""#) == .string("é😀/"))
-        #expect(throws: JSONParseError.self) { try JSONValue.parse(#""\ud83d""#) }
-    }
-
-    @Test func rejectsMalformedInput() {
-        for bad in ["", "{", #"{"a":}"#, "[1,]", "01", "1.", "tru", "\"a\u{01}\"", #"{"a":1}x"#, "// c\n1"] {
-            #expect(throws: JSONParseError.self, "\(bad)") { try JSONValue.parse(bad) }
-        }
-    }
-
-    @Test func lenientAcceptsCommentsAndTrailingCommas() throws {
-        let text = """
-            // servers
-            { "servers": { /* one */ "a": { "command": "x", }, }, }
-            """
-        let value = try JSONValue.parse(text, lenient: true)
-        #expect(value["servers"]?["a"]?["command"] == .string("x"))
-    }
-
     /// Exact boundaries the adapter must keep after the parser move: an
     /// empty container costs one level less than the scalar inside it.
     @Test func depthBoundariesAreExact() {

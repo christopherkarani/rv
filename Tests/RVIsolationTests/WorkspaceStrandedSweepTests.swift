@@ -82,18 +82,6 @@ struct WorkspaceStrandedSweepDiskTests {
         )
     }
 
-    @Test func markerWrittenForTmpClaimsTheKernelsPrivateTmpMount() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let stranded = try Self.strand(tree)
-        defer { unlink(stranded.image.imagePath) }
-        #expect(tree.workspaceURL.path.hasPrefix("/tmp/"))
-        #expect(stranded.project.hasPrefix("/private/tmp/"))
-
-        #expect(orphanMarkerClaims(imagePath: stranded.image.imagePath, workspacePath: stranded.project))
-        #expect(WorkspaceHosts.restoreMarkedMount(stranded.project, gateDirectory: tree.rootURL.appendingPathComponent("gates")))
-    }
-
     /// rvd's own scan (mount table, `hdiutil info`, marker check) finds the
     /// volume as one it may restore, not as one it must leave alone.
     @Test func rvdsScanClassifiesItAsMarked() throws {

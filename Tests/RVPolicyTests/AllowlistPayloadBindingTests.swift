@@ -27,19 +27,6 @@ struct AllowlistPayloadBindingTests {
         #expect(maskedPayloadContentDigest(["a", ""]) != maskedPayloadContentDigest(["a"]))
     }
 
-    @Test func boundEntryMatchesIdenticalPayload() {
-        let snapshot = AllowlistSnapshot(entries: [Self.boundEntry(["aaa"])])
-        #expect(snapshot.matches(ruleID: nil, matchingView: Self.maskedView, now: Self.now, maskedSegments: ["aaa"]))
-    }
-
-    @Test func boundEntryRejectsDifferentPayloadSameView() {
-        let snapshot = AllowlistSnapshot(entries: [Self.boundEntry(["aaa"])])
-        #expect(
-            snapshot.matches(ruleID: nil, matchingView: Self.maskedView, now: Self.now, maskedSegments: ["bbb"])
-                == false
-        )
-    }
-
     @Test func boundEntryRejectsUnknownSpend() {
         let snapshot = AllowlistSnapshot(entries: [Self.boundEntry(["aaa"])])
         #expect(

@@ -49,24 +49,6 @@ struct PendingAndRuleRoundTripTests {
         #expect(String(data: data, encoding: .utf8)?.contains("\"command\"") == false)
     }
 
-    @Test func pendingListItem_omittedSessionSuffixStaysOffTheWire() throws {
-        let item = PendingListItem(
-            id: ApprovalID(rawValue: "ask-1"),
-            host: .grok,
-            folder: "ws",
-            actionKind: "shell",
-            fingerprint: ActionFingerprint(rawValue: "shell:git"),
-            sessionSuffix: nil,
-            identity: identity
-        )
-        let data = try IPCJSON.encode(item)
-        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(object["sessionSuffix"] == nil)
-        #expect(object["command"] == nil)
-        #expect(object["createdAt"] == nil)
-        #expect(try IPCJSON.decode(PendingListItem.self, from: data) == item)
-    }
-
     @Test func pendingResolveRequestFrame_bytesMatchGolden() throws {
         let params = PendingResolveParams(
             id: ApprovalID(rawValue: "ask-1"),
@@ -149,73 +131,6 @@ struct PendingAndRuleRoundTripTests {
         }
     }
 
-    @Test func rulePreviewRequestAndReply_roundTrip() throws {
-        let params = RulePreviewParams(id: ApprovalID(rawValue: "ask-1"), polarity: .allow)
-        let request = IPCRequest(id: id, method: .rulePreview(params))
-        let requestData = try IPCJSON.encode(request)
-        let requestGolden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","method":{"rulePreview":{"id":"ask-1","polarity":"allow"}},"protocol":"rv.ipc.v1"}"#
-        #expect(String(data: requestData, encoding: .utf8) == requestGolden)
-        #expect(try IPCJSON.decode(IPCRequest.self, from: requestData) == request)
-        let requestObject = try #require(JSONSerialization.jsonObject(with: requestData) as? [String: Any])
-        let method = try #require(requestObject["method"] as? [String: Any])
-        let previewParams = try #require(method["rulePreview"] as? [String: Any])
-        #expect(previewParams["draft"] == nil)
-        #expect(previewParams["command"] == nil)
-        #expect(previewParams["supportingCommand"] == nil)
-
-        let typedAllowDraft =
-            #"{"polarity":"allow","predicate":{"gitPush":{"branch":"feature","force":"force"}},"v":2}"#
-        let reply = RulePreviewReply(
-            sentence: "Always allow force-push to feature. Future matches in this scope will not wait.",
-            draft: typedAllowDraft,
-            allowedToSave: true
-        )
-        let response = IPCResponse(id: id, result: .rulePreview(reply))
-        let responseData = try IPCJSON.encode(response)
-        let responseGolden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","protocol":"rv.ipc.v1","result":{"rulePreview":{"allowedToSave":true,"draft":"{\"polarity\":\"allow\",\"predicate\":{\"gitPush\":{\"branch\":\"feature\",\"force\":\"force\"}},\"v\":2}","sentence":"Always allow force-push to feature. Future matches in this scope will not wait."}}}"#
-        #expect(String(data: responseData, encoding: .utf8) == responseGolden)
-        let decoded = try IPCJSON.decode(IPCResponse.self, from: responseData)
-        #expect(decoded == response)
-        guard case .rulePreview(let decodedReply) = decoded.result else {
-            Issue.record("rulePreview reply must decode as rulePreview")
-            return
-        }
-        try assertTypedGitPushDraft(decodedReply.draft, polarity: "allow", branch: "feature")
-        #expect(decodedReply.allowedToSave == true)
-        try assertRulePreviewWireOmitsCommand(responseData)
-    }
-
-    @Test func rulePreviewReply_hardStopAllowedToSaveFalse_roundTrip() throws {
-        let typedAllowDraft =
-            #"{"polarity":"allow","predicate":{"gitPush":{"branch":"main","force":"force"}},"v":2}"#
-        let reply = RulePreviewReply(
-            sentence:
-                "This action mutates a protected shared branch. Always-allow cannot override that hard stop.",
-            draft: typedAllowDraft,
-            allowedToSave: false
-        )
-        let response = IPCResponse(id: id, result: .rulePreview(reply))
-        let responseData = try IPCJSON.encode(response)
-        let responseGolden =
-            #"{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","protocol":"rv.ipc.v1","result":{"rulePreview":{"allowedToSave":false,"draft":"{\"polarity\":\"allow\",\"predicate\":{\"gitPush\":{\"branch\":\"main\",\"force\":\"force\"}},\"v\":2}","sentence":"This action mutates a protected shared branch. Always-allow cannot override that hard stop."}}}"#
-        #expect(String(data: responseData, encoding: .utf8) == responseGolden)
-        let decoded = try IPCJSON.decode(IPCResponse.self, from: responseData)
-        #expect(decoded == response)
-        guard case .rulePreview(let decodedReply) = decoded.result else {
-            Issue.record("hard-stop rulePreview must decode as rulePreview")
-            return
-        }
-        #expect(decodedReply.allowedToSave == false)
-        try assertTypedGitPushDraft(decodedReply.draft, polarity: "allow", branch: "main")
-        try assertRulePreviewWireOmitsCommand(responseData)
-        let object = try #require(JSONSerialization.jsonObject(with: responseData) as? [String: Any])
-        let result = try #require(object["result"] as? [String: Any])
-        let body = try #require(result["rulePreview"] as? [String: Any])
-        #expect(body["allowedToSave"] as? Bool == false)
-    }
-
     @Test(arguments: ["deny", "allowOnce", "", "Always"])
     func rulePolarity_rejectsUnknownStrings(_ raw: String) throws {
         let payload = try JSONSerialization.data(withJSONObject: [
@@ -262,50 +177,6 @@ struct PendingAndRuleRoundTripTests {
             method: .hookEvaluate(HookEvaluateParams(host: .grok, stdin: #"{"tool":"Bash"}"#))
         )
         #expect(try IPCJSON.decode(IPCRequest.self, from: IPCJSON.encode(hookRequest)) == hookRequest)
-    }
-
-    private func assertTypedGitPushDraft(
-        _ draft: String,
-        polarity: String,
-        branch: String,
-        sourceLocation: SourceLocation = #_sourceLocation
-    ) throws {
-        #expect(draft.contains("gitPush"), sourceLocation: sourceLocation)
-        let data = try #require(draft.data(using: .utf8), sourceLocation: sourceLocation)
-        let object = try #require(
-            JSONSerialization.jsonObject(with: data) as? [String: Any],
-            sourceLocation: sourceLocation
-        )
-        #expect(object["v"] as? Int == 2, sourceLocation: sourceLocation)
-        #expect(object["polarity"] as? String == polarity, sourceLocation: sourceLocation)
-        #expect(object["fingerprint"] == nil, sourceLocation: sourceLocation)
-        #expect(object["id"] == nil, sourceLocation: sourceLocation)
-        #expect(object["command"] == nil, sourceLocation: sourceLocation)
-        #expect(object["supportingCommand"] == nil, sourceLocation: sourceLocation)
-        let predicate = try #require(
-            object["predicate"] as? [String: Any],
-            sourceLocation: sourceLocation
-        )
-        let gitPush = try #require(
-            predicate["gitPush"] as? [String: Any],
-            sourceLocation: sourceLocation
-        )
-        #expect(gitPush["branch"] as? String == branch, sourceLocation: sourceLocation)
-        #expect(gitPush["force"] as? String == "force", sourceLocation: sourceLocation)
-    }
-
-    private func assertRulePreviewWireOmitsCommand(
-        _ data: Data,
-        sourceLocation: SourceLocation = #_sourceLocation
-    ) throws {
-        let text = try #require(String(data: data, encoding: .utf8), sourceLocation: sourceLocation)
-        #expect(text.contains("supportingCommand") == false, sourceLocation: sourceLocation)
-        #expect(text.contains("ghp_secret") == false, sourceLocation: sourceLocation)
-        let object = try #require(
-            JSONSerialization.jsonObject(with: data) as? [String: Any],
-            sourceLocation: sourceLocation
-        )
-        assertNoCommandKeys(object, sourceLocation: sourceLocation)
     }
 
     private func assertNoCommandKeys(

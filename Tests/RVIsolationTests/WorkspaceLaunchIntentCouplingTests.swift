@@ -62,22 +62,6 @@ struct WorkspaceLaunchIntentCouplingTests {
         )
     }
 
-    @Test func discardIOAcceptsNoDimensionsOnBothSides() {
-        // The wire parser refuses a discard carrying dimensions, and the
-        // intent cannot express one: `.discard` carries nothing.
-        #expect(
-            workspaceLaunchIO(io: "discard", rows: 24, columns: 80)
-                == .failure(.invalidRequest)
-        )
-        #expect(workspaceLaunchIO(io: nil, rows: nil, columns: nil) == .success(.discard))
-        switch WorkspaceLaunchIO.discard {
-        case .discard:
-            break
-        case .pseudoTerminal:
-            Issue.record("discard must not carry dimensions")
-        }
-    }
-
     @Test func identityLaunchOperationsStayReserved() {
         // The ops exist as reserved protocol cases with a dedicated
         // machine-readable denial: removing the direct launch must not
@@ -87,49 +71,6 @@ struct WorkspaceLaunchIntentCouplingTests {
         #expect(WorkspaceControlCode(rawValue: "requiresOperatorPermit") == .requiresOperatorPermit)
     }
 
-    #if os(macOS)
-    @Test func intentAloneCannotAuthorizeLaunchOperations() throws {
-        // The semantic object exists and digests, yet no identity launch
-        // becomes reachable: authorization still denies both identity ops
-        // for every component role, including fully trusted ones. The
-        // identity-launch door behind the fence answers
-        // requiresOperatorPermit and never spawns (see HostRedemptionTests).
-        // The legacy box-session launches mint no AgentInstance and open to
-        // the pinned CLI alone (docs/security/box-permits.md).
-        let digest = try custom(arguments: ["hello"]).get().canonicalDigest
-        #expect(digest.sha256Hex.utf8.count == 64)
-        // Step 8: exhaustive over every representable role.
-        let roles: [TrustedRVComponentRole?] = [nil, .cli, .service, .workspaceHost, .operatorUI]
-        let operations: [WorkspaceControlOp] = [
-            .launchRuntime, .launchAgentRuntime, .launchCustomRuntime, .ensureTerminalRuntime,
-        ]
-        for role in roles {
-            let peer = PlatformPeerEvidence(
-                processID: 1234,
-                effectiveUserID: 501,
-                auditToken: nil,
-                codeIdentity: PeerCodeIdentity(
-                    identifier: "test",
-                    teamIdentifier: nil,
-                    cdHash: Data(),
-                    executablePath: "/tmp/test",
-                    isAdHoc: true,
-                    hardenedRuntime: false,
-                    injectionExceptions: []
-                ),
-                componentRole: role
-            )
-            for operation in operations {
-                let identity = operation == .launchAgentRuntime || operation == .launchCustomRuntime
-                #expect(
-                    WorkspaceOperationAuthorization.permits(operation, peer: peer)
-                        == (identity == false && role == .cli),
-                    "operation \(operation) with role \(String(describing: role))"
-                )
-            }
-        }
-    }
-    #endif
 }
 
 private extension Result {

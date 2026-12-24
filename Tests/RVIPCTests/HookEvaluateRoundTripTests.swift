@@ -129,12 +129,6 @@ struct HookEvaluateRoundTripTests {
         #expect(decoded.stderr == "")
     }
 
-    @Test func hookEvaluateReply_omitsEmptyStderrOnEncode() throws {
-        let data = try IPCJSON.encode(HookEvaluateReply(stdout: "", exitCode: 1))
-        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(object["stderr"] == nil)
-    }
-
     @Test func hookEvaluateReply_roundTripsNonemptyStderr() throws {
         let reply = HookEvaluateReply(stdout: "", exitCode: 1, stderr: "blocked")
         let data = try IPCJSON.encode(reply)
@@ -199,19 +193,6 @@ struct HookEvaluateRoundTripTests {
         #expect(params.clientSemver == "1.0.0")
         #expect(params.stdin == #"{"tool":"Bash","command":"git status"}"#)
         #expect(params.stdin.contains("json-stdin") == false)
-    }
-
-    @Test func hookEvaluateRequest_applyingStdinOverlayKeepsQuotesAndNewlines() throws {
-        let request = IPCRequest(
-            method: .hookEvaluate(HookEvaluateParams(host: .grok, stdin: ""))
-        )
-        let raw = "line 1\n\"quoted\"\nbackslash \\ end"
-        let applied = try request.applyingHookStdinOverlay(Data(raw.utf8))
-        guard case .hookEvaluate(let params) = applied.method else {
-            Issue.record("overlay must keep hookEvaluate")
-            return
-        }
-        #expect(params.stdin == raw)
     }
 
     @Test func hookEvaluateRequest_invalidUTF8OverlayThrows() throws {

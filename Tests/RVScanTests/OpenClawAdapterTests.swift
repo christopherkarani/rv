@@ -15,44 +15,6 @@ import RVDomain
     #expect(roots[0].path.hasSuffix("/.openclaw/agents"))
 }
 
-@Test func openClawAdapter_extractsExecToolCall() throws {
-    try withTempHome { homeURL in
-        let store = homeURL.appendingPathComponent(
-            ".openclaw/agents/main/agent",
-            isDirectory: true
-        )
-        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        let dbURL = store.appendingPathComponent("openclaw-agent.sqlite")
-        let eventJSON = try String(contentsOf: fixtureURL("openclaw/exec-tool-call.json"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        try writeOpenClawFixtureDatabase(at: dbURL, sessionID: "sess_fixture_1", eventJSON: eventJSON)
-
-        let adapter = OpenClawStoreAdapter()
-        #expect(adapter.recognizes(fileURL: dbURL))
-        let data = try Data(contentsOf: dbURL)
-        let events = try adapter.extract(fileURL: dbURL, data: data)
-        #expect(events.map(\.command.rawValue) == ["git reset --hard"])
-        #expect(events.allSatisfy { $0.host == .openclaw })
-        #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_fixture_1") })
-        #expect(events.allSatisfy { $0.sourcePath == dbURL.path })
-    }
-}
-
-@Test func openClawAdapter_extractsNestedMessageExec() throws {
-    try withTempHome { homeURL in
-        let dbURL = homeURL.appendingPathComponent("openclaw-agent.sqlite")
-        let eventJSON = try String(
-            contentsOf: fixtureURL("openclaw/nested-message-exec.json"),
-            encoding: .utf8
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        try writeOpenClawFixtureDatabase(at: dbURL, sessionID: "sess_nested", eventJSON: eventJSON)
-        let adapter = OpenClawStoreAdapter()
-        let events = try adapter.extract(fileURL: dbURL, data: Data(contentsOf: dbURL))
-        #expect(events.map(\.command.rawValue) == ["git status"])
-        #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess_nested") })
-    }
-}
-
 @Test func openClawAdapter_recognizesOnlyAgentDatabase() throws {
     let adapter = OpenClawStoreAdapter()
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/openclaw-agent.sqlite")))

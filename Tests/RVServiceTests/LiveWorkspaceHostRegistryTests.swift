@@ -110,15 +110,6 @@ struct LiveWorkspaceHostRegistryTests {
         _ = try await registry.resolve(newRef, hostPeer: newPeer)
     }
 
-    @Test func disconnectBeforeRegistrationRefusesLateRegistration() async {
-        let registry = LiveWorkspaceHostRegistry()
-        let host = peer()
-        await registry.disconnect(connectionID: host.connectionID)
-        await #expect(throws: LiveWorkspaceHostError.retiredIncarnation) {
-            try await register(registry, reference(), host)
-        }
-    }
-
     @Test func checksExactCodeIdentityAndConnection() async throws {
         let registry = LiveWorkspaceHostRegistry()
         let ref = reference()

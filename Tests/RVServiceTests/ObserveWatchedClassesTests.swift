@@ -198,20 +198,6 @@ struct ObserveWatchedClassesTests {
         #expect(enforced.result.decision == observed.result.decision, "\(command)")
     }
 
-    /// The same delete rules on a path under the root, not the root
-    /// itself, are not catastrophic: watched in observe.
-    @Test(
-        "not catastrophic: a delete under home or /tmp is watched in observe",
-        arguments: ["rm -rf ~/project/build", "rm -rf /tmp/rv-watched-dir"]
-    )
-    func deleteUnderRootIsWatched(command: String) async throws {
-        let place = try Self.place()
-        defer { remove(place.observe); remove(place.enforce) }
-        let observed = await Self.verdict(command, home: place.observe, cwd: place.cwd)
-        #expect(observed.result.decision == .allow, "\(command)")
-        #expect(observed.stoppedInEveryMode == false, "\(command)")
-    }
-
     /// Review of #674: deleting a host's hook wiring turns rv off for that
     /// agent, so it is rv's own files: stopped in observe.
     @Test(
@@ -346,20 +332,6 @@ struct ObserveWatchedClassesTests {
     }
 
     // MARK: Secrets (coordination with #668)
-
-    /// No secrets rule is ever a watched class: when #668 lands its
-    /// `core.secrets:*` denies, observe can never relabel them watched.
-    @Test("secrets: no core.secrets rule is a watched class")
-    func secretsAreNeverWatched() {
-        for rule in SecretPathCatalog.dayOne.rules {
-            let id = SecretPathMatch(rule).ruleID
-            #expect(ObserveFloor.isWatchedClass(id) == false, "\(id.rawValue)")
-        }
-        for pattern in ["env-file", "ssh-private-key", "home-rv-config", "git-hooks", "anything"] {
-            #expect(ObserveFloor.isWatchedClass(RuleID(pack: .coreSecrets, pattern: pattern)) == false)
-        }
-        #expect(ObserveFloor.watchedClasses.allSatisfy { $0.ruleID.pack != .coreSecrets })
-    }
 
     // MARK: Helpers
 

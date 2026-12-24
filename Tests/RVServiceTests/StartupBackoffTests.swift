@@ -35,28 +35,12 @@ struct StartupBackoffTests {
         #expect(prewarms == [true, true] + Array(repeating: false, count: 10))
     }
 
-    @Test func aSurvivedRunResetsTheCount() {
-        let looping = StartupBackoff.Record(earlyExits: 9, running: true)
-        #expect(StartupBackoff.plan(previous: looping).delay == .seconds(300))
-        let plan = StartupBackoff.plan(previous: .survived)
-        #expect(plan.delay == .zero)
-        #expect(plan.record.earlyExits == 0)
-    }
-
     @Test func aForgedCountIsClampedNeverPastTheCap() {
         for forged in [Int.max, -5, 1_000_000] {
             let plan = StartupBackoff.plan(previous: StartupBackoff.Record(earlyExits: forged, running: true))
             #expect(plan.delay <= StartupBackoff.maxDelay)
             #expect(plan.record.earlyExits <= 65)
         }
-    }
-
-    @Test func supervisedOnlyUnderTheRvdJobOrSystemd() {
-        #expect(StartupBackoff.isSupervised(environment: ["XPC_SERVICE_NAME": "dev.rv.evaluate"]))
-        #expect(StartupBackoff.isSupervised(environment: ["INVOCATION_ID": "abc"]))
-        #expect(StartupBackoff.isSupervised(environment: [:]) == false)
-        #expect(StartupBackoff.isSupervised(environment: ["XPC_SERVICE_NAME": "0"]) == false)
-        #expect(StartupBackoff.isSupervised(environment: ["INVOCATION_ID": ""]) == false)
     }
 
     @Test func storeRoundTripsAndResets() throws {

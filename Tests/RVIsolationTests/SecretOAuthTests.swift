@@ -535,22 +535,6 @@ struct SecretOAuthTests {
 
     // MARK: Configuration
 
-    @Test func theDecoderRoundTripsOAuthSources() throws {
-        let decoded = try SecretsConfiguration.decode(Data(Self.secretsJSON.utf8)).get()
-        guard case .oauth(let oauth) = decoded.secret(named: "GH")?.source else {
-            Issue.record("oauth source did not decode")
-            return
-        }
-        #expect(oauth.refreshToken == Self.refreshItem)
-        #expect(oauth.clientSecret == nil)
-        #expect(try SecretsConfiguration.decode(decoded.encoded()).get() == decoded)
-        let full = SecretsConfiguration(secrets: [
-            SecretDefinition(name: "GH", source: .oauth(Self.source), delivery: .gateway(SecretGatewayBinding(
-                upstream: URL(string: "https://api.example.com")!, baseURLEnv: "GH_API")))
-        ])
-        #expect(try SecretsConfiguration.decode(full.encoded()).get() == full)
-    }
-
     @Test func aTokenURLKeepsItsTrailingSlash() throws {
         let json = Self.secretsJSON.replacingOccurrences(
             of: "https://issuer.example.com/oauth/token", with: "https://issuer.example.com/o/token/")

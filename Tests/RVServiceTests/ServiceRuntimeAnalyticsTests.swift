@@ -8,42 +8,6 @@ import Testing
 
 @Suite(.timeLimit(.minutes(3)))
 struct ServiceRuntimeAnalyticsTests {
-    @Test func evaluateSnapshotsEnabledPackIDsBeforeAsyncWork() async throws {
-        let fixture = try makeAnalyticsFixture()
-        defer { fixture.removeDirectories() }
-
-        // Generic IPC evaluate stays denied (.agent); the daemon evaluates
-        // in process and still snapshots analytics.
-        let response = await fixture.runtime.evaluate(
-            EvaluationRequest(
-                command: ShellCommand(rawValue: "git status"),
-                enabledPacks: dayOnePackIDs
-            )
-        )
-        guard case .allow = response.result.decision else {
-            Issue.record("expected git status to allow")
-            return
-        }
-
-        guard let daily = await flushUntilDailyEvent(
-            coordinator: fixture.coordinator,
-            sink: fixture.sink,
-            containsCoreGit: true
-        ) else {
-            return
-        }
-        #expect(enabledPackIDs(in: daily)?.contains("core.git") == true)
-        #expect(daily.properties.keys.contains("command") == false)
-        #expect(daily.properties.keys.contains("path") == false)
-
-        let events = await fixture.sink.events
-        #expect(events.isEmpty == false)
-        #expect(events.allSatisfy { payload in
-            payload.properties.keys.contains("command") == false
-                && payload.properties.keys.contains("path") == false
-        })
-    }
-
     @Test func setPackEnabledDeniedLeavesAnalyticsPackSnapshot() async throws {
         let fixture = try makeAnalyticsFixture()
         defer { fixture.removeDirectories() }

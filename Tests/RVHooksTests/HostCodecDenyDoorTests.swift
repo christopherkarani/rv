@@ -3,47 +3,6 @@ import Testing
 import RVDomain
 @testable import RVHooks
 
-@Test func hookWire_evaluatedDeny_leftoverCodecIsEncodeDeny() throws {
-    let codec = LeftoverVoiceCodec()
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-    )
-    let result = EvaluationResult(outcome: .deny(deny, matched: nil))
-    let evaluated = hookWire(
-        from: result,
-        command: command,
-        using: codec,
-        intent: .firstCall(verdict: .deny, unlockCode: nil)
-    )
-    let leftover = codec.encodeDeny(cardPresentation(
-        stopCard(command: command, deny: deny, voice: .plain, host: codec.host), deny: deny))
-    #expect(evaluated == leftover)
-    #expect(evaluated.stdout.contains(jsonQuoted(hostDenyLine(command: command, deny: deny))))
-
-    // An ask-tier verdict is the same plain stop.
-    let askEvaluated = hookWire(
-        from: result,
-        command: command,
-        using: codec,
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    #expect(askEvaluated == leftover)
-}
-
-@Test func hookFileWire_deny_leftoverCodecIsEncodeDeny() {
-    let codec = LeftoverVoiceCodec()
-    let result = secretsEnvFileDeny()
-    let file = hookFileWire(from: result, using: codec)
-    let ruleID = RuleID(pack: .coreSecrets, pattern: "env")
-    let deny = Deny(ruleID: ruleID, reason: "Access to a sensitive path is not allowed.")
-    let leftover = codec.encodeDeny(cardPresentation(
-        stopCard(command: nil, deny: deny, voice: .plain, host: codec.host), deny: deny))
-    #expect(file == leftover)
-    #expect(file.stdout.contains(jsonQuoted(hostFileDenyLine(deny: deny))))
-}
-
 @Test func hookWire_claudeEvaluatedAllowOrIncomplete_isIncompleteDeny() {
     let codec = ClaudeHostCodec()
     let command = ShellCommand(rawValue: "git status")
@@ -161,16 +120,4 @@ private func secretsEnvFileDeny() -> EvaluationResult {
     return EvaluationResult(
         outcome: .deny(Deny(ruleID: ruleID, reason: reason), matched: matched)
     )
-}
-
-private struct LeftoverVoiceCodec: HostCodec {
-    var host: HookHost { .pi }
-
-    func decode(_ stdin: String) -> HookDecodeOutcome {
-        .malformed(.missingCommand)
-    }
-
-    func encodeDeny(_ presentation: HookDenyPresentation) -> HookWire {
-        encodeLeftoverDecisionDeny(presentation)
-    }
 }

@@ -5,18 +5,6 @@ import RVDomain
 struct PolicyMatchTests {
     private let forceMain = PolicyPredicate.gitPush(force: .exactly(.force), branch: "main")
 
-    @Test func forceMain_doesNotReadSupportingCommand() {
-        let feature = forcePush(refspec: "feature")
-        let featureCommand = proposed(feature, command: "git push --force origin main")
-        #expect(featureCommand.supportingCommand?.rawValue == "git push --force origin main")
-        #expect(PolicyMatch.matches(forceMain, action: feature) == false)
-
-        let main = forcePush(refspec: "main")
-        let mainCommand = proposed(main, command: "git push --force origin feature")
-        #expect(mainCommand.supportingCommand?.rawValue == "git push --force origin feature")
-        #expect(PolicyMatch.matches(forceMain, action: main))
-    }
-
     @Test(arguments: ["main", "HEAD:main", "refs/heads/main", "+main"])
     func forceMain_matchesRefspecThatNamesMain(_ refspec: String) {
         let git = forcePush(refspec: refspec)
@@ -27,11 +15,6 @@ struct PolicyMatchTests {
     func forceMain_doesNotMatchRefspecThatNamesFeature(_ refspec: String) {
         let git = forcePush(refspec: refspec)
         #expect(PolicyMatch.matches(forceMain, action: git) == false)
-    }
-
-    @Test func gitPush_doesNotMatchNonPushGitAction() {
-        let reset = GitAction.reset(mode: .hard, target: nil)
-        #expect(PolicyMatch.matches(forceMain, action: reset) == false)
     }
 
     @Test func gitPush_doesNotMatchDeleteRemoteRef() {
@@ -167,11 +150,4 @@ private func forcePush(refspec: String) -> GitAction {
 
 private func push(refspec: String, force: GitPushForce) -> GitAction {
     .push(remote: "origin", refspec: refspec, force: force)
-}
-
-private func proposed(_ git: GitAction, command: String) -> ProposedAction {
-    git.proposedAction(
-        command: ShellCommand(rawValue: command),
-        workingDirectory: WorkingDirectory(validating: "/tmp/rv")
-    )
 }

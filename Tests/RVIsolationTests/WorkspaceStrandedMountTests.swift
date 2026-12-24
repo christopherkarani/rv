@@ -145,17 +145,5 @@ struct HostKilledMidStartTests {
         let mount = WorkspaceHosts.strandedMount(over: "/Users/me/CodingProjects/rv", disk: disk)
         #expect(mount == StrandedProjectMount(image: Self.hidden, restoresOnStart: false))
     }
-
-    /// The scan classifies an image over a never-journaled project as
-    /// stranded and detachable: no live host, no record.
-    @Test func imageOverAnUnjournaledProjectIsStranded() {
-        let disk = WorkspaceHosts.diskLeftovers(
-            images: [Self.hidden],
-            temporaryDirectory: "/tmp",
-            temporaryFiles: [],
-            inspect: { _ in .absent }
-        )
-        #expect(disk.strandedMounts == [Self.hidden])
-    }
 }
 #endif

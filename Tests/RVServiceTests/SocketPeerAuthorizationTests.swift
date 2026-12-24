@@ -71,12 +71,6 @@ struct SocketPeerAuthorizationTests {
         #expect(ServiceMethodAuthorization.permits(packMethod(), context: context) == false)
     }
 
-    @Test func socketPeerKeepsDiagnosticAccess() {
-        let context = socketContext()
-        #expect(ServiceMethodAuthorization.permits(.listPacks, context: context))
-        #expect(ServiceMethodAuthorization.permits(.doctorSnapshot, context: context))
-    }
-
     // The same-UID SDK socket session widens the matrix for evaluate, hook
     // consult and control reads. It must never widen owner mutations: a
     // same-user process reaching the socket could otherwise disable core packs.

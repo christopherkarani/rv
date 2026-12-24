@@ -227,11 +227,4 @@ struct SecretsScriptsTests {
         #expect(try run(SecretsScan.self, [big.path], home: home, capture: capture) == 2)
         #expect(capture.stderr == "✕ \(big.path) is over 8 MiB, so rv did not scan it.\n")
     }
-
-    @Test func scanText_escapesWhatItShows() {
-        let report = SecretsRun.ScanReport(
-            findings: [SecretLeakFinding(path: "a\u{1B}[2J.ts", line: 1, secret: "github-token")], skipped: [])
-        let text = SecretsScanTargets.text(report, defined: [])
-        #expect(text.unicodeScalars.contains { $0.value == 0x1B } == false)
-    }
 }

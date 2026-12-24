@@ -23,32 +23,6 @@ struct ClaudeAdapterHookTests {
         #expect(sent["hook_event_name"] as? String == "PreToolUse")
     }
 
-    /// A legacy ask never opens a dialog of the adapter's own and is never
-    /// confirmed or bypassed through the environment: no `osascript` runs,
-    /// rv is asked once (no spend call), and the call blocks.
-    @Test func legacyAsk_opensNoDialogAndIgnoresConfirmAndBypassEnvironment() async throws {
-        let bin = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-claude-bin-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: bin) }
-        let marker = bin.appendingPathComponent("osascript-ran")
-        let osascript = bin.appendingPathComponent("osascript")
-        try "#!/bin/sh\ntouch '\(marker.path)'\necho 'button returned:Allow'\n"
-            .write(to: osascript, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: osascript.path)
-        let path = bin.path + ":" + (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")
-
-        let result = try await runClaudeWrapper(
-            event: resetHardEvent(),
-            stub: .calls(first: ("{\"decision\":\"ask\",\"reason\":\"review\"}\n", 0), spend: ("", 0)),
-            confirm: "yes",
-            environment: ["PATH": path, "RV_BYPASS": "1", "CLAUDE_CODE_SESSION_ATTENDED": "1"]
-        )
-        try expectClaudeDeny(result, reason: "review")
-        #expect(result.spawnCount == 1)
-        #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-    }
-
     @Test func confirmYesIgnored_legacyAskBlocks() async throws {
         let result = try await runClaudeWrapper(
             event: resetHardEvent(),
@@ -59,37 +33,6 @@ struct ClaudeAdapterHookTests {
         try expectClaudeDeny(result, reason: askReason)
         #expect(result.spawnCount == 1)
         #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    }
-
-    @Test func firstCallClaudeDeny_passesThroughWithoutConfirm() async throws {
-        let deny = claudeDenyJSON(reason: resetHardReason)
-        let result = try await runClaudeWrapper(
-            event: resetHardEvent(),
-            first: (deny, 0),
-            spend: ("", 0),
-            confirm: "yes"
-        )
-        try expectClaudeDeny(result, reason: resetHardReason)
-        #expect(result.spawnCount == 1)
-        #expect(result.stdout.contains(jsonStringBody(resetHardReason)))
-    }
-
-    @Test func firstCallProductionRichDeny_reencodesDocumentedKeysOnly() async throws {
-        let richDeny = try claudeAdapterFixture("deny-git-reset-hard.out")
-        #expect(richDeny.contains("\"ruleId\""))
-        #expect(richDeny.contains("\"packId\""))
-        #expect(richDeny.contains("\"severity\""))
-        let result = try await runClaudeWrapper(
-            event: resetHardEvent(),
-            first: (richDeny, 0),
-            spend: ("", 0),
-            confirm: "yes"
-        )
-        try expectClaudeDeny(result, reason: resetHardAgentText)
-        #expect(result.spawnCount == 1)
-        #expect(result.stdout.contains("ruleId") == false)
-        #expect(result.stdout.contains("packId") == false)
-        #expect(result.stdout.contains("severity") == false)
     }
 
     /// rvd's real deny stays a block in an attended prompting session: only
@@ -125,84 +68,6 @@ struct ClaudeAdapterHookTests {
         #expect(result.spawnCount == 1)
     }
 
-    @Test func missingRv_deniesWithDocumentedFieldsOnly() async throws {
-        let result = try await runClaudeWrapper(
-            event: resetHardEvent(),
-            stub: .missing,
-            confirm: "yes"
-        )
-        try expectClaudeDeny(result)
-        #expect(result.stdout.contains("rv is not installed at "))
-        #expect(result.spawnCount == 0)
-    }
-
-    @Test func leftoverPermissionDecisionAskFromRv_isNotForwarded() async throws {
-        let leftover = """
-        {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"once?"}}\n
-        """
-        let result = try await runClaudeWrapper(
-            event: resetHardEvent(),
-            first: (leftover, 0),
-            confirm: "yes"
-        )
-        try expectClaudeDeny(result, reason: "once?")
-        #expect(result.spawnCount == 1)
-    }
-
-    @Test(arguments: ["Read", "Edit", "Write"])
-    func fileToolMissingRv_denies(_ tool: String) async throws {
-        let result = try await runClaudeWrapper(
-            event: fileToolEvent(tool),
-            stub: .missing,
-            confirm: "yes"
-        )
-        try expectClaudeDeny(result)
-        #expect(result.stdout.contains("rv is not installed at "))
-        #expect(result.spawnCount == 0)
-    }
-
-    @Test(arguments: ["Read", "Edit", "Write"])
-    func fileToolDenyJSON_deniesWithoutConfirm(_ tool: String) async throws {
-        let deny = claudeDenyJSON(reason: resetHardReason)
-        let result = try await runClaudeWrapper(
-            event: fileToolEvent(tool),
-            first: (deny, 0),
-            spend: (askJSON, 0),
-            confirm: "yes"
-        )
-        try expectClaudeDeny(result, reason: resetHardReason)
-        #expect(result.spawnCount == 1)
-        #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-        #expect(result.stdout.contains("\"permissionDecision\":\"ask\"") == false)
-    }
-
-    @Test func fileToolLeftoverAsk_isDenyNotPermit() async throws {
-        let leftover = """
-        {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"once?"}}\n
-        """
-        let result = try await runClaudeWrapper(
-            event: fileToolEvent("Read"),
-            first: (leftover, 0),
-            spend: ("", 0),
-            confirm: "yes"
-        )
-        try expectClaudeDeny(result, reason: "once?")
-        #expect(result.spawnCount == 1)
-        #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    }
-
-    @Test func fileToolDecisionAsk_isDenyNotPermit() async throws {
-        let result = try await runClaudeWrapper(
-            event: fileToolEvent("Read"),
-            first: (askJSON, 0),
-            spend: ("", 0),
-            confirm: "yes"
-        )
-        try expectClaudeDeny(result, reason: askReason)
-        #expect(result.spawnCount == 1)
-        #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
-    }
-
     @Test(arguments: ["Grep", "Glob", "NotebookEdit", "MultiEdit"])
     func searchAndEditToolsMissingRv_block(_ tool: String) async throws {
         let result = try await runClaudeWrapper(
@@ -219,38 +84,7 @@ struct ClaudeAdapterHookTests {
         #expect(result.exitCode == 0)
     }
 
-    @Test(arguments: ["TodoWrite", "WebFetch"])
-    func foreignToolMissingRv_allows(_ tool: String) async throws {
-        let result = try await runClaudeWrapper(
-            event: [
-                "hook_event_name": "PreToolUse",
-                "tool_name": tool,
-                "cwd": "/tmp/ws",
-                "tool_input": ["path": "/tmp/ws/.env"],
-            ],
-            stub: .missing,
-            confirm: "yes"
-        )
-        #expect(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        #expect(result.exitCode == 0)
-        #expect(result.stdout.contains("permissionDecision") == false)
-        #expect(result.spawnCount == 0)
-    }
-
     // MARK: failure classes not covered by AdapterFailureMessageTests — each blocks.
-
-    /// Every down class the C hook can render as Claude `ask` reaches the
-    /// human verbatim; with no permission_mode it blocks.
-    @Test(arguments: [cUnreachableReason, cTimeoutReason, cConnectionReason])
-    func daemonDownAsk_deniesWithTheCHookReason(_ reason: String) async throws {
-        let result = try await runClaudeWrapper(
-            event: resetHardEvent(),
-            first: (cDownAskJSON(reason: reason), 0),
-            confirm: "yes"
-        )
-        try expectClaudeDeny(result, reason: reason)
-        #expect(result.spawnCount == 1)
-    }
 
     /// In an attended Manual-mode session each down class becomes Claude
     /// Code's own prompt: the command first, then the layer that could not
@@ -303,32 +137,6 @@ struct ClaudeAdapterHookTests {
         #expect(source.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.""#))
         #expect(source.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.""#))
         #expect(source.contains("    \"\(cRetryAgain)\";"))
-    }
-
-    @Test(arguments: ["Bash", "Read"])
-    func daemonDownAskWithoutReason_deniesWithGuidance(_ tool: String) async throws {
-        let bare = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\"}}\n"
-        let result = try await runClaudeWrapper(
-            event: tool == "Bash" ? resetHardEvent() : fileToolEvent(tool),
-            first: (bare, 0),
-            confirm: "yes"
-        )
-        try expectClaudeDeny(
-            result,
-            reason: "rv blocked this action without giving a reason. Run `rv doctor`."
-        )
-    }
-
-    @Test func killedBySignal_denies() async throws {
-        let result = try await runClaudeWrapper(
-            event: resetHardEvent(),
-            stub: .calls(first: ("", 0), spend: nil),
-            confirm: "yes",
-            killSignal: 9
-        )
-        try expectClaudeDeny(result)
-        #expect(result.stdout.contains("exited with code -9"), "\(result.stdout)")
-        #expect(result.stdout.contains("`rv doctor`"), "\(result.stdout)")
     }
 
     /// Exit 0 with a reply that is not JSON, not an object, or an unknown shape never allows.

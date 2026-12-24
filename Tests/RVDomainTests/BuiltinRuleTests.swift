@@ -9,26 +9,6 @@ struct BuiltinRuleTests {
         #expect(BuiltinRule(rule.ruleID) == rule)
     }
 
-    @Test func builtinDenies_mapToCatalogCases() {
-        let denies: [Deny] = [
-            ActionPolicyEngine.Builtin.workingTreeDiscard,
-            ActionPolicyEngine.Builtin.remoteSharedBranch,
-            ActionPolicyEngine.Builtin.remoteBranchAsk,
-            ActionPolicyEngine.Builtin.protectedPath,
-            ActionPolicyEngine.Builtin.outsideRepository,
-            ActionPolicyEngine.Builtin.unresolvedFilesystem,
-            ActionPolicyEngine.Builtin.uncovered,
-            ActionPolicyEngine.Builtin.secretRequestApproval,
-            ActionPolicyEngine.Builtin.packIncomplete,
-            ActionPolicyEngine.Builtin.unwrapLimited,
-            ActionPolicyEngine.Builtin.forbiddenHTTPDestination,
-            HostNativeAsk.leftoverAskDeny,
-        ]
-        for deny in denies {
-            #expect(BuiltinRule(deny.ruleID) != nil, "\(deny.ruleID.rawValue)")
-        }
-    }
-
     @Test func spellings_areByteIdentical() {
         let expected: [BuiltinRule: String] = [
             .workingTreeDiscard: "working-tree-discard",

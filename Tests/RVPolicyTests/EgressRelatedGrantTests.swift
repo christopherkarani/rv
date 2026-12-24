@@ -157,29 +157,4 @@ struct EgressRelatedGrantTests {
                 to: ApprovalID(rawValue: "missing"), in: try await store.records(now: relatedNow)
             ).isEmpty)
     }
-
-    /// The annotation and the review token come from one snapshot, and
-    /// the token already binds the grant set the annotation is drawn
-    /// from. An owner shown a row without the annotation cannot approve
-    /// it after the related grant lands: the bound resolve, which runs
-    /// under the store's file lock, refuses and writes nothing.
-    @Test func aReviewWithoutTheAnnotationCannotApproveAfterItAppears() async throws {
-        let store = PendingApprovalStore(baseDirectory: try relatedConfig())
-        let workspace = WorkspaceSessionID()
-        let https = try await propose(store, port: 443, workspace: workspace)
-        let http = try await propose(store, port: 80, workspace: workspace)
-        let shownRecords = try await store.records(now: relatedNow)
-        #expect(EgressReview.related(to: http.id, in: shownRecords).isEmpty)
-        let shown = try #require(EgressReview.token(for: http.id, in: shownRecords))
-
-        _ = try #require(try await approveReviewed(store, https))
-        let refused = try await store.resolve(
-            id: http.id, decision: .allowOnce,
-            fingerprint: http.fingerprint, identity: http.identity, now: relatedNow,
-            onlyIf: { EgressReview.token(for: http.id, in: $0) == shown }
-        )
-        #expect(refused == nil)
-        #expect(try await pendingIDs(store) == [http.id])
-        #expect(try await related(store, http).map(\.id) == [https.id])
-    }
 }

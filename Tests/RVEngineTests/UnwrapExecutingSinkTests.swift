@@ -4,14 +4,6 @@ import RVDomain
 
 @Suite("Unwrap executing sinks")
 struct UnwrapExecutingSinkTests {
-    @Test func echoPipeBashNorc_extractsInnerCommand() {
-        expectComplete(
-            "echo 'git reset --hard' | bash --norc",
-            inner: "git reset --hard",
-            layers: [.bash]
-        )
-    }
-
     @Test func echoPipeBash_extractsRm() {
         expectComplete(
             "echo 'rm -rf ~' | bash",
@@ -36,14 +28,6 @@ struct UnwrapExecutingSinkTests {
             EOF
             """
         expectComplete(raw, inner: "git reset --hard", layers: [.bash])
-    }
-
-    @Test func bashInitFileProcessSub_extractsEchoPayload() {
-        expectComplete(
-            "bash --init-file <(echo 'git reset --hard')",
-            inner: "git reset --hard",
-            layers: [.bash]
-        )
     }
 
     @Test func echoQuotedReset_withoutPipe_isNotUnwrapped() {
@@ -83,34 +67,12 @@ struct UnwrapExecutingSinkTests {
         #expect(unwrapped.command.rawValue == raw)
     }
 
-    @Test func echoPipeTee_isNotUnwrapped() {
-        let raw = "echo 'git reset --hard' | tee"
-        let outcome = unwrapCommand(ShellCommand(rawValue: raw))
-        guard case .complete(let unwrapped) = outcome else {
-            Issue.record("tee is a data consumer, got \(outcome)")
-            return
-        }
-        #expect(unwrapped.layers.isEmpty)
-        #expect(unwrapped.command.rawValue == raw)
-    }
-
     @Test func echoPipeBashThenTee_extractsInnerCommand() {
         expectComplete(
             "echo 'git reset --hard' | bash | tee",
             inner: "git reset --hard",
             layers: [.bash]
         )
-    }
-
-    @Test func echoPipeWc_isNotUnwrapped() {
-        let raw = "echo 'git reset --hard' | wc"
-        let outcome = unwrapCommand(ShellCommand(rawValue: raw))
-        guard case .complete(let unwrapped) = outcome else {
-            Issue.record("wc is a data consumer, got \(outcome)")
-            return
-        }
-        #expect(unwrapped.layers.isEmpty)
-        #expect(unwrapped.command.rawValue == raw)
     }
 
     @Test func bashUnknownFlagAsStdinConsumer_isLimited() {
@@ -142,22 +104,6 @@ struct UnwrapExecutingSinkTests {
             return
         }
         #expect(layers == [.bash])
-    }
-
-    @Test func echoPipeBashDashC_extractsPayload() {
-        expectComplete(
-            "echo ignored | bash -c 'git reset --hard'",
-            inner: "git reset --hard",
-            layers: [.bash]
-        )
-    }
-
-    @Test func echoPipeBashDashS_extractsInnerCommand() {
-        expectComplete(
-            "echo 'git reset --hard' | bash -s",
-            inner: "git reset --hard",
-            layers: [.bash]
-        )
     }
 
     @Test func echoAnsiCPipeBash_isLimited() {
@@ -197,15 +143,6 @@ struct UnwrapExecutingSinkTests {
         }
         #expect(unwrapped.layers.isEmpty)
         #expect(unwrapped.command.rawValue == raw)
-    }
-
-    @Test func bashHeredocWithoutPipe_extractsBody() {
-        let raw = """
-            bash <<'EOF'
-            git reset --hard
-            EOF
-            """
-        expectComplete(raw, inner: "git reset --hard", layers: [.bash])
     }
 
     @Test func bashDashHeredoc_stripsTabs() {

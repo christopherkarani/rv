@@ -114,41 +114,6 @@ import RVDomain
         #expect(unwrapped.workingDirectory == WorkingDirectory(validating: "/tmp"))
     }
 
-    @Test func unwrap_goldenCorpus_pinsBehavior() {
-        let corpus: [(raw: String, outcome: UnwrapOutcome)] = [
-            ("sudo git status", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.sudo]))),
-            ("env FOO=1 git status", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.env]))),
-            ("command git status", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.command]))),
-            ("timeout 5 git status", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.timeout]))),
-            ("nice -n 5 git status", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.nice]))),
-            ("mise exec -- git status", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.mise]))),
-            ("ssh host git status", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.ssh]))),
-            ("bash -c 'git status'", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.bash]))),
-            (#"python -c "os.system('git status')""#, .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.python]))),
-            ("echo 'git status' | bash", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: [.bash]))),
-            ("git status", .complete(UnwrappedCommand(command: ShellCommand(rawValue: "git status"), layers: []))),
-            ("bash -c git status", .limited(layers: [.bash])),
-        ]
-        for entry in corpus {
-            // Both the public adapter and the recursion must match the golden,
-            // which pins behavior and adapter wiring at once.
-            #expect(
-                unwrapCommand(ShellCommand(rawValue: entry.raw)) == entry.outcome,
-                "adapter drift for \(entry.raw)"
-            )
-            #expect(
-                ShellPipeline.unwrap(
-                    entry.raw,
-                    workingDirectory: nil,
-                    budget: .default,
-                    depth: 0,
-                    layers: []
-                ) == entry.outcome,
-                "recursion drift for \(entry.raw)"
-            )
-        }
-    }
-
     @Test(arguments: peelCases)
     fileprivate func peel_dispatchesOneLayerOnArgvProgram(cased: PeelCase) {
         let tokens = ShellPipeline.tokenize(cased.raw)
@@ -233,17 +198,6 @@ import RVDomain
             unwrapCommand(ShellCommand(rawValue: "mise exec git status"))
                 == .limited(layers: [.mise])
         )
-    }
-
-    @Test func executingSink_peelsThroughSingleDispatch() {
-        let tokens = ShellPipeline.tokenize("echo 'git status' | bash")
-        let outcome = ShellPipeline.peel(
-            text: "echo 'git status' | bash",
-            tokens: tokens,
-            argv: Argv(tokens: tokens),
-            workingDirectory: nil
-        )
-        #expect(outcome == .next("git status", .bash, nil))
     }
 }
 

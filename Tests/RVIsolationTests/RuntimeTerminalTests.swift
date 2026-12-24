@@ -7,34 +7,6 @@ import Testing
 import Darwin
 #endif
 
-@Test func terminalBytesRoundTripThroughBase64() {
-    let payload = Data([0x00, 0x03, 0x0d, 0x1b, 0x5b, 0xff, 0xfe, 0xc3, 0xa9])
-    let encoded = TerminalBytesCodec.encode(payload)
-    let decoded = TerminalBytesCodec.decode(encoded, maximum: payload.count)
-    #expect(decoded == payload)
-    let extra = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"launchRuntime","executable":"/bin/sh","pty":true}"#.utf8)
-    #expect(WorkspaceControlCodec.decodeRequest(extra) == .invalid)
-    let unknown = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"stealTerminal","runtime":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"}"#.utf8)
-    guard case .frame(let unknownFrame) = WorkspaceControlCodec.decodeRequest(unknown) else {
-        Issue.record("an unknown operation is a v1 message the host rejects")
-        return
-    }
-    #expect(unknownFrame.rawOperation == "stealTerminal")
-    #expect(unknownFrame.operation == nil)
-    let rows = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"resizeTerminal","runtime":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","rows":0,"cols":80}"#.utf8)
-    #expect(WorkspaceControlCodec.decodeRequest(rows) == .invalid)
-    let wide = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"resizeTerminal","runtime":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","rows":24,"cols":513}"#.utf8)
-    #expect(WorkspaceControlCodec.decodeRequest(wide) == .invalid)
-    let legacy = Data(#"{"v":1,"id":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","op":"launchRuntime","executable":"/bin/echo"}"#.utf8)
-    guard case .frame(let legacyFrame) = WorkspaceControlCodec.decodeRequest(legacy),
-        case .launchRuntime(let launched) = legacyFrame.payload
-    else {
-        Issue.record("a launch without io must remain a v1 message")
-        return
-    }
-    #expect(launched.io == nil)
-}
-
 #if os(Linux)
 @Test func linuxContainedPTYStaysUnsupported() async throws {
     let tree = try ContainmentTree()

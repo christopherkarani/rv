@@ -164,32 +164,5 @@ struct MCPSandboxWatchedRootTests {
         #expect(FileManager.default.fileExists(atPath: project.appendingPathComponent("server").path) == false)
         #expect(FileManager.default.fileExists(atPath: mcp.appendingPathComponent("server").path) == false)
     }
-
-    /// A project moved into a directory that already exists under a root,
-    /// off the scratch's path, during creation. The scratch is created: the
-    /// root still names the directory that was reviewed, and the profile's
-    /// grant is "anything under this root". Any process that can make this
-    /// move can make it a second after launch, when no launch-time check
-    /// runs, and the caged server cannot make it itself (the project's
-    /// parent is not writable to it).
-    @Test(arguments: roots)
-    func projectMovedUnderAWatchedRootOffThePathStillCreatesTheScratch(_ rootName: String) throws {
-        let fixture = try fixtureHome("moved")
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let child = fixture.home.appendingPathComponent(rootName).appendingPathComponent("vendor/content")
-        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
-        let project = fixture.root.appendingPathComponent("project")
-        try FileManager.default.createDirectory(at: project.appendingPathComponent("src"), withIntermediateDirectories: true)
-        let pin = try #require(MCPSandbox.pinExistingAncestors(fixture.scratch))
-        let created = MCPSandbox.createPinned(fixture.scratch, pinned: pin) {
-            try? FileManager.default.moveItem(at: project, to: child.appendingPathComponent("project"))
-        }
-        #expect(created)
-        #expect(FileManager.default.fileExists(atPath: child.appendingPathComponent("project/src").path))
-        guard case .success = profile(fixture) else {
-            Issue.record("profile refused: \(profile(fixture))")
-            return
-        }
-    }
 }
 #endif

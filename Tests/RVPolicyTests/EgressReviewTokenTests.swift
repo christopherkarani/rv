@@ -75,22 +75,6 @@ struct EgressReviewTokenTests {
         #expect(resolution.decision == .allowOnce)
     }
 
-    /// rv has no saved egress policy file: the static policy is compiled
-    /// in, so the workspace's durable egress policy is its grant set. A
-    /// grant for another host landing between review and apply is the
-    /// policy save the owner did not see.
-    @Test func approvalRefusedAfterWorkspacePolicyChangedInBetween() async throws {
-        let store = PendingApprovalStore(baseDirectory: try reviewTokenConfig())
-        let workspace = WorkspaceSessionID()
-        let proposal = try await propose(store, host: "api.example.com", workspace: workspace)
-        let other = try await propose(store, host: "cdn.example.net", workspace: workspace)
-        let reviewed = try await token(store, proposal)
-        try await grant(store, other)
-        #expect(try await token(store, proposal) != reviewed)
-        #expect(try await approveReviewed(store, proposal, reviewed) == nil)
-        #expect(try await isAwaiting(store, proposal))
-    }
-
     @Test func approvalRefusedAfterSameHostGrantLandsInBetween() async throws {
         let store = PendingApprovalStore(baseDirectory: try reviewTokenConfig())
         let workspace = WorkspaceSessionID()

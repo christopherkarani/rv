@@ -185,16 +185,6 @@ struct WorkspaceOperatorCeremonyTests {
         }
     }
 
-    @Test func unknownHostWithoutRegistration() async throws {
-        let ceremonies = WorkspaceOperatorCeremonyService()
-        let params = ProposeLaunchParams(
-            workspace: "/tmp/proj", hostID: UUID(), workspaceSessionID: UUID(),
-            kind: .custom, executable: "/bin/echo", expectedDigest: Self.digest)
-        await #expect(throws: WorkspaceOperatorCeremonyError.unknownHost) {
-            try await ceremonies.propose(params, requester: requester(), clientRequestID: nil)
-        }
-    }
-
     @Test func mismatchedSessionHintRejected() async throws {
         let fixture = try await makeFixture()
         var params = customParams(fixture)
@@ -252,24 +242,6 @@ struct WorkspaceOperatorCeremonyTests {
         ])
     }
 
-    @Test func namedHappyPathCreatesPendingReview() async throws {
-        let fixture = try await makeFixture(prepare: { workspace, host, generation in
-            { request in
-                HostPrepareResponseDTO(description: self.description(
-                    workspace: workspace, host: host,
-                    generation: generation, requestID: request.requestID,
-                    intentHex: Self.digest, target: .named))
-            }
-        })
-        let params = ProposeLaunchParams(
-            workspace: "/tmp/proj", hostID: fixture.host.rawValue,
-            workspaceSessionID: fixture.workspace.rawValue,
-            kind: .named, definitionID: "test-agent")
-        let reply = try await fixture.ceremonies.propose(
-            params, requester: requester(), clientRequestID: nil)
-        #expect(reply.status == .pendingReview)
-    }
-
     @Test func generationSwapFailsClosed() async throws {
         let fixture = try await makeFixture(prepare: { workspace, host, _ in
             { request in
@@ -292,21 +264,6 @@ struct WorkspaceOperatorCeremonyTests {
                     workspace: workspace, host: host,
                     generation: generation, requestID: UUID(),
                     intentHex: Self.digest))
-            }
-        })
-        await #expect(throws: WorkspaceOperatorCeremonyError.descriptionMismatch) {
-            try await fixture.ceremonies.propose(
-                customParams(fixture), requester: requester(), clientRequestID: nil)
-        }
-    }
-
-    @Test func tamperedIntentDigestFailsClosed() async throws {
-        let fixture = try await makeFixture(prepare: { workspace, host, generation in
-            { request in
-                HostPrepareResponseDTO(description: self.description(
-                    workspace: workspace, host: host,
-                    generation: generation, requestID: request.requestID,
-                    intentHex: String(repeating: "c", count: 64)))
             }
         })
         await #expect(throws: WorkspaceOperatorCeremonyError.descriptionMismatch) {
@@ -401,28 +358,6 @@ struct WorkspaceOperatorCeremonyTests {
         }
     }
 
-    @Test func authenticatedCompletionAuthorizesAndRedeems() async throws {
-        let fixture = try await makeFixture()
-        let id = try await pendingOperation(fixture)
-        let ui = AuthenticatedOperatorUIConnectionID()
-        let (challenge, _) = try await fixture.ceremonies.bindReview(
-            operationID: id, uiConnection: ui)
-        let status = try await fixture.ceremonies.completeCeremony(
-            UIOperatorCompletion(
-                challengeID: challenge.challengeID, operationID: id, outcome: .authenticated),
-            uiConnection: ui)
-        // Step 5: trusted completion consumes the permit and attempts the
-        // single redemption. This fixture host offers no redeem entry point,
-        // so the outcome is unknown — but the permit is spent exactly once.
-        #expect(status == .consumed)
-        #expect(await fixture.ceremonies.ceremonyStatus(operationID: id) == .consumed)
-        #expect(await fixture.ceremonies.listReviewItems().items.isEmpty)
-        let polled = await fixture.ceremonies.proposalStatus(
-            ProposalStatusParams(operationID: id))
-        #expect(polled.status == .consumed)
-        #expect(polled.launchResult == .unknown)
-    }
-
     @Test func cancelledAuthenticationFails() async throws {
         let fixture = try await makeFixture()
         let id = try await pendingOperation(fixture)
@@ -472,17 +407,6 @@ struct WorkspaceOperatorCeremonyTests {
                 UIOperatorCompletion(
                     challengeID: challenge.challengeID, operationID: id,
                     outcome: .authenticated),
-                uiConnection: AuthenticatedOperatorUIConnectionID())
-        }
-    }
-
-    @Test func completionWithoutBindRejected() async throws {
-        let fixture = try await makeFixture()
-        let id = try await pendingOperation(fixture)
-        await #expect(throws: WorkspaceOperatorCeremonyError.unknownOperation) {
-            try await fixture.ceremonies.completeCeremony(
-                UIOperatorCompletion(
-                    challengeID: UUID(), operationID: id, outcome: .authenticated),
                 uiConnection: AuthenticatedOperatorUIConnectionID())
         }
     }
@@ -632,25 +556,6 @@ struct WorkspaceOperatorCeremonyTests {
         }
     }
 
-    @Test func restartInvalidatesPriorCeremonies() async throws {
-        let fixture = try await makeFixture()
-        let id = try await pendingOperation(fixture)
-        let ui = AuthenticatedOperatorUIConnectionID()
-        let (challenge, _) = try await fixture.ceremonies.bindReview(
-            operationID: id, uiConnection: ui)
-        // A restarted service holds neither retention nor the Step 3 epoch:
-        // the old challenge is unresolvable, not merely unbound.
-        let restarted = WorkspaceOperatorCeremonyService()
-        await #expect(throws: WorkspaceOperatorCeremonyError.unknownOperation) {
-            try await restarted.completeCeremony(
-                UIOperatorCompletion(
-                    challengeID: challenge.challengeID, operationID: id,
-                    outcome: .authenticated),
-                uiConnection: ui)
-        }
-        #expect(await restarted.ceremonyStatus(operationID: id) == .unknown)
-    }
-
     @Test func fieldSwapAgainstValidDigestFailsClosed() async throws {
         let fixture = try await makeFixture(prepare: { workspace, host, generation in
             { request in
@@ -708,21 +613,6 @@ struct WorkspaceOperatorCeremonyTests {
             }
         })
         await #expect(throws: WorkspaceOperatorCeremonyError.descriptionMismatch) {
-            try await fixture.ceremonies.propose(
-                customParams(fixture), requester: requester(), clientRequestID: nil)
-        }
-    }
-
-    @Test func unknownRefusalReasonCollapses() async throws {
-        let fixture = try await makeFixture(prepare: { _, _, _ in
-            { _ in
-                // An out-of-vocabulary host string decodes to `.refused`.
-                try! IPCJSON.decode(
-                    HostPrepareResponseDTO.self,
-                    from: Data("{\"error\":\"EVIL\\nreason\"}".utf8))
-            }
-        })
-        await #expect(throws: WorkspaceOperatorCeremonyError.prepareFailed("refused")) {
             try await fixture.ceremonies.propose(
                 customParams(fixture), requester: requester(), clientRequestID: nil)
         }

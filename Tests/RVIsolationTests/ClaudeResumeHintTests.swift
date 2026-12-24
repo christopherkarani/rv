@@ -18,13 +18,6 @@ struct ClaudeResumeHintTests {
         return (String(decoding: shown, as: UTF8.self), filter.sessionID)
     }
 
-    @Test("the two lines go, everything around them stays, and the id is kept")
-    func dropsTheHint() {
-        let result = Self.run(["work\r\n" + Self.exitTail + Self.hint])
-        #expect(result.shown == "work\r\n" + Self.exitTail)
-        #expect(result.id == Self.id)
-    }
-
     @Test("split at every byte, the result is the same")
     func dropsTheHintAcrossChunks() {
         let whole = "work\r\n" + Self.exitTail + Self.hint

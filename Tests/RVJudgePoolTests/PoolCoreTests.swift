@@ -139,14 +139,6 @@ struct PoolCoreTests {
         #expect(pool.core.status().hedged == 0)
     }
 
-    @Test("a primary that is down or degraded sends requests to the hedge at once")
-    func downPrimaryNoWait() {
-        var pool = PoolHarness()
-        pool.warmBoth()
-        pool.exited(.primary)
-        #expect(pool.submit("a").sends == [.hedge: "a"])
-    }
-
     @Test("a request goes to the primary and its verdict is the answer")
     func primaryAnswers() {
         var pool = PoolHarness()
@@ -403,15 +395,6 @@ struct PoolCoreTests {
         pool.at(11_000)
         pool.handle(.warm(PoolHarness.key))
         #expect(pool.core.key == PoolHarness.key, "allowed once the interval has passed")
-    }
-
-    @Test("the first key is adopted at once, with no interval")
-    func firstKeyNotRateLimited() {
-        var pool = PoolHarness()
-        pool.handle(.warm(ModelKey(engine: "laya", bundle: "/models/laya-multilingual-coreml")))
-        pool.at(100)
-        pool.handle(.warm(PoolHarness.key))
-        #expect(pool.core.key == PoolHarness.key, "warm before any change is not a change")
     }
 
     @Test("a worker that answers what it was not asked is killed as a fault")

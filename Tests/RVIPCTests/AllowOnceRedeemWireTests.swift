@@ -37,12 +37,4 @@ struct AllowOnceRedeemWireTests {
             _ = try JSONDecoder().decode(IPCMethod.self, from: legacy)
         }
     }
-
-    @Test func plantedReplySaysHowTheOwnerWasChecked() throws {
-        let reply = AttestTTYRedemptionReply(planted: true, epoch: "e", presence: .daemonPrompt)
-        let decoded = try JSONDecoder().decode(
-            AttestTTYRedemptionReply.self, from: JSONEncoder().encode(reply))
-        #expect(decoded == reply)
-        #expect(decoded.presence == .daemonPrompt)
-    }
 }

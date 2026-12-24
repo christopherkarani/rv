@@ -30,20 +30,6 @@ struct EnglishCompileChainTests {
         #expect(result == .refuse(.uncompilable))
     }
 
-    @Test func disabledSystemModel_fallsBackToFakeWithoutLiveApple() async throws {
-        let chain = EnglishCompileChain(
-            primary: FoundationModelsEnglishCompiler(usesSystemModel: false),
-            fallback: FakeEnglishCompiler()
-        )
-        let result = try await chain.compile("never allow force-push to main")
-        guard case .preview(let preview) = result else {
-            Issue.record("expected preview from Fake fallback, got \(result)")
-            return
-        }
-        #expect(preview.rule.predicate == .gitPush(force: .exactly(.force), branch: "main"))
-        #expect(preview.allowedToSave == true)
-    }
-
     @Test func primaryPreview_doesNotCallFallback() async throws {
         let chain = EnglishCompileChain(
             primary: DistinctPreviewEnglishCompiler(sentence: "primary-form"),

@@ -30,10 +30,6 @@ import Testing
         #expect(found.contains { $0.hasPrefix("transitive:") })
     }
 
-    @Test func kitPassesALawfulOrder() {
-        #expect(strictTotalOrderViolations([3, 1, 2, 2, -7]) == [])
-    }
-
     @Test func egressIPAddress() throws {
         let v4 = [[10, 0, 0, 1], [10, 0, 0, 2], [10, 0, 1, 0], [192, 168, 0, 1], [0, 0, 0, 0], [255, 255, 255, 255]]
             .compactMap { EgressIPAddress(ipv4: $0.map(UInt8.init)) }

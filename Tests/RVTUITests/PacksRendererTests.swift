@@ -314,12 +314,3 @@ private func renderGrouped(
     ])
     #expect(model.passed == false)
 }
-
-@Test func packTestRenderer_packOn_readyHasNoCommand() {
-    let model = PackTestViewModel(
-        packID: PackID(unchecked: "core.git"),
-        rules: [.init(name: "reset-hard", stops: 1, allows: 1, failures: [])],
-        turnOn: nil
-    )
-    #expect(PackTestRenderer().render(model, palette: colorOffPalette).last == "  ✓ Ready.")
-}

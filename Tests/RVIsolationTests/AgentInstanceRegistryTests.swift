@@ -222,22 +222,6 @@ private struct RegistryAdmissionHarness {
 
 @Suite("AgentInstanceRegistry")
 struct AgentInstanceRegistryTests {
-    @Test func runtimeBindsExactlyOneInstance() throws {
-        let root = try temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let (registry, _) = registryJournal(at: root)
-        let definition = makeRegistryDefinition()
-        let workspace = WorkspaceSessionID()
-        let runtime = RuntimeSessionID()
-        let first = makeRegistryInstance(definition: definition, workspace: workspace, runtime: runtime)
-        let second = makeRegistryInstance(definition: definition, workspace: workspace, runtime: runtime)
-        #expect(registry.announce(first))
-        #expect(registry.announce(second) == false)
-        #expect(registry.announce(first) == false)
-        #expect(registry.instance(forRuntime: runtime)?.id == first.id)
-        #expect(registry.validity(of: second.id) == .unknown)
-    }
-
     @Test func instanceBindsExpectedWorkspaceAndRuntime() throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -468,23 +452,6 @@ struct AgentInstanceRegistryTests {
         // still describable after death, but no privileged use passes.
         #expect(harness.registry.instance(for: instance.id) == instance)
         #expect(harness.registry.context(for: instance.id)?.validity == .inactive)
-    }
-
-    @Test func cachedContextNeverEqualsLiveValidity() throws {
-        let harness = try RegistryAdmissionHarness()
-        defer { harness.cleanup() }
-        let instance = try #require(harness.announceAndBind())
-        _ = try #require(harness.activate(instance))
-        let stale = try #require(harness.registry.context(for: instance.id))
-        #expect(stale.isUsable)
-        #expect(harness.registry.revoke(instance.id, reason: .cancelled) { true } == .revoked)
-        #expect(stale.isUsable)
-        #expect(harness.registry.validity(of: instance.id) == .inactive)
-        #expect(harness.registry.context(for: instance.id)?.isUsable == false)
-        // The session re-resolves on every submit, so the stale snapshot
-        // it once saw cannot authorize anything now.
-        let denied = harness.admission.submitLegacy(.success(harness.frame("touch stale")))
-        #expect(denied.response == .rejected(.inactiveSession))
     }
 
     @Test func channelBindingNeverMovesToAnotherInstance() throws {

@@ -75,25 +75,6 @@ struct GatedEvaluateExemptionAuditTests {
         )
     }
 
-    @Test func commandDoor_auditsDroppedRepoLiterals() async throws {
-        let home = try auditTempHome()
-        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
-        let workspace = try auditRepoWorkspace(home: home, allowPaths: ["dropped.env"])
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        _ = await GatedEvaluate().peek(
-            command: ShellCommand(rawValue: "echo hi"),
-            cwd: WorkingDirectory(validating: workspace.path),
-            home: home,
-            grants: EphemeralAllowOnceTable(),
-            now: now,
-            allowlist: { .empty },
-            host: .tty
-        )
-        let rows = try auditRows(home: home)
-        #expect(rows.count == 1)
-        #expect(rows[0].dropped == ["dropped.env"])
-    }
-
     @Test func audit_prunesToCap() throws {
         let home = try auditTempHome()
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }

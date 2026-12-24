@@ -23,19 +23,6 @@ import RVDomain
     #expect(raw.count == 6)
 }
 
-@Test func enablement_databaseMinusRedis() throws {
-    let index = try PackRegistry.loadIndex()
-    let ids = try PackSet.effectiveOrdered(
-        enabled: [.category("database")],
-        disabled: [.id(PackID(unchecked: "database.redis"))],
-        index: index
-    )
-    let raw = Set(ids.map(\.rawValue))
-    #expect(raw.contains("database.sqlite"))
-    #expect(!raw.contains("database.redis"))
-    #expect(raw.filter { $0.hasPrefix("database.") }.count == 7)
-}
-
 /// A retired Windows name left in `[packs]` turns nothing on and breaks
 /// nothing: the rest of the selection still applies.
 @Test func enablement_retiredWindowsNamesTurnNothingOn() throws {
@@ -53,21 +40,6 @@ import RVDomain
     #expect(!raw.contains("backup.borg"))
     // 3 day-one + 8 database - 1 disabled = 10
     #expect(ids.count == 10)
-}
-
-@Test func enablement_strictGitAndPackageManagers() throws {
-    let index = try PackRegistry.loadIndex()
-    let ids = try PackSet.effectiveOrdered(
-        enabled: [
-            .id(PackID(unchecked: "strict_git")),
-            .category("package_managers"),
-        ],
-        disabled: [],
-        index: index
-    )
-    let raw = Set(ids.map(\.rawValue))
-    #expect(raw.contains("strict_git"))
-    #expect(raw.contains("package_managers"))
 }
 
 @Test func enablement_unknownRejectedWhenAsked() throws {

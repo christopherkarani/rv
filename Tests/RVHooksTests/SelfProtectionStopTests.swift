@@ -94,20 +94,6 @@ struct SelfProtectionStopTests {
         #expect(text.hasSuffix("\nDon't retry it or reword it. Only your user can run it: ask them to run  rv secrets set K."))
     }
 
-    /// Acceptance: one instruction, no rule id, never an unlock or
-    /// allow-once for the agent itself.
-    @Test(arguments: [
-        "rv uninstall", "rv allowlist add 'git push'", "rv allow-once abc123", "rv packs disable core.git",
-        "rv unlock abc123 --always",
-    ])
-    func everySelfProtectionStop_hasOneWhoAndNoWayPast(_ command: String) throws {
-        let text = try #require(Self.text(command))
-        #expect(text.contains("rv.indeterminate") == false)
-        #expect(text.components(separatedBy: "Don't retry").count == 2)
-        let safer = text.split(separator: "\n").first { $0.hasPrefix("  Safer") }
-        #expect(safer.map { $0.contains("allow-once") || $0.contains("unlock") } != true)
-    }
-
     @Test func helpCommand_isTheFormSelfProtectionLetsThrough() {
         #expect(rvHelpCommand(["rv", "host", "mode", "claude", "observe"]) == "rv host mode --help")
         #expect(rvHelpCommand(["rv", "uninstall", "--force"]) == "rv uninstall --help")

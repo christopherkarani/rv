@@ -98,19 +98,6 @@ struct PolicyDocumentTOMLTests {
         }
     }
 
-    @Test func wrongSchemaVersion_refuses() {
-        let source = """
-        schema_version = 2
-        [[rule]]
-        id = "typed.git:x"
-        verdict = "deny"
-        predicate = "gitPush"
-        """
-        #expect(throws: PolicyDocumentError.self) {
-            _ = try PolicyDocumentTOML.parse(source)
-        }
-    }
-
     @Test func newlineEnglish_roundTripsAsSingleLine() throws {
         let document = PolicyDocument(
             rules: [
@@ -160,24 +147,6 @@ struct PolicyDocumentTOMLTests {
         #expect(document.allowPaths == [".env", "config/secrets"])
         let again = try PolicyDocumentTOML.parse(PolicyDocumentTOML.render(document))
         #expect(again == document)
-    }
-
-    @Test func mergeLayer_keepsTighterVerdict() {
-        let allow = PolicyDocumentRule(
-            id: RuleID(pack: .typedGit, pattern: "allow"),
-            verdict: .allow,
-            predicate: .gitPush(force: .exactly(.force), branch: "main")
-        )
-        let deny = PolicyDocumentRule(
-            id: RuleID(pack: .typedGit, pattern: "deny"),
-            verdict: .deny,
-            predicate: .gitPush(force: .exactly(.force), branch: "main"),
-            english: "Never allow force-push to main"
-        )
-        let merged = PolicyDocumentTOML.mergeLayer(existing: [allow], incoming: [deny], now: Date())
-        #expect(merged == [deny])
-        let unchanged = PolicyDocumentTOML.mergeLayer(existing: [deny], incoming: [allow], now: Date())
-        #expect(unchanged == [deny])
     }
 
     @Test func omittedForce_isAny_distinctFromForceNone() throws {

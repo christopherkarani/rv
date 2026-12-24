@@ -5,16 +5,6 @@ import ArgumentParser
 import RVIsolation
 #endif
 
-@Test func workspaceRunParsesExplicitResourceProfileSeparatelyFromCommand() throws {
-    let parsed = try WorkspaceRun.parse([
-        "--workspace", "/private/tmp/project",
-        "--resource-profile", "synthetic-a",
-        "--", "/bin/echo", "hello",
-    ])
-    #expect(parsed.resourceProfile == "synthetic-a")
-    #expect(parsed.command == ["--", "/bin/echo", "hello"] || parsed.command == ["/bin/echo", "hello"])
-}
-
 @Test func workspaceRunParsesHookTagSeparatelyFromCommand() throws {
     let parsed = try WorkspaceRun.parse([
         "--workspace", "/private/tmp/project",

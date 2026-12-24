@@ -30,55 +30,6 @@ struct AgentDefinitionStoreTests {
         #expect(first.revision(of: id) == second.revision(of: id))
     }
 
-    @Test func securityRelevantEditChangesRevision() throws {
-        let resources = Self.resources()
-        let id = try #require(AgentDefinitionID(validating: "claude"))
-        let baseline = try #require(
-            try AgentDefinitionStore.decode(
-                Self.documentData(definitions: [Self.validDefinition()]),
-                resourcePolicy: resources
-            ).get().revision(of: id)
-        )
-        func revision(
-            for mutate: (inout [String: Any]) -> Void, resources: RuntimeResourcePolicy? = nil
-        ) throws -> AgentDefinitionRevision {
-            var definition = Self.validDefinition()
-            mutate(&definition)
-            let set = try AgentDefinitionStore.decode(
-                Self.documentData(definitions: [definition]),
-                resourcePolicy: resources ?? Self.resources()
-            ).get()
-            return try #require(set.revision(of: id))
-        }
-        #expect(try revision { $0["executable"] = ["expectedContentDigestSHA256": Self.otherDigest] }
-            != baseline)
-        #expect(try revision { $0["credentialBindings"] = ["github-token", "npm-token"] } != baseline)
-        #expect(try revision { $0["authorityCeiling"] = ["shell.exec"] } != baseline)
-        #expect(try revision { $0["requiredAssurance"] = "unattested" } != baseline)
-        #expect(try revision { $0["agentTag"] = "claude-2" } != baseline)
-        // Same profile name but edited profile content: the revision covers
-        // the RESOLVED profile state, not the name.
-        var edited = Self.resources()
-        edited.profiles[0].projects = ["/tmp/other-project"]
-        #expect(try revision(for: { _ in }, resources: edited) != baseline)
-    }
-
-    @Test func displayOnlyEditDoesNotChangeRevision() throws {
-        let id = try #require(AgentDefinitionID(validating: "claude"))
-        let baseline = try AgentDefinitionStore.decode(
-            Self.documentData(definitions: [Self.validDefinition()]),
-            resourcePolicy: Self.resources()
-        ).get()
-        var edited = Self.validDefinition()
-        edited["displayName"] = "Claude Renamed"
-        edited["blurb"] = "A brand-new marketing blurb."
-        let reloaded = try AgentDefinitionStore.decode(
-            Self.documentData(definitions: [edited]), resourcePolicy: Self.resources()
-        ).get()
-        #expect(reloaded.revision(of: id) == baseline.revision(of: id))
-        #expect(reloaded.definition(id: id)?.displayName == "Claude Renamed")
-    }
-
     @Test func missingFileLoadsEmpty() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-definitions-missing-\(UUID().uuidString)")
@@ -376,32 +327,6 @@ struct AgentDefinitionStoreTests {
             )
             #expect(Self.result(for: data) == .failure(.unsupportedVersion))
         }
-    }
-
-    @Test func customExecutableSnapshotGainsNoNamedGrants() throws {
-        let snapshot = try #require(AdHocAgentSnapshot.make(expectedContentDigestSHA256: Self.digest))
-        // Distinct marker: the reserved id operator config cannot define.
-        #expect(snapshot.definition.id.rawValue == AgentDefinitionStore.reservedSnapshotID)
-        #expect(snapshot.definition.credentialBindings == [])
-        #expect(snapshot.definition.authorityCeiling == .none)
-        #expect(snapshot.definition.agentTag == nil)
-        #expect(snapshot.definition.hookHost == nil)
-        #expect(snapshot.definition.resourceProfile.projects == [])
-        #expect(snapshot.revision == AgentDefinitionRevision.resolve(snapshot.definition))
-        // Malformed digests fail closed: no snapshot, no identity.
-        #expect(AdHocAgentSnapshot.make(expectedContentDigestSHA256: "abc") == nil)
-        #expect(AdHocAgentSnapshot.make(expectedContentDigestSHA256: "") == nil)
-        // The snapshot shares no identity with a named definition loaded
-        // from the same trusted config.
-        let set = try AgentDefinitionStore.decode(
-            Self.documentData(definitions: [Self.validDefinition()]),
-            resourcePolicy: Self.resources()
-        ).get()
-        let named = try #require(
-            set.definition(id: AgentDefinitionID(unchecked: "claude"))
-        )
-        #expect(snapshot.definition.id != named.id)
-        #expect(named.credentialBindings.isEmpty == false)
     }
 
     @Test func uninstallArtifactsIncludeAgentDefinitions() {

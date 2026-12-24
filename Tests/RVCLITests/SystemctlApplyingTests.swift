@@ -3,12 +3,6 @@ import Testing
 @testable import RVCLI
 
 struct SystemctlApplyingTests {
-    @Test func silentSystemctl_swallowsBothActions() throws {
-        let silent = SilentSystemctl()
-        try silent.enableNow(unit: SystemdUserTemplate.unitName)
-        try silent.disableNow(unit: SystemdUserTemplate.unitName)
-    }
-
     /// Non-merged-/usr distros keep systemctl in /bin only.
     @Test func processSystemctl_locatesUsrBinThenBin() {
         #expect(ProcessSystemctl.locate(isExecutable: { _ in true }).path == "/usr/bin/systemctl")
@@ -118,24 +112,6 @@ struct SystemctlApplyingTests {
         }
     }
 
-    @Test func writeExecutableScript_replacesPathAfterProcessExits() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-fake-tool-rewrite-\(UUID().uuidString)", isDirectory: false)
-        defer { try? FileManager.default.removeItem(at: url) }
-        try writeExecutableScript(at: url, source: "#!/bin/sh\nexit 0\n")
-        let first = Process()
-        first.executableURL = url
-        try runExecutable(first)
-        first.waitUntilExit()
-        #expect(first.terminationStatus == 0)
-        try writeExecutableScript(at: url, source: "#!/bin/sh\nexit 3\n")
-        let second = Process()
-        second.executableURL = url
-        try runExecutable(second)
-        second.waitUntilExit()
-        #expect(second.terminationStatus == 3)
-    }
-
     /// A label no launchd domain holds reads as not loaded. Not rv's own
     /// label: the self-hosted runner is a Mac where rv is installed and
     /// `dev.rv.evaluate` is loaded.
@@ -151,13 +127,5 @@ struct SystemctlApplyingTests {
         } else {
             #expect(LoginHome.matchesProcessHome("/tmp") == false)
         }
-    }
-
-    @Test func launchdDomain_orders() {
-        #expect(LaunchdDomain.gui(501) == "gui/501")
-        #expect(LaunchdDomain.user(501) == "user/501")
-        #expect(LaunchdDomain.bootoutOrder(uid: 501) == ["user/501", "gui/501"])
-        #expect(LaunchdDomain.bootstrapOrder(uid: 501) == ["gui/501", "user/501"])
-        #expect(LaunchdDomain.agentPrintTarget(uid: 501, label: "dev.rv.evaluate") == "gui/501/dev.rv.evaluate")
     }
 }

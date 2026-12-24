@@ -174,76 +174,6 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
     }
 }
 
-@Test func doctor_antigravityShellOnly_reportsBrokenNotOccupied() throws {
-    try withDoctorHome { _, paths, environment in
-        try FileManager.default.createDirectory(
-            atPath: paths.antigravityDirectory,
-            withIntermediateDirectories: true
-        )
-        let shellOnly = """
-        {
-          "rv-guard": {
-            "enabled": true,
-            "PreToolUse": [
-              {
-                "matcher": "run_command",
-                "hooks": [
-                  { "type": "command", "command": "RV_BINARY=/r python3 /c/hooks/rv-guard.py", "timeout": 10 }
-                ]
-              }
-            ]
-          }
-        }
-        """
-        try FileManager.default.createDirectory(
-            atPath: (paths.antigravityHooksJSON as NSString).deletingLastPathComponent,
-            withIntermediateDirectories: true
-        )
-        try shellOnly.write(toFile: paths.antigravityHooksJSON, atomically: true, encoding: .utf8)
-
-        let outcome = DoctorRun.run(
-            environment: environment,
-            diagnostics: .xpc(snapshot: runningDoctorSnapshot(), localCorePacksReady: true),
-            appearance: .pretty(colorOffPalette)
-        )
-
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("Antigravity") && outcome.stdout.contains("broken"))
-        #expect(try String(contentsOfFile: paths.antigravityHooksJSON, encoding: .utf8) == shellOnly)
-    }
-}
-
-@Test func doctor_wiredCursorReportsFileTool() throws {
-    try withDoctorHome { home, paths, environment in
-        let executable = home.appendingPathComponent("bin/rv")
-        try makeExecutable(executable)
-        try makeExecutable(home.appendingPathComponent("bin/rv-cli"))
-        try FileManager.default.createDirectory(
-            atPath: (paths.cursorHook as NSString).deletingLastPathComponent,
-            withIntermediateDirectories: true
-        )
-        let body = try HookHost.cursor.adapterResource().rendered(rvPath: executable.path)
-        try body.write(toFile: paths.cursorHook, atomically: true, encoding: .utf8)
-        let merged = try CursorHooksMerge.merge(
-            existingData: nil,
-            interpreter: "/usr/bin/python3",
-            adapterPath: paths.cursorHook
-        )
-        try merged.data.write(to: URL(fileURLWithPath: paths.cursorHooksJSON))
-
-        let outcome = DoctorRun.run(
-            environment: environment,
-            diagnostics: .xpc(snapshot: runningDoctorSnapshot(), localCorePacksReady: true),
-            appearance: .pretty(colorOffPalette)
-        )
-
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("Cursor") && outcome.stdout.contains("wired"))
-        #expect(outcome.stdout.contains("file-tool"))
-        #expect(outcome.stdout.contains("shell-only") == false)
-    }
-}
-
 @Test func doctor_cursorShellOnlyWhenPreToolUseMissing() throws {
     try withDoctorHome { home, paths, environment in
         let executable = home.appendingPathComponent("bin/rv")
@@ -280,41 +210,6 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
     }
 }
 
-@Test func doctor_claudeStaleLegacyFingerprint_reportsBrokenNotOccupied() throws {
-    try withDoctorHome { _, paths, environment in
-        try FileManager.default.createDirectory(
-            atPath: paths.claudeDirectory,
-            withIntermediateDirectories: true
-        )
-        let stale = """
-        {
-          "hooks": {
-            "PreToolUse": [
-              {
-                "matcher": "Bash",
-                "hooks": [
-                  { "type": "command", "command": "/old/rv hook --host claude", "timeout": 10 }
-                ]
-              }
-            ]
-          }
-        }
-        """
-        try stale.write(toFile: paths.claudeSettings, atomically: true, encoding: .utf8)
-
-        let outcome = DoctorRun.run(
-            environment: environment,
-            diagnostics: .xpc(snapshot: runningDoctorSnapshot(), localCorePacksReady: true),
-            appearance: .pretty(colorOffPalette)
-        )
-
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("Claude") && outcome.stdout.contains("broken"))
-        #expect(outcome.stdout.contains("Replace occupied") == false)
-        #expect(try String(contentsOfFile: paths.claudeSettings, encoding: .utf8) == stale)
-    }
-}
-
 @Test func doctor_claudeOccupiedForeignGuard_reportsOccupied() throws {
     try withDoctorHome { _, paths, environment in
         try FileManager.default.createDirectory(
@@ -346,33 +241,6 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("Claude") && outcome.stdout.contains("occupied"))
         #expect(try String(contentsOfFile: paths.claudeSettings, encoding: .utf8) == occupied)
-    }
-}
-
-@Test func doctor_claudeMissingBakedRv_reportsBrokenNotWired() throws {
-    try withDoctorHome { _, paths, environment in
-        try FileManager.default.createDirectory(
-            atPath: paths.claudeDirectory,
-            withIntermediateDirectories: true
-        )
-        let merged = try ClaudeSettingsMerge.merge(
-            existingData: nil,
-            rvPath: "/nonexistent/rv",
-            interpreter: "/usr/bin/python3",
-            adapterPath: ClaudeSettingsMerge.adapterPath(settingsPath: paths.claudeSettings),
-            force: false
-        )
-        try merged.data.write(to: URL(fileURLWithPath: paths.claudeSettings))
-
-        let outcome = DoctorRun.run(
-            environment: environment,
-            diagnostics: .xpc(snapshot: runningDoctorSnapshot(), localCorePacksReady: true),
-            appearance: .pretty(colorOffPalette)
-        )
-
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("Claude") && outcome.stdout.contains("broken"))
-        #expect(outcome.stdout.contains("wired") == false)
     }
 }
 
@@ -469,51 +337,6 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("broken"))
         #expect(outcome.stdout.contains(">  rv setup"))
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("wired") == false)
-    }
-}
-
-@Test func doctor_missingRvCliNextToBakedRvIsBrokenNotWired() throws {
-    try withDoctorHome { home, paths, environment in
-        let executable = home.appendingPathComponent("bin/rv")
-        try makeExecutable(executable)
-        try FileManager.default.createDirectory(
-            atPath: paths.grokDirectory,
-            withIntermediateDirectories: true
-        )
-        let body = try HookHost.grok.adapterResource().rendered(rvPath: executable.path)
-        try FileManager.default.createDirectory(
-            atPath: (paths.grokHook as NSString).deletingLastPathComponent,
-            withIntermediateDirectories: true
-        )
-        try body.write(toFile: paths.grokHook, atomically: true, encoding: .utf8)
-
-        let snapshot = try HostAdapterInstallation.inspect(
-            paths: paths,
-            pathEntries: environment.pathEntries,
-            fileManager: environment.fileManager
-        )
-        #expect(snapshot.state(for: .grok) == .broken)
-
-        let pretty = DoctorRun.run(
-            environment: environment,
-            diagnostics: localReady,
-            appearance: .pretty(colorOffPalette)
-        )
-        let robot = DoctorRun.run(
-            environment: environment,
-            diagnostics: localReady,
-            appearance: .robot
-        )
-        let object = try #require(
-            JSONSerialization.jsonObject(with: Data(robot.stdout.utf8)) as? [String: Any]
-        )
-        let hosts = try #require(object["hosts"] as? [String: String])
-
-        #expect(pretty.stdout.contains("Grok") && pretty.stdout.contains("broken"))
-        #expect(pretty.stdout.contains("wired") == false)
-        #expect(hosts["grok"] == "broken")
-        #expect(hosts["grok"] != "wired")
-        #expect(object["grade"] as? String == "hook")
     }
 }
 

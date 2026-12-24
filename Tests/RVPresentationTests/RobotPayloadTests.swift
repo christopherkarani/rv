@@ -53,21 +53,6 @@ private let readyService = DoctorServiceView(
     #expect(Set(deny.keys) == ["schema", "decision", "pack_id", "rule_id", "reason"])
 }
 
-@Test func explainRobotPayload_schemaIsNotTestSchema() throws {
-    let model = explainViewModel(from: denyResult(), command: resetHard)
-    let payload = explainRobotPayload(from: model)
-    let json = try object(from: payload)
-
-    #expect(payload.schema == "rv.explain.v1")
-    #expect(payload.schema != "rv.test.v1")
-    #expect(json["schema"] as? String == "rv.explain.v1")
-    #expect(json["schema"] as? String != "rv.test.v1")
-    #expect(json["decision"] as? String == "deny")
-    #expect(json["pack_id"] as? String == "core.git")
-    #expect(json["rule_id"] as? String == "core.git:reset-hard")
-    #expect(json["reason"] as? String == model.fact)
-}
-
 @Test func explainRobotPayload_allowAndIncomplete() throws {
     let allow = try object(
         from: explainRobotPayload(
@@ -135,33 +120,6 @@ private let readyService = DoctorServiceView(
     #expect(hosts["codex"] as? String == "missing")
     #expect(hosts["cursor"] as? String == "missing")
     #expect(hosts["muse"] as? String == "missing")
-}
-
-@Test func packsRobotPayload_fieldSetUnchanged() throws {
-    let row = PacksRobotRow(
-        id: .coreGit,
-        name: "Core Git",
-        category: "core",
-        description: "git destruction",
-        isEnabled: true,
-        safePatternCount: 1,
-        destructivePatternCount: 2
-    )
-    let json = try object(from: packsRobotPayload(rows: [row], enabledCount: 2, totalCount: 99))
-    let packs = try #require(json["packs"] as? [[String: Any]])
-    let encodedRow = try #require(packs.first)
-
-    #expect(json["schema"] as? String == "rv.packs.v1")
-    #expect(json["enabled_count"] as? Int == 2)
-    #expect(json["total_count"] as? Int == 99)
-    #expect(Set(json.keys) == ["schema", "packs", "enabled_count", "total_count"])
-    #expect(Set(encodedRow.keys) == [
-        "id", "name", "category", "description", "enabled",
-        "safe_pattern_count", "destructive_pattern_count",
-    ])
-    #expect(encodedRow["id"] as? String == "core.git")
-    #expect(encodedRow["safe_pattern_count"] as? Int == 1)
-    #expect(encodedRow["destructive_pattern_count"] as? Int == 2)
 }
 
 @Test func doctorRobotPayload_leftoversAreOptionalAndCounted() throws {

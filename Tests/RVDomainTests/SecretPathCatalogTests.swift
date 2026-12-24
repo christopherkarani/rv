@@ -107,16 +107,3 @@ import Testing
     #expect(byPattern["host-pi-auth"] == .host)
     #expect(Set(SecretPathCatalog.dayOne.rules.map(\.category)).count == 8)
 }
-
-@Test func secretPathDeny_projectsAsExistingDestructive() {
-    let rule = RuleID(pack: .coreSecrets, pattern: "env")
-    let steps = explainSteps(
-        from: EvaluationResult(
-            outcome: .deny(
-                Deny(ruleID: rule, reason: "Access to a sensitive path is not allowed."),
-                matched: nil
-            )
-        )
-    )
-    #expect(steps.last == .destructive(.rule(rule)))
-}

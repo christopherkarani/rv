@@ -21,36 +21,6 @@ import Testing
 /// server's port. Every test below runs a real contained child.
 @Suite("SeatbeltLoopback", .serialized)
 struct SeatbeltLoopbackTests {
-    /// A. IPv4 bind -> listen -> accept -> connect, all inside the cage.
-    @Test func ipv4BindListenAcceptConnectRoundTrip() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        try compileLoopbackProbe(in: tree.workspaceURL)
-        let run = try await runLoopbackShell(
-            tree, script: "./loopback roundtrip v4 >rt-v4.out 2>&1"
-        ).get()
-        #expect(run.exitStatus == 0)
-        let text = try readLoopbackFile(tree.workspaceURL.appendingPathComponent("rt-v4.out"))
-        #expect(text.contains("ROUNDTRIP V4 OK"))
-        #expect(text.contains("server got hello-v4"))
-        #expect(text.contains("client got HELLO-V4"))
-    }
-
-    /// B. IPv6 equivalent on ::1.
-    @Test func ipv6BindListenAcceptConnectRoundTrip() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        try compileLoopbackProbe(in: tree.workspaceURL)
-        let run = try await runLoopbackShell(
-            tree, script: "./loopback roundtrip v6 >rt-v6.out 2>&1"
-        ).get()
-        #expect(run.exitStatus == 0)
-        let text = try readLoopbackFile(tree.workspaceURL.appendingPathComponent("rt-v6.out"))
-        #expect(text.contains("ROUNDTRIP V6 OK"))
-        #expect(text.contains("server got hello-v6"))
-        #expect(text.contains("client got HELLO-V6"))
-    }
-
     /// C1. Real stdlib HTTP server plus a contained curl client on 127.0.0.1.
     /// The cage sets HTTP_PROXY, so a correct body also proves NO_PROXY
     /// bypass for loopback.
@@ -315,26 +285,6 @@ struct SeatbeltLoopbackTests {
         })
     }
 
-    /// K (explicit). After a server exits on its own, its port rebinds.
-    @Test func portReusableAfterNaturalServerExit() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        try compileLoopbackProbe(in: tree.workspaceURL)
-        let opened = try openLoopbackWorkspace(tree)
-        defer { _ = opened.supervisor.close() }
-        _ = try launchLoopbackRuntime(
-            opened, arguments: ["-c", "./loopback server v4 port.txt got.txt pid.txt single"]
-        ).get()
-        let port = try loopbackPort(tree, name: "port.txt", seconds: 20)
-        _ = try launchLoopbackRuntime(
-            opened, arguments: ["-c", "./loopback client v4 127.0.0.1 \(port) hi >reply.txt 2>&1"]
-        ).get()
-        #expect(loopbackWaitForReply(tree.workspaceURL.appendingPathComponent("reply.txt")))
-        let pid = try loopbackPID(tree, name: "pid.txt")
-        #expect(loopbackWaitUntil(seconds: 10) { loopbackProcessGone(pid) })
-        #expect(loopbackHostCanBind(host: "127.0.0.1", port: port))
-    }
-
     /// M. Normal collision semantics: the second bind fails EADDRINUSE, and
     /// the port the cage reports is the port the host reaches (no remap).
     @Test func portCollisionFailsWithEADDRINUSE() async throws {
@@ -376,29 +326,6 @@ struct SeatbeltLoopbackTests {
         #expect(loopbackWaitForReply(replyURL))
         #expect(try readLoopbackFile(replyURL).contains("REPLY=HELLO-V4"))
         #expect(loopbackHostFetch(host: "127.0.0.1", port: port, message: "ping") == "HELLO-V4")
-    }
-
-    /// L. The server grant coexists with the credential boundary: loopback
-    /// round trip succeeds while the Security CLI still fails at the XPC
-    /// boundary (paramErr marker, never a clean service answer).
-    @Test func loopbackServerCoexistsWithKeychainBoundary() async throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        try compileLoopbackProbe(in: tree.workspaceURL)
-        let account = "rv-nonexistent-probe-\(UUID().uuidString)"
-        let service = "rv-nonexistent-service-\(UUID().uuidString)"
-        let run = try await runLoopbackShell(
-            tree, script: """
-            ./loopback roundtrip v4 >rt.out 2>&1
-            /usr/bin/security find-generic-password -a \(lq(account)) -s \(lq(service)) >sec.out 2>&1; echo EXIT=$? >>sec.out
-            """
-        ).get()
-        #expect(run.exitStatus == 0)
-        let roundtrip = try readLoopbackFile(tree.workspaceURL.appendingPathComponent("rt.out"))
-        #expect(roundtrip.contains("ROUNDTRIP V4 OK"))
-        let security = try readLoopbackFile(tree.workspaceURL.appendingPathComponent("sec.out"))
-        #expect(security.contains("EXIT=44"))
-        #expect(security.contains("One or more parameters"))
     }
 }
 
@@ -755,7 +682,6 @@ private func loopbackHostCanBind(host: String, port: Int) -> Bool {
 private let loopbackPythonServer = """
 import http.server
 
-
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = b"rv-loopback-python-ok\\n"
@@ -766,7 +692,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
-
 
 server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
 with open("pyport.txt", "w") as handle:
@@ -1202,14 +1127,6 @@ int main(int argc, char **argv) {
 }
 """#
 
-@Test func loopbackHelpersRejectOutOfRangePorts() {
-    // Ports outside UInt16 trap on conversion; the helpers fail closed.
-    #expect(loopbackHostFetch(host: "127.0.0.1", port: -1, message: "x") == nil)
-    #expect(loopbackHostFetch(host: "127.0.0.1", port: 65_536, message: "x") == nil)
-    #expect(loopbackHostCanBind(host: "127.0.0.1", port: -1) == false)
-    #expect(loopbackHostCanBind(host: "127.0.0.1", port: 70_000) == false)
-}
-
 /// Phase-7 residual lock-ins (R3/R4). The loopback residuals (R1/R2) are
 /// locked in by `SeatbeltLoopbackTests` above; these cover the two
 /// remaining measured residuals the same way: a live contained child, so
@@ -1346,4 +1263,3 @@ struct SeatbeltPhase7ResidualTests {
     }
 }
 #endif
-

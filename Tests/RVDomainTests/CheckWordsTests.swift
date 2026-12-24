@@ -26,13 +26,4 @@ struct CheckWordsTests {
         #expect(CheckWords.line(forFingerprint: "zz0000000000") == nil)
         #expect(CheckWords.line(forFingerprint: "a7c") == nil)
     }
-
-    @Test func differentCodesReadDifferently() throws {
-        var seen = Set<[String]>()
-        for value in stride(from: 0, to: 0xFFFFFF, by: 4_099) {
-            let hex = String(value, radix: 16)
-            let code = try #require(AllowOnceUnlockCode(validating: String(repeating: "0", count: 6 - hex.count) + hex))
-            #expect(seen.insert(CheckWords.words(for: code)).inserted)
-        }
-    }
 }

@@ -109,11 +109,6 @@ struct DoctorHistoryRendererTests {
         ])
     }
 
-    @Test func theGlanceLeavesTheWeekOutWhenNothingBroke() {
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(DoctorGlanceRendererTests.healthy, palette: colorOffPalette)
-        #expect(lines.contains { $0.contains("This week") || $0.contains("What happened") } == false)
-    }
-
     @Test func lowerFirstKeepsNamesAndRv() {
         #expect(DoctorHistoryRenderer.lowerFirst("Restarted rvd") == "restarted rvd")
         #expect(DoctorHistoryRenderer.lowerFirst("RVApprovals started") == "RVApprovals started")

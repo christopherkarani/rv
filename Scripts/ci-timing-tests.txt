@@ -24,8 +24,6 @@ ObserveFloorBoundsTests.oversizedReprosAreBounded
 LiveEventsSocketTests.subscribersThatNeverReadDoNotSlowHooks
 # The stub secret command can hit its timeout on a loaded Linux runner.
 SecretCommandProviderTests.failuresAreTypedAndNeverIncludeTheOutput
-# ETXTBSY race in the test harness ("Text file busy" exec of a fresh shim).
-RVCLITests.installSh_certificateLabelAcceptedDoesNotReplaceTheVerdict
 # Six waiters must all join one load inside a 10 s window.
 SingleFlightLoaderTests.concurrentRequestsShareOneLoad
 # Waits up to 60 s for rvd's analytics task and the hook spool drain on a

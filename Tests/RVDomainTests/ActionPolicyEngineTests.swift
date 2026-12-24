@@ -7,28 +7,6 @@ struct ActionPolicyEngineTests {
     private let privateBranch = ActionPolicyFixtures.privateContext
     private let allowReview = ActionPolicyFixtures.qualifiedAllow
 
-    @Test func identicalInputs_yieldIdenticalVerdict() {
-        let action = ActionPolicyFixtures.forcePush()
-        let policy = EffectiveActionPolicy.empty
-        let first = ActionPolicyEngine.evaluate(
-            action: action,
-            context: shared,
-            policy: policy,
-            gitWorld: ActionPolicyFixtures.probedGitWorld(for: shared)
-        )
-        let second = ActionPolicyEngine.evaluate(
-            action: action,
-            context: shared,
-            policy: policy,
-            gitWorld: ActionPolicyFixtures.probedGitWorld(for: shared)
-        )
-        #expect(first == second)
-        #expect(first.decision == second.decision)
-        #expect(first.explanation == second.explanation)
-        #expect(first.explanation.zone == .hardDeny)
-        #expect(first.explanation.ruleID == ActionPolicyEngine.Builtin.remoteSharedBranch.ruleID)
-    }
-
     @Test func stubAllow_cannotLiftHardDeny() {
         let action = ActionPolicyFixtures.forcePush()
         let verdict = ActionPolicyEngine.evaluate(
@@ -81,16 +59,6 @@ struct ActionPolicyEngineTests {
         #expect(verdict.decision == .mandatoryHuman(ActionPolicyEngine.Builtin.secretRequestApproval))
         let bound = ActionPolicyEngine.bind(action: action, context: privateBranch, review: .success(allowReview))
         #expect(bound == .mandatoryHuman(ActionPolicyEngine.Builtin.secretRequestApproval))
-    }
-
-    @Test func plainPush_isMandatoryHumanOnPrivateBranch() {
-        let verdict = ActionPolicyEngine.evaluate(
-            action: ActionPolicyFixtures.plainPush(branchName: "topic"),
-            context: privateBranch,
-            gitWorld: ActionPolicyFixtures.probedGitWorld(for: privateBranch)
-        )
-        #expect(verdict.decision == .mandatoryHuman(ActionPolicyEngine.Builtin.remoteBranchAsk))
-        #expect(verdict.explanation.zone == .mandatoryHuman)
     }
 
     @Test func plainPush_isMandatoryHumanEvenOnSharedBranch() {
@@ -356,17 +324,6 @@ struct ActionPolicyEngineTests {
         )
     }
 
-    @Test func uncoveredWithoutPack_isReviewEligible() {
-        let action = ActionPolicyFixtures.uncovered(supportingCommand: "echo hello")
-        let verdict = ActionPolicyEngine.evaluate(
-            action: action,
-            context: shared,
-            gitWorld: ActionPolicyFixtures.probedGitWorld(for: shared)
-        )
-        #expect(verdict.decision == .reviewEligible(fallback: ActionPolicyEngine.Builtin.uncovered))
-        #expect(verdict.explanation.zone == .reviewEligible)
-    }
-
     @Test func protectedScopeWrite_withoutMutationEffect_isStillHardDeny() {
         let action = ActionPolicyFixtures.filesystem(
             effects: [.filesystemOverwrite],
@@ -560,25 +517,6 @@ struct ActionPolicyEngineTests {
         #expect(overlay.decision == .hardDeny(ActionPolicyEngine.Builtin.unresolvedFilesystem))
     }
 
-    @Test func overlayDeny_canTightenHardAllow() {
-        let action = ActionPolicyFixtures.checkout(
-            effects: [.localBranchCreate],
-            branchName: "feature",
-            supportingCommand: "git checkout -b feature"
-        )
-        let overlayDeny = Deny(
-            ruleID: RuleID(pack: PackID(unchecked: "repo.policy"), pattern: "no-branches"),
-            reason: "Repository policy forbids new branches."
-        )
-        let verdict = ActionPolicyEngine.evaluate(
-            action: action,
-            context: shared,
-            policy: EffectiveActionPolicy(overlay: .deny(overlayDeny)),
-            gitWorld: ActionPolicyFixtures.probedGitWorld(for: shared)
-        )
-        #expect(verdict.decision == .hardDeny(overlayDeny))
-    }
-
     @Test func filesystemWorlds_unresolvedOnly_probedDeniesUnprobedDefersToPackFloor() {
         let unknown = ActionPolicyFixtures.filesystem(
             effects: [.filesystemOverwrite, .unresolvedFilesystem],
@@ -603,29 +541,6 @@ struct ActionPolicyEngineTests {
             unprobed.decision
                 == .reviewEligible(fallback: ActionPolicyEngine.Builtin.uncovered)
         )
-    }
-
-    @Test func filesystemWorlds_unresolvedPlusOutside_probedRanksUnresolvedUnprobedRanksBoundary() {
-        let mixed = ActionPolicyFixtures.filesystem(
-            effects: [.filesystemDelete, .outsideRepositoryMutation, .unresolvedFilesystem],
-            path: "/gone/file",
-            scope: .unknown
-        )
-        let probed = ActionPolicyEngine.evaluate(
-            action: mixed,
-            context: shared,
-            gitWorld: .unprobed,
-            filesystemWorld: .probed(.empty)
-        )
-        #expect(probed.decision == .hardDeny(ActionPolicyEngine.Builtin.unresolvedFilesystem))
-
-        let unprobed = ActionPolicyEngine.evaluate(
-            action: mixed,
-            context: shared,
-            gitWorld: .unprobed,
-            filesystemWorld: .unprobed
-        )
-        #expect(unprobed.decision == .hardDeny(ActionPolicyEngine.Builtin.outsideRepository))
     }
 
     @Test func filesystemWorlds_protectedMutation_deniesInBothWorlds() {

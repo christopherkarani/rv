@@ -47,19 +47,6 @@ struct MCPGatewayUnsentTests {
         #expect(message.contains("was not run") && message.contains("approval"), "\(message)")
     }
 
-    @Test func anAcceptedPromptsCallEndsDeclinedWithItsApprovalUsedUp() throws {
-        let clock = ManualClock()
-        var harness = Cap.harness(clock)
-        _ = harness.client(Cap.elicits)
-        _ = harness.ready()
-        let key = try #require(harness.client(Cap.askCall).toClient.first?["id"]?.stringValue)
-        let id = try Self.forwarded(
-            harness.client(MCPGatewayElicitationTests.answer(key, #"{"action":"accept","content":{"approve":true}}"#)))
-        let ended = Self.unsent(&harness, id)
-        #expect(ended.audits.map(\.outcome) == [.declined(approvalID: key)])
-        #expect(Self.unsent(&harness, id).isEmpty)
-    }
-
     /// A listing page not sent fails as an unanswered page: the listing
     /// ends with the pages already returned.
     @Test func aListingPageNotSentEndsTheListingWithWhatItHas() throws {

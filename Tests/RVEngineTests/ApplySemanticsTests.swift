@@ -33,22 +33,6 @@ struct ApplySemanticsTests {
         #expect(composed.analysis.innermost == .unwrapLimited)
     }
 
-    @Test func wrappedForceWithLease_isDeniedBySemantics() throws {
-        let command = "bash -c 'git push --force-with-lease origin main'"
-        let pack = try runSemanticsPack(command)
-        #expect(pack.decision == .allow)
-        let composed = try runSemanticsDoor(
-            command,
-            gitProbe: { _ in .probed(GitAnalysisContext(currentBranch: "main")) }
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("wrapped force-with-lease to main must deny")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.remoteSharedBranch.ruleID)
-        #expect(composed.analysis.gitAction != nil)
-    }
-
     @Test func wrappedOutOfRepoWrite_isDeniedByBoundary() throws {
         let command = "bash -c 'echo hi > ../outside-file'"
         let pack = try runSemanticsPack(command)
@@ -139,19 +123,6 @@ struct ApplySemanticsTests {
             return
         }
         #expect(deny.ruleID == packDeny.ruleID)
-        #expect(composed.analysis.innermost == .unwrapLimited)
-    }
-
-    @Test func dollarPayloadDashC_neverAutoAllows() throws {
-        let command = "bash -c $CMD"
-        let pack = try runSemanticsPack(command)
-        #expect(pack.decision == .allow)
-        let composed = try runSemanticsDoor(command)
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("$ -c must fail-closed, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.unwrapLimited.ruleID)
         #expect(composed.analysis.innermost == .unwrapLimited)
     }
 

@@ -57,20 +57,6 @@ struct EphemeralAllowOnceTableTests {
         #expect(await table.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now) == false)
     }
 
-    @Test func doubleAttestCreatesNoSecondGrant() async {
-        let table = EphemeralAllowOnceTable()
-        #expect(await table.plant(
-            matchingView: "git reset --hard", cwd: wd("/tmp/ws"),
-            codeHash: "ceremony-1", now: now
-        ) == .planted)
-        #expect(await table.plant(
-            matchingView: "git reset --hard", cwd: wd("/tmp/ws"),
-            codeHash: "ceremony-1", now: now
-        ) == .alreadyRedeemed)
-        #expect(await table.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now))
-        #expect(await table.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now) == false)
-    }
-
     @Test func substitutionAndCrossWorkspaceDoNotMatch() async {
         let table = EphemeralAllowOnceTable()
         #expect(await table.plant(

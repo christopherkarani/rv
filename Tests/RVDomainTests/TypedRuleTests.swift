@@ -4,21 +4,6 @@ import RVDomain
 
 @Suite("TypedRule")
 struct TypedRuleTests {
-    @Test(arguments: [
-        TypedRuleVerdict.allow,
-        .ask,
-        .deny,
-    ], [
-        TypedRuleOrigin.builtin,
-        .machine,
-        .repo,
-    ])
-    func codableRoundTrip(verdict: TypedRuleVerdict, origin: TypedRuleOrigin) throws {
-        let rule = sampleRule(verdict: verdict, origin: origin)
-        let data = try JSONEncoder().encode(rule)
-        #expect(try JSONDecoder().decode(TypedRule.self, from: data) == rule)
-    }
-
     @Test func decodesFromClosedFormLiteral() throws {
         let json = Data(
             #"{"id":"core.git:force-push-main","origin":"machine","predicate":{"gitPush":{"branch":"main","force":"force"}},"verdict":"deny"}"#

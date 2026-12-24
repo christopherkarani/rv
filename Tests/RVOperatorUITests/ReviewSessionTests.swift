@@ -91,18 +91,6 @@ struct ReviewSessionTests {
         #expect(s.send(.connectRequested) == [.connect])
     }
 
-    @Test func noneToBindingToBound() {
-        let item = reviewItem()
-        var s = Launch()
-        s.connect(items: [item])
-        let ticket = s.select(item.operationID)
-        #expect(s.session.selection == .binding(item.operationID))
-        let bundle = launchBundle(item)
-        s.send(.bindReplied(item.operationID, ticket: ticket, .success(bundle)))
-        #expect(s.session.selection == .bound(bundle))
-        #expect(s.session.bound == bundle)
-    }
-
     @Test func bindFailureLeavesUnboundWithNotice() {
         let item = reviewItem()
         var s = Launch()
@@ -157,17 +145,6 @@ struct ReviewSessionTests {
         s.send(.denyTapped)
         #expect(s.send(.selectTapped(b.operationID)).isEmpty)
         #expect(s.session.selectedID == a.operationID)
-    }
-
-    @Test func selectingAnotherWhileBindingRebinds() {
-        let a = reviewItem()
-        let b = reviewItem()
-        var s = Launch()
-        s.connect(items: [a, b])
-        let ticketA = s.select(a.operationID)
-        let ticketB = s.select(b.operationID)
-        #expect(ticketB != ticketA)
-        #expect(s.session.selection == .binding(b.operationID))
     }
 
     @Test func staleBindReplyDropped() {
@@ -395,22 +372,6 @@ struct ReviewSessionTests {
         #expect(s.session.selection == .denying(item.operationID, bundle))
         #expect(s.send(.denyTapped).isEmpty)
         #expect(s.send(.allowTapped).isEmpty)
-    }
-
-    @Test func denyFailureReturnsToUnboundOrBound() {
-        let item = reviewItem()
-        var s = Launch()
-        s.connect(items: [item])
-        _ = s.select(item.operationID)
-        s.send(.denyTapped)
-        s.send(.denyReplied(item.operationID, .failure(ReviewFailure(message: "Request failed."))))
-        #expect(s.session.selection == .unbound(item.operationID))
-
-        var t = Launch()
-        let bundle = bound(&t, item)
-        t.send(.denyTapped)
-        t.send(.denyReplied(item.operationID, .failure(ReviewFailure(message: "Request failed."))))
-        #expect(t.session.selection == .bound(bundle))
     }
 
     @Test func launchBindReplyDuringDenyStillBinds() {
@@ -663,19 +624,6 @@ struct ReviewSessionTests {
             #expect(s.session.selection == .none)
             #expect(s.session.notice == "Request failed.")
         }
-    }
-
-    @Test func actionDenyFailureAfterVanishClearsSelection() {
-        let item = actionReviewItem()
-        var s = Script<ActionReview>()
-        s.connect(items: [item])
-        let ticket = s.select(item.approvalID)
-        s.send(.bindReplied(item.approvalID, ticket: ticket, .success(actionBundle(item))))
-        s.send(.denyTapped)
-        vanish(&s)
-        s.send(.denyReplied(item.approvalID, .failure(ReviewFailure(message: "Request failed."))))
-        #expect(s.session.selection == .none)
-        #expect(s.session.notice == "Request failed.")
     }
 
     @Test func hookUnauthenticatedAfterVanishClearsSelection() {

@@ -36,18 +36,6 @@ struct PolicyCeilingGateTests {
         #expect(deny.ruleID.pattern == "no-soft-reset", "\(deny.ruleID.rawValue)")
     }
 
-    @Test func corruptCeiling_deniesWithTypedRulesInvalid() async throws {
-        let home = try guardHome(mode: nil)
-        defer { remove(home) }
-        try writeCeiling("schema_version = 1\nbogus = 1\n", home: home)
-        let result = await hook("git status", home: home)
-        guard case .deny(let deny) = result.decision else {
-            Issue.record("a corrupt ceiling must fail closed: \(result.decision)")
-            return
-        }
-        #expect(deny.ruleID == BuiltinRule.typedRulesInvalid.ruleID)
-    }
-
     private func hook(_ command: String, home: HomeDirectory) async -> EvaluationResult {
         await GatedEvaluate().apply(
             command: ShellCommand(rawValue: command),

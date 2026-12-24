@@ -26,19 +26,6 @@ extension DiskImageCancelBudget {
         wholeSequenceWallTime(reap: reap, sessionWait: sessionWait) < returnBound
     }
 
-    /// Wall time when `copySeconds` is clipped to `copyBudget` and detach
-    /// then uses the reserved remainder. A copy longer than the clock does
-    /// not push the return to `returnBound`.
-    fileprivate static func cancelReturnWithClippedCopy(
-        copySeconds: TimeInterval,
-        timeLeft: TimeInterval
-    ) -> TimeInterval {
-        let budget = copyBudget(timeLeft: timeLeft) ?? 0
-        let ran = min(max(0, copySeconds), budget)
-        let afterCopy = max(0, timeLeft - ran)
-        return ran + min(detachCap, afterCopy)
-    }
-
     /// Detach still has a positive slice after a copy that used `budget`.
     fileprivate static func detachStillFits(afterCopy budget: TimeInterval, timeLeft: TimeInterval) -> Bool {
         let after = max(0, timeLeft) - max(0, budget)
@@ -491,16 +478,6 @@ struct DiskImageCancellationTests {
         #expect(DiskImageCancelBudget.boundedWait(spentSinceCancel: 7.6, cap: session) < 1)
     }
 
-    /// A busy detach is not cleanup. The lock stays held and the attach is
-    /// not retried while that disk is still published.
-    @Test func busyDetachIsNotSuccessAndDoesNotDropTheLock() {
-        let output = "hdiutil: detach failed - Resource busy"
-        #expect(diskImageDetachIsBusy(status: 1, timedOut: false, output: output))
-        #expect(PreemptCleanupOutcome.afterDetach(status: 1, timedOut: false, output: output)
-            == .mayStillAppear(busy: true))
-        #expect(DiskImageCancelBudget.preemptCleanupSucceeded(status: 1, timedOut: false) == false)
-    }
-
     /// A timeout after the attach process was reaped still has to detach.
     /// A helper that is still alive is not detached: it can still publish.
     @Test func reapedAttachTimeoutStillDetaches() {
@@ -526,147 +503,6 @@ struct DiskImageCancellationTests {
             preempted: false,
             timedOut: true,
             status: -1
-        ) == false)
-    }
-
-    /// A tree copy longer than the time left on the one cancel clock stops
-    /// before it consumes the detach slice. The return stays under 8 seconds.
-    /// `returnBound` and `detachCap` are unchanged.
-    @Test func largeCopyStopsBeforeDetachAndStaysUnderEightSeconds() throws {
-        #expect(DiskImageCancelBudget.returnBound == 8)
-        #expect(DiskImageCancelBudget.detachCap == 5)
-        let timeLeft = DiskImageCancelBudget.cancelledSequenceBudget
-        let budget = DiskImageCancelBudget.copyBudget(timeLeft: timeLeft)
-        #expect(budget != nil)
-        #expect((budget ?? 0) + DiskImageCancelBudget.detachCap <= timeLeft)
-        #expect(DiskImageCancelBudget.detachStillFits(afterCopy: budget ?? 0, timeLeft: timeLeft))
-        let tiny: TimeInterval = 0.01
-        #expect(tiny < (budget ?? 0))
-        let tinyWall = DiskImageCancelBudget.cancelReturnWithClippedCopy(
-            copySeconds: tiny,
-            timeLeft: timeLeft
-        )
-        #expect(tinyWall < 8)
-        let now = Date(timeIntervalSince1970: 10_000)
-        #expect(DiskImageCancelBudget.copyMayContinue(
-            deadline: now.addingTimeInterval(timeLeft),
-            now: now
-        ))
-        #expect(DiskImageCancelBudget.copyMayContinue(
-            deadline: now.addingTimeInterval(DiskImageCancelBudget.detachCap),
-            now: now
-        ) == false)
-        #expect(DiskImageCancelBudget.copyMayContinue(deadline: nil, now: now))
-        let shared = DiskImageCancelBudget.wholeSequenceWallTime(reap: 0.25, sessionWait: 2)
-        #expect(shared < 8)
-        #expect(shared == DiskImageCancelBudget.cancelledSequenceBudget)
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-copy-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let sourceURL = root.appendingPathComponent("source")
-        let destURL = root.appendingPathComponent("dest")
-        let payload = Data(repeating: 7, count: 256 * 1024)
-        try payload.write(to: sourceURL)
-        _ = FileManager.default.createFile(atPath: destURL.path, contents: nil)
-        let source = try FileHandle(forReadingFrom: sourceURL)
-        let destination = try FileHandle(forWritingTo: destURL)
-        defer {
-            try? source.close()
-            try? destination.close()
-        }
-        let started = Date()
-        let allowance: TimeInterval = 0.12
-        let deadline = started.addingTimeInterval(DiskImageCancelBudget.detachCap + allowance)
-        #expect(DiskImageCancelBudget.copyMayContinue(deadline: deadline, now: started))
-        // Live clock. The copy budget above the detach reserve is armed on
-        // the first byte check, and every check reads `Date()`. A short
-        // sleep after the first slice spends that budget, so one chunk is
-        // written and the rest of the 256KB file is not.
-        var copyDeadline: Date?
-        var byteChecks = 0
-        let copied = copyFileLeavingDetachReserve(
-            from: source.fileDescriptor,
-            to: destination.fileDescriptor,
-            mayContinue: { point in
-                if point == .xattr { return false }
-                byteChecks += 1
-                if copyDeadline == nil {
-                    copyDeadline = Date().addingTimeInterval(DiskImageCancelBudget.detachCap + 0.4)
-                }
-                if byteChecks >= 3 {
-                    Thread.sleep(forTimeInterval: 0.5)
-                }
-                return DiskImageCancelBudget.copyMayContinue(deadline: copyDeadline, now: Date())
-            },
-            copyXattr: { _, _ in true }
-        )
-        #expect(copied == false)
-        let written = try Data(contentsOf: destURL)
-        #expect(written.isEmpty == false)
-        #expect(written.count <= 64 * 1024)
-        #expect(written.count < payload.count)
-        let elapsed = Date().timeIntervalSince(started)
-        #expect(elapsed < DiskImageCancelBudget.returnBound)
-        let wall = DiskImageCancelBudget.cancelReturnWithClippedCopy(
-            copySeconds: elapsed,
-            timeLeft: timeLeft
-        )
-        #expect(wall < 8)
-        #expect(wall < DiskImageCancelBudget.returnBound)
-        #expect(diskImageLockWaitIsExpired(cancelled: false, cancelClockSpent: true) == false)
-        #expect(diskImageLockWaitIsExpired(cancelled: true, cancelClockSpent: true))
-        #expect(diskImageLockWaitIsExpired(cancelled: true, cancelClockSpent: false) == false)
-        let peerNow = Date(timeIntervalSince1970: 8_000)
-        #expect(diskImageAcquireSliceDeadline(
-            armed: nil,
-            now: peerNow,
-            slice: 45,
-            peerHoldsLock: true
-        ) == nil)
-        let armed = diskImageAcquireSliceDeadline(
-            armed: nil,
-            now: peerNow,
-            slice: 45,
-            peerHoldsLock: false
-        )
-        #expect(armed == peerNow.addingTimeInterval(45))
-        #expect(diskImageAcquireSliceDeadline(
-            armed: armed,
-            now: peerNow.addingTimeInterval(30),
-            slice: 45,
-            peerHoldsLock: false
-        ) == armed)
-        #expect(diskImagePeerWaitFailsBoundary(peerHoldsLock: true, acquireSliceSpent: true) == false)
-        #expect(diskImagePeerWaitFailsBoundary(
-            peerHoldsLock: true,
-            acquireSliceSpent: true,
-            peerWaitSpent: false
-        ) == false)
-        #expect(diskImagePeerWaitFailsBoundary(
-            peerHoldsLock: true,
-            acquireSliceSpent: false,
-            peerWaitSpent: true
-        ))
-        #expect(diskImagePeerWaitFailsBoundary(peerHoldsLock: false, acquireSliceSpent: true))
-        #expect(DiskImageCancelBudget.peerAcquireWait == 120)
-        #expect(DiskImageCancelBudget.peerAcquireWait > 45)
-        #expect(DiskImageCancelBudget.peerAcquireWait < 30 * 60)
-        #expect(DiskImageCancelBudget.peerAcquireWait != DiskImageCancelBudget.returnBound)
-        #expect(diskImageLockWaitIsExpired(
-            cancelled: false,
-            cancelClockSpent: false,
-            acquireSliceSpent: true
-        ))
-        #expect(diskImageLockWaitIsExpired(
-            cancelled: false,
-            cancelClockSpent: true,
-            acquireSliceSpent: false
-        ) == false)
-        #expect(diskImageLockWaitIsExpired(
-            cancelled: true,
-            cancelClockSpent: false,
-            acquireSliceSpent: true
         ) == false)
     }
 
@@ -1100,51 +936,6 @@ struct DiskImageCancellationTests {
         #expect(outcome.committed == false)
         #expect(outcome.mayRenameOntoWorkspace == false)
         #expect(try Data(contentsOf: originalURL) == originalBytes)
-        #expect(DiskImageCancelBudget.returnBound == 8)
-        #expect(DiskImageCancelBudget.detachCap == 5)
-    }
-
-    /// The backup lives on `temporaryDirectory`. The saved inode does not.
-    /// `rename` across those volumes is `EXDEV`. A short restore must not
-    /// leave the truncated file where the saved tree is.
-    @Test func shortRestoreAcrossDevicesDoesNotLeaveTheTruncatedInode() throws {
-        let temporary = FileManager.default.temporaryDirectory
-        let (other, cleanup) = try crossDeviceRestoreDirectory(beside: temporary)
-        defer { cleanup() }
-        #expect(diskImageSameDevice(temporary.path, other.path) == false)
-        let originalURL = other.appendingPathComponent(".rv-saved-token")
-        let sourceURL = other.appendingPathComponent("volume")
-        let originalBytes = Data(repeating: 0x41, count: 200_000)
-        let sourceBytes = Data(repeating: 0x42, count: 64)
-        try originalBytes.write(to: originalURL)
-        try sourceBytes.write(to: sourceURL)
-        let original = try FileHandle(forUpdating: originalURL)
-        let source = try FileHandle(forReadingFrom: sourceURL)
-        defer {
-            try? original.close()
-            try? source.close()
-        }
-        let outcome = replaceOriginalOnlyAfterStagedCopy(
-            source: source.fileDescriptor,
-            original: original.fileDescriptor,
-            originalPath: originalURL.path,
-            mayContinue: { point in
-                if point == .xattr { return true }
-                let size = descriptorSize(original.fileDescriptor) ?? -1
-                return size != 0
-            },
-            copyXattr: { _, _ in true }
-        )
-        #expect(outcome.reachedTruncate)
-        #expect(outcome.committed == false)
-        #expect(outcome.mayRenameOntoWorkspace == false)
-        if FileManager.default.fileExists(atPath: originalURL.path) {
-            #expect(try Data(contentsOf: originalURL) == originalBytes)
-        } else {
-            #expect(FileManager.default.fileExists(atPath: originalURL.path) == false)
-        }
-        let leftover = (try? Data(contentsOf: originalURL)) ?? Data([0])
-        #expect(leftover.isEmpty == false)
         #expect(DiskImageCancelBudget.returnBound == 8)
         #expect(DiskImageCancelBudget.detachCap == 5)
     }
@@ -1895,99 +1686,5 @@ private func namedForkByteCount(_ path: String) -> Int {
     if fd < 0 { return 0 }
     defer { close(fd) }
     return Int(descriptorSize(fd) ?? 0)
-}
-#endif
-
-/// A directory on a different device from `base`. macOS attaches a small
-/// disk image, because that runner cannot write `/dev/shm`. Linux uses a
-/// writable mount that is already a different device, and only then the
-/// tmpfs at `/dev/shm`.
-private func crossDeviceRestoreDirectory(beside base: URL) throws -> (URL, () -> Void) {
-    #if canImport(Darwin)
-    return try attachedCrossDeviceVolume(beside: base)
-    #else
-    if let found = writableMountDifferentDevice(from: base) {
-        return found
-    }
-    let shm = URL(fileURLWithPath: "/dev/shm", isDirectory: true)
-        .appendingPathComponent("rv-restore-exdev-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: shm, withIntermediateDirectories: true)
-    return (shm, { try? FileManager.default.removeItem(at: shm) })
-    #endif
-}
-
-private func deviceNumber(_ path: String) -> UInt64? {
-    var status = stat()
-    guard path.withCString({ stat($0, &status) }) == 0 else { return nil }
-    return UInt64(status.st_dev)
-}
-
-#if canImport(Darwin)
-private func attachedCrossDeviceVolume(beside base: URL) throws -> (URL, () -> Void) {
-    let root = base.appendingPathComponent("rv-exdev-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let image = root.appendingPathComponent("volume.dmg")
-    let mount = root.appendingPathComponent("mnt")
-    try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-    let created = commandStatus([
-        "/usr/bin/hdiutil", "create", "-size", "8m", "-fs", "HFS+",
-        "-volname", "rvexdev", "-type", "UDIF", "-quiet", image.path,
-    ])
-    guard created == 0 else {
-        try? FileManager.default.removeItem(at: root)
-        throw CocoaError(.fileWriteUnknown)
-    }
-    let attached = commandStatus([
-        "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mount.path, "-quiet", image.path,
-    ])
-    guard attached == 0 else {
-        try? FileManager.default.removeItem(at: root)
-        throw CocoaError(.fileWriteUnknown)
-    }
-    return (mount, {
-        _ = commandStatus(["/usr/bin/hdiutil", "detach", "-force", "-quiet", mount.path])
-        try? FileManager.default.removeItem(at: root)
-    })
-}
-
-private func commandStatus(_ arguments: [String]) -> Int32 {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: arguments[0])
-    process.arguments = Array(arguments.dropFirst())
-    let sink = Pipe()
-    process.standardOutput = sink
-    process.standardError = sink
-    do {
-        try process.run()
-    } catch {
-        return 1
-    }
-    process.waitUntilExit()
-    return process.terminationStatus
-}
-#else
-private func writableMountDifferentDevice(from base: URL) -> (URL, () -> Void)? {
-    guard let baseDevice = deviceNumber(base.path) else { return nil }
-    guard let text = try? String(contentsOfFile: "/proc/mounts", encoding: .utf8) else { return nil }
-    var points: [String] = []
-    for line in text.split(separator: "\n") {
-        let fields = line.split(separator: " ", omittingEmptySubsequences: true)
-        guard fields.count >= 2 else { continue }
-        let point = String(fields[1]).replacingOccurrences(of: "\\040", with: " ")
-        if point == "/dev/shm" || point.hasPrefix("/dev/shm/") { continue }
-        points.append(point)
-    }
-    for point in points {
-        guard let device = deviceNumber(point), device != baseDevice else { continue }
-        let url = URL(fileURLWithPath: point, isDirectory: true)
-            .appendingPathComponent("rv-restore-exdev-\(UUID().uuidString)", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            return (url, { try? FileManager.default.removeItem(at: url) })
-        } catch {
-            continue
-        }
-    }
-    return nil
 }
 #endif

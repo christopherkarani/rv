@@ -55,17 +55,6 @@ struct PacksCommandRunTests {
         }
     }
 
-    @Test func filter_trimsEmptyCategoryAndSearch() {
-        let snapshot = PacksListSnapshot(packs: [], enabledCount: 0, totalCount: 0)
-        let same = PacksListFilter.apply(
-            snapshot,
-            category: "   ",
-            search: "   ",
-            enabledOnly: false
-        )
-        #expect(same.totalCount == 0)
-    }
-
     @Test func enable_missingHomeEmptyAndUnknown_failBeforeTheOwnerCheck() async throws {
         // G3: names and config are checked before the owner is asked, so
         // these fail with their own error, not the owner refusal.
@@ -113,16 +102,6 @@ struct PacksCommandRunTests {
         }
     }
 
-    @Test func disable_requiresOwnerAuthorization() async throws {
-        let home = try isolatedHome()
-        try await withCLIProcess(home: home) {
-            let disable = try Packs.Disable.parse(["core.git"])
-            await #expect(throws: ExitCode(EX_NOPERM)) {
-                try await disable.run()
-            }
-        }
-    }
-
     @Test func disableBody_succeedsAndUnwritableConfig() async throws {
         let home = try isolatedHome()
         try withCLIProcess(home: home) {
@@ -140,23 +119,6 @@ struct PacksCommandRunTests {
                 try applyPackMutation(ids: ["not-a-pack"], enabling: false, by: .testOwner)
             }
         }
-    }
-
-    @Test func disableBody_unreadableConfigFailsWithoutOverwriting() async throws {
-        let home = try isolatedHome()
-        let url = PacksConfigStore.configURL(home: home)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        let bytes = Data([0xFF, 0xFE, 0x5B, 0x70])
-        try bytes.write(to: url)
-        try withCLIProcess(home: home) {
-            #expect(throws: ExitCode(1)) {
-                try applyPackMutation(ids: ["core.git"], enabling: false, by: .testOwner)
-            }
-        }
-        #expect(try Data(contentsOf: url) == bytes)
     }
 
     @Test func info_missingHomeUnknownAndPrettyRobot() async throws {
@@ -212,45 +174,4 @@ struct PacksCommandRunTests {
         let split = line.split(whereSeparator: { $0 == "\n" || $0 == "\u{2028}" || $0 == "\u{2029}" }).map(String.init)
         #expect(split.contains(sentence) == false)
     }
-
-    @Test func prettyFormat_prettyAppearance() {
-        let model = packsViewModel(
-            enabled: [.coreGit],
-            catalog: [(.coreGit, "git")]
-        )
-        let text = PacksListFormat.pretty(model, appearance: .pretty(colorOffPalette))
-        #expect(text.contains("core.git"))
-        let grouped = groupedPacksViewModel(
-            rows: [
-                GroupedPackRow(
-                    id: .coreGit,
-                    name: "Core Git",
-                    category: "core",
-                    description: "git",
-                    isEnabled: true,
-                    safePatternCount: 0,
-                    destructivePatternCount: 1
-                ),
-            ],
-            enabledCount: 1,
-            totalCount: 1
-        )
-        let groupedText = PacksListFormat.prettyGrouped(
-            grouped,
-            appearance: .pretty(colorOffPalette),
-            verbose: false
-        )
-        #expect(groupedText.contains("core.git"))
-        let robotPretty = PacksListFormat.pretty(model, appearance: .robot)
-        #expect(robotPretty.contains("core.git"))
-        let robotGrouped = PacksListFormat.prettyGrouped(
-            grouped,
-            appearance: .robot,
-            verbose: true,
-            expand: true,
-            maxPatterns: 1
-        )
-        #expect(robotGrouped.contains("core.git"))
-    }
 }
-

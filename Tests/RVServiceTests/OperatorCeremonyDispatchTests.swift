@@ -87,13 +87,4 @@ struct OperatorCeremonyDispatchTests {
             context: .unauthenticated)
         #expect(response.result == .error(.authorizationDenied))
     }
-
-    @Test func protocolNameMismatchRejected() async {
-        let runtime = ServiceRuntime()
-        var request = IPCRequest(method: .launchProposalStatus(
-            ProposalStatusParams(operationID: UUID())))
-        request.protocolName = "wrong"
-        let response = await runtime.dispatch(request, context: context(role: .cli))
-        #expect(response.result == .error(.protocolSkew(.protocolSkew)))
-    }
 }

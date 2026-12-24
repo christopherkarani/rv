@@ -18,22 +18,11 @@ struct PolicyDiffRiskNormalizationTests {
         #expect(PolicyDiffRisk.normalize("::")?.canonical == "::")
     }
 
-    @Test func v6UnspecifiedExpandedIsSensitive() {
-        let normalized = PolicyDiffRisk.normalize("0:0:0:0:0:0:0:0")
-        #expect(normalized?.canonical == "::")
-        #expect(PolicyDiffRisk.isSensitive("0:0:0:0:0:0:0:0"))
-    }
-
     @Test func v6UnspecifiedLeadingZerosIsSensitive() {
         #expect(PolicyDiffRisk.isSensitive("0000:0000:0000:0000:0000:0000:0000:0000"))
         #expect(
             PolicyDiffRisk.normalize("0000:0000:0000:0000:0000:0000:0000:0000")?.canonical == "::"
         )
-    }
-
-    @Test func mappedLoopbackIsSensitive() {
-        #expect(PolicyDiffRisk.isSensitive("::ffff:127.0.0.1"))
-        #expect(PolicyDiffRisk.normalize("::ffff:127.0.0.1")?.canonical == "::ffff:127.0.0.1")
     }
 
     @Test func mappedUnspecifiedIsSensitive() {

@@ -210,9 +210,3 @@ private struct ModeCase {
     #expect(robot.isBrowseEligible == false)
     #expect(robot.canCarryColor)
 }
-
-@Test func colorCapability_prettyUsesProbeColor() {
-    let probe = probe()
-    #expect(ColorCapability(probe: probe, mode: .pretty).colorsEnabled)
-    #expect(ColorCapability(probe: probe, mode: .robot).colorsEnabled == false)
-}

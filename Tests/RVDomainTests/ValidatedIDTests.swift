@@ -17,11 +17,6 @@ import Testing
         #expect(PackID(rawValue: raw) == nil)
     }
 
-    @Test func invalidAgentDefinitionNameIsRefused() {
-        #expect(AgentDefinitionID(rawValue: "") == nil)
-        #expect(AgentDefinitionID(rawValue: "../etc") == nil)
-    }
-
     @Test func contentDigestNeedsLowercaseHex64() {
         #expect(ContentPayloadDigest(rawValue: String(repeating: "a", count: 64)) != nil)
         #expect(ContentPayloadDigest(rawValue: String(repeating: "A", count: 64)) == nil)

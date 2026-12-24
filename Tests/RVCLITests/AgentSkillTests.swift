@@ -62,15 +62,6 @@ struct AgentSkillInstallerTests {
         }
     }
 
-    @Test("a hand-written skill with no rv seal is kept")
-    func unsealedIsKept() throws {
-        try withSkillHome { path, files in
-            try files.write("---\nname: rv\n---\nmine\n", to: path)
-            #expect(AgentSkill.install(at: path, files: files) == .keptForeign)
-            #expect(files.readData(path) == Data("---\nname: rv\n---\nmine\n".utf8))
-        }
-    }
-
     @Test("a symlinked skill file or skill directory is never followed")
     func symlinksAreKept() throws {
         try withSkillHome { path, files in

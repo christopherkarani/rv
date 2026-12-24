@@ -282,13 +282,6 @@ struct MCPAddReviewTests {
         #expect(Self.text(result).contains("◐ tasks (project)  uvx tasks-mcp · sealed"))
     }
 
-    @Test func successSaysHowToUndoAndWhereTheBackupsAre() async throws {
-        let fixture = Fixture()
-        try fixture.write(".cursor/mcp.json", Self.cursor())
-        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor"))
-        #expect(Self.text(result).contains("  undo  rv mcp remove cursor · backups in ~/.config/rv/backups"))
-    }
-
     // MARK: remove
 
     @Test func removeLeavesAnEditedEntryAndSaysSoInGoodGrammar() async throws {

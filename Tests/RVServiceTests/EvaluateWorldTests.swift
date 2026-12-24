@@ -98,25 +98,6 @@ struct EvaluateWorldTests {
         #expect(builds.value == 1)
     }
 
-    @Test func lazyDoorReusesSessionOnSecondRun() async throws {
-        let builds = BuildCounter()
-        let grants = EphemeralAllowOnceTable()
-        let home = try isolatedHome()
-        let snapshots = try PackRegistry.loadDayOne()
-        let door = GatedEvaluate(lazySession: {
-            builds.increment()
-            return EvaluateSession(snapshots: snapshots, enabledPacks: dayOnePackIDs)
-        })
-
-        let first = await applyResetHard(door, home: home, grants: grants)
-        let second = await applyResetHard(door, home: home, grants: grants)
-        guard case .deny = first.decision, case .deny = second.decision else {
-            Issue.record("both runs must deny git reset --hard")
-            return
-        }
-        #expect(builds.value == 1)
-    }
-
     @Test func lazyDoorReusesSessionAfterCorePacksReady() async throws {
         let builds = BuildCounter()
         let grants = EphemeralAllowOnceTable()

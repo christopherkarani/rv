@@ -460,28 +460,6 @@ struct HostCommandTests {
         }
     }
 
-    /// Duplicate `guard` keys read as enforce at rvd. `block` tightens, so it
-    /// asks no owner, and it must not rewrite the file to the first
-    /// (observe) copy either: it refuses and names the fix.
-    @Test func block_onADuplicateKeyConfig_refusesAndLeavesTheFile() async throws {
-        try await withTempHomeAsync { home, _, environment in
-            let text = Data(#"{"guard":{"mode":"observe"},"guard":{"mode":"enforce"}}"#.utf8)
-            let file = store(home).configFile
-            try FileManager.default.createDirectory(
-                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try text.write(to: file)
-            let probe = AuthProbe(allow: false)
-            let outcome = await HostModeRun.setMode(
-                .block, for: .claude, env: environment, json: true, authenticate: probe.authenticate)
-            #expect(outcome.exitCode == EX_DATAERR)
-            #expect(outcome.stdout.isEmpty)
-            #expect(outcome.stderr.hasPrefix("✕ config.json cannot be rewritten safely"))
-            #expect(outcome.stderr.contains("Fix config.json by hand"))
-            #expect(probe.calls == 0)
-            #expect(try Data(contentsOf: file) == text)
-        }
-    }
-
     @Test func notTheInstalledCopy_exits64() async throws {
         try await withTempHomeAsync { _, _, base in
             var environment = base

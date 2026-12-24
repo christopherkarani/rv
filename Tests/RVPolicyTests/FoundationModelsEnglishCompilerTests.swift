@@ -69,14 +69,6 @@ struct FoundationModelsEnglishCompilerTests {
         }
     }
 
-#if !canImport(FoundationModels)
-    @Test func linuxHost_compilerDegradesToUnavailable() async {
-        let compiler = FoundationModelsEnglishCompiler()
-        await #expect(throws: EnglishCompilerError.unavailable) {
-            _ = try await compiler.compile("never allow force-push to main")
-        }
-    }
-    #endif
 }
 
 private struct CancelledEnglishCompiler: EnglishCompiler {

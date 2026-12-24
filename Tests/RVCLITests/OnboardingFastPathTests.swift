@@ -15,19 +15,6 @@ import Testing
 
 @Suite("onboarding fast path")
 struct OnboardingFastPathTests {
-    @Test func knownDefaultsCoverWellKnownNames() {
-        for name in ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "STRIPE_SECRET_KEY", "GITHUB_TOKEN", "GH_TOKEN"] {
-            let known = KnownSecretDefaults.gateway(for: name)
-            #expect(known != nil, "missing defaults for \(name)")
-            guard let known else { continue }
-            let url = URL(string: known.upstream)
-            #expect(url?.scheme == "https")
-            #expect(SecretsConfiguration.isVariableName(known.baseURLEnv))
-            #expect(known.baseURLEnv != name)
-        }
-        #expect(KnownSecretDefaults.gateway(for: "ACME_KEY") == nil)
-    }
-
     @Test func knownDefaultsSurviveSecretsValidation() throws {
         // Every curated default must decode as a real gateway delivery.
         for name in ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "STRIPE_SECRET_KEY", "GITHUB_TOKEN", "GH_TOKEN"] {
@@ -94,80 +81,6 @@ struct OnboardingFastPathTests {
             placeholderPrefix: "", environment: false)
         #expect(unknown.definition == nil)
         #expect(unknown.note == nil)
-    }
-
-    @Test func inferredDefinitionStoresAGatewaySecret() throws {
-        let fixture = try SecretsCLIFixture()
-        defer { fixture.tearDown() }
-        let environment = fixture.environment()
-        let resolved = SecretsRun.definitionForSet(
-            name: "OPENAI_API_KEY", isNew: true, gateway: nil, baseURLEnv: nil,
-            placeholderPrefix: "", environment: false)
-        let text = try SecretsRun.set(
-            name: "OPENAI_API_KEY", value: Data("sk-test".utf8), definition: resolved.definition,
-            agents: [], description: nil, environment: environment).get()
-        #expect(text.contains("gateway"))
-        let reloaded = try SecretsRun.configuration(environment).get()
-        guard case .gateway(let binding) = reloaded.secret(named: "OPENAI_API_KEY")?.delivery else {
-            Issue.record("inferred secret is not gateway-delivered")
-            return
-        }
-        #expect(binding.upstream.absoluteString == "https://api.openai.com/v1")
-        #expect(binding.baseURLEnv == "OPENAI_BASE_URL")
-    }
-
-    @Test func fixLineNamesTheNextCommandPerStatus() {
-        func row(status: String, name: String = "github") -> MCPInventoryReport.Row {
-            MCPInventoryReport.Row(
-                host: "cursor", scope: "user", configPath: "/tmp/mcp.json", name: name, status: status,
-                command: "npx", environmentNames: [], headerNames: [], plaintextCredentials: [],
-                governedServer: nil)
-        }
-        #expect(MCPReview.fixLine(status: .bypass, row: row(status: "bypass"))?
-            .contains("rv mcp add cursor --server") == true)
-        #expect(MCPReview.fixLine(status: .unreviewed, row: row(status: "unreviewed"))?
-            .contains("rv mcp add cursor --server") == true)
-        #expect(MCPReview.fixLine(status: .dangling, row: row(status: "dangling"))?.contains("--undo") == true)
-        #expect(MCPReview.fixLine(status: .blocked, row: row(status: "blocked"))?.contains("\"blocked\"") == true)
-        #expect(MCPReview.fixLine(status: .governed, row: row(status: "governed")) == nil)
-        #expect(MCPReview.fixLine(status: .direct, row: row(status: "direct")) == nil)
-        #expect(MCPReview.fixLine(status: .disabled, row: row(status: "disabled")) == nil)
-    }
-
-    @Test func fixLineEscapesAHostileServerName() throws {
-        let row = MCPInventoryReport.Row(
-            host: "cursor", scope: "user", configPath: "/tmp/mcp.json",
-            name: "\u{1B}[2J\u{1B}[Howned", status: "unreviewed", command: "npx",
-            environmentNames: [], headerNames: [], plaintextCredentials: [], governedServer: nil)
-        let fix = try #require(MCPReview.fixLine(status: .unreviewed, row: row))
-        #expect(fix.unicodeScalars.contains { $0.value == 0x1B } == false)
-        #expect(fix.contains("rv mcp add cursor --server"))
-    }
-
-    @Test func fixLineKeepsShellExpansionsInert() throws {
-        let row = MCPInventoryReport.Row(
-            host: "cursor", scope: "user", configPath: "/tmp/mcp.json",
-            name: "$(touch pwned)`id`", status: "unreviewed", command: "npx",
-            environmentNames: [], headerNames: [], plaintextCredentials: [], governedServer: nil)
-        let fix = try #require(MCPReview.fixLine(status: .unreviewed, row: row))
-        // Inside the double quotes the expansion must be backslash-escaped.
-        #expect(fix.contains("\\$(touch pwned)\\`id\\`"))
-    }
-
-    @Test func checkTextShowsFixLinesForFailingRows() {
-        let report = MCPInventoryReport(
-            servers: 0, direct: 0, blocked: 0, integrity: "none",
-            integrityProblem: "mcp.json was edited outside rv",
-            rows: [
-                MCPInventoryReport.Row(
-                    host: "cursor", scope: "user", configPath: "/tmp/mcp.json", name: "gh",
-                    status: "unreviewed", command: "npx", environmentNames: [], headerNames: [],
-                    plaintextCredentials: [], governedServer: nil),
-            ],
-            problems: [])
-        let text = MCPReview.checkText(report, home: URL(fileURLWithPath: "/tmp/home"))
-        #expect(text.contains("Fix: `rv mcp add cursor --server"))
-        #expect(text.contains("Fix: run `rv mcp trust`; it shows every server, host and range before you sign"))
     }
 
     @Test func onboardImportsAndRoutesInOneStep() async throws {

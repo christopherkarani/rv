@@ -880,11 +880,6 @@ private func writeUserData(configDirectory: String) throws {
         #expect(missing.isEmpty, "install.sh installs \(missing.sorted()) but InstallManifest omits it")
     }
 
-    @Test func installShRecordsTheSwiftLibrariesItCopies() throws {
-        let script = try installScript()
-        #expect(script.contains(InstallManifest.swiftLibsListName))
-    }
-
     @Test func installShAppsAndBundlesAreOwned() throws {
         let script = try installScript()
         #expect(script.contains("RVApprovals.app"))

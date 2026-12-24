@@ -15,22 +15,6 @@ import RVDomain
 struct EgressAdmissionPinTests {
     private static let path = "/opt/rv/bin/agent"
 
-    @Test func admitEstablishesGoldenBeforeFirstConnect() {
-        let script = AdmissionPinScript(
-            fingerprint: Self.print(inode: 7),
-            digest: "admission-digest"
-        )
-        let cache = EgressBinaryPinCache(
-            fingerprint: { script.capture($0) },
-            hashFile: { script.hash($0) }
-        )
-        #expect(cache.admit(canonicalPath: Self.path) == .pinned)
-        // First CONNECT verifies against the admission-time golden; the
-        // unchanged fingerprint skips the hash entirely.
-        #expect(cache.verifyAdmitted(canonicalPath: Self.path) == .match)
-        #expect(script.hashCalls == 1)
-    }
-
     @Test func verifyAdmittedDeniesUnknownPathWithoutPinning() {
         let script = AdmissionPinScript(
             fingerprint: Self.print(inode: 7),

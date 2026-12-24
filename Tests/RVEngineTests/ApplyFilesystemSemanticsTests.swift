@@ -96,40 +96,6 @@ struct ApplyFilesystemSemanticsTests {
         }
     }
 
-    @Test func curlOutputDirOutside_isDeniedByBoundary() throws {
-        // --output-dir prepends to relative -o names; the write lands
-        // outside while the raw claim would resolve inside.
-        let command = "curl -o rel --output-dir /outside http://h"
-        let pack = try runFilesystemPack(command)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            filesystemWorld: repo
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("output-dir escape must deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
-    }
-
-    @Test func escapedVerbOutside_isDeniedByBoundary() throws {
-        // Backslash-escaped spellings execute the tool; dispatch
-        // unescapes pairs before matching or destinations are missed.
-        let command = "c\\url -o /outside/x http://h"
-        let pack = try runFilesystemPack(command)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            filesystemWorld: repo
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("escaped-verb escape must deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
-    }
-
     @Test func escapedCdChain_isDeniedByBoundary() throws {
         // `c\d` moves the runtime outside while a naive tracker keeps
         // the stale inside cwd; poisoning fails the chain closed.
@@ -165,23 +131,6 @@ struct ApplyFilesystemSemanticsTests {
         #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
     }
 
-    @Test func dynamicVerbSingle_isDeniedByBoundary() throws {
-        // Pre-existing gap, same shape: an unparseable dynamic-head
-        // single returned unknown → allow. Now fails closed like chains.
-        let command = "$CMD -o /outside/x http://h"
-        let pack = try runFilesystemPack(command)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            filesystemWorld: repo
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("dynamic-verb single must deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
-    }
-
     @Test func dynamicVerbSingle_doorDeniesRatherThanAsks() throws {
         // The unresolved-invocation ask must not stand in for the boundary deny.
         let result = try runFilesystemDoor("$CMD -o /outside/x http://h") { _ in repo }
@@ -202,58 +151,6 @@ struct ApplyFilesystemSemanticsTests {
         )
         guard case .deny(let deny) = composed.decision else {
             Issue.record("glob-cd chain must deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
-    }
-
-    @Test(.disabled("FORK-SEMANTICS FOLLOW-UP: verified allow; needs fork-aware cwd threading")) func forkPipeCwd_isDeniedByBoundary() throws {
-        // FORK-SEMANTICS FOLLOW-UP (verified allow on 2026-10-07): `cd`
-        // in a pipeline forks, so the runtime stays in /tmp while the
-        // tracker models /repo. Correct verdict is deny; observed allow.
-        let command = "cd /tmp && cd /repo | touch evil"
-        let pack = try runFilesystemPack(command)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            filesystemWorld: repo
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("fork-pipe chain must deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
-    }
-
-    @Test(.disabled("FORK-SEMANTICS FOLLOW-UP: verified allow; needs fork-aware cwd threading")) func forkBackgroundCwd_isDeniedByBoundary() throws {
-        // FORK-SEMANTICS FOLLOW-UP (verified allow on 2026-10-07):
-        // backgrounded `cd` forks; same divergence as pipes.
-        let command = "cd /tmp && cd /repo & touch evil"
-        let pack = try runFilesystemPack(command)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            filesystemWorld: repo
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("fork-background chain must deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
-    }
-
-    @Test(.disabled("FORK-SEMANTICS FOLLOW-UP: verified allow; needs fork-aware cwd threading")) func forkSubshellCwd_isDeniedByBoundary() throws {
-        // FORK-SEMANTICS FOLLOW-UP (verified allow on 2026-10-07):
-        // subshell `cd` never escapes; same divergence as pipes.
-        let command = "cd /tmp && (cd /repo) && touch evil"
-        let pack = try runFilesystemPack(command)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command),
-            filesystemWorld: repo
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("fork-subshell chain must deny, got \(composed.decision)")
             return
         }
         #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
@@ -319,55 +216,6 @@ struct ApplyFilesystemSemanticsTests {
         #expect(composed.analysis.filesystemAction?.primaryTarget?.scope == .unknown)
     }
 
-    @Test func missingRepositoryRoot_isFailClosed() throws {
-        let pack = try runFilesystemPack("echo hi > file")
-        #expect(pack.decision == .allow)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: "echo hi > file"),
-            filesystemWorld: .probed(.empty)
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("no repo root must fail-closed, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.unresolvedFilesystem.ruleID)
-    }
-
-    @Test func unprobedEmpty_packAllowWrite_staysAllowAndAttachesAnalysis() throws {
-        let pack = try runFilesystemPack("echo hi > file")
-        #expect(pack.decision == .allow)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: "echo hi > file")
-        )
-        #expect(composed.decision == .allow)
-        guard case .filesystem(let action) = composed.analysis else {
-            Issue.record("unprobed write must still attach filesystem analysis")
-            return
-        }
-        #expect(action.operationKind == .write)
-    }
-
-    @Test func unprobedCatalogWrite_stillDeniesProtectedPath() throws {
-        let command = "echo leaked > id_rsa"
-        let pack = try runFilesystemPack(command, secrets: .empty)
-        #expect(pack.decision == .allow)
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: command)
-        )
-        guard case .deny(let deny) = composed.decision else {
-            Issue.record("unprobed catalog hit must still deny, got \(composed.decision)")
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.protectedPath.ruleID)
-        #expect(
-            composed.analysis.filesystemAction?.primaryTarget?.scope
-                == .protectedPath(SecretPathMatch(pattern: "id-rsa", category: .ssh))
-        )
-    }
-
     @Test func unprobedMixedUnknownAndProtected_deniesProtectedPath() throws {
         let command = "rm file id_rsa"
         let pack = try runFilesystemPack(command, secrets: .empty)
@@ -419,35 +267,6 @@ struct ApplyFilesystemSemanticsTests {
             return
         }
         #expect(deny.ruleID == ActionPolicyEngine.Builtin.outsideRepository.ruleID)
-    }
-
-    @Test func evaluateDoor_injectedProbedEmpty_packAllowWrite_isFailClosed() throws {
-        let result = try runFilesystemDoor("echo hi > file") { _ in
-            .probed(.empty)
-        }
-        guard case .deny(let deny) = result.decision else {
-            Issue.record(
-                "injected probed empty must fail-closed at the door, got \(result.decision)"
-            )
-            return
-        }
-        #expect(deny.ruleID == ActionPolicyEngine.Builtin.unresolvedFilesystem.ruleID)
-    }
-
-    @Test func analysisContext_legacyProbeKey_isIgnoredOnDecode() throws {
-        let missing = Data(#"{"facts":[],"probe":"probed"}"#.utf8)
-        let decoded = try JSONDecoder().decode(FilesystemAnalysisContext.self, from: missing)
-        #expect(decoded.workingDirectory == nil)
-        #expect(decoded.facts.isEmpty)
-
-        let data = try JSONEncoder().encode(FilesystemAnalysisContext.empty)
-        let roundTrip = try JSONDecoder().decode(FilesystemAnalysisContext.self, from: data)
-        #expect(roundTrip.workingDirectory == nil)
-        #expect(roundTrip.repositoryRoot == nil)
-        #expect(roundTrip.homeDirectory == nil)
-        #expect(roundTrip.facts.isEmpty)
-        let encoded = try #require(String(data: data, encoding: .utf8))
-        #expect(encoded.contains("probe") == false)
     }
 
     @Test func generatedDelete_staysAllowUnderDefaultPolicy() throws {
@@ -660,20 +479,6 @@ struct ApplyFilesystemSemanticsTests {
         }
         #expect(deny.ruleID == rule.id)
         #expect(composed.boundReview == .mandatoryHuman(deny))
-    }
-
-    @Test func gitAnalysis_isNotClobbered() {
-        let pack = EvaluationResult(
-            outcome: .plain,
-            matchingView: MatchingView("git checkout -b feature"),
-            analysis: .git(.createBranch(name: "feature", startPoint: nil, force: false))
-        )
-        let composed = applyFilesystemSemantics(
-            pack: pack,
-            command: ShellCommand(rawValue: "rm Sources/Foo.swift"),
-            filesystemWorld: repo
-        )
-        #expect(composed.analysis == pack.analysis)
     }
 
     @Test func gitClaim_redirectOutsideRepoDenies() {

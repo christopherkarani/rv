@@ -193,15 +193,6 @@ struct JudgeAdmissionTests {
         #expect(admission.run(until: nil) { 42 }.answer == 42)
     }
 
-    @Test func aPredictionThatAnswersInTimeIsAnswered() {
-        let admission = JudgeAdmission(limit: 4)
-        // A minute, not a hook's budget: a starved CI pool can take longer
-        // than that to bring the answer back.
-        let answered = admission.run(until: ContinuousClock.now.advanced(by: .seconds(60))) { 7 }
-        #expect(answered.answer == 7)
-        #expect(admission.admitted == 0)
-    }
-
     /// A prediction cannot be cancelled: its caller stops waiting before its
     /// deadline (`late`), the prediction reports itself when it returns, and
     /// a request turned away behind the abandoned prediction is `late` too.

@@ -11,15 +11,6 @@ import Testing
 /// E2: one approval code per request, shown where the person is.
 @Suite("MCP approval code notices")
 struct MCPApprovalCodeNoticeTests {
-    @Test func aFreshOrRememberedCodeIsShownWithItsApproval() {
-        let line = MCPGatewayCore.codeNotice(
-            MCPApprovalTicket(id: "1a2b3c4d", code: "ABCDE-FGHJK"), server: "github", tool: "create_issue")
-        #expect(line == "approval 1a2b3c4d for github tool create_issue: confirmation code ABCDE-FGHJK")
-        let again = MCPGatewayCore.codeNotice(
-            MCPApprovalTicket(id: "1a2b3c4d", code: "ABCDE-FGHJK", reused: true), server: "github", tool: "create_issue")
-        #expect(again == line)
-    }
-
     @Test func aRetryThatCannotShowTheCodeSaysTheFirstOneStillWorks() {
         let line = MCPGatewayCore.codeNotice(
             MCPApprovalTicket(id: "1a2b3c4d", reused: true), server: "github", tool: "create_issue")

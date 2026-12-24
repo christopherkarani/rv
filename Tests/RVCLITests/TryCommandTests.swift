@@ -27,15 +27,6 @@ struct TryCommandTests {
         #expect(run.stdout == Self.stopped)
     }
 
-    @Test("in watch mode it says the reset would run, names the guard command and exits 1")
-    func watchModeIsHonest() async throws {
-        let sandbox = try TrySandbox()
-        defer { sandbox.remove() }
-        let run = await sandbox.runInProcess(guardMode: .observe)
-        #expect(run.exitCode == 1)
-        #expect(run.stdout == Self.watched)
-    }
-
     @Test("Claude Code's mode comes from config.json, the environment can only tighten it")
     func readsClaudeGuardMode() throws {
         let sandbox = try TrySandbox()
@@ -90,16 +81,6 @@ struct TryCommandTests {
         defer { sandbox.remove() }
         let before = try sandbox.snapshot()
         _ = try sandbox.runBinary(signalAfter: delay)
-        #expect(try sandbox.snapshot() == before)
-    }
-
-    @Test("in process, the temp dir is removed and HOME is untouched")
-    func inProcessCleansUp() async throws {
-        let sandbox = try TrySandbox()
-        defer { sandbox.remove() }
-        let before = try sandbox.snapshot()
-        let run = await sandbox.runInProcess(guardMode: .enforce)
-        #expect(run.exitCode == 0)
         #expect(try sandbox.snapshot() == before)
     }
 

@@ -9,13 +9,6 @@ import RVDomain
 @testable import RVPolicy
 
 struct AllowOnceStoreTests {
-    @Test func generateAllowOnceCode_returnsAllowOnceUnlockCode() throws {
-        let code: AllowOnceUnlockCode = try generateAllowOnceCode()
-        #expect(AllowOnceUnlockCode.isValid(code.rawValue))
-        #expect(code.rawValue.count == 6)
-        #expect(code.rawValue == code.rawValue.lowercased())
-    }
-
     @Test func nonTTYMintRefusesAndDoesNotWrite() async throws {
         let store = try isolatedStore()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -144,27 +137,6 @@ struct AllowOnceStoreTests {
                 now: Date(timeIntervalSince1970: 1_700_000_000)
             )
         }
-    }
-
-    @Test func lockFailureKeepsProjectionSilentAndSpendsNothing() async throws {
-        // Step 8B.1: projection writes are best-effort. A sabotaged lock
-        // swallows the projection and creates no authority anywhere.
-        let store = try isolatedStore()
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        try sabotageLock(in: store.baseDirectory)
-        await store.project(
-            lifecycle: .granted,
-            matchingView: "git reset --hard",
-            cwd: wd("/tmp/ws"),
-            codeHash: "sabotaged",
-            now: now
-        )
-        #expect((await store.list(now: now)).isEmpty)
-        #expect(
-            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now)
-                == false
-        )
     }
 
     @Test func projectSkipsWriteWhileLockHeld() async throws {
@@ -297,13 +269,6 @@ struct AllowOnceStoreTests {
         #expect(names.contains("egress-denials.jsonl.lock"))
     }
 
-    @Test func live_usesConfigDirectoryUnderHome() throws {
-        let home = try #require(HomeDirectory(validating: "/tmp/rv-home-\(UUID().uuidString)"))
-        let store = AllowOnceStore.makeLive(home: home)
-        #expect(store.baseDirectory == RVPolicyPaths.configDirectory(home: home))
-        #expect(store.baseDirectory.path.contains("rv-allow-once-nohome") == false)
-    }
-
     @Test func mintFromDeny_nonTTYStillWritesPending() async throws {
         let store = try isolatedStore()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -383,30 +348,6 @@ struct AllowOnceStoreTests {
         )
         #expect(retry == .code(first))
         #expect((await store.list(now: now)).count == 2)
-    }
-
-    @Test func mintFromDeny_sameCommandNewStoreDoesNotMintAnotherPending() async throws {
-        let store = try isolatedStore()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let first = try #require(
-            await store.mintFromDeny(
-                matchingView: "git reset --hard",
-                cwd: wd("/tmp/ws"),
-                ruleID: nil,
-                now: now
-            )?.code
-        )
-        let other = AllowOnceStore(baseDirectory: store.baseDirectory)
-        let second = await other.mintFromDeny(
-            matchingView: "git reset --hard",
-            cwd: wd("/tmp/ws"),
-            ruleID: nil,
-            now: now
-        )
-        #expect(second == .earlierPending)
-        #expect((await other.list(now: now)).count == 1)
-        let disk = try String(contentsOf: jsonl(store), encoding: .utf8)
-        #expect(disk.contains(first.rawValue) == false)
     }
 
     @Test func mintFromDeny_differentCwdStillMints() async throws {

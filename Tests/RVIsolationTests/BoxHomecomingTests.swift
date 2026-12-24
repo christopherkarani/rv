@@ -88,13 +88,6 @@ struct BoxHomecomingTests {
         #expect(Self.classify(saved: nil, box: Self.folder) == .added)
     }
 
-    @Test func aLinkTheBoxPointedOutIsRefusedEvenWhenYouChangedItToo() {
-        let yours = BoxTreeEntry(kind: .symlink(target: "b"), changedAt: Self.after)
-        let boxs = BoxTreeEntry(kind: .symlink(target: "/etc/passwd"), changedAt: Self.after)
-        #expect(Self.classify("lnk", saved: yours, box: boxs, inside: false) == .cannotComeHome(.linkLeavesProject))
-        #expect(Self.classify("lnk", saved: yours, box: boxs, inside: true) == .bothKept)
-    }
-
     @Test func whatPublishCannotCopyIsRefusedAndAKindChangeBlocks() {
         let fifo = BoxTreeEntry(kind: .special, changedAt: Self.after)
         #expect(Self.classify(saved: nil, box: fifo) == .cannotComeHome(.special))

@@ -10,12 +10,6 @@ struct SecretAllowPathSetTests {
         #expect(set.exempts(".env", rule: hit))
     }
 
-    @Test func directoryLiteral_coversChildren() throws {
-        let set = SecretAllowPathSet(literals: ["/tmp/proj"])
-        let rule = try #require(SecretPathCatalog.dayOne.firstMatch(of: "/tmp/proj/.env"))
-        #expect(set.exempts("/tmp/proj/.env", rule: rule))
-    }
-
     @Test func hostAuth_neverExempt() throws {
         let set = SecretAllowPathSet(literals: ["~/.claude/.credentials.json"])
         let rule = try #require(

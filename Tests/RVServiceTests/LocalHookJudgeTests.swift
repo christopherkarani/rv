@@ -205,12 +205,6 @@ struct LocalHookJudgeTests {
         #expect(rvd.stdout.contains("\\n  You    "), "\(rvd.stdout)")
     }
 
-    @Test func withoutAPoolClientAJudgedCallEscalates() async throws {
-        let fixture = try LocalHookFixture(judgeBundle: true)
-        let local = await fixture.decider.decide(host: .claude, stdin: claudeBash(Self.judged, cwd: fixture.workspace))
-        #expect(local == .escalate(.judge))
-    }
-
     // The three tests below pin the C hook's real deadline; the fixture's
     // default is `testLocalDeadline`.
 

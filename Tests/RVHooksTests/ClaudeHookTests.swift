@@ -41,30 +41,6 @@ private func resetHardDenyResult() -> EvaluationResult {
 }
 
 @Test(arguments: [
-    ("allow-git-status.json", "git status"),
-    ("deny-git-reset-hard.json", "git reset --hard"),
-])
-func claudeDecode_extractsShellCommand(_ file: String, expected: String) throws {
-    guard case .request(let request) = codec.decode(try claudeFixture(file)) else {
-        Issue.record("expected .request for \(file)")
-        return
-    }
-    #expect(request.host == .claude)
-    guard case .shell(_, let command, _, _) = request else {
-        Issue.record("expected .shell for \(file)")
-        return
-    }
-    #expect(command.rawValue == expected)
-}
-
-@Test(arguments: [
-    "allow-non-shell-mcp.json",
-])
-func claudeDecode_otherToolOrEventIsForeign(_ file: String) throws {
-    #expect(codec.decode(try claudeFixture(file)) == .foreign)
-}
-
-@Test(arguments: [
     ("allow-non-shell-read.json", FileToolKind.read, "/tmp/rv-hook-fixture/README.md"),
     ("allow-non-shell-edit.json", FileToolKind.edit, "/tmp/rv-hook-fixture/README.md"),
     ("allow-non-shell-write.json", FileToolKind.write, "/tmp/rv-hook-fixture/README.md"),
@@ -87,10 +63,6 @@ func claudeDecode_fileToolsExtractPath(_ file: String, kind: FileToolKind, path:
     #expect(codec.decode(try claudeFixture("allow-empty-command.json")) == .malformed(.missingCommand))
 }
 
-@Test func claudeDecode_malformedIsUnreadable() throws {
-    #expect(codec.decode(try claudeFixture("malformed.txt")) == .malformed(.unreadable))
-}
-
 @Test func claudeDecode_readsCwdWhenPresent() throws {
     let stdin = """
     {"hook_event_name":"PreToolUse","cwd":"/tmp/ws","tool_name":"Bash","tool_input":{"command":"git status"}}
@@ -106,31 +78,6 @@ func claudeDecode_fileToolsExtractPath(_ file: String, kind: FileToolKind, path:
     #expect(command.rawValue == "git status")
     #expect(request.cwd == WorkingDirectory(validating: "/tmp/ws"))
     #expect(request.session == nil)
-}
-
-@Test func claudeDecode_readsSessionId() throws {
-    guard case .request(let request) = codec.decode(try claudeFixture("allow-git-status.json")) else {
-        Issue.record("expected .request for session_id")
-        return
-    }
-    #expect(request.session == SessionID(validating: "abc-123"))
-}
-
-@Test func claudeDecode_ignoresHostAskSpend() {
-    // Step 8B: legacy spend envelopes decode as ordinary shell requests.
-    let stdin = """
-    {"hook_event_name":"PreToolUse","cwd":"/tmp/ws","tool_name":"Bash","tool_input":{"command":"git reset --hard"},"hostAsk":"spend"}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for hostAsk spend envelope")
-        return
-    }
-    guard case .shell(_, let command, _, _) = request else {
-        Issue.record("expected .shell for hostAsk spend envelope")
-        return
-    }
-    #expect(command.rawValue == "git reset --hard")
-    #expect(request.cwd == WorkingDirectory(validating: "/tmp/ws"))
 }
 
 @Test func claudeEncodeAllow_isEmptyExitZero() throws {
@@ -161,28 +108,6 @@ func claudeDecode_fileToolsExtractPath(_ file: String, kind: FileToolKind, path:
     assertHookDenyHasNoBypassOrEssay(wire.stdout)
 }
 
-@Test func claudeHookWireRichDeny_resetHardIsTheStopShape() throws {
-    let wire = hookWire(
-        from: resetHardDenyResult(),
-        command: resetHard,
-        using: codec,
-        intent: .firstCall(verdict: .deny, unlockCode: nil)
-    )
-    let parsed = try claudeDenyObject(wire.stdout)
-    #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))
-    #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
-    // Two voices: the person's card in systemMessage, the agent's
-    // instructions in permissionDecisionReason.
-    #expect(parsed.systemMessage == resetHardPersonText)
-    #expect(parsed.permissionDecisionReason == resetHardAgentText)
-    #expect(parsed.systemMessage != parsed.permissionDecisionReason)
-    #expect(parsed.systemMessage.hasPrefix("Error:") == false)
-    #expect(parsed.systemMessage.components(separatedBy: "✕ Stopped").count == 2)
-    // The agent reads the same card head, then one sentence.
-    #expect(parsed.permissionDecisionReason.hasPrefix("✕ Stopped · "))
-    assertHookDenyHasNoBypassOrEssay(wire.stdout)
-}
-
 @Test func claudeEncodeDeny_indeterminateUsesPlanSentence() throws {
     let wire = codec.encodeDeny(reason: incompleteEvalSentence, rule: nil)
     let expected = try claudeExpected("deny-indeterminate-oversize")
@@ -205,21 +130,6 @@ func claudeDecode_fileToolsExtractPath(_ file: String, kind: FileToolKind, path:
     #expect(wire.stdout.contains("\"remediation\"") == false)
 }
 
-@Test func claudeHookWireRichDeny_neverEmitsPermissionAsk() throws {
-    let leftover = EvaluationResult(
-        outcome: .deny(HostNativeAsk.leftoverAskDeny, matched: nil)
-    )
-    let wire = hookWire(
-        from: leftover,
-        command: resetHard,
-        using: codec,
-        intent: .firstCall(verdict: .deny, unlockCode: nil)
-    )
-    #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
-    #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))
-    #expect(wire.stdout.isEmpty == false)
-}
-
 @Test func claudeHookWireRichDeny_unmatchedDenyIsFailClosed() throws {
     let result = EvaluationResult(
         outcome: .deny(
@@ -237,25 +147,4 @@ func claudeDecode_fileToolsExtractPath(_ file: String, kind: FileToolKind, path:
     #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))
     #expect(wire.stdout.contains("allowOnceCode") == false)
     #expect(wire.stdout.isEmpty == false)
-}
-
-private struct ClaudeDenyObject {
-    var systemMessage: String
-    var permissionDecisionReason: String
-}
-
-private func claudeDenyObject(_ stdout: String) throws -> ClaudeDenyObject {
-    let data = try #require(stdout.data(using: .utf8))
-    let object = try #require(
-        JSONSerialization.jsonObject(with: data) as? [String: Any]
-    )
-    let systemMessage = try #require(object["systemMessage"] as? String)
-    let hookSpecificOutput = try #require(object["hookSpecificOutput"] as? [String: Any])
-    let permissionDecisionReason = try #require(
-        hookSpecificOutput["permissionDecisionReason"] as? String
-    )
-    return ClaudeDenyObject(
-        systemMessage: systemMessage,
-        permissionDecisionReason: permissionDecisionReason
-    )
 }

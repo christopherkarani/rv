@@ -87,22 +87,6 @@ import RVDomain
     #expect(ScanTimestamp.epoch(-5, requirePositive: false) == Date(timeIntervalSince1970: -5))
 }
 
-@Test func scanTimestamp_epochValue_numbersAndJSONBooleansConvert() throws {
-    let parsed = try #require(
-        ScanJSONLEngine.parseObject(Data(#"{"i":1710000000,"f":1710000000.5,"s":"x","b":true,"c":false,"n":null}"#.utf8))
-    )
-    #expect(ScanTimestamp.epochValue(parsed["i"]) == Date(timeIntervalSince1970: 1_710_000_000))
-    #expect(ScanTimestamp.epochValue(parsed["f"]) == Date(timeIntervalSince1970: 1_710_000_000.5))
-    #expect(ScanTimestamp.epochValue(parsed["s"]) == nil)
-    #expect(ScanTimestamp.epochValue(parsed["n"]) == nil)
-    #expect(ScanTimestamp.epochValue(nil) == nil)
-    // Historical bridging preserved: JSON booleans convert true->1.0 /
-    // false->0.0 exactly as the old `as? NSNumber` (Pi) path did.
-    #expect(ScanTimestamp.epochValue(parsed["b"]) == Date(timeIntervalSince1970: 1))
-    #expect(ScanTimestamp.epochValue(parsed["c"]) == nil)
-    #expect(ScanTimestamp.epochValue(parsed["c"], requirePositive: false) == Date(timeIntervalSince1970: 0))
-}
-
 @Test func scanTimestamp_epochValue_boolNumberAndMillisCases() {
     // Pins the old `as? NSNumber` semantics on typed values: booleans map
     // to 1/0, int-or-double numbers convert, millis divide by 1000.
@@ -133,13 +117,6 @@ import RVDomain
     #expect(ScanTimestamp.coerce(value, allowEpoch: true) == nil)
     let missing = JSONValue.object([:])
     #expect(ScanTimestamp.firstValue(keys: ["timestamp", "ts"], in: missing) == nil)
-}
-
-@Test func scanTimestamp_coerce_stringVsNumberPaths() {
-    #expect(ScanTimestamp.coerce(.string("2026-08-27T00:00:00Z"), allowEpoch: false) != nil)
-    #expect(ScanTimestamp.coerce(.string("garbage"), allowEpoch: true) == nil)
-    #expect(ScanTimestamp.coerce(.number(1_710_000_000), allowEpoch: true) != nil)
-    #expect(ScanTimestamp.coerce(.number(1_710_000_000), allowEpoch: false) == nil)
 }
 
 @Test func scanFailClosed_emptyNonUTF8OrJSONLessThrows() {

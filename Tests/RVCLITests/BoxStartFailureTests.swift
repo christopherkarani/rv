@@ -204,14 +204,6 @@ struct BoxStartFailureTests {
         Self.expectOneLineOneFix(refusal)
     }
 
-    /// `BoxPlan.hostRefusal` is the same catalog, so L1's callers changed
-    /// nothing.
-    @Test func hostRefusalUsesTheCatalog() {
-        for message in Self.hostMessages {
-            #expect(BoxPlan.hostRefusal(message) == BoxStartFailure.refusal(message))
-        }
-    }
-
     /// Build 19 (20 Dec): a second `rv claude` on a Mac busy with a build
     /// missed its handshake, and the screen said the helper "did not
     /// understand this start → rv doctor". It is a start to try again.

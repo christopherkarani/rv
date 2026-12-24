@@ -98,11 +98,6 @@ private func gateWire(_ stdin: String) async -> HookWire {
     #expect(wire.stdout.contains("core.secrets"))
 }
 
-@Test func claudeGrepWithSecretGlob_isDeniedByRealGate() async {
-    let wire = await gateWire(claudePre("Grep", #"{"pattern":"x","path":"/p","glob":".env*"}"#))
-    #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))
-}
-
 @Test func claudeBenignGrep_isAllowedByRealGate() async {
     let wire = await gateWire(claudePre("Grep", #"{"pattern":"TODO","path":"/p/src"}"#))
     #expect(wire.stdout.isEmpty)

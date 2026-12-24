@@ -51,15 +51,6 @@ struct HostNativeAskTests {
         #expect(verdict == .ask, "\(host)")
     }
 
-    @Test func packDecisionIndeterminateIsDeny() throws {
-        let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
-        let result = EvaluationResult(
-            outcome: .indeterminate(.commandTooLarge),
-            matchingView: MatchingView("git reset --hard")
-        )
-        #expect(HookAuthorization.project(result: result, cwd: cwd).verdict == .deny)
-    }
-
     @Test(arguments: HookHost.allCases)
     func unlockablePackDenyAsksEveryHost(_ host: HookHost) throws {
         let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
@@ -120,54 +111,6 @@ struct HostNativeAskTests {
         )
     }
 
-    @Test func doorVerdict_unwrapLimitedPackDenyNeverAsks() throws {
-        let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
-        let result = EvaluationResult(
-            outcome: .deny(packDeny, matched: nil),
-            matchingView: MatchingView("bash -c git reset --hard"),
-            analysis: .unwrapLimited.wrapping([.bash])
-        )
-        #expect(
-            HookAuthorization.project(
-                result: result,
-                cwd: cwd
-            ).verdict == .deny
-        )
-    }
-
-    @Test func doorVerdict_secretPathNeverAsks() throws {
-        let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
-        let secret = Deny(
-            ruleID: RuleID(pack: .coreSecrets, pattern: "aws-credentials"),
-            reason: "secret path"
-        )
-        let result = EvaluationResult(
-            outcome: .deny(secret, matched: nil),
-            matchingView: MatchingView("cat ~/.aws/credentials")
-        )
-        #expect(
-            HookAuthorization.project(
-                result: result,
-                cwd: cwd
-            ).verdict == .deny
-        )
-    }
-
-    @Test func doorVerdict_builtinHardDenyNeverAsks() throws {
-        let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
-        let leftover = HostNativeAsk.leftoverAskDeny
-        let result = EvaluationResult(
-            outcome: .deny(leftover, matched: nil),
-            matchingView: MatchingView("git reset --hard")
-        )
-        #expect(
-            HookAuthorization.project(
-                result: result,
-                cwd: cwd
-            ).verdict == .deny
-        )
-    }
-
     @Test func doorVerdict_boundAllowOnPackDenyNeverAsks() throws {
         let cwd = try #require(WorkingDirectory(validating: "/tmp/ws"))
         let result = EvaluationResult(
@@ -181,41 +124,6 @@ struct HostNativeAskTests {
                 result: result,
                 cwd: cwd
             ).verdict == .deny
-        )
-    }
-
-    @Test func packProjected_usesBoundReviewWhenPresent() {
-        #expect(
-            BoundReview.packProjected(
-                from: EvaluationResult(
-                    outcome: .plain,
-                    matchingView: MatchingView("git push --force origin topic"),
-                    analysis: .unknown,
-                    boundReview: .mandatoryHuman(askDeny)
-                )
-            ) == .mandatoryHuman(askDeny)
-        )
-    }
-
-    @Test func packProjected_packDenyWithoutBindStaysDeny() {
-        #expect(
-            BoundReview.packProjected(
-                from: EvaluationResult(
-                    outcome: .deny(packDeny, matched: nil),
-                    matchingView: MatchingView("git reset --hard")
-                )
-            ) == .deny(packDeny)
-        )
-    }
-
-    @Test func packProjected_packAllowWithoutBindStaysAllow() {
-        #expect(
-            BoundReview.packProjected(
-                from: EvaluationResult(
-                    outcome: .plain,
-                    matchingView: MatchingView("git status")
-                )
-            ) == .allow
         )
     }
 

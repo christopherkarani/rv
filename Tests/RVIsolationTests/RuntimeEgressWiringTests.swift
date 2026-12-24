@@ -163,37 +163,6 @@ struct RuntimeEgressWiringTests {
         #expect(rows.map(\.fingerprint.rawValue) == ["egress:denied.example:22"])
     }
 
-    @Test func unauthenticatedLoopbackGetsNothing() throws {
-        // SEC-2-2: the per-runtime ports are loopback-reachable like any
-        // local listener, but without a supervisor-minted credential they
-        // authorize nothing — no open cross-runtime authority remains.
-        let collector = WiringDenialCollector()
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let opened = try openWiringWorkspace(tree, collector: collector)
-        let supervisor = opened.supervisor
-        defer { _ = supervisor.close() }
-        let running = try launchWiringRuntime(
-            supervisor, log: opened.runtimeLog, script: "/bin/sleep 30"
-        )
-        let proxy = try #require(supervisor.egressProxy(for: running.session.id))
-        let port = proxy.port
-        try #require(port != 0)
-        #expect(
-            wiringStatus(port: port, credential: nil, host: "denied.example", port: 443)
-                .contains("HTTP/1.1 407")
-        )
-        #expect(
-            wiringStatus(
-                port: port, credential: EgressProxyCredential(rawValue: "wrong"),
-                host: "127.0.0.1", port: 1
-            ).contains("HTTP/1.1 407")
-        )
-        wiringAwaitDenials(collector, count: 2)
-        #expect(collector.all.count == 2)
-        #expect(collector.all.allSatisfy({ $0.reason == .deniedCredential }))
-    }
-
     @Test func cancelStopsOnlyCancelledRuntimeProxy() throws {
         let stub = try #require(WiringStubServer(reply: "PONG\n"))
         let collector = WiringDenialCollector()

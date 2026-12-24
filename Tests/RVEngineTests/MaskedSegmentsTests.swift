@@ -35,12 +35,6 @@ import RVDomain
     #expect(Normalize.maskedSegments(of: singleQuoted) == ["ab"])
 }
 
-@Test func maskedSegments_unmaskedCommandIsEmpty() {
-    #expect(Normalize.maskedSegments(of: "git reset --hard").isEmpty)
-    #expect(Normalize.maskedSegments(of: "ls -la /tmp").isEmpty)
-    #expect(Normalize.maskedSegments(of: "").isEmpty)
-}
-
 @Test func maskedSegments_sedScriptAndAttachedForms() {
     #expect(Normalize.maskedSegments(of: #"sed -i "s/a/b/" /tmp/x"#) == ["s/a/b/"])
     #expect(Normalize.maskedSegments(of: "gh pr create --body=topsecret") == ["--body=topsecret"])

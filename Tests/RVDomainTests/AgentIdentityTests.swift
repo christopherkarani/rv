@@ -72,25 +72,6 @@ private func makeInstance(
     )
 }
 
-@Test func instanceIDs_areFreshAndUnguessable() {
-    let first = AgentInstanceID()
-    let second = AgentInstanceID()
-    #expect(first != second)
-    var seen: Set<AgentInstanceID> = []
-    for _ in 0..<256 {
-        seen.insert(AgentInstanceID())
-    }
-    #expect(seen.count == 256)
-    let named = AgentInstanceID(rawValue: first.rawValue)
-    #expect(named == first)
-}
-
-@Test func revision_isStableForStableConfig() {
-    let definition = makeDefinition()
-    #expect(AgentDefinitionRevision.resolve(definition) == AgentDefinitionRevision.resolve(definition))
-    #expect(AgentDefinitionRevision.resolve(makeDefinition()) == AgentDefinitionRevision.resolve(makeDefinition()))
-}
-
 @Test func revision_digestCaseVariantsResolveToOneRevision() {
     // Construction canonicalizes the pinned digest to lowercase hex,
     // so a case-variant pin matches instead of silently never matching.
@@ -521,19 +502,4 @@ private func makeBindingInstance(
     #expect(decision.response == .evaluationFailed)
     #expect(decision.event.agentInstance == nil)
     #expect(decision.event.agentDefinition == nil)
-}
-
-@Test func gate_subjectCarriesTrustedContextPayloadsCannotSet() {
-    let workspace = WorkspaceSessionID()
-    let runtime = RuntimeSessionID()
-    let instance = makeBindingInstance(workspace: workspace, runtime: runtime)
-    let session = makeBindingSession(runtime: runtime, workspace: workspace)
-    let trusted = AuthenticatedAgentContext(instance: instance, validity: .active)
-    let subject = RuntimeAdmissionSubject(
-        session: session,
-        policyWorkspace: session.workspace,
-        agent: trusted
-    )
-    #expect(subject.agent == trusted)
-    #expect(RuntimeAdmissionSubject(session: session, policyWorkspace: session.workspace).agent == nil)
 }

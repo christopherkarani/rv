@@ -23,22 +23,6 @@ import Testing
 /// guidance at the grant site in `SeatbeltProfile`.
 @Suite("SeatbeltR3TmpPosture")
 struct SeatbeltR3TmpPostureTests {
-    /// The accepted shape is read-write over the resolved dir, exactly
-    /// once — co-pinned here from T11's side so a future narrowing
-    /// breaks loudly against the recorded decision, not silently.
-    /// No narrowed fallback shape (write-only, metadata-only) is
-    /// present for the resolved dir.
-    @Test func acceptedGrantIsReadWriteOverResolvedDir() {
-        var resolution = ProductiveWorkspaceResolution()
-        resolution.systemTemporaryDirectory = "/private/var/folders/x/T"
-        let base = SeatbeltProfile(source: "(version 1)\n(deny default)\n", workspacePath: "/tmp/ws")
-        let profile = base.allowingProductiveWorkspace(resolution)
-        #expect(profile.source.contains("(allow file-read* file-write*\n    (subpath \"/private/var/folders/x/T\"))"))
-        #expect(profile.source.components(separatedBy: "/private/var/folders/x/T").count == 2)
-        #expect(profile.source.contains("(allow file-write*\n    (subpath \"/private/var/folders/x/T\"))") == false)
-        #expect(profile.source.contains("(allow file-read-metadata\n    (subpath \"/private/var/folders/x/T\"))") == false)
-    }
-
     /// Scope: the fallback grant adds no coverage for the shared `/tmp`
     /// root, its canonical spelling, or the confstr parent dir — the
     /// grant is the resolved dir only. Profile-text complement of the

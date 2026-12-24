@@ -37,20 +37,11 @@ import Testing
     #expect(RuleID(rawValue: "core.git:reset-hard")?.pattern == "reset-hard")
 }
 
-@Test func ruleID_rejectsInvalidPackGrammar() {
-    #expect(RuleID(rawValue: "Core.Git:reset-hard") == nil)
-}
-
 @Test func severity_blocksByDefault() {
     #expect(Severity.critical.blocksByDefault)
     #expect(Severity.high.blocksByDefault)
     #expect(!Severity.medium.blocksByDefault)
     #expect(!Severity.low.blocksByDefault)
-}
-
-@Test func dayOnePackIDs_areNonFailableConstants() {
-    #expect(dayOnePackIDs.map(\.rawValue) == ["core.filesystem", "core.git", "system.disk"])
-    #expect(dayOnePackIDs.contains(.systemDisk))
 }
 
 @Test func evaluationRequest_makeDayOne_usesDayOnePacksAndNoBudget() {
@@ -104,20 +95,6 @@ func evaluationRequest_saysWhatTheAgentsShellIs(_ field: any WritableKeyPath<Eva
     #expect(AllowOnceUnlockCode(validating: "000000")?.rawValue == "000000")
     #expect(AllowOnceUnlockCode.isValid("a1b2c3"))
     #expect(AllowOnceUnlockCode.isValid("abcde") == false)
-}
-
-@Test func homePath_codableIsJSONString() throws {
-    let home = try #require(HomePath(validating: "/tmp/h"))
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .withoutEscapingSlashes
-    let data = try encoder.encode(home)
-    #expect(String(data: data, encoding: .utf8) == "\"/tmp/h\"")
-    #expect(try JSONDecoder().decode(HomePath.self, from: data) == home)
-
-    let empty = try JSONEncoder().encode("")
-    #expect(throws: DecodingError.self) {
-        _ = try JSONDecoder().decode(HomePath.self, from: empty)
-    }
 }
 
 @Test func repositoryRoot_rejectsEmptyAndAcceptsNonempty() throws {

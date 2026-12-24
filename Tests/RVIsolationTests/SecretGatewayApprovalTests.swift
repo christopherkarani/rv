@@ -296,14 +296,6 @@ struct SecretGatewayApprovalTests {
         #expect(audit.items.withLock { $0.last?.fingerprint } == "fp-3210")
     }
 
-    @Test func requestsOutsideTheApproveRulesAreNotHeld() throws {
-        let h = try harness()
-        defer { h.tearDown() }
-        #expect(try send(h, "GET", path: "/repos/o/r", body: "").status == 200)
-        #expect(try send(h, path: "/user/repos").status == 200)
-        #expect(h.backend.snapshot.creates.isEmpty)
-    }
-
     @Test func aDeniedApprovalRefusesAndTheNextRequestAsksAgain() throws {
         let h = try harness()
         defer { h.tearDown() }

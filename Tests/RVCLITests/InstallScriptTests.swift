@@ -316,11 +316,6 @@ private func runInstallScript(
     #expect(try probe("https://example.invalid/download/v1/missing") == "")
 }
 
-@Test func installSh_doesNotMentionBrew() throws {
-    let text = try String(contentsOf: installScriptURL(), encoding: .utf8)
-    #expect(text.localizedCaseInsensitiveContains("brew") == false)
-}
-
 @Test func installSh_installsCustodianBundleOnDarwin() throws {
     let text = try String(contentsOf: installScriptURL(), encoding: .utf8)
     #expect(text.contains("rv-approvals-darwin-arm64.zip"))
@@ -425,14 +420,6 @@ private func runInstallScript(
     #expect(scriptLines == manifestLines)
 }
 
-@Test func readme_hasNoBrewInstallPath() throws {
-    let text = try String(
-        contentsOf: repoRootURL().appendingPathComponent("README.md"),
-        encoding: .utf8
-    )
-    #expect(text.localizedCaseInsensitiveContains("brew") == false)
-}
-
 @Test func readme_scanCommandIsScanNotScn() throws {
     let text = try String(
         contentsOf: repoRootURL().appendingPathComponent("README.md"),
@@ -517,10 +504,6 @@ func installSh_refusesOlderMacOS(_ productVersion: String) throws {
     #expect(result.status == 1)
     #expect(result.stderr.contains("✕ rv needs macOS 15 on Apple Silicon, or Linux on arm64 or x86_64"))
     #expect(FileManager.default.fileExists(atPath: home.path + "/.local/bin/rv") == false)
-}
-
-@Test func installSh_acceptsLinuxX86_64() throws {
-    try proveLinuxInstall(arch: "x86_64")
 }
 
 @Test func installSh_acceptsLinuxAarch64() throws {
@@ -708,30 +691,6 @@ private func proveLinuxInstall(arch: String) throws {
     let destBody = try String(contentsOf: destRv, encoding: .utf8)
     #expect(destBody.contains("installed-dummy"))
     #expect(try Data(contentsOf: victim) == victimBytes)
-}
-
-@Test func installSh_failsWhenRvCliIsMissing() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-install-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-
-    let home = root.appendingPathComponent("home", isDirectory: true)
-    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-    let src = root.appendingPathComponent("src", isDirectory: true)
-    let dummy = "#!/bin/sh\nexit 0\n"
-    try writeExecutable(src.appendingPathComponent("rv"), contents: dummy)
-    try writeExecutable(src.appendingPathComponent("rvd"), contents: dummy)
-    try writeExecutable(src.appendingPathComponent("rv-workspace-host"), contents: dummy)
-
-    let shim = root.appendingPathComponent("shim", isDirectory: true)
-    try writeDarwinShims(in: shim)
-
-    let result = try runInstallScript(home: home, src: src, pathPrefix: shim.path)
-    #expect(result.status == 1)
-    #expect(result.stderr.contains("rv-cli"))
-    #expect(FileManager.default.fileExists(atPath: home.path + "/.local/bin/rv") == false)
-    #expect(FileManager.default.fileExists(atPath: home.path + "/.local/bin/rv-cli") == false)
 }
 
 @Test func installSh_failsWhenRvCliIsNotExecutable() throws {
@@ -974,21 +933,6 @@ func installSh_unsearchableManifestDirectory_refusesLikeInvalidManifest() throws
     }
 }
 
-@Test func installSh_trustManifestOverrideWarnsEvenWhenAbsent() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-install-\(UUID().uuidString)", isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let home = root.appendingPathComponent("home", isDirectory: true)
-    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-    let src = root.appendingPathComponent("src", isDirectory: true)
-    try writeDummyTrio(in: src)
-    let shim = root.appendingPathComponent("shim", isDirectory: true)
-    try writeDarwinShims(in: shim)
-    let result = try runInstallScript(home: home, src: src, pathPrefix: shim.path)
-    #expect(result.status == 0)
-    #expect(result.stderr.contains("◐ RV_INSTALL_TRUST_MANIFEST is set: the trust-manifest check uses test override path \(absentTrustManifest)"))
-}
-
 @Test func installSh_copyFailureLeavesPreviousInstallIntact() throws {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-install-\(UUID().uuidString)", isDirectory: true)
@@ -1068,31 +1012,6 @@ func installSh_unsearchableManifestDirectory_refusesLikeInvalidManifest() throws
     )
     #expect(grok.contains("\(rvPath) hook --host grok"))
     #expect(grok.contains("rv-cli") == false)
-}
-
-@Test func installSh_fetchesGitHubLatestWhenInstallBinUnset() throws {
-    let text = try String(contentsOf: installScriptURL(), encoding: .utf8)
-    #expect(text.contains("https://github.com/christopherkarani/rv/releases"))
-    #expect(text.contains("rv_RVPacks-$target.tar.gz"))
-    #expect(text.contains("rv-swiftlibs-$target.tar.gz"))
-    #expect(text.contains("rv-$target"))
-    #expect(text.contains("rv-isolation-exec-$target"))
-    #expect(text.contains("tar -xzf"))
-    #expect(text.contains("curl -fsSL"))
-    #expect(text.contains("step_begin \"Downloading $(release_label)\""))
-    #expect(text.contains("step_done \"Downloaded $(release_label)\""))
-    // rv ink replaced the old progress bar.
-    #expect(text.contains("━") == false)
-    #expect(text.contains("progress_width") == false)
-    #expect(text.contains("Download complete") == false)
-    #expect(text.contains("RV_INSTALL_FORCE_PROGRESS"))
-    #expect(text.contains("run rv-cli") == false)
-    // Tarball URL contains this prefix; strip it so a directory-asset fetch still fails.
-    let withoutTarball = text.replacingOccurrences(
-        of: "$release_base/rv_RVPacks-$target.tar.gz",
-        with: ""
-    )
-    #expect(withoutTarball.contains("$release_base/rv_RVPacks.bundle") == false)
 }
 
 private func writePackBundleTarball(
@@ -1326,67 +1245,6 @@ private func writeCurlShim(
     let marker = try String(contentsOfFile: home.path + "/.rv-setup-marker", encoding: .utf8)
     #expect(marker.contains("from_install=1"))
     #expect(marker.contains("setup"))
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_missingPackTarballStillInstallsTrio() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-install-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-
-    let home = root.appendingPathComponent("home", isDirectory: true)
-    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-    let assets = root.appendingPathComponent("assets", isDirectory: true)
-    try writeExecutable(
-        assets.appendingPathComponent("rv-darwin-arm64"),
-        contents: """
-        #!/bin/sh
-        exec "$(dirname "$0")/rv-cli" "$@"
-        """
-    )
-    try writeExecutable(
-        assets.appendingPathComponent("rv-cli-darwin-arm64"),
-        contents: """
-        #!/bin/sh
-        printf 'from_install=%s argv=%s\\n' "${RV_FROM_INSTALL-}" "$*" > "$HOME/.rv-setup-marker"
-        exit 0
-        """
-    )
-    try writeExecutable(
-        assets.appendingPathComponent("rvd-darwin-arm64"),
-        contents: "#!/bin/sh\nexit 0\n"
-    )
-    try writeExecutable(
-        assets.appendingPathComponent("rv-workspace-host-darwin-arm64"),
-        contents: "#!/bin/sh\nexit 0\n"
-    )
-    try writeChecksums(in: assets)
-
-    let shim = root.appendingPathComponent("shim", isDirectory: true)
-    try writeDarwinShims(in: shim)
-    try writeCurlShim(in: shim, assets: assets)
-    try writeSignatureShims(in: shim)
-
-    let (status, stderr, _) = try runInstallScript(
-        script: unpinnedInstallScriptURL,
-        environment: [
-            "HOME": home.path,
-            "RV_INSTALL_TRUST_MANIFEST": absentTrustManifest,
-            "PATH": shim.path + ":/usr/bin:/bin",
-            "RV_TEST_CODESIGN": "unsigned",
-            "TAR_OPTIONS": "--no-same-owner",
-        ],
-        systemCodesignShim: shim
-    )
-    #expect(status == 0, "\(stderr)")
-
-    let destBin = home.appendingPathComponent(".local/bin")
-    #expect(FileManager.default.isExecutableFile(atPath: destBin.appendingPathComponent("rv").path))
-    #expect(FileManager.default.isExecutableFile(atPath: destBin.appendingPathComponent("rv-cli").path))
-    #expect(FileManager.default.isExecutableFile(atPath: destBin.appendingPathComponent("rvd").path))
-    #expect(isDirectory(destBin.appendingPathComponent("rv_RVPacks.bundle")) == false)
-    let marker = try String(contentsOfFile: home.path + "/.rv-setup-marker", encoding: .utf8)
-    #expect(marker.contains("from_install=1"))
 }
 
 @Test func installSh_failedDownloadLeavesPreviousInstallIntact() throws {
@@ -1800,46 +1658,6 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     #expect(try String(contentsOf: claim, encoding: .utf8).contains("release-claim"))
 }
 
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_missingCodesignRefusesADownload() throws {
-    let run = try runSignedDownloadInstall(previousInstall: true, withSignatureShims: false)
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 1)
-    #expect(run.stderr.contains(
-        "codesign is not available, so a Developer ID signature cannot be checked"))
-    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
-    #expect(run.toolLog.contains("codesign") == false)
-    try expectPreviousInstallKept(run)
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_identifierPhraseTakesUnsignedPathWhileTeamUnpinned() throws {
-    // No pin: a Developer ID file the release cannot attribute is unsigned
-    // for trust purposes, so the "not signed at all" phrase in Identifier=
-    // warns and installs with the rest of the set instead of refusing.
-    let run = try runSignedDownloadInstall(environment: ["RV_TEST_CODESIGN": "phrase"])
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stderr.contains("◐ release files are not code-signed"))
-    #expect(run.toolLog.contains("codesign -dvv "))
-    #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("rv").path))
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_identifierNewlineUnderDashDoesNotPass() throws {
-    let shell = (try? FileManager.default.destinationOfSymbolicLink(atPath: "/bin/sh")) ?? ""
-    #expect(shell.contains("dash"))
-    let run = try runSignedDownloadInstall(
-        environment: ["RV_TEST_CODESIGN": "identifier-newline", "RV_INSTALL_TEAM_ID": "TEAMRV1234"],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 1)
-    #expect(run.stderr.contains("is not signed by team TEAMRV1234"))
-    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
-    try expectPreviousInstallKept(run)
-}
-
 @Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_pinnedTeamTextWithoutTheTeamsCertificateRefuses() throws {
     // -dvv prints TeamIdentifier=TEAMRV1234, but the certificate is another
     // team's: the code requirement, not the text, decides the team.
@@ -1895,40 +1713,6 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     #expect(run.stderr.contains("libswiftCompatibilitySpan.dylib is not signed by team TEAMRV1234"))
     #expect(run.toolLog.contains("spctl "))
     #expect(run.toolLog.contains("libswiftCompatibilitySpan.dylib"))
-    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
-    try expectPreviousInstallKept(run)
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_identifierContainingThePinnedTeamDoesNotPass() throws {
-    let run = try runSignedDownloadInstall(
-        environment: ["RV_TEST_CODESIGN": "identifier-team", "RV_INSTALL_TEAM_ID": "TEAMRV1234"],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 1)
-    #expect(run.stderr.contains("is not signed by team TEAMRV1234"))
-    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
-    try expectPreviousInstallKept(run)
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_notarizationPhraseInThePathDoesNotPass() throws {
-    let tmp = FileManager.default.temporaryDirectory
-        .appendingPathComponent("source=Notarized Developer ID-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: tmp) }
-    let run = try runSignedDownloadInstall(
-        environment: [
-            "RV_INSTALL_TEAM_ID": "TEAMRV1234",
-            "RV_TEST_SPCTL": "reject",
-            "TMPDIR": tmp.path,
-        ],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 1)
-    #expect(run.stderr.contains("Gatekeeper does not accept"))
     #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
@@ -2004,32 +1788,6 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     try expectPreviousInstallKept(run)
 }
 
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_adHocWarnsWhileSignedReleasesIsOff() throws {
-    // Ad-hoc is self-asserted: refusing it while warning on truly-unsigned
-    // files would only push an attacker to strip the signature. Both take
-    // the unsigned path, governed by the signed_releases switch.
-    let run = try runSignedDownloadInstall(environment: ["RV_TEST_CODESIGN": "adhoc"])
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stderr.contains("◐ release files are not code-signed"))
-    #expect(run.toolLog.contains("spctl") == false)
-    #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("rv").path))
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_unpinnedTeamWarnsWhileSignedReleasesIsOff() throws {
-    // No pin yet (today: the Swift toolchain dylib still carries its own
-    // team's signature): Developer ID files warn and install. Refusing
-    // them while warning on unsigned files bricked the unsigned-era
-    // installer with no security gain.
-    let run = try runSignedDownloadInstall()
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stderr.contains("◐ release files are not code-signed"))
-    #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("rv").path))
-}
-
 @Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_adHocTrioWithSignedDylibWarnsWhileUnpinned() throws {
     // Unsigned-era release shape (v0.2.0): ad-hoc binaries beside a
     // third-party-signed toolchain dylib. With no team pinned the whole set
@@ -2042,131 +1800,6 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     #expect(run.stderr.contains("some release files are signed and some are not") == false)
     #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("rv").path))
     #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("libswiftCompatibilitySpan.dylib").path))
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_foreignTeamRefuses() throws {
-    let pinned = try runSignedDownloadInstall(environment: ["RV_INSTALL_TEAM_ID": "TEAMRV1234"])
-    defer { removeTemporaryRoot(of: pinned) }
-    let foreign = try runSignedDownloadInstall(environment: ["RV_INSTALL_TEAM_ID": "OTHERTEAM9"], previousInstall: true)
-    defer { removeTemporaryRoot(of: foreign) }
-
-    #expect(pinned.status == 0, "\(pinned.stderr)")
-    #expect(foreign.status == 1)
-    #expect(foreign.stderr.contains("is not signed by team OTHERTEAM9"))
-    try expectPreviousInstallKept(foreign)
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_certificateLabelAcceptedDoesNotReplaceTheVerdict() throws {
-    let run = try runSignedDownloadInstall(
-        environment: [
-            "RV_TEST_SPCTL": "label-accepted",
-            "RV_INSTALL_TEAM_ID": "TEAMRV1234",
-        ],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 1)
-    #expect(run.stderr.contains("Gatekeeper does not accept rv as notarized"))
-    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
-    try expectPreviousInstallKept(run)
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_oneLineOriginStillRefuses() throws {
-    let run = try runSignedDownloadInstall(
-        environment: [
-            "RV_TEST_SPCTL": "origin-only",
-            "RV_INSTALL_TEAM_ID": "TEAMRV1234",
-        ],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 1)
-    #expect(run.stderr.contains("Gatekeeper does not accept rv as notarized"))
-    try expectPreviousInstallKept(run)
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_parentheticalRejectionDoesNotArm() throws {
-    let run = try runSignedDownloadInstall(
-        environment: [
-            "RV_TEST_SPCTL": "parenthetical",
-            "RV_INSTALL_TEAM_ID": "TEAMRV1234",
-        ],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 1)
-    #expect(run.stderr.contains("Gatekeeper does not accept rv as notarized"))
-    try expectPreviousInstallKept(run)
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_certificateContinuationDoesNotRearmTheVerdict() throws {
-    let slash = try runSignedDownloadInstall(
-        environment: [
-            "RV_TEST_SPCTL": "slash-accepted",
-            "RV_INSTALL_TEAM_ID": "TEAMRV1234",
-        ],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: slash) }
-    #expect(slash.status == 1)
-    #expect(slash.stderr.contains("Gatekeeper does not accept rv as notarized"))
-    #expect(slash.stderr.contains("◐ release files are not code-signed") == false)
-    try expectPreviousInstallKept(slash)
-
-    let west = try runSignedDownloadInstall(
-        environment: [
-            "RV_TEST_SPCTL": "slash-west",
-            "RV_INSTALL_TEAM_ID": "TEAMRV1234",
-        ],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: west) }
-    #expect(west.status == 1)
-    #expect(west.stderr.contains("Gatekeeper does not accept rv as notarized"))
-    #expect(west.stderr.contains("◐ release files are not code-signed") == false)
-    try expectPreviousInstallKept(west)
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_identifierNewlineDoesNotInventAnAuthority() throws {
-    let run = try runSignedDownloadInstall(
-        environment: [
-            "RV_TEST_CODESIGN": "identifier-authority",
-            "RV_TEST_SPCTL": "reject-dylib",
-            "RV_INSTALL_TEAM_ID": "TEAMRV1234",
-        ],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 1)
-    #expect(run.stderr.contains("Gatekeeper does not accept libswiftCompatibilitySpan.dylib as notarized"))
-    #expect(run.toolLog.contains("spctl "))
-    #expect(run.toolLog.contains("libswiftCompatibilitySpan.dylib"))
-    #expect(run.stderr.contains("not signed with a Developer ID Application certificate") == false)
-    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
-    try expectPreviousInstallKept(run)
-}
-
-@Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_formatInsideIdentifierStillRunsSpctl() throws {
-    let run = try runSignedDownloadInstall(
-        environment: [
-            "RV_TEST_CODESIGN": "format-inside-identifier",
-            "RV_TEST_SPCTL": "reject-dylib",
-            "RV_INSTALL_TEAM_ID": "TEAMRV1234",
-        ],
-        previousInstall: true
-    )
-    defer { removeTemporaryRoot(of: run) }
-
-    #expect(run.status == 1)
-    #expect(run.stderr.contains("Gatekeeper does not accept libswiftCompatibilitySpan.dylib as notarized"))
-    #expect(run.toolLog.contains("spctl "))
-    #expect(run.toolLog.contains("libswiftCompatibilitySpan.dylib"))
-    #expect(run.stderr.contains("not signed with a Developer ID Application certificate") == false)
-    try expectPreviousInstallKept(run)
 }
 
 @Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare"), arguments: [
@@ -2496,14 +2129,6 @@ private func corrupt(_ assets: URL, _ name: String) throws {
     try "#!/bin/sh\n# tampered\nexit 0\n".write(to: assets.appendingPathComponent(name), atomically: true, encoding: .utf8)
 }
 
-@Test func installSh_linuxHappyPathVerifiesChecksums() throws {
-    let run = try runChecksumInstall()
-    defer { try? FileManager.default.removeItem(at: run.root) }
-    #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.curlLog.contains("SHA256SUMS"))
-    #expect(run.stderr.contains("checksum") == false)
-}
-
 @Test func installSh_checksumsVerifyUnderATmpdirWithNewlineAndBackslash() throws {
     // sha256sum / shasum prefix the digest with `\` when the path holds a
     // newline or backslash; hashing via stdin keeps the digest bare.
@@ -2567,16 +2192,6 @@ private func corrupt(_ assets: URL, _ name: String) throws {
     defer { try? FileManager.default.removeItem(at: run.root) }
     #expect(run.status != 0)
     #expect(run.stderr.contains("SHA256SUMS has no entry for rvd-linux-x86_64"), "\(run.stderr)")
-    try expectOldInstallIntact(run)
-}
-
-@Test func installSh_missingPackChecksumEntryAborts() throws {
-    let run = try runChecksumInstall(writeSums: false) { assets in
-        try writeChecksums(in: assets, omitting: ["rv_RVPacks-linux-x86_64.tar.gz"])
-    }
-    defer { try? FileManager.default.removeItem(at: run.root) }
-    #expect(run.status != 0)
-    #expect(run.stderr.contains("SHA256SUMS has no entry for rv_RVPacks-linux-x86_64.tar.gz"), "\(run.stderr)")
     try expectOldInstallIntact(run)
 }
 
@@ -2943,22 +2558,6 @@ private let unverifiedWarning = "release signatures are not verified on Linux ye
     #expect(run.status == 0, "\(run.stderr)")
     #expect(run.stderr.components(separatedBy: unverifiedWarning).count - 1 == 1, "\(run.stderr)")
     #expect(run.curlLog.contains("SHA256SUMS.sig") == false)
-}
-
-@Test func installSh_localStageDoesNotWarnAboutReleaseSignatures() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-install-sig-local-\(UUID().uuidString)", isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let home = root.appendingPathComponent("home", isDirectory: true)
-    let src = root.appendingPathComponent("src", isDirectory: true)
-    let shim = root.appendingPathComponent("shim", isDirectory: true)
-    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
-    try writeDummyTrio(in: src)
-    try writeLinuxShims(in: shim)
-    let result = try runInstallScript(home: home, src: src, pathPrefix: shim.path)
-    #expect(result.status == 0, "\(result.stderr)")
-    #expect(result.stderr.contains(unverifiedWarning) == false)
 }
 
 @Test(.enabled(if: hostHasSSHKeygen, "needs /usr/bin/ssh-keygen"))

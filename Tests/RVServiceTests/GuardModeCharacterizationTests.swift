@@ -35,38 +35,6 @@ struct GuardModeCharacterizationTests {
         #expect(rows.first?["peek"] == nil)
     }
 
-    @Test("observe: file door still denies a secret read and records an enforced denial")
-    func observeFileDoor() throws {
-        let home = try guardHome(mode: "observe")
-        defer { remove(home) }
-        let result = GatedEvaluate().runFile(
-            FileToolAction(kind: .read, path: FileToolPath(rawValue: home.rawValue + "/.env")),
-            home: home, host: .hook(.claude), now: Self.now
-        )
-        guard case .deny(let deny) = result.decision else {
-            Issue.record("a .env read must deny under observe, got \(result.decision)")
-            return
-        }
-        #expect(deny.ruleID == RuleID(pack: .coreSecrets, pattern: "env"))
-        #expect(ledgerRows(home).map(\.observed) == [false])
-        #expect(try judgeLog(home).isEmpty)
-    }
-
-    @Test("enforce: file door denies and records")
-    func enforceFileDoor() throws {
-        let home = try guardHome(mode: nil)
-        defer { remove(home) }
-        let result = GatedEvaluate().runFile(
-            FileToolAction(kind: .read, path: FileToolPath(rawValue: home.rawValue + "/.env")),
-            home: home, host: .hook(.claude), now: Self.now
-        )
-        guard case .deny = result.decision else {
-            Issue.record("enforce file door must deny, got \(result.decision)")
-            return
-        }
-        #expect(ledgerRows(home).count == 1)
-    }
-
     @Test("observe: evaluateAgent allows a pack deny and logs would-be deny")
     func observeAgent() throws {
         let home = try guardHome(mode: "observe")

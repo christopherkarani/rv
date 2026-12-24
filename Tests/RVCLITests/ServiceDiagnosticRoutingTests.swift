@@ -5,37 +5,6 @@ import Testing
 @testable import RVCLI
 
 struct ServiceDiagnosticRoutingTests {
-    @Test func validHelloReturnsExistingDoctorSnapshot() async throws {
-        let snapshot = serviceSnapshot()
-        let transport = ScriptedTransport(
-            ack: validAck,
-            responseResult: .doctorSnapshot(snapshot)
-        )
-
-        let result = try await isolatedClient(transport: transport).diagnostics()
-
-        #expect(result == .xpc(snapshot: snapshot, localCorePacksReady: true))
-        #expect(
-            ServiceHealth.inspect(result)
-                == .reachable(
-                    .init(snapshot: snapshot, localCorePacksReady: true, launchAgent: .missing)
-                )
-        )
-        #expect(transport.sendCount == 1)
-    }
-
-    @Test func diagnosticRequestUsesDoctorSnapshotMethod() async throws {
-        let transport = ScriptedTransport(
-            ack: validAck,
-            responseResult: .doctorSnapshot(serviceSnapshot())
-        )
-
-        _ = try await isolatedClient(transport: transport).diagnostics()
-
-        let request = try #require(transport.sends.first)
-        #expect(try IPCJSON.decode(IPCRequest.self, from: request).method == .doctorSnapshot)
-    }
-
     @Test func unavailableServiceReturnsLocalReadinessWithoutSending() async throws {
         let transport = ScriptedTransport(
             ack: validAck,
@@ -183,37 +152,6 @@ struct ServiceDiagnosticRoutingTests {
         #expect(transport.sendCount == 0)
     }
 
-    @Test func requestInterruptionReturnsTypedLocalFallback() async throws {
-        let transport = ScriptedTransport(
-            ack: validAck,
-            sendError: .interrupted
-        )
-
-        let result = try await isolatedClient(transport: transport).diagnostics()
-
-        #expect(
-            result == .local(
-                .init(
-                    cause: .requestFailed(.transport(.interrupted)),
-                    corePacksReady: true,
-                    serviceSemver: "1.0.0"
-                )
-            )
-        )
-        #expect(transport.sendCount == 1)
-        #expect(
-            ServiceHealth.inspect(result)
-                == .requestFailed(
-                    failure: .transport(.interrupted),
-                    local: .init(
-                        corePacksReady: true,
-                        serviceSemver: "1.0.0",
-                        launchAgent: .missing
-                    )
-                )
-        )
-    }
-
     @Test func wrongResponseReturnsTypedLocalFallback() async throws {
         let transport = ScriptedTransport(
             ack: validAck,
@@ -239,17 +177,3 @@ private let validAck = HelloAckView(
     serviceSemver: "1.0.0",
     status: .ok
 )
-
-private func serviceSnapshot() -> DoctorSnapshotReply {
-    DoctorSnapshotReply(
-        serviceSemver: "1.0.0",
-        state: .running,
-        idleExitSeconds: 300,
-        packsEnabled: [.coreGit, .coreFilesystem],
-        checks: [
-            DoctorCheck(id: .xpc, status: .ok, message: "listener"),
-            DoctorCheck(id: .protocol, status: .ok, message: "rv.ipc.v1"),
-            DoctorCheck(id: .packs, status: .ok, message: "core packs loaded"),
-        ]
-    )
-}

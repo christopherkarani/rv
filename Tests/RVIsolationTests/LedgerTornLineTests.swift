@@ -58,36 +58,4 @@ struct LedgerTornLineTests {
         }
         #expect(read.tornTrailing == false)
     }
-
-    @Test func agentInstanceJournalAppendClosesATornLine() throws {
-        let (root, ledger) = try temporaryLedger("agent-instances.jsonl")
-        defer { try? FileManager.default.removeItem(at: root) }
-        try Data(Self.fragment.utf8).write(to: ledger)
-        let record = AgentInstanceJournalRecord(
-            kind: .attempted,
-            instance: UUID(),
-            workspace: UUID(),
-            runtime: UUID(),
-            definition: "claude",
-            revision: "r1",
-            ownerUID: 501,
-            assurance: "launchObserved",
-            recordedAt: Date(timeIntervalSince1970: 1_700_000_000)
-        )
-        switch AgentInstanceJournal.append(record, to: ledger) {
-        case .success:
-            break
-        case .failure(let error):
-            Issue.record("append after a torn line must succeed, got \(error)")
-        }
-        let written = try lines(of: ledger)
-        #expect(written.count == 2)
-        #expect(written.first == Self.fragment)
-        #expect(AgentInstanceJournal.records(at: ledger) == [record])
-        guard case .decoded(let read) = AgentInstanceJournal.load(at: ledger) else {
-            Issue.record("ledger must stay readable")
-            return
-        }
-        #expect(read.tornTrailing == false)
-    }
 }

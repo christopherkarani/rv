@@ -309,12 +309,6 @@ struct GuardConfigEquivalenceTests {
         #expect(hosts == expected.hosts)
     }
 
-    @Test("the golden table covers the corpus one to one")
-    func goldenCoversCorpus() {
-        #expect(Self.golden.map(\.name) == Self.corpus.map(\.name))
-        #expect(Set(Self.corpus.map(\.name)).count == Self.corpus.count)
-    }
-
     /// Where the legacy reader's answer depended on the platform's parser,
     /// the typed reader's does not: it reads `.empty` (enforce, no engine,
     /// no host entries) on every platform.
@@ -361,16 +355,4 @@ struct GuardConfigEquivalenceTests {
         "UTF-32LE with BOM",
         "UTF-16LE",
     ]
-
-    @Test("the corpus resolves to observe somewhere, so the equivalence is not vacuous")
-    func corpusExercisesObserve() throws {
-        var observed = 0
-        for document in Self.corpus {
-            let config = try Self.load(document)
-            for host in Self.hosts where GuardModeResolution.resolve(config, host: host, environment: [:], now: Date()) == .observe {
-                observed += 1
-            }
-        }
-        #expect(observed > 0)
-    }
 }

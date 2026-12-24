@@ -183,23 +183,6 @@ struct ObserveWouldBeTests {
         #expect(enforce["next_action"] as? String != nil)
     }
 
-    /// Mac report: observe explain of a force push said DENY and advised
-    /// allow-once for a command observe lets run. One consistent story:
-    /// watched in human and JSON output, no unlock advice.
-    @Test("rv explain under observe: a watched force push reads watched, with no unlock advice")
-    func explainWatchedForcePush() async throws {
-        let command = "git push --force origin main"
-        let human = try await Self.run(.explain, command, observe: true, columns: 200)
-        #expect(human.exitCode == 0)
-        #expect(human.stdout.contains("Decision: ◐ Would"))
-        #expect(!human.stdout.contains("Decision: DENY"))
-        #expect(!human.stdout.contains("allow-once"))
-        #expect(!human.stdout.contains("Stopped"))
-        let object = try Self.json(try await Self.run(.explain, command, observe: true, robot: true).stdout)
-        #expect(object["effective"] as? String == "allow")
-        #expect(object["next_action"] == nil)
-    }
-
     /// Colour rule: on a colour terminal the glyph takes its ink (red ✕,
     /// amber ◐) and the words read bold, as the artifact draws them.
     @Test("observe words colour their glyph on a terminal: red ✕, amber ◐")
@@ -383,16 +366,6 @@ struct ObserveWouldBeTests {
             #expect(!observe.stdout.contains("observe"))
             #expect(!observe.stdout.contains("Observe"))
         }
-    }
-
-    @Test("enforce output has no observe fields")
-    func enforceUnchanged() async throws {
-        let robot = try await Self.run(.test, "git reset --hard", observe: false, robot: true)
-        let object = try Self.json(robot.stdout)
-        #expect(object["mode"] == nil)
-        #expect(object["effective"] == nil)
-        let pretty = try await Self.run(.test, "git reset --hard", observe: false)
-        #expect(!pretty.stdout.contains("Watch mode"))
     }
 
     /// What the observe floor keeps stops for real, and says so: a

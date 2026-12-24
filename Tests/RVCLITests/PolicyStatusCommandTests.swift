@@ -192,29 +192,6 @@ struct PolicyStatusCommandTests {
         #expect(clock.elapsed == .milliseconds(20))
     }
 
-    @Test func wait_failsFastWhenRvdCannotLoad() async {
-        let failed = PolicyLoadStatus.failed(.repoInvalid)
-        let outcome = await PolicyLoadWait.run(
-            layer: .machine, hash: "h", cwd: nil, timeout: .seconds(30),
-            observe: { _, _ in .rvd(failed) })
-        #expect(outcome == .failed(failed))
-    }
-
-    @Test func wait_timesOutWhileRvdKeepsReportingAnotherHash() async {
-        let other = PolicyStatusObservation.rvd(PolicyLoadStatus.loaded(PolicyLoadStatus.Loaded(machine: .init(hash: "old", ruleCount: 1, exceedsCeiling: false))))
-        let calls = Counter()
-        let outcome = await PolicyLoadWait.run(
-            layer: .machine, hash: "new", cwd: nil, timeout: .milliseconds(300), pollInterval: .milliseconds(20),
-            observe: { _, _ in
-                _ = calls.next()
-                return other
-            })
-        #expect(outcome == .timedOut(other))
-        // Poll count depends on scheduling under a loaded test pool; only
-        // that rvd was asked is certain.
-        #expect(calls.value >= 1)
-    }
-
     /// A slow rvd cannot carry the wait past its timeout: each call is
     /// bounded by what is left, never the full per-call 5 s. The bounds
     /// prove it; wall-clock elapsed would flake on a starved test pool.

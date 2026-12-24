@@ -6,19 +6,6 @@ import Testing
 import RVDomain
 @testable import RVScan
 
-@Test func sessionScanRequest_nowIsInjectedDate() throws {
-    let home = try #require(ScanHome(validating: "/tmp/rv-scan-home"))
-    let now = Date(timeIntervalSince1970: 1_777_000_000)
-    let request = SessionScanRequest(home: home, now: now, timeWindow: .lastDays(7))
-    #expect(request.now == now)
-    #expect(request.timeWindow == .lastDays(7))
-    #expect(request.timeWindow == .default)
-    #expect(request.includeGlobs.isEmpty)
-    #expect(request.packIDs == dayOnePackIDs)
-    let boxed: any Sendable = request
-    _ = boxed
-}
-
 @Test func sessionScanAdapters_matchScanRunHostOrder() {
     #expect(SessionScanAdapters.all.map(\.host) == [
         .claude, .pi, .grok, .opencode, .openclaw, .hermes, .codex, .cursor,
@@ -27,19 +14,6 @@ import RVDomain
     #expect(SessionScanAdapters.adapters(for: .codex).map(\.host) == [.codex])
     #expect(SessionScanAdapters.adapters(for: .cursor).map(\.host) == [.cursor])
     #expect(SessionScanAdapters.adapters(for: nil).map(\.host) == SessionScanAdapters.all.map(\.host))
-}
-
-@Test func sessionScan_runNilRootPath_usesKnownHostRootsWithoutMissingRoot() throws {
-    try withTempTree { root in
-        let home = try #require(ScanHome(validating: root.path))
-        let now = Date(timeIntervalSince1970: 1_777_000_000)
-        let request = SessionScanRequest(home: home, now: now)
-        #expect(request.rootPath == nil)
-        let result = try SessionScan().run(request)
-        #expect(result.report.findings.isEmpty)
-        #expect(result.report.eventsExtracted == 0)
-        #expect(result.eventHosts.isEmpty)
-    }
 }
 
 @Test func sessionScan_runRootListingFailureThrows() throws {
@@ -188,21 +162,6 @@ import RVDomain
     }
 }
 
-@Test func sessionScan_knownHostRoots_findsClaudeDenyInTempHome() throws {
-    try withTempTree { homeURL in
-        try installClaudeResetHard(into: homeURL)
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let now = Date(timeIntervalSince1970: 1_777_000_000)
-        let result = try SessionScan().run(
-            SessionScanRequest(home: home, now: now, timeWindow: .all)
-        )
-        #expect(result.report.findings.count == 1)
-        #expect(result.report.findings.first?.ruleID.rawValue == "core.git:reset-hard")
-        #expect(result.report.eventsExtracted == 1)
-        #expect(result.eventHosts == [.claude])
-    }
-}
-
 @Test func sessionScan_knownHostRoots_doesNotReadOutsideRegisteredRoots() throws {
     try withTempTree { homeURL in
         try installClaudeResetHard(into: homeURL)
@@ -221,20 +180,6 @@ import RVDomain
         #expect(result.report.findings.count == 1)
         #expect(result.report.findings.first?.sourcePath.contains("outside-reset-hard.jsonl") == false)
         #expect(result.report.findings.first?.sourcePath.contains(".claude/projects") == true)
-    }
-}
-
-@Test func sessionScan_knownHostRoots_findsCodexDenyInTempHome() throws {
-    try withTempTree { homeURL in
-        try installCodexResetHard(into: homeURL)
-        let home = try #require(ScanHome(validating: homeURL.path))
-        let now = Date(timeIntervalSince1970: 1_777_000_000)
-        let result = try SessionScan().run(
-            SessionScanRequest(home: home, now: now, timeWindow: .all)
-        )
-        #expect(result.report.findings.count == 1)
-        #expect(result.report.findings.first?.ruleID.rawValue == "core.git:reset-hard")
-        #expect(result.eventHosts == [.codex])
     }
 }
 

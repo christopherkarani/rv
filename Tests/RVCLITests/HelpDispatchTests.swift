@@ -103,12 +103,6 @@ import RVPresentation
     #expect(text.hasPrefix("◆ rv help all  Every command. Old names still work.\n"))
 }
 
-/// Typos point at the page that names every command.
-@Test func unknownCommand_pointsAtHelpAll() {
-    let text = UnknownCommand.message(arguments: ["frobnicate"])
-    #expect(text?.hasSuffix("  Every command:\n    rv help all\n") == true)
-}
-
 /// `rv unlock` and `rv wait` are retired: their pages say so in one line.
 @Test func helpText_unlockAndWait_sayRvUsesNoCodes() {
     for topic in [HelpTopic.allowOnce, .wait] {

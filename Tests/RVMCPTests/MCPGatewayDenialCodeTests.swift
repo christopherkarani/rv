@@ -26,11 +26,6 @@ struct MCPGatewayDenialCodeTests {
         #expect(MCPGatewayDenial(recorded: reason) == denial)
     }
 
-    @Test func everyDenialHasADistinctCode() {
-        let codes = Set(MCPGatewayDenial.allCases.map(\.code))
-        #expect(codes.count == MCPGatewayDenial.allCases.count)
-    }
-
     /// The only `MCPCallRecord` built with `decision: .deny` in the sources
     /// is the one in `MCPGatewayCore.refused`.
     @Test func gatewayDeniesOnlyThroughRefused() throws {

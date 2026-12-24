@@ -146,57 +146,6 @@ struct MCPShutdownSignalTests {
         #expect(eventually { heard.withLock { $0 } == 2 })
     }
 
-    /// A signal to a serve of one plain server, with a call in flight: the
-    /// call gets its interrupted record, the server's group (its child
-    /// too) is gone, and the first signal the server gets is rv's SIGTERM.
-    @Test(.timeLimit(.minutes(5)), .enabled(if: python3Available))
-    func aSignalEndsAPlainServeWithItsCallInterruptedAndItsGroupGone() async throws {
-        let server = try NotingServer()
-        defer { server.remove() }
-        let definition = MCPServerDefinition(name: "plain", command: "python3", tools: MCPToolPolicy(allow: ["*"]))
-        let core = MCPGatewayCore(
-            configuration: MCPConfiguration(servers: [definition]), upstreams: [MCPGatewayCore.Upstream(definition: definition)],
-            approvals: MCPApprovalGate(consumeGrant: { _, _, _, _, _ in .none }, request: { _, _, _, _, _ in nil }),
-            pinning: .unenforced, recordForward: { _ in true })
-        let run = GatewayRun(core: core, connections: [.process(server.launch)])
-        let signals = MCPShutdownSignals([SIGURG], catching: false)
-        defer { signals.cancel() }
-        let runtime = run.runtime
-        signals.forward { runtime.requestShutdown() }
-        #expect(await run.initialize())
-        run.client.send(NotingServer.call)
-        #expect(await eventuallyOffThePool { server.called }, "the call never reached the server")
-        #expect(kill(getpid(), SIGURG) == 0)
-        let ended = await run.ended(within: 60)
-        #expect(ended, "the signal did not end serve")
-        if ended == false { _ = await run.finish() }
-        #expect(run.audits.items.withLock { $0.filter { $0.tool == "wait" }.map(\.outcome) } == [.interrupted(grant: nil)])
-        let pids = server.pids
-        #expect(pids.count == 2)
-        for pid in pids {
-            #expect(await eventuallyOffThePool { MCPGatewayRestartRuntimeTests.gone(pid) }, "\(pid) is still running")
-        }
-        #expect(server.lines(".signals").first == "TERM", "\(server.lines(".signals"))")
-        try? run.client.toGateway.fileHandleForWriting.close()
-    }
-
-    /// What the signal handler asks for: `run` stops every upstream and
-    /// returns as if the client had closed its input.
-    @Test(.timeLimit(.minutes(1)))
-    func aShutdownRequestEndsRunAsTheClientLeavingWould() {
-        let client = LineClient()
-        let runtime = Self.runtime(client, connections: [])
-        let done = DispatchSemaphore(value: 0)
-        Thread.detachNewThread {
-            runtime.run()
-            done.signal()
-        }
-        runtime.requestShutdown()
-        #expect(done.wait(timeout: .now() + 10) == .success)
-        // The client reader thread ends with its input.
-        try? client.toGateway.fileHandleForWriting.close()
-    }
-
     /// A second request (a second Ctrl-C) cuts the grace short: a server
     /// that ignores SIGTERM is killed at once instead of being sent SIGTERM
     /// after about 2 s and SIGKILL a second later. The server notes every

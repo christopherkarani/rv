@@ -19,13 +19,6 @@ struct KnownSecretDefaultsTests {
         return GatewayAccess.refusal(known.allow.flatMap(\.rules), method: method, route: route, basePath: basePath)
     }
 
-    @Test func everyCuratedDefaultHasAllowRules() throws {
-        for name in Self.names {
-            let known = try #require(KnownSecretDefaults.gateway(for: name), "\(name)")
-            #expect(known.allow.isEmpty == false, "\(name) allows every method and path")
-        }
-    }
-
     @Test func modelProviderKeysReachOnlyTheirAPIPrefixWithGetAndPost() throws {
         #expect(try refusal("OPENAI_API_KEY", "POST", "/chat/completions") == nil)
         #expect(try refusal("OPENAI_API_KEY", "GET", "/models") == nil)

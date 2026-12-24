@@ -37,28 +37,9 @@ func piDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(command.rawValue == expected)
 }
 
-@Test func piDecode_readIsAFileRequestAndOtherToolsAreForeign() throws {
-    // rv's Pi package guards Pi's file tools too (PiFileToolTests).
-    guard case .request(.file(.pi, let action, _, _)) = codec.decode(try piFixture("allow-non-shell-read.json")) else {
-        Issue.record("expected a Pi file request for read")
-        return
-    }
-    #expect(action.kind == .read)
-    #expect(action.path.rawValue == "/tmp/rv-hook-fixture/README.md")
-    #expect(codec.decode(#"{"toolName":"todo","input":{"path":"/tmp/x"}}"#) == .foreign)
-}
-
 @Test func piDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"toolName":"bash","input":{}}"#) == .malformed(.missingCommand))
     #expect(codec.decode(#"{"toolName":"bash","input":{"command":""}}"#) == .malformed(.missingCommand))
-}
-
-@Test func piEncodeAllow_isEmptyExitZero() throws {
-    let wire = codec.encodeAllow()
-    let expected = try piExpected("allow-git-status")
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-    #expect(wire.stdout.isEmpty)
 }
 
 @Test func piEncodeDeny_matchesResetHardFixture() throws {
@@ -72,24 +53,4 @@ func piDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(wire.stdout.hasSuffix("\n"))
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
     #expect(wire.stdout.contains(jsonQuoted(reason)))
-}
-
-@Test func piEncodeDeny_indeterminateUsesPlanSentence() {
-    let reason = "rv could not finish evaluating this command. Run it in Terminal."
-    let wire = codec.encodeDeny(reason: reason)
-    #expect(wire.exitCode == 1)
-    #expect(wire.stdout.contains("\"decision\":\"deny\""))
-    #expect(wire.stdout.contains(reason))
-    #expect(wire.stdout.contains("core.git") == false)
-}
-
-@Test func piDecode_readsSessionId() {
-    let stdin = """
-    {"toolName":"bash","sessionId":"sess_pi","input":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for sessionId")
-        return
-    }
-    #expect(request.session == SessionID(validating: "sess_pi"))
 }

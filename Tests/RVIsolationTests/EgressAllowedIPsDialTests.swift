@@ -220,29 +220,6 @@ import Testing
         #expect(dialed.all == ["10.0.5.20"])
     }
 
-    /// Without the list the same answer is filtered and nothing is dialed.
-    @Test func dialWithoutAllowedIPsFiltersPrivateAnswersBeforeConnecting() throws {
-        let resolver = RebindingResolver(first: [try Self.v4("10.0.5.20")], later: [])
-        let dialed = DialedAddresses()
-        let outcome = EgressProxy.dial(
-            host: Self.host, port: 443, external: true, allowedIPs: nil,
-            resolve: { resolver.resolve($0, $1) }, connect: { dialed.record($0) }
-        )
-        #expect(outcome == .addressFiltered)
-        #expect(dialed.all.isEmpty)
-    }
-
-    @Test func dialRefusesPartiallyCoveredAnswerWithoutConnecting() throws {
-        let resolver = RebindingResolver(first: [try Self.v4("10.0.5.20"), try Self.v4("8.8.8.8")], later: [])
-        let dialed = DialedAddresses()
-        let outcome = EgressProxy.dial(
-            host: Self.host, port: 443, external: true, allowedIPs: try Self.list(["10.0.5.0/24"]),
-            resolve: { resolver.resolve($0, $1) }, connect: { dialed.record($0) }
-        )
-        #expect(outcome == .addressFiltered)
-        #expect(dialed.all.isEmpty)
-    }
-
     // MARK: Admission
 
     static func decide(

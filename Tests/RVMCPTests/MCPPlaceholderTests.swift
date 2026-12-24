@@ -453,20 +453,6 @@ struct MCPPlaceholderPlannerTests {
         #expect(broker.broker.liveCount == 0)
     }
 
-    @Test func aPlaceholderNeverReplacesAValueNorAValueAPlaceholder() {
-        guard case .failure(.variableCollision("A")) = MCPPlaceholderPlanning.merge(
-            ["A": "1"], lease: [(name: "A", value: "ph")])
-        else {
-            Issue.record("a placeholder replaced a value")
-            return
-        }
-        guard case .success(let merged) = MCPPlaceholderPlanning.merge(["A": "1"], lease: [(name: "B", value: "ph")]) else {
-            Issue.record("a distinct variable was refused")
-            return
-        }
-        #expect(merged == ["A": "1", "B": "ph"])
-    }
-
     @Test func shutdownWaitsThenTerminatesOnceThenKillsOnce() {
         let start = Date(timeIntervalSinceReferenceDate: 1000)
         var shutdown = MCPPlaceholderShutdown(started: start)

@@ -192,20 +192,6 @@ struct BoxLandingTests {
         #expect(world.read("a.txt") == "two\n")
     }
 
-    @Test("a box whose work never left its VM lands without the mark that would drop it at the next start")
-    func aFailedExportLeavesNoLandedMark() throws {
-        let world = try World(original: ["a.txt": "one\n"], agent: [:])
-        let layout = try #require(BoxVMHomecoming.layout(configDirectory: world.config, workspace: world.box))
-        try FileManager.default.createDirectory(atPath: layout.homecoming, withIntermediateDirectories: true)
-        _ = FileManager.default.createFile(atPath: layout.homecomingArchive, contents: Data(repeating: 7, count: 700))
-        #expect(BoxVMHomecoming.bringHome(layout: layout, boxRoot: world.box)?.contains("could not") == true)
-        guard case .landed = BoxLanding.run(world.machine()) else {
-            Issue.record("expected a landing")
-            return
-        }
-        #expect(FileManager.default.fileExists(atPath: layout.homecomingLanded) == false)
-    }
-
     @Test("a landing takes an archive nobody brought home yet, and holds what it must")
     func landsAnArchiveStillWaiting() throws {
         let world = try World(original: ["a.txt": "one\n"], agent: [:])

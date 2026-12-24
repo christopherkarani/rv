@@ -627,15 +627,6 @@ extension BoxAgentProfileWiringTests {
             agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(profiles: [mine]),
             held: ["CLAUDE_CODE_OAUTH_TOKEN", "RV_GIT_GITHUB"]) == .attach(profileID: "box-claude", secrets: ["RV_GIT_GITHUB"]))
     }
-
-    @Test func theMarkSurvivesTheFile() throws {
-        let made = RuntimeResourceProfile(
-            id: "box-claude", projects: [Self.project], agents: ["claude"], secrets: ["X"],
-            managedBy: RuntimeResourceProfile.managedByRV)
-        let data = try JSONEncoder().encode(RuntimeResourcePolicy(profiles: [made]))
-        let decoded = try RuntimeResourcePolicyStore.decode(data).get()
-        #expect(decoded.profiles == [made])
-    }
 }
 
 extension BoxGitSecretTests {

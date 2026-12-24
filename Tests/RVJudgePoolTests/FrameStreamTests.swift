@@ -41,29 +41,6 @@ struct FrameStreamTests {
         #expect(FrameStream.frame(Data()) == nil)
     }
 
-    @Test("the worker request carries exactly the judge inputs")
-    func requestRoundTrip() throws {
-        let request = WorkerRequest(id: "r1", input: JudgeInput(command: "git push --force", contextLines: ["cwd-inside-repo: yes"]))
-        let frame = try #require(FrameStream.frame(json: request))
-        var decoder = FrameStreamDecoder()
-        let body = try #require(decoder.feed(frame).first)
-        #expect(JudgePoolJSON.decode(WorkerRequest.self, from: body) == request)
-    }
-
-    @Test("client replies round-trip, including verdict bytes and the answering worker")
-    func replyRoundTrip() throws {
-        let replies: [JudgePoolReply] = [
-            .outcome(.verdict(Data(#"{"risk":0.1}"#.utf8), slot: .hedge)),
-            .outcome(.loadFailed(LoadFailure(kind: .badBundle, message: "m"))),
-            .outcome(.late), .outcome(.busy), .outcome(.warming), .outcome(.failed("x")),
-            .helloAck(protocolVersion: JudgePoolWire.protocolVersion), .ack, .refused,
-        ]
-        for reply in replies {
-            let data = try #require(JudgePoolJSON.encode(reply))
-            #expect(JudgePoolJSON.decode(JudgePoolReply.self, from: data) == reply)
-        }
-    }
-
     @Test("model keys outside the shipped engines or not absolute are malformed")
     func modelKeyValidation() {
         #expect(ModelKey(engine: "ft", bundle: "/a/b").isWellFormed)

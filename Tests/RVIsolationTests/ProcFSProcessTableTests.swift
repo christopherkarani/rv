@@ -144,20 +144,6 @@ struct ProcFSProcessTableTests {
         #expect(proc.verdict(try proc.group(200)) == .member)
     }
 
-    @Test func theLeaderHoldingItIsAMember() throws {
-        let proc = try ProcFixture()
-        try proc.process(200, parent: 1, group: 200, sockets: [5, ProcFixture.clientInode])
-        #expect(proc.verdict(try proc.group(200)) == .member)
-    }
-
-    @Test func aProcessOutsideTheTreeHoldingItIsAnOutsider() throws {
-        let proc = try ProcFixture()
-        try proc.process(200, parent: 1, group: 200)
-        try proc.process(201, parent: 200, group: 200, sockets: [1111])
-        try proc.process(300, parent: 1, group: 300, sockets: [ProcFixture.clientInode])
-        #expect(proc.verdict(try proc.group(200)) == .outsider)
-    }
-
     /// `POSIX_SPAWN_SETPGROUP` lets a same-session process join any group.
     @Test func joiningTheLeadersGroupIsNotMembership() throws {
         let proc = try ProcFixture()

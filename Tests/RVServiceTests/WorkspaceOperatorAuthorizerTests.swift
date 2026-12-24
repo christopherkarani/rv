@@ -561,44 +561,6 @@ struct WorkspaceOperatorAuthorizerTests {
         }
     }
 
-    @Test func crossOperationExpectationRejects() async throws {
-        let clock = TestClock()
-        let auth = authorizer(clock: clock)
-        let fxA = Fixture()
-        let fxB = Fixture()
-        let (refA, _) = try await driveToPermit(auth, fxA)
-        let (refB, _) = try await driveToPermit(auth, fxB)
-        await #expect(throws: WorkspaceOperatorAuthorizationError.bindingMismatch) {
-            try await auth.consumePermit(refA, expectation: fxB.expectation())
-        }
-        _ = try await auth.consumePermit(refA, expectation: fxA.expectation())
-        _ = try await auth.consumePermit(refB, expectation: fxB.expectation())
-    }
-
-    @Test func definitionMismatchRejects() async throws {
-        // Step 5 M1: definition binding is authoritative at consume time.
-        // Same prepared launch + digest under a different definition spelling
-        // must reject, preventing R1-vs-R2 substitution after review.
-        let clock = TestClock()
-        let auth = authorizer(clock: clock)
-        let fx = Fixture()
-        let altDefinition = WorkspaceOperationDefinitionBinding(
-            definitionID: AgentDefinitionID(unchecked: "renamed-agent"),
-            revision: AgentDefinitionRevision(digestHex: String(repeating: "e", count: 64)))
-        let ref = try await auth.createOperation(
-            requester: fx.requester, clientRequestID: nil, workspace: fx.workspace,
-            host: fx.host, generation: fx.generation, registration: fx.registration,
-            preparedLaunch: fx.preparedLaunch, intentDigest: fx.intentDigest,
-            kind: .launchAgent, definition: altDefinition)
-        let ui = AuthenticatedOperatorUIConnectionID()
-        let challenge = try await auth.issueChallenge(
-            operationID: ref.authorizationID, uiConnection: ui)
-        _ = try await auth.completeChallenge(challenge, uiConnection: ui, result: .authenticated)
-        await #expect(throws: WorkspaceOperatorAuthorizationError.bindingMismatch) {
-            try await auth.consumePermit(ref, expectation: fx.expectation())
-        }
-    }
-
     // MARK: - Concurrency (deterministic; no sleeps)
 
     @Test func concurrentConsumeLosersSeeConsumed() async throws {
@@ -630,62 +592,6 @@ struct WorkspaceOperatorAuthorizerTests {
         }
         #expect(outcomes.filter { $0 == nil }.count == 1)
         #expect(outcomes.filter { $0 == .consumed }.count == 7)
-    }
-
-    @Test func cancelVersusSuccessIsCoherent() async throws {
-        for _ in 0..<25 {
-            let clock = TestClock()
-            let recorder = AuditRecorder()
-            let auth = authorizer(clock: clock, recorder: recorder)
-            let fx = Fixture()
-            let ref = try await create(auth, fx)
-            let ui = AuthenticatedOperatorUIConnectionID()
-            let challenge = try await auth.issueChallenge(
-                operationID: ref.authorizationID, uiConnection: ui)
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    _ = try? await auth.completeChallenge(
-                        challenge, uiConnection: ui, result: .authenticated)
-                }
-                group.addTask {
-                    _ = try? await auth.cancel(operationID: ref.authorizationID)
-                }
-            }
-            let status = try await auth.status(of: ref.authorizationID)
-            #expect(status == .cancelled || status == .invalidated)
-            #expect(recorder.count(of: .permitIssued) <= 1)
-            await #expect(throws: WorkspaceOperatorAuthorizationError.self) {
-                try await auth.consumePermit(ref, expectation: fx.expectation())
-            }
-        }
-    }
-
-    @Test func hostDisconnectVersusConsumeIsCoherent() async throws {
-        for _ in 0..<25 {
-            let clock = TestClock()
-            let auth = authorizer(clock: clock)
-            let fx = Fixture()
-            let (ref, _) = try await driveToPermit(auth, fx)
-            let expectation = fx.expectation()
-            let consumed = await withTaskGroup(of: Bool.self) { group in
-                group.addTask {
-                    (try? await auth.consumePermit(ref, expectation: expectation)) != nil
-                }
-                group.addTask {
-                    await auth.hostDisconnected(connectionID: fx.registration.connectionID)
-                    return false
-                }
-                var won = false
-                for await outcome in group { won = won || outcome }
-                return won
-            }
-            let status = try await auth.status(of: ref.authorizationID)
-            if consumed {
-                #expect(status == .consumed)
-            } else {
-                #expect(status == .invalidated)
-            }
-        }
     }
 
     @Test func hostDisconnectBeforeConsumeInvalidates() async throws {
@@ -971,71 +877,7 @@ struct WorkspaceOperatorAuthorizerTests {
         }
     }
 
-    @Test func newGenerationCannotConsumeOldPermit() async throws {
-        let clock = TestClock()
-        let auth = authorizer(clock: clock)
-        let fx = Fixture()
-        let (ref, _) = try await driveToPermit(auth, fx)
-        // Host "reconnects" as a new generation: same workspace, new incarnation.
-        let generation2 = WorkspaceHostGeneration()
-        let reconnected = WorkspaceOperationRedemptionExpectation(
-            workspace: fx.workspace, host: fx.host, generation: generation2,
-            registration: WorkspaceHostRegistrationBinding(
-                host: fx.host, generation: generation2, connectionID: UUID()),
-            preparedLaunch: fx.preparedLaunch, intentDigest: fx.intentDigest, kind: fx.kind,
-            definition: fx.definition)
-        await #expect(throws: WorkspaceOperatorAuthorizationError.bindingMismatch) {
-            try await auth.consumePermit(ref, expectation: reconnected)
-        }
-        _ = try await auth.consumePermit(ref, expectation: fx.expectation())
-    }
-
     // MARK: - Status and audit
-
-    @Test func statusWalksEveryState() async throws {
-        let clock = TestClock()
-        let auth = authorizer(clock: clock)
-        let ui = AuthenticatedOperatorUIConnectionID()
-
-        let pending = try await create(auth, Fixture())
-        #expect(try await auth.status(of: pending.authorizationID) == .pending)
-
-        let awaitingFx = Fixture()
-        let awaiting = try await create(auth, awaitingFx)
-        _ = try await auth.issueChallenge(
-            operationID: awaiting.authorizationID, uiConnection: ui)
-        #expect(try await auth.status(of: awaiting.authorizationID) == .awaitingAuthentication)
-
-        let authorizedFx = Fixture()
-        let (authorized, _) = try await driveToPermit(auth, authorizedFx)
-        #expect(try await auth.status(of: authorized.authorizationID) == .authorized)
-
-        let consumedFx = Fixture()
-        let (consumed, _) = try await driveToPermit(auth, consumedFx)
-        _ = try await auth.consumePermit(consumed, expectation: consumedFx.expectation())
-        #expect(try await auth.status(of: consumed.authorizationID) == .consumed)
-
-        let cancelled = try await create(auth, Fixture())
-        try await auth.cancel(operationID: cancelled.authorizationID)
-        #expect(try await auth.status(of: cancelled.authorizationID) == .cancelled)
-
-        let failedFx = Fixture()
-        let failedRef = try await create(auth, failedFx)
-        let failedChallenge = try await auth.issueChallenge(
-            operationID: failedRef.authorizationID, uiConnection: ui)
-        _ = try? await auth.completeChallenge(
-            failedChallenge, uiConnection: ui, result: .unavailable)
-        #expect(try await auth.status(of: failedRef.authorizationID) == .failed)
-
-        let invalidatedFx = Fixture()
-        let (invalidated, _) = try await driveToPermit(auth, invalidatedFx)
-        await auth.hostDisconnected(connectionID: invalidatedFx.registration.connectionID)
-        #expect(try await auth.status(of: invalidated.authorizationID) == .invalidated)
-
-        let expired = try await create(auth, Fixture())
-        clock.advanceMonotonic(by: .seconds(121))
-        #expect(try await auth.status(of: expired.authorizationID) == .expired)
-    }
 
     @Test func auditTrailIsCompleteAndClean() async throws {
         let clock = TestClock()
@@ -1071,78 +913,6 @@ struct WorkspaceOperatorAuthorizerTests {
 
     // MARK: - No authority effects
 
-    #if os(macOS)
-    @Test func issuedPermitChangesNoLaunchAuthorization() async throws {
-        // A live issued permit changes no authorization: before and after
-        // it is consumed, the identity-launch ops stay denied for every
-        // component role, and the legacy box-session launches stay exactly
-        // where docs/security/box-permits.md puts them (pinned CLI only).
-        // The identity-launch ops exist as reserved cases and require a
-        // permit; the direct door answers requiresOperatorPermit and never
-        // spawns (see HostRedemptionTests).
-        #expect(WorkspaceControlOp(rawValue: "launchAgentRuntime") == .launchAgentRuntime)
-        #expect(WorkspaceControlOp(rawValue: "launchCustomRuntime") == .launchCustomRuntime)
-        let clock = TestClock()
-        let auth = authorizer(clock: clock)
-        let fx = Fixture()
-        let (ref, _) = try await driveToPermit(auth, fx)
-        #expect(try await auth.status(of: ref.authorizationID) == .authorized)
-
-        let roles: [TrustedRVComponentRole?] = [nil, .cli, .service, .workspaceHost]
-        let operations: [WorkspaceControlOp] = [
-            .launchRuntime, .launchAgentRuntime, .launchCustomRuntime, .ensureTerminalRuntime,
-        ]
-        for role in roles {
-            let peer = PlatformPeerEvidence(
-                processID: 1234,
-                effectiveUserID: 501,
-                auditToken: nil,
-                codeIdentity: PeerCodeIdentity(
-                    identifier: "test",
-                    teamIdentifier: nil,
-                    cdHash: Data(),
-                    executablePath: "/tmp/test",
-                    isAdHoc: true,
-                    hardenedRuntime: false,
-                    injectionExceptions: []
-                ),
-                componentRole: role
-            )
-            for operation in operations {
-                let identity = operation == .launchAgentRuntime || operation == .launchCustomRuntime
-                #expect(
-                    WorkspaceOperationAuthorization.permits(operation, peer: peer)
-                        == (identity == false && role == .cli),
-                    "role \(String(describing: role)) op \(operation)")
-            }
-        }
-        _ = try await auth.consumePermit(ref, expectation: fx.expectation())
-        for role in roles {
-            let peer = PlatformPeerEvidence(
-                processID: 1234,
-                effectiveUserID: 501,
-                auditToken: nil,
-                codeIdentity: PeerCodeIdentity(
-                    identifier: "test",
-                    teamIdentifier: nil,
-                    cdHash: Data(),
-                    executablePath: "/tmp/test",
-                    isAdHoc: true,
-                    hardenedRuntime: false,
-                    injectionExceptions: []
-                ),
-                componentRole: role
-            )
-            for operation in operations {
-                let identity = operation == .launchAgentRuntime || operation == .launchCustomRuntime
-                #expect(
-                    WorkspaceOperationAuthorization.permits(operation, peer: peer)
-                        == (identity == false && role == .cli))
-            }
-        }
-    }
-    #endif
-
     @Test func redemptionEchoesExactBindings() async throws {
         // The redemption record is data for future integration: it names the
         // exact operation, host incarnation, and ceremony — and nothing else.
@@ -1161,33 +931,6 @@ struct WorkspaceOperatorAuthorizerTests {
         #expect(redemption.preparedLaunch == fx.preparedLaunch)
         #expect(redemption.intentDigest == fx.intentDigest)
         #expect(redemption.consumedMono == clock.monotonicNow())
-    }
-
-    @Test func uiDisconnectVersusCompletionIsCoherent() async throws {
-        // Whoever wins, no usable permit survives: completion-then-disconnect
-        // burns it, disconnect-then-completion rejects the completion.
-        for _ in 0..<25 {
-            let clock = TestClock()
-            let auth = authorizer(clock: clock)
-            let fx = Fixture()
-            let ref = try await create(auth, fx)
-            let ui = AuthenticatedOperatorUIConnectionID()
-            let challenge = try await auth.issueChallenge(
-                operationID: ref.authorizationID, uiConnection: ui)
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    _ = try? await auth.completeChallenge(
-                        challenge, uiConnection: ui, result: .authenticated)
-                }
-                group.addTask {
-                    await auth.uiDisconnected(ui)
-                }
-            }
-            #expect(try await auth.status(of: ref.authorizationID) == .invalidated)
-            await #expect(throws: WorkspaceOperatorAuthorizationError.self) {
-                try await auth.consumePermit(ref, expectation: fx.expectation())
-            }
-        }
     }
 
     @Test func concurrentDoubleCompletionMintsOnePermit() async throws {

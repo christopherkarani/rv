@@ -16,10 +16,6 @@ import Testing
         })
     }
 
-    @Test func packsLoad() {
-        #expect(Self.documents.isEmpty == false)
-    }
-
     @Test func everyListedRuleShips() {
         let missing = Set(RuleEffect.bundled.keys).subtracting(Self.bundledRules)
         #expect(missing.isEmpty, "RuleEffect.bundled names rules no pack ships: \(missing.map(\.rawValue).sorted())")

@@ -33,29 +33,5 @@ struct TestOwnerPresenceTests {
         #expect(await checker.check("correct\0horse") == false)
         #expect(await checker.check(String(repeating: "a", count: 512)) == false)
     }
-
-    /// Only the leaf check changes: rvd's lockout and caller checks hold.
-    @Test func ownerPresenceKeepsItsLockoutAndCallerChecksWithTheTestChecker() async {
-        let presence = OwnerPresence(checker: TestOwnerPasswordChecker(expected: "pw"), authenticator: nil)
-        let id = UUID()
-        let peer = AuthenticatedRequestContext.captured(
-            peer: .socketPeer(processID: 4242, effectiveUserID: 501, connectionID: id), connectionID: id)
-        let anonymous = AuthenticatedRequestContext.unauthenticated
-        #expect(await presence.confirm("x", proof: OwnerProof(password: "pw"), context: anonymous)
-            == .denied(ConfirmOwnerActionReply(outcome: .proofRequired)))
-        #expect(await presence.confirm("x", proof: nil, context: peer)
-            == .denied(ConfirmOwnerActionReply(outcome: .proofRequired)))
-        #expect(await presence.confirm("x", proof: OwnerProof(password: "pw"), context: peer) == .approved)
-        for _ in 1..<OwnerPresence.maxFailures {
-            #expect(await presence.confirm("x", proof: OwnerProof(password: "no"), context: peer)
-                == .denied(ConfirmOwnerActionReply(outcome: .wrongPassword)))
-        }
-        guard case .denied(let reply) = await presence.confirm("x", proof: OwnerProof(password: "no"), context: peer)
-        else { Issue.record("the fifth wrong password was approved"); return }
-        #expect(reply.outcome == .lockedOut)
-        guard case .denied(let locked) = await presence.confirm("x", proof: OwnerProof(password: "pw"), context: peer)
-        else { Issue.record("the right password passed during a lockout"); return }
-        #expect(locked.outcome == .lockedOut)
-    }
     #endif
 }

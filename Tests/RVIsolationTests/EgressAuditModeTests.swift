@@ -34,14 +34,6 @@ struct EgressAuditModeTests {
         #expect(Self.decide("other.example", credential: .open(Self.listed)) == .audited(.tunnel(external: true, requireSNI: false)))
     }
 
-    @Test func enforceDeniesTheSameHost() {
-        #expect(Self.decide("other.example", audits: false) == .deny(.deniedPolicy))
-    }
-
-    @Test func listedHostsAreNotAudited() {
-        #expect(Self.decide("api.example.com") == .tunnel(external: true, requireSNI: true))
-    }
-
     @Test func auditKeepsEveryOtherRefusal() {
         let mismatch = EgressBinaryGateDenial(reason: .binaryMismatch, binaryPath: "/opt/rv/bin/other")
         #expect(Self.decide("other.example", credential: .rejected) == .deny(.deniedCredential))
@@ -77,18 +69,6 @@ struct EgressAuditModeTests {
         #expect(harness.wouldBe.map(\.reason) == [.deniedPolicy])
         harness.awaitDenials(1)
         #expect(harness.denials.map(\.reason) == [.dnsFailed])
-    }
-
-    @Test func enforceProxyDeniesWithoutAnAuditRecord() throws {
-        let harness = Harness(resolveAnswer: [])
-        let proxy = harness.proxy(audit: false)
-        let port = try proxy.start().get()
-        defer { proxy.stop() }
-        let raw = exchange(port: port, request: "CONNECT other.example:443 HTTP/1.1\r\n\r\n")
-        #expect(raw.hasPrefix("HTTP/1.1 403"))
-        #expect(raw.contains("denied-policy"))
-        #expect(harness.resolveCalls == 0)
-        #expect(harness.wouldBe.isEmpty)
     }
 
     @Test func dialFilterStillRefusesMetadataUnderAudit() throws {

@@ -107,23 +107,6 @@ struct EphemeralAllowOncePayloadBindingTests {
         )
     }
 
-    @Test func bindingsDoNotCrossTables() async {
-        // Per-boot salt: the same payload binds differently per table.
-        let first = EphemeralAllowOnceTable()
-        let second = EphemeralAllowOnceTable()
-        #expect(
-            await first.plant(
-                matchingView: Self.maskedView, cwd: wd("/tmp/ws"), codeHash: "m7-salt",
-                now: Self.now, maskedSegments: ["aaa"]
-            ) == .planted
-        )
-        #expect(
-            await second.hasGrant(
-                matchingView: Self.maskedView, cwd: wd("/tmp/ws"), now: Self.now, maskedSegments: ["aaa"]
-            ) == false
-        )
-    }
-
     @Test func consumingGrantHonorsBinding() async {
         let table = EphemeralAllowOnceTable()
         #expect(

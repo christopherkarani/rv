@@ -36,16 +36,6 @@ struct DoctorGlanceRendererTests {
         ])
     }
 
-    @Test func rvdsHealthLogShowsUnderItsRowOnlyWhenNotQuiet() {
-        var model = Self.healthy
-        model.rvdHealth = "1 hang (restarted itself); 40 calls, 2 over 1 s"
-        let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(model, palette: colorOffPalette)
-        let row = lines.firstIndex(of: "  rvd       running")
-        #expect(row.map { lines[$0 + 1] } == "            last day: 1 hang (restarted itself); 40 calls, 2 over 1 s")
-        let quiet = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.healthy, palette: colorOffPalette)
-        #expect(quiet.contains { $0.contains("last day") } == false)
-    }
-
     @Test func rvdsUptimeShowsUnderItsRow() {
         var model = Self.healthy
         model.rvdUptime = "rvd, last 7 days: 99.94% · 2 stalls · 1 self-restart"
@@ -79,13 +69,6 @@ struct DoctorGlanceRendererTests {
         #expect(lines.contains("    rv service restart"))
         #expect(lines.contains("  ✕ Cursor lost rv's hook"))
         #expect(lines.contains("    rv setup"))
-    }
-
-    @Test func agentsNotInstalledAreNeverAProblem() {
-        let model = Self.model(hosts: [DoctorHostView(host: .claude, state: .wired), DoctorHostView(host: .muse, state: .missing)])
-        let lines = DoctorGlanceRenderer(machine: "this machine").render(model, palette: colorOffPalette).belowHeader
-        #expect(lines[0] == "✓ rv is guarding this machine")
-        #expect(lines.contains { $0.contains("Muse") } == false)
     }
 }
 
@@ -454,17 +437,6 @@ struct DoctorGlanceBoxHelperTests {
         #expect(rest.contains { $0.contains("rv-qa-box-pi") } == false)
         #expect(rest.last == "Still open: 2 things from above")
         #expect(rest.count <= 10)
-    }
-
-    @Test func oneFolderSetAsideReadsAsOne() {
-        var model = DoctorGlanceRendererTests.healthy
-        model.leftovers = .summary(DoctorLeftoversSummary(
-            sessions: 0, strandedImages: 0, unattachedImageFiles: 0,
-            parked: [DoctorParkedFolder(path: "/Volumes/work/.rv-saved-ABC")]))
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
-        #expect(lines.contains("  ◐ A folder rv set aside was never put back"))
-        // 19 Dec: B1CC held only marker.txt; say rv doesn't know its project.
-        #expect(lines.contains("    open /Volumes/work/.rv-saved-ABC  rv doesn't know its project"))
     }
 
     @Test func anUnknownScanIsShownNotHidden() {

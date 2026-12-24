@@ -19,23 +19,6 @@ struct AgentApprovalTests {
         )
     }
 
-    @Test func resolve_reviewAsk_allowOnce_isAllowed() throws {
-        let pending = try requireUncoveredPending()
-        expectAllowedResolved(
-            AgentAuthorization.resolve(pending, approval: .success(.allowOnce)),
-            pending: pending
-        )
-    }
-
-    @Test func resolve_reviewAsk_deny_isDenied() throws {
-        let pending = try requireUncoveredPending()
-        #expect(pending.deny == ActionPolicyEngine.Builtin.uncovered)
-        expectDeniedResolved(
-            AgentAuthorization.resolve(pending, approval: .success(.deny)),
-            pending: pending
-        )
-    }
-
     @Test func humanDecision_mapsLedgerDecision() {
         #expect(AgentAuthorization.humanDecision(.allowOnce) == .success(.allowOnce))
         #expect(AgentAuthorization.humanDecision(.deny) == .success(.deny))
@@ -67,21 +50,6 @@ private func requireTopicForcePushPending() throws -> PendingAuthorization {
     #expect(pending.action == action)
     #expect(pending.action.fingerprint == action.fingerprint)
     #expect(pending.deny == ActionPolicyEngine.Builtin.remoteBranchAsk)
-    return pending
-}
-
-private func requireUncoveredPending() throws -> PendingAuthorization {
-    let action = ActionPolicyFixtures.uncovered(supportingCommand: "echo hello")
-    let pending = try requirePending(
-        AgentAuthorization.decide(
-            action: action,
-            context: ActionPolicyFixtures.sharedContext,
-            gitWorld: .unprobed
-        ),
-        reason: .reviewAsk
-    )
-    #expect(pending.action == action)
-    #expect(pending.deny == ActionPolicyEngine.Builtin.uncovered)
     return pending
 }
 

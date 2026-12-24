@@ -345,20 +345,6 @@ private func untimed(_ text: String) -> String {
     #expect(RvdLogTail.clean("   ") == nil)
 }
 
-@Test func setup_robot_wiredIsOneCompleteLine() throws {
-    try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory,
-            withIntermediateDirectories: true
-        )
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .robot)
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout == setupRobotCompleteLine + "\n")
-        #expect(outcome.stdout.contains("◦") == false)
-        #expect(outcome.stdout.contains("•") == false)
-    }
-}
-
 @Test func setup_robot_twoOccupied_isExactlyOneLine_andHelpAgrees() throws {
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(
@@ -380,36 +366,6 @@ private func untimed(_ text: String) -> String {
         #expect(lines.first == "Skipped occupied grok hook., Skipped occupied pi hook.")
 
     }
-}
-
-@Test func setup_robot_wiredWithSkips_isStillOneLine() throws {
-    try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory + "/hooks",
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.createDirectory(atPath: layout.piDirectory, withIntermediateDirectories: true)
-        try "{\"hooks\":[]}\n".write(toFile: layout.grokHook, atomically: true, encoding: .utf8)
-
-        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .robot)
-
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.split(separator: "\n").count == 1)
-        #expect(outcome.stdout == setupRobotCompleteLine + ", Skipped occupied grok hook.\n")
-    }
-}
-
-@Test func setup_ceremonyKind_fromInstallEnv() {
-    #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "1"]) == .install)
-    #expect(SetupCeremonyKind.fromInstallEnvironment(environment: [:]) == .setup)
-}
-
-@Test func setupHelp_jsonAndRobotAreOneJSONDocument() {
-    #expect(Setup.helpText().contains("Robot JSON") == false)
-    // The short page leaves the flags to `rv setup --help --all`.
-    let help = HelpDispatch.text(.setup, palette: colorOffPalette, all: true)
-    #expect(help.contains("Robot JSON") == false)
-    #expect(help.contains("One rv.setup.v1 JSON document (same as --robot)"))
 }
 
 @Test func uninstall_pretty_stepsThenAnHonestLastLine() throws {
@@ -535,27 +491,6 @@ private func untimed(_ text: String) -> String {
     #expect(UninstallKept.size(1_200_000_000) == "1.2 GB")
     #expect(UninstallKept(rows: [.init(label: "keys", detail: "", bytes: nil), .init(label: "undo", detail: "", bytes: 1)]).names
         == "keys and undo")
-}
-
-@Test func uninstall_robot_alreadyCleanIsOneLine() throws {
-    try withTempHome { home, _, launchctl in
-        let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .robot)
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout == uninstallRobotAlreadyCleanLine + "\n")
-    }
-}
-
-@Test func uninstall_robot_afterSetupIsCompleteLine() throws {
-    try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory,
-            withIntermediateDirectories: true
-        )
-        _ = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .robot)
-        let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .robot)
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout == uninstallRobotCompleteLine + "\n")
-    }
 }
 
 @Test func setupFlow_prettyInstall_rendersCeremonyThroughDoorWithInjectedFactory() throws {

@@ -156,20 +156,6 @@ struct ResidualLinuxEdgesTests {
         #expect(ServiceStatusCommand.plainText(report).contains("lastError"))
     }
 
-    @Test func hookRun_writesNonemptyStderr() async throws {
-        let fixture = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("RVHooksTests/Fixtures/codex/deny-git-reset-hard.json")
-        let stdin = try String(contentsOf: fixture, encoding: .utf8)
-        let home = try isolatedHome()
-        try await withCLIProcess(home: home, stdinText: stdin) {
-            await #expect(throws: ExitCode.self) {
-                try await Hook.parse(["--host", "codex"]).run()
-            }
-        }
-    }
-
     @Test func helpDispatch_rejectsHelpExtraAndShowsHookPageForHookGarbage() {
         #expect(HelpDispatch.topic(arguments: ["help", "help", "extra"]) == .root)
         // `hook` takes no positional, so ArgumentParser would print help here

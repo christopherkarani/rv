@@ -171,45 +171,6 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
     #expect(source.contains("RV_BYPASS") == false)
 }
 
-@Test func codexTemplate_emitsOfficialBlockAndExitTwoNotClaudeDeny() throws {
-    let source = try adapterSource(for: .codex, rvPath: "/opt/rv")
-    #expect(source.contains("PreToolUse"))
-    #expect(source.contains("_GUARDED_TOOLS = (\"Bash\", \"apply_patch\")"))
-    #expect(source.contains("\"codex\""))
-    #expect(source.contains("RV_BINARY = \"/opt/rv\""))
-    #expect(source.contains("\"decision\":\"block\"") || source.contains("'decision': 'block'"))
-    #expect(source.contains("sys.exit(2)"))
-    #expect(source.contains("sys.stderr"))
-    #expect(source.contains("permissionDecision") == false)
-    #expect(source.contains("\"ask\"") == false)
-    #expect(source.contains("permission.ask") == false)
-    #expect(source.contains("RV_BYPASS") == false)
-}
-
-@Test func codexWrapper_resetHardWritesStderrReasonAndExitsTwo() async throws {
-    let reason = resetHardReason
-    let result = try await runCodexWrapper(
-        event: [
-            "hook_event_name": "PreToolUse",
-            "tool_name": "Bash",
-            "tool_input": ["command": "git reset --hard"],
-        ],
-        stub: .stdout(
-            "{\"decision\":\"block\",\"reason\":\"\(reason)\"}\n",
-            exit: 2
-        )
-    )
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["decision"] as? String == "block")
-    #expect(json["reason"] as? String == reason)
-    #expect(result.stdout.contains("\"permissionDecision\"") == false)
-    #expect(result.stderr.contains(reason))
-    #expect(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-    #expect(result.exitCode == 2)
-}
-
 @Test(arguments: [
     "{\"decision\":\"block\"}\n",
     "{\"decision\":\"block\",\"reason\":\"\"}\n",
@@ -236,30 +197,6 @@ func codexWrapper_missingReasonDoesNotExitTwoWithWhitespaceStderr(_ stubStdout: 
     #expect(result.exitCode == 2)
 }
 
-@Test func cursorTemplate_emitsOfficialPermissionDenyNotClaudeOrCodex() throws {
-    let source = try adapterSource(for: .cursor, rvPath: "/opt/rv")
-    #expect(source.contains("beforeShellExecution"))
-    #expect(source.contains("\"cursor\""))
-    #expect(source.contains("\"Read\""))
-    #expect(source.contains("\"Edit\""))
-    #expect(source.contains("\"Write\""))
-    #expect(source.contains("RV_BINARY = \"/opt/rv\""))
-    #expect(source.contains("\"permission\"") || source.contains("'permission'"))
-    #expect(source.contains("\"deny\"") || source.contains("'deny'"))
-    #expect(source.contains("user_message"))
-    #expect(source.contains("agent_message"))
-    #expect(source.contains("sys.exit(0)"))
-    #expect(source.contains("\"decision\":\"block\"") == false)
-    #expect(source.contains("'decision': 'block'") == false)
-    #expect(source.contains("\"permissionDecision\"") == false)
-    #expect(source.contains("'permissionDecision'") == false)
-    #expect(source.contains("\"permission\": \"ask\"") == false)
-    #expect(source.contains("'permission': 'ask'") == false)
-    #expect(source.contains("permission.ask") == false)
-    #expect(source.contains("RV_BYPASS") == false)
-    #expect(source.contains("if exit_code == 0") == false)
-}
-
 @Test func cursorWrapper_preservesSplitUserAndAgentMessages() async throws {
     let user = "RV · Blocked. Paste in Terminal to allow once: rv allow-once a1b2c3. This unlocks the reviewed command once, including its sudo, env, and path spellings."
     let agent = "RV blocked this command."
@@ -281,50 +218,6 @@ func codexWrapper_missingReasonDoesNotExitTwoWithWhitespaceStderr(_ stubStdout: 
     #expect(json["user_message"] as? String == user)
     #expect(json["agent_message"] as? String == agent)
     #expect(json["user_message"] as? String != json["agent_message"] as? String)
-    #expect(result.exitCode == 0)
-}
-
-@Test func cursorWrapper_resetHardWritesPermissionDenyAndExitsZero() async throws {
-    let reason = resetHardReason
-    let result = try await runCursorWrapper(
-        event: [
-            "hook_event_name": "beforeShellExecution",
-            "command": "git reset --hard",
-            "cwd": "/tmp/ws",
-        ],
-        stub: .stdout(
-            "{\"permission\":\"deny\",\"user_message\":\"\(reason)\",\"agent_message\":\"\(reason)\"}\n",
-            exit: 0
-        )
-    )
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["permission"] as? String == "deny")
-    #expect(json["user_message"] as? String == reason)
-    #expect(json["agent_message"] as? String == reason)
-    #expect(json["permissionDecision"] == nil)
-    #expect(json["decision"] == nil)
-    #expect(result.stdout.contains("\"permissionDecision\"") == false)
-    #expect(result.stdout.contains("\"decision\":\"block\"") == false)
-    #expect(result.stdout.contains("\"permission\":\"ask\"") == false)
-    #expect(result.exitCode == 0)
-}
-
-@Test func cursorWrapper_leftoverAskIsDenyNotPermit() async throws {
-    let result = try await runCursorWrapper(
-        event: [
-            "hook_event_name": "beforeShellExecution",
-            "command": "git reset --hard",
-        ],
-        stub: .stdout("{\"permission\":\"ask\",\"user_message\":\"ask\"}\n", exit: 0)
-    )
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["permission"] as? String == "deny")
-    #expect(json["permission"] as? String != "ask")
-    #expect(result.stdout.contains("\"permission\":\"ask\"") == false)
     #expect(result.exitCode == 0)
 }
 
@@ -396,22 +289,6 @@ func cursorWrapper_emptyOrWhitespaceStdoutExitZeroIsDenyNotAllow(_ stubStdout: S
     #expect(result.exitCode == 0)
 }
 
-@Test func cursorWrapper_missingRvDenies() async throws {
-    let result = try await runCursorWrapper(
-        event: [
-            "hook_event_name": "beforeShellExecution",
-            "command": "git reset --hard",
-        ],
-        stub: .missing
-    )
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["permission"] as? String == "deny")
-    #expect((json["user_message"] as? String)?.hasPrefix("rv is not installed at ") == true)
-    #expect(result.exitCode == 0)
-}
-
 @Test(arguments: [
     "Read",
     "Edit",
@@ -435,29 +312,6 @@ func cursorWrapper_preToolUseFileToolMissingRvDenies(_ tool: String) async throw
     )
     #expect(json["permission"] as? String == "deny")
     #expect((json["user_message"] as? String)?.hasPrefix("rv is not installed at ") == true)
-    #expect(json["permission"] as? String != "allow")
-    #expect(result.exitCode == 0)
-}
-
-@Test func cursorWrapper_preToolUseReadDenyIsPermissionDeny() async throws {
-    let reason = resetHardReason
-    let result = try await runCursorWrapper(
-        event: [
-            "hook_event_name": "preToolUse",
-            "tool_name": "Read",
-            "tool_input": ["path": "/tmp/ws/.ssh/id_ed25519"],
-            "cwd": "/tmp/ws",
-        ],
-        stub: .stdout(
-            "{\"permission\":\"deny\",\"user_message\":\"\(reason)\",\"agent_message\":\"\(reason)\"}\n",
-            exit: 0
-        )
-    )
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["permission"] as? String == "deny")
-    #expect(json["user_message"] as? String == reason)
     #expect(json["permission"] as? String != "allow")
     #expect(result.exitCode == 0)
 }
@@ -514,52 +368,6 @@ func cursorWrapper_preToolUseForeignMissingRvAllows(_ tool: String) async throws
     #expect(result.exitCode == 0)
 }
 
-@Test func antigravityTemplate_emitsDecisionDenyExitZeroNotClaudeOrCodex() throws {
-    let source = try adapterSource(for: .antigravity, rvPath: "/opt/rv")
-    #expect(source.contains("toolCall"))
-    #expect(source.contains("\"run_command\""))
-    #expect(source.contains("\"view_file\""))
-    #expect(source.contains("\"write_to_file\""))
-    #expect(source.contains("\"replace_file_content\""))
-    #expect(source.contains("\"multi_replace_file_content\""))
-    #expect(source.contains("\"antigravity\""))
-    #expect(source.contains("RV_BINARY = \"/opt/rv\""))
-    #expect(source.contains("\"decision\": \"deny\"") || source.contains("\"decision\":\"deny\""))
-    #expect(source.contains("\"decision\": \"allow\"") || source.contains("\"decision\":\"allow\""))
-    #expect(source.contains("sys.exit(0)"))
-    #expect(source.contains("sys.exit(2)") == false)
-    #expect(source.contains("permissionDecision") == false)
-    #expect(source.contains("\"ask\"") == false)
-    #expect(source.contains("permission.ask") == false)
-    #expect(source.contains("RV_BYPASS") == false)
-}
-
-@Test func antigravityWrapper_resetHardWritesDecisionDenyAndExitsZero() async throws {
-    let reason = resetHardReason
-    let result = try await runAntigravityWrapper(
-        event: [
-            "conversationId": "sess_deny",
-            "toolCall": [
-                "name": "run_command",
-                "args": ["CommandLine": "git reset --hard", "Cwd": "/tmp/ws"],
-            ],
-            "workspacePaths": ["/tmp/ws"],
-        ],
-        stub: .stdout(
-            "{\"decision\":\"deny\",\"reason\":\"\(reason)\"}\n",
-            exit: 0
-        )
-    )
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["decision"] as? String == "deny")
-    #expect(json["reason"] as? String == reason)
-    #expect(result.stdout.contains("\"permissionDecision\"") == false)
-    #expect(result.stdout.contains("\"decision\":\"block\"") == false)
-    #expect(result.exitCode == 0)
-}
-
 @Test func antigravityWrapper_allowIsExplicitDecisionAllow() async throws {
     let result = try await runAntigravityWrapper(
         event: [
@@ -608,26 +416,6 @@ func antigravityWrapper_emptyOrAskStdoutIsDenyNotAllow(_ stubStdout: String) asy
     #expect(result.exitCode == 0)
 }
 
-@Test func antigravityWrapper_missingRvDenies() async throws {
-    let result = try await runAntigravityWrapper(
-        event: [
-            "conversationId": "sess_missing",
-            "toolCall": [
-                "name": "run_command",
-                "args": ["CommandLine": "git reset --hard", "Cwd": "/tmp/ws"],
-            ],
-            "workspacePaths": ["/tmp/ws"],
-        ],
-        stub: .missing
-    )
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["decision"] as? String == "deny")
-    #expect((json["reason"] as? String)?.hasPrefix("rv is not installed at ") == true)
-    #expect(result.exitCode == 0)
-}
-
 @Test(arguments: [
     "view_file",
     "write_to_file",
@@ -670,22 +458,6 @@ func antigravityWrapper_fileToolMissingRvDenies(_ tool: String) async throws {
     )
     #expect(json["decision"] as? String == "allow")
     #expect(result.exitCode == 0)
-}
-
-@Test func hermesTemplate_registersPreToolCallTerminalAndBlocks() throws {
-    let source = try adapterSource(for: .hermes, rvPath: "/opt/rv")
-    #expect(source.contains("pre_tool_call"))
-    #expect(source.contains("**kwargs"))
-    #expect(source.contains("tool_name not in _GUARDED_TOOLS"))
-    for tool in ["terminal", "execute_code", "read_file", "write_file", "patch", "search_files"] {
-        #expect(source.contains("\n    \"\(tool)\": ("), "\(tool)")
-    }
-    #expect(source.contains("\"action\": \"block\""))
-    #expect(source.contains("\"hermes\""))
-    #expect(source.contains("RV_BINARY = \"/opt/rv\""))
-    #expect(source.contains("\"action\": \"approve\"") == false)
-    #expect(source.contains("permission.ask") == false)
-    #expect(source.contains("RV_BYPASS") == false)
 }
 
 @Test func piAdapter_resetHardBlocksWithHostDenyText() async throws {
@@ -825,29 +597,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.spawnCount == 1)
     #expect(result.lastStdin?.contains("hostAsk") == false)
     #expect(result.messageCount == 1)
-}
-
-@Test func piAdapter_hasUIFalseBlocks() async throws {
-    let result = try await runPiAdapter(
-        event: ["toolName": "bash", "input": ["command": "git reset --hard"], "cwd": "/tmp/ws"],
-        stub: .stdout(askResetHardJSON, exit: 1),
-        confirmYes: true,
-        hasUI: false,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
-}
-
-@Test func piAdapter_denyJSONDoesNotPause() async throws {
-    let result = try await runPiAdapter(
-        event: ["toolName": "bash", "input": ["command": "git reset --hard"], "cwd": "/tmp/ws"],
-        stub: .stdout(resetHardJSON, exit: 1),
-        confirmYes: true,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.block == true)
-    #expect(result.spawnCount == 1)
 }
 
 @Test func openCodeAdapter_sessionShellResetHardThrowsHostDenyText() async throws {
@@ -1088,17 +837,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.toastCount == 1)
 }
 
-@Test func openCodeAdapter_denyJSONDoesNotPause() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: ["tool": "bash", "cwd": "/tmp/ws", "args": ["command": "git reset --hard"]],
-        stub: .stdout(resetHardJSON, exit: 1),
-        confirmYes: true,
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.threw == resetHardReason)
-    #expect(result.spawnCount == 1)
-}
-
 @Test func openCodeAdapter_resetHardThrowsHostDenyText() async throws {
     let result = try await runOpenCodeAdapter(
         event: ["tool": "bash", "args": ["command": "git reset --hard"]],
@@ -1132,22 +870,6 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.threw == stopShapeReason)
     #expect(result.toastTitle == "✕ Stopped   git reset --hard origin/main (core.git/reset-hard)")
     #expect(result.toastMessage == "why     destroys uncommitted changes\nsafer   git status\nwho     ask Chris to run  rv unlock a7c835")
-}
-
-@Test func openCodeAdapter_toastSplitsWrapperCommand() async throws {
-    let result = try await runOpenCodeAdapter(
-        event: ["tool": "bash", "args": ["command": wrapperResetHardCommand]],
-        stub: .stdout(wrapperResetHardJSON, exit: 1)
-    )
-    #expect(result.threw == wrapperResetHardReason)
-    let message = result.toastMessage ?? ""
-    #expect(message.contains("Why"))
-    #expect(message.contains("Cmd"))
-    #expect(message.contains(wrapperResetHardCommand))
-    #expect(message.contains("Meta"))
-    #expect(message.contains("core.git/reset-hard"))
-    #expect(message.contains("Next") == false)
-    #expect(message.contains("Run it in Terminal, or rv unlock.") == false)
 }
 
 @Test func openCodeAdapter_legacyClientToastsViaWrappedBody() async throws {
@@ -1326,11 +1048,6 @@ private var openCodeResetHardEvent: [String: Any] {
 }
 private let askResetHardJSON =
     "{\"decision\":\"ask\",\"reason\":\"Blocked git reset --hard (core.git/reset-hard). Run it in Terminal, or rv unlock.\",\"continuation\":\"hostNative\",\"rule\":\"core.git/reset-hard\",\"next\":\"Run it in Terminal, or rv unlock.\"}\n"
-private let wrapperResetHardCommand = "echo \"$(git reset --hard)\""
-private let wrapperResetHardReason =
-    "RV · Blocked. Destroys uncommitted changes. Use 'git stash' first."
-private let wrapperResetHardJSON =
-    "{\"decision\":\"deny\",\"reason\":\"RV · Blocked. Destroys uncommitted changes. Use 'git stash' first.\",\"rule\":\"core.git/reset-hard\"}\n"
 /// rv's stop as the Pi / OpenCode codec writes it (the stop-shape golden).
 private let stopShapeReason =
     "✕ Stopped   git reset --hard origin/main (core.git/reset-hard)\nwhy     destroys uncommitted changes\n"

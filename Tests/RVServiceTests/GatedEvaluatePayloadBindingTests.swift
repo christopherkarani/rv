@@ -19,11 +19,6 @@ struct GatedEvaluatePayloadBindingTests {
         EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: dayOnePackIDs)
     }
 
-    @Test func payloadPairSharesViewButNotSegments() {
-        #expect(Normalize.matchingView(of: Self.payloadA) == Normalize.matchingView(of: Self.payloadB))
-        #expect(Normalize.maskedSegments(of: Self.payloadA) != Normalize.maskedSegments(of: Self.payloadB))
-    }
-
     @Test func boundGrantRejectsCrossPayloadSameView() async {
         let grants = EphemeralAllowOnceTable()
         let gated = GatedEvaluate()

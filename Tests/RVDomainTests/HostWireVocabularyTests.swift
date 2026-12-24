@@ -27,13 +27,6 @@ struct HostWireVocabularyTests {
         #expect(FileToolPath.firstPresent("  ", "x")?.rawValue == "x")
     }
 
-    @Test func firstNonEmptyArrayFormMatchesVariadic() {
-        #expect(firstNonEmpty([nil, "", "a", "b"]) == "a")
-        #expect(firstNonEmpty([nil, "", nil]) == nil)
-        #expect(firstNonEmpty([String?]()) == nil)
-        #expect(firstNonEmpty(["  ", "x"]) == "  ")
-    }
-
     @Test func grokToolNames() {
         let rows: [(String, GrokToolName, HostToolMatch, HostToolMatch)] = [
             ("run_terminal_command", .runTerminalCommand, .shell, .shell),

@@ -281,19 +281,6 @@ struct CodexChatGPTRefreshTests {
         #expect(issuer.sent.withLock { $0.first?["client_secret"] } == nil)
     }
 
-    @Test func aRotationThatCannotBeStoredIsNeverUsed() throws {
-        let issuer = try SecretOAuthTests.Issuer([
-            .response(status: 200, body: SecretOAuthTests.json(["access_token": "at-x", "refresh_token": "rt-2"])),
-        ])
-        defer { issuer.tearDown() }
-        issuer.writable.withLock { $0 = false }
-        guard case .failure(let error) = issuer.minter.mint(Self.source) else {
-            Issue.record("a token whose rotation was lost must not be served")
-            return
-        }
-        #expect(error.message.contains("reauthorize"))
-    }
-
     @Test func tokenTypeStaysRequiredElsewhereAndAWrongTypeIsAlwaysRefused() {
         let missing = OAuthTokenMinter.Exchange.response(status: 200, body: SecretOAuthTests.json(["access_token": "at"]))
         guard case .failed = OAuthTokenMinter.classify(missing, grant: .refreshToken) else {

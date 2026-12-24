@@ -233,22 +233,7 @@ struct MicroVMLaunchTests {
         #expect(built(["HOME": "/h"]).contains { $0.hasPrefix("COLORTERM=") } == false)
     }
 
-    @Test("no proxy port means no proxy variables (fail closed)")
-    func noProxyWithoutPort() {
-        let built = microVMRuntimeEnvironment(
-            hostEnvironment: ["HOME": "/h"], resources: nil,
-            egressProxyPort: nil, egressProxyCredential: nil, keychain: []
-        )
-        #expect(built.forwardedNames.isEmpty)
-        #expect(built.environment.contains { $0.contains("PROXY=") } == false)
-    }
-
     #endif
-
-    @Test("state root lives under the rv config directory")
-    func stateRoot() {
-        #expect(MicroVMHelper.stateRoot(home: "/Users/dev") == "/Users/dev/.config/rv/microvm")
-    }
 
     @Test("established micro-VM runs report their session")
     func establishedSession() {

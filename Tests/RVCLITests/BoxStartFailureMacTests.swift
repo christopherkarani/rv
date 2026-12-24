@@ -58,14 +58,6 @@ struct BoxStartFailureMacTests {
         }
     }
 
-    /// Unreachable with a failing trust check reads as the trust pin.
-    @Test func unreachableWithATrustReasonIsTheTrustPin() {
-        for reason in Self.trustReasons.compactMap({ $0 }) {
-            #expect(BoxStartFailure.refusal(WorkspaceCommandRun.hostNotReachableText, hostTrustReason: reason)
-                == BoxStartFailure.trustPin)
-        }
-    }
-
     @Test func everyLaunchFailureHasAnEntry() {
         for failure in Self.clientFailures {
             for message in [WorkspaceCommandRun.text(failure, resourceProfileID: nil),

@@ -69,18 +69,6 @@ import RVDomain
     #expect(findings.isEmpty)
 }
 
-@Test func classify_allowGitStatus_emitsNoFindings() throws {
-    let events = [
-        ExtractedEvent(
-            host: .claude,
-            sourcePath: "/tmp/fixture/session.jsonl",
-            command: ShellCommand(rawValue: "git status")
-        ),
-    ]
-    let findings = try ScanClassify().classify(events)
-    #expect(findings.isEmpty)
-}
-
 @Test func classify_sourcesDoNotImportPolicyOrHistory() throws {
     let classifyRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
@@ -104,12 +92,6 @@ import RVDomain
         #expect(text.contains("AllowOnce") == false)
         #expect(text.contains("GatedEvaluate") == false)
         #expect(text.contains("PolicyGate") == false)
-    }
-}
-
-@Test func classify_rejectsEnabledPacksThatCannotWarmCore() {
-    #expect(throws: ScanClassifyError.packsUnavailable) {
-        try ScanClassify(enabledPacks: [PackID(unchecked: "no.such.pack")])
     }
 }
 

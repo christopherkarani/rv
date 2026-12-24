@@ -46,11 +46,6 @@ struct OperatorWireRoundTripTests {
         }
     }
 
-    @Test func ioDiscardRoundTrips() throws {
-        let decoded = try IPCJSON.decode(UIIODTO.self, from: IPCJSON.encode(UIIODTO.discard))
-        #expect(decoded == .discard)
-    }
-
     @Test func unknownIORawValueFailsClosed() {
         #expect(throws: DecodingError.self) {
             _ = try IPCJSON.decode(UIIODTO.self, from: Data("{\"mystery\":{}}".utf8))

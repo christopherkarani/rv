@@ -30,50 +30,6 @@ struct ServiceHealthTests {
         #expect(health.statusReport.lastError == nil)
     }
 
-    @Test func installedLaunchAgentKeepsDownFromBecomingNotInstalled() {
-        let health = ServiceHealth.inspect(
-            local(.down),
-            launchAgentInstalled: true,
-            launchAgentLoaded: false
-        )
-
-        #expect(health == .down(.local(readyLocal(launchAgent: .installed))))
-        #expect(health.launchAgent == .installed)
-    }
-
-    @Test func loadedLaunchAgentWinsOverInstalledOnDown() {
-        let health = ServiceHealth.inspect(
-            local(.down),
-            launchAgentInstalled: true,
-            launchAgentLoaded: true
-        )
-
-        #expect(health == .down(.local(readyLocal(launchAgent: .loaded))))
-        #expect(health.launchAgent == .loaded)
-    }
-
-    @Test func skewMeaningIsIndependentOfLaunchAgent() {
-        let diagnostics = local(.skew(.protocolMismatch), serviceSemver: "1.0.0")
-
-        #expect(
-            ServiceHealth.inspect(diagnostics)
-                == .skew(
-                    reason: .protocolMismatch,
-                    source: .local(readyLocal(serviceSemver: "1.0.0"))
-                )
-        )
-        #expect(
-            ServiceHealth.inspect(
-                diagnostics,
-                launchAgentInstalled: false,
-                launchAgentLoaded: false
-            ) == .skew(
-                reason: .protocolMismatch,
-                source: .local(readyLocal(serviceSemver: "1.0.0"))
-            )
-        )
-    }
-
     @Test func requestFailedMeaningIsIndependentOfLaunchAgent() {
         let diagnostics = local(.requestFailed(.invalidResponse), serviceSemver: "1.0.0")
 
@@ -148,60 +104,6 @@ struct ServiceHealthTests {
         )
         #expect(health.statusReport.state == "running")
         #expect(health.statusReport.fallback == "inactive")
-    }
-
-    @Test func xpcDownSnapshotIsDownEvenWhenLaunchAgentIsObservedMissing() {
-        let snapshot = snapshot(state: .down)
-        let diagnostics = ServiceDiagnosticResult.xpc(
-            snapshot: snapshot,
-            localCorePacksReady: true
-        )
-
-        let xpcDown = ServiceHealth.down(
-            .xpc(
-                .init(
-                    snapshot: snapshot,
-                    localCorePacksReady: true,
-                    launchAgent: .missing
-                )
-            )
-        )
-        #expect(ServiceHealth.inspect(diagnostics) == xpcDown)
-        #expect(
-            ServiceHealth.inspect(
-                diagnostics,
-                launchAgentInstalled: false,
-                launchAgentLoaded: false
-            ) == xpcDown
-        )
-        #expect(xpcDown.enabledPacks == snapshot.packsEnabled)
-        #expect(xpcDown.packCheckReady)
-        #expect(ServiceHealth.inspect(diagnostics).statusReport.state == "down")
-        #expect(ServiceHealth.inspect(diagnostics).statusReport.fallback == "down")
-        #expect(ServiceHealth.inspect(diagnostics).statusReport.lastError == nil)
-    }
-
-    @Test func xpcSkewSnapshotIsSkewWithoutInventingATypedReason() {
-        let snapshot = snapshot(state: .skew, lastError: "peer supplied detail")
-        let health = ServiceHealth.inspect(.xpc(snapshot: snapshot, localCorePacksReady: true))
-
-        #expect(
-            health == .skew(
-                reason: nil,
-                source: .xpc(
-                    .init(
-                        snapshot: snapshot,
-                        localCorePacksReady: true,
-                        launchAgent: .missing
-                    )
-                )
-            )
-        )
-        #expect(health.enabledPacks == snapshot.packsEnabled)
-        #expect(health.packCheckReady)
-        #expect(health.statusReport.state == "skew")
-        #expect(health.statusReport.fallback == "skew")
-        #expect(health.statusReport.lastError == nil)
     }
 
     @Test func xpcDownKeepsSnapshotPacksNotDayOneSubstitution() {

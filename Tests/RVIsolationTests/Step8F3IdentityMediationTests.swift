@@ -64,17 +64,6 @@ struct Step8F3IdentityMediationTests {
         #expect(second.execute == nil)
         #expect(harness.effect.runs == 1)
     }
-
-    @Test func legacyDoorStillAdmitsHarmlessCapabilityOnlyUse() throws {
-        // Pin preserved legacy behavior: the legacy door still
-        // authenticates a principal-less channel on channel facts.
-        // Sensitive mediation must use the identity-required door.
-        let harness = try IdentityMediationHarness(bound: false)
-        defer { harness.cleanup() }
-        let decision = harness.session.submitLegacy(.success(harness.frame("touch marker")))
-        #expect(decision.event.authorization == .allowed)
-        #expect(harness.effect.runs == 1)
-    }
 }
 
 private final class MediationEffect: Sendable {

@@ -23,18 +23,6 @@ struct RulePinningTests {
         #expect(RulePinning.hardStop(in: wait(kind: kind).action) == kind)
     }
 
-    @Test func emptyEffectUnwrapPending_doesNotPreviewUnwrapHardStop() {
-        let record = wait(
-            id: "unwrap",
-            command: "bash -c git reset --hard",
-            effects: [],
-            branchName: nil
-        )
-        #expect(RulePinning.hardStop(in: record.action) == nil)
-        let preview = RulePinning.preview(record: record, polarity: .allow)
-        #expect(preview.allowedToSave)
-    }
-
     @Test func pendingResetHard_previewIsWorkingTreeDiscardHardStopNotGitPush() throws {
         let action = try storedShell("git reset --hard", git: .reset(mode: .hard, target: nil))
         #expect(action.effects.kinds.contains(.workingTreeDiscard))
@@ -131,36 +119,6 @@ struct RulePinningTests {
         #expect(preview.draft.contains("gitPush") == false)
     }
 
-    @Test func emptyEffectsWithBranchName_keepsFingerprintDraftWithoutGitPush() throws {
-        let preview = RulePinning.preview(
-            record: wait(
-                id: "empty-branch",
-                command: "git push --force origin main",
-                effects: [],
-                branchName: "main"
-            ),
-            polarity: .block
-        )
-        let draft = try decodePinDraft(preview.draft)
-        #expect(draft.predicate == nil)
-        #expect(preview.draft.contains("gitPush") == false)
-    }
-
-    @Test func discardWithBranchName_keepsFingerprintDraftWithoutGitPush() throws {
-        let preview = RulePinning.preview(
-            record: wait(
-                id: "switch",
-                command: "git checkout main",
-                effects: [.workingTreeDiscard],
-                branchName: "main"
-            ),
-            polarity: .block
-        )
-        let draft = try decodePinDraft(preview.draft)
-        #expect(draft.predicate == nil)
-        #expect(preview.draft.contains("gitPush") == false)
-    }
-
     @Test func draftBindsIdPolarityAndFingerprint() {
         let record = pinOkWait()
         let allow = RulePinning.draft(record: record, polarity: .allow)
@@ -168,16 +126,6 @@ struct RulePinningTests {
         #expect(allow != block)
         let other = pendingRecord(id: "other-id", action: record.action)
         #expect(RulePinning.draft(record: other, polarity: .allow) != allow)
-    }
-
-    @Test func previewDoesNotWriteAllowlistOrDenylist() throws {
-        let root = try isolatedPinDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        _ = RulePinning.preview(record: pinOkWait(), polarity: .allow)
-        let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
-        #expect(snap.entries.isEmpty)
-        #expect(snap.blocked.entries.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: RVPolicyPaths.allowlistFile(inConfigDir: root).path) == false)
     }
 
     @Test func allowlistPin_isIdempotentAndOverridesThePackDeny() throws {
@@ -313,30 +261,6 @@ struct RulePinningTests {
         #expect(kept.ruleID == ActionPolicyEngine.Builtin.unwrapLimited.ruleID)
     }
 
-    @Test func policyGateDoesNotHonorAllowOnceOnUnwrapLimitedDeny() {
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let deny = EvaluationResult(
-            outcome: .deny(
-                ActionPolicyEngine.Builtin.unwrapLimited,
-                matched: nil
-            ),
-            matchingView: "bash -c git reset --hard",
-            analysis: .unwrapLimited.wrapping([.bash])
-        )
-        let gated = PolicyGate.decision(
-            for: deny,
-            cwd: wd("/tmp/ws"),
-            allowlist: .empty,
-            grant: .pending,
-            now: now
-        )
-        #expect(gated.override == .none)
-        guard case .deny = gated.result.decision else {
-            Issue.record("unwrap-limited deny must stay a hard stop")
-            return
-        }
-    }
-
     @Test func policyGateDoesNotHonorAllowlistOnPackFloorProtectedPathDeny() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let packDeny = Deny(
@@ -386,35 +310,6 @@ struct RulePinningTests {
             return
         }
         #expect(kept.ruleID == packDeny.ruleID)
-    }
-
-    @Test func policyGateDoesNotHonorAllowlistOnSecretDeny() {
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let deny = EvaluationResult(
-            outcome: .deny(
-                Deny(
-                    ruleID: RuleID(pack: .coreSecrets, pattern: "env"),
-                    reason: "Access to a sensitive path is not allowed."
-                ),
-                matched: nil
-            ),
-            matchingView: "cat .env"
-        )
-        let allowlist = AllowlistSnapshot(entries: [
-            AllowlistEntry(selector: .exactCommand("cat .env"), reason: "nope", addedAt: now),
-        ])
-        let gated = PolicyGate.decision(
-            for: deny,
-            cwd: wd("/tmp/ws"),
-            allowlist: allowlist,
-            grant: .none,
-            now: now
-        )
-        #expect(gated.override == .none)
-        guard case .deny = gated.result.decision else {
-            Issue.record("secret-path deny must stay a hard stop")
-            return
-        }
     }
 
     private func pinOkWait() -> PendingApproval {

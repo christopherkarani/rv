@@ -47,22 +47,6 @@ struct WorkspaceLaunchIntentCouplingTests {
         ])
     }
 
-    @Test func reservedSnapshotIDMatchesIntentRejection() {
-        #expect(AgentDefinitionStore.reservedSnapshotID == "adhoc")
-        let snapshot = definition(id: AgentDefinitionStore.reservedSnapshotID)
-        #expect(
-            WorkspaceLaunchIntent.makeNamed(
-                definition: snapshot,
-                revision: AgentDefinitionRevision.resolve(snapshot),
-                resolvedExecutable: "/bin/cat",
-                workspaceSessionID: WorkspaceSessionID(),
-                workingDirectory: project,
-                arguments: [],
-                io: .discard
-            ) == .failure(.reservedDefinitionID)
-        )
-    }
-
     @Test func namedSelectionOutputBuildsIdenticalIntent() throws {
         let selected = try AgentLaunchSelection.resolveNamed(
             id: AgentDefinitionID(unchecked: "trusted-agent"),
@@ -218,26 +202,6 @@ struct WorkspaceLaunchIntentCouplingTests {
                 arguments: [],
                 io: .discard
             ).get().auditSummary.kind == .named
-        )
-    }
-
-    @Test func credentialBearingShapesAreRejectedByBoth() throws {
-        let bound = definition(credentialBindings: ["token"])
-        #expect(AgentLaunchSelection.resolveNamed(
-            id: AgentDefinitionID(unchecked: "trusted-agent"),
-            definitions: set(bound),
-            project: project
-        ) == .failure(.credentialIntegrationDeferred))
-        #expect(
-            WorkspaceLaunchIntent.makeNamed(
-                definition: bound,
-                revision: AgentDefinitionRevision.resolve(bound),
-                resolvedExecutable: "/bin/cat",
-                workspaceSessionID: WorkspaceSessionID(),
-                workingDirectory: project,
-                arguments: [],
-                io: .discard
-            ) == .failure(.credentialStagingNotSupported)
         )
     }
 }

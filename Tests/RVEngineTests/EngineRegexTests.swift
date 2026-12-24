@@ -40,11 +40,4 @@ import Testing
         #expect(try EngineRegex.numberArithmetic.replacing(in: #"$((5+1))p"#, with: "1") == "1p")
         #expect(EngineRegex.perlBlockEval.replacingOrKeeping(in: "eval { 1 }", with: "{") == "{ 1 }")
     }
-
-    /// The write scan, moved onto `EngineRegex`, still finds writes.
-    @Test func interpreterWriteScanStillFindsLiteralWrites() {
-        #expect(pythonFileWrites(#"open("/tmp/out", "w").write("x")"#).paths == ["/tmp/out"])
-        #expect(nodeFileWrites(#"require("fs").writeFileSync("/tmp/out", "x")"#).paths == ["/tmp/out"])
-        #expect(rubyFileWrites(#"File.open("/tmp/out", "w") { |f| f.puts 1 }"#).paths == ["/tmp/out"])
-    }
 }

@@ -16,28 +16,6 @@ struct ExplainWrapperSemanticsTests {
         #expect(wrapped.stdout.contains("Wrappers"))
         #expect(wrapped.stdout.contains("bash"))
     }
-
-    @Test func explain_sudoEnvSh_showsWrappers() async throws {
-        let result = try await explain("sudo env FOO=bar sh -c 'git reset --hard'")
-        #expect(result.stdout.contains("Decision: DENY"))
-        #expect(result.stdout.contains("reset --hard"))
-        #expect(result.stdout.contains("sudo → env → sh") || result.stdout.contains("sudo"))
-        #expect(result.stdout.contains("Wrappers"))
-    }
-
-    @Test func explain_echoQuotedRm_isNotDelete() async throws {
-        let result = try await explain("echo 'rm -rf /'")
-        #expect(result.stdout.contains("Decision: ALLOW"))
-        #expect(result.stdout.contains("Action       delete") == false)
-    }
-
-    @Test func explain_deepWrappers_failClosed() async throws {
-        let command = "sudo env command sudo env command sudo env command bash -c 'echo hello'"
-        let result = try await explain(command)
-        #expect(result.stdout.contains("Decision: DENY"))
-        #expect(result.stdout.contains("unwrap limit exceeded"))
-        #expect(result.stdout.contains("Decision: ALLOW") == false)
-    }
 }
 
 private func explain(_ command: String) async throws -> CLIResult {

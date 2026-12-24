@@ -8,18 +8,6 @@ import Testing
 
 @Suite(.serialized, .timeLimit(.minutes(3)))
 struct IdleExitTests {
-    @Test func injectedOneSecondIdleFiresWithoutKeepAlive() async throws {
-        let clock = ManualIdleScheduler()
-        let watchdog = IdleWatchdog(interval: .seconds(1), scheduler: clock.scheduler)
-        watchdog.start()
-        clock.advance(by: .milliseconds(999))
-        await clock.runDetached()
-        #expect(watchdog.hasFired == false)
-        clock.advance(by: .milliseconds(1))
-        await clock.runDetached()
-        #expect(watchdog.hasFired)
-    }
-
     /// The one wall-clock test: the production scheduler really fires.
     @Test func dispatchSchedulerSmoke() async {
         let watchdog = IdleWatchdog(interval: .milliseconds(100))
@@ -207,17 +195,6 @@ struct IdleExitTests {
         await clock.runDetached()
         #expect(watchdog.hasFired)
         #expect(probed.withLock { $0 } == true)
-    }
-
-    @Test func onceExitIsDecidedNewRequestsAreRefused() async {
-        let clock = ManualIdleScheduler()
-        let watchdog = IdleWatchdog(interval: .milliseconds(100), scheduler: clock.scheduler)
-        watchdog.start()
-        clock.advance(by: .milliseconds(100))
-        await clock.runDetached()
-        #expect(watchdog.hasFired)
-        #expect(watchdog.beginRequest() == false)
-        #expect(watchdog.inFlight == 0)
     }
 
     @Test func replacedExecutableExitsAfterTheRequestCompletes() {

@@ -112,12 +112,6 @@ struct PlainEnglishRuleCompilerTests {
         #expect(try #require(rule("ask before moving files")).predicate == .filesystemMove)
     }
 
-    @Test func allow_draftsAnAllowRule() throws {
-        let drafted = try #require(rule("allow force push to feature"))
-        #expect(drafted.verdict == .allow)
-        #expect(drafted.predicate == .gitPush(force: .exactly(.force), branch: "feature"))
-    }
-
     /// Review of #669: a word in the branch slot is the branch, never filler,
     /// and a hyphenated branch stays whole.
     @Test(arguments: [

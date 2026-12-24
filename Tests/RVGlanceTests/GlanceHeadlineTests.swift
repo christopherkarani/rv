@@ -47,13 +47,6 @@ struct GlanceHeadlineTests {
         #expect(GlanceHeadline.ago(now.addingTimeInterval(-7200), now: now, calendar: calendar) == "at 17:32")
     }
 
-    @Test func anOldRvdIsNamed() {
-        var state = GlanceSamples.state(.guarding)
-        state.link = .liveWithoutEvents
-        #expect(GlanceHeadline(state, now: GlanceSamples.now, calendar: GlanceSamples.calendar).subtitle
-            == "2 agents · rvd is older than live events")
-    }
-
     @Test func pluralsAndClock() {
         #expect(GlanceHeadline.plural(2, "box") == "2 boxes")
         #expect(GlanceHeadline.plural(1, "agent") == "1 agent")

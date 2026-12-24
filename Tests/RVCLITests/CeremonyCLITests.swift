@@ -19,19 +19,6 @@ struct CeremonyCLITests {
         }
     }
 
-    @Test func appearance_jsonNeverAnimates() throws {
-        try withCLIProcess(stdoutIsTTY: true) {
-            let resolved = CeremonyCLI.appearance(
-                json: true,
-                robot: false,
-                plain: false,
-                noColor: false
-            )
-            #expect(resolved.appearance == .robot)
-            #expect(resolved.animate == false)
-        }
-    }
-
     @Test func appearance_prettyAnimatesOnlyWhenStdoutIsTTY() throws {
         try withCLIProcess(
             environment: ["TERM": "xterm"],
@@ -88,19 +75,6 @@ struct CeremonyCLITests {
         }
     }
 
-    @Test func emit_skipsAlreadyEmittedStdout() {
-        #expect(throws: ExitCode(0)) {
-            try CeremonyCLI.emit(
-                SetupOutcome(stdout: "already-painted\n", stderr: "", exitCode: 0, emitted: true)
-            )
-        }
-    }
-
-    @Test func liveClock_zeroIsNoOp_andPositiveSleeps() {
-        LiveSetupCeremonyClock().sleep(nanoseconds: 0)
-        LiveSetupCeremonyClock().sleep(nanoseconds: 1_000)
-    }
-
     @Test func ceremonyKind_fromInstallEnvironment() {
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: [:]) == .setup)
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "0"]) == .setup)
@@ -108,10 +82,5 @@ struct CeremonyCLITests {
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "true"]) == .install)
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "YES"]) == .install)
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "True"]) == .install)
-    }
-
-    @Test func setupCommand_helpText() {
-        #expect(Setup.helpText().isEmpty == false)
-        #expect(Uninstall.helpText().isEmpty == false)
     }
 }

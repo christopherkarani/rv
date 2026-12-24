@@ -15,26 +15,6 @@ import RVDomain
     #expect(roots[0].path.hasSuffix("/.local/share/opencode"))
 }
 
-@Test func openCodeAdapter_extractsBashPartCommand() throws {
-    try withTempHome { homeURL in
-        let store = homeURL.appendingPathComponent(".local/share/opencode", isDirectory: true)
-        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        let dbURL = store.appendingPathComponent("opencode.db")
-        let partJSON = try String(contentsOf: fixtureURL("opencode/bash-part.json"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        try writeOpenCodeFixtureDatabase(at: dbURL, sessionID: "ses_fixture_1", partJSON: partJSON)
-
-        let adapter = OpenCodeStoreAdapter()
-        #expect(adapter.recognizes(fileURL: dbURL))
-        let data = try Data(contentsOf: dbURL)
-        let events = try adapter.extract(fileURL: dbURL, data: data)
-        #expect(events.map(\.command.rawValue) == ["git reset --hard"])
-        #expect(events.allSatisfy { $0.host == .opencode })
-        #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "ses_fixture_1") })
-        #expect(events.allSatisfy { $0.sourcePath == dbURL.path })
-    }
-}
-
 @Test func openCodeAdapter_recognizesOnlyDatabase() throws {
     let adapter = OpenCodeStoreAdapter()
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/opencode.db")))

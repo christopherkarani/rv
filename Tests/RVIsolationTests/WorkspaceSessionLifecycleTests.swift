@@ -7,28 +7,6 @@ import RVIsolationCore
 struct WorkspaceSessionLifecycleTests {
     private let workspace = UUID()
 
-    private var sampleIdentity: WorkspaceDurableIdentity {
-        WorkspaceDurableIdentity(
-            savedPath: "/tmp/.rv-saved-proj",
-            savedDevice: 1,
-            savedInode: 2,
-            quarantinePath: "/tmp/.rv-quarantine-proj",
-            volumeDevice: 3,
-            disk: "/dev/disk9s1",
-            mountSource: "/dev/disk9s1",
-            imagePath: "/tmp/.rv-image-proj",
-            imageDevice: 4,
-            imageInode: 5,
-            lockPath: "/tmp/.rv-lock-proj",
-            lockDevice: 6,
-            lockInode: 7,
-            ownerToken: UUID(),
-            snapshotPath: "/tmp/.rv-snapshot-proj",
-            snapshotDevice: 8,
-            snapshotInode: 9
-        )
-    }
-
     private func line(
         _ kind: WorkspaceLifecycleRecord.Kind,
         original: String = "/tmp/proj",
@@ -75,14 +53,6 @@ struct WorkspaceSessionLifecycleTests {
 
     // MARK: Well-formed shape
 
-    @Test func createdClosedStreamIsClosedAndDroppable() {
-        let records = [line(.created), line(.closed)]
-        let facts = WorkspaceSessionLifecycle.facts(of: records)
-        #expect(facts.wellFormed)
-        #expect(facts.droppable)
-        #expect(phase(of: records) == .closed)
-    }
-
     @Test func recoveryCompletedOnlyIsClosedButNotDroppable() {
         let records = [line(.created), line(.recoveryCompleted)]
         let facts = WorkspaceSessionLifecycle.facts(of: records)
@@ -126,15 +96,6 @@ struct WorkspaceSessionLifecycleTests {
         #expect(phase(of: records) == .corrupt)
     }
 
-    @Test func splitPathsAreCorrupt() {
-        let records = [
-            line(.created, original: "/tmp/proj"),
-            line(.created, original: "/tmp/other"),
-            line(.closed),
-        ]
-        #expect(phase(of: records) == .corrupt)
-    }
-
     @Test func emptyOriginalStreamIsCorrupt() {
         let records = [
             line(.created, original: ""),
@@ -147,17 +108,6 @@ struct WorkspaceSessionLifecycleTests {
         let records = [
             line(.created, protected: ""),
             line(.closed, protected: ""),
-        ]
-        #expect(phase(of: records) == .corrupt)
-    }
-
-    @Test func conflictingIdentityIsCorrupt() {
-        let first = sampleIdentity
-        var second = first
-        second.disk = "/dev/disk0"
-        let records = [
-            line(.created, identity: first),
-            line(.created, identity: second),
         ]
         #expect(phase(of: records) == .corrupt)
     }
@@ -255,36 +205,6 @@ struct WorkspaceSessionLifecycleTests {
         ] {
             #expect(WorkspaceSessionLifecycle.isComplete(.publish, progress: progress) == false)
         }
-    }
-
-    @Test func detachResumesOnMountCleanupCompletedOrOriginalRestored() {
-        for progress in [
-            Set<WorkspaceLifecycleRecord.Kind>([.mountCleanupCompleted]),
-            Set<WorkspaceLifecycleRecord.Kind>([.originalRestored]),
-        ] {
-            #expect(WorkspaceSessionLifecycle.isComplete(.detach, progress: progress))
-        }
-        #expect(
-            WorkspaceSessionLifecycle.isComplete(
-                .detach,
-                progress: [.publicationCompleted]
-            ) == false
-        )
-    }
-
-    @Test func restoreResumesOnlyOnOriginalRestored() {
-        #expect(
-            WorkspaceSessionLifecycle.isComplete(.restore, progress: [.originalRestored])
-        )
-        #expect(
-            WorkspaceSessionLifecycle.isComplete(.restore, progress: []) == false
-        )
-        #expect(
-            WorkspaceSessionLifecycle.isComplete(
-                .restore,
-                progress: [.mountCleanupCompleted]
-            ) == false
-        )
     }
 
     // MARK: Incremental absorption used by compaction

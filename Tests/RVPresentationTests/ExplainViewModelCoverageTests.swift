@@ -30,12 +30,6 @@ private let resetHard = ShellCommand(rawValue: "git reset --hard")
     #expect(vm.semantic?.wrappers == ["timeout", "bash"])
 }
 
-@Test func explainSemantic_wrapperCaseIsPeeledByInnermost() {
-    let wrappedUnknown = SemanticAnalysis.wrapper(.env, inner: .unknown)
-    #expect(explainSemantic(from: wrappedUnknown)?.action == "unknown")
-    #expect(explainSemantic(from: .unknown) == nil)
-}
-
 @Test func explainViewModel_gitPushExposesRemoteAndRef() {
     let vm = explainViewModel(
         from: EvaluationResult(

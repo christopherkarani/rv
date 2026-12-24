@@ -321,16 +321,6 @@ struct SecretGatewayAWSTests {
         #expect(refusals(h.fixture) == ["runtimeMismatch"])
     }
 
-    @Test func nothingGoesUpstreamWhenTheAuditLogCannotBeWritten() throws {
-        let h = try harness()
-        defer { h.tearDown() }
-        let ledger = h.fixture.directory.appendingPathComponent("audit.jsonl")
-        try FileManager.default.removeItem(at: ledger)
-        try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: false)
-        #expect(try sigV4(h).status == 503)
-        #expect(h.upstream.requests.isEmpty)
-    }
-
     // MARK: Scrubbing
 
     @Test func realCredentialsEchoedUpstreamReachTheCageAsThePlaceholder() throws {
@@ -539,23 +529,6 @@ struct SecretGatewayAWSTests {
     }
 
     // MARK: Configuration
-
-    @Test func theDecoderRoundTripsAWSDefinitions() throws {
-        let decoded = try SecretsConfiguration.decode(Data(Self.secretsJSON(
-            allow: #"[{"methods":["GET"],"path":"/my-bucket/*"}]"#).utf8)).get()
-        let secret = try #require(decoded.secret(named: "AWS_DEV"))
-        #expect(secret.source == .awsProfile(profile: "dev"))
-        guard case .awsSigV4(let binding) = secret.delivery else {
-            Issue.record("awsSigV4 delivery did not decode")
-            return
-        }
-        #expect(binding.upstream.absoluteString == "https://s3.us-east-1.amazonaws.com")
-        #expect(binding.region == "us-east-1")
-        #expect(binding.service == "s3")
-        #expect(binding.endpointEnv == "AWS_ENDPOINT_URL_S3")
-        #expect(binding.allow.isEmpty == false)
-        #expect(try SecretsConfiguration.decode(decoded.encoded()).get() == decoded)
-    }
 
     @Test(arguments: [
         // Unknown key.

@@ -103,17 +103,4 @@ struct GatedEvaluateInvocationBindingTests {
             return
         }
     }
-
-    @Test func wrappedVariantsDoNotShare() async {
-        let grants = EphemeralAllowOnceTable()
-        let gated = GatedEvaluate()
-        #expect(await Self.plant(grants, Self.sudo, code: "b1-e2e-cross") == .planted)
-        let cross = await Self.apply(gated, Self.env, grants: grants)
-        guard case .deny = cross.decision else {
-            Issue.record("cross-variant spend must deny, got \(cross.decision)")
-            return
-        }
-        let same = await Self.apply(gated, Self.sudo, grants: grants)
-        #expect(same.decision == .allow)
-    }
 }

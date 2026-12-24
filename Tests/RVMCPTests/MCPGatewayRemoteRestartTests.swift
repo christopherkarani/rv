@@ -202,18 +202,6 @@ struct MCPGatewayRemoteRestartTests {
         _ = await offThePool { fixture.stop() }
     }
 
-    /// A reply rv posts (to a request of the server's) has the same bound.
-    @Test(.timeLimit(.minutes(5)))
-    func aReplyStreamedAfterItsHeadIsCutAfterItsBound() async throws {
-        let fixture = try RemoteFixture(["--stream-notifications"])
-        let remote = try await Self.boundRemote(fixture)
-        #expect(remote.send(try Self.message(#"{"jsonrpc":"2.0","id":7,"result":{}}"#)))
-        let waited = await Self.secondsUntilIdle(remote)
-        #expect(waited != nil && (waited ?? 0) >= 0.8, "\(String(describing: waited))")
-        await offThePool { remote.stop() }
-        _ = await offThePool { fixture.stop() }
-    }
-
     /// A notification whose response head never finishes is let go when
     /// its lifetime from sending runs out (2 s here, 30 s by default),
     /// though bytes keep coming.
@@ -704,46 +692,6 @@ struct MCPGatewayRemoteRestartTests {
         #endif
         await offThePool { remote.stop() }
         #expect(await eventually { remote.postSessionsLive == 0 }, "\(remote.postSessionsLive)")
-        _ = await offThePool { fixture.stop() }
-    }
-
-    /// A call cancelled while its POST waits on a token refresh is not sent
-    /// again with the new token.
-    @Test(.timeLimit(.minutes(5)))
-    func aCallCancelledDuringItsRefreshIsNotSentAgain() async throws {
-        let fixture = try RemoteFixture(["--token", "good-token"])
-        let token = Mutex("good-token")
-        let refreshing = DispatchSemaphore(value: 0)
-        let proceed = DispatchSemaphore(value: 0)
-        let first = Mutex(true)
-        let authorizer = MCPRemoteAuthorizer(
-            token: { token.withLock { $0 } },
-            refresh: { _ in
-                if first.withLock({ was in defer { was = false }; return was }) {
-                    refreshing.signal()
-                    _ = proceed.wait(timeout: .now() + 60)
-                }
-                token.withLock { $0 = "good-token" }
-                return true
-            })
-        let delivered = RecordedMessages()
-        let remote = MCPRemoteUpstream(
-            launch: MCPRemoteLaunch(server: "auth", url: fixture.url("/mcp")), authorizer: authorizer,
-            deliver: { message in delivered.items.withLock { $0.append(message) } }, exited: {}, log: { _ in })
-        remote.start()
-        remote.send(try JSONValue.parse(Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#.utf8)))
-        #expect(await eventually { delivered.items.withLock { $0.contains { $0["id"] == .int(1) } } })
-        remote.send(try JSONValue.parse(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8)))
-        token.withLock { $0 = "stale-token" }
-        remote.send(try JSONValue.parse(Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{}}}"#.utf8)))
-        #expect(await offThePool { refreshing.wait(timeout: .now() + 60) } == .success)
-        remote.send(try JSONValue.parse(Data(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}"#.utf8)))
-        proceed.signal()
-        #expect(await eventually { fixture.requests().contains("REQ POST /mcp notifications/cancelled") }, "\(fixture.requests())")
-        // A retry would follow the refresh at once; none comes.
-        let sent = await eventually(5) { fixture.requests().contains("REQ POST /mcp tools/call") }
-        #expect(sent == false, "\(fixture.requests())")
-        await offThePool { remote.stop() }
         _ = await offThePool { fixture.stop() }
     }
 

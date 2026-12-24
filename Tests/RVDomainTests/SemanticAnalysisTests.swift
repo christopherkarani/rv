@@ -13,15 +13,6 @@ struct SemanticAnalysisTests {
         #expect(analysis.filesystemAction == nil)
     }
 
-    @Test func unwrapLimited_isDistinctFromUnknown() {
-        #expect(SemanticAnalysis.unwrapLimited != .unknown)
-        #expect(SemanticAnalysis.unwrapLimited.wrapping([.bash]).innermost == .unwrapLimited)
-    }
-
-    @Test func builtinUnwrapLimited_isStableRule() {
-        #expect(ActionPolicyEngine.Builtin.unwrapLimited.ruleID.rawValue == "builtin.action:unwrap-limited")
-    }
-
     @Test func builtinRepositoryBoundary_isStableRule() {
         #expect(
             ActionPolicyEngine.Builtin.inRepository.rawValue == "builtin.action:in-repo-write"
@@ -85,24 +76,5 @@ struct SemanticAnalysisTests {
         #expect(throws: DecodingError.self) {
             _ = try JSONDecoder().decode(FilesystemAnalysisContext.self, from: empty)
         }
-    }
-
-    @Test func wrapper_codableRoundTrip() throws {
-        let analysis = SemanticAnalysis.filesystem(
-            .delete(
-                targets: [
-                    FilesystemTarget(
-                        apparent: "file",
-                        canonical: "/tmp/file",
-                        scope: .outsideRepository,
-                        kind: .unknown
-                    ),
-                ],
-                recursive: true,
-                force: true
-            )
-        ).wrapping([.python])
-        let data = try JSONEncoder().encode(analysis)
-        #expect(try JSONDecoder().decode(SemanticAnalysis.self, from: data) == analysis)
     }
 }

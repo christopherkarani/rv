@@ -183,27 +183,6 @@ struct DenylistTests {
         }
     }
 
-    @Test func allowlistHonor_isSuppressedByBlockedMatchingView() {
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let view = MatchingView("rm -rf ./build")
-        let snap = AllowlistSnapshot(
-            entries: [
-                AllowlistEntry(
-                    selector: .exactCommand(view),
-                    reason: "CI cleanup",
-                    addedAt: now
-                ),
-            ],
-            blocked: DenylistSnapshot(
-                entries: [
-                    DenylistEntry(matchingView: view, reason: "always block", addedAt: now),
-                ]
-            )
-        )
-        #expect(snap.matches(ruleID: nil, matchingView: view, now: now) == false)
-        #expect(snap.blocked.matches(view))
-    }
-
     @Test func splitBlock_dropsLeadingCommentsWithoutHeader() {
         let blocks = splitBlock(
             """

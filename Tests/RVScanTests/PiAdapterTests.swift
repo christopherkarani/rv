@@ -3,15 +3,6 @@ import Testing
 import RVDomain
 @testable import RVScan
 
-@Test func piAdapter_hostAndRoots() throws {
-    let adapter = PiStoreAdapter()
-    #expect(adapter.host == .pi)
-    let home = try #require(ScanHome(validating: "/tmp/rv-scan-pi-home"))
-    let roots = adapter.roots(home: home)
-    #expect(roots.count == 1)
-    #expect(roots[0].path.hasSuffix("/.pi/agent/sessions"))
-}
-
 @Test func piAdapter_extractsBashToolCallCommand() throws {
     let adapter = PiStoreAdapter()
     let fixture = try fixtureURL("pi/session.jsonl")

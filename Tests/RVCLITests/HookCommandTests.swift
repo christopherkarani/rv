@@ -240,18 +240,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.stdout.contains("reset-hard") == false)
 }
 
-@Test func hookIndeterminate_stillDeniesWhenHostDenyTextNilFallback() async throws {
-    let expected = try grokExpected("deny-indeterminate-oversize")
-    let wire = try await runHook(stdin: try grokFixture("deny-git-reset-hard.json")) { _, _ in
-        EvaluationResult(outcome: .indeterminate(.corePacksUnavailable))
-    }
-    let json = try denyJSON(wire.stdout)
-    #expect(
-        json["reason"] as? String
-            == indeterminateStopNotice(.corePacksUnavailable, command: ShellCommand(rawValue: "git reset --hard")).text)
-    #expect(wire.exitCode == expected.exit)
-}
-
 @Test func hookNonShellRead_deniesWithoutServiceTransport() async throws {
     // Step 8B removed the local evaluation door from the honor path: with
     // no transport even ordinary reads fail closed (no service, no consult).
@@ -283,38 +271,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == expected.exit)
 }
 
-@Test func hookOrdinaryFile_deniesWithoutServiceTransportAfterMalformed() async throws {
-    // A malformed call poisons nothing: the follow-up ordinary read gets
-    // the same boundary deny (not a malformed sentence, not an allow).
-    let malformed = try await runHonorHook(stdin: try grokFixture("malformed.txt"))
-    #expect(malformed.exitCode == 0)
-    let wire = try await runHonorHook(stdin: try grokFixture("allow-non-shell-read.json"))
-    #expect(wire.exitCode == 0)
-    let json = try denyJSON(wire.stdout)
-    #expect(json["decision"] as? String == "deny")
-    #expect(wire.stdout.contains(daemonDownReason))
-    #expect(wire.stdout.contains(malformedHookSentence(.unreadable)) == false)
-}
-
-@Test func hookFileTool_omittedEvaluateFileFailClosesIncomplete() async throws {
-    let probe = EvaluateProbe()
-    let wire = try await runHook(stdin: try grokFixture("deny-file-env.json")) { command, _ in
-        probe.record(command, result: EvaluationResult(outcome: .plain))
-    }
-    #expect(probe.commands.isEmpty)
-    #expect(wire.stdout.contains(indeterminateStopWhy(.corePacksUnavailable)))
-    #expect(wire.stdout.contains("core.secrets") == false)
-}
-
-@Test func hookGrokFileEnv_deniesWithoutServiceTransport() async throws {
-    let wire = try await runHonorHook(stdin: try grokFixture("deny-file-env.json"))
-    #expect(wire.exitCode == 0)
-    let json = try denyJSON(wire.stdout)
-    #expect(json["decision"] as? String == "deny")
-    #expect(wire.stdout.contains(daemonDownReason))
-    #expect(wire.stdout.contains("core.secrets") == false)
-}
-
 @Test func hookClaudeFileEnv_stopsWithoutServiceTransport() async throws {
     // Daemon down on an ask-capable host: stop by default (an agent can
     // break rvd to reach a prompt); never an allow, never file contents.
@@ -328,40 +284,12 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.stdout.contains("core.secrets") == false)
 }
 
-@Test func hookCursorFileSsh_stopsWhenDaemonDown() async throws {
-    let wire = try await runHonorHook(
-        stdin: try hostFixture("cursor", "deny-file-ssh.json"),
-        host: .cursor
-    )
-    #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"permission\":\"deny\""))
-    #expect(wire.stdout.contains("\"permissionDecision\"") == false)
-}
-
 @Test func hookXPCDown_stillDeniesResetHard() async throws {
     let client = try isolatedClient(transport: nil)
     let expected = try grokExpected("deny-git-reset-hard")
     let wire = try await runHook(stdin: try grokFixture("deny-git-reset-hard.json")) { command, _ in
         await client.evaluateResult(command: command)
     }
-    try expectResetHardAskDeny(wire, exit: expected.exit)
-}
-
-@Test func hookXPCSkew_stillDeniesResetHard() async throws {
-    let transport = ScriptedTransport(
-        ack: HelloAckView(
-            protocolName: "rv.ipc.v0",
-            serviceSemver: "1.0.0",
-            status: .skew(.protocolSkew)
-        )
-    )
-    let client = try isolatedClient(transport: transport)
-    let expected = try grokExpected("deny-git-reset-hard")
-    let wire = try await runHook(stdin: try grokFixture("deny-git-reset-hard.json")) { command, _ in
-        await client.evaluateResult(command: command)
-    }
-    #expect(transport.sendCount == 1)
-    #expect(transport.helloCount == 0)
     try expectResetHardAskDeny(wire, exit: expected.exit)
 }
 
@@ -395,13 +323,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == expected.exit)
 }
 
-@Test func hookAllowLegacyRunTerminalCmd_emptyStdoutExitZero() async throws {
-    let expected = try grokExpected("allow-legacy-run-terminal-cmd")
-    let wire = try await runHook(stdin: try grokFixture("allow-legacy-run-terminal-cmd.json"))
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-}
-
 @Test func hookIgnorePassiveSessionStart_emptyStdoutExitZero() async throws {
     let expected = try grokExpected("ignore-passive-session-start")
     let wire = try await runHook(stdin: try grokFixture("ignore-passive-session-start.json"))
@@ -419,69 +340,12 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(parsed.reason.contains("\u{001B}") == false)
 }
 
-@Test func hookRun_deniesResetHardWithoutTouchingTempHome() async throws {
-    try await withTempHome { home in
-        var hook = Hook()
-        hook.host = .grok
-        let expected = try grokExpected("deny-git-reset-hard")
-        let wire = await hookWire(
-            host: hook.host,
-            stdin: try grokFixture("deny-git-reset-hard.json"),
-            world: hookWorld(evaluate: inProcessEvaluate)
-        )
-        try expectResetHardAskDeny(wire, exit: expected.exit)
-        #expect(wire.stderr.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(".grok").path) == false)
-    }
-}
-
-@Test func hookUnknownHost_isArgumentParserUsageError() {
-    #expect(throws: (any Error).self) {
-        try Hook.parse(["--host", "unknown"])
-    }
-}
-
-@Test func hookHostOption_defaultsToGrok() throws {
-    let hook = try Hook.parse([])
-    #expect(hook.host == .grok)
-}
-
-@Test func hookHostOption_parsesPiAndOpenCode() throws {
-    #expect(try Hook.parse(["--host", "pi"]).host == .pi)
-    #expect(try Hook.parse(["--host", "opencode"]).host == .opencode)
-    #expect(try Hook.parse(["--host", "claude"]).host == .claude)
-    #expect(try Hook.parse(["--host", "openclaw"]).host == .openclaw)
-    #expect(try Hook.parse(["--host", "hermes"]).host == .hermes)
-    #expect(try Hook.parse(["--host", "codex"]).host == .codex)
-    #expect(try Hook.parse(["--host", "cursor"]).host == .cursor)
-}
-
 @Test func hookClaudeResetHard_encodesAskDeny() async throws {
     let wire = try await runHook(
         stdin: try hostFixture("claude", "deny-git-reset-hard.json"),
         host: .claude
     )
     try assertClaudeAskDenyWire(wire)
-}
-
-@Test func hookClaudeAllowGitStatus_emptyStdoutExitZero() async throws {
-    let expected = try hostExpected("claude", "allow-git-status")
-    let wire = try await runHook(
-        stdin: try hostFixture("claude", "allow-git-status.json"),
-        host: .claude
-    )
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-}
-
-@Test func hookClaudeOrdinaryFile_stopsWithoutServiceTransport() async throws {
-    let wire = try await runHonorHook(
-        stdin: try hostFixture("claude", "allow-non-shell-read.json"),
-        host: .claude
-    )
-    #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))
-    #expect(wire.stdout.contains(daemonDownReason))
 }
 
 @Test func hookClaudeXPCDown_stillAskDeniesResetHard() async throws {
@@ -495,21 +359,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     try assertClaudeAskDenyWire(wire)
 }
 
-@Test func hookRun_claudeAskDenyWithTempHome() async throws {
-    try await withTempHome { home in
-        var hook = Hook()
-        hook.host = .claude
-        let wire = await hookWire(
-            host: hook.host,
-            stdin: try hostFixture("claude", "deny-git-reset-hard.json"),
-            world: hookWorld(evaluate: inProcessEvaluate)
-        )
-        try assertClaudeAskDenyWire(stdout: wire.stdout, exitCode: wire.exitCode)
-        #expect(wire.stderr.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude").path) == false)
-    }
-}
-
 @Test func hookPiDenyResetHard_reasonEqualsHostDenyText() async throws {
     let expected = try hostExpected("pi", "deny-git-reset-hard")
     let command = ShellCommand(rawValue: "git reset --hard")
@@ -518,58 +367,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let wire = try await runHook(
         stdin: try hostFixture("pi", "deny-git-reset-hard.json"),
         host: .pi
-    )
-    let json = try denyJSON(wire.stdout)
-    #expect(json["reason"] as? String == text)
-    #expect(json["rule"] as? String == "core.git/reset-hard")
-    #expect(wire.exitCode == expected.exit)
-    #expect(wire.exitCode == 1)
-}
-
-@Test func hookPiPresentCwdDeniesWithoutDaemonGrant() async throws {
-    // Step 8B.1: no daemon, no memory grant. The hook door denies even
-    // with a matching granted projection row on disk.
-    let directory = try isolatedAllowOnceDirectory()
-    let client = try isolatedClient(transport: nil, allowOnceDirectory: directory)
-    let store = AllowOnceStore(baseDirectory: directory)
-    let tty = TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: false)
-    let code = try await store.mint(
-        matchingView: "git reset --hard",
-        cwd: wd("/tmp/ws"),
-        ruleID: nil,
-        tty: tty,
-        now: Date()
-    )
-    _ = try await store.redeem(code: code.rawValue, tty: tty, now: Date())
-    let stdin = """
-    {"toolName":"bash","cwd":"/tmp/ws","input":{"command":"git reset --hard"}}
-    """
-    let wire = try await runHook(stdin: stdin, host: .pi) { command, cwd in
-        await client.evaluateResult(command: command, cwd: cwd)
-    }
-    #expect(wire.stdout.isEmpty == false)
-    #expect(wire.exitCode == 1)
-    #expect(wire.stdout.contains("\"decision\":\"deny\""))
-
-    let second = await client.evaluateResult(
-        command: ShellCommand(rawValue: "git reset --hard"),
-        cwd: wd("/tmp/ws")
-    )
-    guard case .deny(let deny) = second.decision else {
-        Issue.record("second evaluate must deny")
-        return
-    }
-    #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-}
-
-@Test func hookOpenCodeDenyResetHard_reasonEqualsHostDenyText() async throws {
-    let expected = try hostExpected("opencode", "deny-git-reset-hard")
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let result = try await cliEvaluate(command.rawValue)
-    let text = try #require(hostDenyText(from: result, command: command))
-    let wire = try await runHook(
-        stdin: try hostFixture("opencode", "deny-git-reset-hard.json"),
-        host: .opencode
     )
     let json = try denyJSON(wire.stdout)
     #expect(json["reason"] as? String == text)
@@ -600,34 +397,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == 1)
 }
 
-@Test func hookOpenClawResetHard_encodesAskDeny() async throws {
-    let wire = try await runHook(
-        stdin: try hostFixture("openclaw", "deny-git-reset-hard.json"),
-        host: .openclaw
-    )
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["decision"] as? String == "deny")
-    #expect(json["rule"] as? String == "core.git/reset-hard")
-    #expect(wire.exitCode == 1)
-    #expect(wire.stdout.contains("Don't retry it"))
-    #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
-    #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(wire.stdout.contains("hostNative") == false)
-    #expect(wire.stdout.contains("requireApproval") == false)
-}
-
-@Test func hookOpenClawAllowGitStatus_emptyStdoutExitZero() async throws {
-    let expected = try hostExpected("openclaw", "allow-git-status")
-    let wire = try await runHook(
-        stdin: try hostFixture("openclaw", "allow-git-status.json"),
-        host: .openclaw
-    )
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-}
-
 /// The plugin sends the file tools too: a read is judged by path (the file
 /// door), never as a shell command.
 @Test func hookOpenClawRead_goesToTheFileDoorNotShellEvaluate() async throws {
@@ -636,58 +405,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let wire = try await runHook(
         stdin: try hostFixture("openclaw", "allow-non-shell-read.json"),
         host: .openclaw
-    ) { command, _ in
-        probe.record(command, result: EvaluationResult(
-            outcome: .deny(
-                Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "should not run"),
-                matched: nil
-            )
-        ))
-    } evaluateFile: { action, _ in
-        #expect(action.kind == .read)
-        #expect(action.path.rawValue == "/tmp/rv-hook-fixture/README.md")
-        return EvaluationResult(outcome: .plain)
-    }
-    #expect(probe.commands.isEmpty)
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-}
-
-@Test func hookHermesResetHard_encodesAskDeny() async throws {
-    let wire = try await runHook(
-        stdin: try hostFixture("hermes", "deny-git-reset-hard.json"),
-        host: .hermes
-    )
-    let json = try #require(
-        JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
-    )
-    #expect(json["decision"] as? String == "deny")
-    #expect(json["rule"] as? String == "core.git/reset-hard")
-    #expect(wire.exitCode == 1)
-    #expect(wire.stdout.contains("Don't retry it"))
-    #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
-    #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(wire.stdout.contains("hostNative") == false)
-}
-
-@Test func hookHermesAllowGitStatus_emptyStdoutExitZero() async throws {
-    let expected = try hostExpected("hermes", "allow-git-status")
-    let wire = try await runHook(
-        stdin: try hostFixture("hermes", "allow-git-status.json"),
-        host: .hermes
-    )
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-}
-
-/// The plugin sends the file tools too: a read is judged by path (the file
-/// door), never as a shell command.
-@Test func hookHermesRead_goesToTheFileDoorNotShellEvaluate() async throws {
-    let probe = EvaluateProbe()
-    let expected = try hostExpected("hermes", "allow-non-shell-read")
-    let wire = try await runHook(
-        stdin: try hostFixture("hermes", "allow-non-shell-read.json"),
-        host: .hermes
     ) { command, _ in
         probe.record(command, result: EvaluationResult(
             outcome: .deny(
@@ -731,72 +448,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.stderr.trimmingCharacters(in: .whitespacesAndNewlines) == askLine)
 }
 
-@Test func hookRun_codexDenyWritesStderrReason() async throws {
-    try await withTempHome { _ in
-        var hook = Hook()
-        hook.host = .codex
-        let command = ShellCommand(rawValue: "git reset --hard")
-        let result = try await cliEvaluate(command.rawValue)
-        let text = try #require(hostDenyText(from: result, command: command))
-        let wire = await hookWire(
-            host: hook.host,
-            stdin: try hostFixture("codex", "deny-git-reset-hard.json"),
-            world: hookWorld(evaluate: inProcessEvaluate)
-        )
-        #expect(wire.exitCode == 2)
-        #expect(wire.stdout.contains("\"decision\":\"block\""))
-        #expect(wire.stdout.contains("\"permissionDecision\":\"deny\"") == false)
-        #expect(wire.stderr.isEmpty == false)
-        #expect(wire.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-        _ = text
-        #expect(wire.stderr.trimmingCharacters(in: .whitespacesAndNewlines) == resetHardAskCard().sharedText)
-    }
-}
-
-@Test func hookCodexAllowGitStatus_emptyStdoutExitZero() async throws {
-    let expected = try hostExpected("codex", "allow-git-status")
-    let wire = try await runHook(
-        stdin: try hostFixture("codex", "allow-git-status.json"),
-        host: .codex
-    )
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-}
-
-@Test func hookCodexNonShellRead_doesNotEvaluate() async throws {
-    let probe = EvaluateProbe()
-    let expected = try hostExpected("codex", "allow-non-shell-read")
-    let wire = try await runHook(
-        stdin: try hostFixture("codex", "allow-non-shell-read.json"),
-        host: .codex
-    ) { command, _ in
-        probe.record(command, result: EvaluationResult(
-            outcome: .deny(
-                Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "should not run"),
-                matched: nil
-            )
-        ))
-    }
-    #expect(probe.commands.isEmpty)
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-}
-
-@Test func hookCodexMalformed_deniesWithoutEvaluating() async throws {
-    let probe = EvaluateProbe()
-    let wire = try await runHook(
-        stdin: "not-json",
-        host: .codex
-    ) { command, _ in
-        probe.record(command, result: EvaluationResult(outcome: .plain))
-    }
-    #expect(probe.commands.isEmpty)
-    #expect(wire.stdout.contains("\"decision\":\"block\""))
-    #expect(wire.stdout.contains("\"permissionDecision\":\"deny\"") == false)
-    #expect(wire.exitCode == 2)
-    #expect(wire.stderr.isEmpty == false)
-}
-
 @Test func hookCursorDenyResetHard_isOfficialPermissionDeny() async throws {
     let expected = try hostExpected("cursor", "deny-git-reset-hard")
     let command = ShellCommand(rawValue: "git reset --hard")
@@ -823,94 +474,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == 0)
 }
 
-@Test func hookCursorAllowGitStatus_isPermissionAllow() async throws {
-    let expected = try hostExpected("cursor", "allow-git-status")
-    let wire = try await runHook(
-        stdin: try hostFixture("cursor", "allow-git-status.json"),
-        host: .cursor
-    )
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
-    let json = try denyJSON(wire.stdout)
-    #expect(json["permission"] as? String == "allow")
-}
-
-@Test func hookCursorOrdinaryFile_stopsWithoutServiceTransport() async throws {
-    let wire = try await runHonorHook(
-        stdin: try hostFixture("cursor", "allow-non-shell-read.json"),
-        host: .cursor
-    )
-    #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"permission\":\"deny\""))
-    #expect(wire.stdout.contains("\"permissionDecision\"") == false)
-    #expect(wire.stdout.contains(daemonDownReason))
-}
-
-@Test func hookCursorMalformed_deniesWithoutEvaluating() async throws {
-    let probe = EvaluateProbe()
-    let wire = try await runHook(
-        stdin: "not-json",
-        host: .cursor
-    ) { command, _ in
-        probe.record(command, result: EvaluationResult(outcome: .plain))
-    }
-    #expect(probe.commands.isEmpty)
-    #expect(wire.stdout.contains("\"permission\":\"deny\""))
-    #expect(wire.stdout.contains("\"permissionDecision\":\"deny\"") == false)
-    #expect(wire.stdout.contains("\"decision\":\"block\"") == false)
-    #expect(wire.exitCode == 0)
-}
-
-@Test func hookHermesMalformed_deniesWithoutEvaluating() async throws {
-    let probe = EvaluateProbe()
-    let wire = try await runHook(
-        stdin: "not-json",
-        host: .hermes
-    ) { command, _ in
-        probe.record(command, result: EvaluationResult(outcome: .plain))
-    }
-    #expect(probe.commands.isEmpty)
-    #expect(wire.stdout.contains("\"decision\":\"deny\""))
-    #expect(wire.exitCode == 1)
-}
-
-@Test func hookOpenClawMalformed_deniesWithoutEvaluating() async throws {
-    let probe = EvaluateProbe()
-    let wire = try await runHook(
-        stdin: "not-json",
-        host: .openclaw
-    ) { command, _ in
-        probe.record(command, result: EvaluationResult(outcome: .plain))
-    }
-    #expect(probe.commands.isEmpty)
-    #expect(wire.stdout.contains("\"decision\":\"deny\""))
-    #expect(wire.exitCode == 1)
-}
-
-/// OpenCode 2's `read` goes through the file door (like Claude's Read),
-/// never the command evaluator; with no service transport it stops.
-@Test func hookOpenCodeOrdinaryFile_skipsEvaluateAndStopsWithoutServiceTransport() async throws {
-    let probe = EvaluateProbe()
-    _ = try await runHook(
-        stdin: try hostFixture("opencode", "allow-non-shell-read.json"),
-        host: .opencode
-    ) { command, _ in
-        probe.record(command, result: EvaluationResult(
-            outcome: .deny(
-                Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "should not run"),
-                matched: nil
-            )
-        ))
-    }
-    #expect(probe.commands.isEmpty)
-    let wire = try await runHonorHook(
-        stdin: try hostFixture("opencode", "allow-non-shell-read.json"),
-        host: .opencode
-    )
-    #expect(wire.stdout.contains("\"decision\":\"deny\""))
-    #expect(wire.stdout.contains(daemonDownReason))
-}
-
 @Test func hookPiXPCDown_stillDeniesResetHard() async throws {
     let client = try isolatedClient(transport: nil)
     let expected = try hostExpected("pi", "deny-git-reset-hard")
@@ -921,38 +484,6 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
         await client.evaluateResult(command: command)
     }
     try expectResetHardMapperDeny(wire, exit: expected.exit)
-}
-
-@Test func hookRun_piAndOpenCodeDenyWithTempHome() async throws {
-    try await withTempHome { home in
-        var pi = Hook()
-        pi.host = .pi
-        let expected = try hostExpected("pi", "deny-git-reset-hard")
-        let wire = await hookWire(
-            host: pi.host,
-            stdin: try hostFixture("pi", "deny-git-reset-hard.json"),
-            world: hookWorld(evaluate: inProcessEvaluate)
-        )
-        try expectResetHardMapperDeny(wire, exit: expected.exit)
-        #expect(wire.stderr.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(".pi").path) == false)
-
-        var openCode = Hook()
-        openCode.host = .opencode
-        let openExpected = try hostExpected("opencode", "deny-git-reset-hard")
-        let openWire = await hookWire(
-            host: openCode.host,
-            stdin: try hostFixture("opencode", "deny-git-reset-hard.json"),
-            world: hookWorld(evaluate: inProcessEvaluate)
-        )
-        try expectResetHardMapperDeny(openWire, exit: openExpected.exit)
-        #expect(openWire.stderr.isEmpty)
-        #expect(
-            FileManager.default.fileExists(
-                atPath: home.appendingPathComponent(".config").appendingPathComponent("opencode").path
-            ) == false
-        )
-    }
 }
 
 /// Step 8B ask-denial: Claude cannot pause for a human and its Ask

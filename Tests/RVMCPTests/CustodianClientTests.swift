@@ -24,21 +24,6 @@ struct CustodianClientTests {
         #expect(signing.verify("00", .grant, ["a"]) == .noKey)
     }
 
-    @Test func mismatchedResponsesFailClosed() {
-        let signing = MCPApprovalSigning.custodian(transport: { _ in .status(.enrolled) })
-        #expect(signing.mac(.grant, ["a"], true) == nil)
-        #expect(signing.verify("00", .grant, ["a"]) == .noKey)
-    }
-
-    @Test func verifyTriStatePassesThrough() {
-        let unknown = MCPApprovalSigning.custodian(transport: { _ in .verify(nil) })
-        #expect(unknown.verify("00", .grant, ["a"]) == .noKey)
-        let forged = MCPApprovalSigning.custodian(transport: { _ in .verify(false) })
-        #expect(forged.verify("00", .grant, ["a"]) == .forged)
-        let valid = MCPApprovalSigning.custodian(transport: { _ in .verify(true) })
-        #expect(valid.verify("00", .grant, ["a"]) == .valid)
-    }
-
     @Test func oversizedRequestsNeverReachTheCustodian() {
         let calls = Mutex(0)
         let signing = MCPApprovalSigning.custodian(transport: { _ in

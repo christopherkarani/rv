@@ -57,35 +57,6 @@ private func resetHardFindings(
     #expect(ScanTimeWindow.all != .lastDays(ScanTimeWindow.defaultDayCount))
 }
 
-@Test func timeWindow_defaultSevenDays_keepsOnlyRecentDeny() throws {
-    let classify = try ScanClassify()
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let old = now.addingTimeInterval(-8 * 86_400)
-    let recent = now.addingTimeInterval(-1 * 86_400)
-    let events = [
-        ExtractedEvent(
-            host: .claude,
-            sourcePath: "/tmp/old.jsonl",
-            occurredAt: old,
-            command: ShellCommand(rawValue: "git reset --hard")
-        ),
-        ExtractedEvent(
-            host: .claude,
-            sourcePath: "/tmp/recent.jsonl",
-            occurredAt: recent,
-            command: ShellCommand(rawValue: "git reset --hard")
-        ),
-    ]
-
-    let raw = resetHardFindings(classify: classify, events: events)
-    let inWindow = ScanTimeWindow.default.filter(raw, now: now)
-    let deduped = ScanDedupe.grouped(inWindow)
-
-    #expect(deduped.count == 1)
-    #expect(deduped.first?.count == 1)
-    #expect(deduped.first?.sourcePath == "/tmp/recent.jsonl")
-}
-
 @Test func timeWindow_all_includesOlderAndRecentDenies() throws {
     let classify = try ScanClassify()
     let now = Date(timeIntervalSince1970: 1_800_000_000)

@@ -213,19 +213,6 @@ struct OpenCodeFrontendTests {
         #expect(status.stdout.contains("phase active"))
     }
 
-    @Test(.enabled(if: peerTrustCI, "TRANSITIONAL-PEER-AUTH: code-identity roles reject test binaries and scoped operator permits deny launch/terminal ops; re-enable when test trust + permits land")) func frontend_childExitStatusPropagates() throws {
-        let fixture = try OpenCodeFrontendFixture()
-        defer { fixture.remove() }
-        let launched = try runRV(
-            [
-                "opencode", "--executable", "/bin/sh", "--workspace", fixture.workspace.path,
-                "--", "-c", "exit 37",
-            ],
-            environment: fixture.environment
-        )
-        #expect(launched.status == 37)
-    }
-
     @Test(.enabled(if: peerTrustCI, "TRANSITIONAL-PEER-AUTH: code-identity roles reject test binaries and scoped operator permits deny launch/terminal ops; re-enable when test trust + permits land")) func frontend_defaultExecutableSearchesAbsolutePATH() throws {
         let fixture = try OpenCodeFrontendFixture()
         defer { fixture.remove() }

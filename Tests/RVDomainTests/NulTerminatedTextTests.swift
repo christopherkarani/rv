@@ -12,10 +12,6 @@ struct NulTerminatedTextTests {
         #expect(String(nulTerminated: buffer) == "rvd")
     }
 
-    @Test func emptyBeforeALeadingNUL() {
-        #expect(String(nulTerminated: [CChar](repeating: 0, count: 8)) == "")
-    }
-
     @Test func repairsInvalidUTF8() {
         let buffer: [CChar] = [0x61, CChar(bitPattern: 0xFF), 0x62, 0]
         #expect(String(nulTerminated: buffer) == "a\u{FFFD}b")

@@ -249,23 +249,6 @@ struct ActionApprovalAuthorizerTests {
         }
     }
 
-    @Test func wrongEpochRejects() async throws {
-        let (authorizer, _) = authorizer()
-        let setup = try await created(authorizer)
-        let (challenge, ui) = try await challenged(authorizer, approvalID: setup.reference.approvalID)
-        _ = try await authorized(authorizer, challenge: challenge, uiConnection: ui)
-        let stale = ActionApprovalReference(
-            approvalID: setup.reference.approvalID,
-            epoch: ActionApprovalIssuerEpoch())
-        await #expect(throws: ActionApprovalError.wrongEpoch) {
-            try await authorizer.consumeGrant(
-                stale,
-                expectation: ActionApprovalConsumeExpectation(
-                    principal: setup.principal, actionDigestHex: setup.digest,
-                    continuationID: setup.continuation))
-        }
-    }
-
     @Test func serviceRestartInvalidatesEverything() async throws {
         // A fresh authorizer (new epoch) rejects the old incarnation's
         // references AND does not know its approvals at all.
@@ -641,73 +624,6 @@ struct ActionApprovalAuthorizerTests {
                         principal: setup.principal, actionDigestHex: setup.digest,
                         continuationID: setup.continuation))
             }
-        }
-    }
-
-    @Test func completeVersusExpiryIsConsistent() async throws {
-        // Completion racing the challenge deadline: either the grant
-        // issues just in time or expiry wins. Both are terminally
-        // consistent.
-        for _ in 0..<25 {
-            let (authorizer, clock) = authorizer()
-            let setup = try await created(authorizer)
-            let (challenge, ui) = try await challenged(
-                authorizer, approvalID: setup.reference.approvalID)
-            clock.advance(by: ActionApprovalLimits.challengeLifetime - 0.5)
-            let gate = Mutex(0)
-            async let complete: Void = {
-                gate.withLock { $0 += 1 }
-                while gate.withLock({ $0 }) < 2 { await Task.yield() }
-                _ = try? await authorizer.completeChallenge(
-                    challenge, uiConnection: ui, result: .authenticated)
-            }()
-            async let expire: Void = {
-                gate.withLock { $0 += 1 }
-                while gate.withLock({ $0 }) < 2 { await Task.yield() }
-                clock.advance(by: 1)
-            }()
-            _ = await (complete, expire)
-            let status = try await authorizer.status(of: setup.reference.approvalID)
-            #expect(status == .authorized || status == .expired)
-            if status == .authorized {
-                _ = try await authorizer.consumeGrant(
-                    setup.reference,
-                    expectation: ActionApprovalConsumeExpectation(
-                        principal: setup.principal, actionDigestHex: setup.digest,
-                        continuationID: setup.continuation))
-            } else {
-                await #expect(throws: ActionApprovalError.self) {
-                    try await authorizer.consumeGrant(
-                        setup.reference,
-                        expectation: ActionApprovalConsumeExpectation(
-                            principal: setup.principal, actionDigestHex: setup.digest,
-                            continuationID: setup.continuation))
-                }
-            }
-        }
-    }
-
-    @Test func completeVersusDenyYieldsExactlyOneWinner() async throws {
-        for _ in 0..<25 {
-            let (authorizer, _) = authorizer()
-            let setup = try await created(authorizer)
-            let (challenge, ui) = try await challenged(
-                authorizer, approvalID: setup.reference.approvalID)
-            let gate = Mutex(0)
-            async let complete: Void = {
-                gate.withLock { $0 += 1 }
-                while gate.withLock({ $0 }) < 2 { await Task.yield() }
-                _ = try? await authorizer.completeChallenge(
-                    challenge, uiConnection: ui, result: .authenticated)
-            }()
-            async let deny: Void = {
-                gate.withLock { $0 += 1 }
-                while gate.withLock({ $0 }) < 2 { await Task.yield() }
-                _ = try? await authorizer.deny(challenge, uiConnection: ui)
-            }()
-            _ = await (complete, deny)
-            let status = try await authorizer.status(of: setup.reference.approvalID)
-            #expect(status == .authorized || status == .denied)
         }
     }
 

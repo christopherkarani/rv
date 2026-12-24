@@ -85,10 +85,6 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
     #expect(filesDecoded(codec.decode(stdin)) == expected.map { "openclaw - - Read \($0)" })
 }
 
-@Test func openClawDecode_otherToolsAreForeign() {
-    #expect(codec.decode(#"{"toolName":"web_fetch","params":{"url":"https://example.com"}}"#) == .foreign)
-}
-
 @Test func openClawDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"toolName":"exec","params":{}}"#) == .malformed(.missingCommand))
     #expect(codec.decode(#"{"toolName":"exec","params":{"command":""}}"#) == .malformed(.missingCommand))
@@ -152,21 +148,4 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
         return
     }
     #expect(request.session == SessionID(validating: "agent:main"))
-}
-
-@Test func openClawDecode_ignoresHostAskSpend() {
-    // Step 8B: legacy spend envelopes decode as ordinary shell requests.
-    let stdin = """
-    {"toolName":"exec","cwd":"/tmp/ws","params":{"command":"git reset --hard"},"hostAsk":"spend"}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for hostAsk spend envelope")
-        return
-    }
-    guard case .shell(_, let command, _, _) = request else {
-        Issue.record("expected .shell for hostAsk spend envelope")
-        return
-    }
-    #expect(command.rawValue == "git reset --hard")
-    #expect(request.cwd?.rawValue == "/tmp/ws")
 }

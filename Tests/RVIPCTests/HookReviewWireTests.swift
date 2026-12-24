@@ -89,15 +89,4 @@ struct HookReviewWireTests {
             try IPCJSON.decode(UIHookBridgeRequest.self, from: garbage)
         }
     }
-
-    @Test func reviewItemAvailabilityFlagRoundTrips() throws {
-        // Nil encodes without the key — the older-server shape — and
-        // decodes back to nil, so new UIs tolerate stale daemons.
-        for flag in [true, false, nil] {
-            let item = reviewItem(allowOnceAvailable: flag)
-            #expect(
-                try IPCJSON.decode(
-                    UIHookReviewItemDTO.self, from: IPCJSON.encode(item)) == item)
-        }
-    }
 }

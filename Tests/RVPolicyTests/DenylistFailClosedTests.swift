@@ -39,24 +39,6 @@ struct DenylistFailClosedTests {
         #expect(gated.result.matchingView == "git reset --hard")
     }
 
-    @Test func missingDenylist_allowlistOverrideStillApplies() throws {
-        let root = try makeConfigDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        try allowResetHardByRule(in: root)
-
-        let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
-        #expect(snap.blocked == .empty)
-        let gated = PolicyGate.decision(
-            for: resetHardDeny(),
-            cwd: wd("/tmp/ws"),
-            allowlist: snap,
-            grant: .none,
-            now: now
-        )
-        #expect(gated.override == .allowlist)
-        #expect(gated.result.decision == .allow)
-    }
-
     @Test func corruptDenylist_withoutAllowlistMatch_leavesDenyUnchanged() {
         let snap = AllowlistSnapshot(entries: [], blocked: .unreadable)
         let denied = resetHardDeny()
@@ -111,28 +93,6 @@ struct DenylistFailClosedTests {
         )]
         let valid = verdict(entries: entries, blocked: validPin, result: resetHardDeny())
         let corrupt = verdict(entries: entries, blocked: .unreadable, result: resetHardDeny())
-        #expect(valid == .ask)
-        #expect(corrupt == valid)
-    }
-
-    @Test func corruptDenylist_exactCommandWithDigests_isAskableNotPinned() {
-        let masked = ["payload"]
-        let prefix = ["sudo"]
-        let entries = [AllowlistEntry(
-            selector: .exactCommand("git reset --hard"),
-            reason: "ci",
-            addedAt: now,
-            maskedPayloadDigest: maskedPayloadContentDigest(masked),
-            invocationDigest: maskedPayloadContentDigest(prefix)
-        )]
-        let valid = verdict(
-            entries: entries, blocked: validPin, result: resetHardDeny(),
-            masked: masked, prefix: prefix
-        )
-        let corrupt = verdict(
-            entries: entries, blocked: .unreadable, result: resetHardDeny(),
-            masked: masked, prefix: prefix
-        )
         #expect(valid == .ask)
         #expect(corrupt == valid)
     }

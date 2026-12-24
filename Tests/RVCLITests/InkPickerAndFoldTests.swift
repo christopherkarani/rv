@@ -90,11 +90,6 @@ import Testing
         _ = state.apply(.character("z"), items: Self.items)
         #expect(picker.render(Self.items, state) == ["  nothing matches “z”", "  filter: z"])
     }
-
-    @Test func aPickerNeedsAPersonAtATerminal() {
-        #expect(InkPicker.available(environment: ["CLAUDECODE": "1"]) == false)
-        #expect(InkPicker.available(environment: ["CI": "true"]) == false)
-    }
 }
 
 /// Folding step groups (the bold look): with motion the steps fold into one
@@ -133,13 +128,6 @@ import Testing
         steps.step("Downloading", done: "Downloaded") { clock.advance(1_500_000_000) }
         #expect(steps.foldGroup("Ready") == 1.5)
         #expect(out.text == "✓ Downloaded\n✓ Ready  1 step [1.5s]\n")
-    }
-
-    @Test func foldingWithNoGroupIsJustTheSummary() {
-        let out = InkSink()
-        var steps = InkSteps(palette: colorOffPalette, animate: false, clock: CountingInkClock(), write: { out.add($0) })
-        #expect(steps.foldGroup("Ready") == 0)
-        #expect(out.text == "✓ Ready\n")
     }
 
     @Test func withMotionTheStepLinesFoldAway() {

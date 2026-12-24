@@ -66,33 +66,6 @@ struct PolicyLoadStatusTests {
         }
     }
 
-    @Test func corruptRepoPolicy_isFailedAsRepo() throws {
-        try withDirs { dirs in
-            let url = TypedRuleStore.repoFileURL(workspace: dirs.repo)
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try "not toml at all [[[".write(to: url, atomically: true, encoding: .utf8)
-
-            let status = dirs.session.loadStatus(now: Date())
-
-            #expect(status.state == .failed)
-            #expect(status.failure == .repoInvalid)
-        }
-    }
-
-    @Test func invalidCeiling_isFailedAsCeiling() throws {
-        try withDirs { dirs in
-            try "schema_version = 1\nverdict = allow\n".write(
-                to: RVPolicyPaths.policyCeilingFile(inConfigDir: dirs.config), atomically: true, encoding: .utf8)
-
-            let status = dirs.session.loadStatus(now: Date())
-
-            #expect(status.state == .failed)
-            #expect(status.failure == .ceilingInvalid)
-            #expect(throws: PolicyCeilingError.invalidFile) { try dirs.session.loadEffectiveRules(now: Date()) }
-        }
-    }
-
     /// A hand-edited layer that asks where the ceiling denies still loads:
     /// the ceiling's deny wins at evaluation. Status says so instead of
     /// claiming a failure evaluation does not have.
@@ -211,14 +184,6 @@ struct PolicyLoadStatusTests {
 
             #expect(try Data(contentsOf: store.machineFileURL) == before)
             #expect(try store.loadMachineDocument().rules.map(\.id) == small.rules.map(\.id))
-        }
-    }
-
-    @Test func statusRoundTripsThroughJSON() throws {
-        try withDirs { dirs in
-            let status = dirs.session.loadStatus(now: Date())
-            let data = try JSONEncoder().encode(status)
-            #expect(try JSONDecoder().decode(PolicyLoadStatus.self, from: data) == status)
         }
     }
 

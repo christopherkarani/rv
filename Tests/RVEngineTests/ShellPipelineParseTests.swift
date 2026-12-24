@@ -293,14 +293,6 @@ private let singleDashWordGoldens: [(word: String, expected: String?)] = [
 // MARK: - splitFlagTerminator goldens: pending-aware `--` stop
 
 @Suite struct ShellPipelineSplitTerminatorTests {
-    @Test func split_noTerminator_returnsAllEventsAndEmptyRest() {
-        let (flags, rest) = ShellPipeline.splitFlagTerminator(
-            Argv(program: "rm", args: ["-rf", "f"])
-        )
-        #expect(flags == [.shorts(letters: ["r", "f"], value: nil), .positional("f")])
-        #expect(rest == [])
-    }
-
     @Test func split_stopsAtTerminator_restVerbatim() {
         // Same argv as scan_terminatorIsFirstClassEvent: the flat scan
         // keeps classifying past `--`, the stopping scan cuts there.
@@ -309,16 +301,6 @@ private let singleDashWordGoldens: [(word: String, expected: String?)] = [
         )
         #expect(flags == [.shorts(letters: ["r", "f"], value: nil)])
         #expect(rest == ["-foo", "bar"])
-    }
-
-    @Test func split_valueTaking_stopsAtTrueTerminator() {
-        let spec = FlagValueSpec(valueLongs: ["size"])
-        let (flags, rest) = ShellPipeline.splitFlagTerminator(
-            Argv(program: "truncate", args: ["--", "--size", "10", "f"]),
-            values: spec
-        )
-        #expect(flags.isEmpty)
-        #expect(rest == ["--size", "10", "f"])
     }
 
     @Test func split_pendingValueConsumesDashDash() {

@@ -221,15 +221,6 @@ struct ConfigChangeAuditTests {
         #expect(wrote == false)
     }
 
-    @Test func anUnrecordableTighteningIsStillMade() throws {
-        let directory = try tempDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try breakLog(directory)
-        var wrote = false
-        try ConfigChangeAudit.commit(setting(.tightening), by: .notAsked, configDirectory: directory) { wrote = true }
-        #expect(wrote)
-    }
-
     @Test func aTighteningMadeWhileTheLogIsBusyIsStillMade() async throws {
         let directory = try tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -604,6 +604,17 @@ struct OperatorRedemptionTests {
         #expect(ServiceMethodAuthorization.requirement(for: status) == .launchProposal)
     }
 
+    /// No UI request redeems or dispatches. The UI reports an authentication
+    /// outcome; the service validates and redeems. Exhaustive with no
+    /// default: adding a request breaks this switch until classified.
+    private func grantsRedemptionAuthority(_ request: UIBridgeRequest) -> Bool {
+        switch request {
+        case .register, .list, .bind, .complete, .cancel, .status:
+            return false
+        }
+    }
+
+    #if os(macOS)
     @Test func redeemPendingResumesExactlyOnce() async throws {
         // Reply racing timeout: the first finish wins, the second is
         // dropped. A double resume would trap and fail the test.
@@ -623,18 +634,6 @@ struct OperatorRedemptionTests {
             }
         }
     }
-
-    /// No UI request redeems or dispatches. The UI reports an authentication
-    /// outcome; the service validates and redeems. Exhaustive with no
-    /// default: adding a request breaks this switch until classified.
-    private func grantsRedemptionAuthority(_ request: UIBridgeRequest) -> Bool {
-        switch request {
-        case .register, .list, .bind, .complete, .cancel, .status:
-            return false
-        }
-    }
-
-    #if os(macOS)
 
     @Test func redeemBoundHasOneSourceOfTruth() {
         // The rvd-side enforcement aliases the RVIPC wire contract: raising

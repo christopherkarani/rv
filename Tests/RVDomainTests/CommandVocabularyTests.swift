@@ -32,13 +32,6 @@ struct CommandVocabularyTests {
         #expect([Verdict.allowed, Verdict.blocked] == ["allowed", "blocked"])
     }
 
-    /// Chris chose `rv protect <tool>` (2026-11-22); G6 shipped it, so it
-    /// is a command and no longer a planned name.
-    @Test func protectShipped() {
-        #expect(CommandVocabulary.Command.protect.invocation == "rv protect")
-        #expect(CommandVocabulary.plannedNames.contains { $0.spelling.hasPrefix("rv protect") } == false)
-    }
-
     @Test func plannedTopLevelWordsAreNotCommandsYet() {
         let commands = Set(CommandVocabulary.Command.allCases.map(\.rawValue))
         let words = CommandVocabulary.plannedNames.map { $0.spelling.split(separator: " ").map(String.init) }

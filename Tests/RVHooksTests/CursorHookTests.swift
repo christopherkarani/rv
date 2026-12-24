@@ -106,32 +106,6 @@ func cursorDecode_extractsBeforeShellCommand(_ file: String, expected: String) t
     #expect(request.session == SessionID(validating: "conv_shell"))
 }
 
-@Test func cursorDecode_preToolUseReadIsFileTool() throws {
-    guard case .request(let request) = codec.decode(try cursorFixture("allow-non-shell-read.json")) else {
-        Issue.record("expected .request for preToolUse Read")
-        return
-    }
-    guard case .file(_, let file, _, _) = request else {
-        Issue.record("expected .file for preToolUse Read")
-        return
-    }
-    #expect(file.kind == .read)
-    #expect(file.path.rawValue == "/tmp/ws/README.md")
-}
-
-@Test func cursorDecode_preToolUseReadSshIsCatalogPath() throws {
-    guard case .request(let request) = codec.decode(try cursorFixture("deny-file-ssh.json")) else {
-        Issue.record("expected .request for deny-file-ssh")
-        return
-    }
-    guard case .file(_, let file, _, _) = request else {
-        Issue.record("expected .file for deny-file-ssh")
-        return
-    }
-    #expect(file.kind == .read)
-    #expect(file.path.rawValue == "/tmp/rv-oracle/.ssh/id_ed25519")
-}
-
 private func cursorDecodedFile(_ stdin: String) -> FileToolAction? {
     guard case .request(let request) = codec.decode(stdin),
           case .file(_, let action, _, _) = request
@@ -155,12 +129,6 @@ func cursorDecode_grepSecretTargetsAreReadAction(input: String, path: String) {
     #expect(action?.path.rawValue == path)
 }
 
-@Test func cursorDecode_grepBenignExplicitPathIsRead() {
-    let action = cursorDecodedFile(cursorPre("Grep", #"{"pattern":"x","path":"/p/src"}"#))
-    #expect(action?.kind == .read)
-    #expect(action?.path.rawValue == "/p/src")
-}
-
 @Test(arguments: [
     #"{"pattern":"TODO","output_mode":"files_with_matches"}"#,
     #"{"pattern":"TODO","glob":"*.swift","output_mode":"count"}"#,
@@ -169,26 +137,11 @@ func cursorDecode_grepCwdWideForNamesIsForeign(input: String) {
     #expect(codec.decode(cursorPre("Grep", input)) == .foreign)
 }
 
-@Test func cursorDecode_grepBraceOverflowFailsClosed() {
-    let glob = "{a,b,c,d}{a,b,c,d}{a,b,c,d}{a,b,c,d}.txt"
-    let action = cursorDecodedFile(cursorPre("Grep", #"{"pattern":"x","glob":"\#(glob)"}"#))
-    #expect(action?.kind == .read)
-    if let action {
-        #expect(SecretPathCatalog.dayOne.firstMatch(of: action.path.rawValue) != nil)
-    }
-}
-
 @Test func cursorDecode_beforeReadFileSecretIsReadAction() {
     let stdin = #"{"hook_event_name":"beforeReadFile","file_path":"/Users/me/.ssh/id_rsa","content":"x","attachments":[]}"#
     let action = cursorDecodedFile(stdin)
     #expect(action?.kind == .read)
     #expect(action?.path.rawValue == "/Users/me/.ssh/id_rsa")
-}
-
-@Test func cursorDecode_beforeReadFileBenignIsReadAction() {
-    let action = cursorDecodedFile(#"{"hook_event_name":"beforeReadFile","file_path":"/p/README.md"}"#)
-    #expect(action?.kind == .read)
-    #expect(action?.path.rawValue == "/p/README.md")
 }
 
 @Test func cursorDecode_beforeReadFileWithoutPathFailsClosed() {

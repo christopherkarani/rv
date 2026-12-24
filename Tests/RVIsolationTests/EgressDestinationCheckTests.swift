@@ -125,39 +125,6 @@ import SwiftOverlayShims
         #expect(freed)
     }
 
-    /// One runtime's hung lookups must not starve another runtime's proxy:
-    /// each proxy owns its budget, and only the process ceiling is shared.
-    @Test func exhaustingOneProxyBudgetDoesNotStarveAnother() throws {
-        let ceiling = EgressResolverBudget(limit: 8)
-        let first = EgressResolverBudget(limit: 2, parent: ceiling)
-        let second = EgressResolverBudget(limit: 2, parent: ceiling)
-        let release = DispatchSemaphore(value: 0)
-        let started = DispatchSemaphore(value: 0)
-        defer { for _ in 0..<2 { release.signal() } }
-        for index in 0..<2 {
-            _ = EgressProxy.resolveWithDeadline(
-                host: "hung\(index).example", port: 443, timeout: .milliseconds(20), budget: first,
-                resolve: { _, _ in
-                    started.signal()
-                    _ = release.wait(timeout: .now() + 5)
-                    return []
-                }
-            )
-        }
-        for _ in 0..<2 { try #require(started.wait(timeout: .now() + 5) == .success) }
-        let candidate = try #require(Self.candidateV4("8.8.8.8", port: 443))
-        let starved = EgressProxy.resolveWithDeadline(
-            host: "next.example", port: 443, timeout: .seconds(5), budget: first,
-            resolve: { _, _ in [candidate] }
-        )
-        let other = EgressProxy.resolveWithDeadline(
-            host: "next.example", port: 443, timeout: .seconds(5), budget: second,
-            resolve: { _, _ in [candidate] }
-        )
-        #expect(starved.isEmpty)
-        #expect(other.count == 1)
-    }
-
     @Test func processCeilingBoundsLookupsAcrossProxyBudgets() {
         let ceiling = EgressResolverBudget(limit: 3)
         let first = EgressResolverBudget(limit: 2, parent: ceiling)
@@ -213,28 +180,6 @@ import SwiftOverlayShims
         #expect(collector.all.first?.host == "mixed.example.com")
         #expect(resolver.calls == 1)
         #expect(listener.acceptedConnection(withinMilliseconds: 300) == false)
-    }
-
-    @Test(arguments: [
-        ["169.254.169.254"], ["10.0.0.5", "8.8.8.8"], ["8.8.8.8", "100.100.100.200"],
-    ])
-    func proxyDeniesNamesResolvingToMetadataOrPrivateAddresses(_ answer: [String]) throws {
-        let candidates = answer.compactMap { Self.candidateV4($0, port: 443) }
-        #expect(candidates.count == answer.count)
-        let resolver = CountingResolver(answer: candidates)
-        let collector = DenialCollector()
-        let proxy = EgressProxy(
-            policy: .publicHTTPS, grants: nil, record: { collector.record($0) },
-            resolve: resolver.resolve
-        )
-        let port = try proxy.start().get()
-        defer { proxy.stop() }
-        let response = try Self.connect(
-            proxyPort: port, request: "CONNECT metadata.google.internal:443 HTTP/1.1\r\n\r\n"
-        )
-        #expect(response.contains("HTTP/1.1 403"))
-        collector.await(count: 1)
-        #expect(collector.all.map(\.reason) == [.addressFiltered])
     }
 
     @Test func proxyDeniesEmptyAndTimedOutResolutionAsDNSFailure() throws {

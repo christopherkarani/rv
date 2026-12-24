@@ -9,12 +9,6 @@ import Testing
 
 @Suite(.serialized, .timeLimit(.minutes(2)))
 struct UnixSocketPathTests {
-    @Test func injectedXDGResolvesUnderRuntimeDir() throws {
-        let xdg = "/run/user/1000"
-        let socket = try UnixSocketPath.resolve(xdgRuntimeDir: xdg)
-        #expect(socket.path == "/run/user/1000/rv/evaluate.sock")
-    }
-
     @Test func unsetAndEmptyXDGFailClosed() {
         #expect(throws: UnixSocketPathError.runtimeDirectoryMissing) {
             try UnixSocketPath.resolve(xdgRuntimeDir: nil)

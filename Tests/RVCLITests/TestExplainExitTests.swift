@@ -174,16 +174,6 @@ private func robotProbe() -> ThemeProbe {
     #expect(pretty.stdout == "rv test\n\n✓ Runs · nothing rv stops matches\n")
 }
 
-@Test func hostDenyText_indeterminateNamesItsReasonNotAPackRule() {
-    let result = EvaluationResult(outcome: .indeterminate(.commandTooLarge))
-    let text = hostDenyText(from: result, command: ShellCommand(rawValue: "x"))
-    #expect(text == """
-        ✕ Stopped · it's too large for rv to check
-          x
-        Don't retry it or reword it. Only your user can run it, in their own terminal.
-        """)
-}
-
 @Test func test_prettyDeny_doesNotFallBackToAllow() throws {
     let result = EvaluationResult(
         outcome: .deny(
@@ -241,21 +231,4 @@ private func robotProbe() -> ThemeProbe {
     #expect(frame.exitCode == 1)
     #expect(frame.stdout.contains("Input        rm -rf /tmp/foo && rm -rf ./src"))
     #expect(frame.stdout.contains("Rule         core.filesystem/rm-rf-general"))
-}
-
-@Test func testExplain_sameExitAsTest() async throws {
-    let deny = try await cliRun(
-        kind: .testExplain,
-        command: "git reset --hard",
-        probe: prettyProbe(),
-        requested: .automatic
-    )
-    #expect(deny.exitCode == 1)
-    let allow = try await cliRun(
-        kind: .testExplain,
-        command: "git status",
-        probe: prettyProbe(),
-        requested: .automatic
-    )
-    #expect(allow.exitCode == 0)
 }

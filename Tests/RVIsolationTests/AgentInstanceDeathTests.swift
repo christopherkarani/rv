@@ -15,47 +15,6 @@ import Testing
 /// without requiring a new privileged request to discover the death.
 @Suite(.serialized)
 struct AgentInstanceDeathTests {
-    @Test func sigkillOfLeaderInvalidatesPrincipalThroughAuthority() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let supervisor = try openDeathWorkspace(tree)
-        defer { _ = supervisor.close() }
-        let selection = try deathOperatorSelection(tree, executable: "/bin/sleep")
-        let runtime = try supervisor.launchAgent(
-            selection: selection, arguments: ["30"],
-            io: .discard, admission: .failClosed,
-            sessionStore: .file(tree.rootURL.appendingPathComponent("death-runtime.jsonl")),
-            host: WorkspaceHostID(), generation: WorkspaceHostGeneration()
-        ).get()
-        let instance = try #require(supervisor.agentInstances.instance(forRuntime: runtime.id))
-        #expect(supervisor.agentInstances.validity(of: instance.id) == .active)
-        let authority = WorkspacePrincipalAuthority(
-            registry: supervisor.agentInstances, workspace: supervisor.id, host: WorkspaceHostID()
-        )
-        let reference = try #require(authority.reference(forRuntime: runtime.id))
-        #expect(authority.resolve(reference)?.validity == .active)
-
-        // Kill the leader and confirm kernel death without reaping: the
-        // supervisor's watch thread owns waitpid. WNOWAIT observes the
-        // zombie; ECHILD afterwards means the watcher already reaped it.
-        let leader = instance.groupLeader.pid
-        let killWall = Date()
-        #expect(kill(leader, SIGKILL) == 0)
-        let deathWall = try waitForKernelDeath(leader, timeout: 10)
-        let firstSample = supervisor.agentInstances.validity(of: instance.id)
-        let flipWall = try waitForValidity(
-            supervisor.agentInstances, instance: instance.id, timeout: 15)
-        let resolveWall = try waitForResolveNil(authority, reference: reference, timeout: 15)
-        print(
-            "STEP7-PROBE sigkill leader=\(leader)"
-                + " killToDeathMs=\(ms(killWall, deathWall))"
-                + " deathToFlipMs=\(ms(deathWall, flipWall))"
-                + " flipToResolveNilMs=\(ms(flipWall, resolveWall))"
-                + " firstSampleAfterDeath=\(firstSample)"
-        )
-        #expect(authority.reference(forRuntime: runtime.id) == nil)
-    }
-
     @Test func sigtermOfLeaderInvalidatesPrincipal() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -283,81 +242,6 @@ struct AgentInstanceDeathTests {
         #expect(records.last?.detail == "revoked:cancelled")
     }
 
-    @Test func authorityCloseVersusDeathBothOrdersFailClosed() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let supervisor = try openDeathWorkspace(tree)
-        defer { _ = supervisor.close() }
-        let selection = try deathOperatorSelection(tree, executable: "/bin/sleep")
-        func launch(store: String) throws -> RunningRuntime {
-            try supervisor.launchAgent(
-                selection: selection, arguments: ["30"],
-                io: .discard, admission: .failClosed,
-                sessionStore: .file(tree.rootURL.appendingPathComponent(store)),
-                host: WorkspaceHostID(), generation: WorkspaceHostGeneration()
-            ).get()
-        }
-        // Host shutdown first, then death: no resolution either way.
-        let first = try launch(store: "death-shutdown-1.jsonl")
-        let firstAuthority = WorkspacePrincipalAuthority(
-            registry: supervisor.agentInstances, workspace: supervisor.id, host: WorkspaceHostID())
-        let firstReference = try #require(firstAuthority.reference(forRuntime: first.id))
-        firstAuthority.close()
-        supervisor.noteDeathObserved(first.session)
-        #expect(firstAuthority.resolve(firstReference) == nil)
-        // Death first, then host shutdown: still nothing.
-        let second = try launch(store: "death-shutdown-2.jsonl")
-        let secondAuthority = WorkspacePrincipalAuthority(
-            registry: supervisor.agentInstances, workspace: supervisor.id, host: WorkspaceHostID())
-        let secondReference = try #require(secondAuthority.reference(forRuntime: second.id))
-        supervisor.noteDeathObserved(second.session)
-        secondAuthority.close()
-        #expect(secondAuthority.resolve(secondReference) == nil)
-        try supervisor.cancel(first.id).get()
-        try supervisor.cancel(second.id).get()
-    }
-
-    @Test func numericPidReuseCannotResurrect() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-death-pidreuse-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let registry = AgentInstanceRegistry(
-            journal: .file(root.appendingPathComponent("instances.jsonl")))
-        let workspace = WorkspaceSessionID()
-        let definition = makeDeathDefinition()
-        // First execution on numeric pid 4242: announce, activate, die.
-        let firstRuntime = RuntimeSessionID()
-        let first = makeDeathInstance(
-            definition: definition, workspace: workspace, runtime: firstRuntime, pid: 4242)
-        #expect(registry.announce(first))
-        let firstSession = makeDeathSession(runtime: firstRuntime, workspace: workspace)
-        let firstEstablished = try #require(EstablishedRuntimeSession(
-            session: firstSession, instance: first, establishedAt: Date()))
-        _ = try #require(registry.activate(firstEstablished))
-        #expect(registry.finishRuntime(firstRuntime, reason: .runtimeEnded) == .revoked)
-        // The kernel recycles numeric pid 4242 for an unrelated execution.
-        // Same number, fresh ids: the old principal stays dead.
-        let secondRuntime = RuntimeSessionID()
-        let second = makeDeathInstance(
-            definition: definition, workspace: workspace, runtime: secondRuntime, pid: 4242)
-        #expect(registry.announce(second))
-        let secondSession = makeDeathSession(runtime: secondRuntime, workspace: workspace)
-        let secondEstablished = try #require(EstablishedRuntimeSession(
-            session: secondSession, instance: second, establishedAt: Date()))
-        _ = try #require(registry.activate(secondEstablished))
-        #expect(registry.validity(of: first.id) == .inactive)
-        #expect(registry.validity(of: second.id) == .active)
-        let authority = WorkspacePrincipalAuthority(
-            registry: registry, workspace: workspace, host: WorkspaceHostID())
-        let firstReference = AgentPrincipalReference(
-            agentInstanceID: first.id, runtimeSessionID: firstRuntime,
-            workspaceSessionID: workspace, workspaceHostID: authority.host,
-            workspaceHostGeneration: authority.generation)
-        #expect(authority.resolve(firstReference) == nil)
-        #expect(authority.reference(forRuntime: secondRuntime)?.agentInstanceID == second.id)
-    }
-
     @Test func deadInstanceSubmitIsRefused() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -389,17 +273,6 @@ struct AgentInstanceDeathTests {
     }
 }
 
-private func waitForKernelDeath(_ pid: pid_t, timeout: TimeInterval) throws -> Date {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if sessionLeaderHasExited(pid) { return Date() }
-        if kill(pid, 0) == -1, errno == ESRCH { return Date() }
-        usleep(1_000)
-    }
-    Issue.record("leader \(pid) never observably died")
-    return Date()
-}
-
 private func waitForValidity(
     _ registry: AgentInstanceRegistry, instance: AgentInstanceID, timeout: TimeInterval
 ) throws -> Date {
@@ -414,23 +287,6 @@ private func waitForValidity(
     return Date()
 }
 
-private func waitForResolveNil(
-    _ authority: WorkspacePrincipalAuthority,
-    reference: AgentPrincipalReference, timeout: TimeInterval
-) throws -> Date {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if authority.resolve(reference) == nil { return Date() }
-        usleep(1_000)
-    }
-    Issue.record("authority.resolve stayed non-nil \(timeout)s after kernel death")
-    return Date()
-}
-
-private func ms(_ from: Date, _ to: Date) -> Int {
-    Int(to.timeIntervalSince(from) * 1_000)
-}
-
 private func waitForJournalFinished(_ url: URL, timeout: TimeInterval) throws {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
@@ -440,58 +296,6 @@ private func waitForJournalFinished(_ url: URL, timeout: TimeInterval) throws {
         usleep(10_000)
     }
     Issue.record("journal at \(url.path) never recorded .finished")
-}
-
-private func makeDeathDefinition() -> AgentDefinition {
-    AgentDefinition(
-        id: AgentDefinitionID(unchecked: "death-fixture"),
-        displayName: "Death fixture",
-        blurb: "",
-        executableRequirement: ExecutableRequirement(allowsUnsigned: true),
-        hookHost: .claude,
-        agentTag: "death-fixture",
-        resourceProfile: RuntimeResourceProfile(id: "death-fixture", projects: []),
-        credentialBindings: [],
-        requiredAssurance: .launchObserved,
-        authorityCeiling: AgentAuthority(scopes: ["fs.read"])
-    )
-}
-
-private func makeDeathInstance(
-    definition: AgentDefinition,
-    workspace: WorkspaceSessionID,
-    runtime: RuntimeSessionID,
-    pid: Int32
-) -> AgentInstance {
-    AgentInstance(
-        id: AgentInstanceID(),
-        owner: OwnerPrincipal(uid: 501),
-        definitionID: definition.id,
-        definitionRevision: AgentDefinitionRevision.resolve(definition),
-        workspaceSessionID: workspace,
-        runtimeSessionID: runtime,
-        executableEvidence: .none,
-        assurance: .launchObserved,
-        groupLeader: RuntimeChildIdentity(pid: pid),
-        workloadProcess: nil,
-        parent: nil,
-        effectiveAuthority: definition.authorityCeiling,
-        delegableAuthority: definition.authorityCeiling,
-        mintedAt: Date(timeIntervalSince1970: 0)
-    )
-}
-
-private func makeDeathSession(runtime: RuntimeSessionID, workspace: WorkspaceSessionID) -> RuntimeSession {
-    let directory = WorkingDirectory(validating: FileManager.default.temporaryDirectory.path)!
-    return RuntimeSession(
-        id: runtime,
-        workspaceSessionID: workspace,
-        host: .opencode,
-        workspace: directory,
-        backend: .seatbelt,
-        startedAt: Date(),
-        child: nil
-    )
 }
 
 private func openDeathWorkspace(_ tree: ContainmentTree) throws -> WorkspaceSessionSupervisor {

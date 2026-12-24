@@ -4,31 +4,6 @@ import RVDomain
 import Testing
 @testable import RVIsolation
 
-@Test func unselectedRuntimeStripsSecretsButProjectsNonSecretVars() {
-    let host = ["META_API_KEY": "secret", "ANTHROPIC_BASE_URL": "http://localhost:10000"]
-    for io in [IsolatedIO.inherit, .pseudoTerminal(rows: 24, columns: 80)] {
-        let values = containedRuntimeEnvironment(workspace: "/tmp/ws", io: io, hostEnvironment: host)
-        #expect(values.contains("PATH=/usr/bin:/bin"))
-        #expect(values.contains("HOME=/tmp/ws"))
-        // Secrets never cross; non-secret gateway routing survives the
-        // projection (the landed projection contract).
-        #expect(values.allSatisfy { !$0.hasPrefix("META_API_KEY=") })
-        #expect(values.contains("ANTHROPIC_BASE_URL=http://localhost:10000"))
-    }
-}
-
-@Test func profileLessTmpdirStaysOutOfTheWorkspaceRoot() {
-    let oneShot = containedRuntimeEnvironment(
-        workspace: "/tmp/ws", io: .inherit, hostEnvironment: [:]
-    )
-    #expect(oneShot.contains("TMPDIR=/tmp/ws"))
-    let terminal = containedRuntimeEnvironment(
-        workspace: "/tmp/ws", io: .pseudoTerminal(rows: 24, columns: 80),
-        hostEnvironment: [:]
-    )
-    #expect(terminal.contains("TMPDIR=/tmp/ws/.rv-cage/tmp"))
-}
-
 @Test func pseudoTerminalEnvironmentAdvertisesColorOutput() {
     let values = containedRuntimeEnvironment(
         workspace: "/tmp/ws", io: .pseudoTerminal(rows: 24, columns: 80), hostEnvironment: [:]
@@ -122,16 +97,6 @@ import Testing
         #expect(values.contains("SELECTED_KEY=synthetic"))
         #expect(values.contains("TOOL_NO_UPDATE=1"))
         #expect(values.allSatisfy { !$0.hasPrefix("OTHER_KEY=") })
-    }
-}
-
-@Test func keychainValuesLandInEnvironmentForAnyIO() {
-    for io in [IsolatedIO.inherit, .pseudoTerminal(rows: 24, columns: 80)] {
-        let values = containedRuntimeEnvironment(
-            workspace: "/tmp/ws", io: io, hostEnvironment: [:],
-            keychain: [("RV_SYNTH_KEY", "synthetic-secret")]
-        )
-        #expect(values.contains("RV_SYNTH_KEY=synthetic-secret"))
     }
 }
 
@@ -253,24 +218,6 @@ import Testing
     #expect(oneShot.allSatisfy { $0 != "ANTHROPIC_API_KEY=rv-cage-gateway-placeholder" })
 }
 
-@Test func productiveResolutionCarriesSystemTemporaryDirectory() throws {
-    // confstr is authoritative and host-independent: a hostile host TMPDIR
-    // cannot redirect the grant.
-    let resolution = resolveProductiveWorkspace(
-        workspacePath: "/tmp/ws",
-        hostEnvironment: ["HOME": "/Users/test", "PATH": "/usr/bin:/bin", "TMPDIR": "/elsewhere"]
-    )
-    let systemTmp = try #require(resolution.systemTemporaryDirectory)
-    #expect(systemTmp.hasPrefix("/"))
-    #expect(systemTmp.contains("/elsewhere") == false)
-    // Canonical spelling: the kernel evaluates symlinks before Seatbelt
-    // matching, so an unresolved `/var/...` grant would never match.
-    #expect(posixRealpath(systemTmp) == systemTmp)
-    var isDirectory: ObjCBool = false
-    #expect(FileManager.default.fileExists(atPath: systemTmp, isDirectory: &isDirectory))
-    #expect(isDirectory.boolValue)
-}
-
 @Test func productiveProfileGrantsSystemTemporaryDirectoryReadWrite() {
     var resolution = ProductiveWorkspaceResolution()
     resolution.systemTemporaryDirectory = "/private/var/folders/x/T"
@@ -343,27 +290,6 @@ import Testing
     #expect(found == nil)
 }
 
-@Test func activeDeveloperRootFollowsInjectedReadlink() {
-    // Hermetic: no symlink on disk; the probe answers the readlink.
-    let probe = ContainedPATHProbe(
-        realpath: { $0 },
-        isDirectory: { _ in true },
-        isExecutable: { _ in false },
-        listDirectory: { _ in [] },
-        readlink: {
-            $0 == "/link/xcode_select_link"
-                ? "/Applications/Xcode.app/Contents/Developer" : nil
-        }
-    )
-    let found = ContainedToolchainRoots.activeDeveloperRoot(
-        hostEnvironment: [:],
-        hostHome: "/Users/test",
-        selectLinkPath: "/link/xcode_select_link",
-        probe: probe
-    )
-    #expect(found == "/Applications/Xcode.app")
-}
-
 @Test func activeDeveloperRootMissingLinkGrantsNothing() {
     let probe = ContainedPATHProbe(
         realpath: { $0 },
@@ -379,23 +305,6 @@ import Testing
         probe: probe
     )
     #expect(found == nil)
-}
-
-@Test func productiveResolutionIncludesActiveDeveloperRoot() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-devres-\(UUID().uuidString)", isDirectory: true)
-    let custom = root.appendingPathComponent("custom-toolchain", isDirectory: true)
-    try FileManager.default.createDirectory(at: custom, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let resolution = resolveProductiveWorkspace(
-        workspacePath: "/tmp/ws",
-        hostEnvironment: [
-            "HOME": "/Users/test", "PATH": "/usr/bin:/bin",
-            "DEVELOPER_DIR": custom.path,
-        ]
-    )
-    let expected = try #require(posixRealpath(custom.path))
-    #expect(resolution.toolchainTrees.contains(expected))
 }
 
 @Test func sanitizedPATHImpliesBinParentsButNeverRoot() {

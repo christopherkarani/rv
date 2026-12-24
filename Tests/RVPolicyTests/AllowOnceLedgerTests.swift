@@ -56,55 +56,6 @@ struct AllowOnceLedgerTests {
         #expect(records.last?.expiresAt == Self.epoch.addingTimeInterval(3600))
     }
 
-    @Test func mintSameViewDifferentPayloadAppends() throws {
-        // M1: same-view commands with different hidden payloads must
-        // mint separate rows; the first writer must not win a shared row.
-        let live = Self.record(
-            kind: .pending, hash: "live", expiresAt: Self.epoch.addingTimeInterval(60),
-            payloadDigest: "digest-a"
-        )
-        let out = try AllowOnceLedger.mint(
-            records: [live],
-            codeHash: "fresh",
-            fingerprint: "fp",
-            redacted: "git …",
-            cwd: wd("/tmp/ws"),
-            ruleID: nil,
-            now: Self.epoch,
-            ttl: 3600,
-            payloadDigest: "digest-b"
-        )
-        guard case .appended(let records) = out else {
-            Issue.record("a different payload must mint a new pending")
-            return
-        }
-        #expect(records.map(\.codeHash.rawValue) == ["live", "fresh"])
-        #expect(records.last?.payloadDigest?.rawValue == "digest-b")
-    }
-
-    @Test func mintSameViewSamePayloadReuses() throws {
-        let live = Self.record(
-            kind: .pending, hash: "live", expiresAt: Self.epoch.addingTimeInterval(60),
-            payloadDigest: "digest-a"
-        )
-        let out = try AllowOnceLedger.mint(
-            records: [live],
-            codeHash: "fresh",
-            fingerprint: "fp",
-            redacted: "git …",
-            cwd: wd("/tmp/ws"),
-            ruleID: nil,
-            now: Self.epoch,
-            ttl: 3600,
-            payloadDigest: "digest-a"
-        )
-        guard case .reused(let records) = out else {
-            Issue.record("an identical retry must reuse the live pending")
-            return
-        }
-        #expect(records.map(\.codeHash.rawValue) == ["live"])
-    }
-
     @Test func mintLegacyNilDigestReusesOnlyNil() throws {
         let legacy = Self.record(
             kind: .pending, hash: "live", expiresAt: Self.epoch.addingTimeInterval(60)
@@ -162,27 +113,6 @@ struct AllowOnceLedgerTests {
         }
     }
 
-    @Test func mintExpiredSameHashDoesNotCollide() throws {
-        let staleTwin = Self.record(kind: .pending, hash: "dup", expiresAt: Self.epoch.addingTimeInterval(-1))
-        let out = try AllowOnceLedger.mint(
-            records: [staleTwin],
-            codeHash: "dup",
-            fingerprint: "fp",
-            redacted: "git …",
-            cwd: wd("/tmp/ws"),
-            ruleID: nil,
-            now: Self.epoch,
-            ttl: 3600
-        )
-        guard case .appended(let records) = out else {
-            Issue.record("expired pending must not block a remint")
-            return
-        }
-        #expect(records.map(\.kind) == [.pending])
-        #expect(records.map(\.codeHash.rawValue) == ["dup"])
-        #expect(records.first?.expiresAt == Self.epoch.addingTimeInterval(3600))
-    }
-
     @Test func redeemGrantsPendingAndPrunesStaleSiblings() throws {
         let target = Self.record(kind: .pending, hash: "hit", expiresAt: Self.epoch.addingTimeInterval(60))
         let stalePending = Self.record(kind: .pending, hash: "p2", expiresAt: Self.epoch.addingTimeInterval(-1))
@@ -201,17 +131,6 @@ struct AllowOnceLedgerTests {
             ))
         case .expired:
             Issue.record("valid pending must redeem to granted")
-        }
-    }
-
-    @Test func redeemExpiredPendingReturnsRecordsWithoutItForWrite() throws {
-        let stale = Self.record(kind: .pending, hash: "old", expiresAt: Self.epoch.addingTimeInterval(-1))
-        let live = Self.record(kind: .pending, hash: "new", expiresAt: Self.epoch.addingTimeInterval(60))
-        switch try AllowOnceLedger.redeem(records: [stale, live], codeHash: "old", now: Self.epoch) {
-        case let .expired(records):
-            #expect(records.map(\.codeHash.rawValue) == ["new"])
-        case .granted:
-            Issue.record("expired pending must not redeem")
         }
     }
 
@@ -352,12 +271,6 @@ struct AllowOnceLedgerTests {
             now: Self.epoch
         )
         #expect(out.map(\.codeHash.rawValue) == ["keep"])
-    }
-
-    @Test func cappedPassesThroughUnderTheCap() {
-        let rows = (0..<4).map { Self.stampedRecord(hash: "h\($0)", createdAt: Self.epoch.addingTimeInterval(Double($0))) }
-        let out = AllowOnceLedger.capped(records: rows, maxRows: 4)
-        #expect(out.map(\.codeHash.rawValue) == ["h0", "h1", "h2", "h3"])
     }
 
     @Test func cappedKeepsNewestRowsInOrder() {

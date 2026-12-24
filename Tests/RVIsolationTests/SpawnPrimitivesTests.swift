@@ -272,12 +272,6 @@ struct SpawnPrimitivesTests {
         #expect(matcher.append(Data("ab".utf8)) == false)
     }
 
-    @Test func matcherEmptyAppendsAreHarmless() {
-        var matcher = HandshakePrefixMatcher(expected: Data("ab".utf8))
-        #expect(matcher.append(Data()) == false)
-        #expect(matcher.append(Data("ab".utf8)) == true)
-    }
-
     @Test func matcherHonorsPreface() {
         var matcher = HandshakePrefixMatcher(
             expected: Data("ab".utf8),

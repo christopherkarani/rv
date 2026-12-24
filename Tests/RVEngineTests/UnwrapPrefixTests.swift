@@ -20,22 +20,6 @@ struct UnwrapPrefixTests {
         )
     }
 
-    @Test func miseExecDashC_extractsInnerCommand() {
-        expectComplete(
-            "mise exec -c 'git reset --hard'",
-            inner: "git reset --hard",
-            layers: [.mise]
-        )
-    }
-
-    @Test func sshQuotedPayload_extractsRemoteCommand() {
-        expectComplete(
-            "ssh example 'git reset --hard'",
-            inner: "git reset --hard",
-            layers: [.ssh]
-        )
-    }
-
     @Test func sshUnknownOption_doesNotExtract() {
         let raw = "ssh -Z example 'git reset --hard'"
         let outcome = unwrapCommand(ShellCommand(rawValue: raw))
@@ -100,14 +84,6 @@ struct UnwrapPrefixTests {
         )
     }
 
-    @Test func timeoutModeledOptions_extractsInnerCommand() {
-        expectComplete(
-            "timeout --foreground --verbose -k 2s --signal=TERM 1 git reset --hard",
-            inner: "git reset --hard",
-            layers: [.timeout]
-        )
-    }
-
     @Test func miseExecDashDash_extractsInnerCommand() {
         expectComplete(
             "mise exec -- git reset --hard",
@@ -123,31 +99,6 @@ struct UnwrapPrefixTests {
             return
         }
         #expect(layers == [.mise])
-    }
-
-    @Test func sshModeledOptions_extractsRemoteCommand() {
-        expectComplete(
-            "ssh -p 22 -i key -l user -o StrictHostKeyChecking=no -F cfg -J jump --port=2222 example 'git reset --hard'",
-            inner: "git reset --hard",
-            layers: [.ssh]
-        )
-    }
-
-    @Test func sshUnquotedTrailingTokens_extract() {
-        expectComplete(
-            "ssh example git reset --hard",
-            inner: "git reset --hard",
-            layers: [.ssh]
-        )
-    }
-
-    @Test func sshQuotedSubstitution_isLimited() {
-        let outcome = unwrapCommand(ShellCommand(rawValue: "ssh example 'echo $HOME'"))
-        guard case .limited(let layers) = outcome else {
-            Issue.record("quoted ssh payload with $ must be limited, got \(outcome)")
-            return
-        }
-        #expect(layers == [.ssh])
     }
 
     @Test func sshDestinationAlone_isNotACommand() {

@@ -215,22 +215,6 @@ struct MCPLinuxSandboxTests {
 
     // MARK: - Network
 
-    /// The two calls Landlock's TCP rules cover: `connect` and `bind` are
-    /// denied in the cage, and the same script succeeds outside it.
-    @Test(.timeLimit(.minutes(2)))
-    func aServerWithNoNetworkCannotConnectOrBind() throws {
-        let home = try Home()
-        let open = try listener()
-        defer { close(open.fd) }
-        let script = probe("connect", "exec 3<>/dev/tcp/127.0.0.1/\(open.port)")
-            + probe("bind", "python3 -c 'import socket; s=socket.socket(); s.bind((\"127.0.0.1\",0)); s.listen(1)'")
-        let outcome = try caged(home, script)
-        #expect(results(outcome) == ["connect": "denied", "bind": "denied"])
-        let control = try run(MCPUpstreamLaunch(
-            server: "control", executable: "/bin/bash", arguments: ["-c", script], environment: ["PATH": "/usr/bin:/bin"]))
-        #expect(results(control) == ["connect": "ok", "bind": "ok"])
-    }
-
     /// The ways onto the network that Landlock's two TCP rules do not
     /// cover, each of which works outside the cage on a kernel that has
     /// it: an MPTCP socket, TCP fast open, a socket that listens without

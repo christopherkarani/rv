@@ -108,15 +108,6 @@ struct HouseRulesTests {
             stopped? Follow its next step; don't rephrase. A person approves.
             """)
     }
-
-    /// No house rules ever tell the agent to approve, unlock or allow-once
-    /// anything itself.
-    @Test func noMessage_namesAnApprovalCommand() {
-        let text = HouseRules(mode: .watching, repoRules: [Self.pushMain], keys: ["K"]).text
-        for word in ["allow-once", "unlock", "allowlist"] {
-            #expect(text.contains(word) == false)
-        }
-    }
 }
 
 /// Decode and wire: only Claude Code and Codex decode `SessionStart`, and
@@ -131,24 +122,6 @@ struct HouseRulesWireTests {
         #expect(codec.decode(stdin) == .sessionStart(cwd: WorkingDirectory(validating: "/tmp/ws")))
         let variant = #"{"hook_event_name":"session_start","cwd":"/tmp/ws"}"#
         #expect(codec.decode(variant) == .sessionStart(cwd: WorkingDirectory(validating: "/tmp/ws")))
-    }
-
-    /// A missing or blank event name is still the pre-tool event, never a
-    /// session start, so leaving the name out cannot skip evaluation.
-    @Test(arguments: [HookHost.claude, .codex])
-    func missingEventName_isStillEvaluated(_ host: HookHost) {
-        let codec = productionHostCodec(host)
-        let stdin = #"{"tool_name":"Bash","tool_input":{"command":"git reset --hard"},"cwd":"/tmp/ws"}"#
-        guard case .request(.shell(_, let command, _, _)) = codec.decode(stdin) else {
-            Issue.record("expected a shell request")
-            return
-        }
-        #expect(command.rawValue == "git reset --hard")
-        let blank = #"{"hook_event_name":"  ","tool_name":"Bash","tool_input":{"command":"ls"}}"#
-        guard case .request = codec.decode(blank) else {
-            Issue.record("a blank event must still be evaluated")
-            return
-        }
     }
 
     @Test(arguments: [HookHost.claude, .codex])

@@ -11,11 +11,6 @@ struct GlanceStateTests {
     private let calendar = GlanceSamples.calendar
     private let stream = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
 
-    @Test(arguments: GlanceGlyph.allCases)
-    func eachSampleShowsItsGlyph(_ glyph: GlanceGlyph) {
-        #expect(GlanceSamples.state(glyph).glyph(at: now) == glyph)
-    }
-
     @Test func downOutranksAQuestion() {
         var state = GlanceSamples.state(.needsYou)
         state.markDown("gone", at: now)

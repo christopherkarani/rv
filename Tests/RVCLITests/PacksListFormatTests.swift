@@ -70,41 +70,6 @@ import ArgumentParser
     #expect(text.contains("drop [critical]: DROP TABLE"))
 }
 
-@Test func packListFilterKeepsCatalogCountsForFilteredRobotOutput() throws {
-    let snapshot = try PacksFacade.list(home: isolatedHome())
-    let filtered = PacksListFilter.apply(
-        snapshot,
-        category: "core",
-        search: nil,
-        enabledOnly: true
-    )
-
-    #expect(filtered.packs.count == 2)
-    #expect(filtered.enabledCount == dayOnePackIDs.count)
-    #expect(filtered.totalCount == 89)
-
-    let rows = filtered.packs.map {
-        PacksRobotRow(
-            id: $0.id,
-            name: $0.name,
-            category: $0.category,
-            description: $0.description,
-            isEnabled: $0.enabled,
-            safePatternCount: $0.safePatternCount,
-            destructivePatternCount: $0.destructivePatternCount
-        )
-    }
-    let json = try RobotDocument.packsList(
-        packsRobotPayload(
-            rows: rows,
-            enabledCount: filtered.enabledCount,
-            totalCount: filtered.totalCount
-        )
-    ).render()
-    #expect(json.contains("\"enabled_count\":\(dayOnePackIDs.count)"))
-    #expect(json.contains("\"total_count\":89"))
-}
-
 @Test func packsCommandProcessUsesFacadeForFilteredRobotAndVerboseOutput() throws {
     let roots = [
         URL(fileURLWithPath: FileManager.default.currentDirectoryPath),

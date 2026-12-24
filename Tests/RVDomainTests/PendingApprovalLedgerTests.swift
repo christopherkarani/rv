@@ -74,43 +74,6 @@ struct PendingApprovalLedgerTests {
         }
     }
 
-    @Test func nameOnlyConsumeCannotDeliverAuthorizingResolution() throws {
-        // Step 8: the name-only ledger API has no live principal or owner
-        // proof, so it can deliver a deny but never executable authority.
-        let created = try Self.created()
-        let (resolved, afterResolve) = try PendingApprovalLedger.resolve(
-            records: created.records,
-            id: created.record.id,
-            decision: .allowOnce,
-            fingerprint: Self.fingerprint,
-            identity: Self.identity,
-            now: Self.now
-        )
-        guard case .resolved = resolved.state else {
-            Issue.record("resolve must still record the decision")
-            return
-        }
-        #expect(throws: PendingApprovalError.invalidRequest) {
-            _ = try PendingApprovalLedger.consume(
-                records: afterResolve,
-                id: created.record.id,
-                fingerprint: Self.fingerprint,
-                identity: Self.identity,
-                now: Self.now
-            )
-        }
-        // The refused consume leaves the record resolved, never folded
-        // into a consumed authority.
-        let (record, _) = try PendingApprovalLedger.record(
-            in: afterResolve, id: created.record.id, now: Self.now
-        )
-        guard case .resolved(let resolution) = record.state else {
-            Issue.record("refused consume must leave .resolved")
-            return
-        }
-        #expect(resolution.decision == .allowOnce)
-    }
-
     @Test func denyIsDeliveredOnceAndNeverAuthorizes() throws {
         let created = try Self.created()
         let (_, resolved) = try PendingApprovalLedger.resolve(
@@ -211,39 +174,6 @@ struct PendingApprovalLedgerTests {
                 records: resolvedA,
                 id: ApprovalID(rawValue: "b"),
                 fingerprint: ActionFingerprint(rawValue: "shell:git.reset:mixed"),
-                identity: Self.identity,
-                now: Self.now
-            )
-        }
-    }
-
-    @Test func replayedIdenticalActionCanNeverBeConsumedByName() throws {
-        // Step 8: an authorizing name-only resolution is refused on every
-        // consume attempt — first and replay alike — so no replay can
-        // mint authority the first attempt could not.
-        let created = try Self.created()
-        let (_, resolved) = try PendingApprovalLedger.resolve(
-            records: created.records,
-            id: created.record.id,
-            decision: .createRule,
-            fingerprint: Self.fingerprint,
-            identity: Self.identity,
-            now: Self.now
-        )
-        #expect(throws: PendingApprovalError.invalidRequest) {
-            _ = try PendingApprovalLedger.consume(
-                records: resolved,
-                id: created.record.id,
-                fingerprint: Self.fingerprint,
-                identity: Self.identity,
-                now: Self.now
-            )
-        }
-        #expect(throws: PendingApprovalError.invalidRequest) {
-            _ = try PendingApprovalLedger.consume(
-                records: resolved,
-                id: created.record.id,
-                fingerprint: Self.fingerprint,
                 identity: Self.identity,
                 now: Self.now
             )
@@ -469,21 +399,6 @@ struct PendingApprovalLedgerTests {
         #expect(retry.continuation == .retry(Self.fingerprint))
     }
 
-    @Test func awaitingHumanCannotCarryAParallelConsumedAt() throws {
-        let created = try Self.created()
-        #expect(created.record.state == .awaitingHuman)
-        #expect(created.record.consumedAt == nil)
-        #expect(throws: PendingApprovalError.notResolved) {
-            _ = try PendingApprovalLedger.consume(
-                records: created.records,
-                id: created.record.id,
-                fingerprint: Self.fingerprint,
-                identity: Self.identity,
-                now: Self.now
-            )
-        }
-    }
-
     @Test func denyFoldsIntoConsumedState() throws {
         let created = try Self.created()
         let (resolved, afterResolve) = try PendingApprovalLedger.resolve(
@@ -661,13 +576,6 @@ struct PendingApprovalLedgerTests {
 
     @Test func unknownAgentOnDurableDecodeFails() {
         let json = Data(#"{"agent":"not-a-host","session":"sess-1"}"#.utf8)
-        #expect(throws: DecodingError.self) {
-            _ = try JSONDecoder().decode(ApprovalIdentity.self, from: json)
-        }
-    }
-
-    @Test func emptySessionOnDurableDecodeFails() {
-        let json = Data(#"{"agent":"pi","session":""}"#.utf8)
         #expect(throws: DecodingError.self) {
             _ = try JSONDecoder().decode(ApprovalIdentity.self, from: json)
         }

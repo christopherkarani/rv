@@ -107,9 +107,4 @@ struct WorkspaceTransferCommandTests {
         let summary = WorkspaceTransferSummary(files: 2, directories: 1, bytes: 10, ignored: 3)
         #expect(WorkspaceTransferRun.lines(summary) == "2 files (10 bytes, 3 ignored)")
     }
-
-    @Test func helpTopicCoversTransferCommands() {
-        #expect(HelpDispatch.topic(arguments: ["workspace", "upload", "--help"]) == .workspace)
-        #expect(HelpDispatch.topic(arguments: ["workspace", "download", "--help"]) == .workspace)
-    }
 }

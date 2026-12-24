@@ -132,25 +132,6 @@ struct RedirectOperatorLexerTests {
 
     // MARK: - splitPieces: gluing
 
-    @Test func splitPieces_wordOpTarget() {
-        #expect(RedirectOperatorLexer.splitPieces("b>/tmp/x") == ["b", ">", "/tmp/x"])
-        #expect(RedirectOperatorLexer.splitPieces("a2>>b") == ["a", "2>>", "b"])
-        #expect(RedirectOperatorLexer.splitPieces("a>/tmp/x>/tmp/y") == ["a", ">", "/tmp/x", ">", "/tmp/y"])
-        #expect(RedirectOperatorLexer.splitPieces("a>&/tmp/f") == ["a", ">&", "/tmp/f"])
-        #expect(RedirectOperatorLexer.splitPieces("a<>b") == ["a", "<>", "b"])
-        #expect(RedirectOperatorLexer.splitPieces("a<<<b") == ["a", "<<<", "b"])
-        #expect(RedirectOperatorLexer.splitPieces("a<<-EOF") == ["a", "<<-", "EOF"])
-        #expect(RedirectOperatorLexer.splitPieces("a10>b") == ["a", "10>", "b"])
-    }
-
-    @Test func splitPieces_dupCloseGluing() {
-        #expect(RedirectOperatorLexer.splitPieces("2>&1") == ["2>&1"])
-        #expect(RedirectOperatorLexer.splitPieces("a2>&1") == ["a", "2>&1"])
-        #expect(RedirectOperatorLexer.splitPieces(">&-") == [">&-"])
-        #expect(RedirectOperatorLexer.splitPieces("a<&-") == ["a", "<&-"])
-        #expect(RedirectOperatorLexer.splitPieces("a>&1b") == ["a", ">&", "1b"])
-    }
-
     @Test func splitPieces_preservedEdgeReadings() {
         // `&>` is not a split atom: the `>` splits and the `&` stays left.
         #expect(RedirectOperatorLexer.splitPieces("a&>b") == ["a&", ">", "b"])

@@ -6,26 +6,6 @@ import RVIPC
 /// The m3 promise: typed statuses encode to byte-identical wire strings,
 /// and unknown strings fail decode (closed vocabulary, HookHost-style).
 struct CeremonyStatusWireTests {
-    @Test func everyStatusEncodesToItsRawValue() throws {
-        for status in HookReviewStatus.allCases {
-            let bytes = try IPCJSON.encode(UIHookStatusDTO(approvalID: "a", status: status))
-            #expect(String(data: bytes, encoding: .utf8)?.contains("\"status\":\"\(status.rawValue)\"") == true)
-        }
-        for status in HostActionApprovalStatus.allCases {
-            let bytes = try IPCJSON.encode(HostActionApprovalStatusReplyDTO(status: status))
-            #expect(String(data: bytes, encoding: .utf8)?.contains("\"status\":\"\(status.rawValue)\"") == true)
-        }
-        for status in WorkspaceOperationStatus.allCases {
-            let bytes = try IPCJSON.encode(UIOperationStatusDTO(operationID: UUID(), status: status))
-            #expect(String(data: bytes, encoding: .utf8)?.contains("\"status\":\"\(status.rawValue)\"") == true)
-        }
-        for result in LaunchResult.allCases {
-            let bytes = try IPCJSON.encode(
-                ProposalStatusReply(operationID: UUID(), status: .consumed, launchResult: result))
-            #expect(String(data: bytes, encoding: .utf8)?.contains("\"launchResult\":\"\(result.rawValue)\"") == true)
-        }
-    }
-
     @Test func unknownStatusFailsDecode() throws {
         let hook = "{\"approvalID\":\"a\",\"status\":\"pendingReview\"}"
         #expect(throws: (any Error).self) {

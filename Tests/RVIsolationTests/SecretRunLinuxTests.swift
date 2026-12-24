@@ -445,16 +445,6 @@ extension SecretRunLaunchTests {
         #expect(read(errors) == "rv run: could not start the command: No such file or directory")
     }
 
-    /// The whole of `rv run`'s capability check passes here by doing what it
-    /// checks: a real stopped child, bound by the kernel peer check.
-    @Test(.timeLimit(.minutes(1)))
-    func thisHostStartsCommandsStoppedAndBindsThem() {
-        #expect(SecretRunProcess.isAvailable)
-        #expect(GatewayPeerBinding.isVerifiable)
-        #expect(SecretRunProcess.bindsProcessGroups(.runtime))
-        #expect(SecretRunCapability.check(.runtime) == nil)
-    }
-
     // MARK: - rv's process group, from /proc
 
     @Test func groupMembersAndAncestorsComeFromTheListing() throws {

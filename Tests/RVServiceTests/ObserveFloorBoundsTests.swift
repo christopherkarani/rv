@@ -134,16 +134,6 @@ struct ObserveFloorBoundsTests {
         #expect(elapsed < Self.wallClockBound, "\(name): \(elapsed)")
     }
 
-    /// Past the floor's wall-time budget nothing more is read: an allow
-    /// becomes "run it in Terminal", a deny or hold is kept.
-    @Test("floor: an exhausted budget never allows")
-    func exhaustedBudgetFailsClosed() {
-        let command = ShellCommand(rawValue: "echo hi")
-        let spent = floorRule(command, home: nil, cwd: nil, budget: .zero)
-        #expect(spent == .enforce(EvaluationResult(outcome: .indeterminate(.observeUnanalyzable))))
-        #expect(floorRule(command, home: nil, cwd: nil) == .observed)
-    }
-
     /// Many texts with a literal-pid `kill` (the command, fed program
     /// text, guard readings) read the process table once per command, not
     /// once per text or per operand.

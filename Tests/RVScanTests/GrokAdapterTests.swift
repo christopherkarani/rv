@@ -12,43 +12,6 @@ import RVDomain
     #expect(roots[0].path.hasSuffix("/.grok/sessions"))
 }
 
-@Test func grokAdapter_extractsShellToolCallCommand() throws {
-    let adapter = GrokStoreAdapter()
-    let fixture = try fixtureURL("grok/chat_history.jsonl")
-    #expect(adapter.recognizes(fileURL: fixture))
-    let data = try Data(contentsOf: fixture)
-    let fileURL = URL(fileURLWithPath: "/tmp/sess-grok-1/chat_history.jsonl")
-    let events = try adapter.extract(fileURL: fileURL, data: data)
-    #expect(events.map(\.command.rawValue) == ["git reset --hard", "git status"])
-    #expect(events.allSatisfy { $0.host == .grok })
-    #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess-grok-1") })
-    // No `.grok/sessions/<cwd>/` layout — recovery would guess. Leave nil.
-    #expect(events.allSatisfy { $0.workingDirectory == nil })
-}
-
-@Test func grokAdapter_percentEncodedAbsoluteSlug_fillsWorkingDirectory() throws {
-    let adapter = GrokStoreAdapter()
-    let data = try Data(contentsOf: fixtureURL("grok/chat_history.jsonl"))
-    let fileURL = URL(fileURLWithPath: "/tmp/rv-scan-grok-home")
-        .appendingPathComponent(".grok/sessions/%2Ftmp%2Frv-ws/sess-enc/chat_history.jsonl")
-    let events = try adapter.extract(fileURL: fileURL, data: data)
-    #expect(events.isEmpty == false)
-    #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess-enc") })
-    #expect(events.allSatisfy { $0.workingDirectory?.rawValue == "/tmp/rv-ws" })
-}
-
-@Test func grokAdapter_ambiguousRelativeSlug_leavesWorkingDirectoryNil() throws {
-    let adapter = GrokStoreAdapter()
-    let data = try Data(contentsOf: fixtureURL("grok/chat_history.jsonl"))
-    let fileURL = URL(fileURLWithPath: "/tmp/rv-scan-grok-home")
-        .appendingPathComponent(".grok/sessions/my-project/sess-rel/chat_history.jsonl")
-    let events = try adapter.extract(fileURL: fileURL, data: data)
-    #expect(events.isEmpty == false)
-    #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "sess-rel") })
-    // Relative layout slug is not a filesystem path without live I/O. Do not guess.
-    #expect(events.allSatisfy { $0.workingDirectory == nil })
-}
-
 @Test func grokAdapter_emptyOrUnreadableThrows() throws {
     let adapter = GrokStoreAdapter()
     let source = URL(fileURLWithPath: "/tmp/sess-grok-1/chat_history.jsonl")

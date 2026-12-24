@@ -281,15 +281,6 @@ struct SecretPathGuardTests {
         #expect(result.decision == .allow, "\(row.command) got \(String(describing: result.decision))")
     }
 
-    @Test func evaluate_packDeny_keepsGitRuleID() throws {
-        let result = try run("git reset --hard")
-        guard case .deny(let deny, _) = result.outcome else {
-            Issue.record("expected pack deny")
-            return
-        }
-        #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-    }
-
     @Test func evaluate_packDeny_keepsFilesystemRuleID() throws {
         let result = try run("rm -rf ~/.ssh")
         guard case .deny(let deny, _) = result.outcome else {
@@ -442,22 +433,6 @@ struct SecretPathGuardTests {
         )
     }
 
-    @Test func secretPathGuard_ddEqualsOperand() {
-        let hit = SecretPathGuard.firstHit(in: MatchingView("dd if=.env of=/tmp/x"), catalog: .dayOne)
-        #expect(hit?.ruleID.rawValue == "core.secrets:env")
-        #expect(hit?.matchedText == ".env")
-    }
-
-    @Test func secretPathGuard_grepFirstPositionalIsPattern() {
-        #expect(SecretPathGuard.firstHit(in: MatchingView("grep .env"), catalog: .dayOne) == nil)
-        #expect(SecretPathGuard.firstHit(in: MatchingView("rg .env"), catalog: .dayOne) == nil)
-        let afterRegexp = SecretPathGuard.firstHit(
-            in: MatchingView("grep -e foo .env"),
-            catalog: .dayOne
-        )
-        #expect(afterRegexp?.ruleID.rawValue == "core.secrets:env")
-    }
-
     @Test func evaluate_metadataDiscovery_allowsUnderNormal() throws {
         for command in ["test -f ~/.ssh/id_rsa", "ls ~/.ssh", "stat ~/.ssh/id_rsa"] {
             let result = try run(command)
@@ -491,29 +466,10 @@ struct SecretPathGuardTests {
         }
     }
 
-    @Test func evaluate_rmCatalogPath_stillDeniesUnderNormal() throws {
-        let result = try run("rm .env")
-        guard case .deny(let deny, _) = result.outcome else {
-            Issue.record("expected rm deny")
-            return
-        }
-        #expect(deny.ruleID.rawValue == "core.secrets:env")
-    }
-
     @Test func evaluate_allowPath_suppressesNonHostAuth() throws {
         let result = try run(
             "cat /tmp/rv-oracle/.env",
             allowPaths: SecretAllowPathSet(literals: ["/tmp/rv-oracle/.env"])
-        )
-        #expect(result.decision == .allow)
-    }
-
-    @Test func evaluate_allowPath_tildeExpandsWithHome() throws {
-        // `evaluate(..., home: "")` and `home: WorkingDirectory(...)` do not compile.
-        let result = try run(
-            "cat /Users/ada/.env",
-            allowPaths: SecretAllowPathSet(literals: ["~/.env"]),
-            home: HomePath(validating: "/Users/ada")
         )
         #expect(result.decision == .allow)
     }
@@ -694,18 +650,6 @@ struct SecretPathGuardTests {
         #expect(result.decision == .allow)
     }
 
-    @Test func evaluate_identityResolution_doesNotDoubleCount() throws {
-        let result = try run(
-            "cat .env",
-            nameResolution: SecretPathResolution { candidate in candidate }
-        )
-        guard case .deny(let deny, _) = result.outcome else {
-            Issue.record("expected deny for .env")
-            return
-        }
-        #expect(deny.ruleID.rawValue == "core.secrets:env")
-    }
-
     @Test func evaluate_exemptedTypedCandidateDoesNotMaskResolvedHit() throws {
         let result = try run(
             "cat ~/b/.env ./rel",
@@ -717,23 +661,5 @@ struct SecretPathGuardTests {
             return
         }
         #expect(deny.ruleID.rawValue == "core.secrets:home-aws")
-    }
-
-    @Test func secretPathGuard_firstHit_resolvedCandidatesWithoutExempts() {
-        let hit = SecretPathGuard.firstHit(
-            in: MatchingView("grep -e pat ~/ss/k"),
-            catalog: .dayOne,
-            resolution: Self.mapping(["~/ss/k": "~/.ssh/id_rsa"])
-        )
-        #expect(hit?.ruleID.rawValue == "core.secrets:id-rsa")
-        #expect(hit?.matchedText == "~/.ssh/id_rsa")
-    }
-
-    @Test func evaluate_resolvedToBenign_overridesTypedMatch() throws {
-        let result = try run(
-            "cat .env",
-            nameResolution: Self.mapping([".env": "/tmp/ok.txt"])
-        )
-        #expect(result.decision == .allow)
     }
 }

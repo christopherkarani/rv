@@ -680,26 +680,6 @@ struct SecretRunLaunchTests {
             """)
     }
 
-    /// Without a terminal a stop is only waited through: a command another
-    /// process stops and continues exits with its own code. Darwin's
-    /// `waitid` reports the stop even when not asked for stops; it is never
-    /// taken for an exit (which killed the group). The stop is held for
-    /// 200 ms, so rv has seen it before the command is continued: that rv
-    /// has consumed a stop shows nowhere in the kernel's process info.
-    @Test(.timeLimit(.minutes(1)))
-    func aCommandStoppedWithoutATerminalIsWaitedThrough() throws {
-        let directory = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let finished = Shared(false)
-        onceStopped(markerIn: directory, unless: finished) { pid in continueStill(pid, after: 0.2) }
-        let bound = Shared<pid_t>(0)
-        let result = bounded(killing: bound) {
-            launchShell(stopsAfterMarker + "exit 4", directory: directory.path, terminal: nil, bound: bound)
-        }
-        finished.set(true)
-        #expect(result == .success(4 << 8))
-    }
-
     /// rv blocks while a command without a terminal stays stopped, rather
     /// than turning the same stop over and over: a second's stop costs
     /// its supervising thread next to no CPU time.

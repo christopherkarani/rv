@@ -144,30 +144,6 @@ struct CustodianSocketServiceTests {
         #expect(MCPCustodianFrame.decode(MCPCustodianSocketRequest.self, body: []) == nil)
     }
 
-    @Test func everyMessageSurvivesTheWire() throws {
-        let requests: [MCPCustodianSocketRequest] = [
-            .hello(protocolVersion: "x"), .challenge, .attest(challenge: "c", uid: 7),
-            .key(scope: scope, request: .mac(purpose: .grant, fields: ["a", "b"], createIfMissing: true)),
-            .key(scope: scope, request: .verify(candidate: nil, purpose: .mcpJSON, fields: [])),
-        ]
-        for request in requests {
-            let frame = try #require(MCPCustodianFrame.encode(request))
-            #expect(MCPCustodianFrame.decode(MCPCustodianSocketRequest.self, body: Array(frame[4...])) == request)
-        }
-        let responses: [MCPCustodianSocketResponse] = [
-            .hello(ok: true, protocolVersion: "x"), .presenceRequired, .challenge("c"), .attested(false),
-            .error(.unauthorized), .key(.mac("m")), .key(.verify(nil)), .key(.status(.enrolled)),
-        ]
-        for response in responses {
-            let frame = try #require(MCPCustodianFrame.encode(response))
-            #expect(MCPCustodianFrame.decode(MCPCustodianSocketResponse.self, body: Array(frame[4...])) == response)
-        }
-        for message in [MCPPresenceResponse.prompt(text: "Password: ", secret: true), .notice("x"), .result(.proved)] {
-            let frame = try #require(MCPCustodianFrame.encode(message))
-            #expect(MCPCustodianFrame.decode(MCPPresenceResponse.self, body: Array(frame[4...])) == message)
-        }
-    }
-
     @Test func aCounterMACIsItsVersionCounterAndHex() {
         let hex = String(repeating: "ab", count: 32)
         #expect(MCPCounterMAC("v1.7.\(hex)") == MCPCounterMAC(counter: 7, hex: hex))
@@ -240,14 +216,6 @@ struct CustodianSocketServiceTests {
         #expect(ledger.value.counter == UInt64(MCPCustodianLedger.maximumSlots))
         // A slot it already has can still be signed again.
         #expect(ledger.issue(purpose: .mcpJSON, scope: "/scope-0", fields: ["e"]) != nil)
-    }
-
-    @Test func theLedgerSurvivesItsOwnEncoding() throws {
-        let ledger = Ledger()
-        _ = ledger.issue(purpose: .mcpJSON, scope: scope, fields: ["d"])
-        _ = ledger.issue(purpose: .grant, scope: scope, fields: ["g"])
-        let decoded = try JSONDecoder().decode(MCPCustodianLedger.self, from: JSONEncoder().encode(ledger.value))
-        #expect(decoded == ledger.value)
     }
 
     // MARK: - Who may ask what

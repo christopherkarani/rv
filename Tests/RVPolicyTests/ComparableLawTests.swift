@@ -22,12 +22,4 @@ import RVPolicy
         ]
         #expect(strictTotalOrderViolations(samples) == [])
     }
-
-    /// Weak on its own (two-element Sets often iterate the same way); the law
-    /// test above is the real guard.
-    @Test func diffRiskReportOrderIgnoresInputOrder() {
-        let a = PolicyDiffRiskFinding(kind: .newSecretExemption, severity: .advisory, detail: "~/.aws")
-        let b = PolicyDiffRiskFinding(kind: .newSecretExemption, severity: .blocking, detail: "~/.aws")
-        #expect(PolicyDiffRiskReport(findings: [a, b]).findings == PolicyDiffRiskReport(findings: [b, a]).findings)
-    }
 }

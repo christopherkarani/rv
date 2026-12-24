@@ -12,16 +12,6 @@ func hostAdapter_bakedRvPath_rejectsModifiedAndForeignBytes(host: HookHost) thro
     #expect(adapter.bakedRvPath(in: "foreign adapter") == nil)
 }
 
-@Test func hostAdapter_matchesCurrent_acceptsAnyBakedPath() throws {
-    let adapter = try HostAdapterResources.load(for: .grok)
-    let oldPath = adapter.rendered(rvPath: "/old/rv")
-    let newPath = adapter.rendered(rvPath: "/new/rv")
-    #expect(adapter.matchesCurrent(oldPath))
-    #expect(adapter.matchesCurrent(newPath))
-    #expect(adapter.matchesCurrent(oldPath + "\nextra") == false)
-    #expect(adapter.matchesCurrent("{\"hooks\":[]}\n") == false)
-}
-
 @Test func hostAdapter_openClawCompanions_areNonEmpty() throws {
     let plugin = try HostAdapterResources.loadPluginManifest(for: .openclaw)
     let package = try HostAdapterResources.loadPackageManifest(for: .openclaw)

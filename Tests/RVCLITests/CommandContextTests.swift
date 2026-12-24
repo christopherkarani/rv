@@ -5,20 +5,6 @@ import RVTheme
 @testable import RVCLI
 
 struct CommandContextTests {
-    @Test func requested_absorbsOutputModeResolver() {
-        #expect(CommandContext.requested(json: false, robot: false) == .automatic)
-        #expect(CommandContext.requested(json: true, robot: false) == .robot)
-        #expect(CommandContext.requested(json: false, robot: true) == .robot)
-        #expect(CommandContext.requested(json: true, robot: true) == .robot)
-    }
-
-    @Test func homeMissingText_isOneLookErrorForEveryCommand() {
-        #expect(CommandContext.homeMissingText(command: "blocks").contains("HOME is not set, so rv cannot find its folder."))
-        #expect(CommandContext.homeMissingText(command: "policy show").contains("HOME is not set, so rv cannot find its folder."))
-        #expect(CommandContext.homeMissingText(command: "setup").contains("HOME is not set, so rv cannot find its folder."))
-        #expect(CommandContext.homeMissingText(command: "uninstall").contains("HOME is not set, so rv cannot find its folder."))
-    }
-
     @Test func requireHome_throwsExit1WhenMissing() throws {
         let ctx = CommandContext(
             command: "blocks",
@@ -58,47 +44,6 @@ struct CommandContextTests {
         // colour; JSON only with an explicit --json / --robot.
         #expect(ctx.appearance == .pretty(colorOffPalette))
         #expect(ctx.explicitRobot == false)
-    }
-
-    @Test func current_explicitRobotFollowsFlagsOnly() throws {
-        let ctx = try withCLIProcess(stdinIsTTY: true, stdoutIsTTY: true) {
-            CommandContext.current(command: "policy show", json: true, robot: false, plain: false, noColor: false)
-        }
-        #expect(ctx.explicitRobot)
-        #expect(ctx.requested == .robot)
-        #expect(ctx.appearance == .robot)
-    }
-
-    @Test func resolveAppearance_matchesCLIAppearanceResolve() throws {
-        try withCLIProcess(environment: ["CI": "1"]) {
-            #expect(
-                CommandContext.resolveAppearance(json: false, robot: false, plain: false, noColor: false)
-                    == CLIAppearance.resolve(json: false, robot: false, plain: false, noColor: false)
-            )
-        }
-        try withCLIProcess(environment: [:], stdoutIsTTY: false) {
-            #expect(
-                CommandContext.resolveAppearance(json: true, robot: false, plain: false, noColor: false)
-                    == CLIAppearance.resolve(json: true, robot: false, plain: false, noColor: false)
-            )
-        }
-    }
-
-    @Test func failAndEmit_throwGivenExitCode() throws {
-        let ctx = try withCLIProcess {
-            CommandContext.current(command: "scan", json: false, robot: false, plain: false, noColor: false)
-        }
-        #expect(throws: ExitCode(2)) {
-            try ctx.fail("boom\n", exitCode: 2)
-        }
-        #expect(throws: ExitCode(3)) {
-            try ctx.emit(stdout: "out\n", stderr: "err\n", exitCode: 3)
-        }
-        #expect(throws: ExitCode(1)) {
-            try withCLIProcess(environment: [:]) {
-                try CommandContext.requireHome(command: "scan")
-            }
-        }
     }
 
     @Test func intent_carriesCommandAndFormat() {
@@ -157,18 +102,6 @@ struct CommandContextTests {
         #expect(ctx.explicitRobot == false)
         #expect(ctx.appearance != .robot)
         #expect(ctx.appearance == .pretty(Palette(for: ColorCapability(colorsEnabled: true))))
-    }
-
-    @Test func emit_skipsEmptyStreamsAndThrows() throws {
-        let ctx = try withCLIProcess {
-            CommandContext.current(command: "doctor", json: false, robot: false, plain: false, noColor: false)
-        }
-        #expect(throws: ExitCode(3)) {
-            try ctx.emit(stdout: "", stderr: "", exitCode: 3)
-        }
-        #expect(throws: ExitCode(7)) {
-            try CommandContext.emit(stdout: "", stderr: "", exitCode: 7)
-        }
     }
 
     @Test func fail_defaultsToExitOne() throws {

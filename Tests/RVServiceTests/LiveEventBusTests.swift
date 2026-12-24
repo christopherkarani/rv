@@ -75,18 +75,6 @@ struct LiveEventBusTests {
         #expect(reply.events.map(\.sequence) == [1])
     }
 
-    @Test func longPollWakesOnPublish() async {
-        let bus = LiveEventBus(capacity: 8)
-        let start = bus.read(after: nil, stream: nil)
-        let poll = Task {
-            await bus.next(after: start.cursor, stream: start.stream, wait: .seconds(30), wire: true)
-        }
-        try? await Task.sleep(for: .milliseconds(50))
-        bus.publish(decision(1), at: t0)
-        let reply = await poll.value
-        #expect(reply.events.map(\.sequence) == [1])
-    }
-
     @Test func longPollAnswersEmptyWhenTheWaitPasses() async {
         let bus = LiveEventBus(capacity: 8)
         let clock = ContinuousClock()

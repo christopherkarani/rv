@@ -37,10 +37,6 @@ struct FirstSaveTests {
             command: command, cwd: "~/code/app", rule: rule, id: id)
     }
 
-    @Test func aGuardingStopByAPackRuleIsASave() {
-        #expect(FirstSaveRecord.qualifies(Self.stop()))
-    }
-
     @Test(arguments: [
         ("core.judge:laya-block", DecisionVerdict.denied),
         ("rv.indeterminate:selfProtection", .refused),

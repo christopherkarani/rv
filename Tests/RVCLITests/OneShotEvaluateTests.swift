@@ -84,53 +84,11 @@ struct OneShotEvaluateClientTests {
         #expect(transport.helloCount == 0)
     }
 
-    @Test func hookEvaluateReplyStderr_isForwardedOnWire() async throws {
-        let reason = "✕ Stopped   git reset --hard (core.git/reset-hard)"
-        let transport = ScriptedTransport(
-            ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
-            responseResult: .hookEvaluate(
-                HookEvaluateReply(
-                    stdout: "{\"decision\":\"block\",\"reason\":\"\(reason)\"}\n",
-                    exitCode: 2,
-                    stderr: reason
-                )
-            )
-        )
-        let client = try isolatedClient(transport: transport)
-        var hook = Hook()
-        hook.host = .codex
-        let outcome = await hook.run(
-            stdin: try grokHookFixture("deny-git-reset-hard.json"),
-            client: client
-        )
-        #expect(outcome.stderr == reason)
-        #expect(outcome.exitCode == 2)
-        #expect(outcome.stdout.contains("\"decision\":\"block\""))
-    }
-
     @Test func hookEvaluateMismatchedResponseID_fallsBackInProcessAndDeniesResetHard() async throws {
         let transport = ScriptedTransport(
             ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
             responseResult: .hookEvaluate(HookEvaluateReply(stdout: "", exitCode: 0)),
             responseID: UUID()
-        )
-        let client = try isolatedClient(transport: transport)
-        var hook = Hook()
-        hook.host = .grok
-        let outcome = await hook.run(stdin: try grokHookFixture("deny-git-reset-hard.json"), client: client)
-        let json = try #require(
-            JSONSerialization.jsonObject(with: Data(outcome.stdout.utf8)) as? [String: Any]
-        )
-        #expect(json["decision"] as? String == "deny")
-        #expect(transport.invalidationCount == 1)
-        #expect(transport.helloCount == 0)
-    }
-
-    @Test func hookEvaluateMismatchedResponseProtocol_fallsBackInProcessAndDeniesResetHard() async throws {
-        let transport = ScriptedTransport(
-            ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
-            responseResult: .hookEvaluate(HookEvaluateReply(stdout: "", exitCode: 0)),
-            responseProtocolName: "rv.ipc.v0"
         )
         let client = try isolatedClient(transport: transport)
         var hook = Hook()

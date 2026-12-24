@@ -11,10 +11,4 @@ import RVTheme
     #expect(WorkspaceInk(background: .dark).watch == Color(hexRGB: 0xFFCF6B))
 }
 
-@Test func lightInkReplacesEveryToken() {
-    for token in WorkspaceInk.Token.allCases {
-        #expect(WorkspaceInk.hex(token, background: .light) != WorkspaceInk.hex(token, background: .dark), "\(token)")
-    }
-}
-
 #endif

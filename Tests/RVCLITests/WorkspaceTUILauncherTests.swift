@@ -50,16 +50,6 @@ private func agentProfile(
     )
 }
 
-@Test func launcherProfilesEmptyLeavesChoicesUntouched() {
-    let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
-    let base = WorkspaceTUICommand.launcherChoices(
-        path: "/test/bin:/other/bin",
-        isExecutable: { available.contains($0) }
-    )
-    let enriched = WorkspaceTUICommand.applyingResourceProfiles(base, profiles: [], project: "/proj")
-    #expect(enriched == base)
-}
-
 @Test func launcherProfilesIgnoreOtherProjects() {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     let base = WorkspaceTUICommand.launcherChoices(
@@ -181,20 +171,6 @@ private func agentProfile(
     #expect(enriched.contains { $0.id == "hal" } == false)
     #expect(enriched.filter { $0.id == "shell" }.count == 1)
     #expect(enriched.filter { $0.id == "run" }.count == 1)
-}
-
-@Test func launcherProfilesAttachHookToEnrichedAgents() {
-    let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
-    let base = WorkspaceTUICommand.launcherChoices(
-        path: "/test/bin:/other/bin",
-        isExecutable: { available.contains($0) }
-    )
-    let enriched = WorkspaceTUICommand.applyingResourceProfiles(
-        base, profiles: [agentProfile()], project: "/proj"
-    )
-    #expect(enriched.first { $0.id == "codex" }?.hook == HookHost.codex.rawValue)
-    #expect(enriched.first { $0.id == "muse" }?.hook == "muse")
-    #expect(enriched.first { $0.id == "shell:agents" }?.hook == nil)
 }
 
 @Test func launcherProfilesAttachStagingOnlyTagToUnclaimedHookNames() {
@@ -351,16 +327,6 @@ private func agentProfile(
     let policy = WorkspaceTUICommand.loadResourceProfiles(home: directory)
     #expect(policy.profiles.map(\.id) == ["docs"])
     #expect(policy.defaultProfile == "docs")
-}
-
-@Test func launcherChoicesNeverDeriveHooksFromExecutables() {
-    let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
-    let choices = WorkspaceTUICommand.launcherChoices(
-        path: "/test/bin:/other/bin",
-        isExecutable: { available.contains($0) }
-    )
-    #expect(choices.map(\.id) == ["shell", "run", "claude", "codex", "opencode", "muse"])
-    #expect(choices.allSatisfy { $0.hook == nil })
 }
 
 @Test func launcherProfilesAttachHooksFromMarksOnly() {

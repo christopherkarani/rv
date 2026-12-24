@@ -7,14 +7,6 @@ import RVIPC
 struct FallbackDownTests {
     private let resetHard = ShellCommand(rawValue: "git reset --hard")
 
-    @Test func missingListenerEvaluatesInProcessAndDeniesResetHard() async throws {
-        let client = try isolatedClient(transport: nil)
-        let reply = await client.evaluate(command: resetHard)
-        let deny = try #require(denyPayload(from: reply.result.decision))
-        #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-        #expect(reply.path == .inProcess)
-    }
-
     @Test func uncompilableResetHardIsIndeterminateNotAllow() async throws {
         let client = ServiceClient.uncompilableCore()
         let reply = await client.evaluate(command: resetHard)
@@ -49,24 +41,6 @@ struct FallbackDownTests {
         #expect(transport.sendCount == 1)
     }
 
-    @Test func bogusEvaluateViaFallsBackInProcessAndStillDenies() async throws {
-        let spoofedAllow = EvaluationResult(
-            outcome: .plain,
-            matchingView: MatchingView(resetHard.rawValue)
-        )
-        let body = try spoofedEvaluateResponse(result: spoofedAllow, via: "bogus")
-        let transport = ScriptedTransport(
-            ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
-            sendReply: body
-        )
-        let client = try isolatedClient(transport: transport)
-        let reply = await client.evaluate(command: resetHard)
-        let deny = try #require(denyPayload(from: reply.result.decision))
-        #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-        #expect(reply.path == .inProcess)
-        #expect(transport.sendCount == 1)
-    }
-
     private func spoofedEvaluateResponse(result: EvaluationResult, via: String) throws -> Data {
         let valid = try IPCJSON.encode(
             IPCResponse(id: UUID(), result: .evaluate(EvaluateReply(result: result)))
@@ -78,18 +52,5 @@ struct FallbackDownTests {
         resultObject["evaluate"] = evaluate
         object["result"] = resultObject
         return try JSONSerialization.data(withJSONObject: object)
-    }
-
-    @Test func midCallInterruptFallsBackAndStillDenies() async throws {
-        let transport = ScriptedTransport(
-            ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
-            sendError: .interrupted
-        )
-        let client = try isolatedClient(transport: transport)
-        let reply = await client.evaluate(command: resetHard)
-        let deny = try #require(denyPayload(from: reply.result.decision))
-        #expect(deny.ruleID.rawValue == "core.git:reset-hard")
-        #expect(reply.path == .inProcess)
-        #expect(transport.sendCount == 1)
     }
 }

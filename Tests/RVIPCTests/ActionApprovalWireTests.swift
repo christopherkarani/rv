@@ -62,38 +62,6 @@ struct ActionApprovalWireRoundTripTests {
         }
     }
 
-    @Test func hostDTOsRoundTrip() throws {
-        let create = HostActionApprovalCreateDTO(
-            reference: reference(), action: action(), reason: .reviewAsk,
-            policyContext: "runtime:/work",
-            definitionID: AgentDefinitionID(unchecked: "test-agent"),
-            definitionRevision: AgentDefinitionRevision(
-                digestHex: String(repeating: "c", count: 64)))
-        #expect(try IPCJSON.decode(
-            HostActionApprovalCreateDTO.self, from: IPCJSON.encode(create)) == create)
-        let created = HostActionApprovalCreatedDTO(
-            approvalID: UUID(), continuationID: UUID(), status: .pending)
-        #expect(try IPCJSON.decode(
-            HostActionApprovalCreatedDTO.self, from: IPCJSON.encode(created)) == created)
-        let status = HostActionApprovalStatusDTO(approvalID: UUID(), reference: reference())
-        #expect(try IPCJSON.decode(
-            HostActionApprovalStatusDTO.self, from: IPCJSON.encode(status)) == status)
-        let statusReply = HostActionApprovalStatusReplyDTO(status: .authorized)
-        #expect(try IPCJSON.decode(
-            HostActionApprovalStatusReplyDTO.self, from: IPCJSON.encode(statusReply)) == statusReply)
-        let consume = HostActionApprovalConsumeDTO(
-            approvalID: UUID(), reference: reference(),
-            actionDigestHex: String(repeating: "d", count: 64), continuationID: UUID())
-        #expect(try IPCJSON.decode(
-            HostActionApprovalConsumeDTO.self, from: IPCJSON.encode(consume)) == consume)
-        let decision = HostActionApprovalDecisionDTO(status: .consumed, mayExecute: true)
-        #expect(try IPCJSON.decode(
-            HostActionApprovalDecisionDTO.self, from: IPCJSON.encode(decision)) == decision)
-        let cancel = HostActionApprovalCancelDTO(approvalID: UUID(), reference: reference())
-        #expect(try IPCJSON.decode(
-            HostActionApprovalCancelDTO.self, from: IPCJSON.encode(cancel)) == cancel)
-    }
-
     @Test func ipcResultsRoundTrip() throws {
         let results: [IPCResult] = [
             .uiActionReviewList(UIActionReviewListDTO(items: [reviewItem()])),

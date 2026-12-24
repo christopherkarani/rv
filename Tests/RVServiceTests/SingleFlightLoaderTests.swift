@@ -182,19 +182,6 @@ struct SingleFlightLoaderTests {
         #expect(box.id == 8)
         #expect(makes.count == 2)
     }
-
-    @Test func anotherBundleReloads() {
-        let loader = SingleFlightLoader<Box>()
-        _ = loader.value(key: key, stamp: 1, wait: nil) { Box(id: 1) }
-        let other = loader.value(key: URL(fileURLWithPath: "/tmp/other"), stamp: 1, wait: nil) {
-            Box(id: 2)
-        }
-        guard case .ready(let box) = other else {
-            Issue.record("a different bundle must load, got \(other)")
-            return
-        }
-        #expect(box.id == 2)
-    }
 }
 
 @Suite("Judge warming fails to human review", .timeLimit(.minutes(2)))

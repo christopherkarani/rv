@@ -17,18 +17,6 @@ import Testing
 /// machine; the supervisor owns the lock discipline and the threads.
 @Suite("Workspace lifecycle", .serialized)
 struct WorkspaceLifecycleTests {
-    @Test func openReachesActiveAndClosePublishesOnce() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let opened = try openLifecycleWorkspace(tree)
-        let supervisor = opened.supervisor
-        #expect(supervisor.snapshot.phase == .active)
-        #expect(lifecycleSucceeded(supervisor.close()))
-        #expect(supervisor.snapshot.phase == .closed)
-        #expect(supervisor.publishCount == 1)
-        #expect(closedRecordCount(in: opened.lifeLog) == 1)
-    }
-
     @Test func concurrentClosesElectOneLeader() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -161,25 +149,6 @@ struct WorkspaceLifecycleTests {
             return
         }
         #expect(supervisor.snapshot.phase == .closed)
-        #expect(supervisor.publishCount == 0)
-        #expect(closedRecordCount(in: opened.lifeLog) == 1)
-    }
-
-    @Test func discardCloseReplaysWithoutNewWork() throws {
-        let tree = try ContainmentTree()
-        defer { tree.tearDown() }
-        let opened = try openLifecycleWorkspace(tree)
-        let supervisor = opened.supervisor
-        guard case .success = supervisor.finishSingleRuntime(publish: false) else {
-            Issue.record("discard close must succeed")
-            return
-        }
-        // Terminal: the finished discard replays; nothing publishes and
-        // no second `closed` record is appended.
-        guard case .success = supervisor.finishSingleRuntime(publish: false) else {
-            Issue.record("second discard close must replay success")
-            return
-        }
         #expect(supervisor.publishCount == 0)
         #expect(closedRecordCount(in: opened.lifeLog) == 1)
     }

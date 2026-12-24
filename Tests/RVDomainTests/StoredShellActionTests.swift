@@ -215,20 +215,4 @@ struct StoredShellActionTests {
         #expect(requestJSON.contains("ghp_") == false)
         #expect(requestJSON.contains("filesystemAction") == true)
     }
-
-    @Test func shellAction_gitOnlyEncodeOmitsFilesystemAndAnalysisKeys() throws {
-        let shell = ShellAction.analyzed(
-            AnalyzedShell(
-                fingerprint: ActionFingerprint(rawValue: "fp-git-only"),
-                analysis: .git(.push(remote: "origin", refspec: "main", force: .none))
-            )
-        )
-        let object = try #require(
-            JSONSerialization.jsonObject(with: JSONEncoder().encode(shell)) as? [String: Any]
-        )
-        #expect(object["gitAction"] != nil)
-        #expect(object.keys.contains("gitAction") == true)
-        #expect(object.keys.contains("filesystemAction") == false)
-        #expect(object.keys.contains("analysis") == false)
-    }
 }

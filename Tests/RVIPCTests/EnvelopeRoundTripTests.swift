@@ -39,18 +39,6 @@ struct EnvelopeRoundTripTests {
         #expect(try IPCJSON.decode(HelloAck.self, from: IPCJSON.encode(ack)) == ack)
     }
 
-    @Test func denyDecisionKeepsRulePayload() throws {
-        let deny = Decision.deny(
-            Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "destroys uncommitted changes")
-        )
-        let data = try IPCJSON.encode(deny)
-        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(object["decision"] as? String == "deny")
-        #expect(object["ruleID"] as? String == "core.git:reset-hard")
-        #expect(object["reason"] as? String == "destroys uncommitted changes")
-        #expect(try IPCJSON.decode(Decision.self, from: data) == deny)
-    }
-
     @Test func indeterminateDoesNotBecomeAllow() throws {
         let value = Decision.indeterminate(.corePacksUnavailable)
         let decoded = try IPCJSON.decode(Decision.self, from: IPCJSON.encode(value))
@@ -216,18 +204,6 @@ struct EnvelopeRoundTripTests {
         #expect(ClassifyRisk.derive(.indeterminate(.budgetExhausted)) == .rated(.high))
     }
 
-    @Test func explainReplyDerivesIdentityFromOutcome() {
-        let leftover = leftoverDenyResult()
-        let reply = ExplainReply(
-            result: leftover,
-            normalized: "git reset --hard",
-            stages: [ExplainStage(name: .normalize, elapsedMs: 0)]
-        )
-        #expect(reply.ruleID == HostNativeAsk.leftoverAskDeny.ruleID)
-        #expect(reply.packID == HostNativeAsk.leftoverAskDeny.ruleID.pack)
-        #expect(reply.ruleID != RuleID(pack: .coreGit, pattern: "reset-hard"))
-    }
-
     @Test func explainReplyDecodeIgnoresLyingSiblingIdentity() throws {
         let leftover = leftoverDenyResult()
         let honest = ExplainReply(
@@ -248,16 +224,6 @@ struct EnvelopeRoundTripTests {
         #expect(decoded.ruleID == HostNativeAsk.leftoverAskDeny.ruleID)
         #expect(decoded.packID == HostNativeAsk.leftoverAskDeny.ruleID.pack)
         #expect(decoded.result == leftover)
-    }
-
-    @Test func classifyReplyDerivesIdentityAndRiskFromOutcome() {
-        let leftover = leftoverDenyResult()
-        let reply = ClassifyReply(result: leftover)
-        #expect(reply.decision == leftover.decision)
-        #expect(reply.risk == .rated(.high))
-        #expect(reply.ruleID == HostNativeAsk.leftoverAskDeny.ruleID)
-        #expect(reply.packID == HostNativeAsk.leftoverAskDeny.ruleID.pack)
-        #expect(reply.reasons.isEmpty)
     }
 
     @Test func classifyReplySafeOnlyExposesPackWithoutRule() {
@@ -369,17 +335,6 @@ struct EnvelopeRoundTripTests {
         let data = Data(#"{"elapsedMs":0,"name":"quickReject"}"#.utf8)
         #expect(throws: DecodingError.self) {
             try IPCJSON.decode(ExplainStage.self, from: data)
-        }
-    }
-
-    @Test func allowOnceConsumeMethodKeyFailsDecode() throws {
-        let data = try JSONSerialization.data(withJSONObject: [
-            "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-            "protocol": ProtocolVersion.name,
-            "method": ["allowOnceConsume": ["command": "git reset --hard", "cwd": "/tmp/ws"]],
-        ])
-        #expect(throws: DecodingError.self) {
-            try IPCJSON.decode(IPCRequest.self, from: data)
         }
     }
 

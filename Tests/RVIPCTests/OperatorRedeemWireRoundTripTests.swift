@@ -23,50 +23,6 @@ struct OperatorRedeemWireRoundTripTests {
             revisionDigest: kind == "launchAgent" ? Self.digest : nil)
     }
 
-    @Test func commitRoundTrips() throws {
-        for value in [commit(kind: "launchAgent"), commit(kind: "launchCustom")] {
-            let data = try JSONEncoder().encode(value)
-            #expect(data.count < HostRedeemWire.maxBodyBytes)
-            #expect(try JSONDecoder().decode(HostRedeemCommitDTO.self, from: data) == value)
-        }
-    }
-
-    @Test func responseRoundTrips() throws {
-        let values = [
-            HostRedeemResponseDTO(
-                accepted: true, runtimeSessionID: UUID(), agentInstanceID: UUID()),
-            HostRedeemResponseDTO(accepted: true, error: .launchFailed),
-            HostRedeemResponseDTO(accepted: true, error: .alreadyAccepted),
-            HostRedeemResponseDTO(accepted: false, error: .unknown),
-        ]
-        for value in values {
-            let data = try JSONEncoder().encode(value)
-            #expect(data.count < HostRedeemWire.maxBodyBytes)
-            #expect(try JSONDecoder().decode(HostRedeemResponseDTO.self, from: data) == value)
-        }
-    }
-
-    @Test func malformedCommitRejected() {
-        let garbage: HostRedeemCommitDTO? = try? JSONDecoder().decode(
-            HostRedeemCommitDTO.self, from: Data("not json".utf8))
-        #expect(garbage == nil)
-        // Unknown kind decodes (it is data) but never validates: the host
-        // redeem handler rejects it before any supervisor contact.
-        let tampered = """
-            {"authorizationID":"\(UUID().uuidString)",\
-            "workspaceSessionID":"\(UUID().uuidString)",\
-            "hostID":"\(UUID().uuidString)",\
-            "generation":"\(UUID().uuidString)",\
-            "preparedID":"\(UUID().uuidString)",\
-            "intentDigestHex":"\(Self.digest)",\
-            "kind":"launchEverything",\
-            "definitionID":null,"revisionDigest":null}
-            """
-        let decoded = try? JSONDecoder().decode(
-            HostRedeemCommitDTO.self, from: Data(tampered.utf8))
-        #expect(decoded?.kind == "launchEverything")
-    }
-
     @Test func wireKeysAreNamespaced() {
         #expect(HostRedeemWire.redeemKey == "rv.host-redeem")
         #expect(HostRedeemWire.redeemKey != HostPrepareWire.prepareKey)

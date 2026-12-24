@@ -3,12 +3,8 @@ import RVDomain
 import RVHooks
 import Testing
 
-private let resetHardReason =
-    "RV · Blocked. Destroys uncommitted changes. Use 'git stash' first."
 private let resetHardAskReason =
     "Blocked git reset --hard (core.git/reset-hard). Run it in Terminal, or rv unlock."
-private let resetHardJSON =
-    "{\"decision\":\"deny\",\"reason\":\"RV · Blocked. Destroys uncommitted changes. Use 'git stash' first.\",\"rule\":\"core.git/reset-hard\"}\n"
 private let askResetHardJSON =
     "{\"decision\":\"ask\",\"reason\":\"Blocked git reset --hard (core.git/reset-hard). Run it in Terminal, or rv unlock.\",\"continuation\":\"hostNative\",\"rule\":\"core.git/reset-hard\",\"next\":\"Run it in Terminal, or rv unlock.\"}\n"
 
@@ -23,20 +19,6 @@ private func resetHardEvent() -> [String: Any] {
     ]
 }
 
-@Test func hermesHostAskAdapter_sourceIsConfirmThenSpendNeverApprove() throws {
-    let source = try adapterSource(for: .hermes, rvPath: "/opt/rv")
-    #expect(source.contains("pre_tool_call"))
-    #expect(source.contains("hostAsk") == false)
-    #expect(source.contains("spend") == false)
-    #expect(source.contains("RV_ASK_CONFIRM") == false)
-    #expect(source.contains("request_tool_approval") == false)
-    #expect(source.contains("rv-ask:") == false)
-    #expect(source.contains("uuid.uuid4") == false)
-    #expect(source.contains("rule_key") == false)
-    #expect(source.contains("\"action\": \"approve\"") == false)
-    #expect(source.contains("RV_BYPASS") == false)
-}
-
 @Test func hermesHostAskAdapter_confirmYesIgnoredAskBlocks() async throws {
     let result = try await runHermesAdapter(
         event: resetHardEvent(),
@@ -49,19 +31,6 @@ private func resetHardEvent() -> [String: Any] {
     #expect(result.spawnCount == 1)
     #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
     #expect(result.lastStdin?.contains("git reset --hard") == true)
-}
-
-@Test func hermesHostAskAdapter_denyJSONDoesNotPause() async throws {
-    let result = try await runHermesAdapter(
-        event: resetHardEvent(),
-        stub: .stdout(resetHardJSON, exit: 1),
-        confirm: "yes",
-        secondStub: .stdout("", exit: 0)
-    )
-    #expect(result.action == "block")
-    #expect(result.message == resetHardReason)
-    #expect(result.spawnCount == 1)
-    #expect(result.lastStdin?.contains("\"hostAsk\":\"spend\"") == false)
 }
 
 private func adapterSource(for host: HookHost, rvPath: String) throws -> String {

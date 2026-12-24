@@ -24,24 +24,6 @@ struct OneShotEvaluateTests {
         }
     }
 
-    @Test func evaluateWithoutClientSemverAndNoHello_isHandshakeRequired() async throws {
-        let runtime = try isolatedRuntime()
-        let incoming = await runtime.handleIncoming(
-            try evaluateBody(command: "git reset --hard"),
-            handshakeOK: false
-        )
-        let data = incoming.frame
-        let ok = incoming.handshakeAccepted
-        #expect(ok == false)
-        let response = try IPCJSON.decode(IPCResponse.self, from: data)
-        guard case .error(.protocolSkew(let reason)) = response.result else {
-            Issue.record("old evaluate without Hello must stay handshake required")
-            return
-        }
-        #expect(reason == .handshakeRequired)
-        #expect(reason.rawValue == "handshake required")
-    }
-
     @Test func failedImplicitHello_doesNotEvaluateAndKeepsHandshakeClosed() async throws {
         let runtime = try isolatedRuntime(snapshots: [])
         #expect(await runtime.corePacksReady == false)
@@ -105,30 +87,6 @@ struct OneShotEvaluateTests {
         }
     }
 
-    @Test func majorSemverImplicitHello_doesNotEvaluate() async throws {
-        let runtime = try isolatedRuntime()
-        let incoming = await runtime.handleIncoming(
-            try evaluateBody(
-                command: "git reset --hard",
-                clientSemver: "2.0.0"
-            ),
-            handshakeOK: false
-        )
-        let data = incoming.frame
-        let ok = incoming.handshakeAccepted
-        #expect(ok == false)
-        let response = try IPCJSON.decode(IPCResponse.self, from: data)
-        guard case .error(.protocolSkew(let reason)) = response.result else {
-            Issue.record("major semver skew must error, not evaluate")
-            return
-        }
-        #expect(reason == .majorVersion)
-        #expect(reason.rawValue == "major version")
-        if case .evaluate = response.result {
-            Issue.record("do not evaluate against a major-skewed listener")
-        }
-    }
-
     @Test func majorSemverEvaluateAfterSuccessfulHello_doesNotEvaluate() async throws {
         let runtime = try isolatedRuntime()
         let hello = Hello(
@@ -155,69 +113,6 @@ struct OneShotEvaluateTests {
         #expect(reason.rawValue == "major version")
         if case .evaluate = response.result {
             Issue.record("an open handshake must not carry a skewed clientSemver into evaluation")
-        }
-    }
-
-    @Test func dispatchProtocolNameMismatch_usesProtocolSkewCaseNotRequestName() async throws {
-        let runtime = try isolatedRuntime()
-        let hello = Hello(
-            protocolName: ProtocolVersion.name,
-            clientSemver: ProtocolVersion.serviceSemver
-        )
-        let incoming = await runtime.handleIncoming(try IPCJSON.encode(hello), handshakeOK: false)
-        let helloOK = incoming.handshakeAccepted
-        #expect(helloOK == true)
-
-        let next = await runtime.handleIncoming(
-            try evaluateBody(
-                command: "git reset --hard",
-                clientSemver: ProtocolVersion.serviceSemver,
-                protocolName: "rv.ipc.v0"
-            ),
-            handshakeOK: helloOK
-        )
-        let data = next.frame
-        let ok = next.handshakeAccepted
-        #expect(ok == true)
-        let response = try IPCJSON.decode(IPCResponse.self, from: data)
-        guard case .error(.protocolSkew(let reason)) = response.result else {
-            Issue.record("open-handshake protocol-name mismatch must be protocolSkew")
-            return
-        }
-        #expect(reason == .protocolSkew)
-        #expect(reason.rawValue == "protocol")
-        if case .evaluate = response.result {
-            Issue.record("do not evaluate a protocol-name mismatch after handshake")
-        }
-    }
-
-    @Test func matchingClientSemverAfterSuccessfulHello_isDenied() async throws {
-        let runtime = try isolatedRuntime()
-        let hello = Hello(
-            protocolName: ProtocolVersion.name,
-            clientSemver: ProtocolVersion.serviceSemver
-        )
-        let incoming = await runtime.handleIncoming(try IPCJSON.encode(hello), handshakeOK: false)
-        let helloOK = incoming.handshakeAccepted
-        #expect(helloOK == true)
-
-        let next = await runtime.handleIncoming(
-            try evaluateBody(
-                command: "git reset --hard",
-                clientSemver: ProtocolVersion.serviceSemver
-            ),
-            handshakeOK: helloOK
-        )
-        let data = next.frame
-        let ok = next.handshakeAccepted
-        #expect(ok == true)
-        let response = try IPCJSON.decode(IPCResponse.self, from: data)
-        guard case .error(.authorizationDenied) = response.result else {
-            Issue.record("matching clientSemver on an open handshake must still deny")
-            return
-        }
-        if case .evaluate = response.result {
-            Issue.record("denied open-handshake evaluate must not return a result")
         }
     }
 

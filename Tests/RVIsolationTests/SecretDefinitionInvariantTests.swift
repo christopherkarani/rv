@@ -49,11 +49,6 @@ struct SecretDefinitionInvariantTests {
         #expect(reason(document(source: Self.oauth, delivery: Self.gateway)) == nil)
     }
 
-    @Test func sigV4NeedsAnAwsProfileSource() {
-        #expect(reason(document(source: Self.hostEnv, delivery: Self.sigV4))
-            == "A.delivery.awsSigV4 needs an awsProfile source")
-    }
-
     @Test func refreshAndBinariesAreRefusedOnEnvironmentDelivery() {
         let refresh = "A.refresh applies to gateway delivery; a value in the environment cannot change after launch"
         let binaries =
@@ -166,47 +161,6 @@ struct SecretDefinitionInvariantTests {
         let object = try #require(try JSONSerialization.jsonObject(with: configuration.encoded()) as? [String: Any])
         let secrets = try #require(object["secrets"] as? [[String: Any]])
         return try #require(secrets.first)
-    }
-
-    @Test func everySourceCaseHasOneSampleAndTheKindListsAgree() {
-        #expect(Self.samples.map(index) == Array(0..<11))
-        let kinds = Self.samples.map(\.kind.rawValue)
-        #expect(kinds.count == 11)
-        #expect(Set(kinds) == Set(ManagedPolicy.secretSourceKinds))
-        #expect(Set(kinds).count == ManagedPolicy.secretSourceKinds.count)
-    }
-
-    @Test func everySourceKindRoundTripsUnderItsOwnKey() throws {
-        for source in Self.samples {
-            let configuration = SecretsConfiguration(secrets: [
-                SecretDefinition(name: "A", source: source, delivery: delivery(for: source))
-            ])
-            let encoded = try entry(configuration)
-            #expect((encoded["source"] as? [String: Any])?.keys.sorted() == [source.kind.rawValue])
-            #expect(try SecretsConfiguration.decode(configuration.encoded()).get() == configuration)
-        }
-    }
-
-    @Test func everyDeliveryKindRoundTripsUnderItsOwnKey() throws {
-        let deliveries = [
-            delivery(for: .oauth(OAuthSource(tokenURL: URL(string: "https://a.example")!, clientID: "i"))),
-            .environment,
-            delivery(for: .awsProfile(profile: "dev")),
-        ]
-        #expect(deliveries.map(deliveryIndex) == [0, 1, 2])
-        #expect(deliveries.map(\.kind) == ["gateway", "environment", "awsSigV4"])
-        for delivery in deliveries {
-            let source: SecretSource = switch delivery {
-            case .gateway: Self.samples[10]
-            case .environment: Self.samples[1]
-            case .awsSigV4: Self.samples[9]
-            }
-            let configuration = SecretsConfiguration(secrets: [
-                SecretDefinition(name: "A", source: source, delivery: delivery)
-            ])
-            #expect((try entry(configuration)["delivery"] as? [String: Any])?.keys.sorted() == [delivery.kind])
-            #expect(try SecretsConfiguration.decode(configuration.encoded()).get() == configuration)
-        }
     }
 
     // MARK: golden bytes

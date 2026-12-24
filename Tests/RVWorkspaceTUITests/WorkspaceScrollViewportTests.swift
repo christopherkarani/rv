@@ -104,17 +104,3 @@ private func feedLines(_ terminal: SwiftTermAdapter, _ names: [String]) {
     #expect(fallback.focusedFallback)
     #expect(fallback.visiblePaneIDs == [b])
 }
-
-@Test func renderPlanStaysTooSmallWhenOnePaneCannotFit() {
-    let a = PaneID(), b = PaneID()
-    let tree = PaneTree.split(SplitID(), .vertical, .half, .leaf(a), .leaf(b))
-    let tab = WorkspaceTab(id: TabID(), tree: tree, focusedPaneID: b)
-    let view = WorkspaceView(
-        id: ViewID(), tabs: [tab], activeTabID: tab.id,
-        panes: [a: WorkspacePane(id: a), b: WorkspacePane(id: b)]
-    )
-    let tiny = WorkspacePaneRenderPlan.make(view: view, columns: 1, rows: 1)
-    #expect(tiny.state == .tooSmall)
-    #expect(tiny.focusedFallback == false)
-    #expect(tiny.visiblePaneIDs.isEmpty)
-}

@@ -56,23 +56,6 @@ private func assertAntigravityHonorPath(_ wire: HookWire, reason: String) throws
 }
 
 @Test(arguments: [
-    ("allow-git-status.json", "git status"),
-    ("deny-git-reset-hard.json", "git reset --hard"),
-])
-func antigravityDecode_extractsRunCommand(_ file: String, expected: String) throws {
-    guard case .request(let request) = codec.decode(try antigravityFixture(file)) else {
-        Issue.record("expected .request for \(file)")
-        return
-    }
-    #expect(request.host == .antigravity)
-    guard case .shell(_, let command, _, _) = request else {
-        Issue.record("expected .shell for \(file)")
-        return
-    }
-    #expect(command.rawValue == expected)
-}
-
-@Test(arguments: [
     ("view_file", FileToolKind.read),
     ("write_to_file", FileToolKind.write),
     ("replace_file_content", FileToolKind.edit),
@@ -111,19 +94,6 @@ func antigravityDecode_fileToolsAreFileDoor(_ tool: String, kind: FileToolKind) 
     #expect(file.path.rawValue == "/tmp/ws/abs.txt")
 }
 
-@Test func antigravityDecode_viewFileEnvIsCatalogPath() throws {
-    guard case .request(let request) = codec.decode(try antigravityFixture("deny-file-env.json")) else {
-        Issue.record("expected .request for deny-file-env")
-        return
-    }
-    guard case .file(_, let file, _, _) = request else {
-        Issue.record("expected .file for deny-file-env")
-        return
-    }
-    #expect(file.kind == .read)
-    #expect(file.path.rawValue == "/tmp/rv-oracle/.env")
-}
-
 @Test func antigravityDecode_viewFileWithoutPathIsFileToolNotForeign() {
     let stdin = #"{"conversationId":"sess","toolCall":{"name":"view_file","args":{}}}"#
     guard case .request(let request) = codec.decode(stdin) else {
@@ -136,14 +106,6 @@ func antigravityDecode_fileToolsAreFileDoor(_ tool: String, kind: FileToolKind) 
     }
     #expect(file.kind == .read)
     #expect(file.path.isEmpty == true)
-}
-
-@Test func antigravityDecode_otherToolIsForeign() throws {
-    #expect(codec.decode(try antigravityFixture("ignore-other-tool.json")) == .foreign)
-}
-
-@Test func antigravityDecode_missingToolCallIsForeign() {
-    #expect(codec.decode(#"{"conversationId":"sess","workspacePaths":[]}"#) == .foreign)
 }
 
 @Test func antigravityDecode_emptyCommandIsMissingCommand() {

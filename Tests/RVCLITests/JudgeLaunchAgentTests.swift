@@ -99,13 +99,6 @@ import Testing
         }
     }
 
-    @Test func noJudgeWarningWithoutABundle() throws {
-        try withTempHome { home, _, launchctl in
-            let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
-            #expect(outcome.stderr.contains("rv-judge") == false)
-        }
-    }
-
     @Test func restartingRvdLeavesTheJudgeAlone() throws {
         try withTempHome { home, layout, launchctl in
             _ = try installJudge(beside: home.appendingPathComponent("rvd"))

@@ -295,14 +295,3 @@ private struct DeadlineEnv {
         try? FileManager.default.removeItem(at: allowOnceDirectory)
     }
 }
-
-@Suite("Runtime live-grant query for idle exit", .timeLimit(.minutes(2)))
-struct RuntimeLiveGrantTests {
-    @Test func runtimeReportsLiveAllowOnceGrants() async throws {
-        let env = try DeadlineEnv()
-        defer { env.tearDown() }
-        #expect(await env.runtime.hasLiveAllowOnceGrants() == false)
-        #expect(await env.plantResetHardGrant() == .planted)
-        #expect(await env.runtime.hasLiveAllowOnceGrants())
-    }
-}

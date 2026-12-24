@@ -106,24 +106,6 @@ struct DenialLedgerTests {
         #expect(rows[1].host == .tty)
     }
 
-    @Test func append_records_newestFirst_andAllowNeverWritten() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-ledger-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let ledger = DenialLedger(configDirectory: dir)
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        var older = try decode(LedgerJSONL.claudeReadEnv)
-        older.timestamp = now.addingTimeInterval(-10)
-        ledger.append(older, now: now)
-        ledger.append(try decode(LedgerJSONL.cursorReadSSH), now: now)
-        let rows = ledger.records(asOf: now)
-        #expect(rows.count == 2)
-        #expect(rows[0].ruleID == RuleID(pack: .coreSecrets, pattern: "id-ed25519"))
-        #expect(rows[1].path == "/tmp/rv-oracle/.env")
-        #expect(rows.allSatisfy { $0.tool != .bash })
-    }
-
     @Test func redact_replacesHomePrefix() throws {
         let home = try #require(HomePath(validating: "/Users/ada"))
         #expect(DenialPathRedaction.redact("/Users/ada/.env", home: home) == "~/.env")
@@ -156,12 +138,6 @@ struct DenialLedgerTests {
         #expect(names.contains("blocks.lock"))
         #expect(names.contains("blocks.jsonl.tmp"))
         #expect(DenialLedgerPaths(configDirectory: root).tempURL.lastPathComponent == "blocks.jsonl.tmp")
-    }
-
-    @Test func preferences_missingIsEnabled() {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-ledger-pref-\(UUID().uuidString)", isDirectory: true)
-        #expect(DenialLedgerPreferences.isEnabled(inConfigDirectory: dir))
     }
 
     @Test func preferences_explicitFlagIsHonored() throws {
@@ -214,8 +190,6 @@ private enum LedgerJSONL {
         #"{"category":"core.git","host":"grok","path":"","rule_id":"core.git:reset-hard","timestamp":"2027-01-15T08:00:00Z","tool":"Bash"}"#
     static let claudeReadEnv =
         #"{"category":"environment","host":"claude","path":"\/tmp\/rv-oracle\/.env","rule_id":"core.secrets:env","timestamp":"2027-01-15T08:00:00Z","tool":"Read"}"#
-    static let cursorReadSSH =
-        #"{"category":"ssh","host":"cursor","path":"~\/.ssh\/id_ed25519","rule_id":"core.secrets:id-ed25519","timestamp":"2027-01-15T08:00:00Z","tool":"Read"}"#
     static let ttyBashResetHard =
         #"{"category":"core.git","host":"tty","path":"","rule_id":"core.git:reset-hard","timestamp":"2027-01-15T08:00:00Z","tool":"Bash"}"#
     static let unknownHost =

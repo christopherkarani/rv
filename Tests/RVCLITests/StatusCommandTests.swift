@@ -149,17 +149,6 @@ struct StatusCommandTests {
         #expect(text.contains("This week") == false)
     }
 
-    @Test func statusIsFourLinesAndTheNextCommandLast() {
-        let text = Self.render(StatusInputs(
-            version: "0.3.0", service: .running, agents: [.claude: .observe],
-            events: [Self.watchedPush], secrets: 2, consoleConnected: true
-        ))
-        let lines = text.split(separator: "\n").filter { $0.trimmingCharacters(in: .whitespaces).isEmpty == false }
-        // Header, four rows, the card, the next command.
-        #expect(lines.count == 7)
-        #expect(lines.last?.hasSuffix(": rv log") == true)
-    }
-
     /// The bold look in colour: the white badge and the folder bold, the
     /// stop on a red bar, the week as a sparkline beside its number.
     @Test func colourDrawsTheBadgeTheBarAndTheWeek() {

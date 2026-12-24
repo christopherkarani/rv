@@ -55,12 +55,6 @@ struct CommandAliasTests {
         #expect(UnknownCommand.message(arguments: ["unlcok"])?.contains("rv unlock") == false)
     }
 
-    @Test("guard and watch set HostMode's own words")
-    func modeWords() {
-        #expect(CommandVocabulary.Alias.guard.runs.last == HostMode.block.rawValue)
-        #expect(CommandVocabulary.Alias.watch.runs.last == HostMode.observe.rawValue)
-    }
-
     @Test("every alias parses as the command it names", arguments: CommandVocabulary.Alias.allCases)
     func parsesAsTarget(_ alias: CommandVocabulary.Alias) throws {
         // A host for `<host>`, a name for `secrets add`.

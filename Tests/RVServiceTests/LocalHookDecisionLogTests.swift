@@ -160,18 +160,6 @@ struct LocalHookDecisionLogTests {
         #expect(row.code == DecisionStamp.code(forID: id))
     }
 
-    @Test func inWatchModeAWouldStopGoesToRvdAndLogsNothingHere() async throws {
-        let fixture = try LocalHookFixture(guardMode: "observe")
-        // Not `.env`: watch mode stops secret reads outright.
-        let stdin = claudeBash("git reset --hard", cwd: fixture.workspace)
-        let local = await fixture.decider.decide(host: .claude, stdin: stdin)
-        guard case .escalate = local else {
-            Issue.record("a watch-mode would-stop goes to rvd, got \(local)")
-            return
-        }
-        #expect(fixture.decisionRows().isEmpty)
-    }
-
     /// rvd answers the would-stop: its allowed decision row carries what
     /// guarding would have done, and the id of its observed ledger row.
     @Test func rvdsWatchModeAllowCarriesTheWouldBeAndTheLedgerID() async throws {

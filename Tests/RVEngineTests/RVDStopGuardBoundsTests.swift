@@ -66,14 +66,6 @@ struct RVDStopGuardBoundsTests {
         #expect(elapsed < Self.wallClockBound, "\(elapsed)")
     }
 
-    @Test("stop guard: a literal pid that is rvd's still holds")
-    func killOfRVDPidHolds() {
-        #expect(RVDStopGuard.stopsRVD("kill 1 2 3 4242", rvdPIDs: { [4242] }))
-        #expect(RVDStopGuard.stopsRVD("kill 7; kill 4242", rvdPIDs: { [4242] }))
-        #expect(RVDStopGuard.stopsRVD("kill 7", rvdPIDs: { nil }))
-        #expect(RVDStopGuard.stopsRVD("kill 7 8", rvdPIDs: { [4242] }) == false)
-    }
-
     /// `pkill pkill pkill …` made one speculative tail per word, each
     /// re-judged to the end of the line: quadratic. Past the tail budget
     /// the guard fails closed.

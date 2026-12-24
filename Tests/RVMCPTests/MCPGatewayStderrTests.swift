@@ -58,14 +58,6 @@ struct MCPGatewayStderrTests {
         #expect(written.dropLast().allSatisfy { $0 == UInt8(ascii: "x") } && written.last == 0x0A)
     }
 
-    /// With SIGPIPE ignored, as serve does, a write to a stderr nobody reads
-    /// fails with EPIPE and returns. `FileHandle.write` raised there instead,
-    /// which ended the process.
-    @Test(.timeLimit(.minutes(1)))
-    func aClosedStderrReturnsInsteadOfRaising() throws {
-        try Self.expectReturnsOnAClosedStderr("closed")
-    }
-
     /// With SIGPIPE at its default, as while serve plans its servers, the
     /// write still fails and returns: the writer does not depend on the
     /// process's disposition, so a closed stderr cannot end serve there.

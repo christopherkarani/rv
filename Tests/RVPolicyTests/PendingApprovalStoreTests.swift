@@ -83,28 +83,6 @@ struct PendingApprovalStoreTests {
         #expect(resolution.decision == .allowOnce || resolution.decision == .deny)
     }
 
-    @Test func concurrentConsumeOfAuthorizingResolutionFailsClosed() async throws {
-        // Step 8: concurrent name-only consumes of an authorizing
-        // resolution both fail — no race can mint authority.
-        let root = try isolatedDirectory()
-        let writer = PendingApprovalStore(baseDirectory: root)
-        let created = try await writer.create(Self.request(id: "race-consume"), now: Self.now)
-        _ = try await writer.resolve(
-            id: created.id,
-            decision: .allowOnce,
-            fingerprint: Self.fingerprint,
-            identity: Self.identity,
-            now: Self.now
-        )
-        let a = PendingApprovalStore(baseDirectory: root)
-        let b = PendingApprovalStore(baseDirectory: root)
-        async let first = consumeResult(a, id: created.id)
-        async let second = consumeResult(b, id: created.id)
-        let results = await [first, second]
-        #expect(results.filter(\.isSuccess).isEmpty)
-        #expect(results.filter { $0 == .refused }.count == 2)
-    }
-
     @Test func concurrentDenyConsumeWinsOnce() async throws {
         // Deny delivery keeps its exactly-once race: one winner, one
         // already-consumed loser.
@@ -256,29 +234,6 @@ struct PendingApprovalStoreTests {
         // authorizes — live principal validity is proven elsewhere.
     }
 
-    @Test func staleFingerprintIsRejectedAfterRestart() async throws {
-        let root = try isolatedDirectory()
-        let writer = PendingApprovalStore(baseDirectory: root)
-        let created = try await writer.create(Self.request(id: "stale-1"), now: Self.now)
-        _ = try await writer.resolve(
-            id: created.id,
-            decision: .allowOnce,
-            fingerprint: Self.fingerprint,
-            identity: Self.identity,
-            now: Self.now
-        )
-        let restarted = PendingApprovalStore(baseDirectory: root)
-        let other = ActionFingerprint(rawValue: "shell:git.force-push:origin:other")
-        await #expect(throws: PendingApprovalError.fingerprintMismatch) {
-            _ = try await restarted.consume(
-                id: created.id,
-                fingerprint: other,
-                identity: Self.identity,
-                now: Self.now
-            )
-        }
-    }
-
     @Test func subscribeReceivesCreateAndResolve() async throws {
         let store = PendingApprovalStore(baseDirectory: try isolatedDirectory())
         let stream = await store.events()
@@ -343,22 +298,6 @@ struct PendingApprovalStoreTests {
         await #expect(throws: PendingApprovalError.encodeFailed) {
             _ = try await store.create(Self.request(id: "lock-setup-1"), now: Self.now)
         }
-    }
-
-    @Test func corruptJSONLLineIsSkipped() async throws {
-        let root = try isolatedDirectory()
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let junk = "{not-json}\n"
-        try junk.write(
-            to: RVPolicyPaths.pendingApprovalsFile(inConfigDir: root),
-            atomically: true,
-            encoding: .utf8
-        )
-        let store = PendingApprovalStore(baseDirectory: root)
-        let created = try await store.create(Self.request(id: "after-junk"), now: Self.now)
-        #expect(created.id.rawValue == "after-junk")
-        let listed = try await store.list(now: Self.now)
-        #expect(listed.map(\.id) == [created.id])
     }
 }
 

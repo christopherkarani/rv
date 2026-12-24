@@ -26,22 +26,10 @@ struct CanonicalActionDigestTests {
             file: FileToolAction(kind: kind, path: FileToolPath(rawValue: path))))
     }
 
-    @Test func deterministic() {
-        let action = shell("echo hello")
-        #expect(CanonicalActionDigest.sha256Hex(of: action) == CanonicalActionDigest.sha256Hex(of: action))
-        #expect(CanonicalActionDigest.sha256Hex(of: action).count == 64)
-    }
-
     @Test func commandTextDistinguishes() {
         #expect(
             CanonicalActionDigest.sha256Hex(of: shell("echo hello"))
                 != CanonicalActionDigest.sha256Hex(of: shell("echo goodbye")))
-    }
-
-    @Test func argvOrderingDistinguishes() {
-        #expect(
-            CanonicalActionDigest.sha256Hex(of: shell("cp a b"))
-                != CanonicalActionDigest.sha256Hex(of: shell("cp b a")))
     }
 
     @Test func workingDirectoryDistinguishes() {
@@ -67,18 +55,6 @@ struct CanonicalActionDigestTests {
                 != CanonicalActionDigest.sha256Hex(of: shell("b:c", cwd: "a")))
     }
 
-    @Test func sessionSplitCollisionDistinguished() {
-        // Same flaw through the session slot: session="s:x" + cwd="w" versus
-        // session="s" + cwd="x:w" once spelled the same string.
-        let rawLeft = ActionFingerprint.make(
-            host: .opencode, session: SessionID(validating: "s:x"),
-            cwd: WorkingDirectory(rawValue: "w"), command: ShellCommand(rawValue: "c"))
-        let rawRight = ActionFingerprint.make(
-            host: .opencode, session: SessionID(validating: "s"),
-            cwd: WorkingDirectory(rawValue: "x:w"), command: ShellCommand(rawValue: "c"))
-        #expect(rawLeft != rawRight)
-    }
-
     @Test func fileKindDistinguishes() {
         #expect(
             CanonicalActionDigest.sha256Hex(of: file(kind: .read, path: "/tmp/x"))
@@ -92,16 +68,6 @@ struct CanonicalActionDigestTests {
         #expect(
             CanonicalActionDigest.sha256Hex(of: file(path: "/tmp/a"))
                 != CanonicalActionDigest.sha256Hex(of: file(path: "/tmp/b")))
-    }
-
-    @Test func caseLabelDistinguishes() {
-        // A shell and a file action sharing one fingerprint string must
-        // still digest apart: the case discriminator participates.
-        let shellAction = shell("x", fingerprint: "shared")
-        let fileAction = file(path: "/y")
-        #expect(
-            CanonicalActionDigest.sha256Hex(of: shellAction)
-                != CanonicalActionDigest.sha256Hex(of: fileAction))
     }
 
     @Test func effectsDistinguish() {

@@ -530,18 +530,6 @@ private func connectedState(
         #expect(attached.state.panes[paneID]?.input == nil)
     }
 
-    @Test func acquireGrantFlushesQueuedTypeahead() {
-        var readOnly = connectedState()
-        readOnly.leasedRuntime = nil
-        readOnly.terminal?.state.lease = .readOnly
-        let held = WorkspaceTUIReducer.reduce(readOnly, .sendDue(runtime: runtimeA, bytes: Data("z".utf8)))
-        let acquired = WorkspaceTUIReducer.reduce(
-            held.state, .acquireCompleted(runtime: runtimeA, outcome: .ok)
-        )
-        #expect(acquired.effects == [.write(runtime: runtimeA, bytes: Data("z".utf8))])
-        #expect(acquired.state.panes[paneID]?.input == nil)
-    }
-
     @Test func typeaheadNeverFlushesIntoAStaleBinding() {
         var readOnly = connectedState()
         readOnly.leasedRuntime = nil

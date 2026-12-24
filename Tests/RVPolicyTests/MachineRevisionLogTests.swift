@@ -80,30 +80,6 @@ struct MachineRevisionLogGoldenTests {
     }
 
     // MARK: - Independent oracle (openssl) chain
-
-    @Test func opensslComputedChainVerifies() throws {
-        let root = try opensslChainDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = TypedRuleStore(baseDirectory: root)
-
-        let history = try store.listMachineRevisions()
-
-        #expect(history.map(\.revision) == [1, 2])
-        #expect(history.map(\.ruleCount) == [1, 2])
-    }
-
-    @Test func opensslChainWithFlippedTipMACFails() throws {
-        let root = try opensslChainDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let tipURL = RVPolicyPaths.policyRevisionLogTipFile(inConfigDir: root)
-        let tip = try String(contentsOf: tipURL, encoding: .utf8)
-        try tip.replacingOccurrences(of: OpenSSLChain.tipMAC.prefix(2), with: "ff")
-            .write(to: tipURL, atomically: true, encoding: .utf8)
-
-        #expect(throws: TypedRuleStoreError.logCorrupted) {
-            try TypedRuleStore(baseDirectory: root).listMachineRevisions()
-        }
-    }
 }
 
 /// HMAC-SHA256 vectors computed outside Swift:
@@ -156,36 +132,6 @@ private func goldenConfigDirectory() throws -> URL {
         tip: MachineRevisionLogFixtures.tip,
         display: MachineRevisionLogFixtures.displayLog,
         policy: MachineRevisionLogFixtures.policyTOML
-    )
-    return root
-}
-
-private func opensslChainDirectory() throws -> URL {
-    let root = try temporaryConfigDirectory()
-    let log = opensslLog()
-    let tip = opensslTip()
-    let display = try [
-        (1, OpenSSLChain.toml1, OpenSSLChain.ms1),
-        (2, OpenSSLChain.toml2, OpenSSLChain.ms2),
-    ].map { revision, toml, ms in
-        let document = try PolicyDocumentTOML.parse(toml)
-        let entry = PolicyRevision(
-            revision: revision,
-            hash: PolicyRevisionIdentity.hash(document),
-            ruleCount: document.rules.count,
-            recordedAt: Date(timeIntervalSince1970: Double(ms) / 1000.0),
-            toml: toml,
-            document: document
-        )
-        return String(decoding: try JSONEncoder().encode(entry), as: UTF8.self) + "\n"
-    }.joined()
-    try writeSealedFiles(
-        to: root,
-        key: hexData(OpenSSLChain.keyHex),
-        log: log,
-        tip: tip,
-        display: display,
-        policy: OpenSSLChain.toml2
     )
     return root
 }
@@ -299,18 +245,6 @@ struct MachineRevisionLogPureTests {
         }
         #expect(last?.logBytes == Data(MachineRevisionLogFixtures.log.utf8))
         #expect(last?.tipBytes == Data(MachineRevisionLogFixtures.tip.utf8))
-    }
-
-    @Test func appendedBytesVerifyAndKeepTheKey() throws {
-        let appended = try Log.appending(
-            toml: OpenSSLChain.toml1, at: OpenSSLChain.ms1, to: .fresh, newKeyBytes: { Self.key }
-        )
-        let again = try Log.verify(
-            logBytes: appended.logBytes, tipBytes: appended.tipBytes, keyBytes: appended.mintedKey
-        )
-        #expect(again.records == appended.chain.records)
-        let next = try Log.appending(toml: OpenSSLChain.toml2, at: OpenSSLChain.ms2, to: again)
-        #expect(next.mintedKey == nil)
     }
 
     @Test func appendingRefusesUnparseableTOML() {

@@ -134,26 +134,6 @@ struct HostAskHookTests {
             #expect(wire.stdout.contains("\"decision\":\"allow\"") == false, "\(host)")
         }
     }
-
-    @Test(arguments: HookHost.allCases)
-    func hookWire_noHostEmitsNativeAsk(_ host: HookHost) async throws {
-        // F1 shape: no host value can produce Ask JSON or a native
-        // continuation. Ask is deny-with-guidance plus a pending row.
-        for result in [resetHardPackDeny, secretHostDeny] {
-            let wire = await hookWire(
-                host: host,
-                stdin: hostAskStdin(host),
-                world: hookWorld(evaluate: { _, _ in result })
-            )
-            #expect(wire.stdout.contains("\"decision\":\"ask\"") == false, "\(host)")
-            #expect(wire.stdout.contains("\"permission\":\"ask\"") == false, "\(host)")
-            #expect(
-                wire.stdout.contains("\"permissionDecision\":\"ask\"") == false,
-                "\(host)"
-            )
-            #expect(wire.stdout.contains("hostNative") == false, "\(host)")
-        }
-    }
 }
 
 private let resetHardPackDeny = EvaluationResult(

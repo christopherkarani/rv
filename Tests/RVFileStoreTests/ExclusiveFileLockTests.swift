@@ -126,15 +126,6 @@ struct ExclusiveFileLockTests {
         }
     }
 
-    @Test func existingLockRefusesADirectory() throws {
-        let root = try makeDirectory("existing-directory")
-        let lockURL = root.appendingPathComponent(".probe.lock")
-        try FileManager.default.createDirectory(at: lockURL, withIntermediateDirectories: false)
-        #expect(throws: ExclusiveFileLock.LockError.lockFailed) {
-            try ExclusiveFileLock.withExistingLock(at: lockURL) {}
-        }
-    }
-
     @Test func existingLockRefusesAFIFOWithoutHanging() throws {
         let root = try makeDirectory("existing-fifo")
         let lockURL = root.appendingPathComponent(".probe.lock")

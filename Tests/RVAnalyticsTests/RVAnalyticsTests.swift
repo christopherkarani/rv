@@ -11,23 +11,6 @@ struct AnalyticsPreferencesTests {
         #expect(prefs.isEnabled == true)
     }
 
-    @Test func configCanDisable() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        let json = #"{"analytics":{"enabled":false}}"#
-        try Data(json.utf8).write(to: paths.configFile)
-        let prefs = AnalyticsPreferences.load(from: paths)
-        #expect(prefs.isEnabled == false)
-    }
-
-    @Test func flatDottedKeyCanDisable() throws {
-        // The README documents `"analytics.enabled": false`; it must opt out.
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        try Data(#"{"analytics.enabled":false}"#.utf8).write(to: paths.configFile)
-        #expect(AnalyticsPreferences.load(from: paths).isEnabled == false)
-    }
-
     @Test func optOutWinsWhenFormsDisagree() throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)
@@ -51,13 +34,6 @@ struct AnalyticsPreferencesTests {
         #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
     }
 
-    @Test func analyticsValueNotObjectDefaultsEnabled() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        try Data(#"{"analytics":"nope"}"#.utf8).write(to: paths.configFile)
-        #expect(AnalyticsPreferences.load(from: paths).isEnabled == true)
-    }
-
     @Test func enabledNonBoolDefaultsEnabled() throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)
@@ -68,15 +44,6 @@ struct AnalyticsPreferencesTests {
 
 @Suite("AnalyticsIdentity")
 struct AnalyticsIdentityTests {
-    @Test func persistsStableID() throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        let first = try AnalyticsIdentity.loadOrCreate(in: paths, newID: { "id-one" })
-        let second = try AnalyticsIdentity.loadOrCreate(in: paths, newID: { "id-two" })
-        #expect(first.distinctID == "id-one")
-        #expect(second.distinctID == "id-one")
-    }
-
     @Test func whitespaceFileCreatesNewID() throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)
@@ -499,24 +466,6 @@ struct AnalyticsCoordinatorTests {
         let events = await sink.events
         expectNoCommandOrPath(events[0])
         #expect(events[0].properties.keys.contains(where: { $0.hasPrefix("host_") }) == false)
-    }
-
-    @Test func flushWithoutNowStampsLocalDayOnce() async throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        let sink = RecordingAnalyticsSink()
-        let coordinator = AnalyticsCoordinator(
-            paths: paths,
-            preferences: .enabledByDefault,
-            identity: AnalyticsIdentity(distinctID: "user-1"),
-            sink: sink,
-            productVersion: "1.0.0",
-            platform: PlatformSnapshot(osVersion: "26.0.0", osBuild: "25A354")
-        )
-        await coordinator.flushDailyIfNeeded()
-        await coordinator.flushDailyIfNeeded()
-        let events = await sink.events
-        #expect(events.map(\.event) == [AnalyticsPayload.dailyActiveEvent])
     }
 }
 

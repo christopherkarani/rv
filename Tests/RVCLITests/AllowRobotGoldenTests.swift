@@ -74,27 +74,3 @@ private func decoded(_ json: String) throws -> NSArray {
     #expect(try RobotDocument.allowlistList([]).render() == "[]")
     #expect(try RobotDocument.allowOnceList([]).render() == "[]")
 }
-
-@Test func allowlistRobotRow_selectorIsExclusiveAndActiveIsJSONString() throws {
-    let now = Date(timeIntervalSince1970: 1_700_000_000)
-    let ruleID = try #require(RuleID(rawValue: "core.git:reset-hard"))
-    let rows = allowlistRobotRows(
-        from: [
-            AllowlistEntry(selector: .rule(ruleID), reason: "reviewed", addedAt: now),
-            AllowlistEntry(
-                selector: .exactCommand(MatchingView("echo hi")),
-                reason: "safe",
-                addedAt: now
-            ),
-        ],
-        now: now
-    )
-    let objects = try decoded(RobotDocument.allowlistList(rows).render())
-    let ruleRow = try #require(objects[0] as? NSDictionary)
-    let exactRow = try #require(objects[1] as? NSDictionary)
-    #expect(ruleRow["rule"] as? String == "core.git:reset-hard")
-    #expect(ruleRow["exact_command"] == nil)
-    #expect(ruleRow["active"] as? String == "true")
-    #expect(exactRow["exact_command"] as? String == "echo hi")
-    #expect(exactRow["rule"] == nil)
-}

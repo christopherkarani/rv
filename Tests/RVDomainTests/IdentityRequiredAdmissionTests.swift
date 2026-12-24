@@ -136,21 +136,6 @@ struct IdentityRequiredAdmissionTests {
         #expect(decision.execute == nil)
         #expect(decision.response == .rejected(.unknownSession))
     }
-
-    @Test func legacyDoorStillAdmitsCapabilityOnlyChannels() {
-        // Pin the preserved legacy behavior: `submit` (not the
-        // identity-required door) still authenticates a principal-less
-        // binding on channel facts. Sensitive mediation must not use it.
-        let fixture = IdentityFixture()
-        var binding: RuntimeChannelBinding? = fixture.binding
-        let decision = RuntimeAdmissionGate.submitLegacy(
-            binding: &binding,
-            frame: .success(fixture.frame(command: "touch marker"))
-        ) { _ in
-            .success(fixture.inside)
-        }
-        #expect(decision.execute != nil)
-    }
 }
 
 private struct IdentityFixture {

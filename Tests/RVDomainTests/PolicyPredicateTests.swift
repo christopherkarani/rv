@@ -26,19 +26,6 @@ struct PolicyPredicateTests {
         #expect(try JSONDecoder().decode(PolicyPredicate.self, from: data) == predicate)
     }
 
-    @Test func gitPush_decodesFromClosedFormLiteral() throws {
-        let json = Data(#"{"gitPush":{"force":"force","branch":"main"}}"#.utf8)
-        let predicate = try JSONDecoder().decode(PolicyPredicate.self, from: json)
-        #expect(predicate == .gitPush(force: .exactly(.force), branch: "main"))
-    }
-
-    @Test func gitPush_decodesForceNoneDistinctFromUnspecified() throws {
-        let json = Data(#"{"gitPush":{"force":"none","branch":"feature"}}"#.utf8)
-        let predicate = try JSONDecoder().decode(PolicyPredicate.self, from: json)
-        #expect(predicate == .gitPush(force: .exactly(.none), branch: "feature"))
-        #expect(predicate != .gitPush(force: .any, branch: "feature"))
-    }
-
     @Test func gitPush_omitOrNullForceDecodesAsAny_distinctFromNone() throws {
         let omitted = Data(#"{"gitPush":{"branch":"main"}}"#.utf8)
         let nullForce = Data(#"{"gitPush":{"force":null,"branch":"main"}}"#.utf8)

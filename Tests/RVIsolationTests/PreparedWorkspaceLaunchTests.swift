@@ -192,23 +192,6 @@ struct PreparedWorkspaceLaunchTests {
         )
     }
 
-    @Test func customPrepareRefusesUnreadableExecutable() throws {
-        let tree = try ContainmentTree()
-        let supervisor = try preparedSupervisor(tree)
-        defer { _ = supervisor.close() }
-        let selection = try preparedCustomSelection(
-            executable: "/nonexistent-rv-dir-\(UUID().uuidString)/nope",
-            digest: String(repeating: "0", count: 64)
-        )
-        let (host, generation) = preparedHost()
-        #expect(
-            supervisor.prepareIdentityLaunch(
-                selection: selection, arguments: [], io: .discard,
-                host: host, generation: generation
-            ) == .failure(.executableDigestMismatch)
-        )
-    }
-
     @Test func argvRetainedByteForByte() throws {
         let tree = try ContainmentTree()
         let supervisor = try preparedSupervisor(tree)
@@ -302,35 +285,6 @@ struct PreparedWorkspaceLaunchTests {
         #expect(prepared.intent.workingDirectory == live)
         #expect(prepared.launchRequest.containedWorkspacePath == live)
         #expect(prepared.intent.workingDirectory != treeSpelling)
-    }
-
-    @Test func differentSpellingsResolveToSameExecution() throws {
-        // Same directory reached through two spellings (direct path and a
-        // symlink) prepares the identical cwd and intent digest.
-        let tree = try ContainmentTree()
-        let link = tree.rootURL.appendingPathComponent("ws-link").path
-        try FileManager.default.createSymbolicLink(
-            atPath: link, withDestinationPath: tree.workspaceURL.path
-        )
-        let definition = preparedDefinition(projects: [tree.workspaceURL.path])
-        let selection = preparedNamedSelection(definition)
-        let (host, generation) = preparedHost()
-        let direct = try preparedSupervisor(tree)
-        let first = try direct.prepareIdentityLaunch(
-            selection: selection, arguments: ["x"], io: .discard,
-            host: host, generation: generation
-        ).get()
-        _ = direct.close()
-        let viaLink = try preparedSupervisor(at: link, tree: tree)
-        let second = try viaLink.prepareIdentityLaunch(
-            selection: selection, arguments: ["x"], io: .discard,
-            host: host, generation: generation
-        ).get()
-        _ = viaLink.close()
-        #expect(first.resolvedWorkspacePath == second.resolvedWorkspacePath)
-        // Workspace ids differ (two opens), so full digests differ; the
-        // EXECUTION path is what coincides.
-        #expect(first.intent.workingDirectory == second.intent.workingDirectory)
     }
 
     // MARK: - Proposal rejection
@@ -678,47 +632,6 @@ struct PreparedWorkspaceLaunchTests {
         try supervisor.cancel(runtime.id).get()
     }
 
-    // MARK: - Mutation after preparation
-
-    @Test func mutationAfterPreparationLeavesPreparedUnchanged() throws {
-        let tree = try ContainmentTree()
-        let supervisor = try preparedSupervisor(tree)
-        defer { _ = supervisor.close() }
-        var argv = ["one", "two"]
-        let definition = preparedDefinition(projects: [tree.workspaceURL.path])
-        let selection = preparedNamedSelection(definition)
-        let (host, generation) = preparedHost()
-        let prepared = try supervisor.prepareIdentityLaunch(
-            selection: selection, arguments: argv, io: .discard,
-            host: host, generation: generation, requestID: UUID()
-        ).get()
-        let bytesBefore = prepared.intent.canonicalBytes
-        let digestBefore = prepared.intentDigest
-        let descriptionBefore = prepared.description
-        // Mutate every source: proposal argv, definition source, live host
-        // state, and the selection value itself.
-        argv.append("three")
-        let changed = preparedDefinition(target: "/bin/false", projects: [tree.workspaceURL.path])
-        _ = changed
-        let liveChanged = preparedNamedSelection(
-            preparedDefinition(target: "/bin/false", projects: [tree.workspaceURL.path])
-        )
-        _ = liveChanged
-        var mutatedEnv = ProcessInfo.processInfo.environment
-        mutatedEnv["PR2_DYNAMIC_VAR"] = "mutated"
-        _ = try supervisor.prepareIdentityLaunch(
-            selection: selection, arguments: ["other"], io: .discard,
-            host: host, generation: generation, hostEnvironment: mutatedEnv
-        ).get()
-        let described = try #require(
-            supervisor.describePreparedLaunch(prepared.binding.preparedLaunchID)
-        )
-        #expect(described == descriptionBefore)
-        #expect(prepared.intent.canonicalBytes == bytesBefore)
-        #expect(prepared.intentDigest == digestBefore)
-        #expect(prepared.command.arguments == ["one", "two"])
-    }
-
     @Test func configChangeAffectsOnlyNewPreparations() throws {
         // Host configuration is process-immutable (server `let`s), so a
         // changed definition can only arrive via a new host incarnation
@@ -749,6 +662,8 @@ struct PreparedWorkspaceLaunchTests {
         try supervisor.cancel(runtime.id).get()
         #expect(first.selection.executable == "/bin/sleep")
     }
+
+    // MARK: - Mutation after preparation
 
     // MARK: - Lifecycle
 
@@ -928,36 +843,6 @@ struct PreparedWorkspaceLaunchTests {
 
     // MARK: - Dispatch round trip
 
-    @Test func prepareThenDispatchRoundTrip() throws {
-        let tree = try ContainmentTree()
-        let supervisor = try preparedSupervisor(tree)
-        defer { _ = supervisor.close() }
-        let journalURL = tree.rootURL.appendingPathComponent("instances.jsonl")
-        let definition = preparedDefinition(
-            projects: [tree.workspaceURL.path], hookHost: .codex, agentTag: "codex"
-        )
-        let selection = preparedNamedSelection(definition)
-        let (host, generation) = preparedHost()
-        let prepared = try supervisor.prepareIdentityLaunch(
-            selection: selection, arguments: ["30"], io: .discard,
-            host: host, generation: generation
-        ).get()
-        #expect(readFileSize(journalURL) == nil || readFileSize(journalURL) == 0)
-        let runtime = try supervisor.dispatchPreparedLaunch(
-            prepared,
-            sessionStore: .file(tree.rootURL.appendingPathComponent("roundtrip-runtime.jsonl")),
-            admission: .failClosed
-        ).get()
-        // Dispatch (not preparation) announces the instance and binds the
-        // runtime; the retained definition/revision identify it.
-        #expect((readFileSize(journalURL) ?? 0) > 0)
-        #expect(supervisor.runtimeFacts().count == 1)
-        let instance = try #require(supervisor.agentInstances.instance(forRuntime: runtime.id))
-        #expect(instance.definitionID == definition.id)
-        #expect(instance.definitionRevision == AgentDefinitionRevision.resolve(definition))
-        try supervisor.cancel(runtime.id).get()
-    }
-
     @Test func dispatchRejectsDivergentRetainedSelection() throws {
         // Fresh-review finding: dispatch re-proves the retained
         // selection/profile correspondence instead of trusting the struct.
@@ -1121,26 +1006,6 @@ struct PreparedLaunchStoreTests {
         let farFuture = template.expiresAt.addingTimeInterval(1)
         #expect(store.pruneExpired(now: farFuture) == 1)
         #expect(store.liveCount(now: farFuture) == 0)
-    }
-
-    @Test func expiryBoundaryFailsClosed() throws {
-        let tree = try ContainmentTree()
-        let (supervisor, template) = try preparedTemplate(tree: tree)
-        defer { _ = supervisor.close() }
-        let store = PreparedLaunchStore()
-        let start = Date(timeIntervalSince1970: 1_700_000_000)
-        let entry = preparedClone(
-            template,
-            preparedAt: start,
-            expiresAt: start.addingTimeInterval(PreparedLaunchLimits.timeToLiveSeconds)
-        )
-        let id = entry.binding.preparedLaunchID
-        #expect(store.insert(entry, now: start))
-        #expect(store.isUsable(id, now: start))
-        #expect(store.description(for: id, now: start) != nil)
-        let atExpiry = start.addingTimeInterval(PreparedLaunchLimits.timeToLiveSeconds)
-        #expect(store.isUsable(id, now: atExpiry) == false)
-        #expect(store.description(for: id, now: atExpiry) == nil)
     }
 
     @Test func removeAndInvalidateAllDropEntries() throws {

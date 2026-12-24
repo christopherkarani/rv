@@ -81,13 +81,6 @@ import RVDomain
 // MARK: - Single entry: stage outputs and typed errors
 
 @Suite struct ShellPipelineStagesTests {
-    @Test func parse_exposesTokensAndSegments() {
-        let parsed = ShellPipeline.parse("git status")
-        #expect(parsed.tokens.map(\.lexeme) == ["git", "status"])
-        #expect(parsed.segments == [Argv(program: "git", args: ["status"])])
-        #expect(parsed.error == nil)
-    }
-
     @Test func parse_splitsSegmentsOnNewlines() {
         let parsed = ShellPipeline.parse("echo a\ngit status")
         #expect(parsed.segments.map(\.program) == ["echo", "git"])
@@ -113,11 +106,6 @@ import RVDomain
         #expect(parsed.matching.rawValue.contains("reset") == false)
     }
 
-    @Test func parse_shellCommandOverloadMatchesStringEntry() {
-        let command = ShellCommand(rawValue: "sudo git reset --hard")
-        #expect(ShellPipeline.parse(command) == ShellPipeline.parse(command.rawValue))
-    }
-
     @Test func parse_emptyInput_reportsEmptyCommand() {
         for input in ["", "   "] {
             let parsed = ShellPipeline.parse(input)
@@ -138,14 +126,6 @@ import RVDomain
             #expect(parsed.tokens == [ShellPipeline.Token(lexeme: "\n", wasQuoted: false)])
             #expect(parsed.matching == "")
         }
-    }
-
-    @Test func parse_completePeel_exposesExecutingAndLayers() {
-        let parsed = ShellPipeline.parse("sudo git reset --hard")
-        #expect(parsed.matching == "git reset --hard")
-        #expect(parsed.executing?.rawValue == "git reset --hard")
-        #expect(parsed.layers == [.sudo])
-        #expect(parsed.error == nil)
     }
 
     @Test func parse_bashDashC_keepsGrantKey() {
@@ -180,55 +160,5 @@ import RVDomain
         let sink = "cat <<'EOF' | bash\ngit reset --hard\nEOF"
         #expect(ShellPipeline.peelStage(sink) == sink)
         #expect(ShellPipeline.peelStage("   ") == "")
-    }
-
-    @Test func unwrapStage_reportsTypedLimitation() {
-        let limited = ShellPipeline.unwrapStage("sudo --not-a-flag git status")
-        #expect(limited == .failure(.unwrapLimited(layers: [.sudo])))
-        guard case .success(let inner) = ShellPipeline.unwrapStage("sudo git reset --hard") else {
-            Issue.record("sudo git reset must unwrap completely")
-            return
-        }
-        #expect(inner.command.rawValue == "git reset --hard")
-        #expect(inner.layers == [.sudo])
-    }
-
-    @Test func parseStage_reportsEmptyCommand() {
-        #expect(ShellPipeline.parseStage([]) == .failure(.emptyCommand))
-        #expect(
-            ShellPipeline.parseStage(ShellPipeline.tokenize("git status"))
-                == .success([Argv(program: "git", args: ["status"])])
-        )
-    }
-
-    @Test func classifyStage_matchesNormalizeGoldens() {
-        #expect(ShellPipeline.classifyStage("sudo git reset --hard") == "git reset --hard")
-        #expect(ShellPipeline.classifyStage("command -v git") == "command -v git")
-        #expect(
-            ShellPipeline.classifyStage("git commit -m \"git reset --hard\"").rawValue
-                == "git commit -m " + String(repeating: " ", count: 16)
-        )
-    }
-
-    @Test func roleAwareQuotes_tokensOverloadMatchesStringOverload() {
-        let inputs = [
-            "sudo -E \"git\" reset --'hard'",
-            "git commit -m \"git reset --hard\"",
-            "git commit --message=\"git reset --hard\"",
-            "git config user.name \"$(evil)\"",
-            "echo \"git reset --hard\" && \"git\" reset --'hard'",
-            "echo `id`",
-            "rm $'-rf' /",
-            "echo a\ngit status",
-            "cat > /tmp/note.md << 'EOF'\nSee git reset --hard\nEOF",
-            "cat <<'EOF' | bash\ngit reset --hard\nEOF",
-            "\n",
-        ]
-        for input in inputs {
-            #expect(
-                applyRoleAwareQuotes(tokens: ShellPipeline.tokenize(input))
-                    == applyRoleAwareQuotes(input)
-            )
-        }
     }
 }

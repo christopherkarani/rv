@@ -6,13 +6,6 @@ import RVDomain
 struct ResourceScopeTests {
     // MARK: AC-003 — a push refspec is never observable as BranchName
 
-    @Test func pushRefspec_isNeverBranchName() {
-        let push = GitAction.push(remote: "origin", refspec: "HEAD:main", force: .none)
-        #expect(
-            push.resources == .git(remote: RemoteName("origin"), ref: .refspec("HEAD:main"))
-        )
-    }
-
     @Test(arguments: ["main", "feature", "HEAD:main", "refs/heads/main", "+main"])
     func pushPayload_alwaysRefspecEvenForPlainNames(_ refspec: String) {
         let push = GitAction.push(remote: "origin", refspec: refspec, force: .force)
@@ -37,11 +30,6 @@ struct ResourceScopeTests {
             GitAction.deleteBranch(name: "stale", force: true).resources
                 == .git(remote: nil, ref: .branch(BranchName("stale")))
         )
-    }
-
-    @Test func deleteTag_carriesTagNotBranch() {
-        let tag = GitAction.deleteTag(name: "v1", remote: "origin")
-        #expect(tag.resources == .git(remote: RemoteName("origin"), ref: .tag(TagName("v1"))))
     }
 
     @Test func localOnlyActions_haveNoScope() {

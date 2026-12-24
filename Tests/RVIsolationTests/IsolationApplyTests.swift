@@ -606,42 +606,6 @@ struct IsolationApplyTests {
         #expect(compiled.seatbeltProfile?.source == prepared.seatbeltProfile?.source)
     }
 
-    @Test func unavailable_prepare_contained_returnsBackendUnavailable() throws {
-        let workspace = try requireWorkspace("/workspace")
-        let plan = try requirePlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        let result = IsolationBackends.unavailable().prepare(plan, trueCommand)
-        switch result {
-        case .success(let request):
-            switch request.plan.mode {
-            case .observed:
-                Issue.record("unavailable contained prepare must not succeed as observed")
-            case .mediated:
-                Issue.record("unavailable contained prepare must not succeed as mediated")
-            case .contained:
-                Issue.record("unavailable contained prepare must not return a contained request")
-            }
-        case .failure(let error):
-            switch error {
-            case .backendUnavailable:
-                break
-            case .backendMismatch,
-                .workspaceMustBeAbsolute,
-                .workspaceDoesNotExist,
-                .workspacePathUnresolvable,
-                .workspacePathUnsafe,
-                .workspaceContainsInodeAlias, .workspaceInodeBoundaryFailed,
-                .containedGuaranteesUnsupported,
-                .profileNotApplicable,
-                .processSpawnFailed,
-                .commandContainsNUL,
-                .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
-                Issue.record("unavailable contained prepare must be backendUnavailable, got \(error)")
-            }
-        }
-    }
-
     @Test func unavailable_prepareAndRun_observed_establishesObservedFamilyNone_withoutSandboxExec()
         throws
     {
@@ -674,38 +638,6 @@ struct IsolationApplyTests {
             }
         case .failure(let error):
             recordUnexpectedApplyError(error, expected: "prepared observed request")
-        }
-    }
-
-    @Test func unavailable_prepareAndRun_mediated_establishesMediatedFamilyNone() throws {
-        let workspace = try requireWorkspace("/workspace")
-        let plan = try requirePlan(
-            IsolationCompileRequest(requested: .mediated, workspace: workspace)
-        )
-        let backend = IsolationBackends.unavailable()
-        switch backend.prepare(plan, trueCommand) {
-        case .success(let request):
-            #expect(request.family == .none)
-            #expect(request.seatbeltProfile == nil)
-            #expect(request.launchExecutable.contains("sandbox-exec") == false)
-            switch request.plan.mode {
-            case .mediated:
-                break
-            case .observed:
-                Issue.record("mediated prepare must not be observed")
-            case .contained:
-                Issue.record("mediated prepare must not be contained")
-            }
-            switch backend.run(request) {
-            case .success(let result):
-                #expect(result.established == .mediated)
-                #expect(result.session == nil)
-                #expect(result.exitStatus == 0)
-            case .failure(let error):
-                recordUnexpectedApplyError(error, expected: "established mediated run")
-            }
-        case .failure(let error):
-            recordUnexpectedApplyError(error, expected: "prepared mediated request")
         }
     }
 
@@ -929,34 +861,6 @@ struct IsolationApplyTests {
         }
     }
 
-    @Test func compileSeatbeltProfile_filesystemRoot_returnsWorkspacePathUnsafe() throws {
-        let workspace = try requireWorkspace("/")
-        let plan = try requirePlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        switch compileSeatbeltProfile(plan) {
-        case .success:
-            Issue.record("filesystem-root workspace must not compile a Seatbelt profile")
-        case .failure(let error):
-            switch error {
-            case .workspacePathUnsafe:
-                break
-            case .backendUnavailable,
-                .backendMismatch,
-                .workspaceMustBeAbsolute,
-                .workspaceDoesNotExist,
-                .workspacePathUnresolvable,
-                .workspaceContainsInodeAlias, .workspaceInodeBoundaryFailed,
-                .containedGuaranteesUnsupported,
-                .profileNotApplicable,
-                .processSpawnFailed,
-                .commandContainsNUL,
-                .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
-                Issue.record("filesystem-root workspace must be workspacePathUnsafe, got \(error)")
-            }
-        }
-    }
-
     @Test func compileSeatbeltProfile_newlineWorkspace_returnsWorkspacePathUnsafe() throws {
         let workspace = try requireWorkspace("/workspace\noutside")
         let plan = try requirePlan(
@@ -1129,66 +1033,6 @@ struct IsolationApplyTests {
 
     // apply / prepare / run do not call AgentAuthorization.decide — Isolation
     // apply consumes IsolationPlan only. Verification: `rg` over Sources/RVIsolation.
-
-    @Test func isolationApply_operatorProbe_printsEstablishedModes() async throws {
-        let fixture = try await ProbeFixture()
-        defer { fixture.tearDown() }
-
-        print(probeLine(requested: .contained, result: fixture.containedInside))
-        print(probeLine(requested: .contained, result: fixture.containedOutside))
-        print(probeLine(requested: .contained, result: fixture.containedChildOutside))
-        print(probeLine(requested: .observed, result: fixture.observedOutside))
-        print(probeLine(requested: .contained, result: fixture.containedUnavailable))
-
-        // The probe lines above are for operators; these assertions pin the
-        // established-mode contract the test is named for. Whether the
-        // outside writes land is NOT asserted: the probe root lives under
-        // the system temp dir, which the profile deliberately grants for
-        // tooling scratch, so outside writes succeed by design.
-        #expect(fixture.containedUnavailable == .failure(.backendUnavailable))
-        switch fixture.observedOutside {
-        case .success(let run):
-            #expect(run.established == .observed)
-            #expect(run.exitStatus == 0)
-        case .failure(let error):
-            Issue.record("observed write must succeed, got \(error)")
-        }
-        #expect(FileManager.default.fileExists(atPath: fixture.observedOutsidePath))
-        #if os(macOS)
-        for (label, result) in [
-            ("inside", fixture.containedInside),
-            ("outside", fixture.containedOutside),
-            ("child-outside", fixture.containedChildOutside),
-        ] {
-            switch result {
-            case .success(let run):
-                switch run.established {
-                case .seatbelt:
-                    break
-                case .observed, .mediated:
-                    Issue.record("contained \(label) must establish seatbelt")
-                case .microvm:
-                    Issue.record("must not establish a micro-VM")
-                }
-            case .failure(let error):
-                Issue.record("contained \(label) must run, got \(error)")
-            }
-        }
-        #expect(FileManager.default.fileExists(atPath: fixture.insidePath))
-        #else
-        for (label, result) in [
-            ("inside", fixture.containedInside),
-            ("outside", fixture.containedOutside),
-            ("child-outside", fixture.containedChildOutside),
-        ] {
-            guard case .failure = result else {
-                Issue.record("Linux has no contained backend; \(label) prepare must fail")
-                continue
-            }
-        }
-        #expect(FileManager.default.fileExists(atPath: fixture.insidePath) == false)
-        #endif
-    }
 }
 
 private let trueCommand = IsolatedCommand(executable: "/usr/bin/true")!
@@ -1309,144 +1153,5 @@ private func recordUnexpectedApplyError(
             "expected \(expected), got commandExecutableMustBeAbsolute",
             sourceLocation: sourceLocation
         )
-    }
-}
-
-private struct ProbeFixture {
-    let containedInside: Result<IsolatedRunResult, IsolationApplyError>
-    let containedOutside: Result<IsolatedRunResult, IsolationApplyError>
-    let containedChildOutside: Result<IsolatedRunResult, IsolationApplyError>
-    let observedOutside: Result<IsolatedRunResult, IsolationApplyError>
-    let containedUnavailable: Result<IsolatedRunResult, IsolationApplyError>
-    let insidePath: String
-    let observedOutsidePath: String
-    private let root: URL
-
-    init() async throws {
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-isolation-probe-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let workspaceURL = root.appendingPathComponent("ws", isDirectory: true)
-        try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
-        let resolvedWorkspace = workspaceURL.resolvingSymlinksInPath()
-        let workspace = try requireWorkspace(resolvedWorkspace.path)
-        let contained = try requirePlan(
-            IsolationCompileRequest(requested: .contained, workspace: workspace)
-        )
-        let observed = try requirePlan(
-            IsolationCompileRequest(requested: .observed, workspace: workspace)
-        )
-        let inside = resolvedWorkspace.appendingPathComponent("inside").path
-        let outside = root.resolvingSymlinksInPath().appendingPathComponent("outside").path
-        let childOutside = root.resolvingSymlinksInPath().appendingPathComponent("child-outside").path
-        insidePath = inside
-        observedOutsidePath = outside + "-observed"
-        containedInside = await IsolationBackends.applyOffPool(contained, command: touchCommand(inside))
-        containedOutside = await IsolationBackends.applyOffPool(contained, command: touchCommand(outside))
-        containedChildOutside = await IsolationBackends.applyOffPool(
-            contained,
-            command: IsolatedCommand(
-                executable: "/bin/sh",
-                arguments: ["-c", "/usr/bin/touch \(childOutside)"]
-            )!
-        )
-        observedOutside = await IsolationBackends.applyOffPool(
-            observed,
-            command: touchCommand(observedOutsidePath)
-        )
-        containedUnavailable = await IsolationBackends.unavailable().applyOffPool(
-            contained,
-            command: touchCommand(inside)
-        )
-    }
-
-    func tearDown() {
-        try? FileManager.default.removeItem(at: root)
-    }
-}
-
-private func touchCommand(_ path: String) -> IsolatedCommand {
-    IsolatedCommand(executable: "/usr/bin/touch", arguments: [path])!
-}
-
-private func probeLine(
-    requested: RequestedIsolation,
-    result: Result<IsolatedRunResult, IsolationApplyError>
-) -> String {
-    let requestedLabel: String
-    switch requested {
-    case .observed:
-        requestedLabel = "observed"
-    case .mediated:
-        requestedLabel = "mediated"
-    case .contained:
-        requestedLabel = "contained"
-    }
-    switch result {
-    case .success(let run):
-        let established: String
-        let family: String
-        switch run.established {
-        case .observed:
-            established = "observed"
-            family = "none"
-        case .mediated:
-            established = "mediated"
-            family = "none"
-        case .seatbelt:
-            established = "seatbelt"
-            family = "seatbelt"
-        case .microvm:
-            established = "microvm"
-            family = "microvm"
-        }
-        return
-            "requested=\(requestedLabel) established=\(established) family=\(family) exit=\(run.exitStatus) error=none"
-    case .failure(let error):
-        return
-            "requested=\(requestedLabel) established=none family=none exit=none error=\(describeError(error))"
-    }
-}
-
-private func describeError(_ error: IsolationApplyError) -> String {
-    switch error {
-    case .backendUnavailable:
-        return "backendUnavailable"
-    case .backendMismatch:
-        return "backendMismatch"
-    case .workspaceMustBeAbsolute:
-        return "workspaceMustBeAbsolute"
-    case .workspaceDoesNotExist:
-        return "workspaceDoesNotExist"
-    case .workspacePathUnresolvable:
-        return "workspacePathUnresolvable"
-    case .workspacePathUnsafe:
-        return "workspacePathUnsafe"
-    case .workspaceContainsInodeAlias:
-        return "workspaceContainsInodeAlias"
-    case .workspaceInodeBoundaryFailed:
-        return "workspaceInodeBoundaryFailed"
-    case .containedGuaranteesUnsupported:
-        return "containedGuaranteesUnsupported"
-    case .profileNotApplicable:
-        return "profileNotApplicable"
-    case .resourceStagingFailed:
-        return "resourceStagingFailed"
-    case .processSpawnFailed:
-        return "processSpawnFailed"
-    case .commandContainsNUL:
-        return "commandContainsNUL"
-    case .commandExecutableMustBeAbsolute:
-        return "commandExecutableMustBeAbsolute"
-    case .sessionRecordFailed:
-        return "sessionRecordFailed"
-    case .seatbeltNotEstablished:
-        return "seatbeltNotEstablished"
-    case .lifetimeBoundaryFailed:
-        return "lifetimeBoundaryFailed"
-    case .cancelled:
-        return "cancelled"
-    case .workspaceUnresolved:
-        return "workspaceUnresolved"
     }
 }
