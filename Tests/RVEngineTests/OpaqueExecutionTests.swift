@@ -24,6 +24,13 @@ struct OpaqueExecutionTests {
         check(false, ["ls", "if true; then ls; fi", "bash x.sh", "ssh host ls", "timeout 5 ls"])
     }
 
+    @Test("a backslash before a Windows line ending continues no line")
+    func windowsLineEndings() {
+        // Bash quotes the CR and ends the command at the newline.
+        check(true, ["ls \\\r\n$X", "ls \\\n; $X"])
+        check(false, ["ls \\\n$X", "ls \\\r\nls"])
+    }
+
     @Test("a shell fed by a pipe or a redirect")
     func fedShells() {
         check(true, [
