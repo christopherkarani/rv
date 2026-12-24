@@ -39,7 +39,7 @@ enum HooksLayout: Equatable, Sendable {
 /// boundary as `JSONValue`.
 struct HostWiringDescriptor: Sendable {
     var layout: HooksLayout
-    /// Nested/grouped insert matchers, in append order (Claude 4, Codex 1, Antigravity 5). Unused for flat.
+    /// Nested/grouped insert matchers, in append order. Unused for flat.
     var matchers: [String]
     /// Required hook `type` value; nil skips the check (flat layouts).
     var hookType: String?
@@ -88,8 +88,7 @@ enum HostHooksMergeEngine {
     ) throws -> (data: Data, wrote: Bool) {
         let root = try parseRoot(existingData)
         try willMerge?(root)
-        var next = stripFingerprinted(from: root, descriptor: descriptor)
-        next = insertEntries(into: next, descriptor: descriptor, context: context)
+        let next = writeEntries(into: root, descriptor: descriptor, context: context)
         let data = SharedConfigJSON.encode(next, preservingLayoutOf: existingData)
         return (data, existingData != data)
     }
@@ -286,52 +285,43 @@ enum HostHooksMergeEngine {
         return nextEntries
     }
 
-    static func insertEntries(
+    /// `root` with rv's current hooks in it, whatever rv's were before.
+    private static func writeEntries(
         into root: [String: JSONValue],
         descriptor: HostWiringDescriptor,
         context: HookCommandContext
     ) -> [String: JSONValue] {
+        func placed(_ matchers: [String?], in list: JSONValue?) -> JSONValue {
+            let groups = matchers.map { matcher in
+                let hooks = JSONValue.array([hookValue(descriptor.buildEntry(context, matcher))])
+                guard let matcher else { return JSONValue.object(["hooks": hooks]) }
+                return .object(["matcher": .string(matcher), "hooks": hooks])
+            }
+            return .array(placing(groups, in: list?.asArray ?? [], descriptor: descriptor))
+        }
         switch descriptor.layout {
         case .nested(let hooksRootKey, let listKey):
             var next = root
             var hooksRoot = next[hooksRootKey]?.asObject ?? [:]
-            var list = hooksRoot[listKey]?.asArray ?? []
-            for matcher in descriptor.matchers {
-                list.append(.object([
-                    "matcher": .string(matcher),
-                    "hooks": .array([hookValue(descriptor.buildEntry(context, matcher))]),
-                ]))
-            }
-            hooksRoot[listKey] = .array(list)
+            hooksRoot[listKey] = placed(descriptor.matchers, in: hooksRoot[listKey])
             // A session-start value that is not a list belongs to someone
             // else (or is broken): leave it as it is rather than replace it.
             if let sessionKey = descriptor.sessionStartListKey,
                hooksRoot[sessionKey] == nil || hooksRoot[sessionKey]?.asArray != nil
             {
-                var sessionList = hooksRoot[sessionKey]?.asArray ?? []
-                sessionList.append(.object([
-                    "hooks": .array([hookValue(descriptor.buildEntry(context, nil))]),
-                ]))
-                hooksRoot[sessionKey] = .array(sessionList)
+                hooksRoot[sessionKey] = placed([nil], in: hooksRoot[sessionKey])
             }
             next[hooksRootKey] = .object(hooksRoot)
             return next
         case .grouped(let hookName, let listKey):
             var next = root
             var group = next[hookName]?.asObject ?? [:]
-            var list = group[listKey]?.asArray ?? []
-            for matcher in descriptor.matchers {
-                list.append(.object([
-                    "matcher": .string(matcher),
-                    "hooks": .array([hookValue(descriptor.buildEntry(context, matcher))]),
-                ]))
-            }
             group["enabled"] = .bool(true)
-            group[listKey] = .array(list)
+            group[listKey] = placed(descriptor.matchers, in: group[listKey])
             next[hookName] = .object(group)
             return next
         case .flat(let hooksRootKey, let listKeys, let versionKey, let schemaVersion):
-            var next = root
+            var next = stripFingerprinted(from: root, descriptor: descriptor)
             var hooksRoot = next[hooksRootKey]?.asObject ?? [:]
             for key in listKeys {
                 var list = hooksRoot[key]?.asArray ?? []
@@ -344,6 +334,33 @@ enum HostHooksMergeEngine {
             }
             return next
         }
+    }
+
+    /// `list` with each of `groups` where rv's group for that matcher
+    /// already stood, and the ones that are new at the end. Codex ties a
+    /// person's trust in a hook to its place in the list, so rv moves
+    /// neither its own groups nor another tool's.
+    private static func placing(
+        _ groups: [JSONValue], in list: [JSONValue], descriptor: HostWiringDescriptor
+    ) -> [JSONValue] {
+        var missing = groups
+        var next: [JSONValue] = []
+        for entry in list {
+            guard var object = entry.asObject, let hooks = object["hooks"]?.asArray,
+                  hooks.contains(where: { isFingerprintedHook($0, descriptor: descriptor) })
+            else {
+                next.append(entry)
+                continue
+            }
+            let others = hooks.filter { isFingerprintedHook($0, descriptor: descriptor) == false }
+            if others.isEmpty == false {
+                object["hooks"] = .array(others)
+                next.append(.object(object))
+            } else if let index = missing.firstIndex(where: { $0["matcher"] == object["matcher"] }) {
+                next.append(missing.remove(at: index))
+            }
+        }
+        return next + missing
     }
 
     /// Serializes one typed entry to its historical JSON shape.

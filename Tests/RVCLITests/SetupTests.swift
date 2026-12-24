@@ -305,15 +305,16 @@ private func fixtureLoginHome() throws -> URL {
         )
         let hooksRoot = try #require(settings["hooks"] as? [String: Any])
         let pre = try #require(hooksRoot["PreToolUse"] as? [[String: Any]])
-        #expect(pre.count == 2)
+        #expect(pre.compactMap { $0["matcher"] as? String } == ["Bash", "Bash", "apply_patch"])
         let foreignHooks = try #require(pre[0]["hooks"] as? [[String: Any]])
         #expect(foreignHooks[0]["command"] as? String == "other-guard evaluate")
-        let rvHooks = try #require(pre[1]["hooks"] as? [[String: Any]])
-        #expect(rvHooks[0]["type"] as? String == "command")
-        #expect(rvHooks[0]["command"] as? String == "\(adapterLauncher)/usr/bin/python3 -I -S \(layout.codexHook)")
-        #expect(rvHooks[0]["timeout"] as? Int == 18)
-        #expect(rvHooks[0]["statusMessage"] as? String == "RV")
-        #expect(pre[1]["matcher"] as? String == "Bash")
+        for group in pre.dropFirst() {
+            let rvHooks = try #require(group["hooks"] as? [[String: Any]])
+            #expect(rvHooks[0]["type"] as? String == "command")
+            #expect(rvHooks[0]["command"] as? String == "\(adapterLauncher)/usr/bin/python3 -I -S \(layout.codexHook)")
+            #expect(rvHooks[0]["timeout"] as? Int == 18)
+            #expect(rvHooks[0]["statusMessage"] as? String == "RV")
+        }
 
         let uninstall = SetupRun.uninstall(env(home: home, launchctl: launchctl))
         #expect(uninstall.exitCode == 0)

@@ -47,9 +47,13 @@ enum HostModeRun {
         /// An agent's block: when it ends (ISO 8601) and the mode then.
         var until: String? = nil
         var then: String? = nil
+        /// What makes the agent ask rv, when its own settings keep rv's hook
+        /// from running.
+        var notAsking: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case host, mode, schema, then, until, wiring
+            case notAsking = "not_asking"
         }
     }
 
@@ -275,12 +279,21 @@ enum HostModeRun {
                 try applyWiring(from: wiredFrom, to: mode, host: host, env: env)
             }
             let wiring = try SetupRun.inspectInstallations(layout: OwnedPaths(home: env.home), env: env)
-                .state(for: host).rawValue
+                .state(for: host)
+            // Wired just now: the agent's own settings may still keep rv out.
+            var off: HookOff?
+            if wiredFrom == .off, mode != .off, wiring == .wired,
+               case .off(let why)? = SetupRun.settleHookUse(wired: [host], occupied: [], env: env)[host] {
+                off = why
+            }
             if json {
-                let document = ModeDocument(host: host.rawValue, mode: mode.rawValue, wiring: wiring)
+                let document = ModeDocument(
+                    host: host.rawValue, mode: mode.rawValue, wiring: wiring.rawValue,
+                    notAsking: off.map { HookOffWords.fix(host, $0) })
                 return SetupOutcome(stdout: try RobotJSON.encode(document) + "\n", exitCode: 0)
             }
-            return SetupOutcome(stdout: "\(host.rawValue)  \(mode.rawValue)  \(wiring)\n", exitCode: 0)
+            let todo = off.map { "  \(HookOffWords.closingLine(host, $0))\n" } ?? ""
+            return SetupOutcome(stdout: "\(host.rawValue)  \(mode.rawValue)  \(wiring.rawValue)\n" + todo, exitCode: 0)
         } catch let error as SetupError {
             return failure(error, command: .hostMode)
         } catch OwnerConfigWriteError.unreadable {

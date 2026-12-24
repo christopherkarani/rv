@@ -210,6 +210,13 @@ public enum HardStopScan {
     /// `storage.*`, `platform.*`), which are off by default and which a
     /// program rv cannot read never meets.
     private static let remoteChecks: [Check] = [
+        // `rsync --delete` empties a folder, its `.git` included. Written as
+        // a list in a program, or fed its folder by `xargs`, too. Beside
+        // something that runs it: a script's text a program writes is none.
+        Check(
+            "deletes files",
+            #"\brsync\b(?![^\n;&|]*\s(?:-[A-Za-z]*n[A-Za-z]*|--dry-run|--list-only)(?![\w-]))[^\n;&|]*\s--del(?:ete[\w-]*)?(?![\w-])"#,
+            with: #"\bxargs\b|\bparallel\b|\(\s*\)\s*\{|\bfunction\s|subprocess|os\.system|popen|child_process|exec|\bsystem\b|\beval\b|\bsource\s|\$[({\w]"#),
         Check(
             "destroys infrastructure",
             #"\b(?:terraform|tofu|terragrunt|atmos|pulumi|cdk|cdktf|sst|serverless|helmfile|vagrant)\b[^\n;&|]*\b(?:destroy|taint|force-unlock|state\s+(?:rm|mv|delete)|workspace\s+delete|stack\s+rm|(?:apply|up)\b[^\n;&|]*\s(?:--?auto-approve|-y|--yes))\b"#),

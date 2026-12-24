@@ -109,7 +109,7 @@ package struct LocalHookDecider: Sendable {
     }
 
     /// The local verdict for one hook call. A final verdict's writes (judge
-    /// log, audit and denial rows, exemption audit) are done before it
+    /// log, audit and denial rows, exemption audit, undo copies) are done before it
     /// returns, exactly as rvd does them before it replies; an escalation
     /// writes nothing, so rvd's own evaluation writes each row once.
     /// `started` is when this process started work: every write ends by
@@ -139,7 +139,7 @@ package struct LocalHookDecider: Sendable {
             return .final(Self.reply(codec.encodeAllow()))
         case .sessionStart:
             return .escalate(.houseRules)
-        case .request:
+        case .request, .requests:
             break
         }
         let built = session()
@@ -229,6 +229,7 @@ package struct LocalHookDecider: Sendable {
         // as an agent's in `rv log` (20 Dec: 219 such rows); it stays out.
         let observedProof = HookProofGate.quiet && live.decisionRow?.wouldBe?.verdict == .denied
         if let row = live.decisionRow, hidden == false, observedProof == false { logDecision(row, deadline: deadline) }
+        UndoHookPoint.keepInTime(live.effects, home: home, deadline: deadline)
         return live.outcome
     }
 
@@ -271,16 +272,16 @@ package struct LocalHookDecider: Sendable {
         asker: LocalJudgeAsker
     ) async -> Run {
         let probe = LocalHookProbe(asker: asker)
+        // As in rvd: one id for the call, shared by the ledger row
+        // `performBounded` writes and the decision-log row of the tap.
+        let (tap, call) = (HookDecisionTap(), DecisionCall())
         let gated = GatedEvaluate(session, judge: probe)
         let home = self.home
         let ledger = LedgerHost.hook(host)
         // The shell stop's inputs, kept for its safer-command vet.
         let shellInputs = Locked<EvaluationInputs?>(nil)
         let world = HookEvaluateWorld(
-            // One id per call, minted before evaluation: the ledger row
-            // `performBounded` writes and the decision-log row share it.
             evaluate: { command, cwd in
-              await DecisionCall.$current.withValue(DecisionCall()) {
                 let inputs = EvaluationInputs.gather(
                     home: home, cwd: cwd, environment: environment, host: ledger)
                 probe.recordGuardMode(inputs.guardMode)
@@ -304,14 +305,9 @@ package struct LocalHookDecider: Sendable {
                     inputs: inputs
                 )
                 probe.record(.shell(decided.result, cwd: cwd), effects: decided.effects)
-                probe.recordDecisionRow(DecisionLogRecorder.shellRecord(
-                    decided.result, command: command, cwd: cwd, host: ledger, home: home, at: now, timedOut: false,
-                    session: DecisionLogRecorder.currentSession))
                 return decided.result
-              }
             },
             evaluateFile: { action, cwd in
-              DecisionCall.$current.withValue(DecisionCall()) {
                 let mode = JudgeRuntime.effectiveGuardMode(
                     home: home, host: ledger, environment: environment,
                     config: GuardConfig.read(home: home))
@@ -319,11 +315,7 @@ package struct LocalHookDecider: Sendable {
                 let decided = gated.decideFile(
                     action, home: home, cwd: cwd, host: ledger, now: now, guardMode: mode)
                 probe.record(.file(decided.result), effects: decided.effects)
-                probe.recordDecisionRow(DecisionLogRecorder.fileRecord(
-                    decided.result, action: action, cwd: cwd, host: ledger, home: home, at: now, timedOut: false,
-                    session: DecisionLogRecorder.currentSession))
                 return decided.result
-              }
             },
             mintOnDeny: { _, _ in
                 probe.escalate(.ask)
@@ -345,11 +337,14 @@ package struct LocalHookDecider: Sendable {
                     safer, cwd: cwd, home: home, now: now, inputs: shellInputs.withLock { $0 })
             }
         )
-        let wire = await hookWire(host: host, stdin: stdin, world: world)
+        let wire = await DecisionCall.$current.withValue(call) {
+            await hookWire(host: host, stdin: stdin, world: tap.tapping(world, host: host, clock: { now }))
+        }
         let classified = probe.classify(Self.reply(wire))
         return Run(
             outcome: classified.outcome, effects: classified.effects, guardMode: probe.guardMode,
-            analytics: probe.analyticsDecision, decisionRow: probe.decisionRow)
+            analytics: probe.analyticsDecision,
+            decisionRow: tap.capture.map { DecisionLogRecorder.row(for: $0, timedOut: false, call: call, home: home) })
     }
 
     /// The reply rvd builds from a wire (`HookDoor`).
@@ -372,7 +367,18 @@ private final class LocalHookProbe: JudgePort, Sendable {
         var guardMode: GuardMode?
         var door: Door?
         var effects: [GatedEffect] = []
-        var decisionRow: DecisionRecord?
+
+        /// One evaluation per hook call, or one for each file of a patch up
+        /// to the first that stops. Anything else is not rvd's door.
+        mutating func pass(_ next: Door, effects more: [GatedEffect]) {
+            switch (door, next) {
+            case (nil, _): break
+            case (.file(let last)?, .file) where last.decision == .allow: break
+            case (.file?, _), (.shell?, _): escalation = escalation ?? .unexpected
+            }
+            door = next
+            effects += more
+        }
     }
 
     private let state = Locked(State())
@@ -408,22 +414,8 @@ private final class LocalHookProbe: JudgePort, Sendable {
         }
     }
 
-    /// The decision-log row for the one evaluation this pass ran.
-    func recordDecisionRow(_ row: DecisionRecord) {
-        state.withLock { $0.decisionRow = row }
-    }
-
-    var decisionRow: DecisionRecord? {
-        state.withLock { $0.decisionRow }
-    }
-
     func record(_ door: Door, effects: [GatedEffect]) {
-        state.withLock { state in
-            // One evaluation per hook call; a second is not rvd's door.
-            if state.door != nil { state.escalation = state.escalation ?? .unexpected }
-            state.door = door
-            state.effects = effects
-        }
+        state.withLock { $0.pass(door, effects: effects) }
     }
 
     /// The judge would run. A well-formed verdict from the pool is read

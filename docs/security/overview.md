@@ -110,10 +110,10 @@ The code states its assumptions in several places. Taken together:
   lives in `~/.config/rv` **[C6]**. Owner authentication stops an agent
   from loosening rv *through `rv`*; the CLI, not `rvd`, performs the change
   after approval, and the files remain the user's to write **[C7]**. The
-  hook guard refuses an agent's file-tool writes to rv's wiring files, and
-  its file-tool reads and writes of `~/.config/rv` through the secret-path
-  catalog **[C8]**, but that is a check on the agent's tool calls, not an
-  OS permission.
+  hook guard refuses an agent's writes to rv's wiring files, by a file tool
+  or a shell command, and its file-tool reads and writes of `~/.config/rv`
+  through the secret-path catalog **[C8] [C206]**, but that is a check on
+  the agent's tool calls, not an OS permission.
 - **Root is not defended against.** `rv doctor` warns against running
   agents as root, and the Linux MCP sandbox page against running
   `rv mcp serve` as root **[C9]**.
@@ -240,7 +240,13 @@ stopping or asking.
   `core.secrets` deny, and an `rv` command that weakens rv (uninstall,
   `packs disable`, `allowlist add`, allow-once, `policy apply`,
   `mcp approve`, secrets writes, `host mode` other than block, …) becomes
-  indeterminate **[C37]**. Observe mode keeps self-protection, the
+  indeterminate **[C37]**. A command that may write over, take away or lock
+  a file that starts rv's hook or `rvd` becomes a pinned deny: one that
+  names it, fills a folder around it, or hands it to a program rv has no
+  parser for **[C206]**. A command that prints files from a folder without
+  naming them (`grep -r`, `find | xargs cat`) becomes the same pinned
+  `core.secrets` deny when a line it would print holds a secret of a known
+  secret file there **[C209]**. Observe mode keeps self-protection, the
   rv-config and Secret Service rules and the wiring guard enforced; other
   secret-path denies are only recorded there **[C53]**.
 - Then the package-script gate, the judge, and the policy gate run in that
@@ -284,9 +290,11 @@ stopping or asking.
   A judge bundle dir that is not there at all gives packs-only evaluation
   plus a note, not a fail-closed answer **[C50]**; one that is there but
   fails to load (partial, corrupt, uncheckable) is review.
-- Rebase recovery is enabled by the existence of a `rebase-merge` or
-  `rebase-apply` directory in the git directory **[C51]**, and lifts the
-  working-tree-discard rule **[C52]**.
+- In the middle of a rebase or a `git am`, the working-tree-discard rule
+  lets go **[C52]**, and only once rv has a copy of the unsaved work the
+  command throws away. The proof is the commit ids git itself writes into
+  `rebase-merge` or `rebase-apply` before it touches a file **[C51]**; the
+  folder alone, which any command could make, proves nothing.
 - Observe mode lets denied calls run (they are recorded as observed),
   except rv's own floor: self-protection, rv's config directory, rv's
   Linux Secret Service rule and rv's wiring files, and, in observe only,
@@ -319,7 +327,9 @@ configuration files.
 
 **How.** The file door checks the target path against the secret-path
 catalog; an empty path or a catalog hit is a pinned `core.secrets` deny
-**[C54]**. The catalog includes `.env` variants, `.npmrc`, `.pypirc`,
+**[C54]**. A patch that changes several files is judged file by file, sent
+to the agent's patch tool or typed in its shell (`cd src && apply_patch
+<<'X'`) **[C207]**. The catalog includes `.env` variants, `.npmrc`, `.pypirc`,
 `.netrc`, `.git-credentials`, private key names, and under home `.ssh`,
 `.aws`, `.config/gcloud`, `.kube/config`, `.docker/config.json`, `.azure`,
 `.gnupg`, keychains and keyrings, `.password-store`, `.config/gh`,
@@ -328,14 +338,22 @@ and to host MCP configs are denied separately **[C8]**.
 
 **Does not stop.**
 
-- A search with no explicit path. Claude `Grep`/`Glob` without a path and
-  without a secret-named glob is not graded, and can match inside
-  non-ignored secret files in the working directory **[C56]**.
-- Secret contents reached by any route other than the named path (a copy,
-  a symlink the agent made elsewhere and the catalog does not resolve, an
-  allowed command that prints the file). rv does not read file contents.
-- File-tool coverage for hosts other than Claude Code was not read for
-  this document (not verified).
+- A search that answers with names only (`Glob`, `Grep` for files), with no
+  path and no secret-named glob **[C56]**. One that answers with lines is
+  judged as the `rg` it runs: where it would print a secret from a known
+  secret file, it stops **[C209]**.
+- Secret contents reached by any route other than the named path or a list
+  of files rv can follow (a copy, a symlink the agent made elsewhere and the
+  catalog does not resolve, a program rv does not know that opens the file).
+- What an agent types into a program that is already running. Codex,
+  Hermes and OpenClaw have a tool for that, and no hook sees it. rv stops
+  the command that opens a shell to type into (`bash`, `sudo -i`, `ssh
+  host`; `builtin.action:waiting-shell`) **[C208]**, and looks for no other
+  program that takes commands (`python3`, `vim`, `tmux`).
+- Tools rv does not know the name of. Which tools each agent has was read
+  from, and tried on, Codex 0.180.0, Hermes 0.19.0 and OpenClaw 2026.12.18.
+  Muse has not been checked: rv has only seen its shell and its file reads,
+  and takes the usual names for the rest.
 
 ### 3.3 Owner authentication and allow-once
 
@@ -917,8 +935,9 @@ commit.
    command substitution (four spellings, bare and under four wrappers), a
    glob class closed by a brace alternative, and a nameref whose target is
    an expansion **[C202]**.
-7. Rebase recovery is enabled by the presence of a rebase directory and
-   lifts the working-tree-discard rule **[C51] [C52]**.
+7. The proof of a rebase is files in the git directory **[C51]**. A program
+   rv cannot read could write all of them and lift the working-tree-discard
+   rule **[C52]**; the unsaved work is still copied first.
 8. Observe mode allows denied calls (except rv's own floor), and allows
    calls unchecked while `rvd` is absent before it first ran or during an
    announced restart. The agent runs as the same user, so one opaque
@@ -927,7 +946,8 @@ commit.
    on, rv stops nothing and protects nothing.
 9. A missing judge bundle dir degrades to packs-only **[C50]** (a broken
    one goes to review).
-10. Searches without a path can match inside secret files **[C56]**.
+10. Archives written to the screen and programs rv does not know can print
+    a secret file nobody named **[C209]**.
 11. On Linux the owner-check lockout is in `rvd`'s memory **[C68]**.
 
 **Secrets**
@@ -1039,12 +1059,12 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C48 | Sources/RVHooks/HookDispatch.swift:72-73; Sources/RVHooks/HookDecode.swift:13 |
 | C49 | Sources/RVHooks/ClaudeHostCodec.swift:10-11; Sources/RVHooks/ClaudeHostCodec.swift:61 |
 | C50 | Sources/RVService/JudgeGate.swift:412-423; Sources/RVService/JudgeGate.swift:584-585 |
-| C51 | Sources/RVService/GitRebaseProbe.swift:6-16 |
-| C52 | Sources/RVPolicy/RebaseRecovery.swift:20-30; Sources/RVPolicy/PolicyGate.swift:49-50 |
+| C51 | Sources/RVService/GitRebaseProbe.swift:7-41 |
+| C52 | Sources/RVPolicy/RebaseRecovery.swift:20-30; Sources/RVPolicy/PolicyGate.swift:51-53 |
 | C53 | Sources/RVService/ObserveFloor.swift:5-26; Sources/RVService/ObserveFloor.swift:68-116; Sources/RVService/ObserveFloor.swift:122-132; Sources/RVService/ObserveFloor.swift:159-220; Sources/RVService/ObserveFloor.swift:237-280; Sources/RVService/ObserveReadProof.swift:3-32; Sources/RVEngine/OpaqueExecution.swift:3-32; Sources/RVEngine/OpaqueExecution+Programs.swift:219-315; Sources/RVEngine/OpaqueExecution+Input.swift:4-16; Sources/RVEngine/OpaqueExecution+Scan.swift:3-80; Sources/RVEngine/OpaqueExecution+Lexer.swift:3-12; Sources/RVEngine/OpaqueExecution+Lexer.swift:77-82; Sources/RVService/GatedEvaluate.swift:710-719 |
 | C54 | Sources/RVEngine/FileToolEvaluate.swift:10-33 |
 | C55 | Sources/RVDomain/SecretPathCatalog.swift:93-127 |
-| C56 | Sources/RVHooks/ClaudeSearchTarget.swift:7-10 |
+| C56 | Sources/RVHooks/ClaudeSearchTarget.swift (`searchRead`) |
 | C57 | Sources/RVPolicy/AllowOnceStore.swift:635-644 |
 | C58 | Sources/RVPolicy/AllowOnceStore.swift:172-190; Sources/RVPolicy/AllowOnceStore.swift:223-231 |
 | C59 | Sources/RVDomain/HookAuthorization.swift:85-90; Sources/RVService/GatedEvaluate.swift:914-917 |
@@ -1196,3 +1216,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C203 | CHANGELOG.md:133; Sources/RVService/GatedEvaluate.swift:805-806 |
 | C204 | Sources/RVMCP/MCPGatewayRuntime.swift:80-96; Sources/RVCLI/Commands/MCPCommand.swift:1203-1218 |
 | C205 | Sources/RVHistory/AuditLog.swift:111; Sources/RVHistory/AuditLedger.swift:25-26 |
+| C206 | Sources/RVEngine/WiringWrites.swift:4-24; Sources/RVEngine/ApplySemantics.swift:50-83; Tests/RVEngineTests/WiringWritesTests.swift |
+| C207 | Sources/RVDomain/FileToolAction.swift (`patched(by:)`); Sources/RVEngine/TypedPatch.swift; Sources/RVService/GatedEvaluate+Files.swift; Tests/RVServiceTests/TypedPatchTests.swift |
+| C208 | Sources/RVEngine/WaitingShell.swift; Sources/RVDomain/HookHost.swift (`typesIntoPrograms`); Sources/RVService/WaitingShellStop.swift; Tests/RVServiceTests/WaitingShellStopTests.swift |
+| C209 | Sources/RVEngine/FolderReads/FolderReads.swift; Sources/RVService/SecretFolderStop.swift; Sources/RVService/SecretFolderLook.swift; Sources/RVHooks/SearchToolCall.swift; Tests/RVServiceTests/SecretFolderStopTests.swift |

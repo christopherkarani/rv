@@ -1,5 +1,5 @@
 import Testing
-@testable import RVIsolation
+@testable import RVDomain
 
 @Suite("Gitignore rules")
 struct GitignoreRulesTests {

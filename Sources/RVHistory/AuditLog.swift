@@ -24,7 +24,9 @@ public enum AuditLog {
     public static let defaultLockTimeout: Duration = .seconds(2)
 
     /// Each line's `prev` is the SHA-256 of the line before it (see `AuditChain`).
-    /// A torn last line is closed with a newline first, so it stays one bad line.
+    /// False means nothing was added: a line the disk has no room for is
+    /// taken back. One a crash cut short is closed with a newline first, so
+    /// the chain goes on after it.
     ///
     /// `lockTimeout` bounds the wait for the in-process and cross-process
     /// locks together (non-blocking retries), on the monotonic clock, from
@@ -192,8 +194,30 @@ public enum AuditLog {
         if tail.isTorn { data.append(UInt8(ascii: "\n")) }
         data.append(encoded)
         data.append(UInt8(ascii: "\n"))
-        guard writeAll(fd, data) else { return false }
-        return sync(fd)
+        return writeWhole(fd, data)
+    }
+
+    /// Adds `data` at the end and syncs it, or takes back what landed: a
+    /// disk that fills up in the middle of a line leaves the log as it was.
+    /// `write` is a seam for tests.
+    static func writeWhole(_ fd: Int32, _ data: Data, write: (Int32, Data) -> Int = systemWrite) -> Bool {
+        var before = stat()
+        guard fstat(fd, &before) == 0 else { return false }
+        if writeAll(fd, data, write: write), sync(fd) { return true }
+        // Best effort: what stays is a line cut short, which the next
+        // append closes.
+        _ = ftruncate(fd, before.st_size)
+        return false
+    }
+
+    private static func systemWrite(_ fd: Int32, _ data: Data) -> Int {
+        data.withUnsafeBytes { raw in
+            #if canImport(Darwin)
+            Darwin.write(fd, raw.baseAddress, raw.count)
+            #else
+            Glibc.write(fd, raw.baseAddress, raw.count)
+            #endif
+        }
     }
 
     /// The encoded line with every display hazard (ESC, bidi controls, tag
@@ -337,18 +361,15 @@ public enum AuditLog {
         return false
     }
 
-    private static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
-        data.withUnsafeBytes { raw -> Bool in
-            guard let base = raw.baseAddress else { return false }
-            var written = 0
-            while written < raw.count {
-                let n = write(fd, base + written, raw.count - written)
-                if n < 0, errno == EINTR { continue }
-                guard n > 0 else { return false }
-                written += n
-            }
-            return true
+    private static func writeAll(_ fd: Int32, _ data: Data, write: (Int32, Data) -> Int) -> Bool {
+        var rest = data
+        while rest.isEmpty == false {
+            let n = write(fd, rest)
+            if n < 0, errno == EINTR { continue }
+            guard n > 0 else { return false }
+            rest = rest.dropFirst(n)
         }
+        return true
     }
 
     private static func sync(_ fd: Int32) -> Bool {

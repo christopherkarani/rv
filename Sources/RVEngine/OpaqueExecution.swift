@@ -230,10 +230,37 @@ enum OpaqueExecution {
     private static func shellRunsOpaque(_ rawArguments: [ShellPipeline.Token], _ context: Context, state: inout ScanState) -> Bool {
         // A startup file the line may name (`BASH_ENV`, `ENV`) runs first.
         if state.setsShellStartup || feedsOpaqueInput(rawArguments) { return true }
-        let arguments = droppingRedirects(rawArguments)
+        switch shellProgram(droppingRedirects(rawArguments)) {
+        case .text(let payload):
+            return payload.map { payloadRunsOpaque($0, context, state: &state) } ?? false
+        case .file(let operand):
+            switch scriptOperand(operand, context) {
+            case .opaque: return true
+            case .fileOnly: return false
+            case .readsStdin: break
+            }
+        case .stdin:
+            break
+        }
+        // The program is stdin: readable only when fed literal text, which
+        // is then read like the line itself.
+        let fed = context.stdin()
+        guard fed.literal else { return true }
+        return fed.texts.contains { literalProgramRunsOpaque($0, context, state: &state) }
+    }
+
+    /// Where a shell gets its commands.
+    enum ShellProgram {
+        /// `-c 'ls'`; nil when nothing follows the option.
+        case text(ShellPipeline.Token?)
+        case file(ShellPipeline.Token)
+        case stdin
+    }
+
+    /// Read from a shell's words, its redirects left out.
+    static func shellProgram(_ arguments: [ShellPipeline.Token]) -> ShellProgram {
         var index = 0
-        var command = false
-        var stdin = false
+        var (hasText, readsStdin) = (false, false)
         while index < arguments.count {
             let text = arguments[index].lexeme
             if text == "--" { index += 1; break }
@@ -243,37 +270,24 @@ enum OpaqueExecution {
             if text == "-o" || text == "+o" || text == "-O" || text == "+O" { index += 2; continue }
             // fish: `--command`/`-C`/`--init-command` take the script.
             if text == "--command" || text == "--init-command" || text == "-C" {
-                command = true
+                hasText = true
                 index += 1
                 break
             }
             if text.hasPrefix("--command=") || text.hasPrefix("--init-command=") {
-                let payload = ShellPipeline.Token(lexeme: String(text.drop(while: { $0 != "=" }).dropFirst()), wasQuoted: true)
-                return payloadRunsOpaque(payload, context, state: &state)
+                return .text(ShellPipeline.Token(
+                    lexeme: String(text.drop(while: { $0 != "=" }).dropFirst()), wasQuoted: true))
             }
             if text.hasPrefix("--") == false {
-                if text.contains("c") { command = true }
-                if text.contains("s") { stdin = true }
+                if text.contains("c") { hasText = true }
+                if text.contains("s") { readsStdin = true }
             }
             index += 1
         }
-        if command {
-            guard index < arguments.count else { return false }
-            return payloadRunsOpaque(arguments[index], context, state: &state)
-        }
-        let operand = index < arguments.count && stdin == false ? arguments[index] : nil
-        if let operand {
-            switch scriptOperand(operand, context) {
-            case .opaque: return true
-            case .fileOnly: return false
-            case .readsStdin: break
-            }
-        }
-        // The program is stdin: readable only when fed literal text, which
-        // is then read like the line itself.
-        let fed = context.stdin()
-        guard fed.literal else { return true }
-        return fed.texts.contains { literalProgramRunsOpaque($0, context, state: &state) }
+        let operand = arguments.dropFirst(index).first
+        if hasText { return .text(operand) }
+        if readsStdin == false, let operand { return .file(operand) }
+        return .stdin
     }
 
     enum ScriptOperand {
@@ -406,7 +420,8 @@ enum OpaqueExecution {
         for string in quotedStrings(code) { _ = state.record(string) }
     }
 
-    private static func quotedStrings(_ code: String) -> [String] {
+    /// The text between quotes in `code`, any of the three marks.
+    static func quotedStrings(_ code: String) -> [String] {
         var strings: [String] = []
         var quote: Unicode.Scalar?
         var current = String.UnicodeScalarView()

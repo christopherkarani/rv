@@ -112,7 +112,7 @@ func gitWords(_ text: String, dropRedirects: Bool = true) -> [String] {
     return words
 }
 
-private func parseGitInvocation(
+func parseGitInvocation(
     _ words: [String],
     context: GitAnalysisContext,
     dropPlumbing: Bool
@@ -158,34 +158,33 @@ private func parseGitInvocation(
         }
         return .pushUnparsed(args: args)
     }
-    for token in tokens {
-        if isDynamicToken(token) { return nil }
-    }
+    let action = parseGitAction(subcommand, argv)
+    // A forced switch throws away every change, whatever branch its
+    // variable names.
+    if case .switchBranch(_, force: true) = action { return action }
+    // Any other variable may hold any word (`git reset $R`). One before the
+    // subcommand only says where git runs (`git -C "$DIR" reset --hard`).
+    return tokens[index...].contains(where: isDynamicToken) ? nil : action
+}
+
+private func parseGitAction(_ subcommand: String, _ argv: Argv) -> GitAction? {
     switch subcommand {
-    case "checkout":
-        return parseCheckout(argv)
-    case "switch":
-        return parseSwitch(argv)
-    case "restore":
-        return parseRestore(argv)
-    case "reset":
-        return parseReset(argv)
-    case "clean":
-        return parseClean(argv)
-    case "branch":
-        return parseBranch(argv)
-    case "tag":
-        return parseTag(argv)
-    case "stash":
-        return parseStash(argv)
-    case "rebase":
-        return parseRebase(argv)
-    default:
-        return nil
+    case "checkout": parseCheckout(argv)
+    case "switch": parseSwitch(argv)
+    case "restore": parseRestore(argv)
+    case "reset": parseReset(argv)
+    case "clean": parseClean(argv)
+    case "branch": parseBranch(argv)
+    case "tag": parseTag(argv)
+    case "stash": parseStash(argv)
+    case "rebase": parseRebase(argv)
+    default: nil
     }
 }
 
-private func consumeGitGlobal(_ tokens: [String], at index: Int) -> Int? {
+/// The index after the global option at `index` and its value, or nil when
+/// rv doesn't know the option.
+func consumeGitGlobal(_ tokens: [String], at index: Int) -> Int? {
     let token = tokens[index]
     if gitGlobalFlags.contains(token) {
         return index + 1

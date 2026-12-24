@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 import RVIsolationCore
 
 /// Bounds on one `rv workspace upload` or `download`.

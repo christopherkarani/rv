@@ -89,6 +89,8 @@ Seatbelt, the macOS guest and the Linux guest (through read-only mounts) all sto
 
 **Stop (command)** — why a command ended without doing its work: what, why, what to type next, its reason (failed, usage, needs the owner) and the exit code. It is printed in one place, as prose for a person and as one JSON line for an agent. `Stop`.
 
+**Command table** — every command rv runs, one row each, with its **power**: what running it may do to rv itself (runs an agent, reads, tightens, asks the owner itself, loosens, or its words decide). A row with no power does not compile. The self-protection guard reads the table for a typed command and for one in a script; tests hold the parser, the help pages and the command shapes to it. `CommandLeaf`, `CommandLeaf.Power`.
+
 **Usage row** — one `rv …` line on a help page, declared in the command it describes, beside its parser properties. Tests parse every row with the real parser and check that a command's rows name every option it has. `CommandUsage`, `UsageRows`.
 
 **Front door** — `rv --help`: the box sentence, the five everyday words (`rv claude|codex|agy`, bare `rv`, `rv undo`, `rv why`, `rv keys`) and the ten commands one door down. Every other command still runs and is listed only by `rv help all`; a hidden command is never removed or renamed, and a new name for an old one is an alias in `CommandVocabulary.Alias`. `HelpCatalog.root`, `HelpCatalog.all`.

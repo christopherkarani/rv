@@ -4,14 +4,19 @@ import Foundation
 
 /// Muse tool-name vocabulary (codec `tool_name`; no scan adapter).
 ///
-/// Strict admits only the observed lowercase `bash` (live probe
-/// 2026-10-26, `planning/muse-wire-probe-fixtures.md` P1). v1 is
-/// shell-only: file spellings such as `read_file` parse to `other`
-/// and stay foreign under both policies. Both policies agree — there
-/// is no loose-side store to diverge.
+/// Shell is the observed lowercase `bash` (live probe 2026-10-26,
+/// `planning/muse-wire-probe-fixtures.md` P1), strict and loose. Of the file
+/// tools only `read_file` was seen there. The rest are the shared
+/// `FileToolKind` aliases and `apply_patch`, taken as Muse's too: a wrong
+/// guess checks a tool Muse does not have, a missing one leaves it unchecked.
 public enum MuseToolName: Sendable, Equatable, Hashable, Codable {
     /// `bash`: strict + loose shell.
     case bash
+    /// A shared file-tool alias: strict file tool (`FileToolKind`).
+    case file(FileToolKind)
+    /// `apply_patch`: strict file tool; one call may change many files
+    /// (`FileToolAction.patched`).
+    case applyPatch
     /// Unknown spelling, carried verbatim. Never matches.
     case other(String)
 
@@ -19,8 +24,10 @@ public enum MuseToolName: Sendable, Equatable, Hashable, Codable {
         switch wireValue {
         case "bash":
             self = .bash
+        case "apply_patch":
+            self = .applyPatch
         default:
-            self = .other(wireValue)
+            self = FileToolKind(toolName: wireValue).map(Self.file) ?? .other(wireValue)
         }
     }
 
@@ -33,6 +40,10 @@ public enum MuseToolName: Sendable, Equatable, Hashable, Codable {
         switch self {
         case .bash:
             "bash"
+        case .file(let kind):
+            kind.ledgerName
+        case .applyPatch:
+            "apply_patch"
         case .other(let raw):
             raw
         }
@@ -42,6 +53,10 @@ public enum MuseToolName: Sendable, Equatable, Hashable, Codable {
         switch self {
         case .bash:
             .shell
+        case .file(let kind):
+            .file(kind)
+        case .applyPatch:
+            .file(.edit)
         case .other:
             .foreign
         }
@@ -51,7 +66,7 @@ public enum MuseToolName: Sendable, Equatable, Hashable, Codable {
         switch self {
         case .bash:
             .shell
-        case .other:
+        case .file, .applyPatch, .other:
             .foreign
         }
     }

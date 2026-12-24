@@ -24,26 +24,65 @@ public enum UndoKeeper {
     public static func keep(
         _ request: UndoRequest, in store: UndoStore, now: Date = Date(),
         git: URL? = UndoGit.locate(), clones: Bool = true, maxBytes: UInt64 = UndoLimits.maxBytes,
-        maxEntries: Int = UndoLimits.maxEntries, secrets: SecretPathCatalog = .dayOne
+        maxEntries: Int = UndoLimits.maxEntries, secrets: SecretPathCatalog = .dayOne,
+        temporary: [String] = UndoLimits.temporaryFolders
     ) -> UndoManifest {
         // The request's own deadline when it has one: time spent before
         // this keep started counts.
         let deadline = request.deadline ?? ContinuousClock.now + request.budget
         let id = UndoStore.makeID(now: now)
         var manifest = UndoManifest(
-            schema: UndoManifest.schema, id: id, createdAt: now, host: request.host, command: request.command,
-            reason: request.reason, repoRoot: "", kind: .skipped, git: nil, paths: [], tally: UndoTally(), notes: [])
+            schema: UndoManifest.schema, id: id, call: request.call ?? id, createdAt: now, host: request.host,
+            command: request.command, reason: request.reason, repoRoot: "", kind: .skipped, git: nil, paths: [],
+            tally: UndoTally(), notes: [])
         if case .outsidePaths(let paths) = request.target {
             manifest = UndoOutside.keep(
                 paths, manifest: manifest, store: store, deadline: deadline, maxBytes: maxBytes,
                 maxEntries: maxEntries, clones: clones, secrets: secrets,
-                repository: repositoryRoot(from: request.cwd), cwd: request.cwd)
+                repository: project(from: request.cwd), cwd: request.cwd)
             if manifest.notes != [UndoOutside.nothingReplacedNote] {
                 prune(store, now: now, deadline: min(deadline, ContinuousClock.now + pruneSlice))
             }
             return manifest
         }
+        if case .losses(let losses) = request.target {
+            // A test's home below a temporary folder still is a home.
+            let own = (realPath(store.root.deletingLastPathComponent().path) ?? store.root.path) + "/"
+            let temporary = temporary.filter { own.hasPrefix($0 + "/") == false }
+            let keeper = UndoLossKeeper(
+                store: store,
+                budget: UndoBudget(maxBytes: maxBytes, maxEntries: maxEntries, deadline: deadline, clones: clones),
+                secrets: secrets, temporary: temporary,
+                keepUnsaved: { repository in
+                    // As before a command rv can't read: any file may go.
+                    let copies = [UndoTarget.gitWorkingTree, .gitUntracked].map { target in
+                        keep(
+                            UndoRequest(
+                                target: target, cwd: repository, command: request.command, host: request.host,
+                                reason: request.reason, budget: request.budget, deadline: deadline,
+                                unread: .anywhere(named: []), call: request.call ?? id),
+                            in: store, now: now, git: git, clones: clones, maxBytes: maxBytes, maxEntries: maxEntries,
+                            secrets: secrets)
+                    }
+                    return copies.first { keptWholly($0) == false } ?? copies.first { $0.kind != .skipped } ?? copies[0]
+                })
+            manifest = keeper.keep(losses, manifest: manifest, cwd: request.cwd)
+            if store.needsPruning(after: manifest, now: now) {
+                prune(store, now: now, deadline: min(deadline, ContinuousClock.now + pruneSlice))
+            }
+            return manifest
+        }
         guard let root = repositoryRoot(from: request.cwd) else {
+            // git never runs in a worktree (its `.git` is a file that names
+            // another folder): every file is copied instead.
+            if request.target == .gitWorkingTree || request.target == .gitUntracked, request.unread == nil,
+                project(from: request.cwd) != nil {
+                var files = request
+                files.target = .losses(CommandLosses(unplaced: true))
+                return keep(
+                    files, in: store, now: now, git: git, clones: clones, maxBytes: maxBytes, maxEntries: maxEntries,
+                    secrets: secrets, temporary: temporary)
+            }
             manifest.notes = [UndoSkip.notInRepository.note]
             return manifest
         }
@@ -86,7 +125,7 @@ public enum UndoKeeper {
             keepPaths(paths, into: &manifest, copy: copy, store: store, root: root, budget: budget, notes: &notes)
         case .gitBranch(let name):
             keepBranch(name, into: &manifest, root: root, git: git, budget: budget, notes: &notes)
-        case .outsidePaths:
+        case .outsidePaths, .losses:
             break
         }
         manifest.notes = capped(notes)
@@ -163,6 +202,33 @@ public enum UndoKeeper {
             manifest.kind = .git
             manifest.git = UndoManifest.Git(head: kept.head, stash: stash)
             manifest.tally = kept.tally
+        } catch UndoSkip.unmergedFiles, UndoGitCopy.noCommits {
+            return keepUncommitted(into: &manifest, copy: copy, store: store, runner: runner, budget: budget, notes: &notes)
+        } catch {
+            notes.append(error.note)
+        }
+        return false
+    }
+
+    /// The same work as file copies, where git can make no commit of it: in
+    /// the middle of a merge or a rebase, or before the first commit.
+    private static func keepUncommitted(
+        into manifest: inout UndoManifest, copy: borrowing UndoFD, store: UndoStore, runner: UndoGit,
+        budget: UndoBudget, notes: inout [String]
+    ) -> Bool {
+        do throws(UndoSkip) {
+            let paths = try UndoGitCopy.uncommittedPaths(runner: runner, root: manifest.repoRoot, budget: budget)
+            guard paths.isEmpty == false else { return notes.isEmpty }
+            var fingerprint = UndoFingerprint()
+            var watched = budget
+            watched.onCopy = { fingerprint.add($0, $1) }
+            copyPlan(
+                paths.map { $0.split(separator: "/").map(String.init) }, into: &manifest, copy: copy, store: store,
+                root: manifest.repoRoot, budget: watched, notes: &notes)
+            guard manifest.kind == .files else { return false }
+            // The command writes a committed version over them.
+            manifest.replaced = manifest.paths
+            manifest.content = fingerprint.text
         } catch {
             notes.append(error.note)
         }
@@ -192,16 +258,6 @@ public enum UndoKeeper {
         }
         manifest.kind = .git
         manifest.git = UndoManifest.Git(head: head, stash: nil)
-    }
-
-    /// Whether `manifest` holds a way back: something was kept and nothing
-    /// was left out, or there was nothing unsaved to lose.
-    public static func keptWholly(_ manifest: UndoManifest) -> Bool {
-        // Nothing unsaved, or no file yet where a write lands: nothing to lose.
-        if manifest.notes == [nothingUnsavedNote] || manifest.notes == [UndoOutside.nothingReplacedNote] {
-            return true
-        }
-        return manifest.kind != .skipped && manifest.notes.isEmpty
     }
 
     // MARK: File copies
@@ -303,7 +359,7 @@ public enum UndoKeeper {
 
     /// Every path is checked before anything is copied, then the whole set
     /// is measured against the limits, then copied.
-    private static func copyPlan(
+    static func copyPlan(
         _ plan: [[String]], into manifest: inout UndoManifest, copy: borrowing UndoFD, store: UndoStore,
         root: String, budget: UndoBudget, notes: inout [String]
     ) {
@@ -314,6 +370,7 @@ public enum UndoKeeper {
             var measured = UndoTally()
             var present: [[String]] = []
             var secrets: [String] = []
+            var tooMuch: [(note: String, skip: UndoSkip)] = []
             var cursor = try UndoDirCursor(root: rootFD)
             for relative in plan {
                 let shown = relative.joined(separator: "/")
@@ -340,11 +397,20 @@ public enum UndoKeeper {
                 left.maxBytes = budget.maxBytes - min(budget.maxBytes, measured.bytes)
                 // The folders above count: one open descriptor per level.
                 left.maxDepth = budget.maxDepth - min(budget.maxDepth, relative.count)
-                measured.add(try UndoTree.scan(name, in: parentFD, shown: shown, budget: left, secrets: &secrets))
-                try budget.check(measured)
+                var leftOut: [String] = []
+                do throws(UndoSkip) {
+                    measured.add(try UndoTree.scan(name, in: parentFD, shown: shown, budget: left, secrets: &leftOut))
+                    try budget.check(measured)
+                } catch {
+                    guard budget.keepsWhatFits, let note = error.leavingOut(shown) else { throw error }
+                    tooMuch.append((note, error))
+                    continue
+                }
+                secrets += leftOut
                 present.append(relative)
             }
-            notes += secrets
+            if measured.entries == 0, let first = tooMuch.first { throw first.skip }
+            notes += tooMuch.map(\.note) + secrets
             guard measured.entries > 0 else { return }
             if let free = UndoTree.freeBytes(at: store.root.path), free < measured.bytes + UndoLimits.freeSpaceFloor {
                 throw UndoSkip.lowDisk(free: free)
@@ -422,5 +488,11 @@ public enum UndoKeeper {
     /// (`UndoRepository.root`).
     public static func repositoryRoot(from cwd: String) -> String? {
         UndoRepository.root(from: cwd)
+    }
+
+    /// The project whose copies `rv undo` offers in `cwd`
+    /// (`UndoRepository.project`).
+    public static func project(from cwd: String) -> String? {
+        UndoRepository.project(from: cwd)
     }
 }

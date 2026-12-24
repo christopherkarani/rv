@@ -3,7 +3,8 @@ import RVDomain
 
 /// Merge / inspect / uninstall for `$HOME/.codex/hooks.json`.
 /// Occupancy of the setup slot is the exclusive `rv-guard.py`; this merge only
-/// registers that adapter under PreToolUse / Bash and strips the fingerprint.
+/// registers that adapter under PreToolUse, for Codex's shell (`Bash`) and its
+/// file tool (`apply_patch`), and strips the fingerprint.
 ///
 /// Round-trip, strip/insert/uninstall delegate to `HostHooksMergeEngine` via
 /// `wiringDescriptor`.
@@ -15,13 +16,17 @@ enum CodexHooksMerge {
     static let sessionStartKey = "SessionStart"
     static let fingerprint = "rv-guard.py"
     static let matcher = "Bash"
+    /// Its own group after the shell's, never `Bash|apply_patch`: Codex asks
+    /// the person to trust a hook again when its group changes, and until
+    /// then it skips the hook.
+    static let fileMatcher = "apply_patch"
     static let hookType = "command"
     static let timeout = 18
     static let statusMessage = "RV"
 
     static let wiringDescriptor = HostWiringDescriptor(
         layout: .nested(hooksRootKey: hooksRootKey, listKey: preToolUseKey),
-        matchers: [matcher],
+        matchers: [matcher, fileMatcher],
         hookType: hookType,
         isFingerprintedCommand: { isFingerprinted(command: $0) },
         buildEntry: { context, _ in
@@ -78,13 +83,17 @@ enum CodexHooksMerge {
         )
     }
 
-    static func rvEntry(interpreter: String, adapterPath: String) -> JSONValue {
-        .object([
-            "matcher": .string(matcher),
-            "hooks": .array([
-                HostHooksMergeEngine.hookValue(hookEntry(interpreter: interpreter, adapterPath: adapterPath)),
-            ]),
-        ])
+    /// Whether rv's hook hears Codex's file tool too: false for a file an
+    /// earlier rv wrote, until setup runs again.
+    static func hasFileToolMatcher(in root: [String: JSONValue]) -> Bool {
+        HostHooksMergeEngine.locateFingerprintedHooks(in: root, descriptor: wiringDescriptor)
+            .contains { $0.matcher == fileMatcher }
+    }
+
+    /// Whether rv's hook hears Codex's shell.
+    static func hasShellMatcher(in root: [String: JSONValue]) -> Bool {
+        HostHooksMergeEngine.locateFingerprintedHooks(in: root, descriptor: wiringDescriptor)
+            .contains { $0.matcher == matcher }
     }
 
     /// Returns merged hooks bytes and whether content changed.

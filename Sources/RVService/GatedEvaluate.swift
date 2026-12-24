@@ -197,37 +197,10 @@ public struct GatedEvaluate: Sendable {
         if let audit = Self.exemptionAudit(detailed.droppedRepoLiterals, workspace: workspace, now: now) {
             effects.append(audit)
         }
-        var result = evaluateFileTool(
-            action,
-            secretPaths: SecretPathDecider(
-                allowPaths: detailed.effective,
-                home: home,
-                resolution: SecretPathCandidateResolver.resolution(
-                    home: home,
-                    cwd: cwd
-                )
-            )
-        )
-        // Edit/Write to rv's own hook, service or binary files: the agent
-        // must not unhook the guard watching it. Reads stay allowed.
-        if case .allow = result.decision, action.kind != .read,
-           WiringPathGuard.protects(action.path.rawValue, home: home, cwd: cwd) {
-            result = WiringPathGuard.deny(path: action.path.rawValue)
-        }
-        // Edit/Write to what switches off or silences the commit check:
-        // the ignore file, a repository's git config or hooks, the global
-        // git config. Reads stay allowed.
-        if case .allow = result.decision, action.kind != .read,
-           Self.touchesScanControls(action.path.rawValue, home: home, cwd: cwd)
-            || Self.writesRVHook(action.path.rawValue, home: home, cwd: cwd) {
-            result = SecretsScanGuard.deny(searchText: action.path.rawValue)
-        }
-        // Edit/Write to a host MCP config while rv's MCP gateway is in use.
-        if case .allow = result.decision, action.kind != .read,
-           let guarded = MCPHostConfigDoor.hostConfigGuard(home: home, managed: ManagedGate.state(home: home, now: now)),
-           MCPHostConfigDoor.protects(action.path.rawValue, guard: guarded, home: home, cwd: cwd) {
-            result = MCPHostConfigDoor.deny(path: action.path.rawValue)
-        }
+        let result = Self.fileRuling(
+            action, allowPaths: detailed.effective,
+            hostConfig: MCPHostConfigDoor.hostConfigGuard(home: home, managed: ManagedGate.state(home: home, now: now)),
+            home: home, cwd: cwd)
         switch posture(result, door: .file(action), guardMode: guardMode, cwd: cwd, home: home, now: now, effects: &effects) {
         case .observed(let observed, let wouldBe, _):
             // `would_be` stays deny: the hook's file wire never asks
@@ -609,18 +582,21 @@ public struct GatedEvaluate: Sendable {
         }
         // Doctor's proof call stays guarding under `rv observe on` (bound here).
         let proofCall = HookProofGate.quiet
-        let (screened, safety, guardMode, offloaded, observesAll) = await JudgeOffload.run { [self] in
+        let (screened, safety, guardMode, offloaded, observesAll, copies) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
+            var written = request.literalsResolved(home)
+            if case .hook(let agent) = host {
+                written.agentTypesIntoPrograms = agent.typesIntoPrograms
+                written.runsInClaudeShell = agent == .claude
+            }
             var effects: [GatedEffect] = []
             let result = HookCutoff.passed ? HookCutoff.result : HookTiming.measure(.policy) {
-                evaluateWithSemantics(
-                    request.literalsResolved(home), cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects
-                )
+                evaluateWithSemantics(written, cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects)
             }
             let screened = HookCutoff.passed ? Posture.enforced(HookCutoff.result) : HookTiming.measure(.screen) {
                 posture(
                     result,
-                    door: .shell(request.literalsResolved(home), inputs: gathered, isPeek: isPeek),
+                    door: .shell(written, inputs: gathered, isPeek: isPeek),
                     guardMode: gathered.guardMode,
                     cwd: cwd,
                     home: home,
@@ -628,7 +604,9 @@ public struct GatedEvaluate: Sendable {
                     effects: &effects
                 )
             }
-            return (screened, gathered.store.safety, gathered.guardMode, effects, gathered.observesAll)
+            let copies = CommandCopies(
+                written.command, sentAs: request.command, cwd: cwd, home: home, host: host, isPeek: isPeek || proofCall)
+            return (screened, gathered.store.safety, gathered.guardMode, effects, gathered.observesAll, copies)
         }
         var effects = offloaded
         let candidate: EvaluationResult
@@ -644,12 +622,6 @@ public struct GatedEvaluate: Sendable {
             // timeout deny.
             var recordsDenial = false
             if verb.recordsDenial, case .deny = unfloored.decision { recordsDenial = true }
-            // A would-be stop that runs keeps a copy first, outside the project too.
-            if recordsDenial, let keep = UndoHookPoint.request(
-                for: unfloored, command: request.command, cwd: cwd, host: host, reason: .watched, outside: true,
-                keptFirst: guardMode == .enforce) {
-                effects.append(.keepCopy(keep))
-            }
             // The packs-only floor turns an unscored allow (no bundle, or a
             // judge that is unavailable) indeterminate, as enforce does. Apply
             // always records what enforce would refuse, so it floors here; a
@@ -658,6 +630,8 @@ public struct GatedEvaluate: Sendable {
             let floored = verb.recordsDenial && basis == .packsOnly
                 ? JudgeRuntime.packsOnlyFloor(unfloored, command: request.command)
                 : unfloored
+            // What runs keeps a copy first of what it deletes or writes over.
+            effects += copies?.effects(running: floored, isLean: guardMode == .enforce) ?? []
             if verb.recordsDenial, case .indeterminate = floored.decision, let row = Self.denialRow(
                 for: floored, path: nil, host: host, tool: tool, now: now, observed: true,
                 wouldBe: Self.ledgerWouldBe(HookAuthorization.project(result: floored, cwd: cwd)),
@@ -699,8 +673,11 @@ public struct GatedEvaluate: Sendable {
                 now: now, allowlist: allowlist, safety: safety
             )
         }
-        let finished = decision.result
-        let override = decision.override
+        // The rebase exception runs only once what it throws away is kept.
+        let isRecovery = verb == .apply && decision.override == .rebaseRecovery
+        let hasWayBack = isRecovery ? await JudgeOffload.run { copies?.keepWholly(for: candidate, home: home) == true } : true
+        let finished = hasWayBack ? decision.result : candidate
+        let override = hasWayBack ? decision.override : .none
         // An ask-tier stop on an agent with no prompt runs, but only once
         // rv has kept the way back; it is logged as "would ask". With no
         // way back (a remote delete, a copy that hit a limit) it stops.
@@ -708,16 +685,14 @@ public struct GatedEvaluate: Sendable {
            let ran = Self.askRanWithWayBack(
                finished, request: request, cwd: cwd, home: home, host: host, tool: tool, now: now)
         {
-            effects.append(contentsOf: ran.rows)
+            effects += ran.rows + (copies?.effects(for: finished, reason: .asked, kept: .gitWork) ?? [])
             return Decided(
                 result: ran.result, effects: effects,
                 disposition: .enforceBranch(configured: guardMode, floor: .none, finished: ran.result))
         }
-        // An unlock lets a stop through: keep a copy first.
-        if verb == .apply, override == .allowOnce, let keep = UndoHookPoint.request(
-            for: candidate, command: request.command, cwd: cwd, host: host, reason: .unlocked
-        ) {
-            effects.append(.keepCopy(keep))
+        if finished.decision == .allow, isRecovery == false {
+            let isUnlocked = override == .allowOnce || override == .allowlist
+            effects += copies?.effects(for: candidate, reason: isUnlocked ? .unlocked : .allowed) ?? []
         }
         // On the task, after the offload (`HookDeadline.current` is
         // task-local). Checked on every apply, allow included: past the
@@ -740,8 +715,8 @@ public struct GatedEvaluate: Sendable {
         return Self.lettingRun(Decided(
             result: finished, effects: effects,
             disposition: .enforceBranch(configured: guardMode, floor: floor, finished: finished)),
-            observesAll: observesAll && verb == .apply && proofCall == false,
-            request: request, cwd: cwd, host: host, tool: tool, now: now)
+            observesAll: observesAll && verb == .apply && proofCall == false, copies: copies,
+            cwd: cwd, host: host, tool: tool, now: now)
     }
 
     /// The run of an ask-tier stop (`AskTier.ask`) on an agent with no
@@ -755,10 +730,9 @@ public struct GatedEvaluate: Sendable {
         guard AgentPromptContext.current == AgentPrompt.none, case .deny = finished.decision,
               HookAuthorization.project(result: finished, cwd: cwd) == .ask, AskTier.of(finished) == .ask,
               HookDeadline.permitsSideEffects(), let home,
-              let keep = UndoHookPoint.request(
-                  for: finished, command: request.command, cwd: cwd, host: host, reason: .asked),
+              let keep = UndoHookPoint.request(for: finished, command: request.command, cwd: cwd, host: host),
               UndoHookPoint.keepsTheRightRepository(keep, command: request.command),
-              UndoHookPoint.keepWholly(keep, home: home)
+              UndoHookPoint.keepWholly([keep], home: home)
         else { return nil }
         let row = denialRow(
             for: finished, path: nil, host: host, tool: tool, now: now, observed: true, wouldBe: .ask)
@@ -1094,7 +1068,8 @@ public struct GatedEvaluate: Sendable {
                 command: body,
                 enabledPacks: request.enabledPacks,
                 budget: request.budget,
-                provenance: request.provenance
+                provenance: request.provenance,
+                agentTypesIntoPrograms: request.agentTypesIntoPrograms
             )
             let store = packageCwd == cwd
                 ? inputs.store
@@ -1292,11 +1267,16 @@ public struct GatedEvaluate: Sendable {
             // `git commit --no-verify` or moving core.hooksPath skips rv's
             // commit check, but only in a repository that has it.
             let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
-            return NestedAgentLaunch.tighten(scanned, command: request.command)
+            let launched = NestedAgentLaunch.tighten(scanned, command: request.command, cwd: cwd, home: home)
+            let patched = Self.tightenPatches(launched, command: request.command, store: store, home: home, cwd: cwd)
+            return WaitingShellStop.tighten(patched, request: request)
         }
         // The commands it hides (`pu\sh`, `$( )` bodies) come after every pass
         // above, so a body's deny never displaces a stronger stop on the
         // written text, and each is judged with the same passes.
-        return judgingHiddenCommands(request, door: written)
+        let judged = judgingHiddenCommands(request, door: written)
+        // Last, once: it reads the hidden commands itself, and looks on disk.
+        return SecretFolderStop.tighten(
+            judged, command: request.command, inClaudeShell: request.runsInClaudeShell, secretPaths: secretPaths, cwd: cwd)
     }
 }

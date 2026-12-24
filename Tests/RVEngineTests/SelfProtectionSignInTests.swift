@@ -119,6 +119,7 @@ struct SelfProtectionSignInTests {
         "echo 'cd ~/src/rv; gh auth logout' | sh",
         "ssh localhost 'cd ~/rv && grep -rn logout Sources'",
         "ssh localhost 'cd ~/src/rv && git checkout fix/logout'",
+        "ssh localhost 'cd ~/src/rv && grep -rn login Sources/auth'",
         "ssh localhost 'rv auth status; docker login ghcr.io'",
         "ssh localhost 'gh auth login && rv status'",
     ])

@@ -44,6 +44,9 @@ public enum HookProofOutcome: String, Equatable, Sendable, Codable, CaseIterable
     case answeredAsk = "answered-ask"
     /// The hook could not be found, started or read.
     case couldNotRun = "couldnt-run"
+    /// The hook stops the call when rv runs it, but the agent never asks it:
+    /// its own settings keep the hook from running.
+    case notAsked = "not-asked"
 
     public var isProved: Bool { self == .proved }
 }

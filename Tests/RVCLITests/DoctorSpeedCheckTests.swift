@@ -185,6 +185,16 @@ struct DoctorSpeedCheckTests {
         }
     }
 
+    /// A container without an init never collects a process that ended.
+    @Test(arguments: [
+        ("62609 (rvd) S 1 62609 62609 0 -1 4227340", true), ("62609 (rvd) R 1 62609", true),
+        ("62609 (rvd) Z 1 62609 62609 0 -1 4227340", false), ("62609 (rvd) X 1 62609", false),
+        ("62609 (rvd-old) S 1 62609", false), ("7 (rvd) S) S 1 7", false), ("7 (a (rvd) S 1 7", false), ("", false),
+    ])
+    func anRvdThatEndedIsNotRunning(_ line: String, _ runs: Bool) {
+        #expect(RvdInstanceProbe.runs("rvd", procStat: line) == runs)
+    }
+
     // MARK: The restart fix
 
     final class Recorder: Sendable {

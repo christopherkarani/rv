@@ -57,16 +57,20 @@ public enum SecretsScanGuard {
 
     /// Directories probed for rv's hook in one evaluation, at most.
     static let maximumProbes = 8
-    /// What `hook(near:)` answers past `maximumProbes`: a repository rv did
-    /// not look at, which may hold rv's hook.
+    /// The same for the folders of files a command removes or writes, which
+    /// a long `rm` or a formatter names by the hundred.
+    static let maximumFolderProbes = 1024
+    /// What `hook(near:)` answers past its limit: a repository rv did not
+    /// look at, which may hold rv's hook.
     static let unprobedHook = "\u{0}unprobed"
 
     /// `installedHook(directory)` answers the absolute path of the
     /// `pre-commit` holding rv's block for the repository at or above
     /// `directory` (which may be a git dir, or not exist yet), or nil. It is
     /// asked only for a command that could skip, move or replace hooks, at
-    /// most `maximumProbes` times, and never without a `cwd` to resolve
-    /// relative paths against.
+    /// most `maximumProbes` times for where git runs and
+    /// `maximumFolderProbes` for what it writes, and never without a `cwd`
+    /// to resolve relative paths against.
     ///
     /// `leavingGitInternals`: writes inside a `.git` directory are left to
     /// the protected-path rule, already pinned, which names them as git
@@ -100,7 +104,7 @@ public enum SecretsScanGuard {
             return heads
         }
         var probed: [String: String?] = [:]
-        func hook(near directories: [String]) -> String? {
+        func hook(near directories: [String], atMost limit: Int = maximumProbes) -> String? {
             for directory in directories {
                 if directory == unknownDirectory { return unprobedHook }
                 if let known = probed[directory] {
@@ -108,7 +112,7 @@ public enum SecretsScanGuard {
                     continue
                 }
                 // Past the cap the repository is unknown: fail closed.
-                guard probed.count < maximumProbes else { return unprobedHook }
+                guard probed.count < limit else { return unprobedHook }
                 let found = installedHook(directory)
                 probed[directory] = .some(found)
                 if let found { return found }
@@ -137,7 +141,8 @@ public enum SecretsScanGuard {
         if plain.contains("git_config"), launched().contains(where: setsConfigThroughEnvironment) { return true }
         return writesScanControls(
             text, plain: plain, launched: launched, home: home, cwd: cwd,
-            leavingGitInternals: leavingGitInternals, isScratch: isScratch, hook: hook
+            leavingGitInternals: leavingGitInternals, isScratch: isScratch,
+            hook: { hook(near: $0, atMost: maximumFolderProbes) }
         )
     }
 

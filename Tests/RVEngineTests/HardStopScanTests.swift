@@ -82,6 +82,11 @@ struct HardStopScanTests {
         "f(){ git reset -q --hard \"$1\"; }; f HEAD~3",
         "python3 - <<'E'\nimport subprocess\nsubprocess.run(['git','reset','-q','--hard'])\nE",
         "f(){ git push origin \":$1\"; }; f main; git push origin :old",
+        // `rsync --delete` empties a folder, `.git` and all.
+        "echo . | xargs rsync -a --delete empty/",
+        "xargs rsync -a --delete empty/ <<< .",
+        "f(){ rsync -a --delete-after empty/ \"$1\"; }; f .",
+        "python3 - <<'E'\nimport subprocess\nsubprocess.run(['rsync','-a','--delete','empty/','.'])\nE",
         // A joined flag group ends in -c or -e all the same.
         "bash -lc \"$CMD\"",
         "sh -ec \"$CMD\"",
@@ -126,6 +131,9 @@ struct HardStopScanTests {
         "python3 - <<'E'\nimport subprocess\nprint(subprocess.run(['terraform','plan'],capture_output=True).stdout)\nE",
         "python3 - <<'E'\nimport subprocess\nprint(subprocess.run(['kubectl','get','pods'],capture_output=True).stdout)\nE",
         "f(){ git stash list; git reset -q \"$1\"; }; f a.txt",
+        "f(){ rsync -an --delete dist/ \"$1\"; }; f site",
+        "ls | xargs rsync -a -t /tmp/x",
+        "python3 - <<'E'\nopen('deploy.sh','w').write('rsync -a --delete dist/ host:/srv')\nE",
     ])
     func quiet(_ text: String) {
         #expect(HardStopScan.hit(in: text) == nil, "\(text)")

@@ -42,21 +42,27 @@ package struct DecisionLogRecorder: Sendable {
     /// `probe`: the call's `HookProbe` marker. It tags the row (only for
     /// the probe's own command) and changes nothing else.
     func record(_ capture: HookDecisionTap.Capture, timedOut: Bool, call: DecisionCall?, probe: HookProbe? = nil) {
+        var row = Self.row(for: capture, timedOut: timedOut, call: call, home: home)
+        row.tag = capture.logTag(probe: probe)
+        send(row)
+    }
+
+    /// The row for a captured decision, redacted: rvd and the hook-local
+    /// evaluator both build theirs here.
+    static func row(
+        for capture: HookDecisionTap.Capture, timedOut: Bool, call: DecisionCall?, home: HomeDirectory?
+    ) -> DecisionRecord {
         let host = LedgerHost.hook(capture.host)
-        let row: DecisionRecord
         switch capture.subject {
         case .shell(let command):
-            row = Self.shellRecord(
+            return shellRecord(
                 capture.result, command: command, cwd: capture.cwd, host: host, home: home,
                 at: capture.startedAt, timedOut: timedOut, session: capture.session, call: call)
         case .file(let action):
-            row = Self.fileRecord(
+            return fileRecord(
                 capture.result, action: action, cwd: capture.cwd, host: host, home: home,
                 at: capture.startedAt, timedOut: timedOut, session: capture.session, call: call)
         }
-        var tagged = row
-        tagged.tag = capture.logTag(probe: probe)
-        send(tagged)
     }
 
     /// The row for a shell decision, redacted. rvd (through the tap) and
@@ -84,12 +90,6 @@ package struct DecisionLogRecorder: Sendable {
             result, tool: .file(action.kind), command: nil,
             path: DecisionRedaction.path(action.path.rawValue, home: home),
             cwd: cwd, host: host, home: home, at: time, timedOut: timedOut, session: session, call: call)
-    }
-
-    /// The hook session bound on this task, when it can be attributed
-    /// (the hook-local evaluator reads it inside `hookWire`).
-    static var currentSession: String? {
-        HookSessionAttribution.current.flatMap { DenialLedgerRecord.attributableSession($0.rawValue) }
     }
 
     /// The rule a timed-out reply is filed under (the live event's too).

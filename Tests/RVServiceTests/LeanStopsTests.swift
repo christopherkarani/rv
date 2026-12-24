@@ -8,7 +8,7 @@ import Testing
 
 /// The lean launch stop list (`guard.stops` unset): what runs and is logged
 /// as would-stop, and the consensus core that still stops on every agent.
-@Suite("Lean stop list", .timeLimit(.minutes(4)))
+@Suite("Lean stop list", .copyBudget(.seconds(30)), .timeLimit(.minutes(4)))
 struct LeanStopsTests {
     static let now = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -33,6 +33,7 @@ struct LeanStopsTests {
             "git push --follow-tags -u origin feature",
             "rm -rf src/old && git push origin feature",
             "echo start && git push origin feature",
+            "rsync -a --delete src/ /tmp/rv-lean-mirror/",
             // A body's cut verdict is cut as the body alone would be.
             "echo \"$(mkdir -p /tmp/rv-lean-dir)\"",
         ]
@@ -73,6 +74,9 @@ struct LeanStopsTests {
             "rm -rf .git",
             "rm -rf .",
             "rm -rf ..",
+            "rsync -a --delete /tmp/rv-lean-empty/ .",
+            "rsync -a --del /tmp/rv-lean-empty/ ~/",
+            "rsync -a --delete-after /tmp/rv-lean-empty/ /",
             "rm -rf src/old && git reset --hard",
             "rm -rf src/old && rm -rf ~",
             "git push origin feature; git stash clear",
@@ -123,6 +127,7 @@ struct LeanStopsTests {
             // when the reader stops the line first on a write lean cuts.
             "claude --dangerously-skip-permissions -p \"$(mkdir -p /tmp/rv-lean-dir; cat notes.txt)\"",
             "mkdir -p /tmp/rv-lean-dir && claude --dangerously-skip-permissions -p x",
+            "mkdir -p /tmp/rv-lean-dir && claude --bare -p x",
         ]
     )
     func hiddenBodyStops(command: String) async throws {

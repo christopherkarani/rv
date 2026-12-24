@@ -84,7 +84,9 @@ enum FilesystemLiveProbe {
                 repositoryRoot: discoverRepositoryRoot(from: resolvedCwd),
                 homeDirectory: homeDirectory,
                 catalog: .dayOne,
-                facts: facts
+                facts: facts,
+                wiringLinks: wiringLinks(
+                    namedBy: command, workingDirectory: WorkingDirectory(validating: resolvedCwd), homeDirectory: homeDirectory)
             )
         )
     }
@@ -128,6 +130,47 @@ enum FilesystemLiveProbe {
             return FilesystemPathFact(apparent: apparent, canonical: wiring, followedSymlink: true, resolution: .resolved)
         }
         return fact
+    }
+
+    /// What `WiringWrites` needs to judge `command`, and no more.
+    static func wiringContext(
+        for command: ShellCommand, cwd: WorkingDirectory?, homeDirectory: HomePath?
+    ) -> FilesystemAnalysisContext {
+        let folder = cwd.flatMap { resolveExistingDirectory($0.rawValue) }.flatMap(WorkingDirectory.init(validating:)) ?? cwd
+        return FilesystemAnalysisContext(
+            workingDirectory: folder,
+            repositoryRoot: folder.flatMap { discoverRepositoryRoot(from: $0.rawValue) },
+            homeDirectory: homeDirectory,
+            wiringLinks: wiringLinks(namedBy: command, workingDirectory: folder, homeDirectory: homeDirectory))
+    }
+
+    /// The links `command` may reach rv's wiring through.
+    static func wiringLinks(
+        namedBy command: ShellCommand, workingDirectory: WorkingDirectory?, homeDirectory: HomePath?
+    ) -> [WiringLink] {
+        guard let homeDirectory else { return [] }
+        let search = WiringLinkSearch(
+            home: homeDirectory.rawValue,
+            look: { path in
+                switch lstatKind(path) {
+                case .missing: .nothing
+                case .symlink:
+                    .link(to: follow(path: path, apparent: path, hops: 0, visited: [], followedSymlink: false).canonical)
+                case .other, .error: .other
+                }
+            },
+            list: { folder in
+                do {
+                    return try FileManager.default.contentsOfDirectory(atPath: folder)
+                } catch {
+                    // A folder rv can't list names no link: the glob takes
+                    // in nothing for the shell either.
+                    return []
+                }
+            })
+        return search.links(
+            namedBy: command,
+            in: FilesystemAnalysisContext(workingDirectory: workingDirectory, homeDirectory: homeDirectory))
     }
 }
 

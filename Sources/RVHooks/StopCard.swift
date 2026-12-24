@@ -199,12 +199,10 @@ public func stopCard(
 ) -> StopCard {
     let advice = voice.advice(deny.ruleID)
     let preview = command.map(hookDenyCommandPreview)
-    let facts = BuiltinRule(deny.ruleID) == .budgetSpent
-        ? StopFacts.budget(reason: deny.reason)
-        : preview.flatMap { StopFacts.read(rule: deny.ruleID, preview: $0, host: host) } ?? StopFacts()
+    let facts = StopFacts.read(deny, preview: preview, host: host) ?? StopFacts()
     let reach = StopReach(rule: deny.ruleID)
     let harm = facts.harm ?? advice?.harm.map(singleLine)
-    let saferRaw = voice.saferCommand(for: deny.ruleID, command: command, host: host)
+    let saferRaw = voice.saferCommand(for: deny, command: command, host: host)
     let safer = saferRaw.map(singleLine).flatMap { $0.isEmpty || namesAWayPast($0) ? nil : $0 }
     let saferNote = safer == nil ? nil : (facts.saferCommand != nil ? facts.saferNote : advice?.saferNote.map(singleLine))
     return StopCard(
@@ -296,10 +294,18 @@ struct StopFacts: Sendable, Equatable {
             pinnedAgentLine: "tell OWNER today's budget is spent and where you got to, then stop. Only OWNER can raise it.")
     }
 
-    static func read(rule: RuleID, preview: String, host: HookHost?) -> StopFacts? {
+    /// What the reason tells, else what `preview` does.
+    static func read(_ deny: Deny, preview: String?, host: HookHost?) -> StopFacts? {
+        if BuiltinRule(deny.ruleID) == .budgetSpent { return budget(reason: deny.reason) }
+        if let read = UnnamedSecretRead(reason: deny.reason) { return leavingOut(read, of: preview) }
+        return preview.flatMap { read(rule: deny.ruleID, preview: $0, host: host) }
+    }
+
+    private static func read(rule: RuleID, preview: String, host: HookHost?) -> StopFacts? {
         if let download = DownloadPipe(preview), rule == BuiltinRule.unwrapLimited.ruleID {
             return download.facts(host: host)
         }
+        if rule == BuiltinRule.waitingShell.ruleID { return waitingShell }
         if rule.pack == .coreFilesystem, let facts = rmFacts(rule: rule, preview: preview) {
             return facts
         }
@@ -308,6 +314,14 @@ struct StopFacts: Sendable, Equatable {
         }
         return nil
     }
+
+    /// The agent can do the same work one command at a time.
+    private static let waitingShell = StopFacts(
+        harm: "opens a shell rv can't check",
+        fact: "rv is never asked about what is typed into it",
+        dontRetry: "Send each command on its own instead, like  ssh HOST 'ls', so rv can check it.",
+        pinnedPersonLine: meantItLine,
+        pinnedAgentLine: "only OWNER can open this shell, in their own terminal.")
 
     private static let rmRules: Set<String> = [
         "rm-rf-root-home", "rm-r-f-separate-root-home", "rm-recursive-force-root-home",

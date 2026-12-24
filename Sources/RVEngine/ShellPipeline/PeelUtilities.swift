@@ -415,6 +415,13 @@ private func awkFileOperands(_ words: [String]) -> [String] {
     return operands.filter { $0.contains("=") == false || $0.hasPrefix("/") || $0.hasPrefix(".") }
 }
 
+/// The files an awk invocation's program prints over (`print > "out"`), nil
+/// for one whose name it works out (`print > $1`).
+func awkOverwrittenFiles(_ words: [String]) -> [String?] {
+    awkSources(words).programs.flatMap { AwkProgramEffects($0).redirects }
+        .filter { $0.appends == false }.map(\.file)
+}
+
 /// Files a sed invocation writes because of its script (`w`, `s///w`) plus
 /// the `-i` operands; empty when the script writes nothing, so plain
 /// `sed -i` keeps its view-based parse.

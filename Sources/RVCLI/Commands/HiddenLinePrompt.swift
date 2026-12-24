@@ -15,7 +15,9 @@ import Foundation
 /// off, Ctrl-C and Ctrl-D are bytes, read here as cancel, so an interrupt
 /// never leaves the terminal silent. A SIGTERM, SIGHUP, SIGINT or SIGQUIT
 /// sent from elsewhere restores the terminal too, then gets its previous
-/// action, as `readpassphrase(3)` does. Backspace and Ctrl-U edit the line;
+/// action, as `readpassphrase(3)` does. Those signals are held back except
+/// while the prompt waits for a key, so one that comes at any other moment
+/// still ends that wait. Backspace and Ctrl-U edit the line;
 /// Enter ends it. The prompt and the closing newline go to the same fd.
 enum HiddenLinePrompt {
     enum Outcome: Equatable {
@@ -45,14 +47,14 @@ enum HiddenLinePrompt {
         hidden.c_lflag &= ~tcflag_t(ECHO | ECHONL | ICANON | ISIG | IEXTEN)
         setControlCharacter(&hidden, VMIN, 1)
         setControlCharacter(&hidden, VTIME, 0)
+        let callersMask = HiddenLineSignals.arm(fd: fd, saved: original)
+        defer { HiddenLineSignals.disarm(callersMask) }
         // TCSAFLUSH drops what was typed ahead, which the terminal echoed.
-        HiddenLineSignals.arm(fd: fd, saved: original)
-        defer { HiddenLineSignals.disarm() }
         guard setAttributes(fd, &hidden, when: TCSAFLUSH) else { return .unavailable }
         writeAll(fd, Array(prompt.utf8))
         var line: [UInt8] = []
         line.reserveCapacity(min(maximumBytes + 1, 4096))
-        let outcome = readLine(fd: fd, into: &line, maximumBytes: maximumBytes)
+        let outcome = readLine(fd: fd, into: &line, maximumBytes: maximumBytes, waitingWith: callersMask)
         _ = setAttributes(fd, &original, when: TCSANOW)
         writeAll(fd, Array("\n".utf8))
         defer { for index in line.indices { line[index] = 0 } }
@@ -60,13 +62,18 @@ enum HiddenLinePrompt {
     }
 
     /// True on Enter; false on cancel or end of input.
-    private static func readLine(fd: Int32, into line: inout [UInt8], maximumBytes: Int) -> Bool {
+    private static func readLine(
+        fd: Int32, into line: inout [UInt8], maximumBytes: Int, waitingWith mask: sigset_t
+    ) -> Bool {
         var byte: UInt8 = 0
         while true {
-            let count = readByte(fd, &byte)
-            // A signal whose previous action returned: the terminal is
+            let ready = waitForInput(fd, mask)
+            // A signal whose previous action returns: the terminal is
             // already back, so the line is cancelled.
             if HiddenLineSignals.caught != 0 { return false }
+            if ready == false, errno == EINTR { continue }
+            guard ready else { return false }
+            let count = readByte(fd, &byte)
             if count < 0, errno == EINTR { continue }
             guard count == 1 else { return false }
             switch byte {
@@ -89,14 +96,31 @@ enum HiddenLinePrompt {
         }
     }
 
-    private static func readByte(_ fd: Int32, _ byte: inout UInt8) -> Int {
-        withUnsafeMutableBytes(of: &byte) { buffer in
-            #if canImport(Darwin)
-            Darwin.read(fd, buffer.baseAddress, 1)
-            #else
-            Glibc.read(fd, buffer.baseAddress, 1)
-            #endif
+    /// Waits until `fd` has input, with `mask` in force only for the wait.
+    /// `pselect` swaps the mask and starts to wait in one step, so a signal
+    /// cannot slip in between a look at `caught` and the wait. False with
+    /// `errno` set when a signal or an error ended it.
+    private static func waitForInput(_ fd: Int32, _ mask: sigset_t) -> Bool {
+        var waiting = fd_set()
+        let fits = withUnsafeMutableBytes(of: &waiting) { bits in
+            guard fd >= 0, Int(fd) / 8 < bits.count else { return false }
+            bits[Int(fd) / 8] |= 1 << UInt8(fd % 8)
+            return true
         }
+        guard fits else {
+            errno = EBADF
+            return false
+        }
+        var mask = mask
+        return pselect(fd + 1, &waiting, nil, nil, nil, &mask) > 0
+    }
+
+    private static func readByte(_ fd: Int32, _ byte: inout UInt8) -> Int {
+        #if canImport(Darwin)
+        Darwin.read(fd, &byte, 1)
+        #else
+        Glibc.read(fd, &byte, 1)
+        #endif
     }
 
     private static func setAttributes(_ fd: Int32, _ term: inout termios, when: Int32) -> Bool {
@@ -137,7 +161,14 @@ private enum HiddenLineSignals {
     nonisolated(unsafe) static var previousINT = sigaction()
     nonisolated(unsafe) static var previousQUIT = sigaction()
 
-    static func arm(fd: Int32, saved: termios) {
+    /// Installs the handlers and holds their signals back in this thread.
+    /// Returns the thread's mask from before.
+    static func arm(fd: Int32, saved: termios) -> sigset_t {
+        var held = sigset_t()
+        var callersMask = sigset_t()
+        sigemptyset(&held)
+        for number in [SIGTERM, SIGHUP, SIGINT, SIGQUIT] { sigaddset(&held, number) }
+        pthread_sigmask(SIG_BLOCK, &held, &callersMask)
         self.fd = fd
         self.saved = saved
         caught = 0
@@ -145,9 +176,13 @@ private enum HiddenLineSignals {
         previousHUP = install(SIGHUP)
         previousINT = install(SIGINT)
         previousQUIT = install(SIGQUIT)
+        return callersMask
     }
 
-    static func disarm() {
+    /// Lets the held signals through, then puts the handlers from before back.
+    static func disarm(_ callersMask: sigset_t) {
+        var mask = callersMask
+        pthread_sigmask(SIG_SETMASK, &mask, nil)
         restore(SIGTERM, previousTERM)
         restore(SIGHUP, previousHUP)
         restore(SIGINT, previousINT)
@@ -164,7 +199,7 @@ private enum HiddenLineSignals {
         action.__sigaction_handler.sa_handler = handle
         #endif
         sigemptyset(&action.sa_mask)
-        // No SA_RESTART: the blocked `read` returns EINTR if the previous
+        // No SA_RESTART: the wait for a key returns EINTR if the previous
         // action lets the process live.
         action.sa_flags = 0
         sigaction(number, &action, &previous)

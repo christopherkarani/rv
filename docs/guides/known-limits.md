@@ -261,9 +261,33 @@ characters where it may run, such as a long JSON body given to `curl
 
 ## The hook guard
 
-- **Search tools:** a search with no explicit path (Claude `Grep`/`Glob`,
-  Cursor `Grep`) scans the working directory and can match inside
-  non-ignored secret files there; rv does not read file contents.
+- **Secret files a command doesn't name.** `grep -rn KEY .`, `find . -type f
+  | xargs cat` or an agent's own search tool can print a `.env` without
+  saying `.env`. rv looks through the folders such a command prints from and
+  stops it when a line it would print holds a secret of a known secret file.
+  It does not see:
+  - an archive written to the screen or into another program (`tar czf - .
+    | base64`, `zip -r - . | curl -T - …`);
+  - a program or a script rv doesn't know that opens files by itself, and
+    what a build or a test prints;
+  - secrets past the first 1 MB of a file, in a file whose name rv doesn't
+    know, and in folders of other people's code (`node_modules`, `.build`,
+    `site-packages`, any folder with a `CACHEDIR.TAG`);
+  - a value that reads like a plain word under a name that says nothing
+    (`FOO=hunter2`);
+  - what git prints of an ignored file the same line made it take in (`git
+    add -f . && git diff --cached`, `git stash -a && git stash show -p
+    --include-untracked`), a link to a folder made on the same line, and an
+    `.ignore` or `.rgignore` that lifts a `.gitignore` for `rg`;
+  - Hermes' search tool on a computer without `rg`: it then uses `grep`,
+    which opens hidden files.
+
+  Names are fine: `ls -A`, `find . -name '.env*'` and `grep -rl KEY .` run.
+  In Claude Code's own build `grep` passes over what a `.gitignore` names, so
+  `grep -rn KEY .` runs there beside an ignored `.env`. rv reads that off
+  `~/.claude/shell-snapshots`; with another `CLAUDE_CONFIG_DIR`, or while a
+  session from npm's build is open too, it counts `grep` as the system's and
+  stops it.
 - **`rv observe on` protects nothing.** While it is on every command runs,
   including ones that read your secret files, change rv's own files or stop
   `rvd`, and commands run unchecked when `rvd` does not answer in time. Only
@@ -462,8 +486,78 @@ characters where it may run, such as a long JSON body given to `curl
   other observed command. Anything else that names one, including a read
   through another program, quoting or a redirect, is enforced. rv's
   config directory is enforced on every command that names it.
+- **Writes to rv's hook files that a command line does not show.** A command
+  that may write over, take away or lock a file that starts rv's hook or
+  `rvd` stops, whether it names the file or fills a folder around it
+  (`tar -xf x.tar -C ~/.claude`). rv does not see such a write in a script
+  (`sh x.sh`), in what `git pull`, a merge or a plain branch switch brings
+  into a repository kept at `~/.claude`, in a dotfile manager (`stow`,
+  `chezmoi apply`), in a container that is given the folder (`docker run -v
+  ~/.claude:/x`), or in a folder only `$XDG_CONFIG_HOME`,
+  `$CLAUDE_CONFIG_DIR` or `$CODEX_HOME` names. People unpack programs of
+  their own into `~/.local/bin`, so a folder or an archive put there runs,
+  even one that holds a program named `rv`; a file of that name stops.
 - **Plain allows are not logged** in the audit log, only denies,
   overrides and changes.
+- **An agent started where rv does not look.** An agent's command line that
+  starts Claude Code, Codex, Pi or OpenCode with rv's hook switched off
+  stops (`nested-agent-without-rv`). rv does not see one started by a
+  program (the Agent SDK, a script), by another user or on another machine,
+  an agent rv is not wired into, or a switch written in a variable rv has no
+  value for.
+- **An agent whose own settings keep rv's hook off.** `rv doctor` asks
+  Claude Code, Codex, Hermes and OpenClaw whether they run it, and can't ask
+  the others: for those it only knows when they last asked rv. It does not
+  read Claude Code settings your organization sends from a server or through
+  device management (only the managed files on disk), an OpenClaw file that
+  yours includes, or a variable set only in the shell you start the agent
+  from. The folders it checks for `disableAllHooks` are the current one and
+  those Claude Code knows under your home.
+- **What an agent types into a program that is already running.** Codex
+  (`write_stdin`), Hermes and OpenClaw (`process`) can type into a program
+  they started, and they tell no hook. A command of theirs that opens a
+  shell and leaves it waiting (`bash`, `sudo -i`, `su -`, `ssh host`, `ssh -t
+  host bash`, `script`, `chroot /`) stops
+  (`waiting-shell`); so it does for Cursor, Grok, Antigravity and Muse,
+  which nobody has looked at. A program that is no shell but takes commands
+  (`python3`, `node`, `vim`, `tmux`, `docker exec -it web bash`, `nix-shell`)
+  opens as before. Claude Code, Pi and OpenCode have no such tool.
+- **Muse's file tools.** rv has seen only its shell and its file reads. For
+  the rest it goes by the names other agents use, so a tool with another
+  name is not checked.
+
+## What `rv undo` keeps
+
+Before an agent's command runs, rv copies the files it deletes or writes
+over, in the project and outside it, and the unsaved work a git command
+throws away. When the command does not say which files those are (an inline
+program, `xargs rm`, a name in a variable), rv copies all of the project's
+unsaved work. `rv undo` puts everything one command took back together. A
+file the command wrote over goes back in its place, and what stood there
+stays beside it as `notes.txt.from-agent`. Where the command deleted a file
+and there is a new one by that name, rv leaves the new one and says where
+the old one's copy is.
+Copies stay on your machine for 7 days. There is no copy of:
+
+- **What a program does that its command line does not say**: `sh
+  ./cleanup.sh`, `node wipe.js`, `npm run clean`, `make clean`, a code
+  formatter, `ffmpeg … out.mp4`, `gcc -o app`.
+- **Edits by the agent's own file tools.** In Claude Code, `/rewind` takes
+  those back.
+- **Secret files.** rv never makes a second copy of one.
+- **Folders outside the project**: a move over one, an archive unpacked into
+  one, `git worktree remove --force ../other`. Single files out there are
+  copied.
+- **Folders that are made again** (`node_modules`, `.build`, `.venv`, …), and
+  the system's temp folders.
+- **More than fits**: over 256 MB or 20,000 files, or more than rv can copy
+  in 1.5 seconds (about half a second while `rvd` is down). The command runs.
+  A file or folder too big for the copy is left out of it, the rest is kept,
+  and `rv undo` says what is missing.
+- **A dropped stash.** git prints its id, and `git stash apply <id>` brings
+  it back for about two weeks.
+- **Anything that is not a file here**: pushes, API calls, uploads,
+  databases.
 
 ## The audit log
 

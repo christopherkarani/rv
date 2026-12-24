@@ -231,6 +231,12 @@ extension SetupEnvironment {
         setup.resolveInterpreter = { AdapterRuntime.chooseRunnable($0, pathEntries: pathEntries) }
         setup.judgeBundleInstalled = { JudgeRuntime.selectsBundle(home: $0) }
         setup.keeperService = SetupRun.liveKeeperService
+        let agents = AgentHookUse.live(home: home, environment: environment)
+        setup.hookUse = agents.uses
+        let plugin = AgentPlugin(
+            environment: environment, layout: OwnedPaths(home: home), files: FileOps(fileManager: fileManager))
+        setup.turnOnPlugins = plugin.turnOn
+        setup.forgetPlugins = plugin.forget
         let counted = setup
         setup.takeBackCount = { TakeBackPlan.make(.live(env: counted, includeBoxes: false)).count }
         return setup

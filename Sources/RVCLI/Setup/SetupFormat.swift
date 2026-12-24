@@ -28,6 +28,8 @@ struct SetupReport: Equatable, Sendable {
     var agentSkillNotes: [AgentSkillNote] = []
     /// macOS: why the judge pool agent is not running, when it is not.
     var judgeAgent: JudgeAgentProblem?
+    /// What the agents themselves say about rv's hook (`settleHookUse`).
+    var uses: [HookHost: HookUse] = [:]
 
     init(
         grok: SetupSlotKind,

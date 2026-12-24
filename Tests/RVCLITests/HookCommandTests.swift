@@ -112,7 +112,8 @@ private func inProcessEvaluate(_ command: ShellCommand, cwd: WorkingDirectory?) 
 private func runHook(
     stdin: String,
     host: HookHost = .grok,
-    evaluate: (@Sendable (ShellCommand, WorkingDirectory?) async -> EvaluationResult)? = nil
+    evaluate: (@Sendable (ShellCommand, WorkingDirectory?) async -> EvaluationResult)? = nil,
+    evaluateFile: (@Sendable (FileToolAction, WorkingDirectory?) async -> EvaluationResult)? = nil
 ) async throws -> HookWire {
     try await withTempHome { _ in
         var hook = Hook()
@@ -120,7 +121,7 @@ private func runHook(
         let wire = await hookWire(
             host: hook.host,
             stdin: stdin,
-            world: hookWorld(evaluate: evaluate ?? inProcessEvaluate)
+            world: hookWorld(evaluate: evaluate ?? inProcessEvaluate, evaluateFile: evaluateFile)
         )
         return wire
     }
@@ -627,7 +628,9 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == expected.exit)
 }
 
-@Test func hookOpenClawNonShellRead_doesNotEvaluate() async throws {
+/// The plugin sends the file tools too: a read is judged by path (the file
+/// door), never as a shell command.
+@Test func hookOpenClawRead_goesToTheFileDoorNotShellEvaluate() async throws {
     let probe = EvaluateProbe()
     let expected = try hostExpected("openclaw", "allow-non-shell-read")
     let wire = try await runHook(
@@ -640,6 +643,10 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
                 matched: nil
             )
         ))
+    } evaluateFile: { action, _ in
+        #expect(action.kind == .read)
+        #expect(action.path.rawValue == "/tmp/rv-hook-fixture/README.md")
+        return EvaluationResult(outcome: .plain)
     }
     #expect(probe.commands.isEmpty)
     #expect(wire.stdout == expected.stdout)
@@ -673,7 +680,9 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == expected.exit)
 }
 
-@Test func hookHermesNonShellRead_doesNotEvaluate() async throws {
+/// The plugin sends the file tools too: a read is judged by path (the file
+/// door), never as a shell command.
+@Test func hookHermesRead_goesToTheFileDoorNotShellEvaluate() async throws {
     let probe = EvaluateProbe()
     let expected = try hostExpected("hermes", "allow-non-shell-read")
     let wire = try await runHook(
@@ -686,6 +695,10 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
                 matched: nil
             )
         ))
+    } evaluateFile: { action, _ in
+        #expect(action.kind == .read)
+        #expect(action.path.rawValue == "/tmp/rv-hook-fixture/README.md")
+        return EvaluationResult(outcome: .plain)
     }
     #expect(probe.commands.isEmpty)
     #expect(wire.stdout == expected.stdout)

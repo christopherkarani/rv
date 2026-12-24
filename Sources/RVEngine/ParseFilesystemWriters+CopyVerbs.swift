@@ -191,6 +191,7 @@ func parseCp(_ argv: Argv) -> ParsedFilesystemCommand? {
         conflictedShorts: ["S"]
     )
     var dests: [String] = []
+    var sources: [String] = []
     if scan.failed == false, scan.sawHelp == false {
         dests += scan.candidates
         dests += targetDirs
@@ -202,8 +203,20 @@ func parseCp(_ argv: Argv) -> ParsedFilesystemCommand? {
         {
             dests.append(last)
         }
+        // `--parents` keeps the folders a source is in, too.
+        if scan.bareLongHits.contains("parents") == false {
+            sources = hasOverride ? scan.operands : placed(Array(scan.operands.dropLast()), scan)
+        }
     }
-    return writerParsed(operation: .overwrite, paths: dests)
+    return writerParsed(operation: .overwrite, paths: dests, sources: sources)
+}
+
+/// The sources of a copy. With `-T` its destination is no folder to put
+/// them in but what one becomes: a folder's contents land there
+/// (`cp -rT x ~/.claude`), as `x/` says.
+private func placed(_ sources: [String], _ scan: WriterScan) -> [String] {
+    let becomes = scan.bareShortHits.contains("T") || scan.bareLongHits.contains("no-target-directory")
+    return becomes ? sources.map { $0.hasSuffix("/") ? $0 : $0 + "/" } : sources
 }
 
 func parseCp(_ args: [String]) -> ParsedFilesystemCommand? {
@@ -281,13 +294,12 @@ func parseInstall(_ argv: Argv) -> ParsedFilesystemCommand? {
     let directoryMode = scan.failed == false && scan.sawHelp == false
         && (scan.bareShortHits.contains("d") || scan.bareLongHits.contains("directory"))
     var dests: [String] = []
+    let hasOverride = targetDirs.isEmpty == false || scan.flagValues["target-directory"] != nil
     if scan.failed == false, scan.sawHelp == false {
         dests += scan.candidates
         dests += targetDirs
         dests += scan.flagValues["target-directory"] ?? []
         dests += scan.flagValues["M"] ?? []
-        let hasOverride = targetDirs.isEmpty == false
-            || scan.flagValues["target-directory"] != nil
         if hasOverride == false || overrideAmbiguous {
             if directoryMode {
                 dests += scan.operands
@@ -303,7 +315,9 @@ func parseInstall(_ argv: Argv) -> ParsedFilesystemCommand? {
     if scan.sawHelp == false {
         dests += dValues
     }
-    return writerParsed(operation: directoryMode ? .create : .overwrite, paths: dests)
+    return writerParsed(
+        operation: directoryMode ? .create : .overwrite, paths: dests,
+        sources: directoryMode ? [] : hasOverride ? scan.operands : placed(Array(scan.operands.dropLast()), scan))
 }
 
 // BSD values (`-B` suffix, `-D` destdir collected by pre-scan, `-f` flags,
@@ -364,7 +378,7 @@ func parseLn(_ argv: Argv) -> ParsedFilesystemCommand? {
             dests += hasOverride || scan.operands.count == 1 ? scan.operands : Array(scan.operands.dropLast())
         }
     }
-    return writerParsed(operation: .create, paths: dests)
+    return writerParsed(operation: .create, paths: dests, sources: scan.operands)
 }
 
 func parseLn(_ args: [String]) -> ParsedFilesystemCommand? {
@@ -384,6 +398,13 @@ func parseLn(_ args: [String]) -> ParsedFilesystemCommand? {
 /// value is consumed but ignored: the rsh command executes (opaque-exec,
 /// same standing property as `bash -c`) while the transferred destination
 /// is still bounded here.
+///
+/// A `--delete` flag also removes everything in the destination that the
+/// source lacks, so a destination on this machine is a recursive delete
+/// (`rsync -a --delete empty/ .` empties the project). A remote one stays a
+/// write: rv has no view of that machine, and the sentinel read as a delete
+/// would say `/` here is wiped. `--remove-source-files` takes the local
+/// sources away once they are copied: a move.
 func parseRsync(_ argv: Argv) -> ParsedFilesystemCommand? {
     let scan = scanWriterArgs(
         argv.args,
@@ -392,26 +413,41 @@ func parseRsync(_ argv: Argv) -> ParsedFilesystemCommand? {
         bareShorts: rsyncBareShorts,
         bareLongs: rsyncBareLongs
     )
-    var dests: [String] = []
-    if scan.failed == false, scan.sawHelp == false {
-        dests += scan.flagValues["log-file"] ?? []
-        dests += scan.flagValues["write-batch"] ?? []
+    guard scan.failed == false, scan.sawHelp == false else { return nil }
+    var writes = (scan.flagValues["log-file"] ?? []) + (scan.flagValues["write-batch"] ?? [])
+    let transfers = scan.bareShortHits.contains("n") == false
+        && scan.bareLongHits.isDisjoint(with: ["dry-run", "list-only"])
+    guard transfers else { return writerParsed(operation: .overwrite, paths: writes) }
+    writes += scan.candidates
+    for key in ["T", "temp-dir", "partial-dir", "backup-dir"] {
+        writes += scan.flagValues[key] ?? []
     }
-    if scan.failed == false, scan.sawHelp == false,
-        scan.bareShortHits.contains("n") == false,
-        scan.bareLongHits.contains("dry-run") == false,
-        scan.bareLongHits.contains("list-only") == false
-    {
-        dests += scan.candidates
-        for key in ["T", "temp-dir", "partial-dir", "backup-dir"] {
-            dests += scan.flagValues[key] ?? []
-        }
-        if let last = scan.operands.last {
-            dests.append(rsyncLocalOrRemote(last))
-        }
+    guard let last = scan.operands.last else { return writerParsed(operation: .overwrite, paths: writes) }
+    let isLocal = isRemoteForRsync(last) == false
+    let given = scan.operands.dropLast()
+    let local = given.filter { isRemoteForRsync($0) == false }
+    // With `-R` a source keeps the folders written before it, a list names
+    // files anywhere in it, and a server's module holds any.
+    let keepsNames = scan.bareShortHits.contains("R") == false && scan.bareLongHits.contains("relative") == false
+        && scan.flagValues["files-from"] == nil && given.contains { $0.hasPrefix("rsync://") } == false
+    let sources = keepsNames ? Array(given) : []
+    if isLocal, scan.bareLongHits.isDisjoint(with: rsyncDeletingLongs) == false {
+        return ParsedFilesystemCommand(
+            operation: .delete, paths: writes + [last], recursive: true, force: true, mode: nil, sources: sources)
     }
-    return writerParsed(operation: .overwrite, paths: dests)
+    let destination = isLocal ? last : unboundedWriteSentinel
+    if scan.bareLongHits.contains("remove-source-files"), local.isEmpty == false {
+        return writerParsed(operation: .move, paths: writes + local + [destination], sources: sources)
+    }
+    return writerParsed(operation: .overwrite, paths: writes + [destination], sources: sources)
 }
+
+/// Every flag that makes rsync remove what the destination has and the
+/// source does not (`--del` is `--delete-during`).
+private let rsyncDeletingLongs: Set<String> = [
+    "del", "delete", "delete-before", "delete-during", "delete-after", "delete-delay", "delete-excluded",
+    "delete-missing-args",
+]
 
 func parseRsync(_ args: [String]) -> ParsedFilesystemCommand? {
     parseRsync(Argv(program: "rsync", args: args))
@@ -419,15 +455,8 @@ func parseRsync(_ args: [String]) -> ParsedFilesystemCommand? {
 
 /// Remote when a colon precedes the first slash (rsync's own rule: `a:b` is
 /// `host:path`, while `./a:b` is local) or the operand is an rsync URL.
-private func rsyncLocalOrRemote(_ operand: String) -> String {
-    if operand.hasPrefix("rsync://") {
-        return unboundedWriteSentinel
-    }
-    let head = operand.prefix(while: { $0 != "/" })
-    if head.contains(":") {
-        return unboundedWriteSentinel
-    }
-    return operand
+private func isRemoteForRsync(_ operand: String) -> Bool {
+    operand.hasPrefix("rsync://") || operand.prefix(while: { $0 != "/" }).contains(":")
 }
 
 // `-f`/`-M`/`-B` take values (filter, remote-option, block-size).

@@ -339,6 +339,7 @@ struct LeanCopyFirstTests {
         for command in [
             "mv ~/proj/a ~/proj/set-aside",
             "mv ~/proj/a ~/proj/old/a && git status",
+            "rsync -a --remove-source-files ~/proj/a/ ~/proj/set-aside/",
         ] {
             let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
             #expect(lean.result.decision == .allow, "\(command): \(lean.result.decision)")
@@ -349,6 +350,9 @@ struct LeanCopyFirstTests {
             "mv ~/proj/a /tmp/rv-lean-gone && rm -rf /tmp/rv-lean-gone",
             "mv ~/proj/a ~/proj/b && rm -rf ~/proj/b",
             "mv ~/proj/a ./build && rm -rf build",
+            // The same move, in a program no `mv` rule reads.
+            "rsync -a --remove-source-files ~/proj/ /tmp/rv-lean-gone/",
+            "rsync -a --remove-source-files ~/proj/a/ /tmp/rv-lean-gone/ && rm -rf /tmp/rv-lean-gone",
             "mv ~/.ssh/id_rsa ~/proj/key",
             "mv ~/proj/a /etc/x",
             "mv $HOME/proj/a ~/proj/b",
