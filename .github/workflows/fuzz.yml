@@ -94,33 +94,37 @@ jobs:
           PY
           for dir in corpus/*; do echo "$dir: $(find "$dir" -type f | wc -l) seed inputs"; done
 
-      # 60 s each, four at a time on the runner's four cores. Every harness
-      # runs even when another finds something; the step fails if any did.
+      # Four at a time on the runner's four cores, where each gets through
+      # about half of what it does alone: 120 s stands in for 60. normalize
+      # needs over two minutes only to replay its seeds, so it gets 300.
+      # Every harness runs even when another finds something; the step fails
+      # if any did. `timeout` ends one that hangs, so its log is still shown.
       # max_len reaches past each parser's cap: the 64 KiB gateway head,
       # the 16 KiB TLS record (+ split byte), and commandByteCap (65,536);
       # shell-parse takes the same command inputs as normalize.
       # mcp-json spans two of readLines' 64 KiB reads; secret-rewrite
       # holds its whole input layout (1 + 256 + 256 + 1,024 bytes).
       # procfs holds a socket table of a few dozen rows.
-      - name: Fuzz 60 s each
+      - name: Fuzz
         run: |
-          fuzz() { # harness, corpus directory, max_len, dictionary
+          fuzz() { # harness, corpus directory, seconds, max_len, dictionary
             mkdir -p "artifacts/$1"
-            ".build/fuzz/debug/rv-fuzz-$1" "corpus/$2" \
-              -max_total_time=60 -timeout=10 -rss_limit_mb=4096 -max_len="$3" \
-              ${4:+-dict="$4"} -artifact_prefix="artifacts/$1/" > "logs/$1.log" 2>&1
+            timeout -k 10 "$(($3 + 300))" ".build/fuzz/debug/rv-fuzz-$1" "corpus/$2" \
+              -max_total_time="$3" -timeout=10 -rss_limit_mb=4096 -max_len="$4" \
+              ${5:+-dict="$5"} -artifact_prefix="artifacts/$1/" > "logs/$1.log" 2>&1
             echo "$?" > "logs/$1.status"
           }
           export -f fuzz
-          # `-` is no dictionary: xargs drops an empty column.
-          xargs -P 4 -L 1 bash -c 'fuzz "$0" "$1" "$2" "${3#-}"' <<'LIST'
-          gateway-request GatewayRequest 66000 Fuzz/GatewayRequest/http.dict
-          tls-client-hello TLSClientHello 17100 -
-          normalize Normalize 70000 Fuzz/Normalize/shell.dict
-          shell-parse ShellParse 70000 Fuzz/Normalize/shell.dict
-          mcp-json MCPJSON 140000 Fuzz/MCPJSON/json.dict
-          secret-rewrite SecretRewrite 1600 Fuzz/SecretRewrite/rewrite.dict
-          procfs ProcFS 4096 Fuzz/ProcFS/procfs.dict
+          # `-` is no dictionary: xargs drops an empty column. The loop below
+          # decides the result, also when xargs itself gives up.
+          xargs -P 4 -L 1 bash -c 'fuzz "$0" "$1" "$2" "$3" "${4#-}"' <<'LIST' || true
+          normalize Normalize 300 70000 Fuzz/Normalize/shell.dict
+          gateway-request GatewayRequest 120 66000 Fuzz/GatewayRequest/http.dict
+          tls-client-hello TLSClientHello 120 17100 -
+          shell-parse ShellParse 120 70000 Fuzz/Normalize/shell.dict
+          mcp-json MCPJSON 120 140000 Fuzz/MCPJSON/json.dict
+          secret-rewrite SecretRewrite 120 1600 Fuzz/SecretRewrite/rewrite.dict
+          procfs ProcFS 120 4096 Fuzz/ProcFS/procfs.dict
           LIST
           failed=''
           for harness in gateway-request tls-client-hello normalize shell-parse mcp-json secret-rewrite procfs; do
@@ -144,6 +148,9 @@ jobs:
             artifacts/
             logs/
 
+  # The C hook reads rvd's reply, config.json and passwd before any Swift
+  # runs. Plain clang, no Swift toolchain. The corpus is kept between runs
+  # (restored from the newest entry, saved under this run's id).
   c-hook:
     name: libfuzzer c-hook
     runs-on: ubuntu-24.04
