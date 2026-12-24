@@ -354,6 +354,38 @@
       ]
     },
     {
+      "id": "PROP-01",
+      "tier": "T2",
+      "promise": "A change an agent asked rv to loosen reaches the owner: rv proposals lists it from a new process, nobody can answer it without a terminal, and nothing changes until the owner does",
+      "artifact": "F2, proposals; the fix after the step 2 review (2026-12-24)",
+      "paths": [
+        "Sources/RVCLI/Service/ServiceClient.swift",
+        "Sources/RVCLI/Service/ServiceClient+Proposals.swift",
+        "Sources/RVCLI/Commands/ProposalsCommand.swift",
+        "Sources/RVCLI/LoosenRoute.swift",
+        "Sources/RVIPC/IPCProposals.swift",
+        "Sources/RVService/LoosenProposal*.swift",
+        "Scripts/proposals-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/proposals-proof.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / swift test"
+      },
+      "allowed_gaps": [
+        {
+          "check": "the owner approves p-1 and declines p-2 at a terminal with the login password",
+          "why": "rvd asks PAM about the real login password, which a CI runner's account does not have. Set RV_PROOF_PASSWORD in a container with a throwaway account to run it. RVCLITests ProposalsCommandTests and ServiceClientFreshConnectionTests cover both with a stand-in for the check"
+        }
+      ]
+    },
+    {
       "id": "RUN-01",
       "tier": "T2",
       "promise": "rv run injects a key into a real HTTPS request through the gateway without the agent seeing it",
