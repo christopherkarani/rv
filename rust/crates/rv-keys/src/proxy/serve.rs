@@ -24,6 +24,7 @@ use tokio_rustls::LazyConfigAcceptor;
 use super::connect::{PATIENCE, connect};
 use super::upstream::{Answer, MOST_HEADERS, Upstream, names_only, say};
 use super::{Failure, Shared, Use};
+use crate::Site;
 
 /// The longest the start of a request may be, headers included.
 const LONGEST_HEAD: usize = 64 * 1024;
@@ -94,7 +95,10 @@ async fn front(mut request: Request<Incoming>, shared: Arc<Shared>, last: &Last)
             return say(StatusCode::NOT_FOUND, &text);
         }
         *request.uri_mut() = rest.into();
-        return send(request, site, true, shared, last).await;
+        let door = format!("/{}/{}", shared.password, Site { host: site.0.clone(), port: site.1 });
+        let mut answer = send(request, site, true, shared, last).await;
+        keep_behind(&door, &to_us, &mut answer);
+        return answer;
     }
 
     let welcome = request.headers().get(header::PROXY_AUTHORIZATION);
@@ -119,6 +123,24 @@ async fn front(mut request: Request<Incoming>, shared: Arc<Shared>, last: &Last)
     match site {
         Some(site) => send(request, site, secure, shared, last).await,
         None => say(StatusCode::BAD_REQUEST, "rv: this request names no site.\n"),
+    }
+}
+
+/// Turns a redirect within the site into one that goes through the same door,
+/// for a program that cannot use the other one.
+fn keep_behind(door: &str, to_us: &str, answer: &mut Answer) {
+    let Some(to) = answer.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else {
+        return;
+    };
+    let site = door.rsplit('/').next().unwrap_or("");
+    let within = to.strip_prefix("https://").and_then(|rest| rest.strip_prefix(site));
+    let path = match within {
+        Some(path) if path.is_empty() || path.starts_with(['/', '?']) => path,
+        _ if to.starts_with('/') && !to.starts_with("//") => to,
+        _ => return,
+    };
+    if let Ok(to) = HeaderValue::from_str(&format!("http://{to_us}{door}{path}")) {
+        answer.headers_mut().insert(header::LOCATION, to);
     }
 }
 
@@ -172,7 +194,7 @@ async fn open_tunnel(mut request: Request<Incoming>, shared: Arc<Shared>) -> Ans
     let outside = match connect(&wanted, &shared).await {
         Ok(outside) => outside,
         Err(why) => {
-            return say(StatusCode::BAD_GATEWAY, &format!("rv could not reach {named}: {why}\n"));
+            return say(StatusCode::BAD_GATEWAY, &format!("rv: No way to {named}: {why}.\n"));
         }
     };
     let upgrade = hyper::upgrade::on(&mut request);

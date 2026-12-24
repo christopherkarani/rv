@@ -316,7 +316,7 @@ impl Upstream {
             .filter(|e| matches!(e, rustls::Error::InvalidCertificate(_)));
         match certificate {
             Some(e) => format!("{} could not prove who it is, so rv sent nothing: {e}.", self.host),
-            None => format!("rv could not reach {}: {why}.", self.host),
+            None => format!("No answer from {}: {why}.", self.host),
         }
     }
 
