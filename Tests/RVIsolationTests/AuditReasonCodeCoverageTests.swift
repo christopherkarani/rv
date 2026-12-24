@@ -1,6 +1,7 @@
 import Foundation
 import RVHistory
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 @testable import RVSecrets
 

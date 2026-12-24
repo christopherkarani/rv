@@ -7,6 +7,8 @@ Throwaway HOME, never the real ~/.config/rv, and no terminal, which is what
 an agent has:
 - a change that tightens goes through and is logged as tightening;
 - one that loosens is refused (exit 77): the config and the log stay as they were;
+- a lost policy history stops a rule from being saved and names
+  `rv policy reset-log`, which previews freely and saves only for the owner;
 - a key's new value is logged by name with who approved it, and a swap the
   log cannot hold leaves the old value.
 Each command asks before it writes, so this says nothing about the check at
@@ -76,6 +78,26 @@ def rules():
              + ", ".join(name for name, text in files().items() if before.get(name) != text))
 
 
+def history():
+    def deny(sentence):
+        return rv("rule", sentence)
+
+    code, said = deny("never force-push to main")
+    lost = os.path.join(config, "policy-revisions.jsonl")
+    step("an agent's stricter rule is saved, with a history", code == 0 and os.path.isfile(lost), f"exit {code}: {said}")
+    os.remove(lost)
+    before = files()
+    code, said = deny("never git reset --hard")
+    step("a rule rv cannot save because the history is gone names the way out",
+         code == 1 and "rv policy reset-log" in said and files() == before, f"exit {code}: {said}")
+    code, said = rv("policy", "reset-log")
+    step("rv policy reset-log shows the rules it would start over from, and writes nothing",
+         code == 0 and "policy history: missing" in said and "gitPush" in said and files() == before, f"exit {code}: {said}")
+    code, said = rv("policy", "reset-log", "--save")
+    step("rv policy reset-log --save with nobody to ask is refused, and nothing is written",
+         code == 77 and files() == before, f"exit {code}: {said}")
+
+
 def keys():
     first, second, third = "proof-first-value-1", "proof-second-value-2", "proof-third-value-3"
 
@@ -124,6 +146,7 @@ try:
         keys()
     else:
         rules()
+        history()
     code, said = rv("audit", "verify")
     step("the audit chain verifies" + (" after the key changes" if IN_KEYRING else ""), code == 0, said)
     if not IN_KEYRING:

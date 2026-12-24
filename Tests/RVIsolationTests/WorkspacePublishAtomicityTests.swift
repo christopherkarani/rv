@@ -144,7 +144,7 @@ struct WorkspacePublishAtomicityTests {
         let before = try treeState(boundary.savedPath)
 
         #expect(boundaryFailed(boundary.publishAndRestore()))
-        #expect(boundary.publishOutcome.isContentPolicyRejection)
+        #expect(rejectionReasons(boundary.publishOutcome) == [.symlinkEscapesWorkspace])
         #expect(try treeState(tree.workspaceURL.path) == before)
         let retained = try #require(boundary.retainedRejectedImagePath)
         #expect(retained != original)
@@ -182,7 +182,7 @@ struct WorkspacePublishAtomicityTests {
         #expect(symlink(victim.path, original) == 0)
 
         #expect(boundaryFailed(boundary.publishAndRestore()))
-        #expect(boundary.publishOutcome.isContentPolicyRejection)
+        #expect(rejectionReasons(boundary.publishOutcome) == [.symlinkEscapesWorkspace])
         #expect(boundary.retainedRejectedImagePath == nil)
         var status = stat()
         #expect(stat(victim.path, &status) == 0)
@@ -207,7 +207,7 @@ struct WorkspacePublishAtomicityTests {
         try Data("b\n".utf8).write(to: URL(fileURLWithPath: tampered))
 
         #expect(boundaryFailed(boundary.publishAndRestore()))
-        #expect(boundary.publishOutcome.isContentPolicyRejection == false)
+        #expect(rejectionReasons(boundary.publishOutcome) == [.inodeChanged])
         expectRetained(boundary, original: original)
     }
 
@@ -261,17 +261,6 @@ struct WorkspacePublishAtomicityTests {
         ]))
         #expect(try treeState(tree.workspaceURL.path) == before)
         expectRetained(boundary, original: original)
-    }
-
-    /// An escaping symlink beside a tampered inode is not a pure policy
-    /// rejection: the mixed outcome discards.
-    @Test func mixedRejectionIsNotAContentPolicyRejection() {
-        let policy = WorkspacePublishRejection(relative: "e", reason: .symlinkEscapesWorkspace)
-        let tamper = WorkspacePublishRejection(relative: "b", reason: .inodeChanged)
-        #expect(WorkspacePublishOutcome.rejected([policy]).isContentPolicyRejection)
-        #expect(WorkspacePublishOutcome.rejected([policy, tamper]).isContentPolicyRejection == false)
-        #expect(WorkspacePublishOutcome.rejected([]).isContentPolicyRejection == false)
-        #expect(WorkspacePublishOutcome.committed(leftovers: []).isContentPolicyRejection == false)
     }
 
     /// `p -> .` and `y -> P/..`: on the case-insensitive saved tree `y` would
@@ -465,3 +454,8 @@ private extension String {
     }
 }
 #endif
+
+private func rejectionReasons(_ outcome: WorkspacePublishOutcome) -> [WorkspacePublishRejection.Reason]? {
+    guard case .rejected(let rejections) = outcome else { return nil }
+    return rejections.map(\.reason)
+}

@@ -35,58 +35,8 @@ struct RulePinningTests {
         #expect(preview.allowedToSave)
     }
 
-    @Test func pendingUnwrapLimitedAnalysis_doesNotPreviewUnwrapHardStop() throws {
-        let host = HookHost.pi
-        let session = try #require(SessionID(validating: "sess"))
-        let cwd = wd("/tmp/ws")
-        let command = ShellCommand(rawValue: "python -c mystery(payload)")
-        let result = EvaluationResult(
-            outcome: .deny(ActionPolicyEngine.Builtin.unwrapLimited, matched: nil),
-            matchingView: MatchingView(command.rawValue),
-            analysis: .unwrapLimited
-        )
-        let action = result.pendingAction(
-            host: host,
-            session: session,
-            cwd: cwd,
-            command: command
-        )
-        #expect(action.effects.kinds.isEmpty)
-        #expect(RulePinning.hardStop(in: action) == nil)
-        let preview = RulePinning.preview(
-            record: pendingRecord(id: "unwrap-analyzed", action: action),
-            polarity: .allow
-        )
-        #expect(preview.allowedToSave)
-        #expect(preview.draft.contains("gitPush") == false)
-    }
-
     @Test func pendingResetHard_previewIsWorkingTreeDiscardHardStopNotGitPush() throws {
-        let host = HookHost.pi
-        let session = try #require(SessionID(validating: "sess"))
-        let cwd = wd("/tmp/ws")
-        let command = ShellCommand(rawValue: "git reset --hard")
-        let result = EvaluationResult(
-            outcome: .deny(
-                Deny(
-                    ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-                    reason: "git reset --hard destroys uncommitted changes"
-                ),
-                matched: nil
-            ),
-            matchingView: MatchingView(command.rawValue),
-            analysis: .git(.reset(mode: .hard, target: nil))
-        )
-        let action = result.pendingAction(
-            host: host,
-            session: session,
-            cwd: cwd,
-            command: command
-        )
-        #expect(
-            action.fingerprint
-                == ActionFingerprint.make(host: host, session: session, cwd: cwd, command: command)
-        )
+        let action = try storedShell("git reset --hard", git: .reset(mode: .hard, target: nil))
         #expect(action.effects.kinds.contains(.workingTreeDiscard))
         #expect(RulePinning.hardStop(in: action) == .workingTreeDiscard)
 
@@ -102,33 +52,7 @@ struct RulePinningTests {
     }
 
     @Test func pendingForcePush_draftIsV2GitPushNotFingerprintV1() throws {
-        let host = HookHost.pi
-        let session = try #require(SessionID(validating: "sess"))
-        let cwd = wd("/tmp/ws")
-        let command = ShellCommand(rawValue: "git push --force origin feature")
-        let result = EvaluationResult(
-            outcome: .deny(
-                Deny(
-                    ruleID: RuleID(pack: .coreGit, pattern: "push-force-long"),
-                    reason: "force-push"
-                ),
-                matched: nil
-            ),
-            matchingView: MatchingView(command.rawValue),
-            analysis: .git(
-                .push(remote: "origin", refspec: "feature", force: .force)
-            )
-        )
-        let action = result.pendingAction(
-            host: host,
-            session: session,
-            cwd: cwd,
-            command: command
-        )
-        #expect(
-            action.fingerprint
-                == ActionFingerprint.make(host: host, session: session, cwd: cwd, command: command)
-        )
+        let action = try storedShell("git push --force origin feature", git: .push(remote: "origin", refspec: "feature", force: .force))
         #expect(action.effects.kinds.contains(.remoteSharedBranchMutation))
         #expect(action.fingerprint.rawValue.hasPrefix("shell:git") == false)
 
@@ -144,29 +68,7 @@ struct RulePinningTests {
     }
 
     @Test func pendingForceWithLease_draftPinsExactlyForceWithLease() throws {
-        let host = HookHost.pi
-        let session = try #require(SessionID(validating: "sess"))
-        let cwd = wd("/tmp/ws")
-        let command = ShellCommand(rawValue: "git push --force-with-lease origin feature")
-        let result = EvaluationResult(
-            outcome: .deny(
-                Deny(
-                    ruleID: RuleID(pack: .coreGit, pattern: "push-force-with-lease"),
-                    reason: "force-push with lease"
-                ),
-                matched: nil
-            ),
-            matchingView: MatchingView(command.rawValue),
-            analysis: .git(
-                .push(remote: "origin", refspec: "feature", force: .forceWithLease)
-            )
-        )
-        let action = result.pendingAction(
-            host: host,
-            session: session,
-            cwd: cwd,
-            command: command
-        )
+        let action = try storedShell("git push --force-with-lease origin feature", git: .push(remote: "origin", refspec: "feature", force: .forceWithLease))
         let draft = RulePinning.draft(
             record: pendingRecord(id: "force-with-lease-feature", action: action),
             polarity: .block
@@ -178,27 +80,7 @@ struct RulePinningTests {
     }
 
     @Test func pendingDeleteRemoteRef_isNotGitPushPin() throws {
-        let host = HookHost.pi
-        let session = try #require(SessionID(validating: "sess"))
-        let cwd = wd("/tmp/ws")
-        let command = ShellCommand(rawValue: "git push origin :topic")
-        let result = EvaluationResult(
-            outcome: .deny(
-                Deny(
-                    ruleID: RuleID(pack: .coreGit, pattern: "push-delete"),
-                    reason: "remote ref delete"
-                ),
-                matched: nil
-            ),
-            matchingView: MatchingView(command.rawValue),
-            analysis: .git(.deleteRemoteRef(remote: "origin", refspec: "topic"))
-        )
-        let action = result.pendingAction(
-            host: host,
-            session: session,
-            cwd: cwd,
-            command: command
-        )
+        let action = try storedShell("git push origin :topic", git: .deleteRemoteRef(remote: "origin", refspec: "topic"))
         let draft = RulePinning.draft(
             record: pendingRecord(id: "delete-remote-topic", action: action),
             polarity: .block
@@ -298,142 +180,17 @@ struct RulePinningTests {
         #expect(FileManager.default.fileExists(atPath: RVPolicyPaths.allowlistFile(inConfigDir: root).path) == false)
     }
 
-    @Test func saveAlwaysAllowHardStopWritesNothing() throws {
+    @Test func allowlistPin_isIdempotentAndOverridesThePackDeny() throws {
         let root = try isolatedPinDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let record = wait(kind: .secretPath)
-        let draft = RulePinning.draft(record: record, polarity: .allow)
-        let store = RulePinStore(baseDirectory: root)
-        #expect(throws: RulePinError.hardStop) {
-            try store.save(record: record, polarity: .allow, draft: draft, now: now)
-        }
-        let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
-        #expect(snap.entries.isEmpty)
-        #expect(snap.blocked.entries.isEmpty)
-    }
-
-    @Test func saveWrongDraftDoesNotWrite() throws {
-        let root = try isolatedPinDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let record = pinOkWait()
-        #expect(throws: RulePinError.draftMismatch) {
-            try RulePinStore(baseDirectory: root).save(
-                record: record,
-                polarity: .allow,
-                draft: "forged",
-                now: now
-            )
-        }
-        let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
-        #expect(snap.entries.isEmpty)
-    }
-
-    @Test func saveWithoutMatchingViewWritesNothing() throws {
-        let root = try isolatedPinDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let record = wait(
-            id: "empty",
-            command: "   ",
-            effects: [],
-            branchName: nil
+        let store = AllowlistStore(baseDirectory: root)
+        let entry = AllowlistEntry(
+            selector: .exactCommand("git reset --hard"),
+            reason: "Always-allow pin",
+            addedAt: now
         )
-        let draft = RulePinning.draft(record: record, polarity: .allow)
-        #expect(throws: RulePinError.missingMatchingView) {
-            try RulePinStore(baseDirectory: root).save(
-                record: record,
-                polarity: .allow,
-                draft: draft,
-                now: now
-            )
-        }
-        #expect(throws: RulePinError.missingMatchingView) {
-            try RulePinStore(baseDirectory: root).save(
-                record: pinOkWait(),
-                polarity: .allow,
-                draft: RulePinning.draft(record: pinOkWait(), polarity: .allow),
-                now: now,
-                matchingView: MatchingView("")
-            )
-        }
-        let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
-        #expect(snap.entries.isEmpty)
-        #expect(snap.blocked.entries.isEmpty)
-    }
-
-    @Test func saveFileToolWithoutMatchingViewWritesNothing() throws {
-        let root = try isolatedPinDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let record = pendingRecord(
-            id: "file-read",
-            action: .file(
-                FileAction(
-                    fingerprint: ActionFingerprint(rawValue: "file:claude:::read:/tmp/a.md"),
-                    file: FileToolAction(kind: .read, path: FileToolPath(rawValue: "/tmp/a.md")),
-                    scope: ActionScope(workingDirectory: wd("/tmp/ws"))
-                )
-            )
-        )
-        #expect(record.action.supportingCommand == nil)
-        #expect(RulePinning.hardStop(in: record.action) == nil)
-        let draft = RulePinning.draft(record: record, polarity: .allow)
-        #expect(throws: RulePinError.missingMatchingView) {
-            try RulePinStore(baseDirectory: root).save(
-                record: record,
-                polarity: .allow,
-                draft: draft,
-                now: now
-            )
-        }
-        let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
-        #expect(snap.entries.isEmpty)
-        #expect(snap.blocked.entries.isEmpty)
-        #expect(try TypedRuleStore(baseDirectory: root).loadMachine(now: Date()).isEmpty)
-    }
-
-    @Test func savePinsCallerMatchingView() throws {
-        let root = try isolatedPinDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let record = wait(
-            id: "wrap",
-            command: "sudo git reset --hard",
-            effects: [],
-            branchName: nil
-        )
-        let draft = RulePinning.draft(record: record, polarity: .allow)
-        _ = try RulePinStore(baseDirectory: root).save(
-            record: record,
-            polarity: .allow,
-            draft: draft,
-            now: now,
-            matchingView: MatchingView("git reset --hard")
-        )
-        let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
-        #expect(snap.matches(ruleID: nil, matchingView: "git reset --hard", now: now))
-        #expect(snap.matches(ruleID: nil, matchingView: "sudo git reset --hard", now: now) == false)
-    }
-
-    @Test func saveAlwaysAllowPinsExactCommandIdempotently() throws {
-        let root = try isolatedPinDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let record = pinOkWait()
-        let draft = RulePinning.draft(record: record, polarity: .allow)
-        let store = RulePinStore(baseDirectory: root)
-        let first = try store.save(
-            record: record,
-            polarity: .allow,
-            draft: draft,
-            now: now,
-            matchingView: MatchingView("git reset --hard")
-        )
-        let second = try store.save(
-            record: record,
-            polarity: .allow,
-            draft: draft,
-            now: now,
-            matchingView: MatchingView("git reset --hard")
-        )
-        #expect(first.ruleID == second.ruleID)
-        #expect(first.ruleID.pack.rawValue == "pin.allow")
+        try store.pin(entry)
+        try store.pin(entry)
         let snap = AllowlistStore(baseDirectory: root).loadUserSnapshot(workspacePath: nil, now: now)
         #expect(snap.entries.count == 1)
         #expect(snap.matches(ruleID: nil, matchingView: "git reset --hard", now: now))
@@ -449,17 +206,15 @@ struct RulePinningTests {
         #expect(gated.result.decision == .allow)
     }
 
-    @Test func saveAlwaysBlockPinsAndBeatsAllowlist() throws {
+    @Test func denylistPin_beatsTheAllowlist() throws {
         let root = try isolatedPinDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let record = pinOkWait()
-        let draft = RulePinning.draft(record: record, polarity: .block)
-        _ = try RulePinStore(baseDirectory: root).save(
-            record: record,
-            polarity: .block,
-            draft: draft,
-            now: now,
-            matchingView: MatchingView("git reset --hard")
+        try DenylistStore(baseDirectory: root).pin(
+            DenylistEntry(
+                matchingView: MatchingView("git reset --hard"),
+                reason: "Always-block pin",
+                addedAt: now
+            )
         )
         try AllowlistStore(baseDirectory: root).pin(
             AllowlistEntry(
@@ -668,6 +423,23 @@ struct RulePinningTests {
             command: "git reset --hard",
             effects: [],
             branchName: nil
+        )
+    }
+
+    /// The shell action rvd stores for `command`, already read as `git`.
+    private func storedShell(_ command: String, git: GitAction) throws -> ProposedAction {
+        let session = try #require(SessionID(validating: "sess"))
+        let cwd = wd("/tmp/ws")
+        let command = ShellCommand(rawValue: command)
+        return .shell(
+            .analyzed(
+                AnalyzedShell(
+                    fingerprint: ActionFingerprint.make(host: .pi, session: session, cwd: cwd, command: command),
+                    scope: ActionScope(workingDirectory: cwd),
+                    supportingCommand: command,
+                    analysis: .git(git)
+                )
+            )
         )
     }
 

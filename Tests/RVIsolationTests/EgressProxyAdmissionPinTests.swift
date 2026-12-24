@@ -7,6 +7,7 @@ import Dispatch
 import Foundation
 import RVDomain
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// T3 cutover: the bound proxy's binary gate verifies against the

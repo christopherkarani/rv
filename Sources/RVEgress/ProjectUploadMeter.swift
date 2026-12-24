@@ -19,9 +19,9 @@ import RVSecrets
 /// agent identity). Yes holds for that host for the project's life; no
 /// refuses it from then on. A request held past the wait is closed and the
 /// ask stays open: the next write to that host picks up the answer.
-final class ProjectUploadMeter: Sendable {
+package final class ProjectUploadMeter: Sendable {
     /// What rv logs about one site (``UploadSite``), or about all of them.
-    enum Line: Sendable, Equatable {
+    package enum Line: Sendable, Equatable {
         /// First bytes to a site rv hasn't seen: passed and counted.
         case counting(host: String, total: Int)
         /// Past the threshold: the user is asked.
@@ -74,7 +74,7 @@ final class ProjectUploadMeter: Sendable {
     let timing: GatewayApprovalTiming
     private let log: @Sendable (Line) -> Void
 
-    init(
+    package init(
         threshold: Int = UnknownHostUploadMeter.threshold,
         budget: Int? = nil,
         timing: GatewayApprovalTiming = .standard,

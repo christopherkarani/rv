@@ -10,6 +10,7 @@
         "Sources/RVIsolation/**",
         "Sources/RVIsolationCore/**",
         "Sources/RVSecrets/**",
+        "Sources/RVEgress/**",
         "Sources/rv-workspace-host/**",
         "Sources/rv-isolation-exec/**",
         "Sources/RVCLI/Commands/Box*",
@@ -47,6 +48,7 @@
         "Sources/RVIsolation/**",
         "Sources/RVIsolationCore/**",
         "Sources/RVSecrets/**",
+        "Sources/RVEgress/**",
         "Scripts/box-door-proof.py"
       ],
       "proof": {
@@ -233,6 +235,7 @@
         "Sources/RVCLI/Keep/**",
         "Sources/RVIsolation/*Secret*",
         "Sources/RVSecrets/**",
+        "Sources/RVEgress/**",
         "Sources/RVIsolationCore/*Secret*",
         "Sources/RVIsolationCore/GatewayPeer.swift",
         "Scripts/secrets-phase8-proof.py"
@@ -318,7 +321,7 @@
     {
       "id": "GATE-01",
       "tier": "T2",
-      "promise": "With nobody to ask, rv's own commands that loosen its rules are refused and write nothing, a tightening goes through, and the audit log says who approved each change, a new value for a held key included",
+      "promise": "With nobody to ask, rv's own commands that loosen its rules are refused and write nothing, a tightening goes through, the audit log says who approved each change, a new value for a held key included, and a lost policy history names rv policy reset-log, which only the owner can save",
       "artifact": "RVCLI in three shapes, step 2 (Chris chose it, 2026-12-22)",
       "paths": [
         "Sources/RVHistory/ChangeAuthority.swift",
@@ -328,6 +331,7 @@
         "Sources/RVCLI/LoosenRoute.swift",
         "Sources/RVCLI/Shapes/**",
         "Sources/RVCLI/AllowlistCommand.swift",
+        "Sources/RVCLI/Commands/PolicyResetLogCommand.swift",
         "Sources/RVCLI/Commands/SafetyCommand.swift",
         "Sources/RVCLI/Keys/KeySwap.swift",
         "Scripts/gate-change-proof.py"
@@ -347,6 +351,10 @@
         {
           "check": "the refusal at the write itself",
           "why": "every rv command asks before it writes, so the built rv never gets that far and this proof passes with the check removed. RVHistoryTests aLooseningNobodyApprovedIsNeitherRecordedNorMade and aWordCoversOnlyItsOwnChanges, and RVPolicyTests ChangeAuthorityStoreTests, call the writes and fail without it"
+        },
+        {
+          "check": "a history started over with the owner's approval",
+          "why": "needs the owner's password or Touch ID. RVCLITests PolicyResetLogCommandTests aSaveThatMeetsALostLogNamesTheWayOut gives the approval, starts over and saves the next rule"
         },
         {
           "check": "key values in the Secret Service",
@@ -395,6 +403,7 @@
         "Sources/RVIsolation/**",
         "Sources/RVIsolationCore/**",
         "Sources/RVSecrets/**",
+        "Sources/RVEgress/**",
         "Sources/rv-run-probe/**",
         "Scripts/linux-rv-run-e2e.*"
       ],

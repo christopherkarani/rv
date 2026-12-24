@@ -308,16 +308,6 @@ enum AllowOnceCLI {
         }
     }
 
-    /// Printed with every pre-armed code: rvd holds it in memory only.
-    static func mintedMessage(code: String) -> String {
-        """
-        allow-once code: \(code)
-        \(CommandVocabulary.Alias.unlock.invocation) \(code)
-        This code lives only in rvd's memory: it is lost if rvd restarts, and expires in 24 hours.
-
-        """
-    }
-
     /// Pre-arms one unlock code for a command, through rvd. Minting alone
     /// grants nothing (the code must still be redeemed through rvd's
     /// prompt), but rvd mints only after the same owner check as redeem,

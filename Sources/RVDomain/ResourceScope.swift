@@ -3,7 +3,7 @@
 /// Kept (not removed) because consumers outside the T2 write set construct
 /// and read the old 5-optional shape: `ReviewSanitizer`, `HTTPCanonical`,
 /// `AgentNormalization`, `RuntimeAdmissionNormalize`, `HostCodec`,
-/// `RulePinning`, `ReviewPromptBuilder`, `PendingIPC`, and their tests.
+/// `RulePinning`, `PendingIPC`, and their tests.
 /// New code uses `ResourceScope` directly; the compatibility init and
 /// accessors below preserve the old call sites with identical behavior.
 public typealias ActionResources = ResourceScope

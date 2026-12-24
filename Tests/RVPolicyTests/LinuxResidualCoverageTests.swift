@@ -25,10 +25,6 @@ struct LinuxResidualCoverageTests {
         #expect(RebaseRecovery.isEligible(result: result) == false)
     }
 
-    @Test func shadowDisagreement_missingDecisionIsNotDisagreement() {
-        #expect(ShadowDisagreement.disagrees(live: .allow, decision: nil) == false)
-    }
-
     @Test func allowlistParse_errorResidualsAndExpiresRender() throws {
         #expect(parseAllowlistRuleID("nocolon") == nil)
         #expect(throws: AllowlistParseError.invalidRule("Core.Git:reset-hard")) {
@@ -196,17 +192,5 @@ struct LinuxResidualCoverageTests {
                 now: Date(timeIntervalSince1970: 1)
             )
         }
-    }
-
-    @Test func rulePinning_ruleIDUsesMatchingViewOrPredicate() {
-        let view = MatchingView("git status")
-        let fromView = RulePinning.ruleID(polarity: .allow, matchingView: view)
-        #expect(fromView == RulePinning.ruleID(polarity: .allow, matchingView: view))
-        #expect(fromView != RulePinning.ruleID(polarity: .allow, matchingView: MatchingView("sudo git status")))
-        let predicate = PolicyPredicate.gitPush(force: .exactly(.force), branch: "main")
-        let fromPredicate = RulePinning.ruleID(polarity: .block, predicate: predicate)
-        #expect(fromPredicate == RulePinning.ruleID(polarity: .block, predicate: predicate))
-        #expect(fromPredicate.pack.rawValue == "pin.block")
-        #expect(fromView.pack.rawValue == "pin.allow")
     }
 }

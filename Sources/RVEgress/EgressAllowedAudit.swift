@@ -15,9 +15,9 @@ import Synchronization
 /// or failing write never delays or refuses the connection; a row that
 /// cannot be written is lost, and the connection is unaffected. Memory is
 /// bounded: past `limit` distinct hosts nothing more is recorded.
-final class EgressAllowedAudit: Sendable {
+package final class EgressAllowedAudit: Sendable {
     static let source = "egress-proxy"
-    static let defaultLimit = 4096
+    package static let defaultLimit = 4096
     private static let writes = DispatchQueue(label: "rv.egress.allowed", qos: .utility)
 
     let workspace: String?
@@ -26,7 +26,7 @@ final class EgressAllowedAudit: Sendable {
     private let write: @Sendable (AuditEvent) -> Void
     private let seen = Mutex<Set<String>>([])
 
-    init(
+    package init(
         workspace: String?, runtime: String?, limit: Int = EgressAllowedAudit.defaultLimit,
         write: @escaping @Sendable (AuditEvent) -> Void = EgressAllowedAudit.productionWrite
     ) {
@@ -57,7 +57,7 @@ final class EgressAllowedAudit: Sendable {
 
     /// The audit trail under this process's config directory; a row that
     /// cannot be written changes nothing.
-    static let productionWrite: @Sendable (AuditEvent) -> Void = { event in
+    package static let productionWrite: @Sendable (AuditEvent) -> Void = { event in
         guard let directory = HomeDirectory.processConfigDirectory() else { return }
         _ = AuditLog.append(event, configDirectory: directory)
     }

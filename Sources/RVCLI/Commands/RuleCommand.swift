@@ -102,6 +102,7 @@ struct RuleAdd: AsyncParsableCommand {
             try CommandContext.fail(
                 session.documentFailures().map { PolicyFileErrorText.text($0) }.joined() + "  Nothing changed.\n")
         } catch {
+            try PolicyLogRefusal.stop(on: error)
             try CommandContext.failError("the policy file cannot be written", detail: ["Nothing changed"])
         }
         switch result {
@@ -159,6 +160,7 @@ struct RuleKeep: AsyncParsableCommand {
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
         } catch {
+            try PolicyLogRefusal.stop(on: error)
             try CommandContext.failError("the policy file cannot be written", detail: ["Nothing changed"])
         }
         guard let kept else {
@@ -213,6 +215,7 @@ struct RuleUndo: AsyncParsableCommand {
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
         } catch {
+            try PolicyLogRefusal.stop(on: error)
             try CommandContext.failError("the policy file cannot be written", detail: ["Nothing changed"])
         }
         LastRule.clear(home: home)

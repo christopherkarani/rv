@@ -1,12 +1,13 @@
 # `default:` arms in switches over allow/deny/ask/indeterminate (only goes down)
 # path count  (may shrink, never grow; regenerate with --rebaseline)
 RVDomain 1
+RVEgress 0
 RVEngine 0
 RVHooks 0
 RVIsolation 0
 RVIsolationCore 0
 RVMCP 0
 RVPacks 0
-RVPolicy 1
+RVPolicy 0
 RVSecrets 0
 RVService 0

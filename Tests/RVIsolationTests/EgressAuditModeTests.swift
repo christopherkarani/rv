@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVIsolation
 
 /// Audit mode for an allowlist (OpenShell `enforcement: audit`): a host the

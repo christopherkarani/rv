@@ -2,6 +2,7 @@
 import Foundation
 import Glibc
 import RVDomain
+import RVEgress
 import RVIsolation
 import RVSecrets
 
