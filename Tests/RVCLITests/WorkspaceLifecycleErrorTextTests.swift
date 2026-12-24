@@ -169,8 +169,17 @@ import RVIsolation
     #expect(conflictAttachment.contains("already absent") == false)
     #expect(conflictAttachment.contains("still present") == false)
 
+    // A lost owner can be abandoned once no box helper serves the project
+    // (24 Dec 2026, ~/rv_test): its words say so and name the box command.
+    let lost = WorkspaceRecoveryBlock(workspace: nil, reason: .ambiguousOwnership)
+    let lostText = WorkspaceCommandRun.text(WorkspaceAttachment.blocked(lost))
+    #expect(lostText == WorkspaceCommandRun.text(WorkspaceHostFailure.recoveryBlocked(lost)))
+    #expect(lostText.contains("ambiguousOwnership"))
+    #expect(lostText.contains("rv box close"))
+    #expect(lostText.contains("abandon will refuse") == false)
+
     let unsafe: [WorkspaceRecoveryBlock.Reason] = [
-        .tornLog, .corrupt, .ambiguousOwnership, .ambiguousSavedTree, .unprovenProcess, .unrelatedMount,
+        .tornLog, .corrupt, .ambiguousSavedTree, .unprovenProcess, .unrelatedMount,
     ]
     for reason in unsafe {
         let block = WorkspaceRecoveryBlock(workspace: nil, reason: reason)

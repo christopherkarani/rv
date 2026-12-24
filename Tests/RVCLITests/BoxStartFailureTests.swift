@@ -94,7 +94,7 @@ struct BoxStartFailureTests {
         let refusal = BoxStartFailure.refusal(Self.hostMessages[4])
         #expect(refusal.text == """
             ◐ The box is still starting in the background.
-              > run rv box again once it is ready: rv workspace status
+              > run rv box again once it is ready: rv box list
 
             """)
     }
@@ -263,6 +263,18 @@ struct BoxStartFailureTests {
         #expect(BoxStartFailure.refusal(refused).why == "The box helper did not understand this start.")
         #expect(BoxStartFailure.helperSaid(refused) == "  box helper said: apply(runtimeLaunchFailed)\n")
         #expect(BoxStartFailure.helperSaid("invalid workspace request") == nil)
+    }
+
+    /// 24 Dec 2026, ~/rv_test: a box rv lost track of sent Chris to
+    /// `rv workspace status`, which pointed back at itself. Box words name
+    /// box commands, and this one names the one that settles it.
+    @Test func aBoxRvLostTrackOfNamesTheBoxCommandThatSettlesIt() {
+        let refusal = BoxStartFailure.refusal(
+            "recovery blocked: ambiguousOwnership: the workspace's owner lock is gone or was rewritten")
+        #expect(refusal.fix == "put your files back and keep the box's copy as a disk image: rv box close")
+        for entry in BoxStartFailure.entries {
+            #expect(entry.refusal.fix?.contains("rv workspace") != true, "\(entry.prefix)")
+        }
     }
 
     /// 24 Dec 2026, ~/CodingProjects/rv: an rv opencode start the host

@@ -736,7 +736,7 @@ enum BoxRun {
             case .recovering: state = .recovering
             case .blocked(let why):
                 state = .blocked
-                block = why.reason == .missingVolume ? .lostDisk : .unsure
+                block = why.reason == .missingVolume || why.reason == .ambiguousOwnership ? .lostDisk : .unsure
             case .absent, .unsupported: return nil
             }
             let configDirectory = RVPolicyPaths.configDirectory(home: home)
