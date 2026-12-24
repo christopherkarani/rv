@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVFileStore
+import RVIsolationCore
 
 /// Homecoming from the box VM (plan 1.8 with 2.x). The agent edits the
 /// project copy on the VM's own disk; when an agent session ends the
@@ -275,10 +276,10 @@ enum BoxVMHomecoming {
     static func writeBaseline(_ baseline: [String: Stamp], to path: String) -> Bool {
         guard let data = try? JSONEncoder().encode(baseline) else { return false }
         let temporary = path + ".\(getpid()).\(UUID().uuidString).new"
-        let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return false }
-        var ok = writeAll(fd, data)
-        if close(fd) != 0 { ok = false }
+        guard let file = OwnedDescriptor(open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600))
+        else { return false }
+        var ok = writeAll(file.raw, data)
+        if file.close() == false { ok = false }
         guard ok, rename(temporary, path) == 0 else {
             unlink(temporary)
             return false
@@ -407,10 +408,9 @@ enum BoxVMHomecoming {
         let claimed = layout.homecoming + "/tree.\(UUID().uuidString).claimed"
         guard rename(layout.homecomingArchive, claimed) == 0 else { return nil }
         defer { unlink(claimed) }
-        let fd = open(claimed, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return "rv could not bring the box's changes home (" + Failure.unreadable.message + "); they stay in the box" }
-        defer { close(fd) }
-        switch apply(archive: fd, boxRoot: boxRoot, baseline: readBaseline(layout.homecomingBaseline)) {
+        guard let archive = OwnedDescriptor(open(claimed, O_RDONLY | O_NOFOLLOW | O_CLOEXEC))
+        else { return "rv could not bring the box's changes home (" + Failure.unreadable.message + "); they stay in the box" }
+        switch apply(archive: archive.raw, boxRoot: boxRoot, baseline: readBaseline(layout.homecomingBaseline)) {
         case .failure(let failure):
             return "rv could not bring all the box's changes home (" + failure.message + ")"
         case .success(let result):
@@ -455,10 +455,9 @@ enum BoxVMHomecoming {
             case .directory:
                 if exists, existingKind != S_IFDIR, removeEntry(name, in: folder) == false { return false }
                 if existingKind != S_IFDIR, mkdirat(folder, name, 0o700) != 0 { return false }
-                let opened = openat(folder, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                guard opened >= 0 else { return false }
-                defer { close(opened) }
-                return fchmod(opened, mode_t(member.stamp.mode | 0o700)) == 0
+                guard let opened = OwnedDescriptor(openat(folder, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
+                else { return false }
+                return fchmod(opened.raw, mode_t(member.stamp.mode | 0o700)) == 0
             case .symlink:
                 if exists, existingKind == S_IFLNK, readLink(name, in: folder) == member.stamp.target { return true }
                 let temporary = BoxHomecomingApply.unfinishedPrefix + UUID().uuidString
@@ -485,11 +484,12 @@ enum BoxVMHomecoming {
                     return true
                 }
                 let temporary = BoxHomecomingApply.unfinishedPrefix + UUID().uuidString
-                let output = openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-                guard output >= 0 else { return false }
-                var ok = copyRange(archive, offset: member.offset, size: member.stamp.size, to: output)
-                if fchmod(output, mode_t(member.stamp.mode)) != 0 { ok = false }
-                if close(output) != 0 { ok = false }
+                guard let output = OwnedDescriptor(
+                    openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600))
+                else { return false }
+                var ok = copyRange(archive, offset: member.offset, size: member.stamp.size, to: output.raw)
+                if fchmod(output.raw, mode_t(member.stamp.mode)) != 0 { ok = false }
+                if output.close() == false { ok = false }
                 if ok, exists, existingKind == S_IFDIR, removeEntry(name, in: folder) == false { ok = false }
                 guard ok, renameat(folder, temporary, folder, name) == 0 else {
                     unlinkat(folder, temporary, 0)
@@ -507,19 +507,19 @@ enum BoxVMHomecoming {
         let exists = fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0
         let existingKind = exists ? info.st_mode & S_IFMT : 0
         if exists, existingKind == S_IFREG, UInt16(info.st_mode & 0o777) == mode, UInt64(info.st_size) == UInt64(bytes.count) {
-            let file = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-            if file >= 0 {
-                let same = bytes.isEmpty || readBlock(file, at: 0, count: bytes.count) == bytes
-                close(file)
-                if same { return true }
+            if let file = OwnedDescriptor(openat(folder, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)),
+                bytes.isEmpty || readBlock(file.raw, at: 0, count: bytes.count) == bytes
+            {
+                return true
             }
         }
         let temporary = BoxHomecomingApply.unfinishedPrefix + UUID().uuidString
-        let output = openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard output >= 0 else { return false }
-        var ok = writeAll(output, bytes)
-        if fchmod(output, mode_t(mode)) != 0 { ok = false }
-        if close(output) != 0 { ok = false }
+        guard let output = OwnedDescriptor(
+            openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600))
+        else { return false }
+        var ok = writeAll(output.raw, bytes)
+        if fchmod(output.raw, mode_t(mode)) != 0 { ok = false }
+        if output.close() == false { ok = false }
         if ok, exists, existingKind == S_IFDIR, removeEntry(name, in: folder) == false { ok = false }
         guard ok, renameat(folder, temporary, folder, name) == 0 else {
             unlinkat(folder, temporary, 0)
@@ -542,12 +542,11 @@ enum BoxVMHomecoming {
         guard fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return errno == ENOENT }
         guard info.st_mode & S_IFMT == S_IFDIR else { return unlinkat(folder, name, 0) == 0 }
         guard depth < 256 else { return false }
-        let child = openat(folder, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard child >= 0 else { return false }
-        guard let listing = fdopendir(dup(child)) else {
-            close(child)
-            return false
-        }
+        guard let child = OwnedDescriptor(openat(folder, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)),
+            let copy = OwnedDescriptor(duplicating: child.raw), let listing = fdopendir(copy.raw)
+        else { return false }
+        // `closedir` closes it.
+        _ = copy.release()
         var names: [String] = []
         while let entry = readdir(listing) {
             let entryName = withUnsafeBytes(of: entry.pointee.d_name) { raw in
@@ -557,8 +556,7 @@ enum BoxVMHomecoming {
         }
         closedir(listing)
         var ok = true
-        for entryName in names where removeEntry(entryName, in: child, depth: depth + 1) == false { ok = false }
-        close(child)
+        for entryName in names where removeEntry(entryName, in: child.raw, depth: depth + 1) == false { ok = false }
         return ok && unlinkat(folder, name, AT_REMOVEDIR) == 0
     }
 
@@ -584,14 +582,12 @@ enum BoxVMHomecoming {
     }
 
     private static func sameBytes(_ name: String, in folder: Int32, archive: Int32, offset: UInt64, size: UInt64) -> Bool {
-        let file = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard file >= 0 else { return false }
-        defer { close(file) }
+        guard let file = OwnedDescriptor(openat(folder, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) else { return false }
         var done: UInt64 = 0
         let chunk = 1 << 16
         while done < size {
             let want = Int(min(UInt64(chunk), size - done))
-            guard let left = readBlock(file, at: done, count: want),
+            guard let left = readBlock(file.raw, at: done, count: want),
                 let right = readBlock(archive, at: offset + done, count: want), left == right
             else { return false }
             done += UInt64(want)

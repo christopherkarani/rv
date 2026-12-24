@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import enum RVDomain.PathText
+import RVIsolationCore
 
 enum WorkspaceSocketError: Error, Equatable {
     case socket
@@ -89,17 +90,15 @@ enum WorkspaceControlSocket {
         if FileManager.default.fileExists(atPath: path) {
             guard unlinkOwnedSocket(path) else { return .failure(.permission) }
         }
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return .failure(.socket) }
+        guard let made = OwnedDescriptor(socket(AF_UNIX, SOCK_STREAM, 0)) else { return .failure(.socket) }
+        let fd = made.raw
         guard fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0 else {
-            close(fd)
             return .failure(.socket)
         }
         var addr = sockaddr_un()
         do {
             addr = try unixAddress(path)
         } catch {
-            close(fd)
             return .failure(.pathTooLong)
         }
         let bound = withUnsafePointer(to: &addr) { pointer in
@@ -108,17 +107,14 @@ enum WorkspaceControlSocket {
             }
         }
         guard bound == 0 else {
-            close(fd)
             return .failure(.bind)
         }
         // fchmod on a Unix-domain socket returns EINVAL here. chmod the path.
         if fchmod(fd, 0o600) != 0, path.withCString({ chmod($0, 0o600) }) != 0 {
-            close(fd)
             unlink(path)
             return .failure(.listen)
         }
         guard listen(fd, 16) == 0 else {
-            close(fd)
             unlink(path)
             return .failure(.listen)
         }
@@ -131,33 +127,29 @@ enum WorkspaceControlSocket {
             (named.st_mode & 0o777) == 0o600,
             named.st_uid == getuid()
         else {
-            close(fd)
             unlink(path)
             return .failure(.permission)
         }
         return .success((
-            fd,
+            made.release(),
             WorkspaceSocketIdentity(device: UInt64(named.st_dev), inode: UInt64(named.st_ino))
         ))
     }
 
     static func connect(path: String, timeout: TimeInterval) -> Result<Int32, WorkspaceSocketError> {
         guard fits(path) else { return .failure(.pathTooLong) }
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return .failure(.socket) }
+        guard let made = OwnedDescriptor(socket(AF_UNIX, SOCK_STREAM, 0)) else { return .failure(.socket) }
+        let fd = made.raw
         guard fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0 else {
-            close(fd)
             return .failure(.socket)
         }
         guard setNonblocking(fd, true) else {
-            close(fd)
             return .failure(.connect)
         }
         var addr: sockaddr_un
         do {
             addr = try unixAddress(path)
         } catch {
-            close(fd)
             return .failure(.pathTooLong)
         }
         let started = withUnsafePointer(to: &addr) { pointer in
@@ -166,7 +158,6 @@ enum WorkspaceControlSocket {
             }
         }
         if started != 0 && errno != EINPROGRESS {
-            close(fd)
             return .failure(.connect)
         }
         if started != 0 {
@@ -174,11 +165,9 @@ enum WorkspaceControlSocket {
             let milliseconds = Int32(max(1, min(timeout * 1_000, Double(Int32.max))))
             let waited = poll(&pollState, 1, milliseconds)
             if waited == 0 {
-                close(fd)
                 return .failure(.timedOut)
             }
             if waited < 0 {
-                close(fd)
                 return .failure(.connect)
             }
             var error = 0
@@ -187,16 +176,14 @@ enum WorkspaceControlSocket {
                 getsockopt(fd, SOL_SOCKET, SO_ERROR, pointer, &length)
             }
             guard checked == 0, error == 0 else {
-                close(fd)
                 return .failure(.connect)
             }
         }
         guard setNonblocking(fd, false) else {
-            close(fd)
             return .failure(.connect)
         }
         ignorePipe(fd)
-        return .success(fd)
+        return .success(made.release())
     }
 
     static func writeFrame(fd: Int32, body: Data) -> Bool {

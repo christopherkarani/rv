@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVIsolationCore
 
 /// Reads the saved tree and the box into a `BoxReview`. Read-only: it
 /// never follows a link, opens every file with `O_NOFOLLOW`, and only
@@ -295,8 +296,7 @@ enum BoxFileRead {
     /// more than `limit`.
     static func contents(_ path: String, limit: Int) -> Data? {
         guard let descriptor = openRegular(path) else { return nil }
-        defer { close(descriptor) }
-        return contents(descriptor: descriptor, limit: limit)
+        return contents(descriptor: descriptor.raw, limit: limit)
     }
 
     /// The rest of an open file's bytes, or nil past `limit`.
@@ -317,13 +317,11 @@ enum BoxFileRead {
     /// can't be read.
     static func sameBytes(_ left: String, _ right: String) -> Bool? {
         guard let first = openRegular(left) else { return nil }
-        defer { close(first) }
         guard let second = openRegular(right) else { return nil }
-        defer { close(second) }
         var a = [UInt8](repeating: 0, count: 65_536)
         var b = [UInt8](repeating: 0, count: 65_536)
         while true {
-            guard let countA = fill(first, &a), let countB = fill(second, &b) else { return nil }
+            guard let countA = fill(first.raw, &a), let countB = fill(second.raw, &b) else { return nil }
             if countA != countB || a[0..<countA] != b[0..<countB] { return false }
             if countA == 0 { return true }
         }
@@ -345,15 +343,12 @@ enum BoxFileRead {
         return String(decoding: buffer[0..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
-    static func openRegular(_ path: String) -> Int32? {
-        guard path.contains("\0") == false else { return nil }
-        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
+    static func openRegular(_ path: String) -> OwnedDescriptor? {
+        guard path.contains("\0") == false,
+            let descriptor = OwnedDescriptor(open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC))
+        else { return nil }
         var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-            close(descriptor)
-            return nil
-        }
+        guard fstat(descriptor.raw, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         return descriptor
     }
 
@@ -427,10 +422,9 @@ public struct BoxSnapshot: Equatable, Sendable {
     /// only when it is the regular file recorded as `device`/`inode`.
     public static func read(path: String, device: UInt64, inode: UInt64) -> BoxSnapshot? {
         guard let descriptor = BoxFileRead.openRegular(path) else { return nil }
-        defer { close(descriptor) }
         var info = stat()
-        guard fstat(descriptor, &info) == 0, UInt64(info.st_dev) == device, UInt64(info.st_ino) == inode,
-            let data = BoxFileRead.contents(descriptor: descriptor, limit: 512 * 1024 * 1024),
+        guard fstat(descriptor.raw, &info) == 0, UInt64(info.st_dev) == device, UInt64(info.st_ino) == inode,
+            let data = BoxFileRead.contents(descriptor: descriptor.raw, limit: 512 * 1024 * 1024),
             let file = try? JSONDecoder().decode(File.self, from: data)
         else { return nil }
         var stamps: [String: BoxInodeStamp] = [:]

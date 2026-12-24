@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import RVIPC
+import RVIsolationCore
 import RVPolicy
 import Synchronization
 
@@ -137,16 +138,14 @@ public enum WorkspaceHostLauncher {
         var actions: posix_spawn_file_actions_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { return .failure(.spawnFailed) }
         defer { posix_spawn_file_actions_destroy(&actions) }
-        let null = open("/dev/null", O_RDWR | O_CLOEXEC)
-        guard null >= 0 else { return .failure(.spawnFailed) }
-        defer { close(null) }
+        guard let null = OwnedDescriptor(open("/dev/null", O_RDWR | O_CLOEXEC)) else { return .failure(.spawnFailed) }
         // What the host says if it quits before it is ready, read back by
         // ``WorkspaceHostSaid``; /dev/null when no file can be made.
         let said = WorkspaceHostSaid.open()
-        guard posix_spawn_file_actions_adddup2(&actions, null, STDIN_FILENO) == 0,
-            posix_spawn_file_actions_adddup2(&actions, null, STDOUT_FILENO) == 0,
-            posix_spawn_file_actions_adddup2(&actions, said ?? null, STDERR_FILENO) == 0,
-            posix_spawn_file_actions_addclose(&actions, null) == 0
+        guard posix_spawn_file_actions_adddup2(&actions, null.raw, STDIN_FILENO) == 0,
+            posix_spawn_file_actions_adddup2(&actions, null.raw, STDOUT_FILENO) == 0,
+            posix_spawn_file_actions_adddup2(&actions, said?.descriptor.raw ?? null.raw, STDERR_FILENO) == 0,
+            posix_spawn_file_actions_addclose(&actions, null.raw) == 0
         else {
             return .failure(.spawnFailed)
         }
@@ -174,10 +173,7 @@ public enum WorkspaceHostLauncher {
                 }
             }
         }
-        guard spawned == 0, pid > 0 else {
-            if let said { close(said) }
-            return .failure(.spawnFailed)
-        }
+        guard spawned == 0, pid > 0 else { return .failure(.spawnFailed) }
         if let said { WorkspaceHostSaid.keep(said, for: pid) }
         return .success(pid)
     }

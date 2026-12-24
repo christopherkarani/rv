@@ -379,7 +379,9 @@ struct RuntimeTerminalTests {
         #expect(writeAll(fd: slave, bytes: Data([0x02])))
         #expect(waitUntil(seconds: 2) { failed.sawOverflow })
         #expect(failed.calls >= 2)
-        #expect(terminal.hasInputOwner == false)
+        // The overflow is seen inside `emit`. The subscriber and its input
+        // claim go once `emit` has returned, a moment later on a busy Mac.
+        #expect(waitUntil(seconds: 5) { terminal.hasInputOwner == false })
         #expect(terminal.subscribe(client: id, emit: { _ in true }).isSuccess)
         terminal.detach(client: id)
     }

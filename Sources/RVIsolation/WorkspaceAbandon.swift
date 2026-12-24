@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import RVIsolationCore
 
 /// Pre-destruction inventory of a volume abandonment keeps. Unlike the strict
 /// snapshot walk, this tolerates exotic files: a socket or FIFO on the volume
@@ -66,16 +67,16 @@ enum WorkspaceVolumeDiffer {
         savedRoot: String,
         savedDevice: UInt64
     ) -> WorkspaceVolumeDiff? {
-        guard let volumeFD = diskImageOpenPathWithinCopyClock(
+        guard let volumeDirectory = diskImageOpenPathWithinCopyClock(
             volumeRoot,
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        ), volumeFD >= 0 else { return nil }
-        defer { close(volumeFD) }
-        guard let savedFD = diskImageOpenPathWithinCopyClock(
+        ).descriptor() else { return nil }
+        let volumeFD = volumeDirectory.raw
+        guard let savedDirectory = diskImageOpenPathWithinCopyClock(
             savedRoot,
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        ), savedFD >= 0 else { return nil }
-        defer { close(savedFD) }
+        ).descriptor() else { return nil }
+        let savedFD = savedDirectory.raw
         guard onDevice(volumeFD, volumeDevice), onDevice(savedFD, savedDevice) else { return nil }
         guard let volume = collect(root: volumeFD, expectedDevice: volumeDevice, tolerant: true),
             let saved = collect(root: savedFD, expectedDevice: savedDevice, tolerant: false)
@@ -143,7 +144,6 @@ enum WorkspaceVolumeDiffer {
         let stated = diskImageValueWithinCopyClock(duplicating: fd) { copy -> stat? in
             var status = stat()
             let ok = fstat(copy, &status) == 0
-            close(copy)
             return ok ? status : nil
         }
         guard let status = stated ?? nil, (status.st_mode & S_IFMT) == S_IFDIR else { return false }
@@ -202,19 +202,17 @@ enum WorkspaceVolumeDiffer {
         switch openParent(rootFD: rootFD, relative: relative) {
         case .stopped:
             return .stopped
-        case .failed(_):
+        case .failed:
             return .failed
-        case .fd(let parent):
-            defer { if parent != rootFD { close(parent) } }
+        case .opened(let parent):
             guard let leaf = relative.split(separator: "/").map(String.init).last else {
                 return .failed
             }
             // A failed duplicate or readlink is `.failed`; only the clock is `.stopped`.
-            let read = diskImageValueWithinCopyClock(duplicating: parent, duplicateFailed: Optional<String>.none) {
+            let read = diskImageValueWithinCopyClock(duplicating: parent.raw, duplicateFailed: Optional<String>.none) {
                 copy -> String? in
                 var buffer = [CChar](repeating: 0, count: 4096)
                 let count = leaf.withCString { readlinkat(copy, $0, &buffer, buffer.count - 1) }
-                close(copy)
                 guard count >= 0, count < buffer.count - 1 else { return nil }
                 return String(
                     decoding: buffer.prefix(count).map { UInt8(bitPattern: $0) },
@@ -233,25 +231,17 @@ enum WorkspaceVolumeDiffer {
         savedFD: Int32,
         budget: inout UInt64
     ) -> Verdict {
-        let left: Int32
+        let left: OwnedDescriptor
         switch openLeaf(rootFD: volumeFD, relative: relative) {
         case .stopped:
             return .abort
-        case .failed(_):
+        case .failed:
             return .discarded
-        case .fd(let fd):
-            left = fd
+        case .opened(let file):
+            left = file
         }
-        defer { close(left) }
-        let right: Int32
-        switch openLeaf(rootFD: savedFD, relative: relative) {
-        case .stopped, .failed(_):
-            return .abort
-        case .fd(let fd):
-            right = fd
-        }
-        defer { close(right) }
-        switch isRegular(left) {
+        guard let right = openLeaf(rootFD: savedFD, relative: relative).descriptor() else { return .abort }
+        switch isRegular(left.raw) {
         case .stopped:
             return .abort
         case .no:
@@ -259,7 +249,7 @@ enum WorkspaceVolumeDiffer {
         case .yes:
             break
         }
-        switch isRegular(right) {
+        switch isRegular(right.raw) {
         case .stopped, .no:
             return .abort
         case .yes:
@@ -268,8 +258,8 @@ enum WorkspaceVolumeDiffer {
         var leftBuffer = [UInt8](repeating: 0, count: 64 * 1024)
         var rightBuffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
-            guard let leftCount = readChunk(left, into: &leftBuffer) else { return .abort }
-            guard let rightCount = readChunk(right, into: &rightBuffer) else { return .abort }
+            guard let leftCount = readChunk(left.raw, into: &leftBuffer) else { return .abort }
+            guard let rightCount = readChunk(right.raw, into: &rightBuffer) else { return .abort }
             guard leftCount >= 0 else { return .discarded }
             guard rightCount >= 0 else { return .abort }
             guard leftCount == rightCount else { return .discarded }
@@ -282,57 +272,39 @@ enum WorkspaceVolumeDiffer {
         }
     }
 
-    private enum OpenedNode {
-        case fd(Int32)
-        case failed(Int32)
-        case stopped
-    }
-
     private enum RegularFile {
         case yes
         case no
         case stopped
     }
 
-    /// Open the parent directory of `relative`, or the root itself when the
-    /// name is top-level. The caller closes the result unless it is the root.
-    /// A clock stop is `.stopped`, not a missing directory.
-    private static func openParent(rootFD: Int32, relative: String) -> OpenedNode {
+    /// Open the parent directory of `relative`: a duplicate of the root when
+    /// the name is top-level.
+    private static func openParent(rootFD: Int32, relative: String) -> ClockedOpen {
         let parts = relative.split(separator: "/").map(String.init)
         guard parts.isEmpty == false, parts.allSatisfy({ $0 != "." && $0 != ".." }) else {
             return .failed(EINVAL)
         }
-        var parent = rootFD
-        var owned = false
+        guard var parent = OwnedDescriptor(diskImageDuplicateDescriptor(rootFD)) else { return .failed(EIO) }
         for part in parts.dropLast() {
-            switch openatOnClock(parent, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) {
-            case .fd(let next):
-                if owned { close(parent) }
-                parent = next
-                owned = true
-            case .failed(let err):
-                if owned { close(parent) }
-                return .failed(err)
-            case .stopped:
-                if owned { close(parent) }
-                return .stopped
+            switch openatOutcomeWithinCopyClock(parent.raw, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) {
+            case .opened(let next): parent = next
+            case .failed(let err): return .failed(err)
+            case .stopped(let stop): return .stopped(stop)
             }
         }
-        return .fd(parent)
+        return .opened(parent)
     }
 
-    private static func openLeaf(rootFD: Int32, relative: String) -> OpenedNode {
+    private static func openLeaf(rootFD: Int32, relative: String) -> ClockedOpen {
         switch openParent(rootFD: rootFD, relative: relative) {
-        case .stopped:
-            return .stopped
-        case .failed(let err):
-            return .failed(err)
-        case .fd(let parent):
-            defer { if parent != rootFD { close(parent) } }
+        case .stopped(let stop): return .stopped(stop)
+        case .failed(let err): return .failed(err)
+        case .opened(let parent):
             guard let leaf = relative.split(separator: "/").map(String.init).last else {
                 return .failed(EINVAL)
             }
-            return openatOnClock(parent, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            return openatOutcomeWithinCopyClock(parent.raw, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
     }
 
@@ -342,7 +314,6 @@ enum WorkspaceVolumeDiffer {
             copy -> stat? in
             var status = stat()
             let ok = fstat(copy, &status) == 0
-            close(copy)
             return ok ? status : nil
         }
         guard let stated else { return .stopped }
@@ -365,21 +336,7 @@ enum WorkspaceVolumeDiffer {
                 fstatat(copy, $0, &status, AT_SYMLINK_NOFOLLOW) == 0
             }
             let err = stated ? 0 : errno
-            close(copy)
             return stated ? .value(status) : .failed(err == 0 ? EIO : err)
-        }
-        return finished ?? .stopped
-    }
-
-    private static func openatOnClock(_ dirfd: Int32, _ name: String, _ flags: Int32) -> OpenedNode {
-        // A failed duplicate is `.failed(EIO)`; only the clock is `.stopped`.
-        // A descriptor opened after a stop is leaked, never closed blind.
-        let finished = diskImageValueWithinCopyClock(duplicating: dirfd, duplicateFailed: .failed(EIO)) {
-            copy -> OpenedNode in
-            let opened = name.withCString { openat(copy, $0, flags) }
-            let err = opened < 0 ? errno : 0
-            close(copy)
-            return opened < 0 ? .failed(err == 0 ? EIO : err) : .fd(opened)
         }
         return finished ?? .stopped
     }
@@ -484,8 +441,8 @@ enum WorkspaceVolumeDiffer {
             let bytes = entryKind == .regular ? UInt64(status.st_size) : 0
             collected.entries[relative] = Entry(kind: entryKind, mode: modeBits(status.st_mode), bytes: bytes)
             if entryKind == .directory {
-                let child: Int32
-                switch openatOnClock(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) {
+                let child: OwnedDescriptor
+                switch openatOutcomeWithinCopyClock(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) {
                 case .stopped:
                     return false
                 case .failed(let err):
@@ -500,17 +457,16 @@ enum WorkspaceVolumeDiffer {
                         continue
                     }
                     return false
-                case .fd(let opened):
+                case .opened(let opened):
                     child = opened
                 }
                 let ok = walk(
-                    fd: child,
+                    fd: child.raw,
                     prefix: relative,
                     expectedDevice: expectedDevice,
                     tolerant: tolerant,
                     into: &collected
                 )
-                close(child)
                 if ok == false { return false }
             }
         }

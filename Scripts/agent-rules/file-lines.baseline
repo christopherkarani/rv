@@ -22,12 +22,12 @@ Sources/RVIsolation/SeatbeltProfile.swift 1349
 Sources/RVIsolation/SecretGateway.swift 1121
 Sources/RVIsolation/SecretsConfiguration.swift 816
 Sources/RVIsolation/SessionSupervisor.swift 1940
-Sources/RVIsolation/WorkspaceHostClient.swift 1604
+Sources/RVIsolation/WorkspaceHostClient.swift 1594
 Sources/RVIsolation/WorkspaceHostServer.swift 1266
-Sources/RVIsolation/WorkspaceInodeBoundary.swift 1599
+Sources/RVIsolation/WorkspaceInodeBoundary.swift 1515
 Sources/RVIsolation/WorkspaceRecovery.swift 1292
 Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2423
-Sources/RVIsolation/WorkspaceTransfer.swift 982
+Sources/RVIsolation/WorkspaceTransfer.swift 846
 Sources/RVMCP/MCPConfiguration.swift 898
 Sources/RVMCP/MCPGatewayRuntime.swift 1359
 Sources/RVMCPCustodianCore/ApprovalKeychain.swift 959
