@@ -8,6 +8,7 @@ import RVDomain
 import RVIsolation
 import Synchronization
 import Testing
+@testable import RVEgress
 @testable import RVMCP
 @testable import RVSecrets
 

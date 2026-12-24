@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import RVDomain
+import RVEgress
 import Synchronization
 import RVIsolationCore
 

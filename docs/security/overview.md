@@ -1057,7 +1057,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C22 | Sources/RVService/UnixConnectionLimits.swift:8-17; Sources/RVIPC/FrameCodec.swift:11 |
 | C23 | Sources/RVLaya/LayaJudge.swift:115-143 |
 | C24 | Sources/RVSecrets/SecretGatewayPeer.swift:57-65; Sources/RVSecrets/SecretGatewayPeer.swift:145-180; Sources/RVSecrets/SecretGateway.swift:580; Sources/RVSecrets/SecretGateway.swift:837-881 |
-| C25 | Sources/RVIsolation/EgressProxy.swift:55-90 |
+| C25 | Sources/RVEgress/EgressProxy.swift:55-90 |
 | C26 | Sources/RVIsolation/SessionSupervisor.swift:1089-1105 |
 | C27 | Sources/RVCLI/Resources/launchd/dev.rv.mcp-custodian.plist |
 | C28 | Sources/RVCLI/Commands/MCPCustodianCommand.swift:38-39; Sources/RVCLI/Commands/MCPCustodianCommand.swift:80-81; Sources/rv-mcp-custodian-linux/main.swift:98 |
@@ -1128,9 +1128,9 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C93 | Tests/RVIsolationTests/URLSessionStreamingTransportTests.swift:736-761; CHANGELOG.md:116 |
 | C94 | Sources/RVSecrets/URLSessionStreamingTransport.swift:19-31; Sources/RVSecrets/URLSessionStreamingTransport.swift:42-63; Sources/RVSecrets/URLSessionStreamingTransport.swift:208; Sources/RVSecrets/URLSessionStreamingTransport.swift:339-347; Sources/RVSecrets/SecretGateway.swift:1054-1084 |
 | C95 | Sources/RVIsolation/WorkspaceSessionSupervisor.swift:1462; Sources/RVDomain/EgressPolicy.swift:49-61; Sources/RVDomain/EgressPolicy.swift:69-100 |
-| C96 | Sources/RVIsolation/EgressAdmission.swift:88-93 |
-| C97 | Sources/RVIsolation/EgressProxy.swift:695-696 |
-| C98 | Sources/RVIsolation/EgressProxy.swift:712-718; Sources/RVIsolation/WorkspaceSessionSupervisor.swift:1478-1485 |
+| C96 | Sources/RVEgress/EgressAdmission.swift:88-93 |
+| C97 | Sources/RVEgress/EgressProxy.swift:695-696 |
+| C98 | Sources/RVEgress/EgressProxy.swift:712-718; Sources/RVIsolation/WorkspaceSessionSupervisor.swift:1478-1485 |
 | C99 | Sources/RVMCP/MCPConfiguration.swift:268-277 |
 | C100 | Sources/RVMCP/MCPToolPins.swift:122-130; Sources/RVMCP/MCPApprovals.swift:399-415; Sources/RVMCP/MCPGatewayCore.swift:1455-1467 |
 | C101 | Sources/RVMCP/MCPToolPins.swift:34-35 |
