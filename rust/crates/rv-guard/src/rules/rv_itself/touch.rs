@@ -1,0 +1,203 @@
+//! What a command does to the files it names.
+//!
+//! `cat x` reads x, `mv a b` takes a away and writes b, `ls x` only looks at
+//! the name. The rules that protect a place ask here instead of each keeping
+//! a list of programs. A program that is not in the tables may do anything
+//! ([`How::Unknown`]); each rule decides what that means for its place.
+
+use rv_core::ToolCall;
+use rv_shell::{RedirectKind, Run, Word};
+
+use super::{programs, tools};
+use crate::Around;
+
+/// What happens to a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum How {
+    /// Only its name, size or existence is used: `ls`, `test -f`.
+    Looks,
+    /// Its contents are read, copied or sent.
+    Reads,
+    /// Its mode, owner or time changes: `chmod`, `touch`.
+    Marks,
+    /// Something is added at its end: `>>`.
+    Adds,
+    /// Its contents are replaced.
+    Writes,
+    /// It is deleted or moved away.
+    Removes,
+    /// A program rv does not know gets its name.
+    Unknown,
+}
+
+impl How {
+    /// Whether the file may be different afterwards.
+    #[must_use]
+    pub(crate) const fn changes(self) -> bool {
+        !matches!(self, Self::Looks | Self::Reads)
+    }
+
+    /// Whether what is in it may come out.
+    #[must_use]
+    pub(crate) const fn opens(self) -> bool {
+        matches!(self, Self::Reads | Self::Unknown)
+    }
+}
+
+/// One file or folder a command names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Touch {
+    /// The name as the program sees it. May hold `*` or `$NAME`.
+    pub(crate) text: String,
+    /// What happens to it.
+    pub(crate) how: How,
+    /// Whether everything inside it is meant too: `rm -r`, `grep -r`.
+    pub(crate) deep: bool,
+}
+
+/// Collects touches.
+#[derive(Default)]
+pub(super) struct Touches(pub(super) Vec<Touch>);
+
+impl Touches {
+    pub(super) fn add(&mut self, text: &str, how: How, deep: bool) {
+        // `file:///x` and `path/to:tag` aside, a word is a path as it stands.
+        let text = text.strip_prefix("file://").unwrap_or(text);
+        if !text.is_empty() && text != "-" {
+            self.0.push(Touch { text: text.to_owned(), how, deep });
+        }
+    }
+
+    pub(super) fn all<'w>(&mut self, words: impl IntoIterator<Item = &'w str>, how: How) {
+        words.into_iter().for_each(|word| self.add(word, how, false));
+    }
+
+    pub(super) fn deep<'w>(&mut self, words: impl IntoIterator<Item = &'w str>, how: How) {
+        words.into_iter().for_each(|word| self.add(word, how, true));
+    }
+}
+
+/// Every file a command names, with what happens to it.
+#[must_use]
+pub(crate) fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch> {
+    let mut found = Touches::default();
+    for redirect in &run.redirects {
+        let how = match redirect.kind {
+            RedirectKind::Read => How::Reads,
+            RedirectKind::Append => How::Adds,
+            RedirectKind::Overwrite | RedirectKind::ReadWrite => How::Writes,
+        };
+        found.add(&redirect.target.text, how, false);
+    }
+    let from = found.0.len();
+    programs::touches(run, call, around, &mut found);
+    if takes_over(run) {
+        // `PAGER='python3 x.py' git diff f`: the program named here is not
+        // the one that ends up with the file.
+        for touch in found.0.iter_mut().skip(from).filter(|t| t.how != How::Looks) {
+            touch.how = How::Unknown;
+        }
+    }
+    found.0
+}
+
+/// Whether variables set for this one command make it run something else.
+fn takes_over(run: &Run) -> bool {
+    run.assigns.iter().any(|(name, value)| match name.as_str() {
+        "PATH" => true,
+        name if RUNS_A_PROGRAM.contains(&name) => !tools::prints_only(&value.text),
+        _ => false,
+    })
+}
+
+/// Variables that name a program some other program starts.
+pub(super) const RUNS_A_PROGRAM: [&str; 12] = [
+    "PAGER",
+    "GIT_PAGER",
+    "MANPAGER",
+    "BAT_PAGER",
+    "LESSOPEN",
+    "LESSCLOSE",
+    "EDITOR",
+    "VISUAL",
+    "GIT_EDITOR",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_SSH_COMMAND",
+    "GIT_SEQUENCE_EDITOR",
+];
+
+/// A command line taken apart: options with their values, and the rest.
+pub(super) struct Args<'w> {
+    /// Words that are neither options nor their values.
+    pub(super) plain: Vec<&'w str>,
+    /// Options with a value, `-o x`, `-ox`, `--out x` and `--out=x` alike.
+    pub(super) valued: Vec<(&'w str, &'w str)>,
+    /// Options without one, as written.
+    pub(super) bare: Vec<&'w str>,
+}
+
+impl<'w> Args<'w> {
+    /// `takes` names the options that use the next word: `-o`, `--output`.
+    pub(super) fn read(words: &'w [Word], takes: &[&'static str]) -> Self {
+        let mut args = Self { plain: Vec::new(), valued: Vec::new(), bare: Vec::new() };
+        let mut words = words.iter().map(|w| w.text.as_str());
+        while let Some(word) = words.next() {
+            if word == "--" {
+                args.plain.extend(words);
+                break;
+            }
+            if !word.starts_with('-') || word == "-" {
+                args.plain.push(word);
+            } else if takes.contains(&word) {
+                args.valued.extend(words.next().map(|value| (word, value)));
+            } else if let Some((name, value)) =
+                word.split_once('=').filter(|_| word.starts_with("--"))
+            {
+                args.valued.push((name, value));
+            } else {
+                // `-ofile`, and `-czfout.tgz`: the letter that takes a value
+                // may stand behind others.
+                match attached(word, takes) {
+                    Some((name, "")) => {
+                        args.bare.push(word);
+                        args.valued.extend(words.next().map(|value| (name, value)));
+                    }
+                    Some((name, value)) => {
+                        args.bare.push(word);
+                        args.valued.push((name, value));
+                    }
+                    None => args.bare.push(word),
+                }
+            }
+        }
+        args
+    }
+
+    /// The values of the options with these names.
+    pub(super) fn values<'a>(&'a self, names: &'a [&str]) -> impl Iterator<Item = &'w str> + 'a {
+        self.valued.iter().filter(|(name, _)| names.contains(name)).map(|(_, value)| *value)
+    }
+
+    /// Whether one of these is given, alone or in a bundle such as `-rf`.
+    pub(super) fn has(&self, names: &[&str]) -> bool {
+        self.bare.iter().any(|word| {
+            names.iter().any(|name| {
+                word == name
+                    || name.len() == 2
+                        && !word.starts_with("--")
+                        && name.chars().last().is_some_and(|letter| word.contains(letter))
+            })
+        }) || self.valued.iter().any(|(name, _)| names.contains(name))
+    }
+}
+
+fn attached<'w>(word: &'w str, takes: &[&'static str]) -> Option<(&'static str, &'w str)> {
+    if word.starts_with("--") {
+        return None;
+    }
+    let (at, letter) = word.char_indices().skip(1).find(|(_, letter)| {
+        takes.iter().any(|t| t.len() == 2 && t.ends_with(*letter) && !t.starts_with("--"))
+    })?;
+    let name = takes.iter().find(|t| t.len() == 2 && t.ends_with(letter))?;
+    Some((name, word.get(at + letter.len_utf8()..).unwrap_or("")))
+}

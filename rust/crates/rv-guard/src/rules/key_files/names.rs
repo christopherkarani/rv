@@ -1,0 +1,96 @@
+//! The files that hold keys, by name.
+
+use crate::rules::rv_itself::spots::{Fit, Name};
+use crate::rules::rv_itself::words::glob_matches;
+
+/// Where a file must be to count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// The name alone says it, in any folder. Projects have these.
+    Name,
+    /// `.env.` and something, except the examples people commit.
+    EnvVariant,
+    /// A folder or file of the home folder. The path counts wherever it
+    /// stands, so a copy of a home folder counts too.
+    Home,
+}
+
+/// One row: the rule's name, what to look for, and what it is, for the card.
+pub(super) struct KeyFile {
+    pub(super) id: &'static str,
+    pub(super) path: &'static str,
+    pub(super) kind: Kind,
+}
+
+const fn row(id: &'static str, path: &'static str, kind: Kind) -> KeyFile {
+    KeyFile { id, path, kind }
+}
+
+/// The rows of `SecretPathCatalog.dayOne`, in its order: the first that fits
+/// names the rule. `.config/rv` is not here, because parts of it may be read
+/// (`own`).
+pub(super) const KEY_FILES: [KeyFile; 34] = [
+    row("core.secrets:env", ".env", Kind::Name),
+    row("core.secrets:env-variant", ".env.", Kind::EnvVariant),
+    row("core.secrets:npmrc", ".npmrc", Kind::Name),
+    row("core.secrets:pypirc", ".pypirc", Kind::Name),
+    row("core.secrets:netrc", ".netrc", Kind::Name),
+    row("core.secrets:git-credentials", ".git-credentials", Kind::Name),
+    row("core.secrets:id-rsa", "id_rsa", Kind::Name),
+    row("core.secrets:id-ed25519", "id_ed25519", Kind::Name),
+    row("core.secrets:id-ecdsa", "id_ecdsa", Kind::Name),
+    row("core.secrets:credentials", "credentials", Kind::Name),
+    row("core.secrets:org-key-private", "org-key.private", Kind::Name),
+    row("core.secrets:home-ssh", ".ssh", Kind::Home),
+    row("core.secrets:home-aws", ".aws", Kind::Home),
+    row("core.secrets:home-gcp", ".gcp", Kind::Home),
+    row("core.secrets:home-gcloud", ".config/gcloud", Kind::Home),
+    row("core.secrets:home-kube", ".kube/config", Kind::Home),
+    row("core.secrets:home-docker", ".docker/config.json", Kind::Home),
+    row("core.secrets:host-pi-auth", ".pi/agent/auth.json", Kind::Home),
+    row("core.secrets:host-grok-auth", ".grok/auth.json", Kind::Home),
+    row("core.secrets:host-opencode-auth", ".local/share/opencode/auth.json", Kind::Home),
+    row("core.secrets:host-opencode-mcp-auth", ".local/share/opencode/mcp-auth.json", Kind::Home),
+    row("core.secrets:home-azure", ".azure", Kind::Home),
+    row("core.secrets:home-gnupg", ".gnupg", Kind::Home),
+    row("core.secrets:home-keychains", "library/keychains", Kind::Home),
+    row("core.secrets:home-keyrings", ".local/share/keyrings", Kind::Home),
+    row("core.secrets:home-password-store", ".password-store", Kind::Home),
+    row("core.secrets:home-gh", ".config/gh", Kind::Home),
+    row("core.secrets:host-claude-auth", ".claude/.credentials.json", Kind::Home),
+    row("core.secrets:host-cursor-auth", ".cursor/auth.json", Kind::Home),
+    row("core.secrets:host-cursor-config-auth", ".config/cursor/auth.json", Kind::Home),
+    row("core.secrets:host-codex-auth", ".codex/auth.json", Kind::Home),
+    row("core.secrets:host-hermes-auth", ".hermes/auth.json", Kind::Home),
+    row("core.secrets:host-openclaw-auth", ".openclaw/credentials", Kind::Home),
+    row("core.secrets:host-antigravity-auth", ".gemini/oauth_creds.json", Kind::Home),
+];
+
+/// The first row a name fits.
+pub(super) fn find(name: &Name) -> Option<&'static KeyFile> {
+    KEY_FILES.iter().find(|row| match row.kind {
+        Kind::Name => name.readings().any(|parts| parts.last().is_some_and(|p| is(p, row.path))),
+        Kind::EnvVariant => name.readings().any(|parts| parts.last().is_some_and(|p| variant(p))),
+        Kind::Home => name.in_any(row.path) == Some(Fit::Inside),
+    })
+}
+
+/// `cat *` and `cat c*` open whatever is there; they do not ask for a key
+/// file. `cat .env*`, `cat .e?v` and `cat id_*` do.
+fn is(given: &str, wanted: &str) -> bool {
+    let letters = given.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').count();
+    glob_matches(given, wanted) && (given.starts_with('.') || letters >= 2)
+}
+
+fn variant(given: &str) -> bool {
+    const EXAMPLES: [&str; 7] =
+        ["example", "sample", "template", "defaults", "dist", "tmpl", "schema"];
+    let Some(rest) = given.strip_prefix(".env.") else { return false };
+    let mut parts = rest.split('.');
+    !rest.is_empty()
+        // `.env.example`, `.env.example.local`, `.env.local.example`.
+        && !parts.next().is_some_and(|first| EXAMPLES.contains(&first))
+        && !parts.next_back().is_some_and(|last| EXAMPLES.contains(&last))
+        // `.env.ts` and `.env.d.ts` are code.
+        && !matches!(rest, "ts" | "js" | "d.ts" | "mjs" | "go" | "py" | "rb")
+}
