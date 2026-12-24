@@ -105,7 +105,7 @@ fn list(paths: &Paths) -> Result<ExitCode> {
         if config.has_pack(pack.id) {
             on.insert(pack.title);
         } else {
-            let (group, name) = pack.id.split_once('.').unwrap_or(("more", pack.id));
+            let (group, name) = pack.id.split_once('.').unwrap_or(("other", pack.id));
             groups.entry(group).or_default().push(name);
         }
     }
@@ -113,10 +113,10 @@ fn list(paths: &Paths) -> Result<ExitCode> {
         row(Mark::On, title, "on");
     }
     println!();
+    // Each word but `other` can be typed after `rv protect`, so they stand here
+    // as they are typed.
     for (group, names) in groups {
-        let mut letters = group.chars();
-        let label: String = letters.next().map(|c| c.to_ascii_uppercase()).into_iter().collect();
-        row(Mark::Off, &(label + letters.as_str()), &names.join(", "));
+        row(Mark::Off, group, &names.join(", "));
     }
     look::next("Turn one on:", &format!("{COMMAND_NAME} protect terraform"));
     Ok(ExitCode::SUCCESS)

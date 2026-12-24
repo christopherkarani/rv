@@ -137,7 +137,7 @@ fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     let (code, text) = rv.rv(&["protect"]);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("● Always on") && text.contains("● Terraform"), "{text}");
-    assert!(text.contains("○ Cloud         azure, gcp"), "{text}");
+    assert!(text.contains("○ cloud         azure, gcp"), "{text}");
 
     let (code, text) = rv.rv(&["protect", "--off", "terraform"]);
     assert_eq!(code, Some(1), "{text}");
