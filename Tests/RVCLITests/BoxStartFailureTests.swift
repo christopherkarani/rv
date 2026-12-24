@@ -265,6 +265,23 @@ struct BoxStartFailureTests {
         #expect(BoxStartFailure.helperSaid("invalid workspace request") == nil)
     }
 
+    /// 24 Dec 2026, ~/CodingProjects/rv: an rv opencode start the host
+    /// stopped before the agent ran said "did not understand this start"
+    /// and sent Chris to rv doctor; a fresh start was all it needed.
+    @Test func aStartWhoseProcessesTheHostCouldNotOwnSaysStartAgain() {
+        for message in [
+            "invalid workspace request: apply(the process group could not be owned)",
+            "invalid workspace request: apply(RVIsolation.IsolationApplyError.lifetimeBoundaryFailed)",
+        ] {
+            let refusal = BoxStartFailure.refusal(message)
+            #expect(refusal.why == "The box helper couldn't take charge of the agent's processes, so rv stopped this start before the agent ran.")
+            #expect(refusal.fix == "run rv box again; if it repeats: rv doctor")
+            #expect(BoxStartFailure.code(message) != "other")
+        }
+        #expect(BoxStartFailure.refusal("invalid workspace request: apply(runtimeLaunchFailed)").why
+            == "The box helper did not understand this start.")
+    }
+
     /// 22 Dec 2026, Pantaa_Website: a Claude whose window was gone kept the
     /// box busy, and each new start gave up as "did not understand".
     @Test func aStartThatCouldNotJoinSaysWhoHoldsTheBox() {
