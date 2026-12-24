@@ -227,7 +227,8 @@ public struct ServiceClient: Sendable {
     /// rvd's Unix socket runs nothing before a hello unless the request
     /// carries its own version. It then answers this request with
     /// `handshakeRequired`, so `send` says hello and asks once more. XPC says
-    /// hello by itself and never gets that answer.
+    /// hello by itself and never gets that answer. A hook's request carries
+    /// its version and is never sent twice.
     func send<C: IPCCall>(
         _ call: C,
         using transport: any ServiceTransport,
@@ -251,14 +252,16 @@ public struct ServiceClient: Sendable {
         }
         var response = try await ask()
         if undecodableIsServiceError == false, response.id == request.id,
-           case .error(.protocolSkew(.handshakeRequired)) = response.result
+           case .error(.protocolSkew(.handshakeRequired)) = response.result, request.method.isHookEvaluate == false
         {
             let version = ProtocolVersion.serviceSemver
-            _ = hookConsult
+            let ack = hookConsult
                 ? try await transport.helloHookConsult(clientSemver: version)
                 : try await transport.hello(clientSemver: version)
-            // A refused hello leaves the connection ungreeted: rvd answers
-            // `handshakeRequired` again, and that answer stands.
+            guard skewReason(ack) == nil else {
+                transport.invalidate()
+                throw IPCCallError.service(.protocolSkew(.handshakeRequired))
+            }
             response = try await ask()
         }
         if undecodableIsServiceError, response.protocolName == request.protocolName,
@@ -902,5 +905,11 @@ public struct ServiceClient: Sendable {
             .appendingPathComponent("rv-client-allow-once-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
+    }
+}
+
+private extension IPCMethod {
+    var isHookEvaluate: Bool {
+        if case .hookEvaluate = self { true } else { false }
     }
 }

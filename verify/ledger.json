@@ -377,8 +377,8 @@
       },
       "allowed_gaps": [
         {
-          "check": "the owner approves p-1 at a terminal with the login password",
-          "why": "rvd asks PAM about the real login password, which a CI runner's account does not have. Set RV_PROOF_PASSWORD in a container with a throwaway account to run it. RVCLITests ProposalsCommandTests cover approving with a stand-in for the prompt"
+          "check": "the owner approves p-1 and declines p-2 at a terminal with the login password",
+          "why": "rvd asks PAM about the real login password, which a CI runner's account does not have. Set RV_PROOF_PASSWORD in a container with a throwaway account to run it. RVCLITests ProposalsCommandTests and ServiceClientFreshConnectionTests cover both with a stand-in for the check"
         }
       ]
     },

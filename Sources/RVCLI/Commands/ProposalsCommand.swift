@@ -70,20 +70,13 @@ struct ProposalsApprove: AsyncParsableCommand {
         let answer = await LoosenRoute.service().decideProposal(DecideProposalParams(
             id: item.id, contentHash: item.contentHash, decision: .approve, proof: proof,
             clientSemver: ProtocolVersion.serviceSemver))
-        let reply = try ProposalsRun.reply(answer, command: command)
+        let reply = try ProposalsRun.reply(answer, id: item.id, answered: "approved")
         switch reply.outcome {
         case .approved:
             CommandContext.writeStdout(
                 "\(CommandVocabulary.Glyph.done.rawValue) Approved \(item.id): \(DisplayedText.field(item.change.looser))\n")
         case .ownerRefused:
-            do {
-                try OwnerConfirmation.accept(
-                    .success(reply.owner ?? ConfirmOwnerActionReply(outcome: .declined)), summary: "approving \(item.id)")
-                try CommandContext.failError(
-                    "Approving \(item.id) was not approved", exitCode: OwnerConfirmation.refusalExitCode)
-            } catch let refused as OwnerConfirmation.Refused {
-                try CommandContext.fail(refused.text, exitCode: OwnerConfirmation.refusalExitCode)
-            }
+            try ProposalsRun.failOwnerCheck(reply, summary: "approving \(item.id)")
         case .applyFailed:
             try CommandContext.failError(
                 "You approved \(item.id), but rv could not apply it: "
@@ -120,7 +113,10 @@ struct ProposalsReject: AsyncParsableCommand {
         let answer = await LoosenRoute.service().decideProposal(DecideProposalParams(
             id: item.id, contentHash: item.contentHash, decision: .reject, reason: reason, proof: proof,
             clientSemver: ProtocolVersion.serviceSemver))
-        let reply = try ProposalsRun.reply(answer, command: command)
+        let reply = try ProposalsRun.reply(answer, id: item.id, answered: "declined")
+        if reply.outcome == .ownerRefused {
+            try ProposalsRun.failOwnerCheck(reply, summary: "declining \(item.id)")
+        }
         guard reply.outcome == .rejected else {
             try ProposalsRun.failDecision(reply, id: item.id, command: command)
         }
@@ -164,13 +160,14 @@ enum ProposalsRun {
         return reply.proposals
     }
 
-    /// Why no proposals came back. Only an rvd that never answered is "not
-    /// reachable": `rv doctor` finds the others running.
+    /// Why no proposals came back. Only an rvd nobody could connect to is
+    /// "not reachable": `rv doctor` finds the others running.
     private static func unread(_ answer: Result<ListProposalsReply, ServiceClient.ServiceCommandError>) -> String {
         switch answer {
         case .success: "rvd could not read its proposals"
         case .failure(.service): "rvd is running but would not list its proposals"
-        case .failure(.noTransport), .failure(.transport): "rvd is not reachable, so proposals cannot be read"
+        case .failure(.transport): "rvd gave no answer rv could read, so proposals cannot be shown"
+        case .failure(.noTransport): "rvd is not reachable, so proposals cannot be read"
         }
     }
 
@@ -216,7 +213,7 @@ enum ProposalsRun {
     }
 
     static func reply(
-        _ answer: Result<DecideProposalReply, ServiceClient.ServiceCommandError>, command: String
+        _ answer: Result<DecideProposalReply, ServiceClient.ServiceCommandError>, id: ProposalID, answered: String
     ) throws -> DecideProposalReply {
         switch answer {
         case .success(let reply):
@@ -230,10 +227,26 @@ enum ProposalsRun {
             try CommandContext.failError(
                 "rvd is running but would not take the answer; nothing changed",
                 label: "Find out why:", commands: ["rv doctor"])
-        case .failure(.noTransport), .failure(.transport):
+        case .failure(.transport):
+            // rvd may have acted before its answer was lost.
+            try CommandContext.failError(
+                "rvd gave no answer rv could read, so \(id) may or may not be \(answered)",
+                label: "See which:", commands: ["rv \(ProposalsCommand.name) \(id)"])
+        case .failure(.noTransport):
             try CommandContext.failError(
                 "rvd is not reachable; nothing changed", label: "Find out why:", commands: ["rv doctor"])
         }
+    }
+
+    /// rvd's owner check said no (a wrong password, a cancelled prompt).
+    static func failOwnerCheck(_ reply: DecideProposalReply, summary: String) throws -> Never {
+        do {
+            try OwnerConfirmation.accept(
+                .success(reply.owner ?? ConfirmOwnerActionReply(outcome: .declined)), summary: summary)
+        } catch let refused as OwnerConfirmation.Refused {
+            try CommandContext.fail(refused.text, exitCode: OwnerConfirmation.refusalExitCode)
+        }
+        try CommandContext.failError("\(summary) was not approved", exitCode: OwnerConfirmation.refusalExitCode)
     }
 
     static func failDecision(_ reply: DecideProposalReply, id: ProposalID, command: String) throws -> Never {

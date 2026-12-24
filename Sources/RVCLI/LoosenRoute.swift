@@ -78,7 +78,10 @@ enum LoosenRoute {
         let reply: ProposeLoosenReply
         switch answer {
         case .success(let value): reply = value
-        case .failure: throw refusal("rvd is not reachable to save it as a proposal")
+        case .failure(.noTransport): throw refusal("rvd is not reachable to save it as a proposal")
+        case .failure(.service): throw refusal("rvd is running but would not save it as a proposal")
+        case .failure(.transport):
+            throw refusal("rvd gave no answer rv could read, so `rv \(ProposalsCommand.name)` may not list it")
         }
         switch reply.outcome {
         case .filed:

@@ -9,7 +9,8 @@ does, and runs the built rv against it over rvd's real socket:
 - approving or declining it without a terminal is refused, and it still waits;
 - with rvd stopped, `rv proposals` says rvd is not reachable.
 With RV_PROOF_PASSWORD set to the login password of the account this runs as,
-it also approves at a terminal of its own, a wrong password first. Use a
+it also approves one proposal and declines another at a terminal of its own,
+a wrong password first each time. Use a
 throwaway account in a container: rvd asks PAM about the real one.
 
 Linux only (rvd's Unix socket under XDG_RUNTIME_DIR).
@@ -115,7 +116,7 @@ class Proof:
 
     def owner_approves(self) -> None:
         password = os.environ.get("RV_PROOF_PASSWORD")
-        name = "the owner approves p-1 at a terminal with the login password"
+        name = "the owner approves p-1 and declines p-2 at a terminal with the login password"
         if not password:
             print(json.dumps({"check": name, "status": "SKIP", "why": "RV_PROOF_PASSWORD is not set"}), flush=True)
             return
@@ -123,7 +124,14 @@ class Proof:
         check("a wrong password approves nothing", code == 77 and self.unchanged(), f"exit {code}: {said}")
         code, said = self.at_terminal("proposals", "approve", "p-1", password=password)
         held = "" if self.unchanged() else pathlib.Path(self.allowlist).read_text(encoding="utf-8")
-        check(name, code == 0 and "Approved p-1" in said and "core.git:reset-hard" in held, f"exit {code}: {said}")
+        approved = code == 0 and "Approved p-1" in said and "core.git:reset-hard" in held
+        filed = self.run("allowlist", "add", "core.git:clean-force", "--reason", REASON, agent=True)[1]
+        code, wrong = self.at_terminal("proposals", "reject", "p-2", password=password + "x")
+        check("a wrong password declines nothing, and rv says so",
+              code == 77 and "Wrong password" in wrong and "p-2" in self.run("proposals")[1], f"exit {code}: {filed}{wrong}")
+        code, declined = self.at_terminal("proposals", "reject", "p-2", password=password)
+        check(name, approved and code == 0 and "Declined p-2" in declined and "p-2" not in self.run("proposals")[1],
+              f"exit {code}: {said}{declined}")
 
     def rvd_down(self) -> None:
         self.daemon.stop()
