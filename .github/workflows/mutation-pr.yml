@@ -90,6 +90,9 @@ jobs:
     runs-on: ubuntu-24.04
     # Hard stop: the 20-minute start cap plus one mutant's test timeout.
     timeout-minutes: 28
+    # As in pr.yml, whose build this job restores.
+    env:
+      RV_OPTIMIZE_DECISIONS: "1"
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}

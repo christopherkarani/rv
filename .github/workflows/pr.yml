@@ -92,6 +92,9 @@ jobs:
     name: swift test
     runs-on: ubuntu-24.04
     timeout-minutes: 55
+    # Package.swift: the modules a verdict runs through, optimized.
+    env:
+      RV_OPTIMIZE_DECISIONS: "1"
     steps:
       - uses: actions/checkout@v4
 

@@ -45,6 +45,9 @@ jobs:
     name: mutate ${{ matrix.slice }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
+    # As in pr.yml, whose build this job restores.
+    env:
+      RV_OPTIMIZE_DECISIONS: "1"
     strategy:
       fail-fast: false
       # One shard on a pull request (smoke), eight otherwise. Nightly gives
