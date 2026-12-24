@@ -93,4 +93,14 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   "$ROOT/Scripts/drop-stale-metal-plans.sh" "$scratch"
 fi
 
+# Builds from every checkout on this computer share a few slots, so agents in
+# parallel worktrees do not exhaust its memory (Scripts/build-slot.py).
+case "${1:-}" in
+  build | test)
+    if [[ -z "${CI:-}" && " $* " != *" --show-bin-path "* ]] && command -v python3 >/dev/null 2>&1; then
+      exec python3 "$ROOT/Scripts/build-slot.py" "$SWIFT" "$@"
+    fi
+    ;;
+esac
+
 exec "$SWIFT" "$@"

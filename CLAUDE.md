@@ -5,6 +5,11 @@ mechanical rules (value types, purity, module imports, file size, landmine
 corpus rows, dead references); run it and `swift test --filter <Target>Tests`
 before claiming done. Done claims follow VERIFY.md when it exists.
 
+On a Mac, build and test through `Scripts/swift-6.4` or `Scripts/gate.sh`, not
+bare `swift`: builds from every worktree then share a few slots instead of
+exhausting its memory. "build-slot: waiting" means a queue, not a hang. Use
+`--filter`; the full suite runs in CI.
+
 ## Judgment the checks can't make
 
 - Fail closed. Errors, timeouts and ambiguity end in deny or indeterminate,
