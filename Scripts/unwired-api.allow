@@ -20,6 +20,7 @@ AgentInstanceRegistry.delegateChild  # parked: child-agent delegation, built and
 EgressBinaryPinCache.pinExpected  # parked: SEC-1-2 policy-authored digest pin; waits for a policy field that names expected digests (the proxy denies anything unpinned meanwhile)
 TypedRuleStore.reinitializeMachineLog  # parked: the recovery runtime-boundary.md names for a deleted machine log; no rv command exposes it yet (until then the store refuses rather than re-minting)
 LiveEventBus.addSink  # parked: sink registration for rvd's live events; no sink is registered, so publish reaches only waiters
+GuestChannel.powerOff  # parked: ends the Linux box's VM cleanly; same step B4
 ServiceClient.liveFeed  # parked: client side of the live events channel; no CLI command reads it yet
 WorkspaceSessionSupervisor.invalidatePreparedLaunch  # parked: explicit cancel of a prepared launch; production relies on its expiry, which fails closed
 WorkspacePublishOutcome.isContentPolicyRejection  # parked: classifies a publish refusal as content policy; the supervisor does not yet use it to decide whether to keep the volume

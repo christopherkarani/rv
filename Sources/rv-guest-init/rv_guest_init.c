@@ -36,9 +36,16 @@
  *     P  (alone) flush the disks and end the VM
  *
  *   guest to host
+ *     R  the command runs: its exec worked. Before any O.
  *     O  stdout, or the terminal    X  stderr
+ *     K  4 bytes: this many more stdin bytes were taken, or dropped because
+ *        the command closed its stdin
  *     Q  one byte: exit status, 128+n when a signal ended it. Last frame.
+ *        With no R before it nothing ran, and X says why.
  *     F  why nothing ran. Last frame.
+ *
+ * A host that keeps less than RV_STDIN_MAX bytes of stdin without a K is
+ * always read, so its signals arrive even when the command reads nothing.
  *
  * A connection that closes early hangs up its command's process group.
  *
@@ -432,13 +439,20 @@ static void read_request(int fd, struct request *request) {
     }
 }
 
+/* Tells the parent that no command will run (an exec closes the pipe
+ * without a byte), then exits. */
+static void __attribute__((noreturn)) give_up(int began, int code) {
+    (void)!write(began, "", 1);
+    _exit(code);
+}
+
 /* In the child: become the user, then the command. Errors go to stderr,
  * which the host already reads, and exit 126 or 127 as a shell would. */
-static void __attribute__((noreturn)) become(const struct request *request, const struct passwd *user) {
+static void __attribute__((noreturn)) become(const struct request *request, const struct passwd *user, int began) {
     if (user->pw_uid != 0) {
         if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
             say("cannot set no_new_privs");
-            _exit(126);
+            give_up(began, 126);
         }
     }
     const char *step = "set the groups";
@@ -453,16 +467,16 @@ static void __attribute__((noreturn)) become(const struct request *request, cons
     }
     if (failed != 0) {
         (void)dprintf(STDERR_FILENO, "rv-guest-init: cannot %s: %s\n", step, strerror(errno));
-        _exit(126);
+        give_up(began, 126);
     }
     if (chdir(request->directory) != 0) {
         (void)dprintf(STDERR_FILENO, "rv-guest-init: cannot enter %s: %s\n", request->directory, strerror(errno));
-        _exit(126);
+        give_up(began, 126);
     }
     execve(request->argv[0], request->argv, request->envp);
     int code = errno == ENOENT ? 127 : 126;
     (void)dprintf(STDERR_FILENO, "rv-guest-init: cannot run %s: %s\n", request->argv[0], strerror(errno));
-    _exit(code);
+    give_up(began, code);
 }
 
 /* The host's frames while a command runs, taken apart as bytes arrive so a
@@ -502,6 +516,7 @@ struct session {
     int terminal; /* the pty's main side, or -1 */
     int input;    /* where stdin goes, or -1 once closed */
     struct stdin_queue queue;
+    size_t taken; /* stdin bytes the host is owed a K for */
     struct intake intake;
 };
 
@@ -510,7 +525,11 @@ static int take_frame(struct session *session, char type, const char *bytes, siz
     struct winsize size;
     switch (type) {
     case 'I':
-        return session->queue.closing ? 0 : queue_stdin(&session->queue, bytes, length);
+        if (session->queue.closing) {
+            session->taken += length;
+            return 0;
+        }
+        return queue_stdin(&session->queue, bytes, length);
     case 'C':
         session->queue.closing = 1;
         return 0;
@@ -573,8 +592,10 @@ static void feed_stdin(struct session *session) {
         ssize_t wrote = write(session->input, queue->bytes + queue->start, queue->end - queue->start);
         if (wrote > 0) {
             queue->start += (size_t)wrote;
+            session->taken += (size_t)wrote;
         } else if (wrote < 0 && errno != EINTR && errno != EAGAIN) {
             /* The command closed its stdin: the rest has no reader. */
+            session->taken += queue->end - queue->start;
             queue->start = queue->end;
             queue->closing = 1;
         }
@@ -589,6 +610,17 @@ static void feed_stdin(struct session *session) {
         }
         session->input = -1;
     }
+}
+
+static int acknowledge_stdin(struct session *session) {
+    size_t taken = session->taken;
+    if (taken == 0) {
+        return 0;
+    }
+    session->taken = 0;
+    unsigned char count[4] = {(unsigned char)(taken >> 24), (unsigned char)(taken >> 16), (unsigned char)(taken >> 8),
+                              (unsigned char)taken};
+    return send_frame(session->host, 'K', count, sizeof(count));
 }
 
 static volatile sig_atomic_t child_changed = 0;
@@ -689,6 +721,9 @@ static void __attribute__((noreturn)) carry(struct session *session, int out, in
             hang_up(session->child);
         }
         feed_stdin(session);
+        if (acknowledge_stdin(session) != 0) {
+            hang_up(session->child);
+        }
     }
     unsigned char code = WIFEXITED(status) ? (unsigned char)WEXITSTATUS(status)
                                            : (unsigned char)(128 + WTERMSIG(status));
@@ -713,6 +748,10 @@ static void __attribute__((noreturn)) serve(int host) {
             refuse(host, "cannot open a terminal");
         }
     } else if (pipe2(in, O_CLOEXEC) != 0 || pipe2(out, O_CLOEXEC) != 0 || pipe2(err, O_CLOEXEC) != 0) {
+        refuse(host, "cannot open pipes");
+    }
+    int began[2];
+    if (pipe2(began, O_CLOEXEC) != 0) {
         refuse(host, "cannot open pipes");
     }
     static struct session session;
@@ -747,9 +786,18 @@ static void __attribute__((noreturn)) serve(int host) {
         sigset_t none;
         sigemptyset(&none);
         (void)sigprocmask(SIG_SETMASK, &none, NULL);
-        become(&request, user);
+        become(&request, user, began[1]);
     }
     session.child = child;
+    close(began[1]);
+    char failed;
+    ssize_t told;
+    while ((told = read(began[0], &failed, 1)) < 0 && errno == EINTR) {
+    }
+    close(began[0]);
+    if (told == 0 && send_frame(host, 'R', "", 0) != 0) {
+        hang_up(child);
+    }
     if (request.terminal) {
         close(side);
         session.input = terminal;

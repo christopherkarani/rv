@@ -176,7 +176,7 @@ package final class GitHubAPIRelay: Sendable {
                 var descriptor = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
                 let count: Int
                 if poll(&descriptor, 1, headTimeoutMilliseconds) > 0 {
-                    count = chunk.withUnsafeMutableBytes { read(client, $0.baseAddress, $0.count) }
+                    count = readSome(client, &chunk)
                 } else {
                     count = 0
                 }
@@ -335,7 +335,7 @@ extension PublishRelay {
 }
 
 /// Connects to a host unix socket, nil when nobody listens.
-func connectUnix(path: String) -> Int32? {
+package func connectUnix(path: String) -> Int32? {
     let fd = HostSocket.make(AF_UNIX)
     guard fd >= 0 else { return nil }
     guard let address = HostSocket.unixAddress(path), HostSocket.connect(fd, to: address) else {

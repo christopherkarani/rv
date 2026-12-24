@@ -138,7 +138,7 @@ package final class BoxPortForwarder: Sendable {
         var bytes: [UInt8] = []
         var buffer = [UInt8](repeating: 0, count: 16_384)
         while bytes.count < BoxPortForwardWire.maxListBytes {
-            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            let count = readSome(fd, &buffer)
             if count < 0, errno == EINTR { continue }
             if count < 0 { return nil }
             if count == 0 { break }

@@ -36,7 +36,7 @@ package struct BoxTurnClient {
         var decoder = BoxAttachFrame.Decoder()
         var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
-            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            let count = readSome(fd, &buffer)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { break }
             decoder.feed(Array(buffer[0..<count]))

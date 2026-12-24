@@ -658,6 +658,10 @@
       "kind": "gap",
       "why": "local analytics counters; no promise row yet"
     },
+    "RVFirecracker": {
+      "kind": "gap",
+      "why": "how rv runs a command in the Linux box's VM; no program calls it until rv box starts on Firecracker (port plan step B4), whose row takes it"
+    },
     "RVFileStore": {
       "kind": "gap",
       "why": "storage under RVHistory and RVMCP; only covered through those rows' unit tests"

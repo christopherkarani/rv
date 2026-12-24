@@ -61,6 +61,8 @@ class Command:
         self.out = b""
         self.err = b""
         self.status = None
+        self.running = False
+        self.taken = 0
         request = b"".join(frame(b"A", a.encode()) for a in argv)
         request += b"".join(frame(b"E", e.encode()) for e in env)
         request += frame(b"D", cwd.encode()) + frame(b"U", user.encode())
@@ -84,7 +86,13 @@ class Command:
         """Takes one frame. False once the command has ended."""
         kind, length = struct.unpack(">cI", self._read(5))
         payload = self._read(length)
-        if kind == b"O":
+        if kind == b"R":
+            if self.running or self.out:
+                raise GuestError("the guest said twice, or too late, that the command runs")
+            self.running = True
+        elif kind == b"K":
+            self.taken += struct.unpack(">I", payload)[0]
+        elif kind == b"O":
             self.out += payload
         elif kind == b"X":
             self.err += payload

@@ -365,7 +365,7 @@ final class BoxClientSession: Sendable {
         var decoder = BoxAttachFrame.Decoder()
         var buffer = [UInt8](repeating: 0, count: 65_536)
         reading: while true {
-            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            let count = readSome(fd, &buffer)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { break }
             decoder.feed(Array(buffer[0..<count]))
@@ -475,7 +475,7 @@ final class BoxClientSession: Sendable {
         var keys = BoxDetachKeys()
         var buffer = [UInt8](repeating: 0, count: 16_384)
         while true {
-            let count = buffer.withUnsafeMutableBytes { read(STDIN_FILENO, $0.baseAddress, $0.count) }
+            let count = readSome(STDIN_FILENO, &buffer)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else {
                 if !terminal { send(.stdinClosed) }

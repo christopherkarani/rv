@@ -31,7 +31,7 @@ package func writeAtomically(_ text: String, to path: String) throws {
 
 /// Writes every byte or returns false (EPIPE included: SIGPIPE is ignored
 /// and SO_NOSIGPIPE set).
-func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
+package func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
     var offset = 0
     while offset < bytes.count {
         let written = bytes[offset...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
@@ -40,6 +40,12 @@ func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
         offset += written
     }
     return true
+}
+
+/// One `read(2)` into the whole of `buffer`: 0 at the end, below 0 with
+/// `errno` on a failure.
+package func readSome(_ fd: Int32, _ buffer: inout [UInt8]) -> Int {
+    buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
 }
 
 /// `vm.json` beside the project's disks. A missing or unreadable record is

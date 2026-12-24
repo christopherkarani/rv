@@ -509,13 +509,22 @@ let boxHostTargets: [Target] = [
     // Never RVIsolation too: RVMicroVMCore holds the same types under its
     // own module.
     .target(name: "RVBoxHost", dependencies: ["RVMicroVMCore"]),
+    // Firecracker behind the holder.
+    .target(name: "RVFirecracker", dependencies: ["RVBoxHost", "RVMicroVMCore"]),
 ]
 let boxHostTestTargets: [Target] = [
     .testTarget(name: "RVBoxHostTests", dependencies: ["RVBoxHost", "RVMicroVMCore"]),
+    .testTarget(name: "RVFirecrackerTests", dependencies: ["RVFirecracker", "RVBoxHost", "RVTestLaws"]),
 ]
+let boxHostFuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
+    .executableTarget(
+        name: "rv-fuzz-guest-frames", dependencies: ["RVFirecracker"], path: "Fuzz/GuestFrames",
+        exclude: ["seeds"], swiftSettings: fuzzHarness),
+] : []
 #else
 let boxHostTargets: [Target] = []
 let boxHostTestTargets: [Target] = []
+let boxHostFuzzTargets: [Target] = []
 let linuxCustodianTargets: [Target] = []
 let linuxCustodianProducts: [Product] = []
 #endif
@@ -538,7 +547,7 @@ let package = Package(
     ] + extraPackageDependencies,
     targets: coreLibraryTargets + isolationExecTargets + terminalProbeTargets + serviceLibraryAndDaemon + cliTargets
         + linuxCustodianTargets + boxHostTargets + boxHostTestTargets + coreTestTargets + serviceTestTargets + cliTestTargets + fuzzTargets
-        + macOSMenuTargets + macOSMenuTestTargets,
+        + boxHostFuzzTargets + macOSMenuTargets + macOSMenuTestTargets,
     swiftLanguageModes: [.v6]
 )
 

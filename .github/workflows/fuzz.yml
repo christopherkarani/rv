@@ -52,6 +52,7 @@ jobs:
           - { harness: mcp-json, dir: MCPJSON, max_len: 140000, dict: Fuzz/MCPJSON/json.dict }
           - { harness: secret-rewrite, dir: SecretRewrite, max_len: 1600, dict: Fuzz/SecretRewrite/rewrite.dict }
           - { harness: procfs, dir: ProcFS, max_len: 4096, dict: Fuzz/ProcFS/procfs.dict }
+          - { harness: guest-frames, dir: GuestFrames, max_len: 4096, dict: "" }
     env:
       RV_FUZZ: "1"
       # Linux-only leak detection; Fuzz/lsan.supp holds only allocations

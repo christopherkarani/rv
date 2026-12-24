@@ -271,6 +271,8 @@ MODULE_LAYERS = {
     # 2 — the box VM's holder. It imports only RVMicroVMCore, whose sources
     # are in Packages/rv-microvm: that package compiles both on macOS.
     "RVBoxHost": 2,
+    # 3 — Firecracker behind that holder.
+    "RVFirecracker": 3,
     # 9 — executables: may import any library; nothing imports them.
     "rv": 9, "rvd": 9, "rv-c": 9, "rv-guest-init": 9, "rv-guest-relay": 9,
     "rv-hook-local": 9,

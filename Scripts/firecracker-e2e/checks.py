@@ -51,7 +51,7 @@ def killed(path):
 @check("a missing command and a missing user are refused")
 def refused(path):
     command = guest.Command(path, ["/no/such/program"])
-    expect(command.finish()[0], 127)
+    expect((command.finish()[0], command.running), (127, False))
     try:
         guest.run(path, "true", user="nobody-here")
     except guest.GuestError as error:
@@ -65,6 +65,23 @@ def large_stdin(path):
     data = bytes(range(256)) * (8 * 4096)
     status, out, _ = guest.run(path, "sha256sum", stdin=data)
     expect((status, out.split()[0].decode()), (0, hashlib.sha256(data).hexdigest()))
+
+
+@check("a signal reaches a command that never reads its stdin")
+def signal_past_stdin(path):
+    command = guest.Command(path, ["/bin/sleep", "60"])
+    for _ in range(16):
+        command.send(b"I", bytes(65536))
+    command.send(b"S", bytes([15]))
+    expect((command.finish()[0], command.running), (143, True))
+
+
+@check("the host hears how much stdin was taken")
+def stdin_taken(path):
+    command = guest.Command(path, ["/bin/cat"])
+    command.send(b"I", bytes(200000))
+    command.send(b"C")
+    expect((command.finish()[0], len(command.out), command.taken), (0, 200000, 200000))
 
 
 @check("8 MiB of stdout arrives whole")

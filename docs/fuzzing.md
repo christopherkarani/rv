@@ -12,6 +12,7 @@ secret gateway's rewrites of them:
 | `rv-fuzz-mcp-json` (`Fuzz/MCPJSON`) | MCP gateway line framing (`MCPGatewayRuntime.readLines`) and `JSONValue.parse` (`JSONSpellingParser`) in the gateway, `mcp.json`, and lenient host-config modes | `RVMCPTests` `MCPJSONFuzzTests` |
 | `rv-fuzz-secret-rewrite` (`Fuzz/SecretRewrite`) | Secret gateway placeholder substitution (header, Basic user and password, path, query) and the streaming response scrubber | `RVIsolationTests` `SecretRewriteFuzzTests` |
 | `rv-fuzz-procfs` (`Fuzz/ProcFS`) | The Linux `/proc` readers behind the secrets gateway's peer binding (`ProcFSParse`): `stat`, `status`, `net/tcp` and `tcp6`, `mountinfo`, an io_uring `fdinfo`, `fd` links | `RVIsolationTests` `ProcFSFuzzTests` |
+| `rv-fuzz-guest-frames` (`Fuzz/GuestFrames`, Linux only) | What a Linux box's VM sends rv about a command (`GuestFrameDecoder`, `GuestCommandState`) | `RVFirecrackerTests` `GuestFramesFuzzTests` |
 | `rv-fuzz-chook` (`Fuzz/CHook`, C, built by `Fuzz/CHook/build.sh`) | The C hook's parsers: rvd's reply (`rv_parse_hook_reply`), JSON escape and unescape, the daemon-down `config.json` guard-mode read (`rv_guard_config_observes`) and the passwd first name in the stop text | `Sources/rv-c/tests/run.sh` (also under ASan + UBSan with `RV_C_SANITIZE=1`) |
 
 Each harness traps on a crash and on a broken invariant: a parsed gateway
@@ -43,6 +44,11 @@ more row can only turn a match into "cannot tell", never into another
 socket; a mount elsewhere cannot make a `/proc` that hides processes read
 as one that shows them; and a path registered with an io_uring instance
 is one entry that never reads as a socket.
+
+The box VM's frames come from a guest an agent may have taken over. For
+any bytes and any split of them the frames read the same, nothing is
+output before the command runs or after it ended, no more stdin is taken
+than was sent, and rv holds at most one frame.
 
 The C hook harness checks that a decoded reply keeps its id and version
 fields NUL-terminated inside their buffers; that escaping valid UTF-8

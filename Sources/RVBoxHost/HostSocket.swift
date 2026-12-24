@@ -7,7 +7,7 @@ import Glibc
 /// The socket calls the box host makes, where macOS and Linux spell them
 /// differently (and under names a type here may also use for its own
 /// methods: `close`, `shutdown`, `bind`).
-enum HostSocket {
+package enum HostSocket {
     #if canImport(Darwin)
     private static let stream = SOCK_STREAM
     #else
@@ -15,14 +15,14 @@ enum HostSocket {
     #endif
 
     /// A close-on-exec stream socket, or a negative number (`errno` says why).
-    static func make(_ family: Int32) -> Int32 {
+    package static func make(_ family: Int32) -> Int32 {
         let fd = socket(family, stream, 0)
         if fd >= 0 { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
         return fd
     }
 
     /// Nil when `path` is too long for a unix socket.
-    static func unixAddress(_ path: String) -> sockaddr_un? {
+    package static func unixAddress(_ path: String) -> sockaddr_un? {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
@@ -47,15 +47,15 @@ enum HostSocket {
         return address
     }
 
-    static func bind<Address>(_ fd: Int32, to address: Address) -> Bool {
+    package static func bind<Address>(_ fd: Int32, to address: Address) -> Bool {
         withSocketAddress(address) { pointer, length in systemBind(fd, pointer, length) } == 0
     }
 
-    static func connect<Address>(_ fd: Int32, to address: Address) -> Bool {
+    package static func connect<Address>(_ fd: Int32, to address: Address) -> Bool {
         withSocketAddress(address) { pointer, length in systemConnect(fd, pointer, length) } == 0
     }
 
-    static func listen(_ fd: Int32, backlog: Int32) -> Bool { systemListen(fd, backlog) == 0 }
+    package static func listen(_ fd: Int32, backlog: Int32) -> Bool { systemListen(fd, backlog) == 0 }
 
     private static func withSocketAddress<Address>(
         _ address: Address, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32
@@ -66,10 +66,10 @@ enum HostSocket {
     }
 
     /// Ends both directions; the descriptor stays open.
-    static func shutDown(_ fd: Int32) { _ = shutdown(fd, Int32(SHUT_RDWR)) }
+    package static func shutDown(_ fd: Int32) { _ = shutdown(fd, Int32(SHUT_RDWR)) }
 
     @discardableResult
-    static func close(_ fd: Int32) -> Int32 { systemClose(fd) }
+    package static func close(_ fd: Int32) -> Int32 { systemClose(fd) }
 
     /// The user at the other end of a unix socket, as the kernel says; nil
     /// when it does not.
