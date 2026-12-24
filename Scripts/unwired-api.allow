@@ -8,8 +8,6 @@
 # intentional test or API surface. Each one is a to-do: wire it or delete it.
 # A new finding goes here, not into a section below.
 
-LiveWaitEvents.init  # UNWIRED: dead since rv wait prints NoCodes.line (18 Dec); WaitRun stays for later Teams approvals
-WaitScreen.startLine  # UNWIRED: dead since rv wait prints NoCodes.line (18 Dec); WaitRun stays for later Teams approvals
 
 # ── Intentional: test seams and observers (counters, waits, injected faults) ─
 
