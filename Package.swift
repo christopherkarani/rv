@@ -560,18 +560,21 @@ if Context.environment["RV_OPTIMIZE_DECISIONS"] == "1" {
 // RV_TEST_SHARD keeps one shard's test targets, so `swift build --build-tests`
 // compiles and links only those. Programs are never dropped: the suites run
 // them. `rest` is every test target no other shard names, so a new one is
-// always in exactly one shard. Unset, or `all`, keeps them all (main's run).
+// always in exactly one shard. It also takes test targets by name, with commas
+// between them (`macos essentials`). Unset, or `all`, keeps them all.
 let testShards: [String: Set<String>] = [
     "service": ["RVServiceTests"],
     "cli": ["RVCLITests"],
     "isolation": ["RVIsolationTests", "RVMCPTests"],
 ]
 if let shard = Context.environment["RV_TEST_SHARD"], !shard.isEmpty, shard != "all" {
+    let tests = Set(package.targets.filter { $0.type == .test }.map(\.name))
     let named = testShards.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-    package.targets.removeAll { target in
-        guard target.type == .test else { return false }
-        if shard == "rest" { return named.contains(target.name) }
-        guard let kept = testShards[shard] else { fatalError("RV_TEST_SHARD=\(shard) is not a shard") }
-        return !kept.contains(target.name)
+    let kept = shard == "rest"
+        ? tests.subtracting(named)
+        : testShards[shard] ?? Set(shard.split(separator: ",").map(String.init))
+    guard kept.isSubset(of: tests) else {
+        fatalError("RV_TEST_SHARD=\(shard) is not a shard or a list of test targets")
     }
+    package.targets.removeAll { $0.type == .test && !kept.contains($0.name) }
 }

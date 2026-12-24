@@ -626,6 +626,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ${{ (vars.RV_MAC_RUNNER == '1' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","rv-mac"]') || 'macos-26' }}
     timeout-minutes: 45
+    env:
+      # The suites this job runs, and so the only test targets it compiles
+      # (Package.swift). Compiling all of them took longer than running these.
+      RV_TEST_SHARD: RVServiceTests,RVCLITests,RVUndoTests
     steps:
       - uses: actions/checkout@v4
 
@@ -694,7 +698,7 @@ jobs:
           skip="injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
           failed=''
           mkdir -p "$RUNNER_TEMP/attachments"
-          for product in RVServiceTests RVCLITests RVUndoTests; do
+          for product in ${RV_TEST_SHARD//,/ }; do
             printf '== %s\n' "$product"
             if ! Scripts/ci-retry-failed.py "$product" "$RUNNER_TEMP/xunit-$product" -- \
               Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
