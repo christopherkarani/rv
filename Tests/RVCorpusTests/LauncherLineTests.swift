@@ -68,6 +68,7 @@ struct LauncherLineTests {
         arguments: [
             "chroot / rm -rf usr", "chroot /mnt/img rm -rf var", "unshare --wd=/ rm -rf usr",
             "unshare -r --wd ~ rm -rf Documents", "unshare -R /mnt rm -rf usr", "nsenter -t 1 -w/ -- rm -rf usr",
+            "nsenter -t 1 -a rm -rf usr", "nsenter --target 1 --mount -- rm -rf usr",
             "systemd-run --user rm -rf Documents", "systemd-run rm -rf usr", "true; chroot / rm -rf usr",
             "uv run --directory ~ rm -rf Documents", "ls; uv run --directory / rm -rf usr",
             "cd / && uv run --directory usr rm -rf lib",

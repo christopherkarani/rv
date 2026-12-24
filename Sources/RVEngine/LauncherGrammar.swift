@@ -217,7 +217,10 @@ let peelOnlyWrappers: [String: ExecWrapperGrammar] = [
         optional: ["m", "u", "i", "n", "p", "U", "C", "T"],
         longFlags: ["all", "env", "no-fork", "preserve-credentials", "follow-context", "keep-caps", "help", "version"],
         longValued: ["target", "setuid", "setgid"],
-        longOptional: ["mount", "uts", "ipc", "net", "pid", "user", "cgroup", "time"]),
+        longOptional: ["mount", "uts", "ipc", "net", "pid", "user", "cgroup", "time"],
+        // Entering the target's mounts (`-a`, `-m`) moves to their root.
+        // Without them it stays here: read as the root too, it only adds stops.
+        startsIn: .root),
     "systemd-run": ExecWrapperGrammar(
         flags: ["r", "d", "t", "P", "S", "G", "q", "h"], valued: ["u", "p", "E", "H", "M"],
         longFlags: [
