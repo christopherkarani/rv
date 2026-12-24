@@ -10,6 +10,11 @@
 //! announced earlier stay true. A plain value becomes the stand-in. Any other
 //! spelling becomes stars, which are legal wherever it stood.
 //!
+//! The end of a chunk may be the beginning of a value, so some bytes wait for
+//! the next one. Which bytes wait never depends on the value: a program can
+//! make many APIs repeat a text of its own, and would otherwise learn the key
+//! letter by letter from where the chunks end.
+//!
 //! It is made for accidents. A value that an API compresses, encrypts or cuts
 //! in half on request is not found.
 
@@ -25,6 +30,12 @@ const SHORTEST: usize = 8;
 
 /// The characters an escape begins with.
 const ESCAPES: [u8; 3] = *b"%\\&";
+
+/// The characters that end a word in JSON, HTML and code.
+const BREAKS: [u8; 11] = *b"\"',(){}[]<>";
+
+/// The longest spelling of one character: `\\u002F`.
+const WIDEST: usize = 7;
 
 /// Finds values in a stream of chunks.
 #[derive(Clone)]
@@ -43,6 +54,10 @@ struct Wanted {
     starts: Vec<bool>,
     /// By byte: every escaped spelling of it.
     spellings: Vec<Vec<Vec<u8>>>,
+    /// The longest any value can be, in its longest spelling.
+    longest: usize,
+    /// Whether a value holds one of [`BREAKS`], which nearly none does.
+    unusual: bool,
 }
 
 /// One text to look for.
@@ -109,7 +124,11 @@ impl Scrubber {
         if !needles.is_empty() {
             ESCAPES.iter().for_each(|escape| mark(&mut starts, *escape));
         }
-        let wanted = Arc::new(Wanted { needles, starts, spellings });
+        let longest = needles.first().map_or(0, |needle| needle.text.len() * WIDEST);
+        // The first is the value in hex, so look at the plain ones.
+        let mut plain = needles.iter().filter(|needle| needle.becomes.is_some());
+        let unusual = plain.any(|needle| needle.text.iter().any(|b| BREAKS.contains(b)));
+        let wanted = Arc::new(Wanted { needles, starts, spellings, longest, unusual });
         Self { wanted, held: Vec::new(), found: 0 }
     }
 
@@ -139,10 +158,10 @@ impl Scrubber {
         clean
     }
 
-    /// Replaces what is found, and takes out everything up to the first place
-    /// where a value may have begun that is not whole yet.
+    /// Replaces what is found, and takes out all but what has to wait.
     fn clean(&mut self, ended: bool) -> Vec<u8> {
         let wanted = Arc::clone(&self.wanted);
+        let waits = if ended { self.held.len() } else { wanted.waits_from(&self.held) };
         let mut at = 0;
         'text: while let Some(byte) = self.held.get(at) {
             if wanted.starts.get(usize::from(*byte)) == Some(&true) {
@@ -156,14 +175,14 @@ impl Scrubber {
                             at += length;
                             continue 'text;
                         }
-                        Fit::Cut if !ended => break 'text,
+                        Fit::Cut if at >= waits => break 'text,
                         Fit::Cut | Fit::No => {}
                     }
                 }
             }
             at += 1;
         }
-        let rest = self.held.split_off(at);
+        let rest = self.held.split_off(waits);
         std::mem::replace(&mut self.held, rest)
     }
 }
@@ -185,6 +204,20 @@ impl Needle {
 }
 
 impl Wanted {
+    /// Where the last word of the text begins, or its last row of hex pairs.
+    /// It has to wait, whether or not it looks like the beginning of a value.
+    fn waits_from(&self, text: &[u8]) -> usize {
+        let back = |goes_on: &dyn Fn(u8) -> bool| {
+            let last = text.iter().rev().take(self.longest);
+            text.len() - last.take_while(|byte| goes_on(**byte)).count()
+        };
+        let word = back(&|b| b.is_ascii_graphic() && (self.unusual || !BREAKS.contains(&b)));
+        let pairs = back(&|b| b.is_ascii_hexdigit() || b == b' ' || b == b':');
+        // A row of pairs begins with a digit, not with the space before it.
+        let row = text.iter().skip(pairs).take_while(|b| !b.is_ascii_hexdigit()).count();
+        word.min(pairs + row)
+    }
+
     /// Reads the needle at the start of `text`, one character at a time, each
     /// in whatever spelling it has there.
     fn fit(&self, needle: &Needle, text: &[u8]) -> Fit {

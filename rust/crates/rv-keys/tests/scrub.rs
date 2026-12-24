@@ -180,16 +180,57 @@ fn text_without_the_value_is_left_alone() {
     assert_eq!(scrub(&loan("sk-live-REAL-0123456789"), escapes), escapes);
 }
 
-/// A stream must not wait for bytes that cannot matter.
+/// A stream must not wait for bytes that cannot matter. Events end in a line
+/// break, JSON in a bracket.
 #[test]
-fn only_a_possible_beginning_is_held_back() {
+fn only_the_last_word_is_held_back() {
     let loan = loan("sk-live-REAL-0123456789");
     let mut scrubber = Scrubber::new([&loan]);
-    let event = b"data: {\"delta\":\"hi\"}\n\n";
-    assert_eq!(scrubber.next(event), event);
+    for event in ["data: {\"delta\":\"hi\"}\n\n", "{\"a\":1}", "line of a log\n"] {
+        assert_eq!(scrubber.next(event.as_bytes()), event.as_bytes());
+    }
     assert_eq!(scrubber.next(b"then sk-li"), b"then ");
-    assert_eq!(scrubber.next(b"ght"), b"sk-light");
-    assert!(scrubber.finish().is_empty());
+    assert_eq!(scrubber.next(b"ght "), b"sk-light ");
+    assert_eq!(scrubber.finish(), b"");
+    // A word much longer than any spelling of the key does not pile up.
+    let endless = "x".repeat(100_000);
+    let passed = scrubber.next(endless.as_bytes()).len();
+    assert!(passed > 95_000 && scrubber.held() == endless.len() - passed);
+}
+
+/// A program can have its own text repeated by many APIs. If only the right
+/// beginning of a key were held back, it could try one letter after another
+/// and see from the size of a chunk which one is right.
+#[test]
+fn what_is_held_back_tells_nothing_about_the_key() {
+    let value = "sk-live/REAL+0123=456789~x";
+    // Another key of the same length: what a program sees is the same.
+    let (loan, other) = (loan(value), loan("ab_CDEF.ghijk0987lmnop+qrs"));
+    let base64 = |before: &str| STANDARD.encode(format!("{before}{value}{before}"));
+    let spelled = [
+        value.to_owned(),
+        value.bytes().map(|b| format!("%{b:02X}")).collect(),
+        value.bytes().map(|b| format!("\\\\u00{b:02x}")).collect(),
+        value.bytes().map(|b| format!("&#x{b:02x};")).collect(),
+        base64(""),
+        base64("a"),
+        base64("ab"),
+        URL_SAFE.encode(value),
+        hex(value, "", false),
+        hex(value, " ", false),
+        hex(value, ":", true),
+        // A mix that no API writes, but a program can.
+        value.bytes().map(|b| format!("%{:02X}{:x} ", (b >> 4) + b'0', b & 15)).collect(),
+    ];
+    for right in spelled {
+        for end in 1..right.len() {
+            let text = format!("say {}", &right[..end]);
+            let passed = |loan| Scrubber::new([loan]).next(text.as_bytes()).len();
+            // A whole value is replaced, and that may show: whoever wrote it
+            // knew it already.
+            assert_eq!(passed(&loan), passed(&other), "{text}");
+        }
+    }
 }
 
 /// Two keys of one run, one of which begins like the other.

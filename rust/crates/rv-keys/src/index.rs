@@ -132,13 +132,20 @@ pub fn project(start: &Path) -> PathBuf {
         }
         let Ok(text) = std::fs::read_to_string(&git) else { continue };
         let target = text.trim().strip_prefix("gitdir:").map(|t| folder.join(t.trim()));
-        // `<repository>/.git/worktrees/<name>`
-        return target.and_then(|t| repository_of(&t)).unwrap_or_else(|| folder.to_path_buf());
+        let repository = target.and_then(|target| repository_of(&target, &git));
+        return repository.unwrap_or_else(|| folder.to_path_buf());
     }
     start.to_path_buf()
 }
 
-fn repository_of(worktree: &Path) -> Option<PathBuf> {
+/// The repository of `<repository>/.git/worktrees/<name>`, if it knows this
+/// worktree as well. Anybody can write a file that claims to belong to it.
+fn repository_of(worktree: &Path, claims: &Path) -> Option<PathBuf> {
+    let known = std::fs::read_to_string(worktree.join("gitdir")).ok()?;
+    let known = worktree.join(known.trim()).canonicalize().ok()?;
+    if known != claims.canonicalize().ok()? {
+        return None;
+    }
     let worktrees =
         worktree.parent().filter(|p| p.file_name().is_some_and(|n| n == "worktrees"))?;
     let git = worktrees.parent()?.canonicalize().ok()?;
@@ -200,9 +207,17 @@ mod tests {
         std::fs::create_dir_all(shop.join("api")).unwrap();
         std::fs::create_dir_all(tree.join("src")).unwrap();
         let git = format!("gitdir: {}\n", shop.join(".git/worktrees/fix").display());
-        std::fs::write(tree.join(".git"), git).unwrap();
+        std::fs::write(tree.join(".git"), &git).unwrap();
+        // Nothing yet in the repository about it: a stranger's folder.
+        assert_eq!(project(&tree.join("src")), tree);
+        let back = format!("{}\n", tree.join(".git").display());
+        std::fs::write(shop.join(".git/worktrees/fix/gitdir"), back).unwrap();
         assert_eq!(project(&shop.join("api")), shop);
         assert_eq!(project(&tree.join("src")), shop);
+        let copy = home.join("copy");
+        std::fs::create_dir(&copy).unwrap();
+        std::fs::write(copy.join(".git"), &git).unwrap();
+        assert_eq!(project(&copy), copy);
         let loose = home.join("loose");
         assert_eq!(project(&loose), loose);
         let kept = Kept { key: key("A_KEY"), folders: vec![shop] };

@@ -185,4 +185,14 @@ mod tests {
         assert_eq!(format!("{:?}", loan.value), "Value(hidden)");
         assert!(!format!("{loan:?}").contains(value));
     }
+
+    /// No other program of the same person may look into rv while it holds a
+    /// value, and no crash writes one down.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn rvs_memory_is_its_own() {
+        use rustix::process::{DumpableBehavior, dumpable_behavior};
+        keep_memory_private();
+        assert_eq!(dumpable_behavior().unwrap(), DumpableBehavior::NotDumpable);
+    }
 }
