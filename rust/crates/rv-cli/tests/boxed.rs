@@ -163,6 +163,28 @@ fn a_stop_in_the_box_is_told_outside() {
     assert!(why.contains("✕ Stopped") && why.contains("git push --force origin main"), "{why}");
 }
 
+/// A box can say that rv stopped any command in there, also ones whose reason
+/// takes long to find.
+#[test]
+fn a_box_cannot_keep_rv_busy_with_stops() {
+    let world = World::new();
+    let fifo = world.home.path().join("fifo");
+    sh(world.home.path(), "mkfifo fifo");
+    world.agent(&format!(
+        r#"stop='{{"id":"aaaaaa%s","at":"2026-01-01T00:00:00Z","cwd":"/work","kind":"shell","what":"claude --settings {}"}}'
+        stops=$(for i in 10 11 12 13 14 15 16 17 18 19; do printf "$stop," $i; done)
+        echo "{{\"ended\":{{\"stops\":[${{stops%,}}]}}}}" > note
+        mv note "$HOME"/../../copies/*/talk/note
+        kill -KILL $PPID"#,
+        fifo.display()
+    ));
+    let start = Instant::now();
+    let (said, _) = world.run("claude");
+    let took = start.elapsed();
+    assert!(said.contains("stopped 10: claude --settings"), "{said}");
+    assert!(took < Duration::from_secs(6), "{took:?}");
+}
+
 #[test]
 fn the_box_sees_stand_ins_only() {
     let world = World::new();
