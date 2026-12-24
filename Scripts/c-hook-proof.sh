@@ -207,13 +207,20 @@ PARKED=0
 RESTORE_PLIST=""
 CLEANED=0
 
+# launchd on a hosted runner can leave a `launchctl` call waiting for good.
+# After 30 s it is ended, and the check after it says what is wrong. The first
+# look for the owner's live LaunchAgent waits: a missed one is never put back.
+bounded_launchctl() {
+  /usr/bin/perl -e 'alarm shift; exec @ARGV or exit 127' 30 /bin/launchctl "$@"
+}
+
 bootout_label() {
-  /bin/launchctl bootout "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
+  bounded_launchctl bootout "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
 }
 
 wait_unloaded() {
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
-    if ! /bin/launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
+    if ! bounded_launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
       return 0
     fi
     bootout_label
@@ -242,7 +249,7 @@ cleanup() {
     return
   fi
   CLEANED=1
-  /bin/launchctl bootout "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
+  bounded_launchctl bootout "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
   wait_unloaded
   if [[ "$HAD_LIVE" -eq 1 || "$PARKED" -eq 1 ]]; then
     if ! restore_live_plist; then
@@ -253,7 +260,7 @@ cleanup() {
       exit 1
     fi
     if [[ "$HAD_LIVE" -eq 1 ]]; then
-      if ! /bin/launchctl bootstrap "$DOMAIN" "$LIVE_PLIST"; then
+      if ! bounded_launchctl bootstrap "$DOMAIN" "$LIVE_PLIST"; then
       printf 'c-hook-proof: failed to restore LaunchAgent from %s\n' "$LIVE_PLIST" >&2
       rm -rf "$PROOF_ROOT"
       rmdir "$LOCKDIR" >/dev/null 2>&1 || true
@@ -568,8 +575,8 @@ bootstrap_plist() {
   local plist="$1"
   bootout_label
   wait_unloaded
-  /bin/launchctl bootstrap "$DOMAIN" "$plist" || fail "launchctl bootstrap failed for $plist"
-  /bin/launchctl kickstart -k "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
+  bounded_launchctl bootstrap "$DOMAIN" "$plist" || fail "launchctl bootstrap failed for $plist"
+  bounded_launchctl kickstart -k "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || true
 }
 
 if [[ ! -f "$LIVE_PLIST" && -f "$ASIDE_PLIST" ]]; then
