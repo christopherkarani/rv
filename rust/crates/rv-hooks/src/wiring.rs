@@ -1,5 +1,6 @@
 //! Puts rv's hook into an agent's settings, and takes it out again.
 
+mod boxed;
 mod codex;
 mod json;
 mod keep;
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use rv_core::{Host, Paths, Result};
 
+pub use boxed::install_in_box;
 use keep::Kept;
 use parts::{Part, State};
 pub use prove::{is_proof, prove};

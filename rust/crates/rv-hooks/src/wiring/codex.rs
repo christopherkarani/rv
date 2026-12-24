@@ -33,6 +33,50 @@ pub(super) fn listens(paths: &Paths) -> Result<Wired> {
     Ok(if entry.contains(&hook.hash) { Wired::Yes } else { waiting })
 }
 
+/// Says yes to rv's hook, to work in `project`, and to running without
+/// Codex's own sandbox. For the settings inside a box only.
+pub(super) fn agree(paths: &Paths, project: &str) -> Result<()> {
+    let file = paths.home().join(".codex/config.toml");
+    let hooks_file = paths.home().join(".codex/hooks.json");
+    let hooks = keep::read(&hooks_file)?.unwrap_or_default();
+    let line = shell_line(Host::Codex, paths);
+    let now = keep::read(&file)?.unwrap_or_default();
+    let mut text = set(&now, "notice", "hide_full_access_warning", "true");
+    text = set(&text, &format!("projects.\"{project}\""), "trust_level", "\"trusted\"");
+    if let Some(hook) = json::parse(&hooks).ok().and_then(|root| find(&root.value(), &line)) {
+        let folder = paths.home().join(".codex");
+        let section = format!("hooks.state.\"{}/{}\"", folder.display(), hook.place);
+        text = set(&text, &section, "trusted_hash", &format!("\"{}\"", hook.hash));
+    }
+    if text == now { Ok(()) } else { keep::write(&file, &text) }
+}
+
+/// Sets one value in a table of a TOML text, and leaves the other lines.
+fn set(text: &str, table: &str, name: &str, value: &str) -> String {
+    let header = format!("[{table}]");
+    let wanted = format!("{name} = {value}");
+    let mut lines: Vec<&str> = text.lines().collect();
+    let Some(at) = lines.iter().position(|line| line.trim() == header) else {
+        let gap = if text.trim().is_empty() { "" } else { "\n" };
+        return format!("{}{gap}{header}\n{wanted}\n", with_end(text));
+    };
+    let inside = lines.iter().enumerate().skip(at + 1);
+    let there = inside
+        .take_while(|(_, line)| !line.trim_start().starts_with('['))
+        .find(|(_, line)| line.split_once('=').is_some_and(|(left, _)| left.trim() == name))
+        .map(|(there, _)| there);
+    match there.and_then(|there| lines.get_mut(there)) {
+        Some(line) => *line = &wanted,
+        None => lines.insert(at + 1, &wanted),
+    }
+    lines.join("\n") + "\n"
+}
+
+fn with_end(text: &str) -> String {
+    let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+    format!("{text}{end}")
+}
+
 fn hooks_off(settings: &str) -> bool {
     let mut section = "";
     settings.lines().map(str::trim).any(|line| {

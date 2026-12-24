@@ -125,6 +125,14 @@ pub(super) fn read(file: &Path) -> Result<Option<String>> {
     }
 }
 
+/// Writes a file that `rv uninstall` need not put back: one inside a box.
+pub(super) fn write(file: &Path, text: &str) -> Result<()> {
+    if let Some(folder) = file.parent() {
+        make_folder(folder)?;
+    }
+    put(file, text, 0o600)
+}
+
 /// Makes a folder and says which ones were missing.
 fn make_folder(folder: &Path) -> Result<Vec<PathBuf>> {
     let missing: Vec<PathBuf> =
