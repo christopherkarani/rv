@@ -187,6 +187,8 @@ extension FilesystemSegment {
 
 /// Whether `name` given `words` only reads the files it names.
 private func isReader(_ name: String, _ words: [String]) -> Bool {
+    // `launchctl print gui/$(id -u)/dev.rv.rvd; ls -l ~/Library/LaunchAgents`.
+    if name == "launchctl" { return words.first.map(launchctlReaders.contains) ?? true }
     guard let writing = writesWhenTold[name] else {
         return readerPrograms.contains(name) || quietPrograms.contains(name) || shellWords.contains(name)
     }
@@ -204,6 +206,12 @@ let gitReaders: Set<String> = gitReadOnly.union([
     "commit", "push", "fetch", "describe", "branch", "tag", "remote", "ls-tree", "ls-remote", "hash-object",
     "check-attr", "name-rev", "rev-list", "reflog", "whatchanged", "difftool", "update-index", "stash",
 ])
+
+/// What `launchctl` only shows. The rest starts, stops or switches a service.
+private let launchctlReaders: Set<String> = [
+    "print", "print-cache", "print-disabled", "list", "blame", "procinfo", "hostinfo", "resolveport", "dumpstate",
+    "getenv", "managerpid", "manageruid", "managername", "error", "version", "help",
+]
 
 /// Besides `readerPrograms`: what lists, checks, compares or shows a file,
 /// posts its words elsewhere, or opens it for the person.
