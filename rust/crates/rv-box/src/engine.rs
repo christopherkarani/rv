@@ -193,6 +193,7 @@ impl Engine {
                     std::fs::write(&marker, IMAGE).map_err(Error::file("Writing", &marker))?;
                     return Ok(true);
                 }
+                tick(self.arrived().max(most), IMAGE_SIZE);
                 return Err(failed(format!("could not get the agent image: {}", said(&mut pull))));
             }
             // What is unpacked takes the place of what was downloaded, so the

@@ -33,4 +33,5 @@ rustix.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+rustix = { workspace = true, features = ["pty", "termios"] }
 tempfile.workspace = true

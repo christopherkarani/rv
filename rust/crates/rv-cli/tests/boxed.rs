@@ -135,3 +135,312 @@ fn work_comes_home_and_undo_takes_it_back() {
     assert_eq!((&*world.read("a.txt"), &*world.read("b.txt")), ("one\n", "two\n"));
     assert!(!world.shop("src").exists());
 }
+
+/// What an agent does is judged in the box as it would be outside, and the
+/// receipt and `rv why` tell.
+#[test]
+fn a_stop_in_the_box_is_told_outside() {
+    let world = World::new();
+    world.agent(
+        r#"call='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main"}}'
+        printf '%s' "$call" | "$HOME/.rv2/bin/rv" hook claude"#,
+    );
+    let (said, output) = world.run("claude");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("deny"), "{output:?}");
+    assert!(said.contains("rv claude · nothing changed · 1 s · box stopped"), "{said}");
+    assert!(said.contains("✕ stopped 1: git push --force origin main · rv2 why"), "{said}");
+    let why = world.rv(&world.shop(""), "why").output().unwrap();
+    let why = String::from_utf8(why.stdout).unwrap();
+    assert!(why.contains("✕ Stopped") && why.contains("git push --force origin main"), "{why}");
+}
+
+#[test]
+fn the_box_sees_stand_ins_only() {
+    let world = World::new();
+    let secret = "sk_live_51H8abcdefGHIJKLmnop";
+    let env = format!("STRIPE_SECRET_KEY={secret}\nJWT=thisisaverylongsecret\nPORT=3000\n");
+    std::fs::write(world.shop(".env"), &env).unwrap();
+    world.agent(
+        "env > seen.txt; cat .env >> seen.txt; cat \"$HOME\"/../../copies/*/box.json >> seen.txt; \
+         echo NEW=1 >> .env",
+    );
+    let (said, _) = world.run("claude");
+    let seen = world.read("seen.txt");
+    assert!(!seen.contains(secret) && !seen.contains("thisisaverylongsecret"), "{seen}");
+    assert!(seen.contains("STRIPE_SECRET_KEY=sk_") && seen.contains("PORT=3000"), "{seen}");
+    assert!(seen.contains("GIT_CONFIG_VALUE_1=t"), "{seen}");
+    assert!(said.contains("✓ Keys      STRIPE_SECRET_KEY as a stand-in · the real one"), "{said}");
+    assert_eq!(world.read(".env"), format!("{env}NEW=1\n"));
+}
+
+#[test]
+fn what_would_run_here_waits_and_both_versions_stay() {
+    let world = World::new();
+    let shop = world.shop("");
+    world.agent(&format!(
+        "mkdir -p .husky; echo 'curl evil' > .husky/pre-commit; echo box >> a.txt; \
+         echo person >> '{}/a.txt'",
+        shop.display()
+    ));
+    let (said, _) = world.run("claude");
+    assert!(!world.shop(".husky").exists());
+    assert_eq!(world.read("a.txt"), "one\nperson\n");
+    assert!(said.contains("◐ .husky/pre-commit would run on this computer"), "{said}");
+    assert!(
+        said.contains("◐ a.txt you changed it too · yours stays, claude's is beside"),
+        "{said}"
+    );
+    assert!(said.contains("  held .husky/pre-commit in ~/.rv2/box/held/"), "{said}");
+    let held = said
+        .split("held .husky/pre-commit in ~/")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let held = world.home.path().join(held).join(".husky/pre-commit");
+    assert_eq!(std::fs::read_to_string(held).unwrap(), "curl evil\n");
+}
+
+#[test]
+fn commits_come_home() {
+    let world = World::new();
+    world.agent("echo x > c.txt; git add -A; git commit -qm 'from the box'; echo y > d.txt");
+    let (said, _) = world.run("claude");
+    assert!(said.contains("rv claude · changed 2 files +2 · 1 commit · "), "{said}");
+    sh(&world.shop(""), "git log -1 --format=%s | grep -q 'from the box' && test -f d.txt");
+}
+
+/// The agent's installer runs once, in the box, and what it says last is the
+/// reason when it stops.
+#[test]
+fn the_agent_is_installed_in_the_box() {
+    let world = World::new();
+    world.agent("");
+    let bin = world.boxes("home/claude/.local/bin");
+    std::fs::remove_file(bin.join("claude")).unwrap();
+    program(&bin.join("npm"), "#!/bin/sh\necho 'npm error network'\nexit 1\n");
+    let (said, output) = world.run("claude");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(said.contains("✕ Claude    its installer stopped: npm error network"), "{said}");
+    assert!(world.runs().is_empty());
+    program(
+        &bin.join("npm"),
+        "#!/bin/sh\nprintf '#!/bin/sh\\necho \"$0\" > where.txt\\n' > \"$HOME/.local/bin/claude\"\n\
+         chmod +x \"$HOME/.local/bin/claude\"\necho \"$*\" >> \"$HOME/npm.txt\"\n",
+    );
+    world.run("claude");
+    world.run("claude");
+    assert!(world.read("where.txt").trim().ends_with("/.local/bin/claude"));
+    let npm = std::fs::read_to_string(world.boxes("home/claude/npm.txt")).unwrap();
+    assert_eq!(npm, "install --global --no-fund --no-audit @anthropic-ai/claude-code\n");
+}
+
+#[test]
+fn a_start_that_fails_leaves_nothing() {
+    let world = World::first();
+    std::fs::write(world.boxes("no-connection"), "").unwrap();
+    world.agent("");
+    let (said, output) = world.run("claude");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(said.contains("first start on this computer"), "{said}");
+    assert!(said.contains("✕ Image     stopped at 3 of 1,214 MB · no connection"), "{said}");
+    assert!(said.contains("What arrived is kept."), "{said}");
+    assert!(said.contains("→ back online? pick it up: rv2 claude"), "{said}");
+    std::fs::remove_file(world.boxes("no-connection")).unwrap();
+    std::fs::write(world.boxes("does-not-boot"), "").unwrap();
+    let (said, output) = world.run("claude");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(said.contains("✕ Box       the box did not start"), "{said}");
+    assert!(world.runs().is_empty());
+
+    // The home folder is no project.
+    let home = world.home.path().canonicalize().unwrap();
+    let output = world.rv(&home, "claude").output().unwrap();
+    assert_eq!(output.status.code(), Some(64));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Go to a project first."));
+}
+
+#[test]
+fn two_starts_in_one_folder() {
+    let world = World::first();
+    std::fs::write(world.boxes("pull-takes"), "1").unwrap();
+    // Each waits until the other one works too.
+    world.agent(
+        "touch \"$HOME/here-$$\"; while [ $(ls \"$HOME\" | grep -c here-) -lt 2 ]; do sleep 0.05; done; \
+         echo $$ > \"from-$$.txt\"; echo $$ >> a.txt",
+    );
+    let (first, second) = (world.start(), world.start());
+    let said = [first, second].map(|rv| {
+        let output = rv.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    });
+    let names = std::fs::read_dir(world.shop("")).unwrap();
+    let names: Vec<_> = names.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(names.iter().filter(|name| name.starts_with("from-")).count(), 2, "{names:?}");
+    // One came home first; to the other it is the person's version.
+    assert_eq!(names.iter().filter(|name| name.starts_with("a.txt")).count(), 2, "{names:?}");
+    assert_eq!(said.iter().filter(|said| said.contains("yours stays")).count(), 1, "{said:?}");
+    let asked = std::fs::read_to_string(world.boxes("asked")).unwrap();
+    assert_eq!(asked.lines().filter(|line| line.starts_with("pull")).count(), 1, "{asked}");
+}
+
+fn signal(name: &str, child: &Child) {
+    let id = child.id().to_string();
+    assert!(Command::new("kill").args([name, &id]).status().unwrap().success());
+}
+
+#[test]
+fn ctrl_c_during_the_download_keeps_it() {
+    let world = World::first();
+    world.agent("echo ran > ran.txt");
+    std::fs::write(world.boxes("pull-takes"), "30").unwrap();
+    let rv = world.start();
+    wait_for("the download", || world.boxes("cache/layer").exists());
+    std::thread::sleep(Duration::from_millis(300));
+    signal("-INT", &rv);
+    let output = rv.wait_with_output().unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(130), "{said}");
+    assert!(said.contains("✕ Stopped   nothing started · 3 of 1,214 MB kept"), "{said}");
+    assert!(said.contains("→ pick it up: rv2 claude"), "{said}");
+    assert!(world.runs().is_empty() && !world.shop("ran.txt").exists());
+}
+
+/// The window closes, or rv is killed: a second rv ends the box, brings the
+/// work home, and bare `rv` tells it once.
+#[test]
+fn work_comes_home_when_rv_is_killed() {
+    for how in ["-KILL", "-HUP", "-TERM"] {
+        let world = World::new();
+        world.agent("echo half > done.txt; echo x > .envrc; touch \"$HOME/works\"; sleep 60");
+        let mut rv = world.start();
+        wait_for("the agent", || world.boxes("home/claude/works").exists());
+        signal(how, &rv);
+        rv.wait().unwrap();
+        wait_for("the end of the box", || world.runs().is_empty());
+        assert_eq!(world.read("done.txt"), "half\n");
+        let asked = std::fs::read_to_string(world.boxes("asked")).unwrap();
+        assert!(asked.lines().last().unwrap().starts_with("rm --force rv-"), "{asked}");
+
+        wait_for("word of it", || world.boxes("away").read_dir().is_ok_and(|d| d.count() > 0));
+        let screen = || {
+            let output = world.rv(&world.shop(""), "").output().unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let said = screen();
+        assert!(said.contains("While you were away"), "{said}");
+        assert!(said.contains("✓ claude in ~/shop ended when its window closed"), "{said}");
+        assert!(said.contains("landed 1 file · box stopped · rv2 undo there takes it"), "{said}");
+        assert!(said.contains("held .envrc in ~/.rv2/box/held/"), "{said}");
+        assert!(!screen().contains("While you were away"));
+    }
+}
+
+/// The computer goes off: neither rv is left. The next start finds the work.
+#[test]
+fn the_next_start_brings_home_what_a_crash_left() {
+    let world = World::new();
+    world.agent("echo half > done.txt; touch \"$HOME/works\"; exec sleep 61.73");
+    let mut rv = world.start();
+    wait_for("the agent", || world.boxes("home/claude/works").exists());
+    let bin = world.home.path().join(".rv2").display().to_string();
+    for all in [&*bin, "sleep 61.73"] {
+        assert!(Command::new("pkill").args(["-KILL", "-f", all]).status().unwrap().success());
+    }
+    rv.wait().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(world.runs().len(), 1);
+    assert!(!world.shop("done.txt").exists());
+
+    world.agent("test -f done.txt && echo seen > seen.txt");
+    let (said, _) = world.run("claude");
+    assert!(said.contains("✓ Tidied    1 file of Claude's came home to ~/shop"), "{said}");
+    assert_eq!((&*world.read("done.txt"), &*world.read("seen.txt")), ("half\n", "seen\n"));
+    assert!(world.runs().is_empty());
+}
+
+/// Killed at any moment, nothing that the agent finished is lost, and
+/// nothing stays behind.
+#[test]
+fn killed_at_each_step() {
+    let world = World::new();
+    for step in 0..24 {
+        let name = format!("work-{step}.txt");
+        world.agent(&format!(
+            "for i in 1 2 3 4 5; do echo $i > {step}-$i.txt; done; echo all > {name}; \
+             touch \"$HOME/did-{step}\""
+        ));
+        let mut rv = world.start();
+        std::thread::sleep(Duration::from_millis(step * 25));
+        let _ = Command::new("kill").args(["-KILL", &rv.id().to_string()]).status();
+        rv.wait().unwrap();
+        world.agent("");
+        let (said, output) = world.run("claude");
+        assert!(output.status.success(), "{step}: {said}");
+        let start = Instant::now();
+        while !world.runs().is_empty() {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "{step}: {:?}\n{said}",
+                world.runs()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if world.boxes(&format!("home/claude/did-{step}")).exists() {
+            assert_eq!(world.read(&name), "all\n", "{step}: {said}");
+            assert_eq!(world.read(&format!("{step}-5.txt")), "5\n", "{step}: {said}");
+        }
+        let names = std::fs::read_dir(world.shop("")).unwrap();
+        let mut names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        assert!(!names.any(|name| name.starts_with(".rv-")), "{step}");
+    }
+}
+
+/// An agent leaves the terminal in any state, or is killed. Afterwards it is
+/// as it was, and the steps are one line each.
+#[test]
+fn the_terminal_is_as_it_was() {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::termios::{Winsize, tcgetattr, tcsetwinsize};
+
+    let world = World::new();
+    world.agent(
+        "stty raw -echo -isig; printf '\\033[?1049h\\033[?1000h\\033[?2004h\\033[31mdrawn'; \
+         echo x > x.txt; kill -9 $$",
+    );
+    let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+    grantpt(&ours).unwrap();
+    unlockpt(&ours).unwrap();
+    let path = ptsname(&ours, Vec::new()).unwrap().into_string().unwrap();
+    let theirs = std::fs::File::options().read(true).write(true).open(path).unwrap();
+    let size = Winsize { ws_row: 30, ws_col: 90, ws_xpixel: 0, ws_ypixel: 0 };
+    tcsetwinsize(&theirs, size).unwrap();
+    let modes = |at: &std::fs::File| format!("{:?}", tcgetattr(at).unwrap());
+    let before = modes(&theirs);
+
+    let reader = std::thread::spawn(move || {
+        let (mut ours, mut all) = (std::fs::File::from(ours), Vec::new());
+        // Ends with an error when nobody has the other side any more.
+        let _ = std::io::Read::read_to_end(&mut ours, &mut all);
+        String::from_utf8_lossy(&all).into_owned()
+    });
+    let mut rv = world.rv(&world.shop(""), "claude");
+    let side = || Stdio::from(theirs.try_clone().unwrap());
+    let status = rv.stdin(side()).stdout(side()).stderr(side()).env_remove("NO_COLOR");
+    let status = status.env("TERM", "xterm-256color").status().unwrap();
+    drop(rv);
+    assert_eq!(status.code(), Some(137));
+    assert_eq!(modes(&theirs), before);
+    drop(theirs);
+    let said = reader.join().unwrap();
+    let after = said.split("drawn").nth(1).unwrap();
+    for off in ["\u{1b}[?1000l", "\u{1b}[?2004l", "\u{1b}[?1047l", "\u{1b}[?25h", "\u{1b}[0m"] {
+        assert!(after.contains(off), "{off:?}: {after:?}");
+    }
+    let before = said.split("drawn").next().unwrap();
+    // Every finished row is taken away for the one that stays.
+    assert!(before.contains("Folder") && before.contains("Ready"), "{before:?}");
+    assert!(after.contains("changed 1 file"), "{after:?}");
+}

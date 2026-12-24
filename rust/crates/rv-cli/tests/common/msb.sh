@@ -23,6 +23,8 @@ rm)
         exit 1
     fi
     kill -9 $(tree "$(cat "$MSB_HOME/$name.pid")") 2>/dev/null
+    # A real box is gone in one go. Here a program may have started just now.
+    pkill -KILL -f "copies/${name#rv-}/"
     rm -f "$MSB_HOME/$name.pid"
     exit 0
     ;;
@@ -62,8 +64,11 @@ here() {
     text="${text//\/etc\/rv\/trusted.pem/$trusted}"
     printf '%s' "$text"
 }
-cmp -s "$guard" "$home/.rv2/bin/rv" || cp "$guard" "$home/.rv2/bin/rv"
-chmod 755 "$home/.rv2/bin/rv"
+if ! cmp -s "$guard" "$home/.rv2/bin/rv"; then
+    # Another box may be starting it right now.
+    cp "$guard" "$home/.rv2/bin/rv.$$"
+    mv "$home/.rv2/bin/rv.$$" "$home/.rv2/bin/rv"
+fi
 words=()
 for word in "$@"; do words+=("$(here "$word")"); done
 set --

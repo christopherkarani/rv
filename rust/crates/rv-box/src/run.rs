@@ -20,7 +20,7 @@ use crate::home::Landed;
 use crate::talk::Talk;
 
 /// How long a box may take to end.
-const PATIENCE: Duration = Duration::from_secs(30);
+const PATIENCE: Duration = Duration::from_secs(15);
 
 /// A run that this process looks after.
 #[derive(Debug)]

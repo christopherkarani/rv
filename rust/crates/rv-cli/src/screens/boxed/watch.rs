@@ -52,7 +52,10 @@ pub(crate) fn watch(id: Option<&OsStr>) -> ExitCode {
         return ExitCode::SUCCESS;
     };
     let Ok(paths) = Paths::installed() else { return ExitCode::FAILURE };
-    let Some(run) = Run::take_over(&paths, id) else { return ExitCode::SUCCESS };
+    let Some(run) = Run::take_over(&paths, id) else {
+        run::clear_gone(&paths);
+        return ExitCode::SUCCESS;
+    };
     let ended = end_alone(&paths, run);
     if let Some(terminal) = terminal {
         terminal.reset_drawing();
@@ -89,6 +92,5 @@ fn bring_home(paths: &Paths, run: &Run, record: &Record) -> Result<Landed> {
 
 /// What crashes left behind, brought in order at the next start.
 pub(super) fn tidy(paths: &Paths, left: Vec<Run>) -> Vec<Away> {
-    run::clear_gone(paths);
     left.into_iter().filter_map(|run| end_alone(paths, run)).map(|(_, away)| away).collect()
 }

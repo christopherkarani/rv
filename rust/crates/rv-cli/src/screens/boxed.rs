@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rv_box::engine::Engine;
-use rv_box::run::{Away, Run};
+use rv_box::run::{self, Away, Run};
 use rv_box::terminal::{Interrupt, Terminal};
 use rv_core::{Error, Host, Paths, Result};
 
@@ -44,6 +44,7 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     let terminal = Terminal::now();
     let mut stage = Stage::new();
     let others = Run::others(paths)?;
+    run::clear_gone(paths);
 
     let folders = Folders::load(paths);
     let has_image = Engine::installed(paths).has_image();

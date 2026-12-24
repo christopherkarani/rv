@@ -129,13 +129,15 @@ fn in_dotenv(entry: &str) -> Option<Found<'_>> {
     let is_key = !value.is_empty() && !value.starts_with("${");
     // An address is no key, and may hold one: see `in_addresses`.
     let is_address = value.contains("://") && (password_in(value).is_some() || !is_key_name(name));
-    (is_key && !is_address && (is_key_name(name) || looks_like_a_key(value)))
-        .then_some(Found { name, value })
+    let is_secret = is_key_name(name)
+        || starts_like_a_key(value)
+        || (is_random(value) && !is_open(&words(&name.to_uppercase())));
+    (is_key && !is_address && is_secret).then_some(Found { name, value })
 }
 
 /// Words in a name that say its value is a key.
 fn is_key_name(name: &str) -> bool {
-    const SECRET: [&str; 18] = [
+    const SECRET: [&str; 24] = [
         "KEY",
         "TOKEN",
         "SECRET",
@@ -154,17 +156,36 @@ fn is_key_name(name: &str) -> bool {
         "SIGNING",
         "WEBHOOK",
         "PAT",
+        "JWT",
+        "PW",
+        "SK",
+        "PASSPHRASE",
+        "SEED",
+        "MNEMONIC",
     ];
+    /// `APIKEY`, `accessToken`
+    const ENDS: [&str; 4] = ["KEY", "TOKEN", "SECRET", "PASSWORD"];
     let upper = name.to_uppercase();
-    let words: Vec<&str> = upper.split(['_', '-', '.']).collect();
-    let is_open = words.contains(&"PUBLIC")
-        || words.last().is_some_and(|last| ["PATH", "FILE", "URL", "ID"].contains(last));
+    let words = words(&upper);
+    let is_secret =
+        |word: &&str| SECRET.contains(word) || ENDS.iter().any(|end| word.ends_with(end));
     // An AWS key's id signs requests together with its secret.
-    upper == "AWS_ACCESS_KEY_ID" || (!is_open && words.iter().any(|word| SECRET.contains(word)))
+    upper == "AWS_ACCESS_KEY_ID" || (!is_open(&words) && words.iter().any(is_secret))
+}
+
+fn words(name: &str) -> Vec<&str> {
+    name.split(['_', '-', '.']).collect()
+}
+
+/// Words in a name that say its value is none.
+fn is_open(words: &[&str]) -> bool {
+    words.contains(&"PUBLIC")
+        || words.last().is_some_and(|last| ["PATH", "FILE", "URL", "ID"].contains(last))
 }
 
 /// How keys of known services start.
-const BEGINNINGS: [&str; 22] = [
+const BEGINNINGS: [&str; 23] = [
+    "eyJ",
     "sk-",
     "sk_live_",
     "sk_test_",
@@ -189,8 +210,18 @@ const BEGINNINGS: [&str; 22] = [
     "AIza",
 ];
 
-fn looks_like_a_key(value: &str) -> bool {
+fn starts_like_a_key(value: &str) -> bool {
     value.len() >= 20 && BEGINNINGS.iter().any(|start| value.starts_with(start))
+}
+
+/// Letters and digits mixed as nobody writes them by hand.
+fn is_random(value: &str) -> bool {
+    let is_code = |c: char| c.is_ascii_alphanumeric() || "+/=".contains(c);
+    !value.starts_with('/')
+        && value.split(|c| !is_code(c)).any(|part| {
+            let digits = part.chars().filter(char::is_ascii_digit).count();
+            part.len() >= 20 && digits >= 3 && part.len() - digits >= 3
+        })
 }
 
 /// `word = value` or `word: value`.
@@ -286,6 +317,24 @@ mod tests {
         assert_eq!(found[2], ("PRIVATE_KEY", "-----BEGIN\nabc\n-----END"));
         assert_eq!(found[5], ("ann@db.test:5432", "pw"));
         assert_eq!(rewrite(text, Kind::Dotenv, &mut |_, _| None), text);
+    }
+
+    #[test]
+    fn a_key_with_a_name_of_its_own_is_found() {
+        for (line, is_key) in [
+            ("JWT=some-words-of-mine", true),
+            ("STRIPE_APIKEY=abc", true),
+            ("accessToken=abc", true),
+            ("THING=9f86d081884c7d659a2feaa0c55ad015", true),
+            ("THING=team:Zm9vYmFyMTIzNDU2Nzg5MA==", true),
+            ("APP_NAME=my-shop-2026-production-eu", false),
+            ("DB_HOST=db-1.eu-west-1.example.com", false),
+            ("CACHE=/var/cache/0123456789abcdefghij", false),
+            ("BUILD_ID=9f86d081884c7d659a2feaa0c55ad015", false),
+            ("NODE_ENV=production", false),
+        ] {
+            assert_eq!(hidden(line, Kind::Dotenv).1.len() == 1, is_key, "{line}");
+        }
     }
 
     #[test]
