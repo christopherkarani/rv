@@ -30,6 +30,28 @@ package enum BoxHomeStage {
     /// The guest's Python, in the agent image beside `rv-box-init`.
     package static let python = "/usr/bin/python3"
 
+    /// Root argv, once a boot before any agent: the folders the image's
+    /// build left in /tmp as root go (24 Dec 2026: OpenCode told an agent
+    /// to use /tmp/opencode, which `opencode --version` made as root while
+    /// the image was built, so the agent could not write there; Pi's
+    /// `--version` leaves /tmp/node-compile-cache the same way). Each is
+    /// an agent's own scratch, made again as the guest user. Only a folder
+    /// root owns that is not a link goes. Best effort: it always exits 0.
+    package static let scratchArguments = [python, "-I", "-c", scratchScript, "/tmp", "opencode", "node-compile-cache"]
+
+    package static let scratchScript = #"""
+        import os, shutil, stat, sys
+        base = sys.argv[1]
+        for name in sys.argv[2:]:
+            path = os.path.join(base, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == 0:
+                shutil.rmtree(path, ignore_errors=True)
+        """#
+
     /// Guest argv, run as the image's user, that copies launch `token`'s
     /// files into `home` (``copyScript``). Nil for a token that is not one.
     package static func guestArguments(token: String, home: String) -> [String]? {

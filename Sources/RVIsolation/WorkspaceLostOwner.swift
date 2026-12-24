@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// A workspace blocked as `.ambiguousOwnership`: its owner lock is gone or
@@ -26,3 +27,4 @@ extension WorkspaceRecovery {
         return WorkspaceOwnerLock.acquire(path: path, create: true)
     }
 }
+#endif

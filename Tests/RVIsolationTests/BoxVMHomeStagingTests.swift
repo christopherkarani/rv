@@ -197,6 +197,22 @@ struct BoxVMHomeStagingTests {
         #expect(BoxHomeStage.guestArguments(token: "../x", home: "/home/rv") == nil)
     }
 
+    /// The image build's scratch folders go only when root owns them and
+    /// they are not links; here, as a user, both kinds stay.
+    @Test(.enabled(if: hasPython, "needs python3 and a user that is not root"))
+    func scratchFoldersGoOnlyWhenRootOwnsThem() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("rv-scratch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let mine = base.appendingPathComponent("opencode")
+        try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: mine.appendingPathComponent("kept"))
+        try FileManager.default.createSymbolicLink(
+            at: base.appendingPathComponent("node-compile-cache"), withDestinationURL: mine)
+        #expect(try Self.python(BoxHomeStage.scratchScript, base.path, "opencode", "node-compile-cache", "absent") == 0)
+        #expect(FileManager.default.fileExists(atPath: mine.appendingPathComponent("kept").path))
+        #expect(BoxHomeStage.scratchArguments.suffix(3) == ["/tmp", "opencode", "node-compile-cache"])
+    }
+
     /// Runs one of the guest's Python scripts here with `arguments`.
     static func python(_ script: String, _ arguments: String...) throws -> Int32 {
         let process = Process()
