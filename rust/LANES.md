@@ -1,12 +1,11 @@
 # The build, in five lanes
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) first, sections 1 to 4. The skeleton
-compiles, and `rv hook claude` already judges with the packs, writes the log and
-answers. The lanes fill in what says `todo!("lane …")` or returns an empty list.
+compiles, and `rv hook claude` already judges, writes the log and answers. The lanes fill in what says `todo!("lane …")` or returns an empty list.
 
 | Lane | Builds | Rough size | Needs a Mac |
 |---|---|---|---|
-| A | The guard: shell reading, cuts, Git, home and system folders | 2,000 lines | no |
+| A | The guard: shell reading, and the places a command deletes, moves or writes | 2,000 lines | no |
 | B | rv protects itself, key files, agent settings, all ten agents, setup and doctor | 2,300 lines | yes |
 | C | Keys and `rv run` | 1,300 lines | yes |
 | D | Undo, the log and its screens | 1,900 lines | a little |
@@ -55,76 +54,47 @@ cargo build --release -p rv-cli
 cargo run -p rv-cli --example cold_start -- target/release/rv
 ```
 
-Today, as a static Linux build: 0.58, 0.89, 5.55 and 4.35 ms at the median.
+Today: 1.70, 1.70, 6.85 and 5.58 ms at the median, on a shared computer with
+four cores. Compare with a build of the commit before yours, on the same computer.
 
 ---
 
 ## Lane A: the guard
 
-**Goal.** Every command that the 21 December list stops, stops. Every other
-command runs.
+**Goal.** Every command that the stop list names stops. Every other command runs.
 
 **Files.**
 - `crates/rv-shell/**`
-- `crates/rv-guard/build/**`
-- `crates/rv-guard/src/{lib,judge,watch,packs,places,data,cuts,rules}.rs`
-- `crates/rv-guard/src/rules/{git,homes}.rs`
-- `crates/rv-guard/tests/{corpus,hostile,replay}.rs`
+- `crates/rv-packs/**`
+- `crates/rv-guard/src/{lib,judge,watch,args,places,touches,rules}.rs`
+- `crates/rv-guard/src/rules/{folders,downloads}.rs`
+- `crates/rv-guard/tests/{behaviour,corpus,fuzz,hostile,places,replay}.rs`
 - `crates/rv-cli/src/screens/test.rs`
 
-**Work, in this order.**
+**Where a change goes.**
 
-1. The cuts in `cuts.rs`: InsideProject, Temporary, PlainPush, CopiedFirst,
-   ElsewhereInHome. This alone removes 38 of the 48 stops on the private
-   recorded commands. Reference: `Sources/RVService/LeanStops.swift`,
-   `LeanHomeWrites.swift`.
-2. The write half of `homes.rs`: `>`, `cp`, `mv`, `tee`, `sed -i`, `ln`,
-   `install` and the like into `/`, the home folder itself, dotfiles in it,
-   launch agents and system folders. `on_write` is the same for file tools.
-3. `git.rs`: aliases, `git restore -S -W`, a push that deletes, and
-   `--force-with-lease`, which must run.
-   Reference: `Sources/RVEngine/ApplyGitSemantics.swift`.
-4. Commands inside other programs: `awk '… | "sh"'`, `sed 'w file'`, `sqlite3`
-   `.system`, `psql` `\!`, `find -exec`, `python3 <<EOF`, and
-   `open("…", "w")` in Python, Node, Ruby and Perl. Only strings written out in
-   full. A variable is "could not read" and runs.
-5. Three small reader gaps the corpora name: a carriage return after a
-   here-document's end word, a here-document after `${x:-{}`, and
-   `xargs` with long options.
-6. A fuzz test: random changes to corpus commands must never panic, never take
-   longer than 100 ms in a release build, and never turn a stop into a run by
-   adding spaces, quotes or line breaks.
-
-**Depends on.** `rv_core::{Judgement, Hit, Cut}`. Nothing from other lanes.
+- A tool does harm that rv does not know: a rule in `rv-packs`, from the tool's
+  manual, with the commands it must stop and look-alikes that must run.
+- A program deletes, moves or writes files: say so in `touches.rs`. The places
+  in `rules/folders.rs` do the rest.
+- Harm is hidden in a spelling, a wrapper or another program: `rv-shell`.
+- Only strings written out in full are read. A variable is "could not read", and
+  runs, but for a folder to delete.
 
 **Accepted when.**
 
-`cargo test -p rv-guard --test corpus -- --nocapture` shows:
-
-| Corpus | open now | open when done |
-|---|---|---|
-| door-bypass, rows that want a plain deny | 144 of 227 | 0 |
-| door-bypass, rows that want allow | 0 of 123 | 0 |
-| deny | 13 of 135 | 8, all `core.secrets`, which are lane B's |
-| all-packs-allow | 2 of 50 | 0 |
-| pin-overblock-stress | 2 of 31 | 0 |
-| skill-table | 1 of 56 | 0 |
-| the other six without MCP | 0 | 0 |
-
-"0" counts settled rows as closed. List every settled row in the pull request.
-Expect some in door-bypass: a program name that is a variable, or
-`awk '{print $1 | "sh"}'`, now runs by decision.
-
-- `ordinary commands`: 0 of 649 stopped, now 9. Lower the limit in the test
-  to 0.
-- Every command in the "stops" and "runs" lists of
-  `Tests/RVServiceTests/LeanStopsTests.swift` and
-  `LeanCommandReadingTests.swift` answers as there. Keep them as a table in
-  `crates/rv-guard/tests/cuts.rs`.
+- `cargo test -p rv-guard --test behaviour`: the list, a developer's day, and
+  what was tried to get past the guard.
+- `cargo test -p rv-guard --test corpus -- --nocapture`: every row matches or is
+  settled, and 0 of 649 ordinary commands are stopped. Name every row you settle
+  in the pull request.
+- `RV_FUZZ=40 cargo test --release -p rv-guard --test fuzz`: no panic, no answer
+  after 100 ms, and no stop that turns into a run by adding spaces, quotes or
+  line breaks.
 - The private recorded commands, on a machine that has them:
   `RV_REPLAY=<rows.json> RV_REPLAY_HOME=<their home> cargo test -p rv-guard --test replay -- --nocapture`
-  stops 12 or fewer of 1,179, now 48. The commands are private. Never copy one
-  into a test, a commit or a message; make up a similar one.
+  stops 16 of 1,179. Explain every row that changes. The commands are private.
+  Never copy one into a test, a commit or a message; make up a similar one.
 - The Swift rv as referee: run its verdicts through the same test
   (`{"command": …, "cwd": …, "stopped": true}` per line). Every row that differs
   is explained.
@@ -175,9 +145,9 @@ exist, the doctor says "not checked".
 
 **Accepted when.**
 
-- `corpus` shows open 0 for the 170 self-protection rows of door-bypass (now
-  170), for `mcp-host-config` (now 240 of 290), and for the 8 `core.secrets`
-  rows of `deny`. The 42 allow rows of `mcp-host-config` still run.
+- `corpus` shows open 0 for the 170 self-protection rows of door-bypass and for
+  `mcp-host-config`. The 42 allow rows of `mcp-host-config` still run.
+- `cargo test -p rv-guard --test protect`: attacks on rv, key files and settings.
 - `cargo test -p rv-hooks`: for each of the ten agents, every recorded request
   in `Tests/RVHooksTests/Fixtures/<agent>` is read as its name says, and the
   recorded cards in `stop-shape` and `self-protection` come out the same.
@@ -215,7 +185,7 @@ curl, Python, Node and Git.
    program's own. The certificates file is removed at the end.
 3. `rv keys add`: known names fill in their site. The table is
    `Sources/RVIsolation/Resources/providers/providers.json`, 32 providers; read
-   it at build time from there, as `rv-guard` does with the packs.
+   it at build time from there.
 4. The second door, for programs that ignore the certificate variables:
    `http://127.0.0.1:PORT/<key>/…` and the variables in the table. The path
    carries the run's password, because these programs send no proxy password.

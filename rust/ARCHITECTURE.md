@@ -81,32 +81,34 @@ Three rules hold it together.
 
 ## 3. The crates
 
-Ten small crates. The lines are those in `src`, with comments and with the tests
+Eleven small crates. The lines are those in `src`, with comments and with the tests
 that sit there. The Swift rv is 340,000 lines.
 
 | Crate | Its one job | Stands on | Lines |
 |---|---|---|---|
-| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 1,970 |
-| `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,350 |
-| `rv-guard` | A call in, run or stop out | fancy-regex, memchr | 6,180 |
-| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 2,690 |
+| `rv-core` | The shared words: call, verdict, stop card, paths, config, errors, hiding credentials in text | serde, thiserror | 1,880 |
+| `rv-shell` | Shell text in, a list of commands out | brush-parser | 4,560 |
+| `rv-packs` | The commands to stop, one file per tool, from the tool's manual | rv-shell | 4,270 |
+| `rv-guard` | A call in, run or stop out | rv-packs | 5,250 |
+| `rv-hooks` | Each agent's request and answer format, and its settings file | serde_json | 2,700 |
 | `rv-undo` | What would be lost, keep it, put it back | rustix (file clones), your own `git` | 5,700 |
 | `rv-keys` | Key store, stand-ins, key swap, scrubbing | rustls, hyper, rcgen, keyring-core, age | 4,430 |
 | `rv-box` | Project copy, box, bringing work home | microsandbox (`msb`), your own `git` | 5,760 |
-| `rv-log` | One JSON line per decision | serde_json, jiff | 400 |
-| `rv-cli` | The `rv` command and its screens | clap, anstream | 4,760 |
-| `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 280 |
+| `rv-log` | One JSON line per decision | serde_json, jiff | 380 |
+| `rv-cli` | The `rv` command and its screens | clap, anstream | 4,730 |
+| `rv-testkit` | Reads the Swift rv's corpora for the tests. Not shipped | serde_json | 270 |
 
-About 36,500 lines.
+About 40,000 lines.
 
-Who may use whom: `rv-core` uses nobody. `rv-shell` uses `rv-core`. `rv-guard`
-and `rv-undo` use both. `rv-box` uses `rv-keys` and `rv-undo`. `rv-cli` uses
-everything. No crate reaches upward, and the guard cannot see keys or boxes.
+Who may use whom: `rv-core` uses nobody. `rv-shell` uses `rv-core`. `rv-packs`
+uses `rv-shell`. `rv-undo` uses `rv-core` and `rv-shell`, and `rv-guard` uses all
+three. `rv-box` uses `rv-keys` and `rv-undo`. `rv-cli` uses everything. No crate reaches upward, and the guard cannot see keys or boxes.
 
 The calls that matter:
 
 ```rust
-rv_shell::read(text, &limits)            -> Reading       // commands, and what could not be read
+rv_guard::read(text)                     -> Reading       // commands, and what could not be read
+rv_packs::hits(&run, &is_on, CHOICES)    -> Vec<Hit>      // the rules that stop one command
 rv_guard::judge_in_time(&call, &around, DEADLINE) -> Judgement
 rv_hooks::codec(host).read(&bytes)       -> Request       // .run() and .stop(&stop) answer
 rv_undo::losses(&reading, start, home)   -> Vec<Loss>     // pure, no disk
@@ -139,8 +141,8 @@ Outside the guard, in `rv hook <agent>`:
    that does not parse stops, and the card says to run `rv doctor`.
 2. Find rv's folder from where the program itself sits. No environment
    variable can move it, because a project's agent settings can set variables
-   for the hook. Read `config.json`. When it is missing or damaged, the three
-   packs that are always on still apply, and nothing extra stops.
+   for the hook. Read `config.json`. When it is missing or damaged, the packs
+   that are always on still apply, and nothing extra stops.
 3. Hand the call to a worker thread with a 64 MB stack, and wait at most 1.5
    seconds.
 
@@ -149,30 +151,26 @@ Inside the worker, for a shell command:
 4. **Length.** More than 65,536 bytes stops.
 5. **Reading.** `rv-shell` turns the text into commands. It follows `sudo`,
    `env`, `xargs`, `sh -c`, `eval`, `$(…)`, here-documents and pipes into a
-   shell, and it tracks `cd`. More than 100 nested brackets, 12 levels of
-   `sh -c` or 2,000 commands stops. Text that does not parse is cut into pieces
-   by a simple cutter and marked "could not read". That alone never stops.
-6. **Each command, in order:**
-   1. Rules written in code: rv itself, key files, other agents' settings, Git,
-      home and system folders.
-   2. A command that only asks for help (`mkfs --help`) skips the packs.
-   3. Text that is only data is taken out: a commit message, a search pattern,
-      what `echo` prints, the quoted part of `rv why '…'`.
-   4. Every pack that is on: first a quick look for the words a match must
-      contain, then the pattern. A pack's own "safe" patterns clear that pack
-      for that command.
-   5. Each match is weighed against the cuts below.
-7. When the text did not parse, the packs also search the whole text as
-   written.
-8. Pack rules that name an operator, such as `curl … | sh`, search the commands
-   joined back together.
-9. The fork-bomb shape is looked for in the text as written.
-10. **The answer.** Matches of medium or low severity never stop. Matches with a
-    cut never stop. If any other match is left, the command stops. The card
-    shows the worst one, and the first among equals.
+   shell, and it tracks `cd` and variables. A program that nobody knows may
+   start another one: when a program that a rule is about stands among its
+   arguments (`chronic git push --force`), that is read as a command too. More
+   than 100 nested brackets, 12 levels of `sh -c` or 2,000 commands stops. Text
+   that does not parse is split at line breaks and operators, each piece is read
+   as a simple command, and the whole is marked "could not read". That alone
+   never stops.
+6. **Each command, in order.** Every rule looks at the command's own words, so
+   a commit message or a search pattern matches nothing.
+   1. rv itself, key files and other agents' settings.
+   2. The packs that are on. A pack knows a tool's options the way its manual
+      lists them: `git push --force`, `terraform destroy`.
+   3. Places: what would be deleted, moved or written, and where that is.
+7. **How they hang together:** a download that goes into a shell, and a function
+   that starts itself over and over.
+8. **The answer.** If anything matched, the command stops. The card shows the
+   first match, or the first that nobody should run at all.
 
-A file read or write by the agent's own tool skips 4 to 9 and asks only the
-place rules: key files, rv's folder, other agents' settings, home settings and
+A file read or write by the agent's own tool skips 4 to 8 and asks only the
+rules about files: key files, rv's folder, other agents' settings, home settings and
 system folders. Links are followed and upper and lower case are the same,
 because they are on a Mac.
 
@@ -183,43 +181,59 @@ because they are on a Mac.
 | rv cannot read part of the command | Run, and log it | Your rule: only the stop list stops |
 | Too long, too nested, too many commands | Stop: "split it into smaller commands" | Otherwise padding hides the harmful part |
 | 1.5 seconds passed | Stop | The same |
-| A pattern used up its 1,000,000 steps | Stop | The same |
 | The guard panicked | Stop: "made rv fail while checking it" | An unearned stop is better than a missed one |
 | The request does not parse | Stop: "couldn't read this request" | As the Swift rv does today |
-| `config.json` is damaged | Judge with the three core packs | A bad file must not stop ordinary work |
+| `config.json` is damaged | Judge with the packs that are always on | A bad file must not stop ordinary work |
 | No copy could be kept, or the log is full | Run | Copies and the log are best effort |
 | The `rv` program is missing, killed or broken | Stop: "rv is missing or broken" | Claude would run the command. So the line rv puts in the agent's settings is a small shell line that turns every odd ending into a stop. Today's rv stops here too |
 | The hook line itself is gone from the agent's settings | **The agent runs the command** | Nothing asks rv any more. `rv doctor` finds it, and the first rules of step 6 keep agents from causing it |
 
-### The cuts
+### Places
 
-A match runs after all in exactly these cases. Each is one variant of `Cut`, is
-written to the log, and is shown by `rv test`.
+A folder is judged by where it is, not by the program that touches it. `rm`,
+`find -delete`, `rimraf`, `mv`, `rsync --delete` and a dozen more only say what
+they do to which path. The rules are in `rules/folders.rs`:
 
-| Cut | Example that runs |
-|---|---|
-| Minor | any rule the pack calls medium or low |
-| PlainPush | `git push origin feature`, without force, delete or mirror |
-| InsideProject | `rm -rf dist` in the project, when a delete rule matched |
-| Temporary | deletes under `/tmp` |
-| HarmlessDisk | eleven disk commands that lose nothing, such as `losetup` |
-| ElsewhereInHome | `make > ~/work/build.log`, `mv ~/a ~/b` |
-| UnknownTarget | `> "$LOG"` |
-| CopiedFirst | `git checkout -- one-file.txt`, after a copy |
+| Where | Delete or move a folder | Write a file |
+|---|---|---|
+| Inside the project, or below a temporary folder | runs | runs |
+| The project itself, its `.git`, `/tmp` itself | stops | `.git` stops |
+| Another Git repository inside the project | a delete stops | runs |
+| `/`, the home folder, system folders, disks | stops | system files and disks stop |
+| Settings in the home folder: `~/.zshrc`, `~/.ssh` | stops | stops |
+| Anywhere else outside the project | `rm -rf` stops; a move runs only from one folder in the home folder to another | runs |
+| Only a variable says where: `rm -rf "$X"` | stops | runs |
+| On another computer or in a container | `rm -rf` stops, but for its temporary folder | system and home folders stop |
 
-### Why these two libraries
+One file outside the project may go: rv keeps a copy first. That is also why
+`git checkout -- one-file.txt` runs, and `git checkout -- .` stops.
 
-The packs hold 1,758 patterns, and 789 of them use look-around, which Rust's
-standard `regex` crate does not have. `fancy-regex` compiled all of them and
-gave the same answer as ICU, the engine the Swift rv uses, on 18.1 million
-checks. The quick look then lets only 23,360 of 7.2 million checks (0.3%) reach
-a pattern at all, and it never hid a match.
+### Packs
 
-`brush-parser` read 2,045 of the 2,048 corpus commands that a real shell
-accepts. It has two dangerous
-habits. It overflows its stack near 3,000 nested brackets, and an unclosed
-bracket makes it exponentially slow. `rv-shell` checks for both before calling
-it.
+Git and disks are always on. `rv protect` turns on the others: Docker,
+Terraform, Pulumi, Kubernetes, AWS, Google Cloud, Azure, databases, GitHub and
+GitLab. A name in `config.json` that no pack has does nothing. How to add a rule
+stands at the top of `crates/rv-packs/src/lib.rs`. Each rule carries the commands
+it must stop and look-alikes that must run, and the tests try them all.
+
+Every rule has one name of the form `pack/rule`: `git/discard-changes`,
+`places/delete-home`, `rv/own-files`, `secrets/env`.
+
+**Two choices are open.** `CHOICES` in `crates/rv-packs/src/lib.rs` holds both,
+and both are off. Write `true` to turn one on; the tests cover either answer.
+
+- `stop_more`: the rules marked `.proposed()` stop too, such as `mkswap`,
+  `shred /dev/sda` and `git checkout -B`.
+- `run_more`: these run instead of stop: `rm -rf "$d"`, `git branch -d`,
+  `git clean -X`, `wipefs` without options, and deletes inside `~/.cache`,
+  `~/Library/Caches` and Xcode's `DerivedData`.
+
+### Why brush-parser
+
+`brush-parser` read 2,045 of 2,048 commands that a real shell accepts. It has two
+dangerous habits. It overflows its stack near 3,000 nested brackets, and an
+unclosed bracket makes it exponentially slow. `rv-shell` checks for both before
+calling it.
 
 ## 5. The life of a command
 
@@ -228,18 +242,18 @@ it.
 1. Claude starts `/Users/you/.rv2/bin/rv hook claude` and writes JSON to it.
 2. `rv-hooks` reads the command, the folder and the session.
 3. `rv-shell` returns one command with three words.
-4. `core.git:reset-hard` matches. No cut applies.
+4. The Git pack's rule `git/discard-changes` matches.
 5. The log gets one line.
 6. Claude gets the stop card. It says what would have happened ("throws away
    changes you haven't committed"), what is safer (`git stash`), and not to try
    the same thing in other words.
 
-`rm -rf dist` instead matches `core.filesystem:rm-rf-general`, gets the cut
-InsideProject, and runs. Before the answer goes out, rv keeps `dist`. The log
+`rm -rf dist` deletes a folder inside the project, so nothing matches and it
+runs. Before the answer goes out, rv keeps `dist`. The log
 line carries the copy's id, which is also what `rv undo` and `rv why` take.
 
 Most commands match nothing. For those the whole thing, from process start to
-process end with the log written, took 0.46 ms.
+process end with the log written, took 1.7 ms.
 
 ## 6. The life of a copy
 
@@ -425,8 +439,8 @@ The switch, when you decide:
 
 1. `rv2 setup --switch` adds the new hooks and checks each one with a real
    call. (Lane B adds the option last.)
-2. It carries over what is safe to carry: pack names, and key names with their
-   sites. Values move from Keychain item to Keychain item with one prompt each.
+2. It carries over what is safe to carry: which packs are on, and key names with
+   their sites. Values move from Keychain item to Keychain item with one prompt each.
    Kept copies and old logs stay where they are, and the Swift rv can still read
    them.
 3. The Swift rv's own `rv uninstall` takes its hooks and daemon out.
@@ -490,13 +504,12 @@ not evidence.
 
 ## 13. The open source we stand on
 
-Everything linked into rv has a permissive licence. I checked all 286 crates
-behind the Mac program and all 307 behind the Linux one.
+Everything linked into rv has a permissive licence. I checked all 281 crates
+behind the Mac program and all 302 behind the Linux one.
 
 | For | Pick | Version, last release | Licence | Why | Runner-up | We switch when |
 |---|---|---|---|---|---|---|
 | Reading shell | brush-parser | 0.5.0, Nov 2026 | MIT | Pure Rust, full tree, best score of the two that build in Rust | tree-sitter-bash 0.25.1 (MIT, C code, 2,020 of 2,048) | It stops being kept up, or a hostile text gets past our checks |
-| Matching | fancy-regex | 0.22.0, Dec 2026 | MIT | Same answers as ICU on all 1,758 patterns | pcre2 0.2.11 (27 times faster to compile, but C) | Compiling a pattern shows up in the timings |
 | TLS | rustls, aws-lc-rs | 0.23.49, Dec 2026 | Apache/ISC/MIT | The standard choice. Its older crypto option is being retired | the system's own TLS | |
 | HTTP | hyper | 1.13.1, Dec 2026 | MIT | What nearly every Rust proxy stands on | pingora 0.9.1 (a whole server) | We need HTTP/2 for a key |
 | Certificates | rcgen | 0.14.12, Dec 2026 | MIT/Apache | Can limit an authority to named sites | | |
@@ -543,46 +556,28 @@ and Antigravity.
 
 ## 15. What was measured
 
-**From process start to process end**, static Linux build of 4.1 MB, log
-written, 1,000 runs each, in milliseconds:
+**From process start to process end**, a Linux build of 12.3 MB, log written,
+1,000 runs each, on a shared computer with four cores, in milliseconds:
 
 | | median | 95% | 99% |
 |---|---|---|---|
-| Starting `/bin/true`, for scale | 0.93 | 1.37 | 2.06 |
-| Short command, runs, 3 packs | 0.46 | 0.70 | 0.82 |
-| Short command, stops, 3 packs | 0.84 | 1.15 | 1.34 |
-| 120-line script, runs, 3 packs | 5.53 | 7.50 | 8.17 |
-| 120-line script, stops, 3 packs | 4.69 | 6.72 | 7.58 |
-| Short command, runs, all 89 packs | 0.59 | 0.89 | 1.01 |
-| 120-line script, runs, all 89 packs | 10.57 | 14.20 | 15.58 |
+| Short command, runs | 1.70 | 1.98 | 2.27 |
+| Short command, stops | 1.70 | 1.96 | 2.24 |
+| 120-line script, runs | 6.85 | 7.66 | 8.37 |
+| 120-line script, stops | 5.58 | 7.08 | 7.63 |
 
-`/bin/true` is slower because it loads the system's C library; rv is one static
-file.
+**Commands made to break it.** 23 shapes of padding and nesting: all stopped, the
+slowest after 50 ms. An honest script of 800 commands runs, in 15 ms. 40 rounds of
+random changes to 936 commands: the slowest answer took 46 ms, and none of 60,960
+new spellings turned a stop into a run.
 
-**Commands made to break it.** 21 shapes of padding, nesting and runaway
-patterns: all stopped, the slowest after 68.5 ms. An honest script of 800
-commands runs, in 50 ms.
-
-**Same answers as the Swift rv.** The corpora hold 1,406 usable rows. With the
-packs and the reader, and none of the rules the lanes will write, 831 match. Of
-the rest, 170 are the rules that protect rv itself and 240 are other agents'
-settings (lane B). 144 are commands and writes hidden inside other programs, such
-as `awk` or `sqlite3` (lane A). 18 are small things, and 3 are settled: the
-21 December list lets them run. No row that should run is wrongly stopped,
-except 2 about `--force-with-lease`. Of 649 ordinary commands that must run, 9
-stop, all of them like `rm -rf dist` in a project, which lane A's first cut
-fixes.
+**The rows rv is held to.** Of 936 rows in five corpora, 840 have the answer the
+row wants. 96 are settled, each with its reason. None of 649 ordinary commands is
+stopped.
 
 **A private set of 1,179 recorded agent commands**, never copied into the repo:
-48 stop now, and lane A's cuts remove 38. The rest are real matches such as
-`git reset --hard`. 71 commands had a part rv could not read, and that alone
-stopped none of them. Judging took 0.08 ms for the median command and 2.1 ms for
-the slowest.
-
-**Patterns.** 1,758 patterns on 10,310 texts: fancy-regex and pcre2 both agree
-with ICU everywhere. On texts I broke on purpose with odd Unicode spaces,
-fancy-regex differs from ICU 95 times in 15.8 million. A shell does not treat
-those characters as spaces either.
+16 stop. 70 had a part rv could not read, and that alone stopped none of them.
+Judging took 0.06 ms for the median command and 1.0 ms for the slowest.
 
 **Key swap, end to end, against a local HTTPS server.** curl, Python, Node and
 `git ls-remote` work unchanged, and so do Python requests and a Go program on
@@ -626,16 +621,19 @@ None of this could be tried here:
    It is the honest limit of reading commands.
 5. **Hostile text for the parser.** We found two ways to hang brush-parser and
    closed both. There may be more. The 1.5 second limit and the separate thread
-   stand behind them, and lane A keeps a fuzz test running.
+   stand behind them, and `tests/fuzz.rs` keeps looking.
 6. **`msb` changes its options.** It is pinned, and a test asks the real one
    whether it understands us.
 
 ## 17. How we know it works
 
-- **The corpora are the contract.** The tests read the Swift rv's files where
-  they are, and every row must match. A row that the 21 December list turned
-  from stop to run is not edited. It goes into
-  `crates/rv-guard/tests/settled.json`, with its reason.
+- **The list is the contract.** `crates/rv-guard/tests/behaviour` holds what
+  must stop and what must run, from the text of a command to the answer.
+- **rv's own corpora.** The tests read the Swift rv's files where they are. A row
+  says stop or run, and every row must match. Where another answer is better, the
+  row is not edited. It goes into `crates/rv-guard/tests/settled.json`, with its
+  reason.
+- **Each rule brings its examples:** commands it must stop, and look-alikes.
 - **The Swift rv as a referee.** `rv test --json` prints a verdict per command,
   and `RV_REPLAY=file cargo test -p rv-guard --test replay` compares recorded
   verdicts with ours. It prints counts and row numbers, never commands.
