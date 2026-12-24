@@ -54,6 +54,7 @@ extension PackageScriptGate {
         /// A cd, prefix, workspace or override inside the body means the
         /// nested runner may read another package: unresolved.
         private mutating func nested(_ body: String, depth: Int) -> Verdict {
+            let body = ShellPipeline.droppingRVRun(body) ?? body
             let launched = launchedCommands(body)
             let bodyTokens = PackageScriptGate.tokens(in: body)
             let movesCwd = PackageScriptGate.changesDirectory(launched, bodyTokens)

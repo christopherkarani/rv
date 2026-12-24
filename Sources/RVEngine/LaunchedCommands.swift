@@ -363,10 +363,9 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
             }
             break
         }
-        if rvProgramNames.contains(name), let verb = rvVerb(words, after: index), foldedWord(words[verb]) == "run" {
-            // `rv run -- CMD` starts CMD on this machine, in no box, so CMD
-            // is launched too. rv itself stays the head.
-            switch skipWrapper(rvRun, words, from: verb + 1) {
+        if let started = rvRunCommand(words, head: index) {
+            // rv itself stays the head; CMD is launched too.
+            switch started {
             case .command(let at) where at < words.count:
                 out.append(contentsOf: resolve(Array(words[at...]), depth: depth + 1, expand: expand))
             case .unknown(let at) where expand:
@@ -641,9 +640,15 @@ let execWrappers: [String: ExecWrapperGrammar] = [
 private let rvRun = ExecWrapperGrammar(
     flags: ["h"], longFlags: ["all", "help", "plain", "no-color"], longValued: ["secret"])
 
-/// The first word after rv that is no option and no redirect.
-private func rvVerb(_ words: [String], after head: Int) -> Int? {
-    words[(head + 1)...].firstIndex { isRedirectWord($0) == false && $0.hasPrefix("-") == false }
+/// Where the command `rv run [option]… [--] CMD` starts, when `words[head]`
+/// is rv and its verb is `run`; nil for any other command. `rv run` starts
+/// CMD on this machine, in no box, so CMD is judged as if typed alone.
+func rvRunCommand(_ words: [String], head: Int = 0) -> WrapperSkip? {
+    guard head < words.count, rvProgramNames.contains(decodedCommandName(words[head])),
+          let verb = words[(head + 1)...].firstIndex(where: { isRedirectWord($0) == false && $0.hasPrefix("-") == false }),
+          foldedWord(words[verb]) == "run"
+    else { return nil }
+    return skipWrapper(rvRun, words, from: verb + 1)
 }
 
 enum WrapperSkip: Equatable {
