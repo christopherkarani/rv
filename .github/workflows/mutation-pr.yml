@@ -140,8 +140,8 @@ jobs:
 
       # What main's nightly runs judged tells a gap main already has from one
       # this PR makes. Any run that uploaded a merged report counts, red ones
-      # too: one shard with a red baseline does not spoil the others. Five
-      # nights, newest first, because no single night judges every mutant.
+      # too: one shard with a red baseline does not spoil the others. Fourteen
+      # nights, newest first, because it takes twelve to judge every mutant.
       # With no report, code already on main is "unknown", never "new".
       - name: Nightly reports from main
         env:

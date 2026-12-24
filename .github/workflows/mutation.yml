@@ -42,7 +42,7 @@ env:
 
 jobs:
   # Which slices run. A pull request gets one (smoke), a run by hand eight.
-  # Nightly takes two of RVEngine's 24 and moves on by two each night, so
+  # Nightly takes three of RVEngine's 36 and moves on by three each night, so
   # twelve nights judge every fail-closed mutant once. It used to run seven
   # slices of seven every night: about 37 runner-hours, and since a slice
   # was three times its 300-minute budget, the same two thirds of the
@@ -63,9 +63,13 @@ jobs:
           case "$EVENT" in
             pull_request) slices='["RVEngine 1/1"]' ;;
             schedule)
-              night=$(( $(date -u +%s) / 86400 % 12 ))
-              slices="\"RVEngine $((night * 2 + 1))/24\",\"RVEngine $((night * 2 + 2))/24\""
-              if [ "$(date -u +%u)" = 1 ]; then slices="$slices,\"RVPacks 1/1\""; fi
+              # GitHub can start the 02:23 run many hours late. Counting days
+              # from 02:23 keeps a run that starts past midnight on its night.
+              day=$(( ($(date -u +%s) - 8580) / 86400 ))
+              first=$(( day % 12 * 3 ))
+              slices="\"RVEngine $((first + 1))/36\",\"RVEngine $((first + 2))/36\",\"RVEngine $((first + 3))/36\""
+              # Day 0, 1 January 1970, was a Thursday.
+              if [ $(( day % 7 )) = 4 ]; then slices="$slices,\"RVPacks 1/1\""; fi
               slices="[$slices]" ;;
             *) slices="$(jq -cn --arg m "$MODULE" '[range(1; 9) | "\($m) \(.)/8"]')" ;;
           esac

@@ -86,11 +86,12 @@ RVCorpusTests), RVPolicy (RVPolicyTests). Adding a module is one entry.
 
 Each mutant costs one incremental `swift build --build-tests` plus the
 filtered tests, so a full RVEngine run (about 7,500 mutants) does not fit in
-a night. Nightly runs the four fail-closed operators on two of RVEngine's 24
-slices (about 140 of 1,600 mutants) and takes the next two the night after, so
-twelve nights cover them all; RVPacks runs on Mondays. When mutants are added
-or removed the slices shift, so a few can wait for the next round. The other
-operators run on demand.
+a night. Nightly runs the four fail-closed operators on three of RVEngine's
+36 slices (about 140 of 1,600 mutants) and takes the next three the night
+after, so twelve nights cover them all; RVPacks runs on Mondays. A mutant stays
+in its slice while its own text stays the same. A slice whose night fails waits
+twelve days, so use "Re-run failed jobs" on that run ("Re-run all jobs" picks
+the slices of the day you press it). The other operators run on demand.
 
 ## Reading the report
 
@@ -110,5 +111,6 @@ artifact). Agents should read `survivors`: each has `file`, `line`,
   none. It is only filled when the run (or every merged shard) covered every
   selected mutant, since a sample cannot show it. Those tests are candidates
   for deletion or strengthening, not automatic deletes.
-- `score` is killed / (killed + survived). Track it over time; do not chase
-  it with tests that assert implementation details.
+- `score` is killed / (killed + survived). Each night scores other
+  slices, so compare a slice with itself twelve nights earlier. Do not chase
+  the score with tests that assert implementation details.
