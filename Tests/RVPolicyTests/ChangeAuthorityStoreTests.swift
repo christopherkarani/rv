@@ -185,9 +185,14 @@ struct ChangeAuthorityStoreTests {
                 try store.saveMachine(
                     PolicyDocument(rules: [kept, soon], allowPaths: ["~/.ssh/id_ed25519"]), by: .unasked(.agentRule))
             }
-            try expectRefused(place, "log started over") { try store.reinitializeMachineLog(by: .unasked(.agentRule)) }
             try store.saveMachine(PolicyDocument(rules: [kept, soon]), by: .unasked(.agentRule))
             #expect(place.words == ["none", ChangeAuthority.Unasked.agentRule.rawValue])
+
+            try FileManager.default.removeItem(at: store.machineRevisionsURL)
+            let shown = PolicyRevisionIdentity.hash(try store.loadMachineDocument())
+            try expectRefused(place, "log started over") {
+                try store.reinitializeMachineLog(sealing: shown, by: .unasked(.agentRule))
+            }
         }
     }
 

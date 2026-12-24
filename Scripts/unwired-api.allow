@@ -10,7 +10,6 @@
 
 LiveWaitEvents.init  # UNWIRED: dead since rv wait prints NoCodes.line (18 Dec); WaitRun stays for later Teams approvals
 WaitScreen.startLine  # UNWIRED: dead since rv wait prints NoCodes.line (18 Dec); WaitRun stays for later Teams approvals
-TypedRuleStore.reinitializeMachineLog  # UNWIRED: the recovery runtime-boundary.md names for a deleted machine log; no rv command exposes it yet, so a lost log refuses every machine save
 
 # ── Intentional: test seams and observers (counters, waits, injected faults) ─
 

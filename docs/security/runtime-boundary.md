@@ -886,8 +886,8 @@ document moves):
 Decisions: loads stay documented direct-edit (enforcement never depends
 on history availability); `policy.toml` without its log is the
 deleted-log state (`logMissing` on save/history/rollback, never silent
-re-mint — only explicit `reinitializeMachineLog()` recovers, refusing
-unparseable state). The F1 worktree assumed no repo log; the merged
+re-mint — only an explicit reset recovers, `rv policy reset-log --save`
+with the owner check, refusing unparseable state). The F1 worktree assumed no repo log; the merged
 tree keeps the phase-1 repo log but relocated out of the caged
 workspace (see the seam section), so the caged-writer-via-rollback
 vector stays closed.

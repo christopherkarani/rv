@@ -22,7 +22,10 @@ extension TypedRuleStore {
         try saveRepo(rules, workspace: workspace, by: .testOwner)
     }
 
-    func reinitializeMachineLog() throws { try reinitializeMachineLog(by: .testOwner) }
+    /// Starts the log over from whatever `policy.toml` holds now.
+    func reinitializeMachineLog() throws {
+        try reinitializeMachineLog(sealing: PolicyRevisionIdentity.hash(try loadMachineDocument()), by: .testOwner)
+    }
 
     @discardableResult
     func rollbackMachine(
