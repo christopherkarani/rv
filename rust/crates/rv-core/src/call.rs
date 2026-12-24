@@ -90,9 +90,9 @@ pub enum CallKind {
     /// One or more files written or edited through the host's own tool. A
     /// patch tool names several.
     Write(Vec<PathBuf>),
-    /// The same, with the new text. Codecs send it only for a file in which
-    /// the text decides, which is a project's own agent settings: turning
-    /// hooks off there turns rv off.
+    /// The same, with the new text, when the host tells it. The text decides
+    /// only in a project's own agent settings: turning hooks off there turns
+    /// rv off.
     WriteText {
         /// The files.
         paths: Vec<PathBuf>,

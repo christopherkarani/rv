@@ -66,7 +66,19 @@ fn a_harmful_command_is_stopped_and_logged() {
     let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
     assert_eq!(answer["hookSpecificOutput"]["ruleId"], "core.git:reset-hard");
+    let card = answer["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+    assert!(card.contains("Only your user can run the original"), "{card}");
+    assert!(card.contains("  Safer  git stash") && !card.contains("nothing brings"), "{card}");
     assert!(rv.log().contains("\"stopped\":true"), "{}", rv.log());
+}
+
+#[test]
+fn nobody_is_asked_to_delete_a_home_folder() {
+    let output = Installed::new().ask_claude("rm -rf ~");
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let card = answer["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+    assert!(card.contains("nothing brings it back"), "{card}");
+    assert!(card.contains("Don't ask your user to run this"), "{card}");
 }
 
 #[test]

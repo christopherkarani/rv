@@ -86,7 +86,8 @@ impl Found {
             harm: rule.harm.to_owned(),
             instead: rule.instead.map(str::to_owned),
             instead_note: rule.instead_note.map(str::to_owned),
-            yours_to_run: rule.who_acts.is_some_and(|who| who.starts_with("you")),
+            // Most rules say nothing here; one says that nobody should.
+            yours_to_run: rule.who_acts.is_none_or(|who| who.starts_with("you")),
         }
     }
 }
