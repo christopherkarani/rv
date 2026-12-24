@@ -29,6 +29,7 @@ struct LeanStopsTests {
             "cp notes.txt /tmp/rv-lean-notes.txt",
             "echo hi > /tmp/rv-lean.log",
             "rm -rf /tmp/rv-lean-a /tmp/rv-lean-b",
+            "tar -cf /tmp/rv-lean.tar /tmp/rv-lean-a --remove-f",
             "rm -rf /tmp/rv-lean-cache",
             "rm -r /var/tmp/rv-lean-old",
             // macOS spellings of the temp folders, read lexically on Linux
@@ -110,6 +111,7 @@ struct LeanStopsTests {
             // project, not its history, not what the line doesn't name.
             "tar -cf out.tar ../other --remove-files",
             "tar -cf out.tar ../other --remove-f",
+            "tar -cf ~/out.tar ~/proj/other --rem",
             "tar -cf out.tar .git --remove-files",
             "tar -cf out.tar $X --remove-files",
             "tar -cf out.tar --add-file=.git --remove-files",
