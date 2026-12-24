@@ -31,6 +31,8 @@ pub fn install_in_box(host: Host, paths: &Paths, project: &str) -> Result<()> {
             })?;
             edit(&home.join(".claude.json"), |state| {
                 set(state, &["hasCompletedOnboarding"], json!(true));
+                // Else it offers once to make "auto mode" the default.
+                set(state, &["hasSeenAutoDefaultNudge"], json!(true));
                 set(state, &["projects", project, "hasTrustDialogAccepted"], json!(true));
             })
         }
@@ -105,6 +107,7 @@ mod tests {
         assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
         let state = read(".claude.json");
         assert_eq!(state["userID"], "x");
+        assert_eq!(state["hasSeenAutoDefaultNudge"], true);
         assert_eq!(state["projects"]["/work"]["hasTrustDialogAccepted"], true);
         assert_eq!(check(Host::Claude, &paths).unwrap(), Wired::Yes);
         std::fs::remove_dir_all(home).unwrap();
