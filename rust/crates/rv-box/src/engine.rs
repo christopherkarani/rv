@@ -1,17 +1,15 @@
 //! Starting and removing a box with `msb`.
 
 use std::ffi::OsString;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use rv_core::{Error, Paths, Result};
 use rv_keys::proxy::Proxy;
 
-use crate::HOME_INSIDE;
-
-/// The microsandbox release rv ships and was tested with. Its command line
-/// may change between releases, so an update is a change to this file.
-pub const ENGINE_VERSION: &str = "0.8.7";
+use crate::{HOME_INSIDE, IMAGE, IMAGE_SIZE, fetch};
 
 /// The variable that carries the proxy's password to `msb`, so that it shows
 /// up in no process list.
@@ -20,70 +18,110 @@ const PASSWORD_VARIABLE: &str = "RV_PROXY_PASSWORD";
 /// Where the certificates file is inside the box.
 const TRUSTED_INSIDE: &str = "/etc/rv/trusted.pem";
 
-/// `msb`, as shipped beside rv.
+/// Where the guard is inside the box: the installed place, so that it finds
+/// its folder the way it does on the outside.
+pub const GUARD_INSIDE: &str = "/home/rv/.rv2/bin/rv";
+
+/// The folder in which the box and rv leave each other notes.
+pub const TALK_INSIDE: &str = "/rv/talk";
+
+/// Who the agent is inside the box. The files it gets look like its own.
+const AGENT_USER: &str = "1000:1000";
+
+/// The keys that would leave a box alone in the background. rv's boxes have
+/// no background, so nobody should type them by accident: Ctrl-] is `msb`'s
+/// own choice, and an editor uses it.
+const NEVER_TYPED: &str = "ctrl-],ctrl-^,ctrl-],ctrl-^,ctrl-],ctrl-^";
+
+/// `msb` and its own folder.
 #[derive(Debug, Clone)]
 pub struct Engine {
     program: PathBuf,
+    library: PathBuf,
     state: PathBuf,
 }
-
-/// Where the guard is inside the box: the installed place, so that it finds
-/// its folder the way it does on the outside.
-const GUARD_INSIDE: &str = "/home/rv/.rv2/bin/rv";
 
 /// One box to start.
 #[derive(Debug)]
 pub struct Boot<'a> {
     /// `rv-` and the run's id.
     pub name: String,
-    /// The image, pinned by digest: [`crate::IMAGE`].
-    pub image: String,
     /// The project copy to mount at `/work`.
     pub work: &'a Path,
-    /// The named volume that is the agent's home folder. It keeps the
-    /// agent's own sign-in between runs; rv never looks inside.
-    pub home_volume: String,
+    /// Where in it the agent starts.
+    pub start_in: &'a Path,
+    /// The folder on this computer that is the agent's home in every box. It
+    /// keeps the agent's own sign-in; rv never looks at that.
+    pub home: &'a Path,
+    /// The folder of notes, mounted at [`TALK_INSIDE`].
+    pub talk: &'a Path,
     /// Variables the agent sees: stand-ins, never values.
     pub environment: Vec<(String, OsString)>,
-    /// The certificates file on this machine.
+    /// The certificates file on this computer.
     pub trusted_file: &'a Path,
-    /// The static Linux rv, `Paths::helpers()/rv-linux`. It judges inside the
-    /// box too, because a lent key can do harm that the box does not contain.
+    /// The static Linux rv, `Paths::helpers()/rv-linux`. It starts the agent
+    /// and judges what it runs, because a lent key can do harm that the box
+    /// does not contain.
     pub guard: &'a Path,
-    /// Processors and memory in megabytes.
-    pub size: (u8, u32),
-    /// The command inside the box.
-    pub program: Vec<OsString>,
+    /// What the box may use.
+    pub size: Size,
+    /// The words for [`Boot::guard`] inside the box.
+    pub words: Vec<OsString>,
+}
+
+/// What a box may use of this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    /// How many processors.
+    pub processors: u8,
+    /// Memory in megabytes.
+    pub memory: u32,
+    /// How many megabytes it may write into each of its folders.
+    pub disk: u64,
 }
 
 impl Engine {
-    /// The engine shipped with this rv.
+    /// The engine in rv's folder.
     #[must_use]
-    pub fn shipped(paths: &Paths) -> Self {
-        Self { program: paths.helpers().join("msb"), state: paths.boxes().join("engine") }
+    pub fn installed(paths: &Paths) -> Self {
+        Self {
+            program: fetch::program(paths),
+            library: fetch::library(paths),
+            state: paths.boxes(),
+        }
     }
 
-    /// Another `msb`, for tests.
-    #[must_use]
-    pub fn at(program: impl Into<PathBuf>, state: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), state: state.into() }
-    }
-
-    /// `msb` with its files under rv's folder instead of `~/.microsandbox`.
+    /// `msb` with its files in rv's folder instead of `~/.microsandbox`, and
+    /// without a person's own settings for it: one of them would start boxes
+    /// on a server.
     fn msb(&self) -> Command {
         let mut command = Command::new(&self.program);
-        command.env("MSB_HOME", &self.state);
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("MSB_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .env("MSB_HOME", &self.state)
+            .env("MSB_PATH", &self.program)
+            .env("MSB_LIBKRUNFW_PATH", &self.library);
         command
     }
 
     /// The command that starts a box in the foreground.
     ///
-    /// Every TCP connection the box makes goes through `proxy`; `msb` passes
-    /// it the address and rv reads the name from the TLS greeting. With the
-    /// proxy gone, connections fail. They never go out another way.
+    /// The box reaches nothing by itself. Every TCP connection goes to
+    /// `proxy`, which `msb` tells the address; with the proxy gone, it fails.
+    /// Every name is asked of rv too, which answers with addresses it made
+    /// up and asks nobody. `msb` keeps to this outside the box, so no user in
+    /// there can change it, `root` included.
     #[must_use]
-    pub fn start_command(&self, boot: &Boot<'_>, proxy: &Proxy) -> Command {
+    pub fn start_command(&self, boot: &Boot<'_>, proxy: &Proxy, names: SocketAddr) -> Command {
         let mut command = self.msb();
+        let folder = format!(
+            "uid=1000,gid=1000,stat-virt=relaxed,host-perms=mirror,quota={}M",
+            boot.size.disk
+        );
         let mount = |from: &Path, to: &str| {
             let mut text = from.as_os_str().to_owned();
             text.push(":");
@@ -91,19 +129,25 @@ impl Engine {
             text
         };
         command
-            .arg("run")
-            .args(["--name", &boot.name])
-            .args(["--cpus", &boot.size.0.to_string()])
-            .args(["--memory", &format!("{}M", boot.size.1)])
+            .args(["run", "--quiet", "--name", &boot.name])
+            .args(["--user", AGENT_USER, "--hostname", "box", "--detach-keys", NEVER_TYPED])
+            .args(["--cpus", &boot.size.processors.to_string()])
+            .args(["--memory", &format!("{}M", boot.size.memory)])
             .arg("--mount-dir")
-            .arg(mount(boot.work, "/work"))
-            .args(["--mount-named", &format!("{}:{HOME_INSIDE}", boot.home_volume)])
+            .arg(mount(boot.work, &format!("/work:{folder}")))
+            .arg("--mount-dir")
+            .arg(mount(boot.home, &format!("{HOME_INSIDE}:{folder}")))
+            .arg("--mount-dir")
+            .arg(mount(boot.talk, &format!("{TALK_INSIDE}:uid=1000,gid=1000,quota=64M")))
             .arg("--mount-file")
             .arg(mount(boot.trusted_file, &format!("{TRUSTED_INSIDE}:ro")))
             .arg("--mount-file")
             .arg(mount(boot.guard, &format!("{GUARD_INSIDE}:ro")))
-            .args(["--workdir", "/work"])
-            .args(["--net", "public"])
+            .arg("--workdir")
+            .arg(Path::new("/work").join(boot.start_in))
+            .args(["--net-default", "deny"])
+            .args(["--net-rule", RULES])
+            .args(["--dns-nameserver", &names.to_string()])
             .args(["--proxy", &format!("http://{}", proxy.address())])
             .args(["--http-connect-username", "rv"])
             .args(["--http-connect-password-env", PASSWORD_VARIABLE])
@@ -113,42 +157,105 @@ impl Engine {
             pair.push(value);
             command.arg("--env").arg(pair);
         }
-        command.arg(&boot.image).arg("--").args(&boot.program);
+        command.args(["--entrypoint", GUARD_INSIDE, IMAGE, "--"]).args(&boot.words);
         command
     }
 
-    /// Runs a box until the agent ends, with the terminal attached.
+    /// Gets the image, once for this computer. What arrived before a stop is
+    /// used by the next call. `tick` gets the bytes that are here and all of
+    /// them; `false` ends it, and gives `false`.
     ///
     /// # Errors
     ///
-    /// When `msb` cannot be started.
-    pub fn run(&self, boot: &Boot<'_>, proxy: &Proxy) -> Result<ExitStatus> {
-        self.start_command(boot, proxy).status().map_err(|e| Error::Program {
-            program: self.program.display().to_string(),
-            why: format!("could not be started: {e}"),
-        })
-    }
-
-    /// Removes a box, running or not. Its project copy and its home volume
-    /// stay.
-    ///
-    /// # Errors
-    ///
-    /// When `msb` cannot be started or refuses.
-    pub fn remove(&self, name: &str) -> Result<()> {
-        let status = self.msb().args(["rm", "--force", name]).status();
-        match status {
-            Ok(status) if status.success() => Ok(()),
-            Ok(status) => Err(Error::Program {
-                program: "msb".to_owned(),
-                why: format!("could not remove {name}: {status}"),
-            }),
-            Err(e) => Err(Error::Program {
-                program: "msb".to_owned(),
-                why: format!("could not be started: {e}"),
-            }),
+    /// When there is no connection or no room.
+    pub fn pull(&self, tick: &mut dyn FnMut(u64, u64) -> bool) -> Result<bool> {
+        let failed = |why: String| Error::Program { program: "msb".to_owned(), why };
+        let mut pull = self.msb();
+        pull.args(["pull", "--quiet", IMAGE]);
+        pull.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut pull =
+            pull.spawn().map_err(|why| failed(format!("could not be started: {why}")))?;
+        let mut most = 0;
+        loop {
+            if let Some(status) = pull.try_wait().map_err(|why| failed(why.to_string()))? {
+                if status.success() {
+                    let marker = self.has_image_file();
+                    std::fs::write(&marker, IMAGE).map_err(Error::file("Writing", &marker))?;
+                    return Ok(true);
+                }
+                return Err(failed(format!("could not get the agent image: {}", said(&mut pull))));
+            }
+            // What is unpacked takes the place of what was downloaded, so the
+            // folder shrinks at times.
+            most = size_of(&self.state.join("cache")).max(most);
+            if !tick(most.min(IMAGE_SIZE), IMAGE_SIZE) {
+                let _ = pull.kill();
+                let _ = pull.wait();
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(80));
         }
     }
+
+    /// Whether [`Self::pull`] got the image rv uses now.
+    #[must_use]
+    pub fn has_image(&self) -> bool {
+        std::fs::read_to_string(self.has_image_file()).is_ok_and(|image| image == IMAGE)
+    }
+
+    fn has_image_file(&self) -> PathBuf {
+        self.state.join("image")
+    }
+
+    /// Removes a box, running or not. Its project copy and its home stay.
+    ///
+    /// # Errors
+    ///
+    /// When it may still be there.
+    pub fn remove(&self, name: &str) -> Result<()> {
+        let output = self.msb().args(["rm", "--force", name]).output();
+        let output = output.map_err(|why| Error::Program {
+            program: "msb".to_owned(),
+            why: format!("could not be started: {why}"),
+        })?;
+        let said = String::from_utf8_lossy(&output.stderr);
+        if output.status.success() || said.contains("not found") {
+            return Ok(());
+        }
+        Err(Error::Program {
+            program: "msb".to_owned(),
+            why: format!("could not remove the box: {}", said.lines().next().unwrap_or("")),
+        })
+    }
+}
+
+/// Which addresses a box may use at all. Those that rv makes up are in
+/// `198.18.0.0/15`, which nobody has on the internet; TCP goes to the proxy,
+/// whatever the address. The two ports are for asking names, which only rv
+/// answers.
+const RULES: &str = "deny@public:tcp:53,deny@public:tcp:853,allow@dns,allow@198.18.0.0/15:tcp,\
+                     allow@public:tcp";
+
+/// What a program that failed wrote last.
+fn said(child: &mut Child) -> String {
+    let mut text = String::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
+    }
+    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty());
+    line.unwrap_or("it did not say why").to_owned()
+}
+
+/// What the files below a folder take on the disk.
+fn size_of(folder: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(entries) = folder.read_dir() else { return 0 };
+    let sizes = entries.flatten().map(|entry| match entry.metadata() {
+        Ok(meta) if meta.is_dir() => size_of(&entry.path()),
+        Ok(meta) => meta.blocks() * 512,
+        Err(_) => 0,
+    });
+    sizes.sum()
 }
 
 /// The certificate variables for programs inside the box. The proxy needs no
@@ -175,18 +282,30 @@ mod tests {
 
     use super::*;
 
-    fn boot(work: &Path) -> Boot<'_> {
+    fn boot<'a>(folder: &'a Path, words: &[&str]) -> Boot<'a> {
         Boot {
             name: "rv-test".into(),
-            image: "docker.io/library/debian:12-slim".into(),
-            work,
-            home_volume: "rv-home-claude".into(),
+            work: folder,
+            start_in: Path::new("app"),
+            home: folder,
+            talk: folder,
             environment: vec![("STRIPE_SECRET_KEY".into(), "sk_live_standin".into())],
-            trusted_file: Path::new("/tmp/trusted.pem"),
-            guard: Path::new("/tmp/rv-linux"),
-            size: (2, 4096),
-            program: vec!["claude".into()],
+            trusted_file: folder,
+            guard: folder,
+            size: Size { processors: 2, memory: 2048, disk: 8192 },
+            words: words.iter().map(Into::into).collect(),
         }
+    }
+
+    fn proxy() -> (Proxy, SocketAddr) {
+        let proxy = Proxy::start_for_box(Vec::new(), Arc::new(|_| {}), Outside::default()).unwrap();
+        let names = proxy.names().unwrap();
+        (proxy, names)
+    }
+
+    fn engine(msb: impl Into<PathBuf>, state: &Path) -> Engine {
+        let msb = msb.into();
+        Engine { library: msb.with_file_name("libkrunfw.so"), program: msb, state: state.into() }
     }
 
     #[test]
@@ -197,35 +316,60 @@ mod tests {
 
     #[test]
     fn the_password_is_not_on_the_command_line() {
-        let proxy = Proxy::start(Vec::new(), Arc::new(|_| {}), Outside::default()).unwrap();
-        let engine = Engine::at("msb", "/tmp/state");
-        let command = engine.start_command(&boot(Path::new("/tmp/work")), &proxy);
+        let (proxy, names) = proxy();
+        let engine = engine("msb", Path::new("/tmp/state"));
+        let boot = boot(Path::new("/tmp/work"), &["box-inside", "claude"]);
+        let command = engine.start_command(&boot, &proxy, names);
         let line: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(!line.iter().any(|arg| arg.contains(proxy.password())), "{line:?}");
         assert!(command.get_envs().any(|(name, _)| name == PASSWORD_VARIABLE));
         assert_eq!(line.last().unwrap(), "claude");
+        assert!(line.contains(&"/work/app".to_owned()));
     }
 
     /// `RV_MSB=/path/to/msb cargo test -p rv-box -- --ignored` asks the real
     /// `msb` whether it understands the command line. Without a hypervisor it
-    /// must fail later than reading its arguments.
+    /// must fail later than reading its arguments: here at the library, which
+    /// is not one.
     #[test]
     #[ignore = "needs a real msb"]
     fn msb_understands_the_command_line() {
-        let msb = std::env::var_os("RV_MSB").unwrap();
         let folder = tempfile::tempdir().unwrap();
-        let work = folder.path().join("work");
-        std::fs::create_dir(&work).unwrap();
-        let trusted = folder.path().join("trusted.pem");
-        std::fs::write(&trusted, "").unwrap();
-        let guard = folder.path().join("rv-linux");
-        std::fs::write(&guard, "").unwrap();
-        let proxy = Proxy::start(Vec::new(), Arc::new(|_| {}), Outside::default()).unwrap();
-        let engine = Engine::at(msb, folder.path().join("state"));
-        let boot = Boot { trusted_file: &trusted, guard: &guard, ..boot(&work) };
-        let output = engine.start_command(&boot, &proxy).output().unwrap();
+        let msb = folder.path().join("msb");
+        std::fs::copy(std::env::var_os("RV_MSB").unwrap(), &msb).unwrap();
+        let file = |name: &str| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+        let (trusted, guard) = (file("trusted.pem"), file("rv-linux"));
+        file("libkrunfw.so");
+        let made = |name: &str| {
+            let path = folder.path().join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+        let (work, home, talk) = (made("work/app"), made("home"), made("talk"));
+        let (proxy, names) = proxy();
+        let engine = engine(msb, folder.path());
+        let work = work.parent().unwrap();
+        let words = ["box-inside", "claude", "--", "--continue"];
+        let boot = Boot {
+            work,
+            home: &home,
+            talk: &talk,
+            trusted_file: &trusted,
+            guard: &guard,
+            ..boot(work, &words)
+        };
+        let output = engine.start_command(&boot, &proxy, names).output().unwrap();
         let said = String::from_utf8_lossy(&output.stderr).into_owned();
         println!("{:?}\n{said}", output.status);
-        assert!(!said.contains("unexpected argument") && !said.contains("Usage:"), "{said}");
+        assert!(!output.status.success());
+        for refused in ["unexpected argument", "Usage:", "invalid", "parse"] {
+            assert!(!said.contains(refused), "{said}");
+        }
+        engine.remove("rv-test").unwrap();
+        engine.remove("rv-never-made").unwrap();
     }
 }
