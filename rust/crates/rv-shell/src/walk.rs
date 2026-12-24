@@ -1,7 +1,7 @@
 //! Walks the parsed text and writes down one [`Run`] per command.
 
 use brush_parser::ast::{self, CommandPrefixOrSuffixItem as Item};
-use brush_parser::{ParserOptions, Token, TokenizerError, TokenizerOptions};
+use brush_parser::{ParserOptions, Token, TokenizerOptions};
 
 use crate::scope::Scope;
 use crate::words::{self, Expanded};
@@ -51,7 +51,9 @@ impl Reader {
         if self.reading.gave_up || text.trim().is_empty() {
             return;
         }
-        let program = tokenized(text).and_then(|tokens| match nesting(&tokens) {
+        let options = TokenizerOptions::default();
+        let tokens = brush_parser::uncached_tokenize_str(text, &options).ok();
+        let program = tokens.and_then(|tokens| match nesting(&tokens) {
             Nesting::Deeper(depth) if depth > self.limits.nesting => {
                 self.reading.gave_up = true;
                 None
@@ -470,20 +472,6 @@ struct Found {
     fed: Option<String>,
     /// What `<(…)` holds: `bash <(echo 'rm -rf ~')`.
     substituted: Option<String>,
-}
-
-/// The text as tokens. A here-document that never ends runs to the end of the
-/// text, as it does in a shell.
-fn tokenized(text: &str) -> Option<Vec<Token>> {
-    let options = TokenizerOptions::default();
-    match brush_parser::uncached_tokenize_str(text, &options) {
-        Err(TokenizerError::UnterminatedHereDocuments(ends, _)) => {
-            let ends = ends.replace(", ", "\n").replace(['`', '\'', '"', '\\'], "");
-            let ended = format!("{text}\n{ends}\n");
-            brush_parser::uncached_tokenize_str(&ended, &options).ok()
-        }
-        tokens => tokens.ok(),
-    }
 }
 
 /// What a here-document says once the shell has read its backslashes.

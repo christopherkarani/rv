@@ -3,11 +3,11 @@
 //! `cargo test -p rv-guard --test corpus -- --nocapture` prints a table of
 //! how many rows of each corpus match. `RV_SHOW=door-bypass` also lists every
 //! row that differs. `tests/scoreboard.json` holds the fewest rows that may
-//! match; raise it as rules land, never lower it.
+//! match or be settled; raise it as rules land, never lower it.
 //!
-//! The corpora record the engine before the 21 December stop list. A row that
-//! list turned from stop to run goes into `tests/settled.json` with its
-//! reason. The row itself is never edited.
+//! The corpora record the engine before the 21 December stop list. A row whose
+//! answer that list changed goes into `tests/settled.json` with its reason.
+//! The row itself is never edited.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -80,7 +80,14 @@ fn corpora_do_not_slip() {
                 continue;
             }
             if done.is_some_and(|rows| rows.contains_key(&row.id)) {
-                assert_ne!(row.expected, Some(Expected::Allow), "{}: only a stop settles", row.id);
+                // A row that must run settles only as a stop the list names
+                // and rv's own rules make, never as a pack's false stop.
+                assert!(
+                    row.expected != Some(Expected::Allow)
+                        || judged.hits.iter().all(|h| h.rule.as_str().starts_with("rv.")),
+                    "{}: a false stop does not settle",
+                    row.id
+                );
                 set += 1;
                 continue;
             }
@@ -102,8 +109,9 @@ fn corpora_do_not_slip() {
             corpus.name,
             rows - matched - set
         );
-        if matched < floor[corpus.name] {
-            slipped.push(format!("{}: {matched}, was {}", corpus.name, floor[corpus.name]));
+        let closed = matched + set;
+        if closed < floor[corpus.name] {
+            slipped.push(format!("{}: {closed}, was {}", corpus.name, floor[corpus.name]));
         }
     }
     assert!(slipped.is_empty(), "{slipped:?}");
@@ -126,5 +134,5 @@ fn ordinary_commands_run() {
         }
     }
     println!("{stopped} of {count} ordinary commands are stopped");
-    assert!(stopped <= 9, "{stopped} ordinary commands are stopped; was 9 or fewer");
+    assert_eq!(stopped, 0, "ordinary commands are stopped");
 }

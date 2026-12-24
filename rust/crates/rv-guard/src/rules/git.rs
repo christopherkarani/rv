@@ -56,6 +56,10 @@ pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
 pub(crate) fn names_its_files(run: &Run, call: &ToolCall, around: &Around) -> bool {
     let Some(git) = Git::of(run) else { return false };
     let Some((_, Some(paths))) = git.overwrites() else { return false };
+    let args = split(git.args, &[]);
+    if args.has_long("recurse-submodules", 2) || args.has_long("ignore-skip-worktree-bits", 8) {
+        return false;
+    }
     let named = |word: &&Word| {
         let text = word.text.as_str();
         let plain =

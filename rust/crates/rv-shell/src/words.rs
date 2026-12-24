@@ -189,8 +189,9 @@ impl Builder<'_> {
             P::UseAlternativeValue { alternative_value: other, .. } => {
                 self.named("…", other.as_deref(), quoted);
             }
-            P::Substring { parameter: Parameter::Named(name), offset, .. }
-                if offset.value.starts_with([':', '=']) =>
+            P::Substring { parameter: Parameter::Named(name), offset, length, .. }
+                if offset.value.is_empty()
+                    && length.as_ref().is_some_and(|value| value.value.starts_with('=')) =>
             {
                 self.set.push(name.clone());
                 self.named("…", None, quoted);
