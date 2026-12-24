@@ -1,8 +1,10 @@
 //! A command line read by its tool's grammar.
 
+use std::cmp::Reverse;
+
 use rv_shell::{Run, Word};
 
-use crate::grammar::{Entry, Grammar, Style, Value};
+use crate::grammar::{Entry, Grammar, Style, Value, one_dash, short};
 
 /// A command as its program reads it: sub-command, options, words.
 pub struct Call<'r> {
@@ -40,7 +42,7 @@ impl<'r> Call<'r> {
             help: false,
             entered: 0,
         };
-        let mut own = call.own_options();
+        let mut tables = call.tables();
         let mut rest = run.args().iter();
         while let Some(word) = rest.next() {
             let text = word.text.as_str();
@@ -51,40 +53,42 @@ impl<'r> Call<'r> {
             if !is_option {
                 call.words.push(word);
                 if call.dashes.is_none() {
-                    own = call.own_options();
+                    tables = call.tables();
                 }
             } else if text == "--" {
                 call.dashes = Some(call.words.len());
-            } else if call.option(text, own) {
+            } else if call.option(text, &tables) {
                 call.last_takes(rest.next());
             }
         }
         call
     }
 
-    /// The options of the sub-command so far.
-    fn own_options(&self) -> &'static str {
-        let fits = self.grammar.commands.iter().filter_map(|(path, options)| {
-            self.leads(path).map(|_| (path.split(' ').count(), *options))
-        });
-        fits.max_by_key(|(length, _)| *length).map_or("", |(_, options)| options)
+    /// The lists of options that count after the words so far.
+    fn tables(&self) -> Vec<&'static str> {
+        let fits = |(path, options): &(&str, &'static str)| {
+            self.leads(path).map(|_| (Reverse(path.split(' ').count()), *options))
+        };
+        let mut own: Vec<_> = self.grammar.commands.iter().filter_map(fits).collect();
+        own.sort_by_key(|(length, _)| *length);
+        own.into_iter().map(|(_, options)| options).chain([self.grammar.options]).collect()
     }
 
     /// Notes an option down. Says whether the next word is its value.
-    fn option(&mut self, text: &'r str, own: &'static str) -> bool {
+    fn option(&mut self, text: &'r str, tables: &[&'static str]) -> bool {
         let long = text.starts_with("--");
         self.help |= text == "--help" || !long && text == "-help";
         if !long && self.grammar.style != Style::OneDash {
-            return self.letters(text.get(1..).unwrap_or(""), own);
+            return self.letters(text.get(1..).unwrap_or(""), tables);
         }
         let (name, value) = text.split_once('=').map_or((text, None), |(n, v)| (n, Some(v)));
         let mut off = false;
         let entry = if self.grammar.style == Style::OneDash {
-            self.grammar.one_dash(own, name.trim_start_matches('-'))
+            one_dash(tables, name.trim_start_matches('-'))
         } else {
-            self.grammar.long(own, name).or_else(|| {
+            self.grammar.long(tables, name).or_else(|| {
                 off = true;
-                self.grammar.long(own, &format!("--{}", name.strip_prefix("--no-")?))
+                self.grammar.long(tables, &format!("--{}", name.strip_prefix("--no-")?))
             })
         };
         let Some(entry) = entry else { return false };
@@ -95,9 +99,9 @@ impl<'r> Call<'r> {
     }
 
     /// `-xdf`, `-ofile`, `-o file`.
-    fn letters(&mut self, letters: &'r str, own: &'static str) -> bool {
+    fn letters(&mut self, letters: &'r str, tables: &[&'static str]) -> bool {
         for (at, letter) in letters.char_indices() {
-            let Some(entry) = self.grammar.short(own, letter) else { continue };
+            let Some(entry) = short(tables, letter) else { continue };
             let rest = letters.get(at + letter.len_utf8()..).unwrap_or("");
             let value = (entry.value != Value::None && !rest.is_empty())
                 .then(|| rest.strip_prefix('=').unwrap_or(rest));

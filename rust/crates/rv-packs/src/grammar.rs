@@ -13,8 +13,8 @@ pub struct Grammar {
     pub style: Style,
     /// Options in front of the sub-command, or all of them.
     pub options: &'static str,
-    /// Options of the sub-commands. The longest one that fits counts, and its
-    /// options come before the tool's.
+    /// Options of the sub-commands. When several fit, the longest one's count
+    /// first, and the tool's last.
     pub commands: &'static [(&'static str, &'static str)],
     /// How sub-commands are written.
     pub(crate) names: Names,
@@ -95,9 +95,9 @@ impl Grammar {
         self
     }
 
-    /// The option that a long name stands for.
-    pub(crate) fn long(&self, own: &'static str, name: &str) -> Option<Entry> {
-        let one = |options: &'static str| {
+    /// The option that a long name stands for, in the first table that has it.
+    pub(crate) fn long(&self, tables: &[&'static str], name: &str) -> Option<Entry> {
+        tables.iter().find_map(|options| {
             let exact = entries(options).find(|entry| entry.is(name));
             if exact.is_some() || self.style != Style::Gnu {
                 return exact;
@@ -105,20 +105,7 @@ impl Grammar {
             let mut like = entries(options)
                 .filter(|entry| entry.names().any(|n| n.starts_with("--") && n.starts_with(name)));
             like.next().filter(|_| like.next().is_none())
-        };
-        one(own).or_else(|| one(self.options))
-    }
-
-    /// The option that a letter stands for.
-    pub(crate) fn short(&self, own: &'static str, letter: char) -> Option<Entry> {
-        let is = |name: &str| name.strip_prefix('-').is_some_and(|n| n.chars().eq([letter]));
-        entries(own).chain(entries(self.options)).find(|entry| entry.names().any(is))
-    }
-
-    /// The option behind one dash or two.
-    pub(crate) fn one_dash(&self, own: &'static str, name: &str) -> Option<Entry> {
-        let is = |n: &str| n.trim_start_matches('-') == name;
-        entries(own).chain(entries(self.options)).find(|entry| entry.names().any(is))
+        })
     }
 
     /// Whether `word` is one of the names in `wanted`.
@@ -149,6 +136,18 @@ impl Entry {
     pub(crate) fn is(self, name: &str) -> bool {
         self.names().any(|n| n == name)
     }
+}
+
+/// The option that a letter stands for.
+pub(crate) fn short(tables: &[&'static str], letter: char) -> Option<Entry> {
+    let is = |name: &str| name.strip_prefix('-').is_some_and(|n| n.chars().eq([letter]));
+    tables.iter().flat_map(|options| entries(options)).find(|entry| entry.names().any(is))
+}
+
+/// The option behind one dash or two.
+pub(crate) fn one_dash(tables: &[&'static str], name: &str) -> Option<Entry> {
+    let is = |n: &str| n.trim_start_matches('-') == name;
+    tables.iter().flat_map(|options| entries(options)).find(|entry| entry.names().any(is))
 }
 
 pub(crate) fn entries(options: &'static str) -> impl Iterator<Item = Entry> {

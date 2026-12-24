@@ -55,7 +55,8 @@ pub use grammar::{Grammar, Style};
 pub use rule::{Instead, Pack, Rule, Shape, Tool, on, rule};
 
 /// Every pack there is, in the order a person sees them.
-pub static PACKS: &[Pack] = &[packs::git::PACK, packs::disk::PACK, packs::files::PACK];
+pub static PACKS: &[Pack] =
+    &[packs::git::PACK, packs::disk::PACK, packs::files::PACK, packs::docker::PACK];
 
 /// A rule that a command matches.
 #[derive(Debug, Clone, Copy)]
