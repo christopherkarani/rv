@@ -5,14 +5,26 @@
 //! list what is kept, put a copy back.
 //!
 //! The copy is a best effort. When it takes too long, is too big, or fails,
-//! the command still runs and the log says that nothing was kept. rv never
-//! writes into the project's own Git data; it copies files and remembers
-//! where branches pointed.
+//! the command still runs, and the copy says what is not in it. While it
+//! keeps, rv never writes into the project's own Git data; it copies files
+//! and remembers where branches pointed. Only `rv undo` moves a branch back.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
+mod contents;
+mod files;
+mod find;
+mod git;
+mod keep;
+mod keep_git;
 mod keeper;
+mod key_files;
 mod losses;
+mod missing;
+mod names;
+mod put;
+mod put_git;
+mod staged;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -25,28 +37,108 @@ pub use keeper::Keeper;
 pub use losses::losses;
 
 /// Something a command would take away.
+///
+/// Paths are full paths, not looked up on the disk. One may hold `*`, `?`,
+/// `[…]` or `**`. The keeper takes a file of exactly that name and also
+/// everything the shell would make of it, so a file called `[id].tsx` is safe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Loss {
-    /// Files or folders that are deleted, overwritten or moved over. May
-    /// hold a glob, which the keeper expands as the shell would.
+    /// Files or folders that are deleted.
     Paths(Vec<PathBuf>),
-    /// Changes in a Git project that are not committed: `git reset --hard`,
-    /// `git checkout .`, `git clean -fd`.
+    /// Something is written to `at`. Where `at` is a folder, each of `from`
+    /// lands in it under its own name.
+    Onto {
+        /// The file or folder written to.
+        at: PathBuf,
+        /// What is put there. One that ends in `/` may also put its contents
+        /// there. Empty when rv cannot tell; then a folder is kept whole.
+        from: Vec<PathBuf>,
+        /// The sources are gone afterwards. When something is lost at `at`,
+        /// they are kept too, so that undo can give them their old names.
+        moves: bool,
+    },
+    /// An archive or a patch that writes over the files it names.
+    Listed {
+        /// The archive or patch.
+        list: PathBuf,
+        /// How to read it.
+        kind: List,
+        /// The folder its names are relative to.
+        into: PathBuf,
+    },
+    /// Files that are new, or replace old ones. Undo removes the new ones.
+    New(Vec<PathBuf>),
+    /// Work in a Git project that is not committed.
     Uncommitted {
+        /// The folder the command runs in.
+        within: PathBuf,
+        /// Only these, as they were given to Git. `None` for everything.
+        only: Option<Vec<String>>,
+        /// Where the files' new contents come from.
+        to: Target,
+    },
+    /// Files Git does not know: `git clean`.
+    Unknown {
+        /// The folder the command runs in.
+        within: PathBuf,
+        /// Only these, as they were given to Git. Empty for everything.
+        only: Vec<String>,
+        /// Which files.
+        which: Unknown,
+        /// Whether whole folders go too (`-d`).
+        folders: bool,
+        /// Whether other projects inside this one go too (`-ff`).
+        projects: bool,
+    },
+    /// Branches, tags or stash entries that would be gone, or point somewhere
+    /// else.
+    References {
         /// A folder inside the project.
         within: PathBuf,
-        /// Only these paths, or everything.
-        only: Option<Vec<PathBuf>>,
-        /// Whether files Git does not know are lost too (`git clean`).
-        unknown_files: bool,
+        /// `refs/heads/feature`, `stash@{0}`, or `stash` for all entries.
+        names: Vec<String>,
     },
-    /// A branch, tag or stash entry that would no longer be reachable.
-    Reference {
-        /// A folder inside the project.
-        within: PathBuf,
-        /// `refs/heads/feature`, `stash@{0}`.
-        name: String,
-    },
+    /// A second working folder of a project, and what Git knows about it:
+    /// `git worktree remove --force`.
+    Worktree(PathBuf),
+}
+
+/// A file that names other files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    /// Anything `tar -t` reads.
+    Tar,
+    /// A zip file.
+    Zip,
+    /// A diff.
+    Patch,
+}
+
+/// Where Git takes a file's new contents from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// From what is staged: `git checkout -- file`.
+    Staged,
+    /// From the last commit: `git reset --hard`.
+    Head,
+    /// From this commit or branch: `git reset --hard origin/main`.
+    Revision(String),
+    /// Back to where the merge or rebase began: `git rebase --abort`.
+    Start,
+    /// rv cannot tell: `git reset --hard "$BASE"`. Also for what always
+    /// changes the list of staged files: `git rm`.
+    Unclear,
+}
+
+/// Which files `git clean` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unknown {
+    /// Those that no ignore file names.
+    NotIgnored,
+    /// `-x`: those and the ignored ones.
+    All,
+    /// `-X`: only the ignored ones.
+    Ignored,
 }
 
 /// How much the keeper may spend on one command.
@@ -66,8 +158,17 @@ impl Default for Budget {
     }
 }
 
+impl Budget {
+    /// No limit but the disk, for a person who waits: `rv undo`.
+    #[must_use]
+    pub const fn unlimited() -> Self {
+        Self { time: Duration::from_secs(24 * 60 * 60), entries: usize::MAX, bytes: u64::MAX }
+    }
+}
+
 /// What a kept copy holds. Written as `copy.json` in the copy's folder, last,
-/// so a copy without one is unfinished and is swept.
+/// so a copy without one is unfinished and is swept. The files inside kept
+/// folders are listed in `contents.jsonl` beside it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Copy {
     /// The same id as the log line.
@@ -78,45 +179,136 @@ pub struct Copy {
     pub host: Host,
     /// The command, with credentials taken out.
     pub command: String,
-    /// The Git project it was in.
+    /// The Git project it was in, or the folder it ran in.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "names::maybe")]
     pub project: Option<PathBuf>,
     /// Files and folders, by where they were.
     pub files: Vec<KeptFile>,
-    /// Where branches and stashes pointed.
+    /// Where branches, tags and stashes pointed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub references: Vec<KeptReference>,
-    /// What could not be kept, in plain sentences.
+    /// Where each Git project it touched stood.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub git: Vec<KeptGit>,
+    /// What is not in the copy, in plain sentences.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
+    /// The size of the files in it.
+    pub bytes: u64,
+    /// The copy that `rv undo` was putting back when it made this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undoes: Option<String>,
     /// Set when it was put back, so that a second `rv undo` says so.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub put_back: Option<Timestamp>,
+}
+
+impl Copy {
+    /// Whether putting it back brings something back. Only a copy that
+    /// `rv undo` made can hold nothing but names of files to remove again.
+    #[must_use]
+    pub fn brings_back(&self) -> bool {
+        self.files.iter().any(|f| f.entries > 0 && f.kind != Kind::Nothing && f.of_git.is_none())
+            || self.references.iter().any(|r| r.commit.is_some())
+            || (self.undoes.is_none() && !self.git.is_empty())
+    }
 }
 
 /// One file or folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptFile {
-    /// Its full path before the command.
+    /// Its full path before the command. Links in it are resolved, except the
+    /// last name, which may itself be a link.
+    #[serde(with = "names")]
     pub was_at: PathBuf,
-    /// Its place inside the copy's folder: `files/0001`. `None` for a path
-    /// that did not exist, which undo then removes.
-    pub kept_at: Option<PathBuf>,
+    /// What it was.
+    pub kind: Kind,
+    /// How many files and links it holds, itself included.
+    pub entries: u64,
+    /// Set for Git's own notes about a merge or rebase in progress: the
+    /// place in [`Copy::git`] they belong to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of_git: Option<usize>,
 }
 
-/// One reference.
+/// What was at a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[allow(missing_docs)]
+pub enum Kind {
+    File,
+    Link,
+    Folder,
+    /// Nothing was there, or names in it were missing. Undo removes them.
+    Nothing,
+}
+
+/// One branch, tag or stash entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptReference {
-    /// Its full name.
+    /// A folder of its project, where Git can run.
+    #[serde(with = "names")]
+    pub within: PathBuf,
+    /// Its full name. A stash entry is `refs/stash`.
     pub name: String,
-    /// The commit it named.
-    pub commit: String,
+    /// The commit it named. `None` when it was not there.
+    pub commit: Option<String>,
+    /// The commit it names once the change is made, when rv can tell. Undo
+    /// moves it back only while it still does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<String>,
+    /// The message of a stash entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// A branch's own settings, such as where it is pushed to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<(String, String)>,
+}
+
+/// Where a Git project stood.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptGit {
+    /// The folder the command ran in.
+    #[serde(with = "names")]
+    pub within: PathBuf,
+    /// What the command was limited to. Then `HEAD` stayed where it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<String>>,
+    /// The commit `HEAD` named. `None` before the first one.
+    pub head: Option<String>,
+    /// The branch it was on, such as `refs/heads/main`. `None` when it was on
+    /// no branch.
+    pub branch: Option<String>,
+    /// The commit `HEAD` names once the change is made, when rv can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<String>,
+    /// The kept copy of the list of staged files.
+    pub staged: Option<u32>,
 }
 
 /// What `rv undo` did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PutBack {
-    /// How many files and folders are back.
+    /// How many files and links are back.
     pub files: usize,
-    /// How many references are back.
+    /// How many folders are back.
+    pub folders: usize,
+    /// How many files that were not there before are gone again.
+    pub removed: usize,
+    /// How many branches, tags and stash entries are back.
     pub references: usize,
+    /// Whether Git's list of staged files, or the branch, was put back.
+    pub git: bool,
     /// The copy of what stood there just before, so undo can be undone.
     pub replaced: Option<String>,
+    /// What was not put back, in plain sentences.
+    pub left: Vec<String>,
+}
+
+impl PutBack {
+    /// Whether anything changed.
+    #[must_use]
+    pub const fn did_something(&self) -> bool {
+        self.files + self.folders + self.removed + self.references > 0 || self.git
+    }
 }

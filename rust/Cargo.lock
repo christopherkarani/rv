@@ -2604,7 +2604,7 @@ name = "rv-undo"
 version = "0.1.0"
 dependencies = [
  "jiff",
- "reflink-copy",
+ "rustix",
  "rv-core",
  "rv-shell",
  "serde",
