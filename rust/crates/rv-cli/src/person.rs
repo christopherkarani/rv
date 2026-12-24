@@ -71,7 +71,8 @@ fn agent_above() -> Option<String> {
     if let Some((_, agent)) = marked {
         return Some((*agent).to_owned());
     }
-    let listing = Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,args="]).output().ok()?;
+    let listing =
+        Command::new("/bin/ps").args(["-A", "-ww", "-o", "pid=,ppid=,args="]).output().ok()?;
     find_agent(&String::from_utf8_lossy(&listing.stdout), std::process::id())
 }
 

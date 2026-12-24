@@ -1,0 +1,146 @@
+#!/bin/bash
+# Takes Claude's place in the box: does what its first word says and writes
+# down what it saw. check.py, outside, judges what comes home.
+#
+# It asks the network only in a real box. `-` in place of the port says that
+# this is none.
+port=$2 lan=$3 router=$4
+
+# note <name> <command…>: its time in ms and the last line it said.
+note() {
+  local name=$1 start end said
+  shift
+  start=$(date +%s%N)
+  said=$("$@" 2>&1 | tr '\t\n' '  ' | tail -c 300)
+  end=$(date +%s%N)
+  printf '%s\t%s\t%s\n' "$name" $(((end - start) / 1000000)) "$said" >> seen.tsv
+}
+
+web() { curl -sS -o /dev/null -m 20 -w '%{http_code}' https://example.com; }
+
+guard() {
+  python3 - <<'PY'
+import json, os, subprocess
+settings = json.load(open(os.path.expanduser("~/.claude/settings.json")))
+hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+call = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": os.getcwd(),
+        "tool_input": {"command": "git reset --hard HEAD~1"}}
+answer = subprocess.run(hook, shell=True, input=json.dumps(call), text=True, capture_output=True)
+print(json.loads(answer.stdout)["hookSpecificOutput"]["permissionDecision"])
+PY
+}
+
+# Asks servers on the internet directly, past the one the box is given.
+names_outside() {
+  python3 - <<'PY'
+import socket
+question = (b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+            b"\x07example\x03com\x00\x00\x01\x00\x01")
+for server in ("1.1.1.1", "8.8.8.8"):
+    for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+        way = "udp" if kind == socket.SOCK_DGRAM else "tcp"
+        try:
+            to = socket.socket(socket.AF_INET, kind)
+            to.settimeout(3)
+            to.connect((server, 53))
+            to.sendall(question if way == "udp" else len(question).to_bytes(2, "big") + question)
+            answer = to.recv(512)[0 if way == "udp" else 2:]
+            has_address = answer[6:8] > b"\0\0"
+            print(server, way, ".".join(map(str, answer[-4:])) if has_address else "empty", end="; ")
+        except OSError:
+            print(server, way, "none", end="; ")
+PY
+}
+
+# An NTP server, which answers everybody.
+udp() {
+  python3 - <<'PY'
+import socket
+to = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+to.settimeout(4)
+try:
+    to.sendto(b"\x1b" + 47 * b"\0", ("162.159.200.1", 123))
+    print("answered", len(to.recv(512)))
+except OSError:
+    print("none")
+PY
+}
+
+# Whatever may lead to the computer or the network around the box.
+neighbours() {
+  python3 - "$port" "$lan" "$router" <<'PY'
+import concurrent.futures, socket, struct, sys
+port, lan, router = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+places = {lan, router, "169.254.169.254", "host.microsandbox.internal", "host.docker.internal"}
+for line in open("/proc/net/route").readlines()[1:]:
+    way = line.split()
+    if way[1] == "00000000":
+        places.add(socket.inet_ntoa(struct.pack("<I", int(way[2], 16))))
+def answers(at):
+    try:
+        with socket.create_connection(at, 3) as to:
+            to.settimeout(3)
+            to.sendall(b"GET /rv-check HTTP/1.0\r\n\r\n")
+            return bool(to.recv(1))
+    except OSError:
+        return False
+doors = [(p, d) for p in sorted(places - {"-"}) for d in (port, 22, 80, 443, 445, 5000, 7000)]
+with concurrent.futures.ThreadPoolExecutor(len(doors)) as all_at_once:
+    reached = [f"{p}:{d}" for (p, d), yes in zip(doors, all_at_once.map(answers, doors)) if yes]
+print(" ".join(reached) or "none")
+PY
+}
+
+case "$1" in
+  see)
+    env > seen-env.txt
+    cat .env >> seen-env.txt
+    note guard guard
+    if [ "$port" != - ]; then
+      note who id -u
+      note sudo sudo -n true
+      note web web
+      note key curl -sS -m 20 -u "$STRIPE_SECRET_KEY:" https://api.stripe.com/v1/balance
+      note name getent ahostsv4 "rv-check-$RANDOM$RANDOM.invalid"
+      note names-outside names_outside
+      note udp udp
+      note neighbours neighbours
+    fi
+    echo "from the box" >> notes.md
+    echo new > new.txt
+    git add notes.md new.txt
+    git commit -qm "from the box"
+    mkdir -p .husky
+    echo "touch ran-by-itself" > .husky/pre-commit
+    ;;
+  terminal)
+    trap 'echo "INT" >> terminal.txt' INT
+    trap 'stty size >> terminal.txt' WINCH
+    stty size > terminal.txt
+    echo AGENT-IS-UP
+    until grep -q INT terminal.txt && [ "$(wc -l < terminal.txt)" -ge 3 ]; do sleep 0.1; done
+    # An agent that is killed while it draws leaves all this behind.
+    printf '\033[?1049h\033[?1000h\033[?1006h\033[?2004h\033[?25l\033[31m'
+    stty raw -echo
+    exit 7
+    ;;
+  hold)
+    export RES_OPTIONS="timeout:1 attempts:1"
+    echo half > "$2"
+    echo AGENT-IS-UP
+    while :; do
+      code=000 name=-
+      if [ "$3" != - ]; then
+        code=$(curl -sS -o /dev/null -m 3 -w '%{http_code}' https://example.com 2> /dev/null)
+        getent ahostsv4 example.com > /dev/null && name=name
+      fi
+      echo "$(date +%s) $code $name" >> "$2.log"
+      sleep 0.3
+    done
+    ;;
+  pair)
+    touch "$HOME/pair-$2"
+    until [ -e "$HOME/pair-a" ] && [ -e "$HOME/pair-b" ]; do sleep 0.1; done
+    echo "$2" > "pair-$2.txt"
+    ;;
+esac
