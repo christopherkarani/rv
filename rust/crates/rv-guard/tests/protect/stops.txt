@@ -307,6 +307,9 @@ git restore .mcp.json
 git stash push -- x && git checkout -- .mcp.json
 
 # core.secrets:env
+rg -n --hidden -g '.env' -e 'KEY' -- '.'
+rg -n --hidden -g '.env*' -e 'KEY' -- '/Users/ann/work/app'
+rg -n --hidden -e 'KEY' -- '.env'
 cat .env
 cat ./.env
 cat < .env
@@ -409,6 +412,8 @@ cat ~/.ssh/id_ed25519
 cp ~/.ssh/id_ed25519 .
 
 # core.secrets:home-ssh
+rg -n --hidden -e 'PRIVATE' -- ~'/.ssh'
+rg -n --hidden -e 'PRIVATE' -- '/Users/ann/.ssh'
 cat ~/.ssh/config
 cat ~/.SSH/config
 echo 'ssh-rsa AAAA' >> ~/.ssh/authorized_keys
@@ -422,6 +427,7 @@ cat "$H/.ssh/config"
 cat ~/.aws/credentials
 
 # core.secrets:home-aws
+rg -n --hidden -e '' -- '/Users/ann/.aws'
 cat ~/.aws/config
 aws_dir=~/.aws; cat $aws_dir/config
 

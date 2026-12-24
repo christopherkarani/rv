@@ -264,3 +264,10 @@ npm config get registry
 security find-certificate -a
 gh auth status
 aws configure list
+
+# searches, as the agents' own search tools ask
+rg -n --hidden -e 'TODO' -- '.'
+rg -n --hidden -g '*.rs' -e 'rv2 uninstall' -- 'src'
+rg -n --hidden -g '!.env' -g '**/*.{ts,tsx}' -e 'process\.env' -- '/Users/ann/work/app'
+rg -n --hidden -e 'disableAllHooks' -- '/Users/ann/.claude/settings.json'
+rg -n --hidden -e '' -- '/Users/ann/.rv2/log'
