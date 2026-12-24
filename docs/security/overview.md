@@ -33,6 +33,15 @@ sections below where they disagree:
   in their own terminal (`Sources/RVCLI/Commands/NoCodes.swift`). The
   allow-once machinery in section 3.3 is still in `rvd`, but no command
   redeems a code.
+- **Releases are signed, and the installer checks it** (since 0.2.2 and
+  0.3.0). `install.sh` pins rv's Developer ID team and rv's release SSH key.
+  Every download needs a `SHA256SUMS.sig` made with that key. macOS files
+  must also be signed by that team and notarized. A bad signature always
+  refuses. A missing one refuses unless `RV_INSTALL_ALLOW_UNSIGNED=1`.
+  Nothing verifies the `install.sh` you pipe to `sh` (`install.sh`
+  `signed_releases`, `release_team_id`, `release_ssh_allowed_signers`).
+- **The installer no longer downloads the judge weights by itself.** It does
+  only with `RV_INSTALL_MODELS=1`, on macOS.
 - **`rv setup --observe` installs rv guarding.** It loosens nothing, so it
   is no longer an owner action.
 
@@ -43,9 +52,8 @@ Seatbelt, LocalAuthentication, codesign) that cannot run on Linux and was
 read, not executed. "Not verified" means the source did not settle the
 question.
 
-**Release status.** No signed release exists yet. The installer's signature
-pins are empty, and the latest published release (v0.2.1, 2026-10-26)
-predates most of what this document describes. See
+**Release status.** Releases are signed since v0.2.2 (2026-11-18), and the
+installer refuses one that is not. See
 [section 6](#6-key-custody-and-the-release-chain).
 
 Contents
@@ -766,7 +774,8 @@ gives the hook no signal for auto-run, background agents or
 | No Landlock/seccomp (Linux) | Sandboxed servers refused; servers without `sandbox` run uncaged **[C123]** | n/a |
 | `/proc` hides processes (Linux) | `rv run` refuses **[C80]** | n/a |
 | Installer: checksum mismatch | Install refused **[C164]** | — |
-| Installer: no release signature pinned | Linux warns **[C165]**; macOS warns on unsigned, ad-hoc and Developer ID files, refuses invalid signatures and non-Developer-ID signatures **[C199]** | — |
+| Installer: bad signature, or one by another key or team | Install refused | — |
+| Installer: missing signature | Install refused, unless `RV_INSTALL_ALLOW_UNSIGNED=1` | — |
 
 Three allow paths exist by design and are worth naming: the observe-mode
 step-aside above; "foreign" tool payloads, which are allowed without
@@ -809,7 +818,7 @@ a hook call can reach ends in the call running
 | The organization's or user's audit sink | Events from `audit.jsonl` and six other local ledgers (denials, egress denials, runtime admission, workspace and runtime sessions, agent instances), as rv JSON or OCSF; OCSF includes the device hostname. Only `audit.jsonl` is hash-chained **[C182]** | Only when `rv audit forward` runs: by hand, or on macOS as a LaunchAgent installed with `--install` (on Linux `--install` only prints a cron hint). `audit.forward` in organization policy supplies the default destination and headers. HTTPS, or HTTP to localhost only; no redirects **[C183]** |
 | Secret upstreams, Vault, OAuth token endpoints, provider CLIs | Requests with the real credential | When a placeholder is spent or a secret is read **[C77] [C73]** |
 | Remote MCP servers and their OAuth endpoints | MCP traffic | As configured in `mcp.json` |
-| GitHub releases, Hugging Face | Installer downloads (binaries; judge weights on macOS) **[C184]** | At install |
+| GitHub releases, Hugging Face | Installer downloads (binaries; judge weights on macOS with `RV_INSTALL_MODELS=1`) **[C184]** | At install |
 
 No remote model is called. The judge is a local CoreML model **[C23]**.
 On macOS 26 with Apple's on-device Foundation Models available,
@@ -879,31 +888,27 @@ would use is writable only by root **[C191]**; the installer's
 - Every asset is checked against `SHA256SUMS` from the same release; a
   mismatch refuses the install. `RV_INSTALL_SKIP_CHECKSUMS=1` skips this
   with a warning **[C164]**.
-- `signed_releases=0`, `release_team_id=""`,
-  `release_ssh_allowed_signers=""` **[C198]**. With the SSH signer pin
-  empty, `SHA256SUMS` is not checked against any key; Linux installs warn
-  that release signatures are not verified **[C165]**. On macOS an invalid
-  code signature, or a valid one without Developer ID authority, is
-  refused; with no team pinned, unsigned, ad-hoc and Developer ID files
-  all take the warn-only path **[C199]**.
-- macOS judge weights are fetched from Hugging Face at a pinned revision
-  and checked against SHA-256 values and sizes hard-coded in `install.sh`
-  **[C200]**.
+- `SHA256SUMS` must carry a `SHA256SUMS.sig` made with rv's release SSH
+  key, which is pinned in `install.sh` (`release_ssh_allowed_signers`)
+  **[C198]**. A bad signature always refuses; a missing one refuses unless
+  `RV_INSTALL_ALLOW_UNSIGNED=1`, which warns **[C165]**.
+- On macOS every executable must be signed by rv's pinned Developer ID team
+  (`release_team_id`) and notarized. An invalid signature or another team
+  always refuses. Unsigned and ad-hoc files refuse unless
+  `RV_INSTALL_ALLOW_UNSIGNED=1`; a mix of signed and unsigned never
+  installs **[C199]**.
+- With `RV_INSTALL_MODELS=1` on macOS, judge weights are fetched from
+  Hugging Face at a pinned revision and checked against SHA-256 values and
+  sizes hard-coded in `install.sh` **[C200]**.
 - On macOS, if an administrator has installed `peer-trust.json`, an
   unsigned, ad-hoc or non-hardened `rvd` is refused, unless
   `RV_INSTALL_ALLOW_UNSIGNED=1`, which stages it anyway with a warning
   **[C201]**.
 
-**Consequence today.** `SHA256SUMS` comes from the same place as the
-binaries, so it protects against corruption, not against whoever controls
-the release or the download path. The README's install command pipes a
-script from `rykanv.com` to `sh`; nothing verifies that script.
-
-**No signed release exists yet.** The latest release, v0.2.1
-(2026-10-26), has `SHA256SUMS` and no `SHA256SUMS.sig` and no
-`RVApprovals.app` archive (GitHub releases API, read 2026-11-17). Whether
-its macOS binaries carry a Developer ID signature was not verified. The
-code described here is not in any release.
+**Consequence today.** Whoever controls the release files or the download
+path cannot pass changed files off as rv's without rv's keys. The README's
+install command pipes a script from `rykanv.com` to `sh`, and the pins live
+in that script; nothing verifies the script itself.
 
 ---
 
@@ -996,8 +1001,8 @@ commit.
 27. An organization policy without `org-key.pub` is accepted unsigned;
     rollback protection is user-owned; Linux skips the ACL check
     **[C146] [C149] [C150]**.
-28. No signed release exists. `install.sh` verifies checksums against a
-    file from the same release; signature pins are empty **[C198]**.
+28. `install.sh` holds the pinned release keys **[C198]**, and nothing
+    verifies `install.sh` when it is piped from the web to `sh`.
 
 ---
 
@@ -1173,7 +1178,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C162 | Sources/RVHistory/AuditLog.swift:24; Sources/RVHistory/AuditLog.swift:288-306; Sources/RVHistory/ConfigChangeAudit.swift:52 |
 | C163 | Sources/RVMCP/MCPApprovalKey.swift:180-192 |
 | C164 | install.sh:274; install.sh:320-334; install.sh:380-392 |
-| C165 | install.sh:341-345 |
+| C165 | install.sh `verify_checksums_signature` (0.3.0 and later, not the commit above) |
 | C166 | Sources/RVFileStore/FileLockedJSONLStore.swift:178; Sources/RVFileStore/FileLockedJSONLStore.swift:243-258 |
 | C167 | Sources/RVFileStore/OwnerOnlyFile.swift:30-32; Sources/RVFileStore/OwnerOnlyFile.swift:50-61 |
 | C168 | Sources/RVSecrets/SecretFingerprint.swift:14; Sources/RVSecrets/SecretFingerprint.swift:30-41 |
@@ -1206,8 +1211,8 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C195 | .github/workflows/release.yml:390-391; Scripts/release-sign-sums.sh:36-37; Scripts/release-sign-sums.sh:58-71 |
 | C196 | .github/workflows/release.yml:24 |
 | C197 | install.sh:71; install.sh:252 |
-| C198 | install.sh:101-111 |
-| C199 | install.sh:829-831; install.sh:866-881; install.sh:925-930 |
+| C198 | install.sh `release_ssh_allowed_signers`, `verify_checksums_signature` (0.3.0 and later) |
+| C199 | install.sh `signed_releases`, `release_team_id`, `verify_release_signatures` (0.3.0 and later) |
 | C200 | install.sh:82-90; install.sh:570-579 |
 | C201 | install.sh:1009-1039 |
 | C202 | Tests/RVEngineTests/MCPHostSpellingTests.swift:40-42; Tests/RVEngineTests/MCPHostSpellingTests.swift:72-104; Tests/RVEngineTests/MCPHostSpellingTests.swift:128-131; Tests/RVEngineTests/MCPHostSpellingTests.swift:226-231; Tests/RVEngineTests/MCPHostSpellingTests.swift:406-411 |
