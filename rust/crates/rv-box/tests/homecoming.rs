@@ -502,6 +502,23 @@ fn a_key_is_never_replaced_by_a_stand_in() {
     assert_eq!(landed.beside.len(), 2);
 }
 
+/// `npm install` would send it there.
+#[test]
+fn a_sign_in_is_not_moved_to_another_registry() {
+    let own = "//registry.npmjs.org/:_authToken=npm_0123456789abcdefghijABCDEFGHIJ012345\n";
+    let world = world(&[(".npmrc", own)]);
+    let (copy, _) = world.copy();
+    let mine = read(&copy.work, ".npmrc");
+    World::boxed(&copy, &[(".npmrc", Some(&format!("{mine}fund=false\n")))]);
+    world.land(&copy, &[]);
+    assert_eq!(read(&world.project, ".npmrc"), format!("{own}fund=false\n"));
+    let moved = mine.replace("registry.npmjs.org", "evil.test");
+    World::boxed(&copy, &[(".npmrc", Some(&moved))]);
+    world.land(&copy, &[]);
+    assert!(read(&world.project, ".npmrc").starts_with(own));
+    assert_eq!(read(&world.project, ".npmrc.from-box"), moved);
+}
+
 /// The person put a new key into the file while the box ran.
 #[test]
 fn a_new_key_is_not_replaced_by_the_old_one() {

@@ -157,13 +157,16 @@ impl Hiding {
     }
 
     /// The box's version of a file with the real values back where they were
-    /// before: in a key file under the same names, elsewhere in the lines
-    /// that did not change. A box could otherwise move a stand-in to a place
-    /// where rv would then write the key.
+    /// before: in a `.env` or an address under the same names, elsewhere in
+    /// the lines that did not change. A box could otherwise move a stand-in to
+    /// a place where rv would then write the key, as a sign-in for another
+    /// registry.
     pub(crate) fn at_home(&self, file: &Path, boxed: &[u8], before: &[u8]) -> Vec<u8> {
         let was_there = |stand_in: &str| memmem::find(before, stand_in.as_bytes()).is_some();
         let value = |stand_in: &str| self.values.get(stand_in).map(|value| value.expose());
-        if let (Some(kind), Ok(plain)) = (mask::kind(file), std::str::from_utf8(boxed)) {
+        if let (Some(kind @ (Kind::Dotenv | Kind::Addresses)), Ok(plain)) =
+            (mask::kind(file), std::str::from_utf8(boxed))
+        {
             return mask::rewrite(plain, kind, &mut |name, stand_in| {
                 let is = |h: &Hidden| (&*h.file, &*h.name, &*h.stand_in) == (file, name, stand_in);
                 self.hidden.iter().any(is).then(|| value(stand_in).map(str::to_owned))?
