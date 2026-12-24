@@ -78,10 +78,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Sanitizer runtimes for clang 18
         run: |
-          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
-          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clang-18 libclang-rt-18-dev
+          Scripts/ci-apt.sh clang-18 libclang-rt-18-dev
       - name: C hook units (ASan + UBSan)
         run: RV_C_SANITIZE=1 Sources/rv-c/tests/run.sh < /dev/null
 
@@ -137,10 +134,7 @@ jobs:
 
       - name: Tarball runtime deps (not apt swift)
         run: |
-          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
-          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+          Scripts/ci-apt.sh \
             binutils \
             gcc \
             git \
@@ -401,10 +395,7 @@ jobs:
 
       - name: Tarball runtime deps (not apt swift)
         run: |
-          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
-          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+          Scripts/ci-apt.sh \
             apparmor-utils binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \
             python3-venv \
             libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libsqlite3-dev \
@@ -484,7 +475,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           test -d /run/systemd/system
-          sudo apt-get install -y --no-install-recommends patchelf
+          Scripts/ci-apt.sh patchelf
           sudo env "PATH=$PATH" RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh
 
       # Real-binary proofs that take longer than the few seconds the
