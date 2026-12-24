@@ -2512,6 +2512,7 @@ dependencies = [
 name = "rv-core"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "serde",
  "serde_json",
  "thiserror 2.0.24",

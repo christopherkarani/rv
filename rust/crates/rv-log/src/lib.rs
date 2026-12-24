@@ -11,6 +11,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
+pub use rv_core::new_id;
 use rv_core::{Error, Hit, Host, Result, RuleId, Unread, verdict::Cut};
 use serde::{Deserialize, Serialize};
 
@@ -167,22 +168,6 @@ impl Log {
 fn private_folder(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt as _;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
-}
-
-/// An id for an entry or a kept copy: the time in milliseconds and the
-/// process, in base 32. Two agents cannot make the same one, and ids sort by
-/// time.
-#[must_use]
-pub fn new_id(now: Timestamp) -> String {
-    const DIGITS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
-    let process = u64::from(std::process::id()) & 0xFFFF;
-    let mut number = (now.as_millisecond().unsigned_abs() << 16) | process;
-    let mut id: Vec<u8> = Vec::new();
-    while number > 0 {
-        id.extend(DIGITS.get((number % 32) as usize));
-        number /= 32;
-    }
-    id.iter().rev().map(|b| char::from(*b)).collect()
 }
 
 #[cfg(test)]
