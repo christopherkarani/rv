@@ -113,8 +113,8 @@ On Linux drop `SDKROOT`. The two `RVIsolation` harnesses run several
 hundred thousand inputs a minute; `rv-fuzz-normalize` evaluates every
 input twice through both doors and runs a few thousand. Seed its corpus
 directory with the `command` strings from
-`Tests/RVEngineTests/Fixtures/corpus/*.json` for a faster start (the
-workflow's "Seed corpus" step does this); the others start from
+`Tests/RVEngineTests/Fixtures/corpus/*.json` for a faster start
+(`Scripts/ci-fuzz.sh` does this); the others start from
 `Fuzz/<Harness>/seeds`. Pass the harness's dictionary
 (`Fuzz/Normalize/shell.dict`, `Fuzz/GatewayRequest/http.dict`,
 `Fuzz/MCPJSON/json.dict`, `Fuzz/SecretRewrite/rewrite.dict`,
@@ -159,5 +159,6 @@ yields a `..` segment. `SecretGateway` re-parses the rewritten target with
 the disabled `SecretRewriteFuzzTests.dotSecretBesideADotIsRefusedInAPath`
 pins it for the fix.
 
-CI runs each harness for 60 seconds on Linux in the `fuzz` workflow. It is
-not a required check.
+CI runs each harness for 60 seconds on Linux in the `fuzz` workflow, several
+side by side on one runner (`Scripts/ci-fuzz.sh`). It is not a required
+check.
