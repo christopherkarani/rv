@@ -15,6 +15,8 @@ public enum WrapperKind: String, Sendable, Equatable, Codable {
     case ssh
     case doas
     case nohup
+    /// `rv run -- CMD`: starts CMD on this machine, in no box.
+    case rvRun
     case find
     case xargs
     case perl
