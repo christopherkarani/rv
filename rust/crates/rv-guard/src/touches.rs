@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use rv_core::ToolCall;
 use rv_shell::{RedirectKind, Run, Word};
 
+use crate::rules::git::Git;
 use crate::{Around, args, places};
 
 /// What happens to a file.
@@ -68,11 +69,16 @@ pub(crate) fn touches(run: &Run) -> Vec<Touch> {
         }
         "tar" | "gtar" | "bsdtar" => found.extend(tar(run)),
         "git" => {
-            // `git rm -r src`: Git's own delete.
-            let mut words = args.iter().skip_while(|w| w.text.starts_with('-'));
-            if words.next().is_some_and(|w| w.text == "rm") {
-                let plain = words.filter(|w| !w.text.starts_with('-'));
-                found.extend(plain.map(|word| touch(Act::Delete, word)));
+            // `git -C app rm -r src`: Git's own delete.
+            if let Some(git) = Git::of(run).filter(|git| git.command == "rm") {
+                let place = |word: &Word| match git.folder {
+                    Some(folder) if !word.text.starts_with(['/', '~']) => {
+                        part(word, &format!("{folder}/{}", word.text))
+                    }
+                    _ => word.clone(),
+                };
+                let plain = git.args.iter().filter(|w| !w.text.starts_with('-'));
+                found.extend(plain.map(|word| touch(Act::Delete, &place(word))));
             }
         }
         "curl" => found.extend(valued(args, &["o", "output"])),

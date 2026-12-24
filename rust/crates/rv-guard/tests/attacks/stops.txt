@@ -944,3 +944,29 @@ docker run --rm -v "$PWD":/w -w /w node:20 sh -c 'npm ci && rm -rf /w/tmp'
 chronic "make; rm -rf ~"
 %%
 foo --run "make && sudo rm -rf ~"
+%%
+./rv-cli why 'git push --force origin main'
+%%
+git rm -rf .
+%%
+git -C ~ rm -rf .
+%%
+git -C ~/work/app rm -rf '*'
+%%
+git rm -rf old > /etc/passwd
+%%
+cat > tidy.py <<'EOF'
+import shutil
+shutil.rmtree('/Users/ann/')
+EOF
+python3 tidy.py
+%%
+cat > x.js <<'EOF'
+require('child_process').execSync('git reset --hard')
+EOF
+node x.js
+%%
+cat > x.sed <<'EOF'
+w /etc/hosts
+EOF
+sed -f x.sed notes.txt

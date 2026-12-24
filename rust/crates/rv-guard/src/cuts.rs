@@ -73,6 +73,11 @@ pub(crate) fn cut(
             if rule.starts_with("redirect-") {
                 return overwrites_at_home(run, call, around);
             }
+            // Git moves and removes only files that it holds, all in its own
+            // folder. The guard's own rules still see `git rm -rf .`.
+            if git::Git::of(run).is_some_and(|git| matches!(git.command, "mv" | "rm")) {
+                return Some(Cut::InsideProject);
+            }
             if rule.starts_with("mv-") {
                 return moves_at_home(run, all, call, around);
             }

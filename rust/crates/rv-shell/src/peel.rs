@@ -482,13 +482,23 @@ const NEVER_RUN: [&str; 62] = [
     "fdfind",
 ];
 
-/// Whether a program's name means the installed rv. `./rv` and `/tmp/rv` are
-/// somebody else's until shown otherwise.
+/// Whether a program's name means the installed rv, or one that its own
+/// repository built. `./rv` and `/tmp/rv` are somebody else's until shown
+/// otherwise.
 #[must_use]
 pub fn is_rv(name: &str) -> bool {
+    const PLACES: [&str; 8] = [
+        ".local/bin/rv",
+        "/.rv2/bin/rv",
+        ".build/debug/rv",
+        ".build/release/rv",
+        ".build/debug/rv-cli",
+        ".build/release/rv-cli",
+        "target/debug/rv",
+        "target/release/rv",
+    ];
     ["rv", rv_core::paths::COMMAND_NAME].contains(&name)
-        || name.ends_with(".local/bin/rv")
-        || name.ends_with("/.rv2/bin/rv")
+        || PLACES.iter().any(|place| name.ends_with(place))
 }
 
 /// Arguments of a program rv does not know that may be shell text:

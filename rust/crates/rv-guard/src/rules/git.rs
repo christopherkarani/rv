@@ -80,17 +80,18 @@ fn found(rule: &str, run: &Run) -> Option<Found> {
     packs::rule("core.git", rule).map(|(pack, rule)| Found::pack(pack, rule, &run.line()))
 }
 
-struct Git<'r> {
-    command: &'r str,
-    args: &'r [Word],
+/// A Git command with its own options read off: `git -C folder rm -r x`.
+pub(crate) struct Git<'r> {
+    pub(crate) command: &'r str,
+    pub(crate) args: &'r [Word],
     /// `-C folder`.
-    folder: Option<&'r str>,
+    pub(crate) folder: Option<&'r str>,
     /// `-c name=value`, `--config-env=name=VAR` and `GIT_CONFIG_KEY_0=name`.
     config: Vec<(&'r str, &'r str)>,
 }
 
 impl<'r> Git<'r> {
-    fn of(run: &'r Run) -> Option<Self> {
+    pub(crate) fn of(run: &'r Run) -> Option<Self> {
         if !run.program().eq_ignore_ascii_case("git") {
             return None;
         }

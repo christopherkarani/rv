@@ -1051,3 +1051,26 @@ docker run --name x -d -p 80:80 nginx
 docker compose exec app bash -c 'echo x >> ~/.bashrc'
 %%
 docker build --build-arg CMD="rm -rf ~" .
+%%
+.build/debug/rv test --json 'rm -rf ~/x' </dev/null | head -3
+%%
+RV=target/release/rv; $RV why 'git reset --hard'
+%%
+git mv "$from" "$to"
+%%
+git rm -rf --cached "$dir"
+%%
+git ls-files -d | xargs git rm -rf
+%%
+git -C "$repo" rm -rf old
+%%
+cat > tidy.py <<'EOF'
+import shutil
+shutil.rmtree('build')
+EOF
+python3 tidy.py
+%%
+cat > x.sed <<'EOF'
+s/a/b/w out.txt
+EOF
+sed -f x.sed notes.txt

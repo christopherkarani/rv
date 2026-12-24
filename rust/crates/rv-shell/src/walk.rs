@@ -517,7 +517,7 @@ impl Reader {
             }
         }
         let fed = found.fed.as_deref().or(found.substituted.as_deref());
-        let (code, does) = inline::effects(&peeled.words, fed);
+        let (code, does) = inline::effects(&peeled.words, fed, &self.scope.files);
         for script in does.scripts {
             self.inside(&script);
         }

@@ -12,6 +12,8 @@ mod sed;
 mod sql;
 mod tokens;
 
+use std::collections::HashMap;
+
 use tokens::Language;
 
 use crate::{Redirect, RedirectKind, Word};
@@ -125,13 +127,18 @@ enum Source {
     Words(Vec<usize>),
     /// On standard input.
     Input,
-    /// In a file, or nowhere.
-    Elsewhere,
+    /// In this file, or nowhere: the empty name.
+    File(String),
 }
 
 /// Reads the program a command carries. Also says which word holds it, so
-/// that shell rules do not mistake its strings for commands.
-pub(crate) fn effects(words: &[Word], fed: Option<&str>) -> (Option<usize>, Effects) {
+/// that shell rules do not mistake its strings for commands. `files` holds
+/// the ones that this same text wrote.
+pub(crate) fn effects(
+    words: &[Word],
+    fed: Option<&str>,
+    files: &HashMap<String, String>,
+) -> (Option<usize>, Effects) {
     let mut out = Effects::default();
     let Some(program) = words.first().map(|word| base(&word.text)) else { return (None, out) };
     let plain = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
@@ -161,7 +168,7 @@ pub(crate) fn effects(words: &[Word], fed: Option<&str>) -> (Option<usize>, Effe
                     return (at.first().copied(), out);
                 }
                 Source::Input => fed.unwrap_or("").to_owned(),
-                Source::Elsewhere => return (None, out),
+                Source::File(name) => files.get(&name).cloned().unwrap_or_default(),
             };
             calls::effects(&text, language, &mut out);
             return (None, out);
@@ -178,7 +185,10 @@ pub(crate) fn effects(words: &[Word], fed: Option<&str>) -> (Option<usize>, Effe
             read(fed.unwrap_or(""), &mut out);
             (None, out)
         }
-        Source::Elsewhere => (None, out),
+        Source::File(name) => {
+            read(files.get(&name).map_or("", String::as_str), &mut out);
+            (None, out)
+        }
     }
 }
 
@@ -233,7 +243,7 @@ fn code(words: &[Word], interpreter: &Interpreter) -> Source {
                 } else {
                     // `python3 -m module` has its program elsewhere.
                     if c == 'm' && interpreter.language == Language::Python {
-                        return Source::Elsewhere;
+                        return Source::File(String::new());
                     }
                     // Perl's and Ruby's `-i`, `-C` and `-x` take no next word.
                     if last && !"iCxFW".contains(c) { 2 } else { 1 }
@@ -250,7 +260,7 @@ fn code(words: &[Word], interpreter: &Interpreter) -> Source {
         return Source::Words(found);
     }
     match words.get(at) {
-        Some(file) if !is_input(&file.text) => Source::Elsewhere,
+        Some(file) if !is_input(&file.text) => Source::File(file.text.clone()),
         _ => Source::Input,
     }
 }
@@ -294,7 +304,7 @@ fn script(words: &[Word], valued: &str, named: &[&str]) -> Source {
     match (found.is_empty(), from_file, plain) {
         (false, ..) => Source::Words(found),
         (_, Some(file), _) if is_input(file) => Source::Input,
-        (_, Some(_), _) => Source::Elsewhere,
+        (_, Some(file), _) => Source::File(file.to_owned()),
         (_, None, Some(at)) => Source::Words(vec![at]),
         (_, None, None) => Source::Input,
     }
@@ -333,7 +343,7 @@ mod tests {
 
     fn seen(words: &[&str], fed: Option<&str>) -> Vec<String> {
         let words: Vec<Word> = words.iter().map(|word| Word::plain(word)).collect();
-        let (_, out) = effects(&words, fed);
+        let (_, out) = effects(&words, fed, &HashMap::new());
         let line =
             |words: &Vec<Word>| words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
         let files = out.files.iter().map(|file| format!("{:?} {}", file.kind, file.target.text));
@@ -423,8 +433,10 @@ mod tests {
 
     #[test]
     fn finds_the_program_text() {
-        let at =
-            |text: &str| effects(&text.split(' ').map(Word::plain).collect::<Vec<_>>(), None).0;
+        let at = |text: &str| {
+            let words: Vec<Word> = text.split(' ').map(Word::plain).collect();
+            effects(&words, None, &HashMap::new()).0
+        };
         assert_eq!(at("python3.12 -c CODE x"), Some(2));
         assert_eq!(at("python3 -Ic CODE"), Some(2));
         assert_eq!(at("perl -pi -e CODE file"), Some(3));
