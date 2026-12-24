@@ -52,3 +52,5 @@ cp x.img /dev/rdisk2
 sfdisk /dev/sda < x
 nvme format /dev/nvme0n1
 hdparm --security-erase x /dev/sda
+rm -rf $X
+rm -rf "$X/"

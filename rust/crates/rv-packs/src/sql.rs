@@ -185,9 +185,10 @@ fn statements(text: &str, dialect: Dialect) -> Vec<Vec<&str>> {
 
 /// Whether the `;` here only ends a line of a trigger or a function.
 fn in_a_body(words: &[&str]) -> bool {
+    let head = words.get(..100).unwrap_or(words);
     let code = ["TRIGGER", "PROCEDURE", "FUNCTION", "EVENT"];
-    let makes = after(words, &["CREATE"]).is_some() && code.iter().any(|kind| has(words, kind));
-    makes && has(words, "BEGIN") && !words.last().is_some_and(|last| is(last, "END"))
+    let makes = after(head, &["CREATE"]).is_some() && code.iter().any(|kind| has(head, kind));
+    makes && has(head, "BEGIN") && !words.last().is_some_and(|last| is(last, "END"))
 }
 
 /// The text between `$tag$` and `$tag$`.
