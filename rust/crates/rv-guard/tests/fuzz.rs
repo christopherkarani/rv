@@ -9,11 +9,12 @@
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
-use std::path::PathBuf;
+mod common;
+
 use std::time::{Duration, Instant};
 
-use rv_core::{CallKind, Config, Host, Judgement, ToolCall};
-use rv_guard::{Around, judge, packs};
+use common::every_pack;
+use rv_core::Judgement;
 use rv_testkit::Expected;
 
 /// A debug build is some twenty times slower.
@@ -40,19 +41,7 @@ fn rounds() -> usize {
 }
 
 fn ask(command: &str) -> Judgement {
-    let around = Around {
-        config: Config { packs: packs::all().iter().map(|p| p.id.to_owned()).collect() },
-        home: PathBuf::from("/Users/ann"),
-        rv_root: PathBuf::from("/Users/ann/.rv2"),
-        project: Some(PathBuf::from("/Users/ann/work/app")),
-    };
-    let call = ToolCall {
-        host: Host::Claude,
-        session: None,
-        cwd: around.project.clone(),
-        kind: CallKind::Shell(command.to_owned()),
-    };
-    judge(&call, &around)
+    common::ask(command, every_pack())
 }
 
 fn commands() -> Vec<(Expected, String)> {
@@ -195,7 +184,7 @@ fn spelling_never_turns_a_stop_into_a_run() {
         // hidden one runs, and rvd asks the person.
         // Text that is no shell command, such as SQL on its own, has no words
         // to quote.
-        let reading = rv_shell::read(&command, &rv_shell::Limits::default());
+        let reading = rv_guard::read(&command);
         let unreadable = reading.unread.contains(&rv_shell::Unread::BadSyntax);
         if expected == Expected::SelfProtection || unreadable || !ask(&command).stops() {
             continue;

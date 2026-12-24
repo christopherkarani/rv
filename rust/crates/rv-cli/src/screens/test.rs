@@ -28,9 +28,6 @@ fn as_screen(judgement: &Judgement) {
     look::header("test");
     let Verdict::Stop(stop) = &judgement.verdict else {
         look::done("Runs");
-        for hit in &judgement.hits {
-            look::detail(&format!("{} matched, and is let go", hit.rule));
-        }
         return;
     };
     look::stopped(&format!("Stopped · {}", stop.reason));
@@ -49,17 +46,12 @@ fn as_json(command: &str, judgement: &Judgement) -> serde_json::Value {
         Verdict::Run => (None, None),
         Verdict::Stop(stop) => (stop.rule.as_ref(), Some(&stop.reason)),
     };
-    let hits: Vec<_> = judgement
-        .hits
-        .iter()
-        .map(|hit| json!({ "rule": hit.rule, "severity": hit.severity, "let_go": hit.let_go }))
-        .collect();
     json!({
         "command": command,
         "stopped": judgement.stops(),
         "rule": rule,
         "reason": reason,
-        "hits": hits,
+        "rules": judgement.rules,
         "unread": judgement.unread,
     })
 }

@@ -1,6 +1,6 @@
 //! Which files a command writes, deletes or moves, by the words it is given.
 //!
-//! One table for every rule and cut that asks "where does this land".
+//! One table for every rule that asks "where does this land".
 //! [`crate::places`] then says where a word points.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use rv_core::ToolCall;
 use rv_shell::{RedirectKind, Run, Word};
 
-use crate::rules::git::Git;
 use crate::{Around, args, places};
 
 /// What happens to a file.
@@ -18,6 +17,8 @@ pub(crate) enum Act {
     Write,
     /// Gone afterwards.
     Delete,
+    /// Gone with everything in it, and nothing asks first: `rm -rf`.
+    Wipe,
     /// Somewhere else afterwards.
     Move,
     /// It and all it holds get another owner or other rights.
@@ -42,12 +43,18 @@ pub(crate) fn touches(run: &Run) -> Vec<Touch> {
         args::split(args, valued).plain.into_iter().map(|word| touch(act, word)).collect()
     };
     match run.program() {
-        "rm" | "grm" | "rmdir" | "unlink" | "srm" | "trash" | "trash-put" | "rimraf" => {
-            found.extend(all(Act::Delete, &[]));
+        "rm" | "grm" | "srm" => {
+            let options = args::split(args, &[]);
+            let wipes = (options.has(&["r", "R"]) || options.has_long("recursive", 1))
+                && (options.has(&["f"]) || options.has_long("force", 1));
+            found.extend(all(if wipes { Act::Wipe } else { Act::Delete }, &[]));
         }
+        "rimraf" => found.extend(all(Act::Wipe, &[])),
+        "rmdir" | "unlink" | "trash" | "trash-put" => found.extend(all(Act::Delete, &[])),
         "shred" => found.extend(all(Act::Delete, &["n", "s", "iterations", "size"])),
-        "find" | "gfind" | "fd" | "fdfind" if finds_to_delete(args) => {
-            found.extend(rv_shell::found(&run.words).iter().map(|word| touch(Act::Delete, word)));
+        // What `-exec rm` deletes is a command of its own.
+        "find" | "gfind" if args.iter().any(|word| word.text == "-delete") => {
+            found.extend(rv_shell::found(&run.words).iter().map(|word| touch(Act::Wipe, word)));
         }
         "truncate" | "gtruncate" => {
             found.extend(all(Act::Write, &["s", "r", "size", "reference"]));
@@ -68,19 +75,7 @@ pub(crate) fn touches(run: &Run) -> Vec<Touch> {
             found.extend(of.map(|word| touch(Act::Write, &word)));
         }
         "tar" | "gtar" | "bsdtar" => found.extend(tar(run)),
-        "git" => {
-            // `git -C app rm -r src`: Git's own delete.
-            if let Some(git) = Git::of(run).filter(|git| git.command == "rm") {
-                let place = |word: &Word| match git.folder {
-                    Some(folder) if !word.text.starts_with(['/', '~']) => {
-                        part(word, &format!("{folder}/{}", word.text))
-                    }
-                    _ => word.clone(),
-                };
-                let plain = git.args.iter().filter(|w| !w.text.starts_with('-'));
-                found.extend(plain.map(|word| touch(Act::Delete, &place(word))));
-            }
-        }
+        "git" => found.extend(git_rm(args)),
         "curl" => found.extend(valued(args, &["o", "output"])),
         "wget" => found.extend(valued(args, &["O", "output-document"])),
         "sort" => found.extend(valued(args, &["o", "output"])),
@@ -89,11 +84,23 @@ pub(crate) fn touches(run: &Run) -> Vec<Touch> {
     found
 }
 
-/// `find … -delete` and `find … -exec rm`.
-fn finds_to_delete(args: &[Word]) -> bool {
-    let runs = |w: &Word| matches!(&*w.text, "-exec" | "-execdir" | "-ok" | "-x" | "-X");
-    args.iter().any(|w| w.text == "-delete")
-        || args.iter().skip_while(|w| !runs(w)).nth(1).is_some_and(|w| w.text.ends_with("rm"))
+/// `git -C app rm -r src`: Git's own delete. With `--cached` it only forgets.
+fn git_rm(args: &[Word]) -> Vec<Touch> {
+    let git = args::split(args, &["C", "c", "git-dir", "work-tree"]);
+    let Some((_, files)) = git.plain.split_first().filter(|(command, _)| command.text == "rm")
+    else {
+        return Vec::new();
+    };
+    if git.has_long("cached", 2) {
+        return Vec::new();
+    }
+    let place = |word: &Word| match git.value(&["C"]) {
+        Some(folder) if !word.text.starts_with(['/', '~']) => {
+            part(word, &format!("{folder}/{}", word.text))
+        }
+        _ => word.clone(),
+    };
+    files.iter().map(|word| touch(Act::Delete, &place(word))).collect()
 }
 
 fn touch(act: Act, word: &Word) -> Touch {
@@ -321,7 +328,10 @@ mod tests {
     #[test]
     fn what_a_command_changes() {
         for (command, changes) in [
-            ("rm -rf a -- -b", &["Delete a", "Delete -b"][..]),
+            ("rm -rf a -- -b", &["Wipe a", "Wipe -b"][..]),
+            ("rm -r a", &["Delete a"]),
+            ("git -C a rm -r b", &["Delete a/b"]),
+            ("git rm -r --cached .", &[]),
             ("mv a b dir/", &["Move a", "Move b", "Write dir/ [\"a\", \"b\"]"]),
             ("cp -t dir x/a", &["Write dir [\"a\"]"]),
             ("ln -sf x ~/.zshrc", &["Write ~/.zshrc [\"x\"]"]),
@@ -340,7 +350,8 @@ mod tests {
             ("chown -R me a", &["Own a"]),
             ("chmod 600 a", &[]),
             ("curl -sSo a url", &["Write a"]),
-            ("find a -name '*.o' -delete", &["Delete a/…"]),
+            ("find a -name '*.o' -delete", &["Wipe a/…"]),
+            ("find a -exec rm -rf {} +", &["Wipe a"]),
             ("cat a > b 2>&1", &["Write b"]),
         ] {
             assert_eq!(seen(command), changes, "{command}");

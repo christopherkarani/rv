@@ -184,7 +184,6 @@ fn judged_again(one: Stopped, host: Host, config: &Config) -> Event {
         what: one.what,
         stopped: true,
         stop,
-        rules: judgement.hits.iter().map(Into::into).collect(),
         unread: judgement.unread,
         kept: None,
         micros: 0,

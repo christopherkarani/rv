@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use jiff::Timestamp;
-use rv_core::{Error, Paths, Result, Stop, Unread, verdict::Cut};
-use rv_log::{Entry, Event, Log, Matched};
+use rv_core::{Error, Paths, Result, Stop, Unread};
+use rv_log::{Entry, Event, Log};
 use rv_undo::{Copy, Keeper};
 
 use crate::look::{self, Item, Mark, agent, ago, plain, short_id};
@@ -114,7 +114,7 @@ pub(super) fn why(id: Option<&str>, paths: &Paths) -> Result<ExitCode> {
     };
     look::header("why");
     let copy = match &entry.event {
-        Event::Judged { kind, what, stopped, stop, rules, unread, kept, .. } => {
+        Event::Judged { kind, what, stopped, stop, unread, kept, .. } => {
             match (stopped, stop) {
                 (true, Some(stop)) => {
                     look::stopped(&format!("Stopped · {}", plain(&stop.reason)));
@@ -130,7 +130,7 @@ pub(super) fn why(id: Option<&str>, paths: &Paths) -> Result<ExitCode> {
             anstream::println!();
             match stop {
                 Some(stop) => stopped_because(stop, what),
-                None => ran_because(rules, unread),
+                None => ran_because(unread),
             }
             kept.as_deref().and_then(|id| kept_copy(id, paths))
         }
@@ -179,30 +179,12 @@ fn stopped_because(stop: &Stop, what: &str) {
     }
 }
 
-fn ran_because(rules: &[Matched], unread: &[Unread]) {
-    if rules.is_empty() && unread.is_empty() {
+fn ran_because(unread: &[Unread]) {
+    if unread.is_empty() {
         look::row("Why", "Nothing in it is on the list of what rv stops");
-    }
-    for matched in rules {
-        look::row("Rule", &format!("{}, but {}", plain(matched.rule.as_str()), let_go(matched)));
     }
     for unread in unread {
         look::row("Unread", not_read(*unread));
-    }
-}
-
-/// Why a rule that matched did not stop the command.
-const fn let_go(matched: &Matched) -> &'static str {
-    match matched.let_go {
-        Some(Cut::Minor) => "that is a small thing",
-        Some(Cut::PlainPush) => "a push without force only adds",
-        Some(Cut::InsideProject) => "it stays inside the project",
-        Some(Cut::Temporary) => "only temporary files are touched",
-        Some(Cut::HarmlessDisk) => "nothing you would miss changes",
-        Some(Cut::ElsewhereInHome) => "no settings and no keys are touched",
-        Some(Cut::UnknownTarget) => "rv can't tell which file it writes to",
-        Some(Cut::CopiedFirst) => "rv keeps a copy first",
-        None => "it was let go",
     }
 }
 

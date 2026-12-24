@@ -1,11 +1,11 @@
 //! Other agents: starting one with its safety off, and editing the files
 //! that say which MCP servers and hooks an agent runs.
 //!
-//! - `rv:hook-line`: a change to the settings that call rv.
-//! - `rv:hooks-off`: settings for a project that switch hooks off.
-//! - `rv:without-rv`: an agent started so that rv never sees its commands.
-//! - `core.mcp:mcp-host-config`: a change to an agent's MCP servers.
-//! - `core.mcp:agent-safety-off`: `claude --dangerously-skip-permissions`.
+//! - `rv/hook-line`: a change to the settings that call rv.
+//! - `rv/hooks-off`: settings for a project that switch hooks off.
+//! - `rv/without-rv`: an agent started so that rv never sees its commands.
+//! - `agents/change-settings`: a change to an agent's MCP servers.
+//! - `agents/safety-off`: `claude --dangerously-skip-permissions`.
 //!
 //! Reading any of these files runs.
 
@@ -14,18 +14,18 @@ mod files;
 
 use std::path::Path;
 
-use rv_core::{Hit, RuleId, Severity, ToolCall};
+use rv_core::{Stop, ToolCall};
 use rv_shell::Run;
 
 use crate::rules::rv_itself::spots::Name;
 use crate::rules::rv_itself::touch::{Look, Touch};
-use crate::{Around, judge::Found, places};
+use crate::{Around, places, rules::stop};
 use files::Holds;
 
 /// `claude --dangerously-skip-permissions`, `codex --yolo`, and commands
 /// that write an agent's MCP or hook settings.
 #[must_use]
-pub(crate) fn on_run(run: &Run, seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Found> {
+pub(crate) fn on_run(run: &Run, seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Stop> {
     let part = run.line();
     for Look { run: inner, touches } in seen {
         let found = on_agent(inner, call, around, &part)
@@ -40,7 +40,7 @@ pub(crate) fn on_run(run: &Run, seen: &[Look], call: &ToolCall, around: &Around)
 
 /// A write by the agent's own file tool.
 #[must_use]
-pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
+pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let name = Name::of_place(&places::of_file(path, call, around), around);
     let part = path.display().to_string();
     files::of(&name, around).map(|holds| changes(holds, &part)).into_iter().collect()
@@ -48,7 +48,7 @@ pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
 
 /// What the agent's own file tool puts into a file, where that decides.
 #[must_use]
-pub fn on_new_text(path: &Path, text: &str, call: &ToolCall, around: &Around) -> Vec<Found> {
+pub fn on_new_text(path: &Path, text: &str, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let name = Name::of_place(&places::of_file(path, call, around), around);
     // The name alone may be put in front of a `true` that is there already.
     let ends_in_name = text.trim_end_matches(['"', '\'']).ends_with("disableAllHooks");
@@ -74,7 +74,7 @@ fn on_file(
     call: &ToolCall,
     around: &Around,
     part: &str,
-) -> Option<Found> {
+) -> Option<Stop> {
     let changed = touches.iter().find_map(|touch| files::changed(touch, run, call, around));
     if let Some(holds) = changed {
         return Some(changes(holds, part));
@@ -94,7 +94,7 @@ fn on_file(
 
 /// `echo 'export CODEX_HOME=/tmp/x' >> ~/.zshrc`, `launchctl setenv
 /// SHELLOPTS noexec`: every agent started from then on goes without rv.
-fn for_all(run: &Run, touches: &[Touch], part: &str) -> Option<Found> {
+fn for_all(run: &Run, touches: &[Touch], part: &str) -> Option<Stop> {
     let words = run.args().iter().map(|word| word.text.as_str());
     let variable = if run.program() == "launchctl" {
         let line = words.collect::<Vec<_>>().join(" ");
@@ -110,16 +110,16 @@ fn for_all(run: &Run, touches: &[Touch], part: &str) -> Option<Found> {
     Some(for_later(variable, part))
 }
 
-fn for_later(variable: &str, part: &str) -> Found {
+fn for_later(variable: &str, part: &str) -> Stop {
     let way = format!("starts every agent without rv from now on ({variable})");
-    found("rv:without-rv", &way, None, part)
+    stop("rv/without-rv", &way, part)
 }
 
-fn hooks_off(part: &str) -> Found {
-    found("rv:hooks-off", "switches off the hooks that rv is asked through", None, part)
+fn hooks_off(part: &str) -> Stop {
+    stop("rv/hooks-off", "switches off the hooks that rv is asked through", part)
 }
 
-fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Found> {
+fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Stop> {
     if run.program() == "code" && run.args().iter().any(|w| w.text.starts_with("--add-mcp")) {
         return Some(changes(Holds::Servers, part));
     }
@@ -151,41 +151,24 @@ fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<F
         && let Some(option) = option()
     {
         let way = format!("starts an agent that rv cannot watch ({option})");
-        return Some(found("rv:without-rv", &way, None, part));
+        return Some(stop("rv/without-rv", &way, part));
     }
     if started.edits_settings() {
         return Some(changes(Holds::Servers, part));
     }
     let option = started.safety_off()?;
-    let way = Some(format!("leave out {option}"));
-    Some(found("core.mcp:agent-safety-off", "starts an agent with its own checks off", way, part))
+    let harm = "starts an agent with its own checks off";
+    let instead = Some(format!("leave out {option}"));
+    Some(Stop { instead, ..stop("agents/safety-off", harm, part) })
 }
 
-fn changes(holds: Holds, part: &str) -> Found {
+fn changes(holds: Holds, part: &str) -> Stop {
     match holds {
         Holds::HookLine => {
-            found("rv:hook-line", "changes the settings that make an agent ask rv", None, part)
+            stop("rv/hook-line", "changes the settings that make an agent ask rv", part)
         }
-        Holds::Servers => found(
-            "core.mcp:mcp-host-config",
-            "changes which programs an agent starts by itself",
-            None,
-            part,
-        ),
-    }
-}
-
-fn found(rule: &'static str, harm: &str, instead: Option<String>, part: &str) -> Found {
-    Found {
-        hit: Hit {
-            rule: RuleId::fixed(rule),
-            severity: Severity::High,
-            part: part.to_owned(),
-            let_go: None,
-        },
-        harm: harm.to_owned(),
-        instead,
-        instead_note: None,
-        yours_to_run: true,
+        Holds::Servers => {
+            stop("agents/change-settings", "changes which programs an agent starts by itself", part)
+        }
     }
 }

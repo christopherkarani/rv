@@ -1,18 +1,16 @@
 //! `rv protect`. Lane B.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
 use anstream::println;
-use rv_core::config::ALWAYS_ON;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Config, Error, Paths, Result};
-use rv_guard::packs::{self, Pack};
+use rv_packs::{PACKS, Pack, called};
 
 use super::setup::{Mark, row};
 use crate::{look, person};
 
-/// Turns rule packs on or off. The three that are always on stay on.
+/// Turns rule packs on or off. Those that are always on stay on.
 pub(super) fn show(names: &[String], off: bool, paths: &Paths) -> Result<ExitCode> {
     if names.is_empty() {
         if off {
@@ -23,9 +21,15 @@ pub(super) fn show(names: &[String], off: bool, paths: &Paths) -> Result<ExitCod
         }
         return list(paths);
     }
-    let mut chosen = Vec::new();
+    let mut chosen: Vec<&Pack> = Vec::new();
     for name in names {
-        chosen.extend(called(name)?);
+        let pack = called(name).ok_or_else(|| Error::NotFound {
+            what: format!("No rule pack called {name}."),
+            try_this: Some("rv2 protect"),
+        })?;
+        if !chosen.iter().any(|other| other.id == pack.id) {
+            chosen.push(pack);
+        }
     }
     // A damaged file has no packs in it that count, so a new one loses none.
     let mut config = match Config::load(&paths.config()) {
@@ -37,7 +41,8 @@ pub(super) fn show(names: &[String], off: bool, paths: &Paths) -> Result<ExitCod
 }
 
 fn turn_on(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitCode> {
-    let new: Vec<&&Pack> = chosen.iter().filter(|pack| !config.has_pack(pack.id)).collect();
+    let new: Vec<&&Pack> =
+        chosen.iter().filter(|pack| !pack.always_on && !config.packs.contains(pack.id)).collect();
     config.packs.extend(new.iter().map(|pack| pack.id.to_owned()));
     if !new.is_empty() {
         config.save(&paths.config())?;
@@ -53,10 +58,10 @@ fn turn_on(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitC
 }
 
 fn turn_off(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<ExitCode> {
-    if let Some(pack) = chosen.iter().find(|pack| ALWAYS_ON.contains(&pack.id)) {
+    if let Some(pack) = chosen.iter().find(|pack| pack.always_on) {
         return Err(Error::NotHere(format!("{} is always on.", pack.title)));
     }
-    let on: Vec<&&Pack> = chosen.iter().filter(|pack| config.has_pack(pack.id)).collect();
+    let on: Vec<&&Pack> = chosen.iter().filter(|pack| config.packs.contains(pack.id)).collect();
     if on.is_empty() {
         look::header("protect");
         chosen.iter().for_each(|pack| row(Mark::Off, pack.title, "was off already"));
@@ -76,48 +81,21 @@ fn turn_off(chosen: &[&Pack], config: &mut Config, paths: &Paths) -> Result<Exit
     Ok(ExitCode::SUCCESS)
 }
 
-/// The packs a name means: `cloud.aws`, `aws`, or `cloud` for all of them.
-fn called(name: &str) -> Result<Vec<&'static Pack>> {
-    let name = name.to_lowercase();
-    let is_whole = |pack: &&Pack| pack.id == name || pack.title.to_lowercase() == name;
-    if let Some(pack) = packs::all().iter().find(is_whole) {
-        return Ok(vec![pack]);
-    }
-    let parts = |pack: &&Pack| pack.id.split('.').any(|part| part == name);
-    let all: Vec<&Pack> = packs::all().iter().filter(parts).collect();
-    if all.is_empty() {
-        return Err(Error::NotFound {
-            what: format!("No rule pack called {name}."),
-            try_this: Some("rv2 protect"),
-        });
-    }
-    Ok(all)
-}
-
-/// What is on, and what else there is.
+/// What is on, and what else there is. Each word on the left can be typed
+/// after `rv protect`.
 fn list(paths: &Paths) -> Result<ExitCode> {
     let config = Config::load(&paths.config())?;
     look::header("protect");
-    row(Mark::On, "Always on", "deleting files, losing Git work, erasing disks, keys, rv itself");
-    let mut on = BTreeSet::new();
-    let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for pack in packs::all().iter().filter(|pack| !ALWAYS_ON.contains(&pack.id)) {
-        if config.has_pack(pack.id) {
-            on.insert(pack.title);
-        } else {
-            let (group, name) = pack.id.split_once('.').unwrap_or(("other", pack.id));
-            groups.entry(group).or_default().push(name);
-        }
-    }
-    for title in on {
-        row(Mark::On, title, "on");
-    }
+    row(Mark::On, "always on", "deleting folders, losing Git work, erasing disks, keys, rv itself");
+    let (on, off): (Vec<&Pack>, Vec<&Pack>) = PACKS
+        .iter()
+        .filter(|pack| !pack.always_on)
+        .partition(|pack| config.packs.contains(pack.id));
+    on.iter().for_each(|pack| row(Mark::On, pack.id, pack.title));
     println!();
-    // Each word but `other` can be typed after `rv protect`, so they stand here
-    // as they are typed.
-    for (group, names) in groups {
-        row(Mark::Off, group, &names.join(", "));
+    off.iter().for_each(|pack| row(Mark::Off, pack.id, pack.title));
+    if let Some(pack) = off.first() {
+        look::next("Turn one on:", &format!("{COMMAND_NAME} protect {}", pack.id));
     }
-    look::next("Turn one on:", &format!("{COMMAND_NAME} protect terraform"));
     Ok(ExitCode::SUCCESS)
 }

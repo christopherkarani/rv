@@ -15,7 +15,7 @@ fn a_harmful_command_is_stopped_and_logged() {
     assert_eq!(output.status.code(), Some(0));
     let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
-    assert_eq!(answer["hookSpecificOutput"]["ruleId"], "core.git:reset-hard");
+    assert_eq!(answer["hookSpecificOutput"]["ruleId"], "git/discard-changes");
     let card = answer["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
     assert!(card.contains("Only your user can run the original"), "{card}");
     assert!(card.contains("  Safer  git stash") && !card.contains("nothing brings"), "{card}");

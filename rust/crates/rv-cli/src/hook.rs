@@ -14,7 +14,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use jiff::Timestamp;
-use rv_core::{CallKind, Config, Host, Judgement, Paths, Severity, Stop, ToolCall, Verdict};
+use rv_core::{CallKind, Config, Host, Judgement, Paths, Stop, ToolCall, Verdict};
 use rv_guard::{Around, DEADLINE, judge_in_time};
 use rv_hooks::wiring::is_proof;
 use rv_hooks::{Codec, Reply, Request, codec};
@@ -148,7 +148,6 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
             what,
             stopped: judgement.stops(),
             stop,
-            rules: judgement.hits.iter().map(Into::into).collect(),
             unread: judgement.unread.clone(),
             kept,
             micros,
@@ -176,7 +175,7 @@ fn shown(text: &str) -> String {
 fn keep(call: &ToolCall, id: &str, shown: &str, paths: &Paths) -> Option<String> {
     let CallKind::Shell(text) = &call.kind else { return None };
     let start = call.cwd.as_deref()?;
-    let reading = rv_shell::read(text, &rv_shell::Limits::default());
+    let reading = rv_guard::read(text);
     let project = project(start);
     let known = Folders { start, home: paths.home(), project: project.as_deref() };
     let losses = losses(&reading, &known);
@@ -191,7 +190,6 @@ fn keep(call: &ToolCall, id: &str, shown: &str, paths: &Paths) -> Option<String>
 fn unreadable() -> Stop {
     Stop {
         rule: None,
-        severity: Severity::High,
         reason: "rv couldn't read this request, so nothing ran".to_owned(),
         instead: Some(format!("{} doctor", rv_core::paths::COMMAND_NAME)),
         instead_note: Some("finds and fixes it".to_owned()),

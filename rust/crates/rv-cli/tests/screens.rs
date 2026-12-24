@@ -61,7 +61,7 @@ fn the_log_shows_what_stands_out() {
         "◆ rv log\n\
          \n\
          ✕ ID0000  just now  Claude  git push --force origin main\n\
-         \u{20}                           Rewrites history on the remote\n\
+         \u{20}                           Overwrites commits on the remote that others may have built on\n\
          ↶ ID0000  just now  Claude  rm a.txt\n\
          \u{20} ID0000  just now  Claude  git status\n\
          \n\
@@ -96,7 +96,7 @@ fn why_explains_a_stop_and_a_run() {
          \u{20} echo hi && git reset --hard\n\
          \n\
          \u{20} Part    git reset --hard\n\
-         \u{20} Rule    core.git:reset-hard\n\
+         \u{20} Rule    git/discard-changes\n\
          \u{20} You     Meant it? Run it yourself, in your terminal\n\
          \u{20} Agent   Claude, just now\n\
          \u{20} Folder  ~/shop\n\

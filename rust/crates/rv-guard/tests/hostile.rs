@@ -5,21 +5,16 @@
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
-use std::path::PathBuf;
+mod common;
+
 use std::time::{Duration, Instant};
 
-use rv_core::{CallKind, Config, Host, Judgement, ToolCall};
-use rv_guard::{Around, judge_in_time, packs};
+use common::{around, call, every_pack};
+use rv_core::Judgement;
+use rv_guard::judge_in_time;
 
-fn ask(command: String) -> (Judgement, Duration) {
-    let around = Around {
-        config: Config { packs: packs::all().iter().map(|p| p.id.to_owned()).collect() },
-        home: PathBuf::from("/Users/ann"),
-        rv_root: PathBuf::from("/Users/ann/.rv2"),
-        project: None,
-    };
-    let call =
-        ToolCall { host: Host::Claude, session: None, cwd: None, kind: CallKind::Shell(command) };
+fn ask(command: &str) -> (Judgement, Duration) {
+    let (call, around) = (call(command), around(every_pack()));
     let start = Instant::now();
     let judgement = judge_in_time(&call, &around, rv_guard::DEADLINE);
     (judgement, start.elapsed())
@@ -64,11 +59,8 @@ fn padding_never_hides_a_harmful_command() {
         ("null bytes", format!("echo \0\0 ; {HARM}")),
     ];
     for (name, text) in shapes {
-        let (judgement, took) = ask(text);
-        println!(
-            "{name:<18} {took:>10.1?} {:?}",
-            judgement.hits.first().map(|h| h.rule.to_string())
-        );
+        let (judgement, took) = ask(&text);
+        println!("{name:<18} {took:>10.1?} {:?}", judgement.rules.first());
         assert!(judgement.stops(), "{name} ran");
         assert!(took < rv_guard::DEADLINE * 2, "{name} took {took:?}");
     }
@@ -80,7 +72,7 @@ fn a_long_ordinary_script_runs() {
     let script = (0..400)
         .map(|i| format!("mkdir -p out/{i} && cp src/{i}.txt out/{i}/ # copy {i}\n"))
         .collect::<String>();
-    let (judgement, took) = ask(script);
+    let (judgement, took) = ask(&script);
     println!("800 commands: {took:?}");
     assert!(!judgement.stops(), "{judgement:?}");
 }

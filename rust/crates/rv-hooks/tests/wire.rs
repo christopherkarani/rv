@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use rv_core::{CallKind, Host, RuleId, Severity, Stop, ToolCall};
+use rv_core::{CallKind, Host, RuleId, Stop, ToolCall};
 use rv_hooks::{Request, codec};
 use serde_json::{Value, json};
 
@@ -68,8 +68,7 @@ fn recorded_requests_are_read() {
 #[test]
 fn recorded_answers_are_given() {
     let stop = Stop {
-        rule: Some(RuleId::fixed("core.git:reset-hard")),
-        severity: Severity::Critical,
+        rule: Some(RuleId::fixed("git/discard-changes")),
         reason: "destroys uncommitted changes".into(),
         instead: None,
         instead_note: None,

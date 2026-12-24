@@ -24,8 +24,6 @@ rv-log = { path = "crates/rv-log" }
 rv-testkit = { path = "crates/rv-testkit" }
 
 brush-parser = { version = "=0.5.0", default-features = false }
-fancy-regex = "=0.22.0"
-regex-syntax = "0.8"
 memchr = "2.8"
 
 # The key-swap proxy. One TLS stack, one crypto library (aws-lc).

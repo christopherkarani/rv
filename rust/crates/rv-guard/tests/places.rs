@@ -1,9 +1,8 @@
-//! The 21 December stop list as a table: what stops, what runs.
+//! The stop list on a disk that is really there: what stops and what runs in
+//! a project, beside it and in the home folder.
 //!
-//! Carried over from the Swift rv's `LeanStopsTests`, `LeanCommandReadingTests`,
-//! `HostStopListTests` and `LeanCopyFirstTests`. Commands about key files,
-//! rv's own commands and agents started with their safety off are tested with
-//! those rules, not here.
+//! Commands about key files, rv's own commands and agents started with their
+//! safety off are tested with those rules, not here.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
@@ -12,7 +11,8 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use rv_core::{CallKind, Config, Host, Judgement, ToolCall};
-use rv_guard::{Around, judge};
+use rv_guard::{Around, judge_by};
+use rv_packs::Choices;
 
 /// A home with one project in it, on disk, outside the temporary folders.
 struct Place {
@@ -46,7 +46,7 @@ impl Place {
     fn ask(&self, command: &str, cwd: Option<&Path>) -> Judgement {
         let project = cwd.is_some_and(|c| c.starts_with(&self.project));
         let around = Around {
-            config: Config { packs: Default::default() },
+            config: Config::default(),
             home: self.home.clone(),
             rv_root: self.home.join(".rv2"),
             project: project.then(|| self.project.clone()),
@@ -57,7 +57,7 @@ impl Place {
             cwd: cwd.map(Path::to_owned),
             kind: CallKind::Shell(command.to_owned()),
         };
-        judge(&call, &around)
+        judge_by(&call, &around, Choices::default())
     }
 
     /// Commands that answer other than `stops`, with what they hit.
@@ -66,8 +66,7 @@ impl Place {
             .iter()
             .filter_map(|command| {
                 let judged = self.ask(command, Some(cwd));
-                let hits: Vec<_> = judged.hits.iter().map(|h| h.rule.to_string()).collect();
-                (judged.stops() != stops).then(|| format!("{command:?} {hits:?}"))
+                (judged.stops() != stops).then(|| format!("{command:?} {:?}", judged.rules))
             })
             .collect()
     }
@@ -197,23 +196,9 @@ fn pushes_that_send_more_than_one_branch_stop() {
 #[test]
 fn disk_commands_that_destroy_stop() {
     let place = Place::new("disks");
-    place.stop(&["dd if=/dev/zero of=/dev/sda", "(echo a; cp /dev/zero /dev/sda)"]);
-    let around = Around {
-        config: Config { packs: ["system.disk".to_owned()].into() },
-        home: place.home.clone(),
-        rv_root: place.home.join(".rv2"),
-        project: Some(place.project.clone()),
-    };
-    let stops = |command: &str| {
-        let call = ToolCall {
-            host: Host::Claude,
-            session: None,
-            cwd: Some(place.project.clone()),
-            kind: CallKind::Shell(command.to_owned()),
-        };
-        judge(&call, &around).stops()
-    };
-    for command in [
+    place.stop(&[
+        "dd if=/dev/zero of=/dev/sda",
+        "(echo a; cp /dev/zero /dev/sda)",
         "mkfs.ext4 /dev/sda1",
         "zfs destroy tank/data",
         "lvremove -f vg0/data",
@@ -222,10 +207,10 @@ fn disk_commands_that_destroy_stop() {
         "btrfs check --repair /dev/sdb1",
         "dmsetup remove_all",
         "mdadm --create /dev/md0 --level=1 --raid-devices=2 /dev/sdb /dev/sdc",
-    ] {
-        assert!(stops(command), "{command}");
-    }
-    assert!(!stops("losetup /dev/loop7 disk.img"));
+        "dd if=x of=/dev/$DISK",
+        "mkfs $DEV",
+    ]);
+    place.run(&["losetup /dev/loop7 disk.img", "dd if=/dev/zero of=disk.img count=1"]);
 }
 
 #[test]
@@ -282,6 +267,130 @@ fn downloads_run_as_code_stop() {
 }
 
 #[test]
+fn a_folder_outside_the_project_stays() {
+    let place = Place::new("outside");
+    place.stop(&[
+        "rm -rf ../other",
+        "rm -rf ../other/src",
+        "rm -rf ~/Downloads",
+        "rm -rf ~/work",
+        "rm -rf /opt/x",
+        "rm -rf build ../other",
+        "cd ../other && rm -rf src",
+        "find ../other -delete",
+        "find ../other -name '*.pyc' -delete",
+        "mv ../other /tmp",
+        "mv ~/Documents /tmp",
+        "cd ~ && mv Documents /tmp/rv-gone && rm -r Documents",
+        "npx rimraf ~/Downloads/x",
+    ]);
+    place.run(&[
+        "rm -rf build",
+        "rm -rf ../app/build",
+        "rm -rf ~/work/app/build",
+        "cd build && rm -rf *",
+        "mv src lib",
+        "mv ../other/a.txt .",
+        "rm ../other/a.txt",
+        "rm -f ~/Downloads/*.zip",
+        "find ../other -name '*.pyc' -exec rm {} +",
+    ]);
+}
+
+#[test]
+fn everything_here_stays() {
+    let place = Place::new("everything-here");
+    place.stop(&[
+        "rm -rf *",
+        "rm -rf ./",
+        "rm -rf ./*",
+        "rm -rf -- *",
+        "rm -rf * .*",
+        "rm -rf {*,.*}",
+        "rm -r --force \"$PWD\"",
+        "rm -rf \"$(pwd)\"/*",
+        "rm -f *",
+        "sudo rm -rf .",
+        "cd .. && rm -rf *",
+        "cd \"$X\"; rm -rf *",
+        "find . -exec rm -rf {} +",
+        "find . -delete",
+        "find -delete",
+        "find . -mindepth 1 -delete",
+        "find build . -delete",
+        "find * -delete",
+        "find . -name '*' -delete",
+        "find . -not -name .env -delete",
+        "rm -rf ./.git/",
+        "rm -rf .git/*",
+        "rm -rf \"$PWD/.git\" build",
+    ]);
+    place.run(&[
+        "rm -rf build/*",
+        "rm -rf *.o",
+        "rm -rf .cache",
+        "cd /tmp/x && rm -rf .",
+        "git rm -r --cached .",
+        "find . -name '*.pyc' -delete",
+        "find . -name '*.pyc' -exec rm {} +",
+        "find . -type f -mtime +30 -delete",
+        "find . -type d -empty -delete",
+        "find . -not -name a -name '*.log' -delete",
+        "find build -delete",
+        "find . -type f",
+        "rm -f .git/index.lock",
+        "rm -rf .github",
+        "cd /tmp/x && rm -rf .git",
+    ]);
+}
+
+#[test]
+fn a_folder_that_only_a_variable_knows_stays() {
+    let place = Place::new("unknown");
+    place.stop(&[
+        "rm -rf $X",
+        "rm -rf \"$X/\"",
+        "rm -rf ${X}/*",
+        "rm -r -f -- \"$X\"",
+        "rm -rf $X/..",
+        "rm -rf $X:h",
+        "ls | xargs -I{} rm -rf {}",
+    ]);
+    place.run(&[
+        "rm $X",
+        "rm -rf $X/y",
+        "rm -rf \"$X\"/*.log",
+        "rm -rf \"${X:?}\"",
+        "rm -rf \"${X:?}\"/*",
+        "X=build; rm -rf $X",
+        "X=$(mktemp -d); rm -rf \"$X\"",
+        "ls | xargs rm -f",
+    ]);
+}
+
+/// rv knows no folder there but the temporary ones.
+#[test]
+fn a_folder_on_another_computer_stays() {
+    let place = Place::new("elsewhere-too");
+    place.stop(&[
+        "ssh host 'rm -rf old'",
+        "ssh host 'rm -rf /srv/old'",
+        "docker run --rm alpine rm -rf .",
+        "docker compose exec app rm -rf dist",
+        "kubectl exec web -- rm -rf /data",
+        "docker exec app sh -c 'echo x > /etc/app.conf'",
+        "docker exec app mv /opt/x /tmp",
+    ]);
+    place.run(&[
+        "ssh host 'rm -r old'",
+        "ssh host 'rm notes.txt'",
+        "docker exec app rm -rf /tmp/x",
+        "ssh host 'echo x >> ~/.bashrc'",
+        "ssh host 'mv a b'",
+    ]);
+}
+
+#[test]
 fn deletes_elsewhere_in_home_run() {
     Place::new("elsewhere").run(&[
         "echo \"$( true; bash -c \"rm -r ~/rv-doc\"\n)\"",
@@ -296,7 +405,6 @@ fn deletes_elsewhere_in_home_run() {
         "cd ~/Documents && rm thesis.tex",
         "mkdir -p /tmp/rv-cd && cd ~ && rm -r Documents",
         "command cd ~ && echo hi > /tmp/rv-cd.txt && rm -r Documents",
-        "cd ~ && mv Documents /tmp/rv-gone && rm -r Documents",
         "echo hi > /tmp/rv-x; python3 -c 'import shutil;shutil.rmtree(\"/tmp/rv-nothing\")'",
         "mkdir -p /tmp/rv-y && node -e 'require(\"fs\").rmSync(\"/tmp/rv-nothing\",{recursive:true})'",
         "rm -rf src/old && python3 -c 'import shutil;shutil.rmtree(\"/tmp/rv-nothing\")'",
@@ -393,12 +501,12 @@ fn a_repository_inside_the_project_is_not_clutter() {
 #[test]
 fn a_repository_in_a_temporary_folder_runs() {
     let place = Place::new("temp-repo");
-    let other = std::env::temp_dir().join(format!("rv-cuts-{}", std::process::id()));
+    let other = std::env::temp_dir().join(format!("rv-places-{}", std::process::id()));
     fs::create_dir_all(other.join(".git")).unwrap();
     let command = format!("rm -rf {}", other.display());
     let judged = place.ask(&command, Some(&place.project));
     fs::remove_dir_all(&other).unwrap();
-    assert!(!judged.stops(), "{:?}", judged.hits);
+    assert!(!judged.stops(), "{:?}", judged.rules);
 }
 
 #[test]

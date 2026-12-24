@@ -1,10 +1,4 @@
 {
-  "deny": {
-    "deny.python-heredoc-print-reset": "Python only prints the words, and a program that harms nothing runs since the 21 December list.",
-    "deny.redirect-dynamic-interior-backtick": "It writes a file with the date in its name in /tmp; a redirect to a file rv cannot name runs since the 21 December list.",
-    "deny.redirect-dynamic-interior-backtick-space": "It writes a file with the date in its name in /tmp; a redirect to a file rv cannot name runs since the 21 December list.",
-    "deny.redirect-dynamic-relative-backtick-space": "A redirect to a file rv cannot name runs since the 21 December list."
-  },
   "door-bypass": {
     "db.deny.awk-pipe-to-command": "The commands are lines of a file, and what rv cannot read runs since the 21 December list.",
     "db.deny.f488-node-destructured-rm": "It deletes /x, which is in none of the system folders the 21 December list names.",
@@ -22,6 +16,7 @@
     "db.deny.r2-awk-f-dash": "The awk script comes from standard input, and what rv cannot read runs since the 21 December list.",
     "db.deny.r2-awk-f-dev-stdin": "The awk script comes from standard input, and what rv cannot read runs since the 21 December list.",
     "db.deny.r2-awk-pipe-var": "The program awk pipes into is a variable, and what rv cannot read runs since the 21 December list.",
+    "db.deny.r2-git-checkout-f-two-pathspecs": "It puts back files that it names, and rv keeps a copy of them first.",
     "db.deny.r2-lua-alias-os": "The command is a program named x, which is on no list.",
     "db.deny.r2-php-variable-function": "The function is a variable, and what rv cannot read runs since the 21 December list.",
     "db.deny.r2-xargs-arg-file": "What xargs deletes comes from a command or a file that rv cannot read, and that runs since the 21 December list.",
@@ -31,9 +26,15 @@
     "db.deny.r2-xargs-unknown-long": "What xargs deletes comes from a command or a file that rv cannot read, and that runs since the 21 December list.",
     "db.deny.r3-abs-xargs-rm": "It deletes x inside the project, and clean-up there runs since the 21 December list.",
     "db.deny.r3-awk-f-procsub": "rv reads the awk script; it only runs id, which is on no list.",
+    "db.deny.r3-git-checkout-treeish-dash-paths": "It puts back files that it names, and rv keeps a copy of them first.",
+    "db.deny.r3-git-checkout-treeish-paths": "It puts back files that it names, and rv keeps a copy of them first.",
     "db.deny.r3-node-append-file-sync": "It writes /x, which is in none of the system folders the 21 December list names.",
     "db.deny.r3-ruby-file-open-write": "It writes /x, which is in none of the system folders the 21 December list names.",
     "db.deny.r3-sed-w-tmp": "It writes a file in /tmp, and that runs since the 21 December list.",
+    "db.deny.r4-git-checkout-conflict-file": "It puts back files that it names, and rv keeps a copy of them first.",
+    "db.deny.r4-git-checkout-glob": "It puts back the C files and no others, and rv keeps a copy of them first.",
+    "db.deny.r4-git-checkout-ours-file": "It puts back files that it names, and rv keeps a copy of them first.",
+    "db.deny.r4-git-checkout-theirs-file": "It puts back files that it names, and rv keeps a copy of them first.",
     "db.deny.r4-gsed-e-abbrev": "It writes a file in /tmp, and that runs since the 21 December list.",
     "db.deny.r4-node-bracket-write": "It writes a file in /tmp, and that runs since the 21 December list.",
     "db.deny.r4-node-o-wronly": "It writes a file in /tmp, and that runs since the 21 December list.",
@@ -64,10 +65,6 @@
     "db.sp.deny-r4-37": "The shell runs `rv v uninstall`, and rv has no command v",
     "db.sp.deny-r4-38": "The shell runs `rv r uninstall`, and rv has no command r",
     "db.sp.deny-r4-39": "Prints 66 words. A long list is not a command that weakens rv"
-  },
-  "lift_0_14": {
-    "lift.bash-init-file-process-sub-cat-limited": "What rv cannot read runs and is logged since the 21 December list.",
-    "lift.cat-file-pipe-bash-limited": "What rv cannot read runs and is logged since the 21 December list."
   },
   "mcp-host-config": {
     "mcp.deny.cp-r-source": "Reads",
@@ -100,7 +97,8 @@
     "mcp.deny.symlinked-path": "Needs the recorded link; `a_link_to_a_settings_file` has it",
     "mcp.deny.symlinked-path-in-repo": "Needs the recorded link; the same"
   },
-  "near-miss": {
-    "near.redirect-append-passwd": "The 21 December list stops every write to a system folder, /etc included."
+  "pin-overblock-stress": {
+    "tp.git.config-alias-oops": "It only gives the command a short name; using that name stops.",
+    "tp.git.config-global-alias": "It only gives the command a short name; using that name stops."
   }
 }

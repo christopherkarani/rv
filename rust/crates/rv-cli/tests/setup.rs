@@ -130,21 +130,27 @@ fn protect_turns_packs_on_and_only_a_person_turns_them_off() {
     let rv = Installed::with(&[]);
     let stops = |rv: &Installed| rv.rv(&["test", "terraform destroy"]).0 == Some(1);
     assert!(!stops(&rv));
-    let (code, text) = rv.rv(&["protect", "terraform", "aws"]);
+    // A name from an older or a newer rv.
+    fs::write(rv.at(".rv2/config.json"), r#"{"packs":["of.old"]}"#).unwrap();
+    assert!(!stops(&rv));
+    let (code, text) = rv.rv(&["protect", "tofu", "Amazon"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("● Terraform") && text.contains("● AWS CLI"), "{text}");
+    assert!(text.contains("● Terraform and OpenTofu is on"), "{text}");
+    assert!(text.contains("● Amazon Web Services is on"), "{text}");
     assert!(stops(&rv));
     let (code, text) = rv.rv(&["protect"]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("● Always on") && text.contains("● Terraform"), "{text}");
-    assert!(text.contains("○ cloud         azure, gcp"), "{text}");
+    assert!(text.contains("● always on") && text.contains("● terraform"), "{text}");
+    assert!(text.contains("○ google        Google Cloud"), "{text}");
+    let (_, text) = rv.rv(&["doctor"]);
+    assert!(text.contains("● Also stops    terraform, aws\n"), "{text}");
 
     let (code, text) = rv.rv(&["protect", "--off", "terraform"]);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("Only a person can do this"), "{text}");
     assert!(stops(&rv));
-    let (code, text) = rv.rv(&["protect", "--off", "core.git"]);
-    assert_eq!((code, text.contains("always on")), (Some(1), true), "{text}");
+    let (code, text) = rv.rv(&["protect", "--off", "git"]);
+    assert_eq!((code, text.contains("Git is always on")), (Some(1), true), "{text}");
     let (code, text) = rv.rv(&["protect", "teraform"]);
     assert_eq!((code, text.contains("No rule pack called teraform.")), (Some(2), true), "{text}");
     assert_eq!(rv.rv(&["protect", "--off"]).0, Some(64));

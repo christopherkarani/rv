@@ -3,8 +3,9 @@
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
-use rv_core::{Host, RuleId, Severity, Stop};
+use rv_core::{Host, RuleId, Stop};
 use rv_hooks::codec;
+use serde_json::Value;
 
 /// The cards were recorded for this first name.
 const PERSON: Option<&str> = Some("Chris");
@@ -42,17 +43,28 @@ fn recorded(text: &str) -> Vec<Recorded> {
 
 fn same(host: Host, stop: &Stop, recorded: &Recorded) {
     let reply = codec(host).stop(stop, PERSON);
-    let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
     let name = format!("{host}: {}", recorded.name);
-    assert_eq!(parse(&reply.stdout), parse(&recorded.stdout), "{name}");
+    assert_eq!(but_for_the_rule(&reply.stdout), but_for_the_rule(&recorded.stdout), "{name}");
     assert_eq!(reply.stderr, recorded.stderr, "{name}");
     assert_eq!(reply.exit, recorded.exit, "{name}");
+}
+
+/// The recordings name the rules of the rv they were made with.
+fn but_for_the_rule(answer: &str) -> Value {
+    let mut answer: Value = serde_json::from_str(answer).unwrap();
+    answer.as_object_mut().unwrap().remove("rule");
+    if let Some(decision) = answer.pointer_mut("/hookSpecificOutput") {
+        decision
+            .as_object_mut()
+            .unwrap()
+            .retain(|name, _| !["ruleId", "packId", "severity"].contains(&name.as_str()));
+    }
+    answer
 }
 
 fn stop(rule: Option<&'static str>, reason: &str, excerpt: &str) -> Stop {
     Stop {
         rule: rule.map(RuleId::fixed),
-        severity: Severity::Critical,
         reason: reason.to_owned(),
         instead: None,
         instead_note: None,
@@ -65,7 +77,7 @@ fn reset_hard(excerpt: &str) -> Stop {
     Stop {
         instead: Some("git stash".to_owned()),
         instead_note: Some("sets them aside; git stash pop brings them back".to_owned()),
-        ..stop(Some("core.git:reset-hard"), "throws away changes you haven't committed", excerpt)
+        ..stop(Some("git/discard-changes"), "throws away changes you haven't committed", excerpt)
     }
 }
 
@@ -75,7 +87,7 @@ fn shapes(name: &str) -> Stop {
         "reset-hard, ask tier" => reset_hard("git reset --hard origin/main"),
         "rm -rf home, who_acts" => Stop {
             yours_to_run: false,
-            ..stop(Some("core.filesystem:rm-rf-root-home"), "deletes your home folder", "rm -rf ~")
+            ..stop(Some("places/delete-home"), "deletes your home folder", "rm -rf ~")
         },
         "unresolved invocation" => {
             stop(None, "rv couldn't tell what program this runs", "$TOOL --apply")
@@ -126,7 +138,7 @@ fn self_protection_cards_are_the_recorded_ones() {
             let instead = (one.name == "rv secrets set STRIPE_KEY")
                 .then(|| "rv secrets set --help".to_owned());
             let reason = "agents can't change rv's settings";
-            let stop = Stop { instead, ..stop(Some("rv:weakens"), reason, &one.name) };
+            let stop = Stop { instead, ..stop(Some("rv/weakens"), reason, &one.name) };
             same(host, &stop, one);
         }
     }

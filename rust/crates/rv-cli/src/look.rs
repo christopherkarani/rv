@@ -82,7 +82,7 @@ pub(crate) fn point(text: &str) {
     println!("  {text}");
 }
 
-/// `  Rule    core.git:reset-hard`
+/// `  Rule    git/discard-changes`
 pub(crate) fn row(label: &str, text: &str) {
     println!("  {GREY}{label:<8}{GREY:#}{text}");
 }

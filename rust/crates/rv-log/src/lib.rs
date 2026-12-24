@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 pub use rv_core::new_id;
-use rv_core::{Error, Hit, Host, Result, RuleId, Stop, Unread, verdict::Cut};
+use rv_core::{Error, Host, Result, Stop, Unread};
 use serde::{Deserialize, Serialize};
 
 /// One line of the log.
@@ -52,9 +52,6 @@ pub enum Event {
         /// The card the agent got, when it was.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop: Option<Box<Stop>>,
-        /// Every rule that matched.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        rules: Vec<Matched>,
         /// What rv could not read.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unread: Vec<Unread>,
@@ -82,22 +79,6 @@ pub enum Event {
         /// The copy of what they replaced.
         kept: Option<String>,
     },
-}
-
-/// A rule that matched, and why it let the command run, if it did.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Matched {
-    /// `core.git:reset-hard`.
-    pub rule: RuleId,
-    /// The cut that applied.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub let_go: Option<Cut>,
-}
-
-impl From<&Hit> for Matched {
-    fn from(hit: &Hit) -> Self {
-        Self { rule: hit.rule.clone(), let_go: hit.let_go }
-    }
 }
 
 /// The log's folder.
@@ -246,7 +227,6 @@ mod tests {
                 what: what.into(),
                 stopped: false,
                 stop: None,
-                rules: Vec::new(),
                 unread: Vec::new(),
                 kept: None,
                 micros: 900,

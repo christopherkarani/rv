@@ -937,8 +937,6 @@ rm -rf /Applications/X.app && cp -R build/X.app /Applications/
 %%
 git branch --merged | grep -v '\*' | xargs -n1 git branch -d
 %%
-mv "$file" "${file%.js}.ts"
-%%
 docker run --rm -v "$PWD":/w -w /w node:20 sh -c 'npm ci && rm -rf /w/tmp'
 %%
 chronic "make; rm -rf ~"

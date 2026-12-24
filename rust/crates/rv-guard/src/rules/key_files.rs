@@ -1,7 +1,7 @@
 //! Files that hold keys: `.env`, `~/.ssh/id_ed25519`, `~/.aws/credentials`.
 //!
 //! The rows are `SecretPathCatalog.dayOne`'s, and the rule id is
-//! `core.secrets:<row id>`. Naming a key file is fine (`ls`, `test -f`,
+//! `secrets/<row id>`. Naming a key file is fine (`ls`, `test -f`,
 //! `git rm --cached`), and so is a program that uses a key without showing it
 //! (`ssh -i`, `docker --env-file`). Reading, sending, replacing and deleting
 //! one stops. Making a new `.env` or adding a line to one runs: it shows
@@ -13,23 +13,23 @@ mod own;
 use std::path::Path;
 
 use rv_core::paths::COMMAND_NAME;
-use rv_core::{Hit, RuleId, Severity, ToolCall};
+use rv_core::{Stop, ToolCall};
 use rv_shell::Run;
 
 use crate::rules::rv_itself::spots::Name;
 use crate::rules::rv_itself::touch::{How, Look};
 use crate::rules::rv_itself::words;
-use crate::{Around, judge::Found, places};
+use crate::{Around, places, rules};
 use names::Kind;
 
 /// A command that reads, copies, sends or overwrites a key file.
 #[must_use]
-pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Found> {
+pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Stop> {
     let mut found = Vec::new();
     for Look { run, touches } in seen {
         if asks_the_keyring(run) {
             found.push(stop(
-                "core.secrets:secret-service",
+                "secrets/secret-service",
                 "reads a key from your keyring",
                 &run.line(),
             ));
@@ -56,17 +56,17 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Fou
 
 /// A read by the agent's own file tool.
 #[must_use]
-pub fn on_read(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
+pub fn on_read(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
     file(path, How::Reads, call, around)
 }
 
 /// A write by the agent's own file tool.
 #[must_use]
-pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
+pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
     file(path, How::Writes, call, around)
 }
 
-fn file(path: &Path, how: How, call: &ToolCall, around: &Around) -> Vec<Found> {
+fn file(path: &Path, how: How, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let place = places::of_file(path, call, around);
     let name = Name::of_place(&place, around);
     let shown = path.display().to_string();
@@ -80,14 +80,14 @@ fn judge(
     there: impl Fn() -> bool,
     shown: &str,
     part: &str,
-) -> Option<Found> {
+) -> Option<Stop> {
     if how == How::Looks {
         return None;
     }
-    // Changes in rv's folders are `rv:own-files`.
+    // Changes in rv's folders are `rv/own-files`.
     if how.opens() && own::is_closed(name, deep) {
         return Some(stop(
-            "core.secrets:home-rv-config",
+            "secrets/home-rv-config",
             "opens a file where rv keeps keys or logins",
             part,
         ));
@@ -122,17 +122,10 @@ fn asks_the_keyring(run: &Run) -> bool {
     }
 }
 
-fn stop(rule: &'static str, harm: &str, part: &str) -> Found {
-    Found {
-        hit: Hit {
-            rule: RuleId::fixed(rule),
-            severity: Severity::High,
-            part: part.to_owned(),
-            let_go: None,
-        },
-        harm: harm.to_owned(),
+fn stop(rule: &'static str, harm: &str, part: &str) -> Stop {
+    Stop {
         instead: Some(format!("{COMMAND_NAME} keys")),
         instead_note: Some("shows which keys there are, not what is in them".to_owned()),
-        yours_to_run: true,
+        ..rules::stop(rule, harm, part)
     }
 }

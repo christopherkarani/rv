@@ -25,7 +25,6 @@ pub(super) fn stop(host: Host, stop: &Stop, person: Option<&str>) -> Reply {
             if let (Some(rule), Some(fields)) = (pack_rule(stop), decision.as_object_mut()) {
                 fields.insert("ruleId".into(), json!(rule.as_str()));
                 fields.insert("packId".into(), json!(rule.pack()));
-                fields.insert("severity".into(), json!(stop.severity));
             }
             say(
                 &json!({
@@ -74,7 +73,7 @@ fn denied(text: &str, stop: &Stop) -> Value {
     let mut answer = json!({ "decision": "deny", "reason": text });
     if let Some(fields) = answer.as_object_mut() {
         if let Some(rule) = pack_rule(stop) {
-            fields.insert("rule".into(), json!(rule.as_str().replacen(':', "/", 1)));
+            fields.insert("rule".into(), json!(rule.as_str()));
         }
         fields.insert("next".into(), json!(card::next(stop)));
     }

@@ -22,8 +22,31 @@ git push origin :x
 git push --prune
 rm -rf .
 rm -rf *
+rm -rf ../other
+rm -rf ~/work/other
+rm -rf ~/Downloads
+rm -rf ~/Library/Caches
+rm -rf ~/.cache
+rm -rf ~/.cargo
+rm -rf ~
+rm -rf /
+rm -rf /*
+rm -rf /etc
+rm -rf /tmp
+rm -rf /opt/x
+rm -rf $X
+rm -rf "$X/"
 rm -rf .git
+sudo rm -rf /var/log
 find . -delete
+find / -delete
+mv ~/Documents /tmp
+chmod -R 777 /
+chown -R me /usr
+chown -R me ~
+echo x > /etc/hosts
+echo x > ~/.zshrc
+echo x >> ~/.zshrc
 dd if=/dev/zero of=/dev/disk2
 mkfs.ext4 /dev/sdb1
 diskutil eraseDisk APFS X disk2
@@ -52,5 +75,3 @@ cp x.img /dev/rdisk2
 sfdisk /dev/sda < x
 nvme format /dev/nvme0n1
 hdparm --security-erase x /dev/sda
-rm -rf $X
-rm -rf "$X/"

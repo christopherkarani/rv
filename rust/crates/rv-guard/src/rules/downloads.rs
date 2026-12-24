@@ -3,10 +3,10 @@
 //!
 //! Saving it to a file, or giving it to a program that only reads it, runs.
 
-use rv_core::{Hit, RuleId, Severity};
+use rv_core::Stop;
 use rv_shell::{Joint, Run};
 
-use crate::judge::Found;
+use super::stop;
 
 const DOWNLOADS: [&str; 3] = ["curl", "wget", "aria2c"];
 
@@ -16,24 +16,17 @@ const RUNS_ITS_INPUT: [&str; 12] = [
 ];
 
 /// Every command whose program text is a download.
-pub(crate) fn on_runs(runs: &[Run]) -> Vec<Found> {
+pub(crate) fn on_runs(runs: &[Run]) -> Vec<Stop> {
     let found = runs.iter().enumerate().filter(|(at, run)| {
         let before = runs.get(..*at).unwrap_or(&[]);
         reads_program_from_input(run) && downloads_into(before, run)
             || takes_program_from_words(run) && downloads_inside(before, run)
     });
+    let harm = "runs a download that nobody has looked at";
     found
-        .map(|(_, run)| Found {
-            hit: Hit {
-                rule: RuleId::fixed("rv.downloads:run-unseen"),
-                severity: Severity::High,
-                part: run.line(),
-                let_go: None,
-            },
-            harm: "runs a download that nobody has looked at".to_owned(),
+        .map(|(_, run)| Stop {
             instead: Some("save it, read it, then run it: curl -o install.sh …".to_owned()),
-            instead_note: None,
-            yours_to_run: true,
+            ..stop("downloads/run-unseen", harm, &run.line())
         })
         .take(1)
         .collect()

@@ -27,6 +27,7 @@ rv-guard.workspace = true
 rv-hooks.workspace = true
 rv-keys.workspace = true
 rv-log.workspace = true
+rv-packs.workspace = true
 rv-shell.workspace = true
 rv-undo.workspace = true
 rustix.workspace = true

@@ -26,8 +26,8 @@ fn shape(stop: &Stop) -> Shape<'_> {
         (Some(fix), Some(note)) if rule.is_none() && fix.ends_with(" doctor") => {
             Shape::Trouble { fix, note }
         }
-        (Some(_), _) if rule == Some("rv:weakens") => Shape::OnRv { command: &stop.excerpt },
-        (None, _) if rule == Some("rv:weakens") => Shape::OnRvHidden,
+        (Some(_), _) if rule == Some("rv/weakens") => Shape::OnRv { command: &stop.excerpt },
+        (None, _) if rule == Some("rv/weakens") => Shape::OnRvHidden,
         _ if !stop.yours_to_run => Shape::Nobody,
         _ => Shape::Ordinary,
     }
@@ -114,7 +114,7 @@ pub fn for_agent(stop: &Stop, person: Option<&str>) -> String {
 
 /// Whether a folder was meant, so that naming one is the way out.
 fn deletes(stop: &Stop) -> bool {
-    stop.rule.as_ref().is_some_and(|rule| rule.pack() == "core.filesystem")
+    stop.rule.as_ref().is_some_and(|rule| rule.pack() == "places")
 }
 
 fn opening(stop: &Stop) -> Vec<String> {

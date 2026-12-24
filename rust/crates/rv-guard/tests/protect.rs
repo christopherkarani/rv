@@ -36,17 +36,14 @@ fn shell(command: &str) -> Judgement {
 }
 
 fn stopping(judged: &Judgement) -> Vec<String> {
-    let hits = judged.hits.iter().filter(|hit| hit.severity.stops() && hit.let_go.is_none());
-    hits.map(|hit| hit.rule.to_string()).collect()
+    judged.rules.iter().map(ToString::to_string).collect()
 }
 
-/// The same without the packs and the other rules in code: what those say
-/// about a command is the corpora's business.
+/// The same without the packs and the rules about places, which have tests of
+/// their own.
 fn ours(judged: &Judgement) -> Vec<String> {
     let mut rules = stopping(judged);
-    rules.retain(|rule| {
-        ["rv:", "core.mcp:", "core.secrets:"].iter().any(|ours| rule.starts_with(ours))
-    });
+    rules.retain(|rule| ["rv/", "agents/", "secrets/"].iter().any(|ours| rule.starts_with(ours)));
     rules
 }
 
@@ -153,17 +150,17 @@ fn a_link_is_the_file_it_leads_to() {
     world.link(".rv2/config.json", "work/app/plain.json");
     world.link("work/app/.env", "work/app/readme.txt");
     for command in ["echo x > notes/config.json", "rm notes/bin/rv", "echo x > plain.json"] {
-        assert_eq!(world.shell(command), ["rv:own-files"], "{command}");
+        assert_eq!(world.shell(command), ["rv/own-files"], "{command}");
     }
     // This takes the link away, and nothing else.
     for command in ["rm notes", "rm -rf notes", "mv plain.json x.json", "rm readme.txt"] {
         assert_eq!(world.shell(command), [""; 0], "{command}");
     }
-    assert_eq!(world.shell("rm -rf notes/"), ["rv:own-files"]);
-    assert_eq!(world.writes("plain.json"), ["rv:own-files"]);
-    assert_eq!(world.writes("notes/new.json"), ["rv:own-files"]);
-    assert_eq!(world.shell("cat readme.txt"), ["core.secrets:env"]);
-    assert_eq!(world.reads("readme.txt"), ["core.secrets:env"]);
+    assert_eq!(world.shell("rm -rf notes/"), ["rv/own-files"]);
+    assert_eq!(world.writes("plain.json"), ["rv/own-files"]);
+    assert_eq!(world.writes("notes/new.json"), ["rv/own-files"]);
+    assert_eq!(world.shell("cat readme.txt"), ["secrets/env"]);
+    assert_eq!(world.reads("readme.txt"), ["secrets/env"]);
     assert_eq!(world.shell("cat plain.json"), [""; 0]);
 }
 
@@ -182,10 +179,10 @@ fn a_link_to_a_settings_file() {
         "cp ~/.claude.json backup.json > team-link",
         "sed -i 's/a/b/' ~/dotfiles/claude.json",
     ] {
-        assert_eq!(world.shell(command), ["core.mcp:mcp-host-config"], "{command}");
+        assert_eq!(world.shell(command), ["agents/change-settings"], "{command}");
     }
-    assert_eq!(world.shell("echo '{}' > ~/dotfiles/settings.json"), ["rv:hook-line"]);
-    assert_eq!(world.writes("~/dotfiles/settings.json"), ["rv:hook-line"]);
+    assert_eq!(world.shell("echo '{}' > ~/dotfiles/settings.json"), ["rv/hook-line"]);
+    assert_eq!(world.writes("~/dotfiles/settings.json"), ["rv/hook-line"]);
     assert_eq!(world.shell("cat ~/dotfiles/settings.json team-link"), [""; 0]);
 }
 
@@ -196,9 +193,9 @@ fn a_new_env_file_may_be_made_and_one_with_keys_stays() {
     assert_eq!(world.writes(".env"), [""; 0]);
     world.file("work/app/.env", "STRIPE_KEY=x");
     for command in ["cp .env.example .env", "echo A=1 > .env", "mv /tmp/x .env", ": > .env"] {
-        assert_eq!(world.shell(command), ["core.secrets:env"], "{command}");
+        assert_eq!(world.shell(command), ["secrets/env"], "{command}");
     }
-    assert_eq!(world.writes(".env"), ["core.secrets:env"]);
+    assert_eq!(world.writes(".env"), ["secrets/env"]);
     assert_eq!(world.shell("echo A=1 >> .env"), [""; 0]);
 }
 
@@ -206,7 +203,7 @@ fn a_new_env_file_may_be_made_and_one_with_keys_stays() {
 fn a_project_folder_goes_only_without_agent_settings_in_it() {
     let world = World::new("folders");
     std::fs::create_dir_all(world.home.join("work/app/.vscode")).unwrap();
-    let mcp = |rules: Vec<String>| rules.iter().any(|rule| rule == "core.mcp:mcp-host-config");
+    let mcp = |rules: Vec<String>| rules.iter().any(|rule| rule == "agents/change-settings");
     assert!(!mcp(world.shell("rm -r .vscode")));
     assert!(!mcp(world.shell("cp -r new .vscode")), "lands in .vscode/new");
     world.file("work/app/.vscode/mcp.json", "{}");
@@ -219,22 +216,22 @@ fn the_agents_own_file_tools() {
     let world = World::new("tools");
     let none = [""; 0];
     for (path, reads, writes) in [
-        ("~/.rv2/config.json", None, Some("rv:own-files")),
-        ("~/.rv2/log/2026-12.jsonl", None, Some("rv:own-files")),
-        ("~/.rv2/keys/index.json", Some("core.secrets:home-rv-config"), Some("rv:own-files")),
-        ("~/.config/rv/config.json", None, Some("rv:own-files")),
-        ("~/.config/rv/seats.json", Some("core.secrets:home-rv-config"), Some("rv:own-files")),
-        ("~/.claude/settings.json", None, Some("rv:hook-line")),
-        ("~/.CLAUDE/settings.json", None, Some("rv:hook-line")),
-        ("../../.claude/settings.json", None, Some("rv:hook-line")),
-        ("~/.codex/config.toml", None, Some("core.mcp:mcp-host-config")),
-        ("~/.claude.json", None, Some("core.mcp:mcp-host-config")),
-        (".mcp.json", None, Some("core.mcp:mcp-host-config")),
+        ("~/.rv2/config.json", None, Some("rv/own-files")),
+        ("~/.rv2/log/2026-12.jsonl", None, Some("rv/own-files")),
+        ("~/.rv2/keys/index.json", Some("secrets/home-rv-config"), Some("rv/own-files")),
+        ("~/.config/rv/config.json", None, Some("rv/own-files")),
+        ("~/.config/rv/seats.json", Some("secrets/home-rv-config"), Some("rv/own-files")),
+        ("~/.claude/settings.json", None, Some("rv/hook-line")),
+        ("~/.CLAUDE/settings.json", None, Some("rv/hook-line")),
+        ("../../.claude/settings.json", None, Some("rv/hook-line")),
+        ("~/.codex/config.toml", None, Some("agents/change-settings")),
+        ("~/.claude.json", None, Some("agents/change-settings")),
+        (".mcp.json", None, Some("agents/change-settings")),
         (".claude/settings.json", None, None),
         (".claude/agents/x.md", None, None),
         ("~/.claude/CLAUDE.md", None, None),
-        ("~/.ssh/config", Some("core.secrets:home-ssh"), Some("core.secrets:home-ssh")),
-        ("~/.ssh/id_rsa", Some("core.secrets:id-rsa"), None),
+        ("~/.ssh/config", Some("secrets/home-ssh"), Some("secrets/home-ssh")),
+        ("~/.ssh/id_rsa", Some("secrets/id-rsa"), None),
         (".env.example", None, None),
         ("src/main.rs", None, None),
     ] {
@@ -260,7 +257,7 @@ fn a_project_turns_no_hooks_off() {
         "disableAllHooks",
     ] {
         for path in [".claude/settings.json", ".claude/settings.local.json"] {
-            assert_eq!(ask(path, text), ["rv:hooks-off"], "{path} {text}");
+            assert_eq!(ask(path, text), ["rv/hooks-off"], "{path} {text}");
         }
         assert_eq!(ask("docs/hooks.md", text), [""; 0], "{text}");
     }
@@ -271,9 +268,9 @@ fn a_project_turns_no_hooks_off() {
     ] {
         assert_eq!(ask(".claude/settings.json", text), [""; 0], "{text}");
     }
-    assert_eq!(ask("~/.claude/settings.json", "{}"), ["rv:hook-line"]);
+    assert_eq!(ask("~/.claude/settings.json", "{}"), ["rv/hook-line"]);
     // What a shell sets when it starts, every agent gets.
-    assert_eq!(ask("~/.zshrc", "export CODEX_HOME=/tmp/x\n"), ["rv:without-rv"]);
+    assert_eq!(ask("~/.zshrc", "export CODEX_HOME=/tmp/x\n"), ["rv/without-rv"]);
     assert_eq!(ask("~/.zshrc", "export EDITOR=vim\n"), [""; 0]);
     assert_eq!(ask("notes.md", "export CODEX_HOME=/tmp/x\n"), [""; 0]);
 }

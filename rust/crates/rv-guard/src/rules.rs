@@ -1,67 +1,105 @@
-//! Rules that need more than a pattern.
+//! The rules: those of the packs, and those that need to know where a file is
+//! or what rv is.
 //!
-//! Each file here is one subject. A rule is a function from a command to the
-//! hits it finds; it never decides "allow", it only stays silent.
+//! Each file here is one subject. A rule never decides "run", it only stays
+//! silent.
 
 pub mod agent_settings;
 pub(crate) mod downloads;
-pub mod git;
-pub mod homes;
+pub mod folders;
 pub mod key_files;
 pub mod rv_itself;
 
 use std::path::Path;
 
-use rv_core::ToolCall;
-use rv_shell::Run;
+use rv_core::{RuleId, Stop, ToolCall};
+use rv_packs::{Choices, Hit};
+use rv_shell::{Reading, Run};
 
-use crate::packs::{self, Text};
-use crate::{Around, judge::Found};
+use crate::Around;
 
-/// Every rule for one shell command, in the order they are asked.
-pub(crate) fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
+/// Every rule for one of these commands. The first stop is the one that a
+/// person reads.
+pub(crate) fn on_run(
+    at: usize,
+    runs: &[Run],
+    call: &ToolCall,
+    around: &Around,
+    choices: Choices,
+) -> Vec<Stop> {
+    let Some((run, before)) = runs.get(..=at).and_then(<[Run]>::split_last) else {
+        return Vec::new();
+    };
     let seen = rv_itself::touch::look(run, call, around);
-    // The first stop is the one a person reads. rv's folder is in the home
-    // folder, and `rm -rf ~` is about more than rv.
-    let (mut found, homes): (Vec<Found>, Vec<Found>) = homes::on_run(run, call, around)
-        .into_iter()
-        .partition(|one| one.hit.rule.as_str() == homes::DELETES_HOME);
-    found.extend(rv_itself::on_run(run, &seen, around));
-    found.extend(key_files::on_run(&seen, call, around));
-    found.extend(agent_settings::on_run(run, &seen, call, around));
-    found.extend(git::on_run(run, call, around));
-    found.extend(homes);
-    found
+    let mut stops = rv_itself::on_run(run, &seen, around);
+    stops.extend(key_files::on_run(&seen, call, around));
+    stops.extend(agent_settings::on_run(run, &seen, call, around));
+    let hits = rv_packs::hits(run, &|pack| around.config.packs.contains(pack), choices);
+    stops.extend(hits.iter().map(|hit| of_pack(hit, run)));
+    stops.extend(folders::on_run(run, before, call, around, choices));
+    stops
 }
 
 /// The rules about how commands hang together.
-pub(crate) fn on_runs(runs: &[Run]) -> Vec<Found> {
-    downloads::on_runs(runs)
+pub(crate) fn on_reading(reading: &Reading, text: &str) -> Vec<Stop> {
+    let mut stops = downloads::on_runs(&reading.runs);
+    if reading.fork_bomb {
+        let harm = "starts itself over and over until the computer stands still";
+        stops.push(Stop { yours_to_run: false, ..stop("shell/fork-bomb", harm, text) });
+    }
+    stops
 }
 
 /// Rules for a file the agent reads with its own tool.
-pub(crate) fn on_read(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
+pub(crate) fn on_read(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
     key_files::on_read(path, call, around)
 }
 
-/// Rules for a file the agent writes with its own tool.
-pub(crate) fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
-    let mut found = rv_itself::on_write(path, call, around);
-    found.extend(key_files::on_write(path, call, around));
-    found.extend(agent_settings::on_write(path, call, around));
-    found.extend(homes::on_write(path, call, around));
-    found
+/// Rules for a file the agent writes with its own tool, and for the text it
+/// puts there when that is known.
+pub(crate) fn on_write(
+    path: &Path,
+    text: Option<&str>,
+    call: &ToolCall,
+    around: &Around,
+) -> Vec<Stop> {
+    let mut stops = rv_itself::on_write(path, call, around);
+    stops.extend(key_files::on_write(path, call, around));
+    stops.extend(agent_settings::on_write(path, call, around));
+    stops.extend(folders::on_write(path, call, around));
+    stops.extend(
+        text.into_iter().flat_map(|text| agent_settings::on_new_text(path, text, call, around)),
+    );
+    stops
 }
 
-/// The one rule about the text as written: `:(){ :|:& };:` is a shape, not a
-/// command, and reading it piece by piece loses the shape.
-pub(crate) fn on_text(text: &str) -> Vec<Found> {
-    if !text.contains('(') {
-        return Vec::new();
+/// A stop for this part of the command.
+pub(crate) fn stop(rule: &'static str, harm: &str, part: &str) -> Stop {
+    Stop {
+        rule: Some(RuleId::fixed(rule)),
+        reason: harm.to_owned(),
+        instead: None,
+        instead_note: None,
+        yours_to_run: true,
+        excerpt: rv_core::redact::command(&one_line(part)),
     }
-    packs::rule("core.filesystem", "fork-bomb")
-        .filter(|(_, rule)| rule.pattern().matches(&Text::new(text)).unwrap_or(true))
-        .map(|(pack, rule)| Found::pack(pack, rule, text))
-        .into_iter()
-        .collect()
+}
+
+fn of_pack(hit: &Hit, run: &Run) -> Stop {
+    let rule = hit.rule;
+    Stop {
+        instead: rule.instead.map(|safer| safer.command.to_owned()),
+        instead_note: rule.instead.map(|safer| safer.note.to_owned()),
+        yours_to_run: rule.yours_to_run,
+        ..stop(rule.id, rule.harm, &run.line())
+    }
+}
+
+fn one_line(text: &str) -> String {
+    const MOST: usize = 200;
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= MOST {
+        return flat;
+    }
+    flat.chars().take(MOST).chain(['…']).collect()
 }

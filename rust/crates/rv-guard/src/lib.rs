@@ -8,10 +8,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
 mod args;
-mod cuts;
-mod data;
 mod judge;
-pub mod packs;
 pub mod places;
 pub mod rules;
 mod touches;
@@ -21,7 +18,7 @@ use std::path::PathBuf;
 
 use rv_core::Config;
 
-pub use judge::judge;
+pub use judge::{judge, judge_by, read};
 pub use watch::{DEADLINE, judge_in_time};
 
 /// What the guard needs to know besides the call. The caller finds these out;

@@ -1070,3 +1070,5 @@ cat > x.sed <<'EOF'
 s/a/b/w out.txt
 EOF
 sed -f x.sed notes.txt
+%%
+mv "$file" "${file%.js}.ts"

@@ -1,4 +1,4 @@
-//! Loads the Swift rv's packs, corpora and fixtures for tests.
+//! Loads the Swift rv's corpora and fixtures for tests.
 //!
 //! Every file is read where the Swift tests keep it. Nothing is copied, so
 //! both versions of rv are held to the same rows, and a row fixed for one is
@@ -19,46 +19,32 @@ pub fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
 }
 
-/// One command and what the Swift engine says about it.
+/// One command and the answer it wants.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Row {
     /// Unique within its file.
     #[serde(default)]
     pub id: String,
-    /// The shell text. Missing on a few quarantined rows.
+    /// The shell text.
     pub command: Option<String>,
-    /// The engine's verdict.
+    /// The answer.
     pub expected: Option<Expected>,
-    /// The rule that must match, when the row names one.
-    pub rule_id: Option<String>,
-    /// Words the reason must contain.
-    pub reason_contains: Option<String>,
 }
 
-/// What a corpus row expects of the engine, which is the matcher before the
-/// stop-list cuts: a row may say `deny` where the finished rv runs the
-/// command, because a cut lets the hit go.
+/// What a corpus row wants. The rows were written for the Swift engine, which
+/// does not look at places: a row may say `deny` where rv runs the command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Expected {
-    /// Some pack or key-file rule matches.
+    /// It stops.
     Deny,
-    /// Nothing matches.
+    /// It runs.
     Allow,
-    /// The rule that keeps rv itself safe matches.
+    /// It stops, because it changes rv itself.
     SelfProtection,
     /// The engine could not tell. The Rust rv has no such answer; it runs the
     /// command and logs what it could not read, or stops one that is too long.
     Indeterminate,
-}
-
-/// Which packs a corpus file was recorded with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PacksOn {
-    /// The three that are always on.
-    Core,
-    /// All 89.
-    All,
 }
 
 /// One corpus file.
@@ -66,27 +52,30 @@ pub enum PacksOn {
 pub struct Corpus {
     /// The file's name without `.json`.
     pub name: &'static str,
-    /// The packs to turn on.
-    pub packs: PacksOn,
     /// The rows that hold a command and an expectation.
     pub rows: Vec<Row>,
 }
 
-/// Every corpus file, in a fixed order. A file missing from this table fails
-/// the `no_corpus_is_forgotten` test.
-pub const CORPORA: [(&str, PacksOn); 12] = [
-    ("agent-parse-stress", PacksOn::Core),
-    ("all-packs-allow", PacksOn::All),
-    ("catalog-deny-stress", PacksOn::All),
-    ("deny", PacksOn::Core),
-    ("door-bypass", PacksOn::Core),
-    ("false-positive-stress", PacksOn::Core),
-    ("lift_0_14", PacksOn::Core),
-    ("mcp-host-config", PacksOn::Core),
-    ("near-miss", PacksOn::Core),
-    ("pin-overblock-stress", PacksOn::Core),
-    ("quarantine", PacksOn::Core),
-    ("skill-table", PacksOn::Core),
+/// The corpora that rv's own rows are in. They want only the packs that are
+/// always on.
+pub const CORPORA: [&str; 5] = [
+    "agent-parse-stress",
+    "door-bypass",
+    "false-positive-stress",
+    "mcp-host-config",
+    "pin-overblock-stress",
+];
+
+/// Files next to them that only the Swift rv is held to.
+#[cfg(test)]
+const SWIFT_ONLY: [&str; 7] = [
+    "all-packs-allow",
+    "catalog-deny-stress",
+    "deny",
+    "lift_0_14",
+    "near-miss",
+    "quarantine",
+    "skill-table",
 ];
 
 /// Loads one corpus by name.
@@ -100,17 +89,17 @@ pub fn corpus(name: &str) -> Corpus {
     struct File {
         cases: Vec<Row>,
     }
-    let (name, packs) = CORPORA.into_iter().find(|(n, _)| *n == name).expect("a known corpus");
+    let name = CORPORA.into_iter().find(|known| *known == name).expect("a known corpus");
     let path = corpus_folder().join(format!("{name}.json"));
     let mut rows = json::<File>(&path).cases;
     rows.retain(|row| row.command.is_some() && row.expected.is_some());
-    Corpus { name, packs, rows }
+    Corpus { name, rows }
 }
 
 /// Loads every corpus.
 #[must_use]
 pub fn corpora() -> Vec<Corpus> {
-    CORPORA.into_iter().map(|(name, _)| corpus(name)).collect()
+    CORPORA.into_iter().map(corpus).collect()
 }
 
 fn corpus_folder() -> PathBuf {
@@ -255,14 +244,15 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().path().file_stem().unwrap().to_string_lossy().into_owned())
             .collect();
-        let named: BTreeSet<String> = CORPORA.iter().map(|(n, _)| (*n).to_owned()).collect();
+        let named: BTreeSet<String> =
+            CORPORA.iter().chain(&SWIFT_ONLY).map(|name| (*name).to_owned()).collect();
         assert_eq!(on_disk, named);
     }
 
     #[test]
     fn rows_are_all_there() {
         let rows: usize = corpora().iter().map(|c| c.rows.len()).sum();
-        assert!(rows >= 1_400, "{rows} corpus rows");
+        assert!(rows >= 930, "{rows} corpus rows");
         assert!(false_stops().len() >= 600);
         assert!(signing_vectors().len() >= 20, "{}", signing_vectors().len());
     }

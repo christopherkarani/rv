@@ -8,14 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
-/// The packs that are on for everyone and cannot be turned off.
-pub const ALWAYS_ON: [&str; 3] = ["core.filesystem", "core.git", "system.disk"];
-
 /// What a person chose.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Packs turned on with `rv protect`, besides [`ALWAYS_ON`].
+    /// Packs turned on with `rv protect`, besides those that are always on.
+    /// A name that no pack has does nothing.
     pub packs: BTreeSet<String>,
 }
 
@@ -38,7 +36,7 @@ impl Config {
     }
 
     /// The guard's way in: a damaged file never turns the guard off and never
-    /// stops ordinary work. The three packs in [`ALWAYS_ON`] still apply.
+    /// stops ordinary work. The packs that are always on still apply.
     #[must_use]
     pub fn load_or_default(path: &Path) -> Self {
         Self::load(path).unwrap_or_default()
@@ -62,12 +60,6 @@ impl Config {
             .map_err(Error::file("Writing", &temporary))?;
         std::fs::rename(&temporary, path).map_err(Error::file("Writing", path))
     }
-
-    /// Whether a pack is on.
-    #[must_use]
-    pub fn has_pack(&self, id: &str) -> bool {
-        ALWAYS_ON.contains(&id) || self.packs.contains(id)
-    }
 }
 
 #[cfg(test)]
@@ -75,14 +67,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_damaged_file_keeps_the_core_packs_on() {
+    fn a_damaged_file_reads_as_the_default() {
         let dir = std::env::temp_dir().join(format!("rv-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
         std::fs::write(&path, b"{ not json").unwrap();
         assert!(Config::load(&path).is_err());
-        let config = Config::load_or_default(&path);
-        assert!(config.has_pack("core.git") && !config.has_pack("cloud.aws"));
+        assert_eq!(Config::load_or_default(&path), Config::default());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -91,7 +82,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rv-config-save-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
-        let config = Config { packs: ["cloud.aws".to_owned()].into() };
+        let config = Config { packs: ["aws".to_owned()].into() };
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
         std::fs::remove_dir_all(&dir).unwrap();

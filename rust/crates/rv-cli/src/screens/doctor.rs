@@ -143,10 +143,12 @@ fn command(paths: &Paths, found: &mut Found) {
 
 fn packs(paths: &Paths, found: &mut Found) {
     match Config::load(&paths.config()) {
-        Ok(config) if config.packs.is_empty() => {}
         Ok(config) => {
-            let packs: Vec<&str> = config.packs.iter().map(String::as_str).collect();
-            found.say(Mark::On, "Also stops", &packs.join(", "));
+            let is_on = |pack: &&rv_packs::Pack| config.packs.contains(pack.id);
+            let on: Vec<&str> = rv_packs::PACKS.iter().filter(is_on).map(|pack| pack.id).collect();
+            if !on.is_empty() {
+                found.say(Mark::On, "Also stops", &on.join(", "));
+            }
         }
         Err(_) => {
             let text = format!(

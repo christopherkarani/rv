@@ -1,6 +1,6 @@
 [package]
 name = "rv-testkit"
-description = "Loads the Swift rv's packs, corpora and fixtures for tests."
+description = "Loads the Swift rv's corpora and fixtures for tests."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
