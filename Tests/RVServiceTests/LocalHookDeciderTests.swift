@@ -91,7 +91,9 @@ struct LocalHookDeciderTests {
             return
         }
         #expect(reply.stdout.isEmpty)
-        #expect(store.list().first?.paths == ["notes.txt"])
+        // Not `first`: entries are dated to the second, so the one the late
+        // call left may sort ahead of the copy.
+        #expect(store.list().filter { $0.kind != .skipped }.map(\.paths) == [["notes.txt"]])
     }
 
     @Test func fileToolSecretDenyIsFinalAuditedAndMatchesRvd() async throws {
