@@ -14,10 +14,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The Mac half of a release is three jobs side by side: `gate` builds,
+  # signs and proves the binaries while the two test jobs run. `publish`
+  # needs all three, so nothing ships from a commit with a failing test; a
+  # failed test leaves at most a signed workflow artifact behind.
   gate:
     if: github.event_name != 'pull_request'
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 90
     outputs:
       signed: ${{ steps.sign.outputs.signed }}
     steps:
@@ -45,40 +49,6 @@ jobs:
           key: swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}
           restore-keys: |
             swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-
-
-      # RVIsolationTests run sharded exactly as in pr.yml: all 598 tests in
-      # one process collapse shared-runner throughput (blocking waits
-      # saturate the small pool and queueing spirals past any job timeout).
-      - name: Preflight + module tests
-        run: |
-          Scripts/gate.sh \
-            RVDomainTests RVEngineTests RVPacksTests RVPolicyTests \
-            RVHooksTests RVIPCTests RVPresentationTests \
-            RVThemeTests RVTUITests RVHistoryTests RVUndoTests RVAnalyticsTests \
-            RVMCPTests RVMCPCustodianCoreTests
-          # A failed test gets one more run alone (Scripts/ci-retry-failed.py),
-          # so one slow-runner flake does not cost a whole release attempt.
-          Scripts/ci-retry-failed.py 'release gate' "$RUNNER_TEMP/xunit-release-gate" -- \
-            Scripts/swift-6.4 test --filter 'RVCorpusTests|RVServiceTests|RVCLITests|RVOperatorUITests' \
-            --skip "injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
-
-      # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped in
-      # the blocking runs and run in the non-blocking step after them, so a
-      # loaded runner cannot hold a release back.
-      - name: Isolation tests (A-E)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[A-Ea-e]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
-
-      - name: Isolation tests (F-M)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[F-Mf-m]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
-
-      - name: Isolation tests (N-Z)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[N-Zn-z]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
-
-      - name: Timing tests (non-blocking)
-        if: ${{ !cancelled() }}
-        run: |
-          Scripts/ci-timing-tests.sh run release \
-            Scripts/swift-6.4 test --skip-build --filter "$(Scripts/ci-timing-tests.sh pattern)"
 
       # rv-guest-relay (micro-VM backend) is a static Linux binary built
       # with zig's bundled musl.
@@ -158,6 +128,113 @@ jobs:
           name: release-assets-darwin-arm64
           path: release-assets/
           if-no-files-found: error
+
+  module-tests:
+    name: macos module tests
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Swift toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Developer/Toolchains/swift-6.4-RELEASE.xctoolchain
+            ~/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain
+          key: swift-6.4-RELEASE-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Swift 6.4
+        run: Scripts/install-official-swift-macos.sh
+
+      # Packages only, not compiled artifacts (see pr.yml: the Metal
+      # toolchain cryptex path is random per runner).
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/checkouts
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-
+
+      # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped in
+      # the blocking runs and run in the non-blocking step after them, so a
+      # loaded runner cannot hold a release back.
+      - name: Preflight + module tests
+        run: |
+          Scripts/gate.sh \
+            RVDomainTests RVEngineTests RVPacksTests RVPolicyTests \
+            RVHooksTests RVIPCTests RVPresentationTests \
+            RVThemeTests RVTUITests RVHistoryTests RVUndoTests RVAnalyticsTests \
+            RVMCPTests RVMCPCustodianCoreTests
+          # A failed test gets one more run alone (Scripts/ci-retry-failed.py),
+          # so one slow-runner flake does not cost a whole release attempt.
+          Scripts/ci-retry-failed.py 'release gate' "$RUNNER_TEMP/xunit-release-gate" -- \
+            Scripts/swift-6.4 test --filter 'RVCorpusTests|RVServiceTests|RVCLITests|RVOperatorUITests' \
+            --skip "injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
+
+      - name: Timing tests (non-blocking)
+        if: ${{ !cancelled() }}
+        run: |
+          Scripts/ci-timing-tests.sh run release \
+            Scripts/swift-6.4 test --skip-build --filter "$(Scripts/ci-timing-tests.sh pattern)"
+
+  # RVIsolationTests run sharded exactly as in macos-full.yml: every test in
+  # one process collapses shared-runner throughput (blocking waits saturate
+  # the small pool and queueing spirals past any job timeout).
+  # Timing-sensitive isolation tests run in module-tests' non-blocking step.
+  isolation-tests:
+    name: macos isolation tests
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Swift toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Developer/Toolchains/swift-6.4-RELEASE.xctoolchain
+            ~/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain
+          key: swift-6.4-RELEASE-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Swift 6.4
+        run: Scripts/install-official-swift-macos.sh
+
+      # Packages only, not compiled artifacts (see pr.yml: the Metal
+      # toolchain cryptex path is random per runner).
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/checkouts
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-
+
+      # The test bundle, then the debug programs the suite runs: SwiftPM takes
+      # one --target per call.
+      - name: Compile RVIsolationTests
+        id: build
+        run: |
+          Scripts/swift-6.4 build --target RVIsolationTests
+          Scripts/swift-6.4 build
+
+      - name: Isolation tests (A-E)
+        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[A-Ea-e]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
+
+      - name: Isolation tests (F-M)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[F-Mf-m]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
+
+      - name: Isolation tests (N-Z)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[N-Zn-z]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
 
   sequoia-smoke:
     name: macos 15 smoke
@@ -403,7 +480,7 @@ jobs:
   publish:
     name: publish release
     if: github.event_name == 'push'
-    needs: [gate, sequoia-smoke, linux, install-smoke]
+    needs: [gate, module-tests, isolation-tests, sequoia-smoke, linux, install-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
