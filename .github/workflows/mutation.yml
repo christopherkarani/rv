@@ -41,8 +41,39 @@ env:
   MAX_MUTANTS: ${{ github.event_name == 'pull_request' && '4' || inputs.max_mutants }}
 
 jobs:
+  # Which slices run. A pull request gets one (smoke), a run by hand eight.
+  # Nightly takes two of RVEngine's 24 and moves on by two each night, so
+  # twelve nights judge every fail-closed mutant once. It used to run seven
+  # slices of seven every night: about 37 runner-hours, and since a slice
+  # was three times its 300-minute budget, the same two thirds of the
+  # mutants were never judged. RVPacks fits in one slice, on Mondays.
+  plan:
+    name: slices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      slices: ${{ steps.plan.outputs.slices }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          MODULE: ${{ inputs.module }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request) slices='["RVEngine 1/1"]' ;;
+            schedule)
+              night=$(( $(date -u +%s) / 86400 % 12 ))
+              slices="\"RVEngine $((night * 2 + 1))/24\",\"RVEngine $((night * 2 + 2))/24\""
+              if [ "$(date -u +%u)" = 1 ]; then slices="$slices,\"RVPacks 1/1\""; fi
+              slices="[$slices]" ;;
+            *) slices="$(jq -cn --arg m "$MODULE" '[range(1; 9) | "\($m) \(.)/8"]')" ;;
+          esac
+          echo "slices=$slices" | tee -a "$GITHUB_OUTPUT"
+
   mutate:
     name: mutate ${{ matrix.slice }}
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     # As in pr.yml, whose build this job restores.
@@ -50,14 +81,8 @@ jobs:
       RV_OPTIMIZE_DECISIONS: "1"
     strategy:
       fail-fast: false
-      # One shard on a pull request (smoke), eight otherwise. Nightly gives
-      # RVPacks one of the eight: its ~25 fail-closed mutants fit in a shard,
-      # and a ninth job would take a runner slot pull requests queue for.
       matrix:
-        slice: >-
-          ${{ fromJSON(github.event_name == 'pull_request' && '["RVEngine 1/1"]'
-          || github.event_name == 'schedule' && '["RVEngine 1/7","RVEngine 2/7","RVEngine 3/7","RVEngine 4/7","RVEngine 5/7","RVEngine 6/7","RVEngine 7/7","RVPacks 1/1"]'
-          || format('["{0} 1/8","{0} 2/8","{0} 3/8","{0} 4/8","{0} 5/8","{0} 6/8","{0} 7/8","{0} 8/8"]', inputs.module)) }}
+        slice: ${{ fromJSON(needs.plan.outputs.slices) }}
     steps:
       - name: Module and shard
         env:

@@ -150,7 +150,7 @@ jobs:
           runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mutation-report&per_page=50" --jq '
             [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
               and .workflow_run.head_repository_id == .workflow_run.repository_id)]
-            | sort_by(.created_at) | reverse | .[:5][] | .workflow_run.id' || true)"
+            | sort_by(.created_at) | reverse | .[:14][] | .workflow_run.id' || true)"
           mkdir -p nightly
           n=0
           for id in $runs; do
