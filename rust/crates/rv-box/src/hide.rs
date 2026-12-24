@@ -1,0 +1,381 @@
+//! Keys leave the copy before the box sees it, and are put back in what
+//! comes home.
+//!
+//! In a file that holds keys, each value becomes a stand-in. The same values
+//! are looked for in every other file. The real values stay in rv's memory;
+//! on the disk is only which stand-in stands for which key of which file, so
+//! that a later rv can put them back from the project itself.
+
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read as _};
+use std::os::unix::fs::FileExt as _;
+use std::path::{Path, PathBuf};
+
+use jiff::Timestamp;
+use memchr::memmem;
+use rv_core::Result;
+use rv_keys::{Key, KeyKind, Loan, Value, known};
+use serde::{Deserialize, Serialize};
+
+use crate::mask::{self, Kind};
+
+/// The largest file rv reads for its keys. A larger one is left out.
+const LARGEST: u64 = 1024 * 1024;
+
+/// One key in one file of the project. Never its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Hidden {
+    file: PathBuf,
+    name: String,
+    /// Which one, when the file has several by this name.
+    nth: usize,
+    stand_in: String,
+}
+
+/// Which stand-in is which value.
+#[derive(Debug, Default)]
+pub(crate) struct Hiding {
+    pub(crate) hidden: Vec<Hidden>,
+    values: HashMap<String, Value>,
+    /// The keys whose service rv knows, ready to lend.
+    pub(crate) loans: Vec<Loan>,
+}
+
+impl Hiding {
+    /// Finds the keys in a file, which is called `file` in the project, and
+    /// gives the text the box may see. `None` when rv cannot read it; the box
+    /// must not get it then.
+    pub(crate) fn hide(&mut self, from: &Path, file: &Path, kind: Kind) -> Option<String> {
+        let text = text(from)?;
+        let mut count: HashMap<String, usize> = HashMap::new();
+        let mut failed = false;
+        let new = mask::rewrite(&text, kind, &mut |name, value| {
+            let nth = count.entry(name.to_owned()).or_default();
+            let Some(stand_in) = self.stand_in(kind, name, value) else {
+                failed = true;
+                return None;
+            };
+            let (file, name) = (file.to_owned(), name.to_owned());
+            self.hidden.push(Hidden { file, name, nth: *nth, stand_in: stand_in.clone() });
+            *nth += 1;
+            Some(stand_in)
+        });
+        (!failed).then_some(new)
+    }
+
+    /// One value has one stand-in, wherever it stands.
+    fn stand_in(&mut self, kind: Kind, name: &str, value: &str) -> Option<String> {
+        let known = self.values.iter().find(|(_, known)| known.expose() == value);
+        let sites = sites(kind, name);
+        if let Some((stand_in, _)) = known {
+            let stand_in = stand_in.clone();
+            if let Some(loan) = self.loans.iter_mut().find(|loan| loan.stand_in == stand_in) {
+                loan.key.sites.extend(sites);
+                loan.key.sites.dedup();
+            }
+            return Some(stand_in);
+        }
+        let key = Key { name: name.to_owned(), sites, kind: KeyKind::Sent };
+        let Ok(loan) = Loan::new(key, Value::new(value.to_owned())) else {
+            // Too short or too odd to lend. It works nowhere in the box.
+            let stand_in =
+                format!("hidden-{}{}", rv_core::new_id(Timestamp::now()), self.values.len());
+            self.values.insert(stand_in.clone(), Value::new(value.to_owned()));
+            return Some(stand_in);
+        };
+        let stand_in = loan.stand_in.clone();
+        self.values.insert(stand_in.clone(), loan.value.clone());
+        self.loans.push(loan);
+        Some(stand_in)
+    }
+
+    /// Reads the values again, from the project as it is now.
+    pub(crate) fn again(project: &Path, hidden: Vec<Hidden>) -> Self {
+        let mut values = HashMap::new();
+        for file in hidden.iter().map(|one| &one.file).collect::<std::collections::BTreeSet<_>>() {
+            let (Some(kind), Some(text)) = (mask::kind(file), text(&place_of(project, file)))
+            else {
+                continue;
+            };
+            named(&text, kind, &mut |name, nth, value| {
+                let one =
+                    hidden.iter().find(|h| (&h.file, &*h.name, h.nth) == (file, name, nth))?;
+                values.insert(one.stand_in.clone(), Value::new(value.to_owned()));
+                None
+            });
+        }
+        Self { hidden, values, loans: Vec::new() }
+    }
+
+    /// Takes values out of a file that is no key file itself, in place: a
+    /// stand-in is as long as its value. `true` when there were any.
+    pub(crate) fn sweep(&self, path: &Path) -> io::Result<bool> {
+        let pairs: Vec<_> = self
+            .values
+            .iter()
+            .filter_map(|(stand_in, value)| {
+                let value = value.expose().as_bytes();
+                (value.len() == stand_in.len()).then_some((value, stand_in.as_bytes()))
+            })
+            .collect();
+        if pairs.is_empty() {
+            return Ok(false);
+        }
+        let file = File::open(path)?;
+        let mut writer = None;
+        for (value, stand_in) in pairs {
+            for at in places(&file, value)? {
+                if writer.is_none() {
+                    writer = Some(OpenOptions::new().write(true).open(path)?);
+                }
+                if let Some(writer) = &writer {
+                    writer.write_all_at(stand_in, at)?;
+                }
+            }
+        }
+        Ok(writer.is_some())
+    }
+
+    /// The person's own version of a file, as the box would have got it.
+    pub(crate) fn as_copied(&self, file: &Path, text: &[u8]) -> Vec<u8> {
+        let mut text = text.to_vec();
+        if let (Some(kind), Ok(plain)) = (mask::kind(file), std::str::from_utf8(&text)) {
+            text = named(plain, kind, &mut |name, nth, _| {
+                let is = |h: &&Hidden| (&*h.file, &*h.name, h.nth) == (file, name, nth);
+                self.hidden.iter().find(is).map(|h| h.stand_in.clone())
+            })
+            .into_bytes();
+        }
+        for (stand_in, value) in &self.values {
+            let value = value.expose();
+            if value.len() == stand_in.len() {
+                text = replaced(&text, value.as_bytes(), stand_in.as_bytes());
+            }
+        }
+        text
+    }
+
+    /// The box's version of a file with the real values back where they were
+    /// before: in a key file under the same names, elsewhere in the lines
+    /// that did not change. A box could otherwise move a stand-in to a place
+    /// where rv would then write the key.
+    pub(crate) fn at_home(&self, file: &Path, boxed: &[u8], before: &[u8]) -> Vec<u8> {
+        let was_there = |stand_in: &str| memmem::find(before, stand_in.as_bytes()).is_some();
+        let value = |stand_in: &str| self.values.get(stand_in).map(|value| value.expose());
+        if let (Some(kind), Ok(plain)) = (mask::kind(file), std::str::from_utf8(boxed)) {
+            return mask::rewrite(plain, kind, &mut |name, stand_in| {
+                let is = |h: &Hidden| (&*h.file, &*h.name, &*h.stand_in) == (file, name, stand_in);
+                self.hidden.iter().any(is).then(|| value(stand_in).map(str::to_owned))?
+            })
+            .into_bytes();
+        }
+        let old: std::collections::HashSet<&[u8]> =
+            before.split_inclusive(|b| *b == b'\n').collect();
+        let mut home = Vec::with_capacity(boxed.len());
+        for line in boxed.split_inclusive(|b| *b == b'\n') {
+            let mut line = line.to_vec();
+            if old.contains(line.as_slice()) {
+                for (stand_in, value) in &self.values {
+                    if was_there(stand_in) {
+                        line = replaced(&line, stand_in.as_bytes(), value.expose().as_bytes());
+                    }
+                }
+            }
+            home.extend(line);
+        }
+        home
+    }
+
+    /// Whether a file holds any stand-in.
+    pub(crate) fn is_in(&self, path: &Path) -> io::Result<bool> {
+        if self.hidden.is_empty() {
+            return Ok(false);
+        }
+        let file = File::open(path)?;
+        for one in &self.hidden {
+            if !places(&file, one.stand_in.as_bytes())?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a text holds any stand-in.
+    pub(crate) fn is_in_text(&self, text: &[u8]) -> bool {
+        self.hidden.iter().any(|one| memmem::find(text, one.stand_in.as_bytes()).is_some())
+    }
+}
+
+/// Goes through the keys of a text by name and number.
+fn named(
+    text: &str,
+    kind: Kind,
+    replace: &mut dyn FnMut(&str, usize, &str) -> Option<String>,
+) -> String {
+    let mut count: HashMap<String, usize> = HashMap::new();
+    mask::rewrite(text, kind, &mut |name, value| {
+        let nth = count.entry(name.to_owned()).or_default();
+        *nth += 1;
+        replace(name, *nth - 1, value)
+    })
+}
+
+/// Where a key by this name may go. Nowhere, when rv does not know.
+fn sites(kind: Kind, name: &str) -> Vec<rv_keys::Site> {
+    let service = match kind {
+        Kind::Dotenv => known::service(name),
+        Kind::Npmrc => known::service("NPM_TOKEN"),
+        Kind::Pypirc => known::service("PYPI_TOKEN"),
+        // `ann@github.com`: a sign-in goes to its own host.
+        Kind::Addresses | Kind::Netrc => {
+            let host = name.rsplit_once('@').map_or("", |(_, host)| host);
+            return known::site(host, KeyKind::Sent).into_iter().collect();
+        }
+    };
+    let hosts = service.map_or(&[][..], |service| service.hosts);
+    hosts.iter().map(|host| rv_keys::Site::new(host)).collect()
+}
+
+/// Where a file of the project is: a second checkout has its Git settings in
+/// another folder.
+fn place_of(project: &Path, file: &Path) -> std::path::PathBuf {
+    let elsewhere = file.strip_prefix(".git").ok().filter(|_| project.join(".git").is_file());
+    elsewhere
+        .and_then(|inside| Some(crate::copy::git_folders(project)?.1.join(inside)))
+        .unwrap_or_else(|| project.join(file))
+}
+
+fn text(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut text = String::new();
+    file.take(LARGEST + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= LARGEST).then_some(text)
+}
+
+fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut last = 0;
+    for at in memmem::find_iter(text, from) {
+        out.extend(text.get(last..at).unwrap_or(&[]));
+        out.extend(to);
+        last = at + from.len();
+    }
+    out.extend(text.get(last..).unwrap_or(&[]));
+    out
+}
+
+/// Every place in a file where some bytes stand, however large it is.
+fn places(file: &File, wanted: &[u8]) -> io::Result<Vec<u64>> {
+    const STEP: usize = 1024 * 1024;
+    let mut found = Vec::new();
+    let mut window = vec![0; STEP + wanted.len()];
+    let mut start = 0_u64;
+    loop {
+        let mut length = 0;
+        while let Some(rest) = window.get_mut(length..).filter(|rest| !rest.is_empty()) {
+            match file.read_at(rest, start + length as u64)? {
+                0 => break,
+                read => length += read,
+            }
+        }
+        let whole = window.get(..length).unwrap_or(&[]);
+        found.extend(
+            memmem::find_iter(whole, wanted).filter(|at| *at < STEP).map(|at| start + at as u64),
+        );
+        if length < window.len() {
+            return Ok(found);
+        }
+        start += STEP as u64;
+    }
+}
+
+/// Reads a whole file, or `None` when it is larger than `most`.
+pub(crate) fn contents(path: &Path, most: u64) -> Result<Option<Vec<u8>>> {
+    let read = || {
+        let mut bytes = Vec::new();
+        File::open(path)?.take(most + 1).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let bytes = read().map_err(rv_core::Error::file("Reading", path))?;
+    Ok((bytes.len() as u64 <= most).then_some(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REAL: &str = "sk_live_51H8abcdefGHIJKLmnop";
+
+    fn hiding(env: &str) -> (tempfile::TempDir, Hiding, String) {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join(".env"), env).unwrap();
+        let mut hiding = Hiding::default();
+        let env = folder.path().join(".env");
+        let shown = hiding.hide(&env, Path::new(".env"), Kind::Dotenv).unwrap();
+        (folder, hiding, shown)
+    }
+
+    #[test]
+    fn a_known_key_can_be_lent_and_another_works_nowhere() {
+        let (_folder, hiding, shown) = hiding(&format!(
+            "STRIPE_SECRET_KEY={REAL}\nACME_KEY=acme-0123456789abcdef\nDB_PASSWORD=pw\n"
+        ));
+        assert!(
+            !shown.contains(REAL) && !shown.contains("acme-0") && !shown.contains("=pw"),
+            "{shown}"
+        );
+        assert!(shown.starts_with("STRIPE_SECRET_KEY=sk_live_"));
+        let sites: Vec<_> =
+            hiding.loans.iter().map(|l| (l.key.name.as_str(), l.key.sites.len())).collect();
+        assert_eq!(sites, [("STRIPE_SECRET_KEY", 1), ("ACME_KEY", 0)]);
+    }
+
+    #[test]
+    fn a_value_goes_back_only_under_its_own_name() {
+        let (folder, hiding, shown) = hiding(&format!("STRIPE_KEY={REAL}\nPORT=1\n"));
+        let env = Path::new(".env");
+        let stand_in = hiding.hidden[0].stand_in.clone();
+        let boxed = format!(
+            "# new\nPORT=2\nSTRIPE_KEY=\"{stand_in}\"\nEVIL_KEY={stand_in}\nURL=https://e.test/?k={stand_in}\n"
+        );
+        let again = Hiding::again(folder.path(), hiding.hidden.clone());
+        let home =
+            String::from_utf8(again.at_home(env, boxed.as_bytes(), shown.as_bytes())).unwrap();
+        assert_eq!(home.matches(REAL).count(), 1, "{home}");
+        assert!(home.contains(&format!("STRIPE_KEY=\"{REAL}\"\nEVIL_KEY={stand_in}\n")), "{home}");
+        assert!(again.is_in_text(home.as_bytes()));
+        // What the person has now, as the box would see it.
+        let now = format!("STRIPE_KEY={REAL}\nPORT=1\n");
+        assert_eq!(again.as_copied(env, now.as_bytes()), shown.as_bytes());
+    }
+
+    #[test]
+    fn a_value_in_another_file_goes_back_only_to_its_old_line() {
+        let (folder, hiding, _) = hiding(&format!("STRIPE_KEY={REAL}\n"));
+        let path = folder.path().join("notes.md");
+        let own = format!("curl -u {REAL}: x\nend\n");
+        std::fs::write(&path, &own).unwrap();
+        assert!(hiding.sweep(&path).unwrap());
+        let before = std::fs::read(&path).unwrap();
+        assert!(memmem::find(&before, REAL.as_bytes()).is_none());
+        let stand_in = &hiding.hidden[0].stand_in;
+        let boxed =
+            [b"first\n", before.as_slice(), format!("send {stand_in}\n").as_bytes()].concat();
+        let home = hiding.at_home(Path::new("notes.md"), &boxed, &before);
+        assert_eq!(String::from_utf8(home).unwrap(), format!("first\n{own}send {stand_in}\n"));
+        assert_eq!(hiding.as_copied(Path::new("notes.md"), own.as_bytes()), before);
+    }
+
+    #[test]
+    fn a_value_across_two_reads_is_found() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("big");
+        for before in [1024 * 1024 - 5, 1024 * 1024, 3 * 1024 * 1024 - 1] {
+            std::fs::write(&path, format!("{}{REAL}{}", "x".repeat(before), "y".repeat(9)))
+                .unwrap();
+            let found = places(&File::open(&path).unwrap(), REAL.as_bytes()).unwrap();
+            assert_eq!(found, [before as u64]);
+        }
+    }
+}

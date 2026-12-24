@@ -11,12 +11,16 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+jiff.workspace = true
+memchr.workspace = true
 reflink-copy.workspace = true
 rv-core.workspace = true
 rv-keys.workspace = true
 rv-undo.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

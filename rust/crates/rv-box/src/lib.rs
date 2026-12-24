@@ -12,13 +12,16 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
+mod copy;
 pub mod engine;
+mod hide;
 pub mod home;
+mod mask;
+mod tree;
 
-use std::path::{Path, PathBuf};
+use rv_core::{Host, Paths};
 
-use rv_core::{Host, Paths, Result};
-use rv_keys::Loan;
+pub use copy::ProjectCopy;
 
 /// The image every box starts from: Debian with Git, Node, Python and the
 /// agents, built by `.github/workflows` in this repository and pinned by its
@@ -59,47 +62,6 @@ pub enum Readiness {
 #[must_use]
 pub fn readiness(_paths: &Paths) -> Readiness {
     todo!("lane E")
-}
-
-/// The project as the box gets it.
-///
-/// Two clones are made at the start: `work`, which the box changes, and
-/// `before`, which nobody does. Comparing the two later shows exactly what
-/// the box did, and comparing `before` with the project shows what the
-/// person did meanwhile. On APFS, Btrfs and XFS both are free.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProjectCopy {
-    /// The real project.
-    pub project: PathBuf,
-    /// As it was when the box started.
-    pub before: PathBuf,
-    /// The box's own, mounted at `/work`.
-    pub work: PathBuf,
-}
-
-impl ProjectCopy {
-    /// Clones the project into `folder`. Sockets and devices are left out.
-    /// Links are copied as links and never followed.
-    ///
-    /// # Errors
-    ///
-    /// When the project cannot be read or the disk is full.
-    pub fn make(_project: &Path, _folder: &Path) -> Result<Self> {
-        todo!("lane E")
-    }
-
-    /// Replaces the values in `.env`-style files of the copy with stand-ins,
-    /// so that no real key enters the box in a file. Values whose site rv
-    /// knows come back as loans; the others get a stand-in that works
-    /// nowhere.
-    ///
-    /// # Errors
-    ///
-    /// When a file of the copy cannot be rewritten; the box then does not
-    /// start.
-    pub fn hide_keys(&self) -> Result<Vec<Loan>> {
-        todo!("lane E")
-    }
 }
 
 #[cfg(test)]

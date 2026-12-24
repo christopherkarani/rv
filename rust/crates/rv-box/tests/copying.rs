@@ -1,0 +1,184 @@
+//! What goes into a box, and what does not.
+
+#![allow(
+    missing_docs,
+    unreachable_pub,
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod common;
+
+use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::path::Path;
+use std::time::Instant;
+
+use common::{World, files, git, names, put, read};
+
+const STRIPE: &str = "sk_live_51H8abcdefGHIJKLmnop";
+
+#[test]
+fn both_copies_are_the_project_without_its_keys() {
+    let world = World::new();
+    put(&world.project, ".env", format!("STRIPE_SECRET_KEY={STRIPE}\nPORT=3000\n"));
+    put(&world.project, "app/.env.local", format!("DB_PASSWORD=short\nSTRIPE_KEY={STRIPE}\n"));
+    put(&world.project, "notes/calls.md", format!("curl -u {STRIPE}: https://x\n"));
+    put(&world.project, "blob.bin", [&[0, 159, 146][..], STRIPE.as_bytes(), &[0, 255]].concat());
+    let (copy, loans) = world.copy();
+    for root in [&copy.before, &copy.work] {
+        for (name, bytes) in files(root) {
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains(STRIPE) && !text.contains("=short"), "{name}: {text}");
+        }
+    }
+    assert_eq!(files(&copy.before), files(&copy.work));
+    assert_eq!(names(&copy.work), names(&world.project));
+    // One value has one stand-in, so programs in the box agree on it.
+    assert_eq!(loans.len(), 1);
+    let env = read(&copy.work, ".env");
+    assert!(env.contains(&loans[0].stand_in) && env.ends_with("PORT=3000\n"));
+    assert!(read(&copy.work, "app/.env.local").contains(&loans[0].stand_in));
+    assert!(read(&copy.work, "notes/calls.md").contains(&loans[0].stand_in));
+    assert_eq!(read(&world.project, ".env"), format!("STRIPE_SECRET_KEY={STRIPE}\nPORT=3000\n"));
+}
+
+#[test]
+fn a_file_with_keys_that_rv_cannot_read_stays_outside() {
+    let world = World::new();
+    put(&world.project, ".env", [b"A_KEY=".as_slice(), &[0xff, 0xfe], b"\n"].concat());
+    put(&world.project, "big.env", "X_KEY=abc\n".repeat(200_000));
+    put(&world.project, "deploy/id_ed25519", "-----BEGIN OPENSSH PRIVATE KEY-----\n");
+    let (copy, _) = world.copy();
+    assert_eq!(copy.left_out, [".env", "big.env", "deploy/id_ed25519"].map(Path::new));
+    assert!(!names(&copy.work).iter().any(|name| copy.left_out.contains(&name.into())));
+}
+
+#[test]
+fn links_are_copied_and_never_followed() {
+    let world = World::new();
+    put(&world.home, "secret.txt", "outside\n");
+    symlink(world.home.join("secret.txt"), world.project.join("out")).unwrap();
+    symlink(&world.home, world.project.join("home")).unwrap();
+    symlink("README.md", world.project.join("in")).unwrap();
+    let (copy, _) = world.copy();
+    assert_eq!(copy.work.join("out").read_link().unwrap(), world.home.join("secret.txt"));
+    assert!(copy.work.join("home").symlink_metadata().unwrap().is_symlink());
+    assert!(!names(&copy.work).iter().any(|name| name.starts_with("home/")));
+}
+
+#[test]
+fn what_is_no_file_or_is_made_again_stays_outside() {
+    let world = World::new();
+    let _socket = std::os::unix::net::UnixListener::bind(world.project.join("a.sock")).unwrap();
+    let pipe = std::process::Command::new("mkfifo").arg(world.project.join("pipe")).status();
+    assert!(pipe.unwrap().success());
+    for made in ["node_modules/x/index.js", "crate/target/debug/app", "web/.next/cache"] {
+        put(&world.project, made, "x");
+    }
+    put(&world.project, "crate/Cargo.toml", "[package]\n");
+    put(&world.project, "maps/target/source.txt", "mine\n");
+    let (copy, _) = world.copy();
+    let names = names(&copy.work);
+    for name in ["a.sock", "pipe", "node_modules", "crate/target", "web/.next"] {
+        assert!(!names.contains(&name.to_owned()), "{name}");
+    }
+    assert!(names.contains(&"maps/target/source.txt".to_owned()));
+}
+
+#[test]
+fn another_checkout_inside_is_an_empty_folder() {
+    let world = World::new();
+    git(&world.project, &["worktree", "add", "-q", ".worktrees/fix"]);
+    put(&world.project, ".worktrees/fix/big.bin", "x".repeat(1000));
+    let (copy, _) = world.copy();
+    let names = names(&copy.work);
+    assert!(names.contains(&".worktrees/fix".to_owned()));
+    assert!(!names.iter().any(|name| name.starts_with(".worktrees/fix/")), "{names:?}");
+    assert_eq!(git(&copy.work, &["status", "--porcelain"]), "");
+}
+
+/// Agents and people work in second checkouts, whose `.git` is a file that
+/// names a folder the box does not have.
+#[test]
+fn a_project_that_is_a_second_checkout_gets_its_own_git() {
+    let world = World::new();
+    let second = world.home.join("second");
+    git(&world.project, &["worktree", "add", "-q", "-b", "fix", second.to_str().unwrap()]);
+    git(
+        &world.project,
+        &["remote", "add", "origin", "https://ann:hunter2hunter2@github.com/a/b.git"],
+    );
+    put(&second, "README.md", "changed\n");
+    let (copy, loans) = world.copy_of(&second);
+    assert_eq!(git(&copy.work, &["branch", "--show-current"]), "fix\n");
+    assert_eq!(git(&copy.work, &["status", "--porcelain"]), " M README.md\n");
+    assert_eq!(git(&copy.work, &["log", "--format=%s"]), "first\n");
+    git(&copy.work, &["fsck", "--strict"]);
+    let config = read(&copy.work, ".git/config");
+    assert!(!config.contains("hunter2"), "{config}");
+    assert_eq!(loans[0].key.sites[0].to_string(), "github.com");
+}
+
+/// A submodule's settings name its folder from inside the outer project.
+#[test]
+fn a_project_that_is_a_submodule_works_in_a_box() {
+    let world = World::new();
+    let outer = world.home.join("outer");
+    std::fs::create_dir(&outer).unwrap();
+    git(&outer, &["init", "-q"]);
+    let from = world.project.to_str().unwrap();
+    git(&outer, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", from, "lib"]);
+    let (copy, _) = world.copy_of(&outer.join("lib"));
+    assert_eq!(git(&copy.work, &["status", "--porcelain", "--branch"]), "## main...origin/main\n");
+}
+
+#[test]
+fn borrowed_objects_come_along() {
+    let world = World::new();
+    let clone = world.home.join("clone");
+    git(&world.home, &["clone", "-q", "--shared", "project", clone.to_str().unwrap()]);
+    let (copy, _) = world.copy_of(&clone);
+    git(&copy.work, &["fsck", "--strict"]);
+    assert!(!copy.work.join(".git/objects/info/alternates").exists());
+}
+
+#[test]
+fn modes_and_times_stay() {
+    let world = World::new();
+    put(&world.project, "run.sh", "#!/bin/sh\n");
+    put(&world.project, "shut/in.txt", "x\n");
+    let set = |name: &str, mode| {
+        let path = world.project.join(name);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set("run.sh", 0o4755);
+    set("shut", 0o555);
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::File::open(world.project.join("run.sh")).unwrap().set_modified(old).unwrap();
+    let (copy, _) = world.copy();
+    let meta = copy.work.join("run.sh").metadata().unwrap();
+    assert_eq!((meta.permissions().mode() & 0o7777, meta.modified().unwrap()), (0o755, old));
+    assert_eq!(read(&copy.work, "shut/in.txt"), "x\n");
+    set("shut", 0o755);
+}
+
+/// `cargo test --release -p rv-box -- --ignored --nocapture four_thousand`
+#[test]
+#[ignore = "measures how long a copy takes"]
+fn four_thousand_files() {
+    let world = World::new();
+    put(&world.project, ".env", format!("STRIPE_SECRET_KEY={STRIPE}\n"));
+    for number in 0..4000 {
+        let name = format!("src/{}/{number}.rs", number % 100);
+        put(&world.project, &name, format!("fn f{number}() {{}}\n").repeat(200));
+    }
+    let start = Instant::now();
+    let (copy, _) = world.copy();
+    let copied = start.elapsed();
+    put(&copy.work, "src/1/1.rs", "changed\n");
+    let start = Instant::now();
+    let home = rv_box::home::Homecoming::look(&copy).unwrap();
+    println!("copied in {copied:?}, compared in {:?}", start.elapsed());
+    assert_eq!(home.changes.len(), 1);
+}

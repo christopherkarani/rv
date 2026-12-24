@@ -1,17 +1,35 @@
 //! Bringing work home.
 //!
-//! Nothing leaves the copy until the person has seen the list and said yes.
-//! Files come home by copying, after `rv undo` has kept what they replace.
-//! Commits come home as a Git bundle made inside the box, which is data and
-//! runs nothing; the box's `.git` folder itself never does, because its
-//! settings and hooks can start programs.
+//! All of it comes, at once, after `rv undo` has kept what it replaces. What
+//! both sides changed is not overwritten: the box's version goes beside the
+//! person's. Files that this computer would run by itself wait for a yes.
+//! Commits come through `git fetch`, which checks what it takes; the box's
+//! `.git` folder itself never does, because its settings and hooks can start
+//! programs.
+
+mod care;
+mod commits;
+mod compare;
+mod land;
+mod lines;
+mod place;
+mod settings;
 
 use std::path::PathBuf;
 
 use rv_core::Result;
-use rv_undo::Keeper;
 
 use crate::ProjectCopy;
+pub use land::{Held, Landed, Landing};
+
+/// What came out of a box, next to what the person did meanwhile.
+#[derive(Debug)]
+pub struct Homecoming {
+    /// Everything the box changed, sorted by path.
+    pub changes: Vec<Change>,
+    files: compare::Compared,
+    commits: Option<commits::Commits>,
+}
 
 /// One path that differs between the box and the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,8 +38,14 @@ pub struct Change {
     pub path: PathBuf,
     /// What the box did.
     pub kind: ChangeKind,
-    /// Whether it needs a second look. These start unpicked.
-    pub care: Option<Care>,
+    /// What becomes of it.
+    pub fate: Fate,
+    /// How many lines came and went.
+    pub lines: Lines,
+    /// The box moved a stand-in, or made a copy of one, so rv does not put
+    /// the key in its place.
+    pub holds_stand_in: bool,
+    steps: Vec<compare::Step>,
 }
 
 /// What the box did to a path.
@@ -33,48 +57,61 @@ pub enum ChangeKind {
     Removed,
 }
 
-/// Why a change needs a second look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Care {
-    /// The person changed it too since the box started. Theirs stays; the
-    /// box's version can be put beside it.
-    BothChanged,
-    /// Something on this machine runs it by itself: Git hooks, `.envrc`,
-    /// editor tasks, agent settings.
-    RunsByItself,
-    /// A link that leads out of the project.
-    LinkOutside,
-    /// It holds a stand-in where a key was. The real value is put back.
-    HeldAKey,
-}
-
-/// Everything the box changed, sorted by path.
-///
-/// # Errors
-///
-/// When a folder cannot be read. The box and its copy are then kept.
-pub fn changes(_copy: &ProjectCopy) -> Result<Vec<Change>> {
-    todo!("lane E")
-}
-
-/// What came home.
+/// What becomes of a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Landed {
-    /// How many files.
-    pub files: usize,
-    /// How many commits.
-    pub commits: usize,
-    /// The copy of what they replaced, for `rv undo`.
-    pub kept: Option<String>,
+pub enum Fate {
+    /// It comes home as it is.
+    Lands,
+    /// The person changed it too, so the box's version comes under this name.
+    Beside(PathBuf),
+    /// The box removed what the person changed. It stays.
+    Stays,
+    /// This computer would run it by itself, and when. It waits for a yes:
+    /// [`Homecoming::let_in`].
+    Runs(&'static str),
+    /// It never comes home by itself, and why.
+    Held(&'static str),
 }
 
-/// Copies the picked changes into the project, after `keeper` has kept what
-/// they replace. All or nothing: when one file fails, the kept copy is put
-/// back.
-///
-/// # Errors
-///
-/// When a file cannot be kept or written. The copy stays, so nothing is lost.
-pub fn bring_home(_copy: &ProjectCopy, _picked: &[Change], _keeper: &Keeper) -> Result<Landed> {
-    todo!("lane E")
+/// Lines that came and went.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub struct Lines {
+    pub added: usize,
+    pub removed: usize,
+}
+
+impl Homecoming {
+    /// Compares the copy with the project. Changes nothing in either.
+    ///
+    /// # Errors
+    ///
+    /// When a folder cannot be read. The box's work is all still there then.
+    pub fn look(copy: &ProjectCopy) -> Result<Self> {
+        let mut files = compare::compare(copy)?;
+        let commits = commits::Commits::look(copy)?;
+        Ok(Self { changes: std::mem::take(&mut files.changes), files, commits })
+    }
+
+    /// Whether the box changed nothing at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty() && self.commits.is_none()
+    }
+
+    /// What waits for a yes, and when it would run.
+    pub fn questions(&self) -> impl Iterator<Item = (&Change, &'static str)> {
+        self.changes.iter().filter_map(|change| match change.fate {
+            Fate::Runs(when) => Some((change, when)),
+            _ => None,
+        })
+    }
+
+    /// The person said yes to a change that [`Self::questions`] gave.
+    pub fn let_in(&mut self, path: &std::path::Path) {
+        let asked = self.changes.iter_mut().find(|change| change.path == path);
+        if let Some(change) = asked.filter(|change| matches!(change.fate, Fate::Runs(_))) {
+            change.fate = Fate::Lands;
+        }
+    }
 }

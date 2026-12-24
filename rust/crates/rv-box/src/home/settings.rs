@@ -1,0 +1,248 @@
+//! A Git settings file, read to tell which settings can start a program.
+//!
+//! Git itself reads the file, so rv sees what Git would do with it. Reading
+//! starts nothing.
+
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+/// One setting: `core.hookspath`, `branch.fix/#12.remote`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Setting {
+    pub(crate) name: String,
+    /// `None` for a name alone, which Git reads as true.
+    pub(crate) value: Option<String>,
+}
+
+/// The settings in one file, without those it includes. `None` when Git
+/// refuses the file.
+pub(crate) fn in_file(file: &Path) -> Option<Vec<Setting>> {
+    let output = Command::new("git")
+        .args(["config", "--no-includes", "--list", "-z", "--file"])
+        .arg(file)
+        .current_dir("/")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_DIR")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    Some(text.split_terminator('\0').map(setting).collect())
+}
+
+fn setting(text: &str) -> Setting {
+    match text.split_once('\n') {
+        Some((name, value)) => Setting { name: name.to_owned(), value: Some(value.to_owned()) },
+        None => Setting { name: text.to_owned(), value: None },
+    }
+}
+
+/// Whether the box's settings start something that the person's do not start
+/// already.
+pub(crate) fn adds_risk(boxed: &Path, own: Option<&Path>) -> bool {
+    let Some(new) = in_file(boxed) else { return true };
+    let had: HashSet<Setting> = own.and_then(in_file).unwrap_or_default().into_iter().collect();
+    new.iter().any(|setting| !had.contains(setting) && !setting.is_plain())
+}
+
+impl Setting {
+    /// Whether it is one that Git, clones, branches and forge tools write as
+    /// they work, none of which starts a program or reads another settings
+    /// file. Everything else might: Git keeps adding such names.
+    pub(crate) fn is_plain(&self) -> bool {
+        // `ext::sh -c …` starts a program.
+        if self.value.as_ref().is_some_and(|value| value.contains("::")) {
+            return false;
+        }
+        let Some((section, rest)) = self.name.split_once('.') else { return false };
+        let (sub, key) = rest.rsplit_once('.').map_or((None, rest), |(sub, key)| (Some(sub), key));
+        let (is_named, keys): (bool, &[&str]) = match section {
+            "advice" | "status" => return sub.is_none(),
+            "color" => return true,
+            "core" => (false, &CORE),
+            "extensions" => (false, &["objectformat", "refstorage", "worktreeconfig"]),
+            "user" => (false, &["name", "email", "useconfigonly"]),
+            "branch" => (true, &BRANCH),
+            "remote" => (true, &REMOTE),
+            "submodule" => (true, &["url", "active", "branch", "ignore"]),
+            "pull" | "fetch" | "push" | "merge" | "rebase" | "init" | "rerere" | "diff"
+            | "commit" | "log" | "tag" => (false, &HABITS),
+            _ => return false,
+        };
+        keys.contains(&key) && (is_named || sub.is_none())
+    }
+}
+
+const CORE: [&str; 16] = [
+    "bare",
+    "repositoryformatversion",
+    "filemode",
+    "logallrefupdates",
+    "ignorecase",
+    "precomposeunicode",
+    "symlinks",
+    "autocrlf",
+    "eol",
+    "safecrlf",
+    "abbrev",
+    "quotepath",
+    "sparsecheckout",
+    "sparsecheckoutcone",
+    "whitespace",
+    "longpaths",
+];
+const BRANCH: [&str; 8] = [
+    "remote",
+    "merge",
+    "rebase",
+    "pushremote",
+    "description",
+    "vscode-merge-base",
+    "github-pr-owner-number",
+    "gh-merge-base",
+];
+const REMOTE: [&str; 8] =
+    ["url", "pushurl", "fetch", "push", "tagopt", "prune", "mirror", "gh-resolved"];
+const HABITS: [&str; 22] = [
+    "rebase",
+    "ff",
+    "prune",
+    "prunetags",
+    "default",
+    "autosetupremote",
+    "followtags",
+    "conflictstyle",
+    "autosquash",
+    "autostash",
+    "updaterefs",
+    "defaultbranch",
+    "enabled",
+    "algorithm",
+    "renames",
+    "colormoved",
+    "noprefix",
+    "mnemonicprefix",
+    "verbose",
+    "date",
+    "decorate",
+    "sort",
+];
+
+/// Files and folders of a project that the person's own Git settings start or
+/// read: a hooks folder, a filter's script, an included file. The box's
+/// version of one would run with no change to the settings.
+///
+/// A word of a command counts only with a `/` in it: Git looks a bare name up
+/// in `PATH`, and `!make test` says nothing about the folder `test`.
+pub(crate) fn runs(project: &Path) -> Vec<PathBuf> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["config", "--list", "-z", "--show-origin"])
+        .output();
+    let Some(output) = output.ok().filter(|output| output.status.success()) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut parts = text.split_terminator('\0');
+    let mut runs = Vec::new();
+    while let (Some(origin), Some(text)) = (parts.next(), parts.next()) {
+        let origin = origin.strip_prefix("file:").map(|file| inside(project, project, file));
+        runs.extend(origin.clone().flatten().filter(|file| !file.starts_with(".git")));
+        let setting = setting(text);
+        let Some(value) = setting.value.as_deref().filter(|_| !setting.is_plain()) else {
+            continue;
+        };
+        if setting.name.starts_with("include") {
+            let folder = origin.flatten().and_then(|file| Some(project.join(file.parent()?)));
+            runs.extend(folder.and_then(|folder| inside(project, &folder, value)));
+        } else if setting.name == "core.hookspath" {
+            runs.extend(inside(project, project, value));
+        } else {
+            let ends = |c: char| " \t\"'!;|&()=".contains(c);
+            let words = value.split(ends).filter(|word| word.contains('/'));
+            runs.extend(words.filter_map(|word| inside(project, project, word)));
+        }
+    }
+    runs.sort();
+    runs.dedup();
+    runs
+}
+
+/// A path from the project's root, `None` when it is elsewhere.
+fn inside(project: &Path, folder: &Path, path: &str) -> Option<PathBuf> {
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+        None => folder.join(path),
+    };
+    let mut names: Vec<&OsStr> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => names.push(name),
+            Component::ParentDir => drop(names.pop()?),
+            _ => {}
+        }
+    }
+    let path = Path::new("/").join(names.iter().collect::<PathBuf>());
+    let path = path.strip_prefix(project).ok()?;
+    (path != Path::new("")).then(|| path.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn adds(text: &str, own: Option<&str>) -> bool {
+        let folder = tempfile::tempdir().unwrap();
+        let (boxed, mine) = (folder.path().join("boxed"), folder.path().join("own"));
+        std::fs::write(&boxed, text).unwrap();
+        std::fs::write(&mine, own.unwrap_or("")).unwrap();
+        adds_risk(&boxed, own.map(|_| &*mine))
+    }
+
+    #[test]
+    fn a_setting_that_can_start_something_is_no_plain_one() {
+        for text in [
+            "[include]\n\tpath = ../x.cfg\n",
+            "[includeIf \"gitdir:~/\"]\n\tpath = x\n",
+            "[diff]\n\texternal = ./x\n",
+            "[diff \"p\"]\n\tcommand = ./x\n",
+            "[merge \"m\"]\n\tdriver = ./x %A\n",
+            "[core]\n\tgitProxy = ./x\n",
+            "[alias]\n\tst = \"!./x\"\n",
+            "[core] fsmonitor = ./x\n",
+            "[core]\n\thooksPath \\\n = x\n",
+            "[core]\n\tworktree = /Users/me\n",
+            "[remote \"origin\"]\n\turl = ext::sh -c ./x\n",
+            "[remote \"origin\"]\n\tuploadpack = ./x\n",
+            "[core \"fsmonitor\n",
+            "[credential \"https://github.com\"]\n\thelper = ./x\n",
+            "[core.x]\n\tbare = true\n",
+            "\u{feff}[core]\n\tfsmonitor = ./x\n",
+        ] {
+            assert!(adds(text, None), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_git_clones_and_branches_write_is_plain() {
+        let text = "# written by git\n[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\
+                    \tbare = false ; a comment\n\tlogAllRefUpdates = true\r\n[remote \"origin\"]\n\
+                    \turl = https://github.com/me/app.git\n\
+                    \tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"fix/#12 = odd\"]\n\
+                    \tremote = origin\n\tmerge = refs/heads/fix\n[user]\n\tname = \"A # B\" \\\nC\n\
+                    \tuseConfigOnly\n[advice]\n\tdetachedHead = false\n";
+        assert!(!adds(text, None));
+        assert!(!adds("", None));
+    }
+
+    #[test]
+    fn what_the_person_has_already_adds_nothing() {
+        let own = "[credential]\n\thelper = osxkeychain\n";
+        assert!(!adds(&format!("{own}[branch \"x\"]\n\tremote = origin\n"), Some(own)));
+        assert!(adds("[credential]\n\thelper = ./x\n", Some(own)));
+    }
+}

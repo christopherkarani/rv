@@ -59,7 +59,7 @@ fn over_tcp(at: SocketAddr, name: &str) -> Ipv4Addr {
 /// What the proxy says when `msb` asks it for a way to `place`.
 fn way_to(proxy: &Proxy, place: &str) -> String {
     let output = bare("curl")
-        .args(["-sv", "-m", "30", "--proxytunnel", "-x", &proxy.url(), &format!("http://{place}/")])
+        .args(["-sv", "-m", "3", "--proxytunnel", "-x", &proxy.url(), &format!("http://{place}/")])
         .output()
         .unwrap();
     String::from_utf8_lossy(&output.stderr).into_owned()
@@ -86,7 +86,7 @@ fn a_name_leads_to_its_api_with_the_key() {
     let trusted = folder.path().join("trusted.pem");
     std::fs::write(&trusted, proxy.trusted()).unwrap();
     let output = bare("curl")
-        .args(["-s", "-m", "30", "--proxytunnel", "-x", &proxy.url(), "--cacert"])
+        .args(["-s", "-m", "3", "--proxytunnel", "-x", &proxy.url(), "--cacert"])
         .arg(&trusted)
         .args(["--connect-to", &format!("{HOST}:443:{address}:443")])
         .args(["-H", &format!("Authorization: Bearer {}", loan.stand_in)])
