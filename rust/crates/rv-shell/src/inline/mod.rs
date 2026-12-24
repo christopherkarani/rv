@@ -46,7 +46,9 @@ impl Effects {
         }
     }
 
+    /// The program's own output (`/dev/stderr`) is no file.
     fn open(&mut self, file: Option<String>, kind: RedirectKind) {
+        let file = file.filter(|file| !file.starts_with("/dev/std"));
         self.files.extend(file.map(|file| Redirect { kind, target: Word::plain(&file) }));
     }
 }
@@ -63,7 +65,13 @@ struct Interpreter {
 }
 
 const INTERPRETERS: [Interpreter; 8] = [
-    Interpreter { name: "python", language: Language::Python, short: "c", long: &[], valued: "WXm" },
+    Interpreter {
+        name: "python",
+        language: Language::Python,
+        short: "c",
+        long: &[],
+        valued: "WXm",
+    },
     Interpreter {
         name: "node",
         language: Language::Node,
@@ -79,9 +87,27 @@ const INTERPRETERS: [Interpreter; 8] = [
         valued: "r",
     },
     Interpreter { name: "deno", language: Language::Node, short: "", long: &["eval"], valued: "" },
-    Interpreter { name: "ruby", language: Language::Ruby, short: "e", long: &[], valued: "rIiCxEKFTW" },
-    Interpreter { name: "perl", language: Language::Perl, short: "eE", long: &[], valued: "MmIiFxC" },
-    Interpreter { name: "php", language: Language::Php, short: "r", long: &["--run"], valued: "dcBRFEz" },
+    Interpreter {
+        name: "ruby",
+        language: Language::Ruby,
+        short: "e",
+        long: &[],
+        valued: "rIiCxEKFTW",
+    },
+    Interpreter {
+        name: "perl",
+        language: Language::Perl,
+        short: "eE",
+        long: &[],
+        valued: "MmIiFxC",
+    },
+    Interpreter {
+        name: "php",
+        language: Language::Php,
+        short: "r",
+        long: &["--run"],
+        valued: "dcBRFEz",
+    },
     Interpreter { name: "lua", language: Language::Lua, short: "e", long: &[], valued: "l" },
 ];
 
@@ -129,7 +155,8 @@ pub(crate) fn effects(words: &[Word], fed: Option<&str>) -> (Option<usize>, Effe
             let text: String = match code(words, found) {
                 Source::Words(at) => {
                     let parts = at.iter().filter_map(|at| words.get(*at));
-                    let text = parts.map(|word| after_option(found, &word.text)).collect::<Vec<_>>();
+                    let text =
+                        parts.map(|word| after_option(found, &word.text)).collect::<Vec<_>>();
                     calls::effects(&text.join("\n"), language, &mut out);
                     return (at.first().copied(), out);
                 }
@@ -157,9 +184,10 @@ pub(crate) fn effects(words: &[Word], fed: Option<&str>) -> (Option<usize>, Effe
 
 /// `CODE` in `-cCODE`, `--eval=CODE` and in a word of its own.
 fn after_option<'w>(interpreter: &Interpreter, word: &'w str) -> &'w str {
-    let short = word.strip_prefix('-').and_then(|_| word.get(2..)).filter(|_| {
-        word.get(1..2).is_some_and(|letter| interpreter.short.contains(letter))
-    });
+    let short = word
+        .strip_prefix('-')
+        .and_then(|_| word.get(2..))
+        .filter(|_| word.get(1..2).is_some_and(|letter| interpreter.short.contains(letter)));
     short.unwrap_or_else(|| value(word))
 }
 
@@ -190,9 +218,9 @@ fn code(words: &[Word], interpreter: &Interpreter) -> Source {
         let Some(letters) = text.strip_prefix('-').filter(|letters| !letters.is_empty()) else {
             break;
         };
-        let stop = letters.char_indices().find(|(_, c)| {
-            interpreter.short.contains(*c) || interpreter.valued.contains(*c)
-        });
+        let stop = letters
+            .char_indices()
+            .find(|(_, c)| interpreter.short.contains(*c) || interpreter.valued.contains(*c));
         at += match stop {
             Some((i, c)) => {
                 let last = i + c.len_utf8() == letters.len();
@@ -306,9 +334,8 @@ mod tests {
     fn seen(words: &[&str], fed: Option<&str>) -> Vec<String> {
         let words: Vec<Word> = words.iter().map(|word| Word::plain(word)).collect();
         let (_, out) = effects(&words, fed);
-        let line = |words: &Vec<Word>| {
-            words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")
-        };
+        let line =
+            |words: &Vec<Word>| words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
         let files = out.files.iter().map(|file| format!("{:?} {}", file.kind, file.target.text));
         out.scripts.iter().cloned().chain(out.commands.iter().map(line)).chain(files).collect()
     }
@@ -395,9 +422,8 @@ mod tests {
 
     #[test]
     fn finds_the_program_text() {
-        let at = |text: &str| {
-            effects(&text.split(' ').map(Word::plain).collect::<Vec<_>>(), None).0
-        };
+        let at =
+            |text: &str| effects(&text.split(' ').map(Word::plain).collect::<Vec<_>>(), None).0;
         assert_eq!(at("python3.12 -c CODE x"), Some(2));
         assert_eq!(at("python3 -Ic CODE"), Some(2));
         assert_eq!(at("perl -pi -e CODE file"), Some(3));

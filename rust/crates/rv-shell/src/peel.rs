@@ -252,7 +252,9 @@ fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> usize {
                 peeled.words.truncate(1);
                 return 0;
             }
-            if wrapper.name == "env" && is("C", "--chdir") || wrapper.name == "sudo" && is("D", "--chdir") {
+            if wrapper.name == "env" && is("C", "--chdir")
+                || wrapper.name == "sudo" && is("D", "--chdir")
+            {
                 peeled.dir = value;
             }
             at += if next { 2 } else { 1 };
@@ -425,7 +427,8 @@ fn git_scripts(words: &[Word], sets: &[(String, Word)]) -> Vec<String> {
         {
             aliases.push((name, value));
         }
-        let valued = matches!(&*word.text, "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace");
+        let valued =
+            matches!(&*word.text, "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace");
         at += if valued { 2 } else { 1 };
     }
     let Some(command) = words.get(at) else { return found };

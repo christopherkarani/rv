@@ -40,10 +40,31 @@ enum Does {
 const FUNCTIONS: &[(&[&str], &[&str], Does)] = &[
     (
         &[
-            "system", "popen", "popen2", "popen2e", "popen3", "capture2", "capture2e", "capture3",
-            "getoutput", "getstatusoutput", "check_call", "check_output", "execSync", "spawnSync",
-            "execFileSync", "execFile", "spawn", "shell_exec", "passthru", "proc_open", "Popen",
-            "create_subprocess_shell", "create_subprocess_exec", "pty.spawn", "execa",
+            "system",
+            "popen",
+            "popen2",
+            "popen2e",
+            "popen3",
+            "capture2",
+            "capture2e",
+            "capture3",
+            "getoutput",
+            "getstatusoutput",
+            "check_call",
+            "check_output",
+            "execSync",
+            "spawnSync",
+            "execFileSync",
+            "execFile",
+            "spawn",
+            "shell_exec",
+            "passthru",
+            "proc_open",
+            "Popen",
+            "create_subprocess_shell",
+            "create_subprocess_exec",
+            "pty.spawn",
+            "execa",
         ],
         &[],
         Does::Runs,
@@ -56,8 +77,16 @@ const FUNCTIONS: &[(&[&str], &[&str], Does)] = &[
     (&["new"], &["File"], Does::Opens),
     (
         &[
-            "writeFile", "writeFileSync", "appendFile", "appendFileSync", "createWriteStream",
-            "truncateSync", "write_text", "write_bytes", "file_put_contents", "outputFileSync",
+            "writeFile",
+            "writeFileSync",
+            "appendFile",
+            "appendFileSync",
+            "createWriteStream",
+            "truncateSync",
+            "write_text",
+            "write_bytes",
+            "file_put_contents",
+            "outputFileSync",
         ],
         &[],
         Does::Writes,
@@ -73,8 +102,20 @@ const FUNCTIONS: &[(&[&str], &[&str], Does)] = &[
     (&["read", "binread", "foreach"], &["File", "IO"], Does::Reads),
     (
         &[
-            "rmtree", "remove_tree", "rmSync", "unlink", "unlinkSync", "rmdir", "rmdirSync",
-            "removedirs", "rm_r", "rm_rf", "rm_f", "remove_dir", "remove_entry", "removeSync",
+            "rmtree",
+            "remove_tree",
+            "rmSync",
+            "unlink",
+            "unlinkSync",
+            "rmdir",
+            "rmdirSync",
+            "removedirs",
+            "rm_r",
+            "rm_rf",
+            "rm_f",
+            "remove_dir",
+            "remove_entry",
+            "removeSync",
         ],
         &[],
         Does::Deletes,
@@ -84,14 +125,30 @@ const FUNCTIONS: &[(&[&str], &[&str], Does)] = &[
     (&["rename", "renameSync", "moveSync"], &[], Does::Moves),
     (&["replace"], &["os"], Does::Moves),
     (&["move", "mv"], &["shutil", "FileUtils", "fs"], Does::Moves),
-    (&["copyfile", "copytree", "copyFile", "copyFileSync", "cpSync", "copySync", "cp_r"], &[], Does::Copies),
+    (
+        &["copyfile", "copytree", "copyFile", "copyFileSync", "cpSync", "copySync", "cp_r"],
+        &[],
+        Does::Copies,
+    ),
     (&["copy", "copy2", "cp"], &["shutil", "FileUtils", "fs", "promises", ""], Does::Copies),
 ];
 
 /// Functions that hand back their argument, as a path.
 const SAME: [&str; 14] = [
-    "expanduser", "expandvars", "expand_path", "Path", "PurePath", "PosixPath", "Pathname",
-    "String", "str", "realpath", "abspath", "normpath", "resolve", "absolute",
+    "expanduser",
+    "expandvars",
+    "expand_path",
+    "Path",
+    "PurePath",
+    "PosixPath",
+    "Pathname",
+    "String",
+    "str",
+    "realpath",
+    "abspath",
+    "normpath",
+    "resolve",
+    "absolute",
 ];
 
 /// Everything the program does that its text says in full.
@@ -99,7 +156,12 @@ pub(super) fn effects(code: &str, language: Language, out: &mut Effects) {
     let takes = |line: &&str| line.contains("import") || line.contains("require");
     let code = Code {
         language,
-        imports: code.split(['\n', ';']).filter(takes).filter(|l| l.len() < 500).take(100).collect(),
+        imports: code
+            .split(['\n', ';'])
+            .filter(takes)
+            .filter(|l| l.len() < 500)
+            .take(100)
+            .collect(),
         tokens: &tokens(code, language),
     };
     for (at, token) in code.tokens.iter().enumerate() {
@@ -166,7 +228,8 @@ impl<'c> Code<'c> {
         }
         let Some(mut args) = self.args(from) else { return };
         // `writeFileSync.call(null, …)`
-        if matches!(self.tokens.get(from..from + 2), Some([Token::Mark('.'), Token::Name("call")])) {
+        if matches!(self.tokens.get(from..from + 2), Some([Token::Mark('.'), Token::Name("call")]))
+        {
             args.remove(0);
         }
         // `Path("x").write_text("y")`: the file is what the function is on.
@@ -248,7 +311,9 @@ impl<'c> Code<'c> {
             Some((Some(mode), _)) if mode.contains('a') => RedirectKind::Append,
             Some((Some(mode), _)) if mode.contains(['w', 'x', '+']) => RedirectKind::Overwrite,
             Some((Some(_), _)) => RedirectKind::Read,
-            Some((None, tokens)) if self.is_object(tokens) || only_reads(tokens) => RedirectKind::Read,
+            Some((None, tokens)) if self.is_object(tokens) || only_reads(tokens) => {
+                RedirectKind::Read
+            }
             Some((None, _)) => RedirectKind::Overwrite,
         };
         out.open(path, how);
@@ -275,7 +340,10 @@ impl<'c> Code<'c> {
                 Token::Mark(')' | ']') => {
                     start = open(self.tokens, start, first)?;
                     // `Path("x")` is a name and its brackets.
-                    if matches!(start.checked_sub(1).and_then(|at| self.tokens.get(at)), Some(Token::Name(_))) {
+                    if matches!(
+                        start.checked_sub(1).and_then(|at| self.tokens.get(at)),
+                        Some(Token::Name(_))
+                    ) {
                         start -= 1;
                     }
                 }
@@ -293,7 +361,8 @@ impl<'c> Code<'c> {
     /// the line where the language lets them stand alone.
     fn args(&self, from: usize) -> Option<Vec<Arg<'c>>> {
         let mut from = from;
-        if matches!(self.tokens.get(from..from + 2), Some([Token::Mark('.'), Token::Name("call")])) {
+        if matches!(self.tokens.get(from..from + 2), Some([Token::Mark('.'), Token::Name("call")]))
+        {
             from += 2;
         }
         let inner = match self.tokens.get(from)? {
@@ -367,17 +436,22 @@ impl<'c> Code<'c> {
         }
         match tokens {
             [Token::Text(text)] => text.clone(),
-            [Token::Text(_), ..] if tokens.iter().all(|t| matches!(t, Token::Text(_))) => {
-                tokens.iter().map(|t| if let Token::Text(t) = t { t.clone() } else { None }).collect()
-            }
+            [Token::Text(_), ..] if tokens.iter().all(|t| matches!(t, Token::Text(_))) => tokens
+                .iter()
+                .map(|t| if let Token::Text(t) = t { t.clone() } else { None })
+                .collect(),
             [Token::Mark('('), inner @ .., Token::Mark(')')] => self.value(inner),
-            [Token::Name("$ENV"), .., Token::Name("HOME"), Token::Mark('}')] => Some("~".to_owned()),
-            [.., Token::Name("env"), Token::Mark('.'), Token::Name("HOME")] => Some("~".to_owned()),
-            [.., Token::Name("environ" | "ENV" | "env"), Token::Mark('['), Token::Text(Some(name)), Token::Mark(']')]
-                if name == "HOME" =>
-            {
+            [Token::Name("$ENV"), .., Token::Name("HOME"), Token::Mark('}')] => {
                 Some("~".to_owned())
             }
+            [.., Token::Name("env"), Token::Mark('.'), Token::Name("HOME")] => Some("~".to_owned()),
+            [
+                ..,
+                Token::Name("environ" | "ENV" | "env"),
+                Token::Mark('['),
+                Token::Text(Some(name)),
+                Token::Mark(']'),
+            ] if name == "HOME" => Some("~".to_owned()),
             [.., Token::Name("Dir"), Token::Mark('.'), Token::Name("home")] => Some("~".to_owned()),
             [.., Token::Mark(')')] => self.returned(tokens),
             _ => None,
@@ -394,9 +468,7 @@ impl<'c> Code<'c> {
         let owner = from.checked_sub(3).and_then(|end| tokens.get(..=end)).unwrap_or(&[]);
         match *name {
             "home" | "homedir" => Some("~".to_owned()),
-            "getenv" | "get" | "fetch" => {
-                (self.value(inner)? == "HOME").then(|| "~".to_owned())
-            }
+            "getenv" | "get" | "fetch" => (self.value(inner)? == "HOME").then(|| "~".to_owned()),
             "join" if !inner.is_empty() && !matches!(owner, [Token::Text(_)]) => {
                 let parts = split(inner, |token| *token == Token::Mark(','));
                 let parts: Vec<String> =
@@ -404,7 +476,11 @@ impl<'c> Code<'c> {
                 Some(parts.join("/"))
             }
             name if SAME.contains(&name) => {
-                if inner.is_empty() { self.value(owner) } else { self.value(inner) }
+                if inner.is_empty() {
+                    self.value(owner)
+                } else {
+                    self.value(inner)
+                }
             }
             _ => None,
         }
@@ -453,7 +529,10 @@ fn trim<'t, 'c>(tokens: &'t [Token<'c>]) -> &'t [Token<'c>] {
 }
 
 /// Cuts at the tokens `cuts` picks, outside brackets.
-fn split<'t, 'c>(tokens: &'t [Token<'c>], cuts: impl Fn(&Token<'c>) -> bool) -> Vec<&'t [Token<'c>]> {
+fn split<'t, 'c>(
+    tokens: &'t [Token<'c>],
+    cuts: impl Fn(&Token<'c>) -> bool,
+) -> Vec<&'t [Token<'c>]> {
     let mut parts = Vec::new();
     let (mut depth, mut start) = (0_usize, 0);
     for (at, token) in tokens.iter().enumerate() {

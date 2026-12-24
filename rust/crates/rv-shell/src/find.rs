@@ -4,9 +4,32 @@ use crate::Word;
 
 /// Tests that pick out some files. Without one, `find` means everything.
 const TESTS: [&str; 26] = [
-    "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex",
-    "-newer", "-newermt", "-newerct", "-newerat", "-mtime", "-mmin", "-atime", "-amin", "-ctime",
-    "-cmin", "-size", "-empty", "-lname", "-ilname", "-user", "-perm", "-inum", "-samefile",
+    "-name",
+    "-iname",
+    "-path",
+    "-ipath",
+    "-wholename",
+    "-iwholename",
+    "-regex",
+    "-iregex",
+    "-newer",
+    "-newermt",
+    "-newerct",
+    "-newerat",
+    "-mtime",
+    "-mmin",
+    "-atime",
+    "-amin",
+    "-ctime",
+    "-cmin",
+    "-size",
+    "-empty",
+    "-lname",
+    "-ilname",
+    "-user",
+    "-perm",
+    "-inum",
+    "-samefile",
 ];
 
 /// What `find` or `fd` finds, as words for the commands that follow: the
@@ -33,7 +56,8 @@ pub fn found(words: &[Word]) -> Vec<Word> {
         starts = plain.cloned().collect();
     } else {
         // `find -L dir`, `find -H dir`.
-        let skip = args.iter().take_while(|w| matches!(&*w.text, "-L" | "-H" | "-P" | "-E")).count();
+        let skip =
+            args.iter().take_while(|w| matches!(&*w.text, "-L" | "-H" | "-P" | "-E")).count();
         let rest = args.get(skip..).unwrap_or(&[]);
         starts = rest.iter().take_while(|w| !test_or_end(w)).cloned().collect();
         picks = rest.iter().zip(rest.iter().skip(1)).any(|(test, value)| {

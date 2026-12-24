@@ -40,7 +40,10 @@ pub(super) fn effects(text: &str, client: Client, out: &mut Effects) {
         }
         starts_line |= c == '\n';
         let used = match c {
-            '\\' if client == Client::Psql || rest.starts_with("\\!") || rest.starts_with("\\P") => {
+            '\\' if client == Client::Psql
+                || rest.starts_with("\\!")
+                || rest.starts_with("\\P") =>
+            {
                 backslash(line().get(1..).unwrap_or(""), client, out) + 1
             }
             '\'' | '"' | '`' => quoted(rest, c, client == Client::Mysql),
@@ -69,7 +72,8 @@ fn at_line_start(line: &str, client: Client, out: &mut Effects) -> Option<()> {
             if is(&["shell", "system"]) {
                 // The client takes the quotes off and puts them back only
                 // around words with a space.
-                let spell = |w: &String| if w.contains(' ') { format!("\"{w}\"") } else { w.clone() };
+                let spell =
+                    |w: &String| if w.contains(' ') { format!("\"{w}\"") } else { w.clone() };
                 out.scripts.push(words.iter().map(spell).collect::<Vec<_>>().join(" "));
             } else if is(&["output", "once"]) {
                 out.pipe_or_file(file?);
@@ -111,7 +115,10 @@ fn backslash(line: &str, client: Client, out: &mut Effects) -> usize {
     // Backquotes in any of psql's own commands are run.
     out.scripts.extend(rest.split('`').skip(1).step_by(2).map(str::to_owned));
     match name.as_str() {
-        "o" | "out" | "w" | "write" => out.pipe_or_file(words(rest).first().map_or("", String::as_str)),
+        "o" | "out" | "w" | "write" => match rest.trim() {
+            command if command.starts_with('|') => out.pipe_or_file(command),
+            file => out.pipe_or_file(words(file).first().map_or("", String::as_str)),
+        },
         "g" | "gx" => {
             let after = rest.trim_start();
             let after = after
@@ -122,7 +129,9 @@ fn backslash(line: &str, client: Client, out: &mut Effects) -> usize {
             out.pipe_or_file(after.trim());
         }
         "copy" => {
-            if let Some((_, command)) = rest.split_once(" program ").or(rest.split_once(" PROGRAM ")) {
+            if let Some((_, command)) =
+                rest.split_once(" program ").or(rest.split_once(" PROGRAM "))
+            {
                 out.scripts.extend(words(command).first().cloned());
             }
         }
@@ -161,7 +170,8 @@ fn dollar_quoted(text: &str) -> usize {
     let body = text.get(1..).unwrap_or("");
     let Some(end) = body.find('$') else { return 1 };
     let tag = text.get(..end + 2).unwrap_or("");
-    let is_tag = body.get(..end).is_some_and(|t| t.chars().all(|c| c.is_alphanumeric() || c == '_'));
+    let is_tag =
+        body.get(..end).is_some_and(|t| t.chars().all(|c| c.is_alphanumeric() || c == '_'));
     if !is_tag {
         return 1;
     }

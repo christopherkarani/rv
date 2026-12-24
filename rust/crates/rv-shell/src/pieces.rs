@@ -116,8 +116,8 @@ impl Cutter {
             let word = Word { source: text.clone(), text, exact: self.known };
             match self.writes.take() {
                 Some(kind) => self.redirects.push(Redirect { kind, target: word }),
-                None if self.words.is_empty()
-                    && BEFORE_A_COMMAND.contains(&word.text.as_str()) => {}
+                None if self.words.is_empty() && BEFORE_A_COMMAND.contains(&word.text.as_str()) => {
+                }
                 None => self.words.push(word),
             }
         }

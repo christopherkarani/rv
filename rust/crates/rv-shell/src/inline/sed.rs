@@ -21,9 +21,7 @@ pub(super) fn effects(script: &str, out: &mut Effects) {
                 sed.line();
             }
             // Text to insert, or a file to read, up to the end of the line.
-            'a' | 'i' | 'c' | 'r' | 'R' => {
-                while sed.line().ends_with('\\') {}
-            }
+            'a' | 'i' | 'c' | 'r' | 'R' => while sed.line().ends_with('\\') {},
             ':' | 'b' | 't' | 'T' => {
                 let end = sed.rest.find([';', '\n']).unwrap_or(sed.rest.len());
                 sed.skip(end);

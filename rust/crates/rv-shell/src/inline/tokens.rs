@@ -54,7 +54,9 @@ impl<'c> Cutter<'c> {
         match c {
             '\'' if self.language == L::Awk => self.at += 1,
             '"' | '\'' | '`' => self.string(c, true),
-            '/' if matches!(self.language, L::Node | L::Awk) && self.starts_a_pattern() => self.pattern(rest),
+            '/' if matches!(self.language, L::Node | L::Awk) && self.starts_a_pattern() => {
+                self.pattern(rest)
+            }
             '%' if self.language == L::Ruby => self.percent(rest),
             '[' if self.language == L::Lua && rest.starts_with("[[") => {
                 let body = rest.get(2..).unwrap_or("");
@@ -179,7 +181,8 @@ impl<'c> Cutter<'c> {
     fn string(&mut self, quote: char, plain_braces: bool) {
         let rest = self.rest();
         let triple: String = std::iter::repeat_n(quote, 3).collect();
-        let marks = if self.language == Language::Python && rest.starts_with(&triple) { 3 } else { 1 };
+        let marks =
+            if self.language == Language::Python && rest.starts_with(&triple) { 3 } else { 1 };
         let body = rest.get(marks..).unwrap_or("");
         let mut text = String::new();
         let mut length = body.len();
@@ -192,7 +195,9 @@ impl<'c> Cutter<'c> {
                     Some((_, '\n')) | None => {}
                     Some((_, other)) => text.push(other),
                 }
-            } else if c == quote && (marks == 1 || body.get(at..).unwrap_or("").starts_with(&triple)) {
+            } else if c == quote
+                && (marks == 1 || body.get(at..).unwrap_or("").starts_with(&triple))
+            {
                 length = at + marks;
                 break;
             } else {

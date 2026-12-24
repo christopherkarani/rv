@@ -10,12 +10,15 @@ use crate::Word;
 /// Looks up a variable set earlier in the same text.
 pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
-/// What a word says instead of the folder the text starts in. `$HOME` stands
-/// for itself in the same way; both count as known.
-pub(crate) const START: &str = "$PWD";
+/// How a word spells the folder the text starts in. Like `$HOME` and the two
+/// below it counts as known, though only the caller knows where it is.
+pub const START: &str = "$PWD";
 
-/// What a word says instead of `$(git rev-parse --show-toplevel)`.
-pub(crate) const TOP: &str = "$(git-toplevel)";
+/// How a word spells the project's root, `$(git rev-parse --show-toplevel)`.
+pub const TOP: &str = "$(git-toplevel)";
+
+/// How a word spells the folder for temporary files.
+pub const TEMP: &str = "$TMPDIR";
 
 /// A word's fields after expansion, and the `$(…)` bodies found inside it.
 #[derive(Default)]
@@ -110,7 +113,9 @@ impl Builder<'_> {
             match (&piece.piece, after) {
                 // zsh reads `$X:h` as the folder that holds `$X`.
                 (WordPiece::ParameterExpansion(_), Some(WordPiece::Text(next)))
-                    if next.strip_prefix(':').is_some_and(|m| m.starts_with(char::is_alphabetic)) =>
+                    if next
+                        .strip_prefix(':')
+                        .is_some_and(|m| m.starts_with(char::is_alphabetic)) =>
                 {
                     self.exact = false;
                     self.push("$…");
@@ -199,8 +204,10 @@ impl Builder<'_> {
         if let Some(value) = (self.lookup)(name) {
             return self.value(&value, quoted);
         }
-        if name == "HOME" {
-            return self.push("$HOME");
+        match name {
+            "HOME" => return self.push("$HOME"),
+            "TMPDIR" => return self.push(TEMP),
+            _ => {}
         }
         // `${X:-/}` runs with `/` whenever X is unset, so that is what is
         // judged; the caller sees `exact: false`.
@@ -224,8 +231,7 @@ impl Builder<'_> {
 /// What a `$(…)` leaves behind, for the few commands whose output is plain
 /// from their words.
 fn said(body: &str, options: &ParserOptions, lookup: Lookup<'_>) -> Option<String> {
-    const PLAIN: [&str; 8] =
-        ["echo", "printf", "which", "command", "type", "pwd", "git", "mktemp"];
+    const PLAIN: [&str; 8] = ["echo", "printf", "which", "command", "type", "pwd", "git", "mktemp"];
     if !body.split_whitespace().next().is_some_and(|program| PLAIN.contains(&program)) {
         return None;
     }

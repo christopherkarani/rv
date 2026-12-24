@@ -262,7 +262,8 @@ impl Reader {
         }
         // zsh reads `${x:-{} <<END }` as one word, so to zsh the text after
         // it is commands.
-        let braces = |word: &Word| word.source.matches('{').count() > word.source.matches('}').count();
+        let braces =
+            |word: &Word| word.source.matches('{').count() > word.source.matches('}').count();
         if let Some(text) = found.fed.as_ref().filter(|_| found.words.iter().any(braces)) {
             self.inside(&text.clone());
         }
@@ -396,7 +397,8 @@ impl Reader {
         }
         let assigns: Vec<(String, Word)> =
             found.sets.drain(..).map(|(name, value, _)| (name, value)).collect();
-        let mut peeled = peel::peel(std::mem::take(&mut found.words), &assigns, found.fed.as_deref());
+        let mut peeled =
+            peel::peel(std::mem::take(&mut found.words), &assigns, found.fed.as_deref());
         peeled.assigns.splice(0..0, assigns);
         let under = [self.under.as_slice(), &peeled.under].concat();
         if peeled.words.first().is_some_and(|w| !w.exact && w.text.contains('$')) {

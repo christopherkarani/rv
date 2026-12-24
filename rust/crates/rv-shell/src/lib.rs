@@ -22,6 +22,7 @@ use std::path::PathBuf;
 
 pub use find::found;
 pub use rv_core::Unread;
+pub use words::{START, TEMP, TOP};
 
 /// Everything a piece of shell text would run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -71,7 +72,9 @@ pub struct Word {
     pub text: String,
     /// The word as it was written.
     pub source: String,
-    /// Whether `text` is exactly what the program will see.
+    /// Whether `text` is what the program will see, up to four folders it may
+    /// start with and only the caller can look up: `$HOME`, [`START`],
+    /// [`TOP`] and [`TEMP`].
     pub exact: bool,
 }
 
