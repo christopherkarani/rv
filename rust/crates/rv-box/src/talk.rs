@@ -166,7 +166,11 @@ mod tests {
         assert_eq!(std::fs::read(&outside).unwrap(), b"mine");
         // A pipe would keep rv waiting.
         assert!(
-            std::process::Command::new("mkfifo").arg(shared.join(".go")).status().unwrap().success()
+            std::process::Command::new("mkfifo")
+                .arg(shared.join(".go"))
+                .status()
+                .unwrap()
+                .success()
         );
         talk.go().unwrap();
     }

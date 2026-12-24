@@ -167,9 +167,29 @@ pub(crate) fn runs(project: &Path) -> Vec<PathBuf> {
             runs.extend(words.filter_map(|word| inside(project, project, word)));
         }
     }
+    runs.extend(linked_hooks(project));
     runs.sort();
     runs.dedup();
     runs
+}
+
+/// Files of the project that a hook is a link to:
+/// `.git/hooks/pre-commit -> ../../scripts/check`.
+fn linked_hooks(project: &Path) -> Vec<PathBuf> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["rev-parse", "--path-format=absolute", "--git-path", "hooks"])
+        .output();
+    let Ok(output) = output else { return Vec::new() };
+    let folder = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim_end());
+    let hooks = folder.read_dir().into_iter().flatten().flatten().map(|hook| hook.path());
+    // One that leads to nothing yet waits for the box to make it.
+    let end = |hook: PathBuf| hook.canonicalize().or_else(|_| hook.read_link()).ok();
+    let ends = hooks.chain([folder.clone()]).filter_map(end);
+    ends.filter_map(|end| inside(project, &folder, &end.to_string_lossy()))
+        .filter(|end| !end.starts_with(".git"))
+        .collect()
 }
 
 /// A path from the project's root, `None` when it is elsewhere.

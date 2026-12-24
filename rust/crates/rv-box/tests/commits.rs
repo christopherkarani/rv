@@ -302,6 +302,27 @@ fn hooks_in_another_folder_that_the_persons_settings_name_are_held() {
     assert_eq!(read(project, "tools/other.sh") + &read(project, "test/a.txt"), "fine\nfine\n");
 }
 
+/// `husky` in a folder below, and hooks that are links into the project.
+#[test]
+fn files_that_a_hook_starts_are_held() {
+    let world = World::new();
+    let project = &world.project;
+    git(project, &["config", "core.hooksPath", "web/.husky/_"]);
+    put(project, "web/.husky/pre-commit", "ok\n");
+    put(project, "web/.husky/_/pre-commit", ". ../pre-commit\n");
+    let (copy, _) = world.copy();
+    World::boxed(&copy, &[("web/.husky/pre-commit", Some("agent\n"))]);
+    assert_eq!(held(&world.land(&copy, &[])), ["web/.husky/pre-commit"]);
+
+    git(project, &["config", "--unset", "core.hooksPath"]);
+    put(project, "scripts/check", "ok\n");
+    symlink("../../scripts/check", project.join(".git/hooks/pre-commit")).unwrap();
+    symlink("../../scripts/later", project.join(".git/hooks/pre-push")).unwrap();
+    let (copy, _) = world.copy();
+    World::boxed(&copy, &[("scripts/check", Some("agent\n")), ("scripts/later", Some("agent\n"))]);
+    assert_eq!(held(&world.land(&copy, &[])), ["scripts/check", "scripts/later"]);
+}
+
 #[test]
 fn a_hooks_folder_named_by_its_full_path_is_the_projects_own() {
     let world = World::new();
