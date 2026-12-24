@@ -347,6 +347,7 @@ final class BoxMachine: Sendable {
         let guestReady = ContinuousClock.now
         async let sites = answerSites(container: container)
         for line in try await runGuestInit(container: container, plan: plan, settles: settles) { note(line) }
+        await clearImageScratch(container: container)
         let initDone = ContinuousClock.now
         let sitesAnswer = await sites
         // One line per boot in the holder's log: where a start's time went.
@@ -402,6 +403,23 @@ final class BoxMachine: Sendable {
             throw SetupError("box setup failed (exit \(status.exitCode))\(detail.isEmpty ? "" : ": \(detail)")")
         }
         return BoxGuestInitOutput.ownerLines(output.text)
+    }
+
+    /// The image build's root-owned scratch folders go before any agent
+    /// runs (``BoxHomeStage/scratchArguments``). Best effort.
+    private static func clearImageScratch(container: LinuxContainer) async {
+        var process = LinuxProcessConfiguration()
+        process.arguments = BoxHomeStage.scratchArguments
+        process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
+        process.workingDirectory = "/"
+        process.user = User()
+        process.terminal = false
+        process.stdout = CapturedOutput()
+        process.stderr = CapturedOutput()
+        guard let run = try? await container.exec("rv-scratch-\(UInt32.random(in: 0...UInt32.max))", configuration: process)
+        else { return }
+        if (try? await run.start()) != nil { _ = try? await run.wait() }
+        try? await run.delete()
     }
 
     /// ``BoxLocalCertificate``'s process, as root, for the VM's whole life:
