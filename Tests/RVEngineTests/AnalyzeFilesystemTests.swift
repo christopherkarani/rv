@@ -343,7 +343,7 @@ struct AnalyzeFilesystemTests {
 
     private func segmentActions(_ raw: String) -> [FilesystemAction] {
         parseFilesystemSegments(
-            Normalize.matchingView(of: raw).rawValue,
+            ChainSegmentView(Normalize.matchingView(of: raw).rawValue),
             context: repo,
             assignmentValues: ShellPipeline.collectTopLevelAssignmentValues(
                 ShellPipeline.peelStage(raw)

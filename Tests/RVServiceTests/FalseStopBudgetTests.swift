@@ -27,7 +27,7 @@ import RVPolicy
 @Suite("False-stop budget")
 struct FalseStopBudgetTests {
     /// Floor for the corpus row count: rows are added, never deleted.
-    static let minimumCorpusSize = 649
+    static let minimumCorpusSize = 665
 
     @Test func corpusIsWellFormed() throws {
         let corpus = try FalseStopCorpus.load()

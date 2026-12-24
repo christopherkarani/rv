@@ -27,14 +27,34 @@ extension ShellSyntax.Pipeline {
     }
 }
 
+extension ShellSyntax.SimpleCommand {
+    /// The program it runs, looking through wrappers (`sudo`, `command`),
+    /// and its arguments; nil when a dynamic word decides it.
+    public var program: (name: String, arguments: ArraySlice<ShellSyntax.Word>)? { ShellSyntax.program(words) }
+
+    /// Whether it is a shell that reads its program from its input. One
+    /// given a file may still read the input as data, and counts.
+    public var isShellReadingInput: Bool {
+        guard let program, ShellSyntax.shells.contains(program.name) else { return false }
+        return ShellSyntax.takesCommandText(program.arguments) == false
+    }
+}
+
 extension ShellSyntax.Redirect {
     /// A heredoc's body or a here-string's word as the command reads it,
     /// expansions as written.
-    fileprivate var inputText: String? {
+    public var inputText: String? {
         if let heredoc { return ShellSyntax.inputText(heredoc.parts) }
-        guard op == .hereString, let target else { return nil }
-        return target.staticText ?? ShellSyntax.inputText(ShellSyntax.flattened(target.parts))
+        return hereStringText
     }
+
+    /// A here-string's word as the command reads it, expansions as written.
+    public var hereStringText: String? { op == .hereString ? target?.writtenText : nil }
+}
+
+extension ShellSyntax.Word {
+    /// The word without its quotes, expansions as written.
+    public var writtenText: String { staticText ?? ShellSyntax.inputText(ShellSyntax.flattened(parts)) }
 }
 
 extension ShellSyntax {

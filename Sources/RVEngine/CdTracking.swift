@@ -1,23 +1,20 @@
 import RVDomain
 
-/// Static `cd`/`pushd`/`popd` working-directory tracking across chain
-/// segments (P10e8, C-F3). Without this, `cd /tmp && touch evil` classifies
+/// Static `cd`/`pushd`/`popd` working-directory tracking (P10e8, C-F3).
+/// Without this, `cd /tmp && touch evil` classifies
 /// `evil` against the hook cwd (inside) while the runtime creates `/tmp/evil`
-/// (outside). The tracker folds straight-line directory changes so later
+/// (outside). The tracker applies directory changes so later
 /// segments resolve relative paths against the tracked cwd; anything
 /// unmodelable (dynamic target, `-P`, `cd -`, unknown flags, bad stack
 /// index) resolves to nil, and a nil cwd fails closed: relative paths can
 /// never match the repository prefix, so later relative mutations deny.
 ///
-/// Deliberate limits (documented residuals, all fail-closed except where
-/// noted): subshell/paren groups, `&`/`|` boundaries, and substitution
-/// inners share the flat segment list, so a `cd` inside them leaks forward
-/// (over-approximate deny on bizarre shapes); loop- or conditional-carried
-/// `cd` (`do cd …`, `then cd …`) is not modeled (blind: later segments keep
-/// the outer cwd); bare-name `cd sub` assumes CDPATH is unset; `cd` through
-/// a symlinked directory tracks the logical path (the live probe covers
-/// single-segment symlink facts; chains are lexical-only).
-struct DirectoryTracker {
+/// It reads one command at a time; which commands run after which, and in
+/// whose shell, is `FolderFlow`'s to say. Deliberate limits: bare-name
+/// `cd sub` assumes CDPATH is unset, and `cd` through a symlinked directory
+/// tracks the logical path (the live probe covers single-segment symlink
+/// facts; chains are lexical-only).
+struct DirectoryTracker: Equatable {
     /// Tracked cwd for the current segment; nil means unknown (fail closed).
     var working: String?
     /// Pushd stack, top at the end; entries are nil when unknown.
@@ -27,6 +24,15 @@ struct DirectoryTracker {
     init(working: String?, home: String?) {
         self.working = working
         self.home = home
+    }
+
+    /// Whether a command of these words moves the shell, or may.
+    static func moves(_ words: [String]) -> Bool {
+        var tracker = DirectoryTracker(working: "/a/b", home: "/h")
+        tracker.stack = ["/c"]
+        let before = tracker
+        tracker.apply(tokens: words)
+        return tracker != before
     }
 
     /// Applies a `cd`/`pushd`/`popd` segment to the tracked state for LATER

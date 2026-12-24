@@ -240,7 +240,9 @@ private func readsExactly(_ inner: String) -> Bool {
 /// are emitted as extra segments (they execute). Step 8B §24: a benign
 /// prefix must not hide a risky later segment.
 func splitSegments(_ text: String) -> [String] {
-    expandSegment(text, depth: 0, numbers: numericShellNames(text))
+    var list = SegmentList()
+    splitSegments(text, into: &list)
+    return list.segments
 }
 
 /// Tokenizes for the filesystem parsers, splitting mid-word redirect
@@ -295,50 +297,6 @@ func singleEffectiveSegment(_ text: String) -> String? {
     let resplit = splitSegments(stripped)
     guard resplit.count <= 1 else { return nil }
     return resplit.first ?? stripped
-}
-
-/// Bounded recursion over grouping/substitution. Every recursion strictly
-/// shortens its input; the depth cap is a backstop.
-private let maxSegmentDepth = 8
-
-private func expandSegment(_ text: String, depth: Int, numbers: Set<String>) -> [String] {
-    let pieces = splitTopLevel(text)
-    guard depth < maxSegmentDepth else { return pieces + [unscannableSegment] }
-    var out: [String] = []
-    out.reserveCapacity(pieces.count * 2)
-    var heads = SegmentHeadState()
-    for rawPiece in pieces {
-        let stripped = heads.strip(rawPiece)
-        // A stripped head (`case $(cmd) in`, arm patterns) still executes
-        // its substitutions, even when no command text remains.
-        let dropped = stripped.map { rawPiece.hasSuffix($0) ? String(rawPiece.dropLast($0.count)) : rawPiece }
-            ?? rawPiece
-        if dropped.isEmpty == false {
-            for inner in substitutionInners(dropped, numbers: numbers) {
-                out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
-            }
-        }
-        guard let piece = stripped else { continue }
-        if let peeled = peelGrouping(piece) {
-            out.append(contentsOf: expandSegment(peeled, depth: depth + 1, numbers: numbers))
-        } else if let (inner, redirect) = groupingWithRedirectTail(piece) {
-            // `( cmd ) > file`: the group's commands, plus the redirect alone.
-            out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
-            out.append(": " + redirect)
-        } else if startsWithGroupOpener(piece) {
-            // A head that is still `{`/`(` but does not peel was not understood.
-            out.append(unscannableSegment)
-            for inner in substitutionInners(piece, numbers: numbers) {
-                out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
-            }
-        } else {
-            out.append(piece)
-            for inner in substitutionInners(piece, numbers: numbers) {
-                out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
-            }
-        }
-    }
-    return out
 }
 
 func splitTopLevel(_ text: String) -> [String] {
@@ -600,14 +558,14 @@ private func indexSkippingEscape(_ utf8: String.UTF8View, at index: String.Index
     return utf8.index(after: escaped)
 }
 
-private func startsWithGroupOpener(_ segment: String) -> Bool {
+func startsWithGroupOpener(_ segment: String) -> Bool {
     let first = segment.trimmingCharacters(in: .whitespaces).first
     return first == "(" || first == "{"
 }
 
 /// `( cmd ) > file` / `{ cmd; } 2>&1`: the group's inner text and the
 /// redirect tail, when only redirects follow the closing bracket.
-private func groupingWithRedirectTail(_ segment: String) -> (inner: String, redirect: String)? {
+func groupingWithRedirectTail(_ segment: String) -> (inner: String, redirect: String)? {
     let trimmed = segment.trimmingCharacters(in: .whitespaces)
     guard startsWithGroupOpener(trimmed) else { return nil }
     var depth = 0
@@ -641,7 +599,7 @@ private func groupingWithRedirectTail(_ segment: String) -> (inner: String, redi
 /// Quote-aware; unbalanced or non-wrapping text returns nil. Mismatched
 /// closers peel too — the shell errors on those, so evaluating the
 /// inner text can only fail closed or allow a broken command.
-private func peelGrouping(_ segment: String) -> String? {
+func peelGrouping(_ segment: String) -> String? {
     let trimmed = segment.trimmingCharacters(in: .whitespaces)
     guard let first = trimmed.first, first == "(" || first == "{" else {
         return nil
@@ -705,7 +663,7 @@ private func arithmeticBody(_ inner: String) -> String? {
     return nil
 }
 
-private func substitutionInners(_ segment: String, numbers: Set<String>) -> [String] {
+func substitutionInners(_ segment: String, numbers: Set<String>) -> [String] {
     var inners: [String] = []
     let chars = Array(segment)
     var index = 0

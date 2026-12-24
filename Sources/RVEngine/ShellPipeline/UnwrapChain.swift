@@ -72,11 +72,28 @@ extension ShellPipeline {
     }
 }
 
-/// The matching view of a command, extended on chains with the matching view
-/// of its unwrapped form. A later `bash -c '...'` segment has its payload
-/// masked in the matching view; the unwrapped text carries the real inner
-/// command, so segment parsers see both.
-func chainSegmentView(of command: ShellCommand) -> String {
+/// What the segment parsers read of a command.
+struct ChainSegmentView {
+    /// The matching view, followed on a chain by the unwrapped command.
+    var text: String
+    /// Each reading of the whole command, for a parser that follows folders.
+    var readings: [String]
+
+    init(_ readings: [String], text: String) {
+        self.readings = readings
+        self.text = text
+    }
+
+    init(_ text: String) { self.init([text], text: text) }
+}
+
+/// The matching view of a command, extended on chains with its unwrapped
+/// form. A later `bash -c '...'` segment has its payload masked in the
+/// matching view; the unwrapped text carries the real inner command, so
+/// segment parsers see both. The unwrapped text is one flat list: when a
+/// command moves the shell, the text as written follows, which still shows
+/// what runs only after a failure, or in a shell of its own.
+func chainSegmentView(of command: ShellCommand) -> ChainSegmentView {
     let view = Normalize.matchingView(of: command.rawValue).rawValue
     let segments = splitSegments(view)
     guard segments.count > 1 || segments.first != view.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -84,9 +101,13 @@ func chainSegmentView(of command: ShellCommand) -> String {
         unwrapped.layers.isEmpty == false,
         unwrapped.command.rawValue != command.rawValue
     else {
-        return view
+        return ChainSegmentView(view)
     }
-    return view + " ; " + unwrapped.command.rawValue
+    var readings = [view, unwrapped.command.rawValue]
+    if splitSegments(unwrapped.command.rawValue).contains(where: { DirectoryTracker.moves(tokenizeFilesystemWords($0)) }) {
+        readings.append(maskNonExecutingHeredocBodies(command.rawValue))
+    }
+    return ChainSegmentView(readings, text: view + " ; " + unwrapped.command.rawValue)
 }
 
 /// A chain segment after peeling its own wrappers (`sudo rm -r ~` becomes
@@ -100,6 +121,13 @@ func peeledSegments(_ segment: String) -> [String] {
 
 /// The same, with the folder a wrapper runs them in (`env -C`), as written.
 func peeledSegmentsAndFolder(_ segment: String) -> (segments: [String], folder: String?) {
+    guard let unwrapped = peeledWrappers(segment) else { return ([segment], nil) }
+    return (splitSegments(unwrapped.command.rawValue), unwrapped.workingDirectory?.rawValue)
+}
+
+/// What the segment's own wrappers run; nil when it has none, or rv cannot
+/// read them all.
+func peeledWrappers(_ segment: String) -> UnwrappedCommand? {
     let outcome = ShellPipeline.unwrap(
         segment,
         workingDirectory: nil,
@@ -108,10 +136,8 @@ func peeledSegmentsAndFolder(_ segment: String) -> (segments: [String], folder: 
         layers: [],
         splitChains: false
     )
-    guard case .complete(let unwrapped) = outcome, unwrapped.layers.isEmpty == false else {
-        return ([segment], nil)
-    }
-    return (splitSegments(unwrapped.command.rawValue), unwrapped.workingDirectory?.rawValue)
+    guard case .complete(let unwrapped) = outcome, unwrapped.layers.isEmpty == false else { return nil }
+    return unwrapped
 }
 
 /// `text` cut before its last chain segment when that segment feeds a

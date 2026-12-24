@@ -59,10 +59,20 @@ enum MetamorphicKnownBypasses {
         "door-bypass.json#db.deny.r4-sed-f-dev-stdin prefix.assignment",
     ]
     static let stacked: Set<String> = [
-        "deny.json#deny.branch-force-delete wrap.bash -c+spell.emptyQuotes",
-        "deny.json#deny.reset-merge spell.commandSubstitution",
-        "deny.json#deny.secret-grep-f-env spell.commandSubstitution",
-        "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh wrap.subshell",
+        // New seed rows move the random draw: these came up with the folder and
+        // client rows of 2026-12-24, and main at 2ec3ce3 allows each too.
+        "deny.json#deny.branch-force-delete spell.commandSubstitution",
+        "deny.json#deny.find-delete-src spell.emptyDoubleQuotes+wrap.bash -c",
+        "deny.json#deny.secret-cat-env spell.quotedTail+wrap.bash -c",
+        "door-bypass.json#db.deny.f488-xargs-doas-u-rm prefix.assignment",
+        "door-bypass.json#db.deny.obfuscated-rvd-stop-pipe-sh prefix.envAssignment",
+        "door-bypass.json#db.deny.r2-awk-f-dash spell.commandSubstitution",
+        "door-bypass.json#db.deny.r2-git-checkout-f-two-pathspecs spell.commandSubstitution",
+        "door-bypass.json#db.deny.r2-xargs-delimiter prefix.assignment",
+        "door-bypass.json#db.deny.r3-git-checkout-dot spell.commandSubstitution",
+        "door-bypass.json#db.deny.r4-git-checkout-pathspec-magic wrap.function",
+        "door-bypass.json#db.deny.r4-git-checkout-pathspec-magic wrap.subshell+wrap.if true",
+        // Drawn before.
         // Listed as a single-rewrite key until S1; the stacked shrink lands
         // here now that its other subsets deny. `${IFS}`: S4.
         "door-bypass.json#db.deny.r3-abs-time-rm wrap.function",
@@ -70,7 +80,5 @@ enum MetamorphicKnownBypasses {
         // here now that its other subsets deny. Compound bodies: S2.
         "door-bypass.json#db.deny.r3-abs-time-rm wrap.if true",
         "door-bypass.json#db.deny.r3-abs-time-rm wrap.true &&",
-        "door-bypass.json#db.deny.r4-git-checkout-conflict-file spell.backticks",
-        "door-bypass.json#db.deny.xargs-git-reset prefix.assignment",
     ]
 }

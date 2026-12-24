@@ -17,14 +17,24 @@ import RVDomain
 ///
 /// Nil when no command on the heredoc's header line is a database client.
 func heredocClientEscapeLines(header: String, body: String, delimiterQuoted: Bool) -> [String]? {
-    guard let client = heredocClient(header: header) else { return nil }
+    let clients = heredocClients(header: header)
+    guard clients.isEmpty == false else { return nil }
     let script = ClientScript(body, delimiterQuoted: delimiterQuoted)
+    let escapes = clients.flatMap { clientEscapes(in: script.chars, client: $0, variables: $1) }
+    return commandLines(escapes.map { escape in
+        if case .command(let text) = escape { .command(script.restored(text)) } else { escape }
+    })
+}
+
+/// Each escape as a shell line of its own, `unscannableSegment` for one
+/// that cannot be read or does not end with its line.
+func commandLines(_ escapes: [ClientEscape]) -> [String] {
     var lines: [String] = []
     var seen: Set<String> = []
-    for escape in clientEscapes(in: script.chars, client: client) {
+    for escape in escapes {
         var line = unscannableSegment
         if case .command(let text) = escape {
-            let command = script.restored(text).trimmingCharacters(in: .whitespaces)
+            let command = text.trimmingCharacters(in: .whitespaces)
             if command.isEmpty { continue }
             if endsWithItsLine(command) { line = command }
         }
@@ -35,20 +45,27 @@ func heredocClientEscapeLines(header: String, body: String, delimiterQuoted: Boo
     return lines
 }
 
-/// The database client on the heredoc's header line: a word of a command
+/// The database clients on the heredoc's header line (more than one when a
+/// user or a container is called after another): a word of a command
 /// that reaches that line, so a glued `mysql<<EOF` or `|mysql` and a
-/// command continued onto the line with a backslash count.
-private func heredocClient(header: String) -> HeredocClient? {
+/// command continued onto the line with a backslash count. With each, the
+/// psql variables its own words set.
+private func heredocClients(header: String) -> [(client: HeredocClient, variables: [String: ClientVariable])] {
     let lineStart = header.lastIndex(of: "\n").map { header.index(after: $0) } ?? header.startIndex
     let lineOffset = header.utf8.distance(from: header.startIndex, to: lineStart)
     var words = ShellPipeline.tokenize(String(header[lineStart...])).map(\.lexeme)
     let bytes = Array(header.utf8)
+    var calls: [ClientCall] = []
     for command in ShellSyntax.parse(header).script.simpleCommands where command.span.utf8.upperBound > lineOffset {
+        calls += ClientCall.all(in: command.words)
         words += command.words.map {
             $0.staticText ?? String(decoding: bytes[$0.span.utf8.clamped(to: 0..<bytes.count)], as: UTF8.self)
         }
     }
-    return words.lazy.compactMap { heredocDatabaseClients[basename($0).lowercased()] }.first
+    return Set(words.compactMap { heredocDatabaseClients[basename($0).lowercased()] }).map { client in
+        let set = calls.lazy.filter { $0.client == client && $0.variables.isEmpty == false }.map(\.variables)
+        return (client, set.first ?? [:])
+    }
 }
 
 /// Whether a shell, and rv's own segment splitter, both read the line
@@ -116,10 +133,12 @@ enum HeredocClient: Sendable {
     /// mysql, mariadb: `system cmd`, `\! cmd`, `pager cmd`, `\P cmd`.
     case mysql
     /// psql: `\! cmd`, `\o |cmd`, `\g |cmd`, `\w |cmd`, `` `cmd` `` in any
-    /// backslash command's argument; `PROGRAM` unreadable.
+    /// backslash command's argument, `\setenv PAGER cmd`, a variable that
+    /// holds one of these; `PROGRAM` unreadable.
     case psql
     /// sqlite3, duckdb: `.shell`, `.system`, `.output|.once|.import|.read |cmd`,
-    /// each also under the shorter names the client takes; `.load` unreadable.
+    /// each also under the shorter names the client takes, `edit(x, 'cmd')`;
+    /// `.load`, `load_extension(`, `.excel` and `.www` unreadable.
     case sqlite
     /// sqlcmd: `!! cmd`, `:!! cmd`.
     case sqlcmd
@@ -138,9 +157,22 @@ let heredocDatabaseClients: [String: HeredocClient] = [
 enum ClientEscape: Equatable {
     case command(String)
     case unreadable
+
+    /// The same program started from `folder`, where the client moved
+    /// (`\cd ~`): `cd -` stands for one that is not a plain path.
+    func run(in folder: ClientVariable) -> ClientEscape {
+        guard case .command(let command) = self else { return self }
+        let isPlain = folder.isKnown && folder.isExact && folder.text.isEmpty == false
+            && folder.text.allSatisfy { $0.isLetter || $0.isNumber || "/._~-".contains($0) }
+        return .command("cd \(isPlain ? folder.text : "-") ; \(command.trimmingCharacters(in: .whitespaces))")
+    }
 }
 
-private func clientEscapes(in script: [Character], client: HeredocClient) -> [ClientEscape] {
+/// The programs `script` has its client run. `variables` are the psql
+/// variables set before it.
+func clientEscapes(
+    in script: [Character], client: HeredocClient, variables: [String: ClientVariable] = [:]
+) -> [ClientEscape] {
     let lines = script.split(separator: "\n", omittingEmptySubsequences: false).map(Array.init)
     switch client {
     case .mysql:
@@ -151,11 +183,18 @@ private func clientEscapes(in script: [Character], client: HeredocClient) -> [Cl
                 return [.command(String(trimmed.dropFirst(word.count)))]
             }
             return []
-        } + backslashEscapes(in: script, lines: lines, client: client)
+        } + backslashEscapes(in: script, lines: lines, client: client, variables: variables)
     case .psql:
-        return backslashEscapes(in: script, lines: lines, client: client)
+        return backslashEscapes(in: script, lines: lines, client: client, variables: variables)
     case .sqlite:
-        return lines.flatMap(sqliteEscapes)
+        var folder: ClientVariable?
+        var escapes: [ClientEscape] = []
+        for line in lines {
+            let found = sqliteEscapes(in: line)
+            escapes += folder.map { folder in found.map { $0.run(in: folder) } } ?? found
+            folder = sqliteFolder(after: line) ?? folder
+        }
+        return escapes + sqliteFunctionEscapes(in: script)
     case .sqlcmd:
         return lines.flatMap { line -> [ClientEscape] in
             let trimmed = String(line.drop(while: \.isWhitespace))
@@ -184,6 +223,15 @@ private struct SqliteWord {
     var exact = true
 }
 
+/// Where `.cd DIR` moves the client.
+private func sqliteFolder(after line: [Character]) -> ClientVariable? {
+    let trimmed = line.drop(while: \.isWhitespace)
+    guard trimmed.first == "." else { return nil }
+    let words = sqliteArguments(trimmed.dropFirst())
+    guard words.first?.text.lowercased() == "cd", words.count > 1 else { return nil }
+    return ClientVariable(text: words[1].text, isExact: words[1].exact)
+}
+
 /// One dot command. sqlite takes any prefix of a command's name that no
 /// earlier command claims, splits the line into arguments itself, and for
 /// a program joins them back with blanks: `.shell echo 'a;b'` runs
@@ -203,7 +251,9 @@ private func sqliteEscapes(in line: [Character]) -> [ClientEscape] {
         let command = arguments.map { $0.text.contains(" ") ? "\"" + $0.text + "\"" : $0.text }
         return escape(arguments, command.joined(separator: " "))
     }
-    if isShort(for: "load", atLeast: 1) { return [.unreadable] }
+    // `.excel` and `.www` open the next result in whatever program the
+    // computer has for it, as `.once -x` does.
+    if isShort(for: "load", atLeast: 1) || ["excel", "www"].contains(name) { return [.unreadable] }
     let output = isShort(for: "output", atLeast: 1) || isShort(for: "once", atLeast: 2)
     guard output || isShort(for: "import", atLeast: 1) || isShort(for: "read", atLeast: 3) else { return [] }
     // Options may come before the file, and `--colsep "|"` is one of them.
@@ -215,8 +265,10 @@ private func sqliteEscapes(in line: [Character]) -> [ClientEscape] {
     if pipes.isEmpty == false {
         return pipes.flatMap { escape(arguments[$0...$0], String(arguments[$0].text.dropFirst())) }
     }
-    // `.once -x` / `-e` opens the result in another program.
-    return isShort(for: "once", atLeast: 2) && arguments.first?.text.hasPrefix("-") == true ? [.unreadable] : []
+    // `.once -x` / `-e` opens the result in another program, and so does
+    // `.output`; `--bom` alone does not.
+    let opens = arguments.contains { $0.text.hasPrefix("-") && $0.text.drop(while: { $0 == "-" }) != "bom" }
+    return output && opens ? [.unreadable] : []
 }
 
 /// The words of a dot command as sqlite splits them.

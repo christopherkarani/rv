@@ -57,7 +57,7 @@ private func proposedFilesystemSemantics(
             pack: pack,
             analysis: analysis,
             command: command,
-            view: chainView,
+            view: ChainSegmentView(chainView),
             filesystemWorld: filesystemWorld,
             enabledPacks: enabledPacks,
             policy: policy
@@ -149,7 +149,7 @@ private func proposedGitClaimRedirect(
     pack: EvaluationResult,
     analysis: SemanticAnalysis,
     command: ShellCommand,
-    view: String,
+    view: ChainSegmentView,
     filesystemWorld: FilesystemAnalysisWorld,
     enabledPacks: [PackID],
     policy: EffectiveActionPolicy

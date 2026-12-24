@@ -58,7 +58,7 @@ private func proposedGitSemantics(
     // parsed git segment; the first deny wins, so a benign prefix cannot
     // hide a risky later segment. The attached analysis stays the
     // whole-command analysis.
-    let view = chainSegmentView(of: command)
+    let view = chainSegmentView(of: command).text
     let gitContext = gitAnalysisContext(context)
     if splitSegments(Normalize.matchingView(of: command.rawValue).rawValue).count > 1 {
         if let action = analysis.gitAction,

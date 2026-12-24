@@ -304,6 +304,12 @@ enum SecretPathGuard {
             if plain.hasPrefix(">") { plain.removeFirst() }
         }
         while plain.hasPrefix("@") { plain.removeFirst() }
+        // `(cat .env)`: the word ends before the paren that closes the line's.
+        var open = plain.count { $0 == ")" } - plain.count { $0 == "(" }
+        while open > 0, plain.hasSuffix(")") {
+            plain.removeLast()
+            open -= 1
+        }
         add(plain)
         // `curl -F f=@.env`, `f=<.env`, httpie `f@.env`: the file follows an
         // `@` or `=<` inside the word, and runs to a `;` (curl's field
