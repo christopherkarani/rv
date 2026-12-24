@@ -1,6 +1,6 @@
 name: macos full
 
-# The whole Darwin grade: isolation (three shards), MCP, hook grade with
+# The whole Darwin grade: isolation, MCP, hook grade with
 # staged release binaries, the macOS 15 smoke, the micro-VM backend and the
 # peer-trust draft. It used to run on every PR push, which put six macOS
 # jobs in the queue per push behind a five-runner cap (PRs waited hours).
@@ -8,7 +8,7 @@ name: macos full
 #   - nightly on main,
 #   - once on a PR when the `ci:full` label is added (remove and add it
 #     again to grade a newer push; pushes alone never start it, so a busy
-#     PR does not re-queue seven macOS jobs on every push),
+#     PR does not re-queue every macOS job on every push),
 #   - once when a PR that touches risky Darwin paths (isolation, the MCP
 #     sandbox, the C hook, the micro-VM, release staging) is opened or
 #     marked ready, so nobody has to remember the label; only the jobs
@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   # Every job below `needs: gate`, so an unlabeled PR shows one skipped
-  # check instead of queueing seven macOS runners.
+  # check instead of queueing every macOS job.
   gate:
     name: macos full gate
     if: >-
@@ -99,19 +99,21 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "full macOS grade for $EVENT/$ACTION on $GITHUB_REF: isolation=$isolation mcp=$mcp hook=$hook microvm=$microvm"
 
-  # Darwin isolation only, sharded by suite/test initial: A-E (142),
-  # F-M (137), N-Z (319). 598 tests in one process collapse shared-runner
-  # throughput (blocking waits saturate the small pool and queueing
-  # spirals); shards restore headroom and narrow any wedge to ~140
-  # tests. Filters cover every test ID (verified via `swift test list`).
+  # Darwin isolation only, in three runs by suite/test initial: A-E, F-M,
+  # N-Z. The whole suite in one process collapses shared-runner throughput
+  # (blocking waits saturate the small pool and queueing spirals); a process
+  # per slice restores headroom and narrows any wedge to its slice. The
+  # filters cover every test ID (verified via `swift test list`).
+  # One job, one compile: a job per slice compiled the same code three times
+  # (11 minutes each) and held three of the five macOS runners.
   # Compile this test target before anything else; do not stage release
-  # binaries or run the CLI suite in these jobs.
-  macos-isolation-a-e:
-    name: macos isolation (A-E)
+  # binaries or run the CLI suite in this job.
+  macos-isolation:
+    name: macos isolation
     needs: gate
     if: needs.gate.outputs.isolation == 'true'
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -148,150 +150,28 @@ jobs:
       # not the CLI test suite. Single full build: SPM honors only one
       # --product per invocation, so separate calls re-plan each time.
       - name: Build debug workspace products
+        id: build
         run: Scripts/swift-6.4 build
 
+      # Each slice runs even if the one before it failed, under the watchdog,
+      # so a stuck slice is named and killed before it takes the others' time.
       - name: Run RVIsolationTests (A-E)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[A-Ea-e]'
-
-      # A test process killed by a signal (e.g. SIGBUS) leaves only
-      # "unexpected signal code N" in the log. Keep the Darwin crash
-      # reports so the faulting thread and frame are visible. ReportCrash
-      # writes them asynchronously, hence the short wait.
-      - name: Collect crash reports
-        if: failure()
-        run: |
-          sleep 15
-          dest="$RUNNER_TEMP/crash-reports"
-          mkdir -p "$dest"
-          find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f \
-            \( -name '*.ips' -o -name '*.crash' \) -mmin -180 \
-            -exec cp {} "$dest/" \; 2>/dev/null || true
-          ls -l "$dest"
-
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: crash-reports-${{ github.job }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/crash-reports/
-          if-no-files-found: ignore
-          retention-days: 14
-
-  macos-isolation-f-m:
-    name: macos isolation (F-M)
-    needs: gate
-    if: needs.gate.outputs.isolation == 'true'
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Cache Swift toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/Library/Developer/Toolchains/swift-6.4-RELEASE.xctoolchain
-            ~/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain
-          key: swift-6.4-RELEASE-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install Swift 6.4
-        run: Scripts/install-official-swift-macos.sh
-
-      # Packages only, not compiled artifacts: a restored build plan embeds
-      # the Metal toolchain cryptex path, which is random per runner, so an
-      # incremental rebuild fails spawning `metal` (SwiftTerm shaders).
-      - name: Cache SwiftPM packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            .build/checkouts
-            ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-pkgs-isol-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}
-          restore-keys: |
-            swiftpm-pkgs-isol-${{ runner.os }}-${{ runner.arch }}-
-            swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Compile RVIsolationTests
-        run: Scripts/swift-6.4 build --target RVIsolationTests
-
-      # Debug products the suite execs. After the isolation compile, so a
-      # hang in that compile still dies at the timeout. Not release.sh, and
-      # not the CLI test suite. Single full build: SPM honors only one
-      # --product per invocation, so separate calls re-plan each time.
-      - name: Build debug workspace products
-        run: Scripts/swift-6.4 build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          Scripts/ci-watchdog.sh 1200 Scripts/swift-6.4 test --skip-build
+          --test-product RVIsolationTests --filter 'RVIsolationTests\.[A-Ea-e]'
 
       - name: Run RVIsolationTests (F-M)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[F-Mf-m]'
-
-      # A test process killed by a signal (e.g. SIGBUS) leaves only
-      # "unexpected signal code N" in the log. Keep the Darwin crash
-      # reports so the faulting thread and frame are visible. ReportCrash
-      # writes them asynchronously, hence the short wait.
-      - name: Collect crash reports
-        if: failure()
-        run: |
-          sleep 15
-          dest="$RUNNER_TEMP/crash-reports"
-          mkdir -p "$dest"
-          find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f \
-            \( -name '*.ips' -o -name '*.crash' \) -mmin -180 \
-            -exec cp {} "$dest/" \; 2>/dev/null || true
-          ls -l "$dest"
-
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: crash-reports-${{ github.job }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/crash-reports/
-          if-no-files-found: ignore
-          retention-days: 14
-
-  macos-isolation-n-z:
-    name: macos isolation (N-Z)
-    needs: gate
-    if: needs.gate.outputs.isolation == 'true'
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Cache Swift toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/Library/Developer/Toolchains/swift-6.4-RELEASE.xctoolchain
-            ~/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain
-          key: swift-6.4-RELEASE-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install Swift 6.4
-        run: Scripts/install-official-swift-macos.sh
-
-      # Packages only, not compiled artifacts: a restored build plan embeds
-      # the Metal toolchain cryptex path, which is random per runner, so an
-      # incremental rebuild fails spawning `metal` (SwiftTerm shaders).
-      - name: Cache SwiftPM packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            .build/checkouts
-            ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-pkgs-isol-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}
-          restore-keys: |
-            swiftpm-pkgs-isol-${{ runner.os }}-${{ runner.arch }}-
-            swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Compile RVIsolationTests
-        run: Scripts/swift-6.4 build --target RVIsolationTests
-
-      # Debug products the suite execs. After the isolation compile, so a
-      # hang in that compile still dies at the timeout. Not release.sh, and
-      # not the CLI test suite. Single full build: SPM honors only one
-      # --product per invocation, so separate calls re-plan each time.
-      - name: Build debug workspace products
-        run: Scripts/swift-6.4 build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          Scripts/ci-watchdog.sh 1200 Scripts/swift-6.4 test --skip-build
+          --test-product RVIsolationTests --filter 'RVIsolationTests\.[F-Mf-m]'
 
       - name: Run RVIsolationTests (N-Z)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[N-Zn-z]'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          Scripts/ci-watchdog.sh 1200 Scripts/swift-6.4 test --skip-build
+          --test-product RVIsolationTests --filter 'RVIsolationTests\.[N-Zn-z]'
 
       # A test process killed by a signal (e.g. SIGBUS) leaves only
       # "unexpected signal code N" in the log. Keep the Darwin crash
