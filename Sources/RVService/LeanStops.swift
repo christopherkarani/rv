@@ -293,6 +293,14 @@ enum LeanStops {
         return unique
     }
 
+    /// Whether a disk rule stops `command`, one that writes no file, for a word
+    /// in it alone: `grep -rn wipefs .`, `node lvremove.js`.
+    static func onlyNamesDiskProgram(_ ruleID: RuleID, in command: String) -> Bool {
+        guard ruleID.pack == .systemDisk else { return false }
+        let commands = ObserveShellPayloads.simpleCommands(command)
+        return (commands.count == 1 && commands.allSatisfy(readsItsWords)) || ObserveVolumes.onlyNames(ruleID, in: command)
+    }
+
     /// The wrappers that only start commands, each judged on its own.
     private static let startsOnly: Set<WrapperKind> = [
         .nohup, .nice, .timeout, .launcher, .rvRun, .xargs, .bash, .sh, .zsh,
@@ -401,7 +409,7 @@ enum LeanStops {
         "signed", "no-signed", "dry-run", "porcelain", "thin", "no-thin",
     ]
 
-    private static func isWriteRule(_ ruleID: RuleID) -> Bool {
+    static func isWriteRule(_ ruleID: RuleID) -> Bool {
         BuiltinRule(ruleID) == .outOfRepoWrite || BuiltinRule(ruleID) == .unresolvedPath
     }
 

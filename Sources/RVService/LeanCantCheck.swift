@@ -33,17 +33,19 @@ extension LeanStops {
         // Wrappers stacked past the unwrap depth (`env env … ls`) hide the
         // command they wrap on purpose; no agent writes them by accident.
         guard result.analysis.wrappers.count < UnwrapBudget.default.maxDepth else { return false }
-        switch result.decision {
-        case .allow:
-            return false
-        case .indeterminate(let reason):
-            guard cantCheckReasons.contains(reason) else { return false }
-        case .deny(let deny):
-            guard cantCheckRules.contains(deny.ruleID) else { return false }
-        }
+        guard isUnread(result.decision) else { return false }
         let project = project(place)
         return HardStopScan.hit(in: command, project: project) == nil
             && result.headReadings.allSatisfy { HardStopScan.hit(in: $0.rawValue, project: project) == nil }
+    }
+
+    /// Whether `decision` says only that rv could not read the command.
+    static func isUnread(_ decision: Decision) -> Bool {
+        switch decision {
+        case .allow: false
+        case .indeterminate(let reason): cantCheckReasons.contains(reason)
+        case .deny(let deny): cantCheckRules.contains(deny.ruleID)
+        }
     }
 
     /// The repository `place` is in, as the scan reads paths against it.

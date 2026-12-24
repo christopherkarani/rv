@@ -22,4 +22,14 @@ struct DiskRuleClassTests {
         #expect(DiskRuleClass.of(RuleID(pack: .systemDisk, pattern: "brand-new")) == .catastrophe)
         #expect(DiskRuleClass.of(RuleID(pack: .coreFilesystem, pattern: "mkfs")) == nil)
     }
+
+    /// Two readings that leave text out of a command may decide for
+    /// `volumeLoss` alone. A rule moved there from `catastrophe` loses stops.
+    @Test("the volume rules are these nine")
+    func volumeRules() {
+        #expect(Set(DiskRuleClass.table.filter { $0.value == .volumeLoss }.keys) == [
+            "zfs-destroy", "btrfs-subvolume-delete", "pvremove", "vgremove", "lvremove", "lvreduce", "lvresize-shrink",
+            "mdadm-create", "dmsetup-wipe-table",
+        ])
+    }
 }

@@ -60,7 +60,7 @@ enum ObserveFloor {
         /// of=/dev/sda` reports only the push; each segment is read for a
         /// catastrophe too. nil: segments are not read (the file door, and
         /// tests of the rule alone).
-        let segmentVerdict: ((ShellCommand) -> EvaluationResult)?
+        var segmentVerdict: ((ShellCommand) -> EvaluationResult)?
         /// The owner's `rv pause` is the only reason this call is observed
         /// (`pauseOnly`). A pause never steps the daemon-down fallback
         /// aside, so the unanalyzable floor (which exists because observe
@@ -168,15 +168,90 @@ enum ObserveFloor {
         }
     }
 
+    /// `shownRule`, then, for what it observes, `hiddenStop`: that one only ever
+    /// adds a stop.
     private static func rule(
         _ result: EvaluationResult, command: ShellCommand, store: PolicyStoreInputs, context: Context
     ) -> Ruling {
+        var context = context
+        // Both read the same segments, and a verdict is most of the cost.
+        var verdicts: [ShellCommand: EvaluationResult] = [command: result]
+        context.segmentVerdict = context.segmentVerdict.map { read in
+            { segment in
+                if let known = verdicts[segment] { return known }
+                let verdict = read(segment)
+                verdicts[segment] = verdict
+                return verdict
+            }
+        }
+        var segments: [String]?
+        let ruling = shownRule(result, command: command, store: store, context: context, segments: &segments)
+        guard ruling == .observed else { return ruling }
+        return hiddenStop(result, command: command, context: context, segments: segments) ?? .observed
+    }
+
+    /// The text of `command` that is commands. On an unread run, a heredoc body
+    /// only a non-shell reads is its program's text, not commands
+    /// (`LeanStops.cantCheckCopies` reads the same split): what that program
+    /// does is why it runs unread. rv's own protection still reads the command
+    /// as written.
+    private static func commandText(of command: ShellCommand, context: Context) -> ShellCommand {
+        context.runsUnread ? ShellCommand(rawValue: LeanStops.segmentsView(command.rawValue)) : command
+    }
+
+    /// What is observed and still stops: a lost volume
+    /// (`ObserveVolumes`), or a catastrophe behind another stop in the words of
+    /// one command (`shellWords`). Read on a budget of its own, so a long
+    /// command `shownRule` got through is not stopped for its length here.
+    /// `segments` are the ones it read.
+    private static func hiddenStop(
+        _ result: EvaluationResult, command: ShellCommand, context: Context, segments: [String]?
+    ) -> Ruling? {
         let budget = checkBudget(context)
-        // On an unread run, a heredoc body only a non-shell reads is its
-        // program's text, not commands (`LeanStops.cantCheckCopies` reads
-        // the same split): what that program does is why it runs unread.
-        // rv's own protection still reads the command as written.
-        let programs = context.runsUnread ? ShellCommand(rawValue: LeanStops.segmentsView(command.rawValue)) : command
+        let programs = commandText(of: command, context: context).rawValue
+        let line = withoutMessageText(programs)
+        let allowed = result.decision == .allow
+        let volumes = ObserveVolumes(line: line, allowed: allowed, verdict: context.segmentVerdict ?? { _ in result }) { budget.inTime }
+        // What a line writes may only be text: `search` tells.
+        let writes = programs.contains { "<>".contains($0) }
+        if line == programs, writes == false || context.segmentVerdict == nil, volumes.isLost(result) { return .enforce(result) }
+        guard let verdict = context.segmentVerdict else { return nil }
+        let tooLong = Ruling.enforce(unanalyzable(result, .tooLong))
+        if allowed, programs.contains("<<") == false { return nil }
+        var unread = allowed ? [] : [programs]
+        var seen: Set<String> = []
+        while let text = unread.popLast() {
+            let bare = withoutComments(text)
+            let known = bare == programs ? segments : nil
+            guard let segments = known ?? catastropheSegments(ShellCommand(rawValue: bare), inTime: { budget.inTime })
+            else { return tooLong }
+            for segment in [text] + segments where seen.insert(segment).inserted {
+                guard budget.inTime else { return tooLong }
+                var read = verdict(ShellCommand(rawValue: segment))
+                // A log in the home folder is a stop that hides the command.
+                if case .deny(let log) = read.decision, log.ruleID == LeanStops.homeRedirectRule, segment.contains("<<") == false,
+                   let bare = LeanStops.withoutOutputRedirects(segment)?.trimmingCharacters(in: .whitespaces) {
+                    let hidden = verdict(ShellCommand(rawValue: bare))
+                    if case .deny(let deny) = hidden.decision, LeanStops.onlyNamesDiskProgram(deny.ruleID, in: bare) == false {
+                        read = hidden
+                    }
+                }
+                if ObserveCatastrophe.isCatastrophic(read, command: segment, home: context.home) { return .enforce(read) }
+                unread += shellWords(segment, read)
+            }
+        }
+        return switch volumes.search() {
+        case .none: nil
+        case .found(let read): .enforce(read)
+        case .tooLong: tooLong
+        }
+    }
+
+    private static func shownRule(
+        _ result: EvaluationResult, command: ShellCommand, store: PolicyStoreInputs, context: Context, segments: inout [String]?
+    ) -> Ruling {
+        let budget = checkBudget(context)
+        let programs = commandText(of: command, context: context)
         let set = programTexts(programs)
         guard set.exhausted == false else { return .enforce(unanalyzable(result, .tooLong)) }
         // The process table is read at most once per command, however many
@@ -198,9 +273,8 @@ enum ObserveFloor {
         // (`sh -c 'git reset --hard; rm -rf /usr/*'`): each is read on its
         // own, and the first catastrophic one is enforced under its own rule.
         if case .deny = result.decision, let verdict = context.segmentVerdict {
-            guard let segments = catastropheSegments(programs, inTime: { budget.inTime }) else {
-                return .enforce(unanalyzable(result, .tooLong))
-            }
+            segments = catastropheSegments(programs, inTime: { budget.inTime })
+            guard let segments else { return .enforce(unanalyzable(result, .tooLong)) }
             for segment in segments {
                 guard budget.inTime else { return .enforce(unanalyzable(result, .tooLong)) }
                 let read = verdict(ShellCommand(rawValue: segment))
@@ -225,6 +299,25 @@ enum ObserveFloor {
             return .enforce(unanalyzable(result, unresolved ? .unresolvedProgram : .tooLong))
         }
         return .observed
+    }
+
+    /// The words of `text`, one command a pack stopped, that hold several
+    /// commands: a program that hands its words to a shell (`ssh nas 'git reset
+    /// --hard; rm -rf /usr'`, `ssh nas git reset --hard \; rm …`, `su -c`,
+    /// `bash <<< '…'`) is read as text by the packs, and the first match ends
+    /// that reading. Each word is read as a line of its own instead.
+    static func shellWords(_ text: String, _ read: EvaluationResult) -> [String] {
+        guard case .deny(let deny) = read.decision, BuiltinRule(deny.ruleID) == nil else { return [] }
+        let parsed = ShellSyntax.parse(text)
+        if parsed.ambiguous == false {
+            guard parsed.script.topLevelCommands.count == 1, case .simple? = parsed.script.topLevelCommands.first else { return [] }
+        }
+        // The splitter ends a command at the `&` of `2>&1`: all its words count.
+        let words = ObserveShellPayloads.simpleCommands(text).flatMap(\.self)
+        guard readsItsWords(words) == false else { return [] }
+        var texts = words.filter { $0.contains { ";&|>\n".contains($0) } }
+        if texts.contains(where: { $0.allSatisfy { ";&|\n".contains($0) } }) { texts.append(words.dropFirst().joined(separator: " ")) }
+        return texts
     }
 
     /// The texts the floor reads in `command`. An interpreter's heredoc

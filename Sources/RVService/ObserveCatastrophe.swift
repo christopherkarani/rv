@@ -36,7 +36,8 @@ enum ObserveCatastrophe {
     /// one segment of it), is catastrophic. `command` nil reads the
     /// verdict alone.
     ///
-    /// - A disk rule of class `catastrophe` or a fork bomb always is.
+    /// - A disk rule of class `catastrophe` or a fork bomb always is. One of
+    ///   class `volumeLoss` is `ObserveVolumes`' to read.
     /// - Any deny whose analyzed write, delete or move target is a whole
     ///   disk device (`cat /dev/zero > /dev/sda`, `shred /dev/sda`,
     ///   `cp /dev/zero /dev/sda`), or whose words write one

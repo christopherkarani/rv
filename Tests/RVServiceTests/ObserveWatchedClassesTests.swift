@@ -226,6 +226,167 @@ struct ObserveWatchedClassesTests {
         #expect(observed.stoppedInEveryMode == false, "\(command)")
     }
 
+    /// The volume rules match the program's name anywhere, and a heredoc's
+    /// lines look like commands: neither runs one.
+    @Test(
+        "not catastrophic: naming a volume command, or writing one into a file, is watched in observe",
+        arguments: [
+            "rg lvremove", "cat lvremove.md", "git checkout -b fix/lvreduce", "git commit -m vgremove",
+            "cd src && rg pvremove 2>/dev/null", "git push --force; rg 'zfs destroy|lvremove' src | head",
+            "ssh nas 'git reset --hard; rg pool'", "git reset --hard; git commit -m 'a; zfs destroy pool/x'",
+            "echo 'one; rm -rf ~' > /tmp/rv-watched-note",
+            "(git push --force; git commit -m 'a; zfs destroy pool/x') 2>&1 | tail -3", "command -v lvremove >/dev/null 2>&1",
+            "git reset --hard; cat > teardown.sh <<'EOF'\nzfs destroy -r pool/test\nEOF",
+            "git reset --hard; cat > notes.md <<'EOF'\nlvremove -f vg0/data\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nfix: zfs destroy pool/x stops\nEOF\n)\"",
+            "git reset --hard; git commit -F - <<'EOF'\nfix: stop zfs destroy pool/x\nEOF",
+            "git reset --hard; gh pr create --title x --body-file - <<'EOF'\nlvremove -f vg0/x stops\nEOF",
+            "git reset --hard; cat > t.sh <<'EOF'\nzfs destroy pool/x\nEOF\nswift test",
+            "git push --force; sudo tee notes.md <<'EOF'\ngit reset --hard\nlvremove -f vg0/x\nEOF",
+            "bash <<'EOF'\ngit reset --hard\ncat > notes.md <<'IN'\nlvremove -f vg0/x\nIN\nEOF",
+            "git status && python3 - <<EOF\nT = \"\"\"run\nmdadm --create /dev/md0\n\"\"\"\nprint(T)\nEOF",
+            "git reset --hard; git add -A && git commit -m \"$(cat <<'EOF'\nfix: lvremove -f vg0/x stops\nEOF\n)\" && git push",
+            // The packs read the second heredoc of a line as commands.
+            "cat > up.sh <<'EOF'\nzfs create pool/x\nEOF\ncat > down.sh <<'EOF'\nzfs destroy -r pool/x\nEOF\nchmod +x *.sh",
+            "echo zfs destroy pool/x > notes.txt", "man lvremove > ~/work/notes.txt", "rg pvremove src > ~/work/hits.txt 2>&1",
+            "cat > /tmp/rv-watched-commit.txt <<'EOF'\nstop volumes\n\nsudo zfs destroy -r pool/x stops.\nEOF\ngit commit -F /tmp/rv-watched-commit.txt",
+            "cat > ~/work/down.sh <<'EOF'\nsudo lvremove -f vg0/x\nEOF\nchmod +x ~/work/down.sh && shellcheck ~/work/down.sh",
+            "tee ~/work/notes.md <<'EOF'\nsudo lvremove -f vg0/x\nEOF",
+            "cat <<'EOF' | tee ~/work/notes.md\nsudo lvremove -f vg0/x\nEOF", "cat <<'EOF' | tee /tmp/rv-watched.md | head -3\nsudo pvremove /dev/sdb\nEOF",
+            "D=$(date +%F); cat <<'EOF' | tee \"docs/plan-$D.md\" /tmp/rv-watched.md\nsudo lvremove -f vg0/x\nEOF",
+            "cat <<'EOF' | tee \"docs/$(date +%F).md\"\nsudo lvremove -f vg0/x\nEOF\ngit add docs",
+            "cat <<'EOF' | sed 's/a/b/' | tee \"docs/$D.md\"\nsudo lvremove -f vg0/x\nEOF", "cat <<'EOF' | fmt > \"docs/$D.md\"\nsudo lvremove -f vg0/x\nEOF",
+            "cat <<'EOF' | { tee \"docs/$(uuidgen).md\"; }\nsudo lvremove -f vg0/x\nEOF",
+            "echo 'zfs destroy pool/x' > ~/work/notes.txt", "cat > ~/work/down.sh <<'EOF'\nzfs destroy pool/x\nEOF\nls ~/work",
+            "git reset --hard; { cat; date; } > notes.md <<'EOF'\nit's done:\nlvremove -f vg0/x\nEOF",
+            "git reset --hard; while read -r l; do echo \"$l\"; done > notes.md <<'EOF'\nit's done:\nlvremove -f vg0/x\nEOF",
+        ]
+    )
+    func namedVolumeCommandIsWatched(command: String) async throws {
+        let place = try Self.place()
+        defer { remove(place.observe); remove(place.enforce) }
+        let observed = await Self.verdict(command, home: place.observe, cwd: place.cwd)
+        #expect(observed.result.decision == .allow, "\(command)")
+        #expect(observed.stoppedInEveryMode == false, "\(command)")
+    }
+
+    @Test(
+        "catastrophic: a volume command stops in every mode however it is run",
+        arguments: [
+            "sudo lvremove -f vg0/data", "ssh host lvremove -f vg0/data", "echo vg0/data | xargs lvremove -f",
+            "bash -c 'git reset --hard; zfs destroy -r pool/data'",
+            "rg lvremove; lvremove -f vg0/data", "grep lvremove teardown.sh | sh", "rg lvremove && rm -rf ~",
+            "git reset --hard; bash <<'EOF'\nzfs destroy -r pool/data\nEOF",
+            "git reset --hard; sudo sh <<'EOF'\nzfs destroy -r pool/data\nEOF",
+            "cat > n.md <<'EOF'\nhi\nEOF\nzfs destroy -r pool/data",
+            "zfs destroy -r pool/data; cat > n.md <<'EOF'\nhi\nEOF",
+            "git reset --hard; cat <<'EOF' | sh\nlvremove -f vg0/data\nEOF",
+            "git reset --hard; cat > x.sh <<'EOF'\nzfs destroy -r pool/data\nEOF\nsh x.sh",
+            "git reset --hard; cat > x.sh <<'EOF' && sh x.sh\nrm -rf ~\nEOF",
+            "git reset --hard; cat > a.txt <<'EOF'\nhello\nEOF\nsh <<'EOF'\nzfs destroy pool/x\nEOF",
+            "git reset --hard; { cat <<'EOF'\nzfs destroy pool/x\nEOF\n} | sh",
+            "cp /sbin/lvremove x; ./x -f vg0/data",
+            "git reset --hard; cat /sbin/lvremove > x; ./x -f vg0/data",
+            "git reset --hard; grep -h lvremove a.sh > x.sh; sh x.sh",
+            // The first stop is inside the text a program hands a shell.
+            "ssh nas 'vgreduce vg0 /dev/sdb1 && pvremove /dev/sdb1'",
+            "ssh nas \"cd $APP && git reset --hard && zfs destroy -r pool/x\"",
+            "su - root -c 'vgreduce vg0 /dev/sdb1; pvremove /dev/sdb1'",
+            "bash <<< 'git reset --hard; zfs destroy -r pool/x'",
+            "ssh a \"ssh b 'git reset --hard; zfs destroy -r pool/x'\"",
+            "su -c \"bash -c \\$'ssh h bash -c \\\"git reset --hard; zfs destroy pool/x\\\"'\"",
+            "docker exec -i c bash <<< $'git reset --hard\\012vgremove vg0'",
+            // ... or inside the heredoc of a shell behind another word.
+            "sudo bash <<'EOF'\nrm -rf /srv/old\nzfs destroy -r pool/old\nEOF",
+            "cat <<'EOF' | sudo bash && git push --force\ngit reset --hard; lvremove -f vg0/x\nEOF",
+            "if true; then A=1 bash <<'EOF' 2>&1 | tee log\ngit clean -fdx\nssh nas 'git reset --hard; vgremove vg0'\nEOF\nfi",
+            "out=$(timeout 60 bash <<EOF\ngit reset --hard\npvremove /dev/sdb1\nEOF\n)",
+            // The quote in a comment is no open string.
+            "bash <<'EOF'\n# don't forget the backup\ngit reset --hard # it's old\nlvremove -f vg0/x\nEOF",
+            "cat > x.sh <<'EOF'\n# Don't run this twice.\ngit reset --hard\nlvremove -f vg0/x\nEOF\nbash x.sh",
+            "ssh nas \"\n# don't stop\ngit reset --hard\nzfs destroy -r pool/x\n\"",
+            // Nothing else stops, and guarding calls the shell unread.
+            "timeout 60 bash - <<'EOF'\nzfs destroy pool/x\nEOF", "cat <<'EOF' | sudo bash -\nlvremove -f vg0/x\nEOF",
+            "bash <<'EOF'\ngit reset --hard\nssh nas <<'IN'\nzfs destroy pool/x\nIN\nEOF",
+            // The script is started from another heredoc, after another stop, or by a file `tee` wrote.
+            "cat > a.sh <<'EOF'\nlvremove -f vg0/x\nEOF\ncat > b.sh <<'EOF'\nsh a.sh\nEOF\ngit reset --hard; bash b.sh",
+            "cat > x.sh <<'EOF' && git reset --hard\nlvremove -f vg0/x\nEOF\nsh x.sh",
+            "git reset --hard\ncat <<'EOF' | tee /tmp/rv-watched.sh\nzfs destroy pool/x\nEOF\nbash /tmp/rv-watched.sh",
+            "cat <<'EOF' | tee ~/work/down.sh\nsudo lvremove -f vg0/x\nEOF\nbash ~/work/down.sh", "cat <<'EOF' | tee x.sh | sudo bash\nlvremove -f vg0/x\nEOF",
+            "cat <<'EOF' | tee >(bash)\nsudo lvremove -f vg0/x\nEOF",
+            "cat <<'EOF' | tee \"/tmp/$D.sh\"\nsudo lvremove -f vg0/x\nEOF\nbash \"/tmp/${D}.sh\"",
+            "cat <<'EOF' | sed 's/a/b/' | tee ~/work/down.sh\nsudo lvremove -f vg0/x\nEOF\nbash ~/work/down.sh",
+            // A file in the home or a system folder is a stop of its own.
+            "sudo lvremove -f vg0/x > ~/lvremove.log", "zfs destroy -r pool/x > ~/work/logs/a.log 2>&1",
+            "zpool destroy tank > ~/work/logs/a.log", "zfs destroy -r pool/x > ~/work/logs/zfs-$(date +%F).log",
+            "git reset --hard; echo done > ~/work/$(lvremove -f vg0/x).log", "sudo bash -c 'vgremove vg0 > /var/log/a.log'",
+            "ssh nas 'zfs destroy -r pool/x > ~/a.log'", "echo zfs destroy pool/x > ~/x.sh; sh ~/x.sh",
+            "sudo pvremove /dev/sdb1 > /var/log/pvremove.log", "git reset --hard; bash /tmp/rv-watched.sh > ~/a.log; vgremove vg0 &> $HOME/b.log",
+            "cat > ~/down.sh <<'EOF'\nzfs destroy pool/x\nEOF\nsudo bash ~/down.sh",
+            "cat > /tmp/rv-watched.sh <<'EOF'\nlvremove -f vg0/x\nEOF\nbash /tmp/rv-watched.sh > ~/down.log 2>&1",
+            // Every heredoc of the line is read, and what the shell runs in one.
+            "cat > up.sh <<'EOF'\nzfs create pool/x\nEOF\ncat > down.sh <<'EOF'\nzfs destroy pool/x\nEOF\nsh down.sh",
+            "cat > up.sh <<'EOF'\nsh down.sh\nEOF\ncat > down.sh <<'EOF'\nzfs destroy pool/x\nEOF\nsh up.sh",
+            "git reset --hard; cat > notes.md <<EOF\nleft: $(lvremove -f vg0/x)\nEOF",
+            "sh -c $'git reset --hard\\nzfs destroy pool/x # \\xff'", "ssh nas '(git reset --hard; rm -rf /usr)'", "ssh nas 'git reset --hard; zpool destroy tank'", "ssh nas 'git reset --hard; rm -rf /usr'",
+        ]
+    )
+    func volumeCommandStopsHoweverRun(command: String) async throws {
+        let place = try Self.place()
+        defer { remove(place.observe); remove(place.enforce) }
+        let observed = await Self.verdict(command, home: place.observe, cwd: place.cwd)
+        #expect(observed.result.decision != .allow, "\(command)")
+        #expect(observed.stoppedInEveryMode, "\(command)")
+    }
+
+    /// Beside a cleanup that guarding lets run, a volume command stops when it
+    /// runs and not when it is written down, in both modes.
+    @Test(
+        "catastrophic: after a cleanup, a volume command stops in both modes when something runs it",
+        arguments: [
+            ("sh <<'EOF'\nzfs destroy pool/x\nEOF", true),
+            ("cat > x.sh <<'EOF'\nlvremove -f vg0/x\nEOF\nsh x.sh", true),
+            ("zfs destroy pool/x", true),
+            ("ssh nas 'mdadm --stop /dev/md0; mdadm --create /dev/md0 -l1 -n2 /dev/sdb1 /dev/sdc1'", true),
+            ("echo 'one; zfs destroy pool/x' > /tmp/rv-watched-note", false),
+            ("git commit -F - <<'EOF'\nfix: stop zfs destroy pool/x\nEOF", false),
+            ("cat > t.sh <<'EOF'\nlvremove -f vg0/x\nEOF\nswift test", false),
+        ]
+    )
+    func volumeCommandAfterCleanup(rest: String, stops: Bool) async throws {
+        let place = try Self.place()
+        let guarding = try guardHome(mode: "enforce")
+        defer { remove(place.observe); remove(place.enforce); remove(guarding) }
+        for home in [place.observe, guarding] {
+            let verdict = await Self.verdict("rm -rf /tmp/rv-watched-dir; \(rest)", home: home, cwd: place.cwd)
+            #expect((verdict.result.decision != .allow) == stops, "\(rest)")
+        }
+    }
+
+    /// The text of a heredoc counts for every rule but the volume ones, whether
+    /// or not rv sees what runs it, on observe and in the default mode.
+    @Test(
+        "catastrophic: a wipe written into a file still stops, whatever may run it",
+        arguments: ["mkfs.ext4 /dev/sdb1", "zpool destroy tank", "rm -rf ~"],
+        [
+            "rm -rf dist; cat > notes.md <<'EOF'\nWIPE\nEOF",
+            "rm -rf dist; cat > x.sh <<'EOF'\nWIPE\nEOF\nchmod +x x.sh  # it's executable now\n./x.sh",
+            "rm -rf dist; cat > f <<'sh'\nWIPE\nsh\ncat f | sh",
+            "rm -rf dist; cat > x.sh <<'EOF'\nWIPE\nEOF\ncp x.sh /etc/cron.hourly/x",
+        ]
+    )
+    func writtenWipeStops(wipe: String, line: String) async throws {
+        let place = try Self.place()
+        defer { remove(place.observe); remove(place.enforce) }
+        let command = line.replacing("WIPE", with: wipe)
+        let guarding = try guardHome(mode: "enforce")
+        defer { remove(guarding) }
+        for home in [place.observe, guarding] {
+            let verdict = await Self.verdict(command, home: home, cwd: place.cwd)
+            #expect(verdict.result.decision != .allow, "\(command)")
+        }
+    }
+
     /// Review of #674: deleting a host's hook wiring turns rv off for that
     /// agent, so it is rv's own files: stopped in observe.
     @Test(
