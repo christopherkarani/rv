@@ -91,6 +91,9 @@ pub(crate) fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch>
     }
     let from = found.0.len();
     programs::touches(run, call, around, &mut found);
+    for patch in patches(run) {
+        patched(patch, &mut found);
+    }
     if takes_over(run) {
         // `PAGER='python3 x.py' git diff f`: the program named here is not
         // the one that ends up with the file.
@@ -99,6 +102,39 @@ pub(crate) fn touches(run: &Run, call: &ToolCall, around: &Around) -> Vec<Touch>
         }
     }
     found.0
+}
+
+/// The patches a command applies, when they are written out in it.
+fn patches(run: &Run) -> impl Iterator<Item = &str> {
+    let args = run.args();
+    let first = args.first().map(|word| word.text.as_str());
+    let (applies, own) = match run.program() {
+        // Codex puts this one into every shell it starts.
+        "apply_patch" | "applypatch" => (true, first),
+        "patch" => (true, None),
+        "git" => (args.iter().any(|word| matches!(word.text.as_str(), "apply" | "am")), None),
+        _ => (false, None),
+    };
+    run.fed.as_deref().into_iter().chain(own).filter(move |_| applies)
+}
+
+/// `*** Update File: x` and `+++ b/x`.
+fn patched(patch: &str, found: &mut Touches) {
+    for line in patch.lines() {
+        let file = if let Some(rest) = line.trim().strip_prefix("*** ") {
+            let named = ["Add File:", "Update File:", "Delete File:", "Move to:"];
+            named.iter().find_map(|name| rest.strip_prefix(name))
+        } else {
+            let rest = line.strip_prefix("+++ ").or_else(|| line.strip_prefix("--- "));
+            let file = rest.map(|rest| rest.split('\t').next().unwrap_or(rest));
+            file.map(|file| {
+                file.strip_prefix("a/").or_else(|| file.strip_prefix("b/")).unwrap_or(file)
+            })
+        };
+        if let Some(file) = file.map(str::trim).filter(|file| *file != "/dev/null") {
+            found.add(file, How::Writes, false);
+        }
+    }
 }
 
 /// Whether variables set for this one command make it run something else.

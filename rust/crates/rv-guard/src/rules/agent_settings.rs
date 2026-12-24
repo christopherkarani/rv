@@ -28,8 +28,9 @@ use files::Holds;
 pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
     let part = run.line();
     for inner in inner::with_inner(run) {
-        let found =
-            on_agent(&inner, call, around, &part).or_else(|| on_file(&inner, call, around, &part));
+        let found = on_agent(&inner, call, around, &part)
+            .or_else(|| on_file(&inner, call, around, &part))
+            .or_else(|| for_all(&inner, call, around, &part));
         if let Some(found) = found {
             return vec![found];
         }
@@ -51,11 +52,13 @@ pub fn on_new_text(path: &Path, text: &str, call: &ToolCall, around: &Around) ->
     let name = Name::of_place(&places::of_file(path, call, around));
     // The name alone may be put in front of a `true` that is there already.
     let ends_in_name = text.trim_end_matches(['"', '\'']).ends_with("disableAllHooks");
+    let part = path.display().to_string();
     if files::is_project_settings(&name) && (files::switches_hooks_off(text) || ends_in_name) {
-        vec![hooks_off(&path.display().to_string())]
-    } else {
-        Vec::new()
+        return vec![hooks_off(&part)];
     }
+    let startup = files::is_shell_startup(&name, around);
+    let variable = startup.then(|| agents::sets_for_all(text)).flatten();
+    variable.map(|variable| for_later(variable, &part)).into_iter().collect()
 }
 
 /// Whether the text of a project's own agent settings turns hooks off.
@@ -86,6 +89,31 @@ fn on_file(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Fo
     (said && (writes || run.program() == "jq")).then(|| hooks_off(part))
 }
 
+/// `echo 'export CODEX_HOME=/tmp/x' >> ~/.zshrc`, `launchctl setenv
+/// SHELLOPTS noexec`: every agent started from then on goes without rv.
+fn for_all(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Found> {
+    let words = run.args().iter().map(|word| word.text.as_str());
+    let variable = if run.program() == "launchctl" {
+        let line = words.collect::<Vec<_>>().join(" ");
+        line.strip_prefix("setenv ").and_then(|rest| agents::sets_for_all(&format!("set {rest}")))
+    } else {
+        let is_startup = |touch: &touch::Touch| {
+            let name = Name::of_word(&touch.text, run, call, around);
+            touch.how.changes() && files::is_shell_startup(&name, around)
+        };
+        if !touch::touches(run, call, around).iter().any(is_startup) {
+            return None;
+        }
+        words.chain(run.fed.as_deref()).find_map(agents::sets_for_all)
+    }?;
+    Some(for_later(variable, part))
+}
+
+fn for_later(variable: &str, part: &str) -> Found {
+    let way = format!("starts every agent without rv from now on ({variable})");
+    found("rv:without-rv", &way, None, part)
+}
+
 fn hooks_off(part: &str) -> Found {
     found("rv:hooks-off", "switches off the hooks that rv is asked through", None, part)
 }
@@ -113,9 +141,13 @@ fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<F
                 && !matches!(value.text.as_str(), "0" | "")
         })
     };
-    let option = started.leaves_rv_out(read).map(str::to_owned);
-    let option = option.or_else(|| moved().then(|| "other settings".to_owned()));
-    if let Some(option) = option {
+    let option = || {
+        let option = started.leaves_rv_out(read).map(str::to_owned);
+        option.or_else(|| moved().then(|| "other settings".to_owned()))
+    };
+    if !started.only_asks()
+        && let Some(option) = option()
+    {
         let way = format!("starts an agent that rv cannot watch ({option})");
         return Some(found("rv:without-rv", &way, None, part));
     }

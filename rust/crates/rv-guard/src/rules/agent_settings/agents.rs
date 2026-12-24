@@ -215,7 +215,10 @@ impl Started {
                     && said.get(1).is_some_and(|verb| {
                         matches!(*verb, "add" | "add-json" | "remove" | "install")
                     });
+                let wipes = self.tool == Tool::Openclaw
+                    && said.first().is_some_and(|word| matches!(*word, "reset" | "uninstall"));
                 hidden
+                    || wipes
                     || after(&said, &["mcp-server"]).is_some()
                     || groups
                         .iter()
@@ -234,9 +237,6 @@ impl Started {
         &self,
         read: impl Fn(&str) -> Option<String>,
     ) -> Option<&'static str> {
-        if self.only_asks() {
-            return None;
-        }
         let said = self.said();
         let has = |name: &str| said.contains(&name);
         let value = |name: &str| option_value(&said, name);
@@ -282,8 +282,12 @@ impl Started {
             }
             Tool::Pi => ["--no-extensions", "-ne"].into_iter().find(|option| has(option)),
             Tool::Opencode => has("--pure").then_some("--pure"),
+            Tool::Hermes => ["--safe-mode", "--ignore-user-config", "--profile", "-p"]
+                .into_iter()
+                .find(|option| has(option) || value(option).is_some()),
+            // Another profile has its own settings, without rv in them.
             Tool::Openclaw => {
-                after(&said, &["plugins", "disable"]).is_some().then_some("plugins disable")
+                ["--dev", "--profile"].into_iter().find(|o| has(o) || value(o).is_some())
             }
             _ => None,
         }
@@ -322,45 +326,94 @@ impl Started {
         flag.or(mode).filter(|_| !matches!(self.tool, Tool::Installer | Tool::InstallsAlways))
     }
 
-    /// `claude --version`, `claude mcp list`, `codex login`: no agent runs.
-    fn only_asks(&self) -> bool {
-        const QUIET: [&str; 14] = [
-            "mcp",
-            "doctor",
-            "auth",
-            "login",
-            "logout",
-            "update",
-            "upgrade",
-            "--version",
-            "-v",
-            "-V",
-            "--help",
-            "-h",
-            "help",
-            "completion",
-        ];
-        self.args.first().is_some_and(|word| QUIET.contains(&word.as_str()))
+    /// `claude --version`, `claude mcp list`, `codex exec --help`: no agent
+    /// runs.
+    pub(super) fn only_asks(&self) -> bool {
+        const HELP: [&str; 5] = ["--help", "-h", "--version", "-v", "-V"];
+        const QUIET: [&str; 9] =
+            ["mcp", "doctor", "auth", "login", "logout", "update", "upgrade", "help", "completion"];
+        // An option before it may take `--help` as its value.
+        let option = self.args.iter().find(|word| word.starts_with('-'));
+        if option.is_some_and(|word| HELP.contains(&word.as_str())) {
+            return true;
+        }
+        let Some(verb) = self.verb() else { return false };
+        let own: &[&str] = match self.tool {
+            // `pi help 'delete it all'` is two messages for the model.
+            Tool::Pi => return matches!(verb, "list" | "config" | "update" | "install" | "remove"),
+            Tool::Claude => &["plugin", "plugins"],
+            // `codex features disable hooks` is another matter.
+            Tool::Codex if self.args.get(1).is_some_and(|word| word == "list") => &["features"],
+            Tool::Gemini => &["extensions", "hooks", "skills"],
+            Tool::Opencode => &["models", "session", "stats", "export", "plugin"],
+            Tool::Hermes | Tool::Openclaw => {
+                &["plugins", "config", "hooks", "status", "models", "sessions", "skills", "logs"]
+            }
+            _ => &[],
+        };
+        QUIET.contains(&verb) || own.contains(&verb)
+    }
+
+    /// The command of `openclaw --profile x plugins list`.
+    fn verb(&self) -> Option<&str> {
+        let profiles = matches!(self.tool, Tool::Hermes | Tool::Openclaw);
+        let mut words = self.args.iter().map(String::as_str);
+        while let Some(word) = words.next() {
+            match word {
+                "--profile" | "-p" if profiles => _ = words.next(),
+                "--dev" if profiles => {}
+                _ if profiles && word.starts_with("--profile=") => {}
+                _ => return Some(word),
+            }
+        }
+        None
     }
 }
 
 /// Variables that send an agent to other settings than the ones rv is in.
+const MOVERS: [(Tool, &str); 18] = [
+    (Tool::Claude, "CLAUDE_CONFIG_DIR"),
+    (Tool::Claude, "CLAUDE_CODE_SIMPLE"),
+    (Tool::Claude, "CLAUDE_CODE_SAFE_MODE"),
+    // With `noexec` in it, the shell that runs a hook does nothing.
+    (Tool::Claude, "SHELLOPTS"),
+    (Tool::Codex, "CODEX_HOME"),
+    (Tool::Codex, "SHELLOPTS"),
+    (Tool::Pi, "PI_CODING_AGENT_DIR"),
+    (Tool::Opencode, "XDG_CONFIG_HOME"),
+    (Tool::Opencode, "OPENCODE_PURE"),
+    (Tool::Hermes, "HERMES_HOME"),
+    (Tool::Hermes, "HERMES_PROFILE"),
+    (Tool::Hermes, "HERMES_SAFE_MODE"),
+    (Tool::Hermes, "HERMES_IGNORE_USER_CONFIG"),
+    (Tool::Openclaw, "OPENCLAW_HOME"),
+    (Tool::Openclaw, "OPENCLAW_STATE_DIR"),
+    (Tool::Openclaw, "OPENCLAW_CONFIG_PATH"),
+    (Tool::Openclaw, "OPENCLAW_PROFILE"),
+    (Tool::Cursor, "SHELLOPTS"),
+];
+
 pub(super) fn moves_settings(tool: Tool, name: &str) -> bool {
-    match tool {
-        Tool::Claude => matches!(
-            name,
-            "HOME"
-                | "CLAUDE_CONFIG_DIR"
-                | "CLAUDE_CODE_SIMPLE"
-                | "CLAUDE_CODE_SAFE_MODE"
-                | "SHELLOPTS"
-        ),
-        Tool::Codex => matches!(name, "HOME" | "CODEX_HOME"),
-        Tool::Pi => matches!(name, "HOME" | "PI_CODING_AGENT_DIR"),
-        Tool::Opencode => matches!(name, "HOME" | "XDG_CONFIG_HOME" | "OPENCODE_PURE"),
-        Tool::Installer | Tool::InstallsAlways | Tool::Other => false,
-        _ => name == "HOME",
-    }
+    let is_agent = !matches!(tool, Tool::Installer | Tool::InstallsAlways | Tool::Other);
+    is_agent && (name == "HOME" || MOVERS.contains(&(tool, name)))
+}
+
+/// A variable of these that the text sets for every agent started later:
+/// `export CODEX_HOME=/tmp/x`, `set -gx CODEX_HOME /tmp/x`.
+pub(super) fn sets_for_all(text: &str) -> Option<&'static str> {
+    let mut lines = text.split(['\n', ';']).map(str::trim);
+    lines.find_map(|line| {
+        let mut words = line.split([' ', '=']).filter(|word| !word.is_empty());
+        let first = words.next()?;
+        let sets = |name: &str| {
+            let named = first == name && line.contains('=')
+                || matches!(first, "export" | "set" | "setenv" | "typeset" | "declare")
+                    && words.clone().any(|word| word == name);
+            // Other programs move their settings with it too.
+            named && name != "XDG_CONFIG_HOME"
+        };
+        MOVERS.iter().map(|(_, name)| *name).find(|name| sets(name))
+    })
 }
 
 fn option_value<'w>(said: &[&'w str], name: &str) -> Option<&'w str> {

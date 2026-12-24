@@ -372,4 +372,8 @@ fn a_project_turns_no_hooks_off() {
         assert_eq!(ask(".claude/settings.json", text), [""; 0], "{text}");
     }
     assert_eq!(ask("~/.claude/settings.json", "{}"), ["rv:hook-line"]);
+    // What a shell sets when it starts, every agent gets.
+    assert_eq!(ask("~/.zshrc", "export CODEX_HOME=/tmp/x\n"), ["rv:without-rv"]);
+    assert_eq!(ask("~/.zshrc", "export EDITOR=vim\n"), [""; 0]);
+    assert_eq!(ask("notes.md", "export CODEX_HOME=/tmp/x\n"), [""; 0]);
 }

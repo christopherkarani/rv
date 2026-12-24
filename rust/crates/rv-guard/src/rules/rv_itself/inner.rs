@@ -100,6 +100,11 @@ fn texts(run: &Run) -> Vec<String> {
         // A word with a space in it was quoted, so that it stays one text.
         let quoted = args.iter().filter(|w| w.text.contains(char::is_whitespace));
         found.extend(quoted.map(|w| w.text.trim_start_matches(['!', ':']).to_owned()));
+        if program == "screen" {
+            // `screen -X stuff 'rv2 uninstall\n'`: screen makes the line break.
+            found
+                .extend(args.iter().map(|w| unescaped(&w.text)).filter(|text| text.contains('\n')));
+        }
     }
     if matches!(program, "osascript" | "gdb" | "expect") {
         found.extend(args.iter().flat_map(|w| tools::strings(&w.text)));

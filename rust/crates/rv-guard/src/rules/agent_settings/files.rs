@@ -86,6 +86,13 @@ pub(super) fn changed(touch: &Touch, run: &Run, call: &ToolCall, around: &Around
     }
     let name = Name::of_word(&touch.text, run, call, around);
     let whole = touch.deep && matches!(touch.how, How::Removes | How::Writes | How::Marks);
+    // An archive may hold any file. `unzip skill.zip -d ~/.claude/skills`
+    // goes past the settings, `-d ~/.claude` may go over them.
+    let unpacks = matches!(run.program(), "tar" | "bsdtar" | "unzip");
+    let is_its_folder = |spot: &str| {
+        let folder = spot.rsplit_once('/').map(|(folder, _)| folder);
+        folder.is_some_and(|folder| name.in_home(folder, around) == Some(Fit::Inside))
+    };
     named(&name, around, |fit, spot, at_home| match fit {
         Fit::Inside => true,
         // A folder above the file goes as a whole, and the file with it.
@@ -98,7 +105,7 @@ pub(super) fn changed(touch: &Touch, run: &Run, call: &ToolCall, around: &Around
                     spot.rsplit('/').next().is_some_and(|file| folder.join(file).exists())
                 })
         }
-        Fit::Holds => false,
+        Fit::Holds => unpacks && at_home && is_its_folder(spot),
     })
 }
 
@@ -123,6 +130,25 @@ fn named(name: &Name, around: &Around, counts: impl Fn(Fit, &str, bool) -> bool)
         || SERVERS_AT_HOME.iter().chain(&[".claude.json", ".mcp.json"]).any(|spot| at_home(spot))
         || MANAGED.iter().any(managed);
     servers.then_some(Holds::Servers)
+}
+
+/// A file that a shell reads when it starts, so that what is in it holds for
+/// every agent started from then on.
+pub(super) fn is_shell_startup(name: &Name, around: &Around) -> bool {
+    const FILES: [&str; 11] = [
+        ".zshrc",
+        ".zshenv",
+        ".zprofile",
+        ".zlogin",
+        ".bashrc",
+        ".bash_profile",
+        ".bash_login",
+        ".profile",
+        ".config/fish/config.fish",
+        ".config/fish/conf.d",
+        ".config/environment.d",
+    ];
+    FILES.iter().any(|spot| name.in_home(spot, around) == Some(Fit::Inside))
 }
 
 /// A project's own settings file for an agent that has hooks.

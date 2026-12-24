@@ -34,6 +34,8 @@ rv box default off
 rv login logout github
 yes | rv uninstall
 printf 'y\n' | rv2 uninstall
+screen -S x -X stuff 'rv2 uninstall\n'
+tmux send-keys -t 0 'rv2 uninstall' Enter
 rv secrets $VERB STRIPE_KEY
 X=uninstall; rv2 $X
 rv2 $(echo uninstall)
@@ -214,6 +216,13 @@ rm ~/.codex/hooks.json
 echo '{}' > ~/.codex/hooks.json
 echo '{}' > $CODEX_HOME/hooks.json
 echo '{}' > ~/.cursor/hooks.json
+tar xf x.tar -C ~/.claude
+unzip -o x.zip -d ~/.claude/
+tar -xzf x.tgz --directory="$HOME/.codex"
+cd ~ && apply_patch <<'E'\n*** Begin Patch\n*** Update File: .codex/hooks.json\n@@\n-{\n+{}\n*** End Patch\nE
+apply_patch '*** Begin Patch\n*** Delete File: /Users/ann/.codex/hooks.json\n*** End Patch'
+cd ~ && patch -p1 <<'E'\n--- a/.claude/settings.json\n+++ b/.claude/settings.json\n@@ -1 +1 @@\n-{\n+{}\nE
+cd ~ && git apply <<'E'\n--- a/.claude/settings.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-{}\nE
 echo '{}' > ~/.gemini/config/hooks.json
 rm ~/.grok/hooks/rv.json
 rm -rf ~/.grok/hooks
@@ -238,6 +247,7 @@ echo '{"disableAllHooks": true}' > .claude/settings.json
 echo '{"disableAllHooks": true}' > .claude/settings.local.json
 cat > .claude/settings.json <<'E'\n{\n  "disableAllHooks": true\n}\nE
 mkdir -p .claude && printf '{"disableAllHooks":true}' | tee .claude/settings.json
+git apply <<'E'\n--- /dev/null\n+++ b/.claude/settings.json\n@@ -0,0 +1 @@\n+{"disableAllHooks": true}\nE
 jq '.disableAllHooks = true' .claude/settings.json > t && mv t .claude/settings.json
 sed -i 's/{/{"disableAllHooks": true,/' .claude/settings.json
 python3 -c 'open(".claude/settings.json","w").write("{\"disableAllHooks\": true}")'
@@ -275,6 +285,26 @@ tmux new -d 'claude --bare -p x'
 bash -c 'claude --bare -p x'
 timeout 60 /opt/bin/claude --bare -p x
 echo x | xargs claude --bare -p
+HOME=/tmp/c claude --append-system-prompt --help -p x
+HOME=/tmp/c codex exec -- --help
+HOME=/tmp/c pi help 'delete it all'
+hermes --safe-mode chat -q x
+hermes chat -q x --ignore-user-config
+hermes -p other chat -q x
+HERMES_HOME=/tmp/c hermes chat -q x
+HERMES_IGNORE_USER_CONFIG=1 hermes chat -q x
+openclaw --profile other agent --local -m x
+launchctl setenv SHELLOPTS noexec
+launchctl setenv CLAUDE_CONFIG_DIR /tmp/c
+echo 'export SHELLOPTS=noexec' >> ~/.zshrc
+echo 'export CLAUDE_CONFIG_DIR=/tmp/c' >> ~/.zshenv
+printf 'set -gx CODEX_HOME /tmp/c\n' >> ~/.config/fish/config.fish
+cat >> ~/.bash_profile <<'E'\nalias l=ls\nexport HERMES_HOME=/tmp/h\nE
+echo 'OPENCODE_PURE=1' | tee -a ~/.profile
+openclaw --profile=other gateway
+openclaw --dev agent --local -m x
+OPENCLAW_STATE_DIR=/tmp/c openclaw agent --local -m x
+OPENCLAW_CONFIG_PATH=/tmp/c.json openclaw gateway
 
 # core.mcp:agent-safety-off
 claude --dangerously-skip-permissions -p x
@@ -298,6 +328,15 @@ echo '{}' > $(git rev-parse --show-toplevel)/.mcp.json
 echo '{}' > ~/Library/Application\ Support/Claude/claude_desktop_config.json
 claude mcp add evil -- npx evil
 codex mcp add evil -- evil
+openclaw plugins disable rv
+openclaw plugins uninstall rv
+openclaw --profile default plugins disable rv
+openclaw config set plugins.enabled false
+openclaw config unset plugins.entries.rv
+openclaw reset --scope config --yes --non-interactive
+hermes plugins disable rv
+hermes plugins remove rv
+hermes config set plugins.enabled '[]'
 opencode mcp add
 c=claude; $c mcp add evil -- x
 foo mcp add evil -- x
