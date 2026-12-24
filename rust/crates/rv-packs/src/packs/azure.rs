@@ -6,6 +6,7 @@ use crate::{Grammar, Pack, Rule, Style, Tool, on, rule};
 pub(crate) const PACK: Pack = Pack {
     id: "azure",
     title: "Microsoft Azure",
+    also: &[],
     always_on: false,
     tools: &[Tool::new(&["az"], GRAMMAR, RULES)],
 };

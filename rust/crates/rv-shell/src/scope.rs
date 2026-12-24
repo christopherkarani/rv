@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::peel::{alias, alias_name, git_command};
 use crate::words::{START, TOP};
 use crate::{Run, Word};
 
@@ -12,6 +13,8 @@ pub(crate) struct Scope {
     /// `None` is a variable that was set to something rv cannot tell.
     vars: HashMap<String, Option<String>>,
     aliases: HashMap<String, String>,
+    /// Git's own: `git config alias.x 'reset --hard'`.
+    git_aliases: HashMap<String, String>,
     /// What the files hold that a command before this one wrote, by the name
     /// it used for them.
     pub(crate) files: HashMap<String, String>,
@@ -27,6 +30,7 @@ impl Scope {
         Self {
             vars: HashMap::new(),
             aliases: HashMap::new(),
+            git_aliases: HashMap::new(),
             files: HashMap::new(),
             args: None,
             dir: Some(PathBuf::new()),
@@ -85,6 +89,15 @@ impl Scope {
         self.aliases.get(&name.source)
     }
 
+    /// What `git x` runs. Git lets no alias hide a command it has, and one
+    /// that names itself is meant that way: `alias.log 'log --graph'`.
+    pub(crate) fn git_alias(&self, words: &[Word]) -> Option<String> {
+        let (name, args) = git_command(words)?;
+        let value = self.git_aliases.get(&name.to_ascii_lowercase())?;
+        let itself = value.split_whitespace().next() == Some(name);
+        (!itself).then(|| alias(value, args))
+    }
+
     /// Ends a part that may not have run, such as the body of an `if`: a
     /// variable that had another value before it is unknown from here on.
     pub(crate) fn maybe(&mut self, before: &Self) {
@@ -100,6 +113,15 @@ impl Scope {
     /// `cd`, `export`, `read` and friends.
     pub(crate) fn follow(&mut self, run: &Run) {
         match run.program() {
+            "git" => {
+                let set = git_command(&run.words).filter(|(command, _)| *command == "config");
+                let mut args = set.map_or(&[][..], |(_, args)| args).iter();
+                if let Some(name) = args.find_map(|word| alias_name(&word.text))
+                    && let Some(value) = args.next()
+                {
+                    self.git_aliases.insert(name.to_ascii_lowercase(), value.text.clone());
+                }
+            }
             "cd" | "pushd" => {
                 let to = run.args().iter().find(|w| w.text == "-" || !w.text.starts_with('-'));
                 let dir = match to {

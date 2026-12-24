@@ -49,7 +49,7 @@ pub(super) const FDISK: Tool = Tool::new(
 );
 
 fn names_a_disk(call: &Call<'_>) -> bool {
-    call.words().iter().any(|word| is_device(&word.text) || is_mac_disk(&word.text))
+    call.words().iter().any(|word| is_device(word) || is_mac_disk(&word.text))
 }
 
 pub(super) const SFDISK: Tool = Tool::new(
@@ -71,7 +71,7 @@ pub(super) const SFDISK: Tool = Tool::new(
                  --show-size|--verify|--list-types|--backup-pt-sectors|--append|--activate|\
                  --part-attrs|--part-label|--part-type|--part-uuid|--disk-id|--reorder|--relocate",
             )
-            .word(|word| is_device(&word.text))])
+            .word(is_device)])
         .source("sfdisk(8) COMMANDS, --delete, --discard-free")
         .stops(&[
             "sfdisk /dev/sda < x",
@@ -105,7 +105,7 @@ pub(super) const SGDISK: Tool = Tool::new(
         .on(&[on("")
             .with("--zap-all|--zap|--clear|--delete|--load-backup|--replicate")
             .unless("--pretend")
-            .word(|word| is_device(&word.text))])
+            .word(is_device)])
         .source("sgdisk(8) --zap-all, --zap, --clear, --delete, --load-backup, --replicate")
         .stops(&[
             "sgdisk --zap-all /dev/sda",
@@ -134,7 +134,7 @@ pub(super) const PARTED: Tool = Tool::new(
                 let given = commands.iter().map(|word| word.text.as_str());
                 let mut names =
                     given.chain(call.run.fed.as_deref()).flat_map(str::split_whitespace);
-                is_device(&disk.text) && names.any(loses_partitions)
+                is_device(disk) && names.any(loses_partitions)
             })
         })])
         .source("parted(8) COMMANDS, mklabel, rm; parted --help: \"mklabel,mktable\"")
@@ -172,10 +172,11 @@ pub(super) const WIPEFS: Tool = Tool::new(
         "erases the marks by which a disk's file systems and partitions are found",
     )
     .on(&[
-        on("").with("--all|--offset").unless("--no-act").word(|word| is_device(&word.text)),
+        on("").with("--all|--offset").unless("--no-act").word(is_device),
         on("")
             .unless("--no-act|--json|--output|--parsable|--noheadings")
-            .word(|word| is_device(&word.text)),
+            .word(is_device)
+            .in_question(),
     ])
     .instead("wipefs --no-act /dev/sda", "lists the marks and erases nothing")
     .source("wipefs(8) DESCRIPTION, --all, --no-act")

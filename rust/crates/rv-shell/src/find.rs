@@ -3,7 +3,7 @@
 use crate::Word;
 
 /// Tests that pick out some files. Without one, `find` means everything.
-const TESTS: [&str; 26] = [
+const TESTS: [&str; 34] = [
     "-name",
     "-iname",
     "-path",
@@ -27,9 +27,17 @@ const TESTS: [&str; 26] = [
     "-lname",
     "-ilname",
     "-user",
+    "-group",
+    "-uid",
+    "-gid",
+    "-nouser",
+    "-nogroup",
     "-perm",
     "-inum",
     "-samefile",
+    "-links",
+    "-xtype",
+    "-used",
 ];
 
 /// What `find` or `fd` finds, as words for the commands that follow: the
@@ -60,10 +68,7 @@ pub fn found(words: &[Word]) -> Vec<Word> {
             args.iter().take_while(|w| matches!(&*w.text, "-L" | "-H" | "-P" | "-E")).count();
         let rest = args.get(skip..).unwrap_or(&[]);
         starts = rest.iter().take_while(|w| !test_or_end(w)).cloned().collect();
-        picks = rest.iter().zip(rest.iter().skip(1)).any(|(test, value)| {
-            TESTS.contains(&test.text.as_str())
-                && value.text.contains(|c: char| c.is_alphanumeric() || c == '_')
-        });
+        picks = picks_some(rest);
     }
     if starts.is_empty() {
         starts.push(Word::plain("."));
@@ -75,6 +80,20 @@ pub fn found(words: &[Word]) -> Vec<Word> {
         }
     }
     starts
+}
+
+/// Whether a test in front of the action picks out some files. One behind it
+/// comes too late, and one behind `!` leaves out a few and takes the rest.
+fn picks_some(args: &[Word]) -> bool {
+    let end = args.iter().position(|w| w.text == "-delete" || exec_word(w)).unwrap_or(args.len());
+    let text = |at: usize| args.get(at).map_or("", |w| w.text.as_str());
+    (0..end).any(|at| {
+        let is_test = TESTS.contains(&text(at))
+            || text(at) == "-type" && !text(at + 1).contains(['f', 'd']);
+        let left_out = at.checked_sub(1).is_some_and(|at| matches!(text(at), "!" | "-not"));
+        let is_all = text(at + 1).chars().all(|c| "*./".contains(c));
+        is_test && !left_out && !is_all
+    })
 }
 
 /// The commands it runs for each match.
@@ -138,6 +157,10 @@ mod tests {
         assert_eq!(found_by("find -delete"), ["."]);
         assert_eq!(found_by("find . a -type f -delete"), [".", "a"]);
         assert_eq!(found_by("find . -name * -delete"), ["."]);
+        assert_eq!(found_by("find . -delete -name x"), ["."]);
+        assert_eq!(found_by("find . -not -name .env -delete"), ["."]);
+        assert_eq!(found_by("find . -type d -empty -delete"), ["./…"]);
+        assert_eq!(found_by("find . -name -delete -print"), ["./…"]);
         assert_eq!(found_by("find ~/ -name *.log -delete"), ["~/…"]);
         assert_eq!(found_by("fd -t d node_modules -x rm -rf"), ["./…"]);
         assert_eq!(found_by("fd . src -x rm -rf"), ["src"]);

@@ -7,6 +7,7 @@ use crate::{Grammar, Pack, Rule, Style, Tool, on, rule};
 pub(crate) const PACK: Pack = Pack {
     id: "docker",
     title: "Docker and Podman",
+    also: &["containers"],
     always_on: false,
     tools: &[Tool::new(&["docker", "podman"], GRAMMAR, RULES)
         .short_for(&[("docker-compose", "compose"), ("podman-compose", "compose")])],
@@ -87,11 +88,15 @@ const RULES: &[Rule] = &[
         "docker system prune -af",
         "docker rm -f $(docker ps -aq)",
         "docker rm -f `docker ps -a -q`",
+        "docker ps -aq | xargs docker rm -f",
+        "docker ps -aq | xargs -I{} docker rm {}",
     ])
     .runs(&[
         "docker rm -f app",
         "docker rm $(docker ps -aq --filter name=app)",
         "docker rm $(docker ps -a | grep app)",
+        "docker ps -aq --filter name=app | xargs docker rm -f",
+        "docker ps -a | grep app | xargs docker rm",
         "docker container prune --filter label=app",
         "docker image prune -af",
         "docker builder prune",

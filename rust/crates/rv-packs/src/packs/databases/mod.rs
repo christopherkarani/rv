@@ -13,6 +13,7 @@ use crate::{Pack, Rule, rule};
 pub(crate) const PACK: Pack = Pack {
     id: "databases",
     title: "PostgreSQL, MySQL, SQLite, MongoDB and Redis",
+    also: &["database", "db", "postgres", "postgresql", "sqlite", "mongodb", "redis", "valkey"],
     always_on: false,
     tools: &[
         postgres::PSQL,

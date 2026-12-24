@@ -34,6 +34,9 @@ pub struct Reading {
     pub runs: Vec<Run>,
     /// What could not be read.
     pub unread: Vec<Unread>,
+    /// A function starts itself twice at once, over and over, until the
+    /// computer stands still: `:(){ :|:& };:`.
+    pub fork_bomb: bool,
     /// The text went past [`Limits`]. The guard stops such a command, because
     /// running it would let padding hide what it does.
     pub gave_up: bool,
@@ -84,6 +87,14 @@ impl Word {
     #[must_use]
     pub fn plain(text: &str) -> Self {
         Self { text: text.to_owned(), source: text.to_owned(), exact: true }
+    }
+
+    /// Whether it is one variable or `$(…)` and nothing else, so that rv
+    /// knows nothing about it: `$X`, but not `$X/y`.
+    #[must_use]
+    pub fn is_unknown(&self) -> bool {
+        let is_name = |c: char| c.is_alphanumeric() || "_$@(…)".contains(c);
+        !self.exact && self.text.starts_with('$') && self.text.chars().all(is_name)
     }
 }
 

@@ -24,6 +24,9 @@ pub const TEMP: &str = "$TMPDIR";
 /// a number, a date.
 const SOME_NAME: &str = "…";
 
+/// How a word spells something that is not known at all.
+pub(crate) const UNKNOWN: &str = "$…";
+
 /// A word's fields after expansion, and the `$(…)` bodies found inside it.
 #[derive(Default)]
 pub(crate) struct Expanded {
@@ -76,7 +79,8 @@ pub(crate) fn expand(source: &str, options: &ParserOptions, lookup: Lookup<'_>) 
         }
         out.inner.append(&mut builder.inner);
         out.set.append(&mut builder.set);
-        let exact = builder.exact;
+        // `xargs -I{} sh -c 'rm {}'` puts it into a text.
+        let exact = builder.exact && !spelled.contains(UNKNOWN);
         if !builder.open {
             builder.fields.pop();
         }
@@ -128,7 +132,7 @@ impl Builder<'_> {
                         .is_some_and(|m| m.starts_with(char::is_alphabetic)) =>
                 {
                     self.exact = false;
-                    self.push("$…");
+                    self.push(UNKNOWN);
                 }
                 (piece, _) => self.piece(piece, quoted),
             }

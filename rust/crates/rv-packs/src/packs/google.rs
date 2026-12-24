@@ -8,6 +8,7 @@ use crate::{Call, Grammar, Pack, Rule, Style, Tool, on, rule};
 pub(crate) const PACK: Pack = Pack {
     id: "google",
     title: "Google Cloud",
+    also: &["gcp", "gcs", "bigquery"],
     always_on: false,
     tools: &[
         Tool::new(&["gcloud"], GCLOUD, RULES),

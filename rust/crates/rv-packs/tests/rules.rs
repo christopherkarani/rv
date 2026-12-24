@@ -4,10 +4,12 @@
 
 use std::collections::BTreeSet;
 
-use rv_packs::{Hit, PACKS, Pack, Rule, Tool, hits, matching};
-use rv_shell::{Limits, Run, read};
+use rv_packs::{Choices, PACKS, Pack, Rule, Tool, called, hits};
+use rv_shell::{Limits, read};
 
-type Ask = fn(&Run, &dyn Fn(&str) -> bool) -> Vec<Hit>;
+const TODAY: Choices = Choices { stop_more: false, run_more: false };
+const STOP_MORE: Choices = Choices { stop_more: true, run_more: false };
+const RUN_MORE: Choices = Choices { stop_more: false, run_more: true };
 
 fn rules() -> impl Iterator<Item = (&'static Pack, &'static Tool, &'static Rule)> {
     PACKS.iter().flat_map(|pack| {
@@ -17,14 +19,12 @@ fn rules() -> impl Iterator<Item = (&'static Pack, &'static Tool, &'static Rule)
     })
 }
 
-fn all(command: &str, ask: Ask) -> Vec<Hit> {
+/// The rules, of all packs, that stop a command.
+fn stopped_by(command: &str, choices: Choices) -> Vec<&'static str> {
     let reading = read(command, &Limits::default());
     assert!(reading.unread.is_empty(), "does not parse: {command}");
-    reading.runs.iter().flat_map(|run| ask(run, &|_| true)).collect()
-}
-
-fn ids(hits: &[Hit]) -> Vec<&str> {
-    hits.iter().map(|hit| hit.rule.id).collect()
+    let hits = reading.runs.iter().flat_map(|run| hits(run, &|_| true, choices));
+    hits.map(|hit| hit.rule.id).collect()
 }
 
 #[test]
@@ -32,12 +32,11 @@ fn rules_stop_what_they_say() {
     let mut wrong = Vec::new();
     for (_, _, rule) in rules() {
         for command in rule.stops {
-            let found = all(command, matching);
-            if !ids(&found).contains(&rule.id) {
+            if !stopped_by(command, STOP_MORE).contains(&rule.id) {
                 wrong.push(format!("{} lets run: {command}", rule.id));
             }
-            if rule.proposed && ids(&all(command, hits)).contains(&rule.id) {
-                wrong.push(format!("{} is only proposed, but stops: {command}", rule.id));
+            if stopped_by(command, TODAY).contains(&rule.id) == rule.proposed {
+                wrong.push(format!("{} is or is not only proposed: {command}", rule.id));
             }
         }
     }
@@ -48,20 +47,49 @@ fn rules_stop_what_they_say() {
 fn look_alikes_run() {
     let mut wrong = Vec::new();
     for (_, _, rule) in rules() {
-        for command in rule.runs {
-            let found = all(command, matching);
-            if !found.is_empty() {
-                wrong.push(format!("{:?} stops: {command}", ids(&found)));
-            }
-        }
-        if let Some(instead) = rule.instead {
-            let found = all(instead.command, hits);
-            if !found.is_empty() {
-                wrong.push(format!("{:?} stops its own way out: {}", ids(&found), instead.command));
+        let instead = rule.instead.map(|instead| instead.command);
+        for command in rule.runs.iter().copied().chain(instead) {
+            let rules = stopped_by(command, STOP_MORE);
+            if !rules.is_empty() {
+                wrong.push(format!("{rules:?} stops: {command}"));
             }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn what_is_in_question_runs_when_the_owner_says_so() {
+    for command in
+        ["git branch -d x", "git clean -fdX", "git clean -Xf", "wipefs /dev/sda", "wipefs $D"]
+    {
+        assert_eq!(stopped_by(command, TODAY).len(), 1, "{command}");
+        assert!(stopped_by(command, RUN_MORE).is_empty(), "{command}");
+    }
+    for command in
+        ["git branch -D x", "git branch -df x", "git clean -fdx", "git clean -fd", "wipefs -a /dev/sda"]
+    {
+        assert_eq!(stopped_by(command, RUN_MORE).len(), 1, "{command}");
+    }
+}
+
+#[test]
+fn a_pack_is_found_by_the_words_people_use() {
+    for (word, id) in [
+        ("git", "git"),
+        ("postgres", "databases"),
+        ("psql", "databases"),
+        ("k8s", "kubernetes"),
+        ("Helm", "kubernetes"),
+        ("tofu", "terraform"),
+        ("gcp", "google"),
+        ("podman", "docker"),
+        ("gh", "github"),
+        ("az", "azure"),
+    ] {
+        assert_eq!(called(word).map(|pack| pack.id), Some(id), "{word}");
+    }
+    assert!(called("").is_none() && called("nothing").is_none());
 }
 
 #[test]

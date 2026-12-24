@@ -2,8 +2,8 @@
 
 use rv_shell::Word;
 
-use crate::Call;
 use crate::grammar::Grammar;
+use crate::{Call, Choices};
 
 /// Rules a person turns on or off together.
 #[derive(Debug, Clone, Copy)]
@@ -12,6 +12,9 @@ pub struct Pack {
     pub id: &'static str,
     /// The name people read.
     pub title: &'static str,
+    /// Other words a person may ask for it with. The names of its programs
+    /// count too, and need not be here.
+    pub also: &'static [&'static str],
     /// Whether it can not be turned off.
     pub always_on: bool,
     /// The programs it knows.
@@ -64,7 +67,8 @@ pub struct Rule {
     pub yours_to_run: bool,
     /// Where the tool's manual says so.
     pub source: &'static str,
-    /// Written down for the owner to decide on. It stops nothing.
+    /// Whether it is only a proposal. It stops nothing until
+    /// [`Choices::stop_more`](crate::Choices::stop_more) is on.
     pub proposed: bool,
     /// The commands. One is enough.
     pub shapes: &'static [Shape],
@@ -128,7 +132,7 @@ impl Rule {
         self
     }
 
-    /// Switches the rule off until the owner decides.
+    /// Leaves the rule off until the owner turns such rules on.
     #[must_use]
     pub const fn proposed(mut self) -> Self {
         self.proposed = true;
@@ -149,8 +153,11 @@ impl Rule {
         self
     }
 
-    pub(crate) fn matches(&self, call: &mut Call<'_>) -> bool {
-        self.shapes.iter().any(|shape| shape.matches(call))
+    pub(crate) fn matches(&self, call: &mut Call<'_>, choices: Choices) -> bool {
+        (choices.stop_more || !self.proposed)
+            && self.shapes.iter().any(|shape| {
+                !(choices.run_more && shape.in_question) && shape.matches(call)
+            })
     }
 }
 
@@ -165,6 +172,9 @@ pub struct Shape {
     pub with: &'static str,
     /// Options that make it harmless, with `|` between them.
     pub unless: &'static str,
+    /// Whether it runs once [`Choices::run_more`](crate::Choices::run_more)
+    /// is on.
+    pub in_question: bool,
     /// What one of its words must be.
     word: Option<fn(&Word) -> bool>,
     /// What options and words cannot say.
@@ -174,7 +184,7 @@ pub struct Shape {
 /// The shape of a sub-command.
 #[must_use]
 pub const fn on(command: &'static str) -> Shape {
-    Shape { command, with: "", unless: "", word: None, when: None }
+    Shape { command, with: "", unless: "", in_question: false, word: None, when: None }
 }
 
 impl Shape {
@@ -204,6 +214,13 @@ impl Shape {
     #[must_use]
     pub const fn when(mut self, is: fn(&Call<'_>) -> bool) -> Self {
         self.when = Some(is);
+        self
+    }
+
+    /// Lets it run once the owner says so.
+    #[must_use]
+    pub const fn in_question(mut self) -> Self {
+        self.in_question = true;
         self
     }
 

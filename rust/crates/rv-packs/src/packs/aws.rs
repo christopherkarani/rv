@@ -6,6 +6,7 @@ use crate::{Grammar, Pack, Rule, Style, Tool, on, rule};
 pub(crate) const PACK: Pack = Pack {
     id: "aws",
     title: "Amazon Web Services",
+    also: &["amazon"],
     always_on: false,
     tools: &[Tool::new(&["aws"], GRAMMAR, RULES)],
 };

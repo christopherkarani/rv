@@ -3,8 +3,10 @@
 //! The guard reads a command with `rv-shell` and asks about each of its runs:
 //!
 //! ```
+//! use rv_packs::{CHOICES, hits};
+//!
 //! let reading = rv_shell::read("sudo git -C app reset --har", &rv_shell::Limits::default());
-//! let hits: Vec<_> = reading.runs.iter().flat_map(|run| rv_packs::hits(run, &|_| false)).collect();
+//! let hits: Vec<_> = reading.runs.iter().flat_map(|run| hits(run, &|_| false, CHOICES)).collect();
 //! assert_eq!(hits[0].rule.id, "git/discard-changes");
 //! assert_eq!(hits[0].rule.harm, "throws away changes you haven't committed");
 //! ```
@@ -13,8 +15,8 @@
 //! [`always_on`](Pack::always_on) are never asked about. A run is judged by
 //! itself: no rule needs the runs around it.
 //!
-//! Folders are judged elsewhere. No rule here asks whether a path is the home
-//! folder, a system folder or outside the project.
+//! Files and folders are judged by the guard. No rule here asks where a path
+//! is, so there is none for `rm`, `mv` or `find`.
 //!
 //! # Adding a rule
 //!
@@ -59,7 +61,6 @@ pub use rule::{Instead, Pack, Rule, Shape, Tool, on, rule};
 pub static PACKS: &[Pack] = &[
     packs::git::PACK,
     packs::disk::PACK,
-    packs::files::PACK,
     packs::docker::PACK,
     packs::terraform::PACK,
     packs::pulumi::PACK,
@@ -81,24 +82,29 @@ pub struct Hit {
     pub rule: &'static Rule,
 }
 
-/// The rules that stop this command. Empty for nearly all.
-#[must_use]
-pub fn hits(run: &Run, on: &dyn Fn(&str) -> bool) -> Vec<Hit> {
-    let mut hits = matching(run, on);
-    hits.retain(|hit| !hit.rule.proposed);
-    hits
+/// What the owner has yet to decide: two lists of commands whose answer may
+/// change. Everything is off by default, which is how rv answers today.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Choices {
+    /// Rules that are only [proposed](Rule::proposed) stop too.
+    pub stop_more: bool,
+    /// Commands that are [in question](Shape::in_question) run. The guard adds
+    /// two of its own: `rm -rf "$x"`, and deletes inside a folder of caches.
+    pub run_more: bool,
 }
 
-/// The rules that this command matches, with the [proposed](Rule::proposed)
-/// ones that stop nothing.
+/// The owner's choice. Write `true` to turn one of the two lists on.
+pub const CHOICES: Choices = Choices { stop_more: false, run_more: false };
+
+/// The rules that stop this command. Empty for nearly all.
 #[must_use]
-pub fn matching(run: &Run, on: &dyn Fn(&str) -> bool) -> Vec<Hit> {
+pub fn hits(run: &Run, on: &dyn Fn(&str) -> bool, choices: Choices) -> Vec<Hit> {
     let mut hits = Vec::new();
     let mut ask = |name: &str| {
         for entry in index::find(name) {
             if entry.pack.always_on || on(entry.pack.id) {
                 let mut call = Call::read(run, &entry.tool.grammar, entry.means);
-                let rules = entry.tool.rules.iter().filter(|rule| rule.matches(&mut call));
+                let rules = entry.tool.rules.iter().filter(|rule| rule.matches(&mut call, choices));
                 hits.extend(rules.map(|rule| Hit { pack: entry.pack, rule }));
             }
         }
@@ -108,4 +114,13 @@ pub fn matching(run: &Run, on: &dyn Fn(&str) -> bool) -> Vec<Hit> {
         ask(index::REDIRECT);
     }
     hits
+}
+
+/// The pack a person means by a word: `databases`, `postgres` or `psql`.
+#[must_use]
+pub fn called(word: &str) -> Option<&'static Pack> {
+    let is = |name: &&str| name.eq_ignore_ascii_case(word);
+    PACKS.iter().find(|pack| is(&pack.id) || pack.also.iter().any(is)).or_else(|| {
+        PACKS.iter().find(|pack| pack.tools.iter().flat_map(|tool| tool.names).any(is))
+    })
 }

@@ -6,13 +6,16 @@ use brush_parser::ast::{self, CommandPrefixOrSuffixItem as Item};
 use brush_parser::{ParserOptions, Token, TokenizerOptions};
 
 use crate::scope::Scope;
-use crate::words::{self, Expanded};
+use crate::words::{self, Expanded, UNKNOWN};
 use crate::{
     Joint, Limits, Reading, Redirect, RedirectKind, Run, Unread, Word, inline, peel, pieces,
 };
 
 /// Values a `for` loop is followed through before the variable is unknown.
 const FOLLOWED_VALUES: usize = 16;
+
+/// Commands in front of `xargs` that are remembered.
+const FOLLOWED_PIPE: usize = 8;
 
 pub(crate) struct Reader {
     limits: Limits,
@@ -22,6 +25,10 @@ pub(crate) struct Reader {
     depth: u8,
     /// The wrappers around the text being read: `ssh` around its command.
     under: Vec<String>,
+    /// What the pipe being read hands to `xargs`, when it is not written out.
+    piped: Vec<Word>,
+    /// Whether what is being read runs next to something else: `… &`, `… | …`.
+    beside: bool,
     functions: Vec<Function>,
 }
 
@@ -33,6 +40,9 @@ struct Function {
     called: bool,
     /// Its body is being read. A function that calls itself is read once.
     open: bool,
+    /// How often its body starts it again with nothing to work on, and
+    /// whether one of those runs beside the rest.
+    again: (usize, bool),
 }
 
 impl Reader {
@@ -44,6 +54,8 @@ impl Reader {
             scope: Scope::new(),
             depth: 0,
             under: Vec::new(),
+            piped: vec![unknown(UNKNOWN)],
+            beside: false,
             functions: Vec::new(),
         }
     }
@@ -71,12 +83,15 @@ impl Reader {
         function.open = true;
         let body = Rc::clone(&function.body);
         let args = std::mem::replace(&mut self.scope.args, args);
+        let beside = std::mem::take(&mut self.beside);
         self.depth += 1;
         self.command(&body, Joint::First, fed);
         self.depth -= 1;
+        self.beside = beside;
         self.scope.args = args;
         if let Some(function) = self.functions.get_mut(at) {
             function.open = false;
+            self.reading.fork_bomb |= matches!(function.again, (2.., true));
         }
     }
 
@@ -169,6 +184,8 @@ impl Reader {
     fn list(&mut self, list: &ast::CompoundList, first: Joint) {
         let mut joint = first;
         for ast::CompoundListItem(and_or, separator) in &list.0 {
+            let beside = self.beside;
+            self.beside |= matches!(separator, ast::SeparatorOperator::Async);
             self.pipeline(&and_or.first, joint);
             if !and_or.additional.is_empty() {
                 self.maybe(|reader| {
@@ -180,6 +197,7 @@ impl Reader {
                     }
                 });
             }
+            self.beside = beside;
             joint = match separator {
                 ast::SeparatorOperator::Async => Joint::Background,
                 ast::SeparatorOperator::Sequence => Joint::Then,
@@ -189,6 +207,8 @@ impl Reader {
 
     fn pipeline(&mut self, pipeline: &ast::Pipeline, first: Joint) {
         let mut said = None;
+        let outside = (self.beside, self.piped.clone());
+        self.beside |= pipeline.seq.len() > 1;
         for (i, command) in pipeline.seq.iter().enumerate() {
             let joint = if i == 0 { first } else { Joint::Pipe };
             let before = self.reading.runs.len();
@@ -198,8 +218,15 @@ impl Reader {
             } else {
                 self.command(command, joint, fed);
             }
-            said = self.reading.runs.get(before..).and_then(output_of);
+            let runs = self.reading.runs.get(before..).unwrap_or(&[]);
+            said = output_of(runs);
+            let has_xargs = |next: &ast::Command| next.to_string().contains("xargs");
+            if said.is_none() && pipeline.seq.get(i + 1).is_some_and(has_xargs) {
+                let from = i.saturating_sub(FOLLOWED_PIPE);
+                self.piped = handed_on(runs, pipeline.seq.get(from..=i).unwrap_or(&[]));
+            }
         }
+        (self.beside, self.piped) = outside;
     }
 
     fn command(&mut self, command: &ast::Command, joint: Joint, fed: Option<String>) {
@@ -224,6 +251,7 @@ impl Reader {
                     body: Rc::new(ast::Command::Compound(body, redirects)),
                     called: false,
                     open: false,
+                    again: (0, false),
                 });
             }
         }
@@ -483,11 +511,17 @@ impl Reader {
         if let Some(at) = called {
             self.call(at, found.words.get(1..).map(<[Word]>::to_vec), found.fed.clone());
         }
+        if let [name] = found.words.as_slice()
+            && let Some(open) = self.functions.iter_mut().rfind(|f| f.open && f.name == name.text)
+        {
+            open.again = (open.again.0 + 1, open.again.1 || self.beside);
+        }
         let assigns: Vec<(String, Word)> =
             found.sets.drain(..).map(|(name, value, _)| (name, value)).collect();
-        let mut peeled =
-            peel::peel(std::mem::take(&mut found.words), &assigns, found.fed.as_deref());
+        let fed = found.fed.as_deref().map_or(peel::Fed::Words(&self.piped), peel::Fed::Text);
+        let mut peeled = peel::peel(std::mem::take(&mut found.words), &assigns, &fed);
         peeled.assigns.splice(0..0, assigns);
+        peeled.scripts.extend(self.scope.git_alias(&peeled.words));
         let under = [self.under.as_slice(), &peeled.under].concat();
         if peeled.words.first().is_some_and(|w| !w.exact && w.text.contains('$')) {
             self.unread(Unread::ProgramName);
@@ -634,6 +668,23 @@ fn output_of(runs: &[Run]) -> Option<String> {
         "cat" if run.args().iter().all(|w| w.text.starts_with('-')) => run.fed.clone(),
         _ => None,
     }
+}
+
+/// A word that rv cannot tell, and the text it comes from.
+fn unknown(source: &str) -> Word {
+    Word { text: UNKNOWN.to_owned(), source: source.to_owned(), exact: false }
+}
+
+/// What `xargs` is handed by the commands of a pipe before it: what `find`
+/// finds, or something unknown that is spelled as `$(…)` would be.
+fn handed_on(runs: &[Run], commands: &[ast::Command]) -> Vec<Word> {
+    if let Some(run) = runs.last()
+        && matches!(run.program(), "find" | "gfind" | "fd" | "fdfind")
+    {
+        return crate::found(&run.words);
+    }
+    let text: Vec<String> = commands.iter().map(ToString::to_string).collect();
+    vec![unknown(&format!("$({})", text.join(" | ")))]
 }
 
 /// The `$(…)` bodies in a here-document whose variables are filled in.

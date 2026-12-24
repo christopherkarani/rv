@@ -5,6 +5,7 @@ use crate::{Grammar, Pack, Rule, Style, Tool, on, rule};
 pub(crate) const PACK: Pack = Pack {
     id: "pulumi",
     title: "Pulumi",
+    also: &[],
     always_on: false,
     tools: &[Tool::new(&["pulumi"], GRAMMAR, RULES)],
 };

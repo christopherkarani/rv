@@ -1,5 +1,7 @@
 //! Tools that write a file system, zeros or an image over a disk.
 
+use rv_shell::Word;
+
 use super::{ERASES, is_device, is_disk};
 use crate::index::REDIRECT;
 use crate::{Call, Grammar, Rule, Style, Tool, on, rule};
@@ -31,11 +33,15 @@ const OVERWRITE: &[Rule] =
             "tee /dev/sda < x",
             "cp x.img /dev/rdisk2",
             "echo x > /dev/disk/by-id/usb-a",
+            "dd if=x.img of=/dev/$DISK",
+            "dd if=x.img of=\"$DISK\"",
         ])
         .runs(&[
             "dd if=/dev/zero of=file bs=1m count=10",
             "dd if=/dev/sda of=x.img",
             "dd if=/dev/urandom of=/dev/null",
+            "dd if=/dev/zero of=\"$DIR/file\"",
+            "dd if=/dev/zero of=$(mktemp)",
             "cp /dev/sda x.img",
             "cat /dev/sda > x.img",
             "make > /dev/null 2> /dev/stderr",
@@ -48,13 +54,19 @@ const OVERWRITE: &[Rule] =
 fn writes_to_a_disk(call: &Call<'_>) -> bool {
     let words = call.words();
     let by_words = match call.run.program() {
-        "dd" => words.iter().any(|word| word.text.strip_prefix("of=").is_some_and(is_disk)),
-        "tee" => words.iter().any(|word| is_disk(&word.text)),
-        "cp" => words.last().is_some_and(|word| is_disk(&word.text)),
+        "dd" => words.iter().filter_map(|word| written(word)).any(|to| is_disk(&to) || to.is_unknown()),
+        "tee" => words.iter().any(|word| is_disk(word)),
+        "cp" => words.last().is_some_and(|word| is_disk(word)),
         _ => false,
     };
     let writes = |kind| kind != rv_shell::RedirectKind::Read;
-    by_words || call.run.redirects.iter().any(|r| writes(r.kind) && is_disk(&r.target.text))
+    by_words || call.run.redirects.iter().any(|r| writes(r.kind) && is_disk(&r.target))
+}
+
+/// What `dd` writes to: `of=FILE`.
+fn written(word: &Word) -> Option<Word> {
+    let to = word.text.strip_prefix("of=")?;
+    Some(Word { exact: word.exact, ..Word::plain(to) })
 }
 
 /// `mkfs.vfat -n` is a label and `mke2fs -n` a trial, so only the second
@@ -73,7 +85,7 @@ pub(super) const MKE2FS: Tool = Tool::new(
 );
 
 const FORMAT: &[Rule] = &[rule("disk/format", ERASES)
-    .on(&[on("").unless("-n").word(|word| is_device(&word.text))])
+    .on(&[on("").unless("-n").word(is_device)])
     .instead("lsblk -f", "shows what is on each disk now")
     .source("mkfs(8) DESCRIPTION; mke2fs(8) -n")
     .stops(&[
@@ -83,12 +95,13 @@ const FORMAT: &[Rule] = &[rule("disk/format", ERASES)
         "mkfs.vfat -n BOOT /dev/sda1",
         "mke2fs -t ext4 /dev/sdb1",
         "/sbin/mkfs.xfs -f /dev/nvme0n1p2",
+        "mkfs.ext4 \"$DEV\"",
     ])
     .runs(&[
         "mkfs.ext4 disk.img",
         "mkfs.ext4 -n /dev/sdb1",
         "mkfs.ext4 /dev/loop0",
-        "mkfs.ext4 $IMAGE",
+        "mkfs.ext4 $DIR/disk.img",
         "mkfs.ext4 --help",
         "man mkfs.ext4",
     ])];
@@ -97,7 +110,7 @@ pub(super) const MKSWAP: Tool = Tool::new(
     &["mkswap"],
     Grammar::new(Style::Gnu, "-L|--label= -p|--pagesize= -U|--uuid= -o|--offset= -s|--size="),
     &[rule("disk/make-swap", ERASES)
-        .on(&[on("").word(|word| is_device(&word.text))])
+        .on(&[on("").word(is_device)])
         .source("mkswap(8) DESCRIPTION")
         .proposed()
         .stops(&["mkswap /dev/sda2"])
@@ -108,7 +121,7 @@ pub(super) const SHRED: Tool = Tool::new(
     &["shred"],
     Grammar::new(Style::Gnu, "-n|--iterations= -s|--size= --random-source= -u --remove[=]"),
     &[rule("disk/shred", ERASES)
-        .on(&[on("").word(|word| is_disk(&word.text))])
+        .on(&[on("").word(is_disk)])
         .source("shred(1) DESCRIPTION")
         .proposed()
         .stops(&["shred -n 1 /dev/sda"])
@@ -119,7 +132,7 @@ pub(super) const BLKDISCARD: Tool = Tool::new(
     &["blkdiscard"],
     Grammar::new(Style::Gnu, "-o|--offset= -l|--length= -p|--step="),
     &[rule("disk/discard", ERASES)
-        .on(&[on("").word(|word| !word.exact || is_device(&word.text))])
+        .on(&[on("").word(is_device)])
         .instead("lsblk -f", "shows what is on each disk now")
         .source("blkdiscard(8) \"All data in the discarded region on the device will be lost!\"")
         .stops(&["blkdiscard /dev/sda", "blkdiscard -f -o 0 /dev/sda", "blkdiscard $DISK"])

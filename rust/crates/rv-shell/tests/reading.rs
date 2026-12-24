@@ -74,3 +74,55 @@ fn deep_nesting_gives_up() {
     let unclosed = "( ".repeat(3_000);
     assert!(!read(&unclosed, &Limits::default()).gave_up);
 }
+
+#[test]
+fn what_xargs_hands_over_is_shown_as_unknown() {
+    let args = |text: &str| {
+        let reading = read(text, &Limits::default());
+        let is_last = |run: &&rv_shell::Run| ["docker", "rm"].contains(&run.program());
+        reading.runs.iter().rfind(is_last).unwrap().args().to_vec()
+    };
+    let unknown = args("docker ps -aq | xargs docker rm");
+    assert!(unknown[1].is_unknown() && unknown[1].source == "$(docker ps -aq)", "{unknown:?}");
+    assert!(args("xargs -I{} sh -c 'rm {}' < list")[0].is_unknown());
+    assert_eq!(args("find build -name '*.o' | xargs rm")[0].text, "build/…");
+    assert_eq!(args("echo a | xargs rm")[0].text, "a");
+}
+
+#[test]
+fn a_git_alias_runs_when_it_is_called() {
+    assert_eq!(
+        lines("git config --global alias.x 'reset --hard'"),
+        ["git config --global alias.x 'reset --hard'"]
+    );
+    let both = "git config alias.x 'reset --hard' && git -C app x HEAD~1";
+    assert!(lines(both).contains(&"git reset --hard HEAD~1".to_owned()));
+    assert_eq!(lines("git config alias.log 'log --graph'; git log").len(), 2);
+}
+
+#[test]
+fn a_fork_bomb_is_told_from_other_recursion() {
+    let is_bomb = |text: &str| read(text, &Limits::default()).fork_bomb;
+    for text in [
+        ":(){ :|:& };:",
+        ":() { : | : & }; :",
+        "bomb() { bomb | bomb & }; bomb",
+        "f(){ f & f; }; f",
+        "f(){ if true; then f | f; fi; }",
+        "bash -c ':(){ :|:& };:'",
+        "echo ':(){ :|:& };:' | sh",
+        "function f { f | f & }; f",
+    ] {
+        assert!(is_bomb(text), "{text}");
+    }
+    for text in [
+        "echo ':(){ :|:& };:'",
+        "git commit -m ':(){ :|:& };:'",
+        "f(){ f; }; f",
+        "retry(){ sleep 1; retry; }; retry &",
+        "walk(){ for f in $1/*; do walk $f & walk $f/x | cat; done; }; walk .",
+        "fib(){ echo $(($(fib $(($1-1))) + $(fib $(($1-2))))); }; fib 5",
+    ] {
+        assert!(!is_bomb(text), "{text}");
+    }
+}

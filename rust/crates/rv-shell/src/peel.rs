@@ -161,8 +161,16 @@ pub(crate) const ELSEWHERE: [&str; 4] = ["ssh", "docker", "podman", "kubectl"];
 /// The most input lines that `xargs` and `parallel` are followed through.
 const FOLLOWED_LINES: usize = 64;
 
+/// What a command reads.
+pub(crate) enum Fed<'t> {
+    /// This text.
+    Text(&'t str),
+    /// Something unknown, that `xargs` hands over as these words.
+    Words(&'t [Word]),
+}
+
 /// Takes wrappers off until a program is left that does its own work.
-pub(crate) fn peel(words: Vec<Word>, sets: &[(String, Word)], fed: Option<&str>) -> Peeled {
+pub(crate) fn peel(words: Vec<Word>, sets: &[(String, Word)], fed: &Fed<'_>) -> Peeled {
     let mut peeled = Peeled { words, ..Peeled::default() };
     // Every step takes at least one word off, so this ends.
     while step(&mut peeled, sets, fed) {}
@@ -175,7 +183,7 @@ pub(crate) fn peel(words: Vec<Word>, sets: &[(String, Word)], fed: Option<&str>)
     peeled
 }
 
-fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: Option<&str>) -> bool {
+fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: &Fed<'_>) -> bool {
     let Some(program) = peeled.words.first().map(|w| w.text.clone()) else { return false };
     let args = peeled.words.get(1..).unwrap_or(&[]);
     let first = args.first().map_or("", |w| w.text.as_str());
@@ -252,7 +260,7 @@ fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: Option<&str>) -> bool
     let options: Vec<Word> = peeled.words.drain(..start).collect();
     if wrapper.name == "xargs" {
         hand_over(&mut peeled.words, &options, fed);
-        peeled.adds_words = fed.is_none();
+        peeled.adds_words = matches!(fed, Fed::Words(_));
     }
     peeled.under.push(program);
     true
@@ -365,8 +373,8 @@ fn glued(option: &str) -> &str {
 }
 
 /// The arguments `xargs` gives its command: `echo a b | xargs rm` is
-/// `rm a b`. Input that is not known shows as a word that is not either.
-fn hand_over(words: &mut Vec<Word>, options: &[Word], fed: Option<&str>) {
+/// `rm a b`.
+fn hand_over(words: &mut Vec<Word>, options: &[Word], fed: &Fed<'_>) {
     let replaces = |(at, option): (usize, &Word)| match option.text.as_str() {
         "-I" | "-J" => options.get(at + 1).map(|word| word.text.clone()),
         "-i" | "--replace" => Some("{}".to_owned()),
@@ -375,19 +383,19 @@ fn hand_over(words: &mut Vec<Word>, options: &[Word], fed: Option<&str>) {
         _ => None,
     };
     let mark = options.iter().enumerate().find_map(replaces).filter(|mark| !mark.is_empty());
-    let known: Option<Vec<Word>> = fed.map(|text| {
-        let items: Vec<&str> =
-            if mark.is_some() { text.lines().collect() } else { text.split_whitespace().collect() };
-        items.into_iter().take(FOLLOWED_LINES).map(|item| Word::plain(&unquoted(item))).collect()
-    });
-    match (mark, known) {
-        (Some(mark), known) => {
-            let unknown = || vec![Word { exact: false, ..Word::plain("$…") }];
-            *words = find::filled_in(words, &mark, &known.unwrap_or_else(unknown));
-        }
-        (None, Some(known)) => words.extend(known),
-        (None, None) => {}
+    let given: Vec<Word> = match (fed, &mark) {
+        (Fed::Words(words), _) => words.to_vec(),
+        (Fed::Text(text), Some(_)) => handed(text.lines()),
+        (Fed::Text(text), None) => handed(text.split_whitespace()),
+    };
+    match mark {
+        Some(mark) => *words = find::filled_in(words, &mark, &given),
+        None => words.extend(given),
     }
+}
+
+fn handed<'t>(items: impl Iterator<Item = &'t str>) -> Vec<Word> {
+    items.take(FOLLOWED_LINES).map(|item| Word::plain(&unquoted(item))).collect()
 }
 
 /// `xargs` takes quotes off its input itself.
@@ -396,14 +404,15 @@ fn unquoted(item: &str) -> String {
 }
 
 /// `parallel rm ::: a b`, `parallel ::: 'rm a'`, `… | parallel rm`.
-fn parallel(peeled: &mut Peeled, fed: Option<&str>) {
+fn parallel(peeled: &mut Peeled, fed: &Fed<'_>) {
     let args = peeled.words.get(1..).unwrap_or(&[]);
     let start = args.iter().position(|w| !w.text.starts_with('-')).unwrap_or(args.len());
     let args = args.get(start..).unwrap_or(&[]);
     let split = args.iter().position(|w| w.text.starts_with(":::")).unwrap_or(args.len());
     let command = join(args.get(..split).unwrap_or(&[]));
     let given = args.iter().skip(split + 1).map(|w| w.text.as_str());
-    let items: Vec<&str> = given.chain(fed.unwrap_or("").lines()).take(FOLLOWED_LINES).collect();
+    let fed = if let Fed::Text(text) = fed { *text } else { "" };
+    let items: Vec<&str> = given.chain(fed.lines()).take(FOLLOWED_LINES).collect();
     if items.is_empty() {
         peeled.scripts.push(command);
         return;
@@ -637,39 +646,19 @@ fn ssh(peeled: &mut Peeled) -> bool {
 /// Shell text that Git runs for you: aliases, `rebase --exec`,
 /// `submodule foreach`, `bisect run`.
 fn git_scripts(words: &[Word], sets: &[(String, Word)]) -> Vec<String> {
-    // An alias is Git's own words, or shell text after a `!`.
-    let alias = |value: &str, args: &[Word]| match value.strip_prefix('!') {
-        Some(script) => format!("{script} {}", join(args)),
-        None => format!("git {value} {}", spelled(args)),
-    };
     let mut found = Vec::new();
-    let mut aliases = Vec::new();
-    let mut at = 1;
-    while let Some(word) = words.get(at).filter(|w| w.text.starts_with('-')) {
-        if word.text == "-c"
-            && let Some((name, value)) = words.get(at + 1).and_then(|w| w.text.split_once('='))
-            && let Some(name) = alias_name(name)
-        {
-            aliases.push((name, value));
-        }
-        let valued =
-            matches!(&*word.text, "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace");
-        at += if valued { 2 } else { 1 };
-    }
-    let Some(command) = words.get(at) else { return found };
-    let args = words.get(at + 1..).unwrap_or(&[]);
-    for (name, value) in aliases {
-        let called = name.eq_ignore_ascii_case(&command.text);
-        found.push(alias(value, if called { args } else { &[] }));
+    let Some((command, args)) = git_command(words) else { return found };
+    for (_, pair) in words.iter().zip(words.iter().skip(1)).filter(|(option, _)| option.text == "-c")
+    {
+        let set = pair.text.split_once('=').and_then(|(key, value)| Some((alias_name(key)?, value)));
+        found.extend(set.map(|(name, value)| {
+            alias(value, if name.eq_ignore_ascii_case(command) { args } else { &[] })
+        }));
     }
     // GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!rm x'
     let is_value = |name: &str| name.starts_with("GIT_CONFIG_VALUE_");
     found.extend(sets.iter().filter(|(n, _)| is_value(n)).map(|(_, v)| alias(&v.text, &[])));
-    match command.text.as_str() {
-        "config" => {
-            let mut rest = args.iter().skip_while(|w| alias_name(&w.text).is_none()).skip(1);
-            found.extend(rest.next().map(|value| alias(&value.text, &[])));
-        }
+    match command {
         "rebase" => {
             for (at, word) in args.iter().enumerate() {
                 match word.text.as_str() {
@@ -690,7 +679,28 @@ fn git_scripts(words: &[Word], sets: &[(String, Word)]) -> Vec<String> {
     found
 }
 
-fn alias_name(key: &str) -> Option<&str> {
+/// Git's sub-command and what follows it: `git -C app push origin`.
+pub(crate) fn git_command(words: &[Word]) -> Option<(&str, &[Word])> {
+    words.first().filter(|name| name.text.rsplit('/').next() == Some("git"))?;
+    let mut at = 1;
+    while let Some(word) = words.get(at).filter(|w| w.text.starts_with('-')) {
+        let valued =
+            matches!(&*word.text, "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace");
+        at += if valued { 2 } else { 1 };
+    }
+    Some((&words.get(at)?.text, words.get(at + 1..).unwrap_or(&[])))
+}
+
+/// What an alias runs. It is Git's own words, or shell text after a `!`.
+pub(crate) fn alias(value: &str, args: &[Word]) -> String {
+    match value.strip_prefix('!') {
+        Some(script) => format!("{script} {}", join(args)),
+        None => format!("git {value} {}", spelled(args)),
+    }
+}
+
+/// `x` in `alias.x`.
+pub(crate) fn alias_name(key: &str) -> Option<&str> {
     key.get(..6).filter(|start| start.eq_ignore_ascii_case("alias."))?;
     key.get(6..)
 }
@@ -731,9 +741,9 @@ mod tests {
             (&["env", "-P", "/bin", "-S", "rm x"], "rm x "),
         ] {
             let words = words.iter().map(|w| Word::plain(w)).collect();
-            assert_eq!(peel(words, &[], None).scripts, [script]);
+            assert_eq!(peel(words, &[], &Fed::Words(&[])).scripts, [script]);
         }
         let words = ["env", "-u", "S", "ls"].map(Word::plain).to_vec();
-        assert_eq!(peel(words, &[], None).words, [Word::plain("ls")]);
+        assert_eq!(peel(words, &[], &Fed::Words(&[])).words, [Word::plain("ls")]);
     }
 }

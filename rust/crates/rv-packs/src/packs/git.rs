@@ -7,6 +7,7 @@ use crate::{Call, Grammar, Pack, Rule, Style, Tool, on, rule};
 pub(crate) const PACK: Pack = Pack {
     id: "git",
     title: "Git",
+    also: &[],
     always_on: true,
     tools: &[Tool::new(&["git"], GRAMMAR, RULES)],
 };
@@ -82,16 +83,21 @@ const GRAMMAR: Grammar = Grammar::new(
 ]);
 
 const SET_ASIDE: &str = "sets them aside; git stash pop brings them back";
+const MOVES_BRANCH: &str = "moves a branch to another commit, away from the ones it holds";
+const KEEPS_BRANCH: &str = "starts a branch of its own and leaves the old one alone";
 
 const RULES: &[Rule] = &[
     rule("git/discard-changes", "throws away changes you haven't committed")
         .on(&[
             on("reset").with("--hard|--merge"),
             on("checkout").with("--force").when(switches),
-            on("checkout").unless("--patch").when(names_everything),
+            on("checkout").unless("--patch").when(|call| reaches_unnamed(call, 1)),
             on("switch").with("--force|--discard-changes"),
-            on("restore").unless("--patch|--staged").when(names_everything),
-            on("restore").with("--staged --worktree").unless("--patch").when(names_everything),
+            on("restore").unless("--patch|--staged").when(|call| reaches_unnamed(call, 0)),
+            on("restore")
+                .with("--staged --worktree")
+                .unless("--patch")
+                .when(|call| reaches_unnamed(call, 0)),
         ])
         .instead("git stash -u", SET_ASIDE)
         .source(
@@ -117,6 +123,13 @@ const RULES: &[Rule] = &[
             "git checkout -- *",
             "git checkout -- ':!notes.txt'",
             "git checkout \"$(git rev-parse --show-toplevel)\"",
+            "git checkout -- $FILE",
+            "git checkout main $FILE",
+            "git checkout -- $(git diff --name-only)",
+            "git diff --name-only | xargs git checkout --",
+            "git checkout --pathspec-from-file=list",
+            "git checkout --recurse-submodules -- lib",
+            "git checkout --ignore-skip-worktree-bits -- a.rs",
             "git checkout -f",
             "git checkout -f main",
             "git checkout main --force",
@@ -130,6 +143,7 @@ const RULES: &[Rule] = &[
             "git restore -s HEAD~1 :/",
             "git restore --staged --worktree .",
             "git restore -SW .",
+            "git restore \"$FILE\"",
         ])
         .runs(&[
             "git reset",
@@ -150,6 +164,7 @@ const RULES: &[Rule] = &[
             "git checkout -- src ':!src/a.rs'",
             "git checkout -- .gitignore",
             "git checkout $BRANCH",
+            "git checkout --recurse-submodules main",
             "git switch -c f",
             "git switch -c -f",
             "git restore src/a.rs",
@@ -161,7 +176,15 @@ const RULES: &[Rule] = &[
         ]),
     rule("git/clean-everything", "deletes the files Git doesn't track, which it can't bring back")
         .on(&[
-            on("clean").with("--force").unless("--dry-run|--interactive").when(cleans_everything),
+            on("clean")
+                .with("--force")
+                .unless("--dry-run|--interactive|-X")
+                .when(cleans_everything),
+            on("clean")
+                .with("--force -X")
+                .unless("--dry-run|--interactive")
+                .when(cleans_everything)
+                .in_question(),
             on("clean")
                 .unless("--force|--dry-run|--interactive")
                 .when(|call| cleans_everything(call) && force_is_not_required(call)),
@@ -212,7 +235,11 @@ const RULES: &[Rule] = &[
             "git stash -um clear",
         ]),
     rule("git/delete-branch", "deletes a branch, maybe with commits that only it has")
-        .on(&[on("branch").with("--delete|-D").unless("--remotes")])
+        .on(&[
+            on("branch").with("-D").unless("--remotes"),
+            on("branch").with("--delete --force").unless("--remotes"),
+            on("branch").with("--delete").unless("--remotes").in_question(),
+        ])
         .instead("git branch --merged", "shows the branches whose commits you already have here")
         .source("git-branch(1) --delete, -D")
         .stops(&[
@@ -232,50 +259,54 @@ const RULES: &[Rule] = &[
             "git branch -m old new",
             "git tag -d v1",
         ]),
-    rule("git/move-branch", "moves a branch to another commit, away from the ones it holds")
+    rule("git/move-branch", MOVES_BRANCH)
+        .on(&[on("branch")
+            .with("--force")
+            .unless("--delete|-D|--move|-M|--copy|-C|--list")
+            .word(|_| true)])
+        .instead("git branch new-name", KEEPS_BRANCH)
+        .source("git-branch(1) --force")
+        .stops(&["git branch -f x HEAD~1", "git branch --force x", "git branch --forc x"])
+        .runs(&[
+            "git branch -M main",
+            "git branch -f",
+            "git branch -m -f old main",
+            "git branch -C old new",
+        ]),
+    rule("git/restart-branch", MOVES_BRANCH)
         .on(&[
-            on("branch")
-                .with("--force")
-                .unless("--delete|-D|--move|-M|--copy|-C|--list")
-                .word(|_| true),
             on("checkout").with("-B"),
             on("switch").with("--force-create"),
             on("worktree add").with("-B"),
         ])
-        .instead("git branch new-name", "starts a branch of its own and leaves the old one alone")
+        .instead("git switch -c new-name", KEEPS_BRANCH)
         .source(
-            "git-branch(1) --force; git-checkout(1) -B \"is equivalent to running git branch \
-             with -f\"; git-switch(1) --force-create; git-worktree(1) -B",
+            "git-checkout(1) -B \"is equivalent to running git branch with -f\"; git-switch(1) \
+             --force-create; git-worktree(1) -B",
         )
+        .proposed()
         .stops(&[
-            "git branch -f x HEAD~1",
-            "git branch --force x",
-            "git branch --forc x",
             "git checkout -B x origin/x",
             "git checkout -Bx",
             "git switch -C x",
             "git switch --force-create=x",
             "git worktree add -B x ../x",
         ])
-        .runs(&[
-            "git branch -M main",
-            "git branch -f",
-            "git branch -m -f old main",
-            "git branch -C old new",
-            "git checkout -b x",
-            "git switch -c x",
-            "git worktree add -f ../x x",
-        ]),
+        .runs(&["git checkout -b x", "git switch -c x", "git worktree add -f ../x x"]),
     rule("git/overwrite-remote", "overwrites commits on the remote that others may have built on")
         .on(&[
             on("push|send-pack").with("--force").unless("--dry-run"),
             on("push|send-pack").unless("--dry-run").when(|call| refs(call).any(is_forced)),
+            on("push").unless("--dry-run").when(has_unread_refs),
         ])
         .instead(
             "git push --force-with-lease",
             "stops when the remote has commits you haven't seen",
         )
-        .source("git-push(1) --force, <refspec> \"optional leading +\"")
+        .source(
+            "git-push(1) --force, <refspec> \"optional leading +\"; git-config(1) \
+             remote.<name>.push; git(1) --config-env",
+        )
         .stops(&[
             "git push --force",
             "git push -f origin main",
@@ -287,6 +318,8 @@ const RULES: &[Rule] = &[
             "git push origin +$BRANCH",
             "git push -- origin +main",
             "git push origin +:",
+            "git -c remote.origin.push=+main push",
+            "git --config-env=remote.origin.push=REFS push origin",
         ])
         .runs(&[
             "git push",
@@ -301,6 +334,7 @@ const RULES: &[Rule] = &[
             "git push -o --force origin main",
             "git push origin feature/--force",
             "git push origin tag v1",
+            "git -c remote.origin.push=main push",
             "git push origin :",
             "git commit -m 'push --force'",
             "git fetch --force",
@@ -310,8 +344,14 @@ const RULES: &[Rule] = &[
         .on(&[
             on("push|send-pack").with("--delete|--mirror|--prune").unless("--dry-run"),
             on("push|send-pack").unless("--dry-run").when(|call| refs(call).any(is_deleted)),
+            on("push").unless("--dry-run").when(|call| {
+                set_for_remote(call, "mirror").any(|value| !IS_OFF.contains(&value))
+            }),
         ])
-        .source("git-push(1) --delete, --mirror, --prune, <refspec> \"Pushing an empty <src>\"")
+        .source(
+            "git-push(1) --delete, --mirror, --prune, <refspec> \"Pushing an empty <src>\"; \
+             git-config(1) remote.<name>.mirror",
+        )
         .stops(&[
             "git push --delete origin x",
             "git push origin --delete x",
@@ -324,6 +364,7 @@ const RULES: &[Rule] = &[
             "git push --mir backup",
             "git push --prune",
             "git push origin --prune --all",
+            "git -c remote.origin.mirror=true push origin",
         ])
         .runs(&[
             "git push origin main:x",
@@ -335,12 +376,32 @@ const RULES: &[Rule] = &[
             "git remote prune origin",
             "git clone --mirror https://example.com/a.git",
         ]),
+    rule("git/push-everything", "pushes every branch there is, also ones not meant to be shared")
+        .on(&[on("push|send-pack").with("--all|--branches").unless("--dry-run")])
+        .instead("git push origin BRANCH", "pushes just the one you name")
+        .source("git-push(1) --all, --branches")
+        .stops(&["git push --all origin", "git push --al", "git push --branches backup"])
+        .runs(&["git push --all -n", "git push origin all", "git fetch --all", "git add --all"]),
 ];
 
 /// Whether `checkout` goes to a branch. With paths, `--force` only skips the
 /// ones that are in conflict.
 fn switches(call: &Call<'_>) -> bool {
     call.words().len() < 2 && call.after_dashes().is_empty()
+}
+
+/// Whether it writes over files that the command does not name, so that rv
+/// cannot keep a copy of them first. The first word may be a branch, for
+/// `checkout`: that is what `branches` counts.
+fn reaches_unnamed(call: &Call<'_>, branches: usize) -> bool {
+    let files = match call.after_dashes() {
+        [] => call.words().get(branches..).unwrap_or(&[]),
+        files => files,
+    };
+    names_everything(call)
+        || call.has("--pathspec-from-file")
+        || files.iter().any(|file| !file.exact)
+        || !files.is_empty() && call.has("--recurse-submodules|--ignore-skip-worktree-bits")
 }
 
 fn names_everything(call: &Call<'_>) -> bool {
@@ -382,13 +443,34 @@ fn is_exception(path: &str) -> bool {
 fn force_is_not_required(call: &Call<'_>) -> bool {
     call.values("-c").filter_map(|setting| setting.split_once('=')).any(|(name, value)| {
         name.eq_ignore_ascii_case("clean.requireForce")
-            && ["false", "no", "off", "0", ""].contains(&&*value.to_ascii_lowercase())
+            && IS_OFF.contains(&&*value.to_ascii_lowercase())
     })
 }
 
-/// What a push names after the repository.
+/// git-config(1) VALUES, boolean.
+const IS_OFF: [&str; 5] = ["false", "no", "off", "0", ""];
+
+/// What a push names after the repository, or `-c remote.origin.push=…` does.
 fn refs<'c>(call: &'c Call<'_>) -> impl Iterator<Item = &'c str> {
-    call.words().iter().skip(1).map(|word| word.text.as_str())
+    let named = call.words().iter().skip(1).map(|word| word.text.as_str());
+    named.chain(set_for_remote(call, "push"))
+}
+
+/// The values that `-c remote.NAME.KEY=VALUE` gives a remote's setting.
+fn set_for_remote<'c>(call: &'c Call<'_>, key: &'c str) -> impl Iterator<Item = &'c str> {
+    let settings = call.values("-c").filter_map(|setting| setting.split_once('='));
+    settings.filter(move |(name, _)| is_of_remote(name, key)).map(|(_, value)| value)
+}
+
+fn is_of_remote(name: &str, key: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.strip_prefix("remote.").and_then(|rest| rest.rsplit_once('.')).is_some_and(|n| n.1 == key)
+}
+
+/// `--config-env` takes the refs from a variable of the environment.
+fn has_unread_refs(call: &Call<'_>) -> bool {
+    let mut names = call.values("--config-env").filter_map(|setting| setting.split('=').next());
+    names.any(|name| is_of_remote(name, "push") || is_of_remote(name, "mirror"))
 }
 
 fn is_forced(reference: &str) -> bool {

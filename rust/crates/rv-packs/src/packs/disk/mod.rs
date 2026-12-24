@@ -5,11 +5,14 @@ mod partitions;
 mod volumes;
 mod write;
 
+use rv_shell::Word;
+
 use crate::Pack;
 
 pub(crate) const PACK: Pack = Pack {
     id: "disk",
     title: "Disks and volumes",
+    also: &["disks", "volumes", "lvm", "raid"],
     always_on: true,
     tools: &[
         write::DD,
@@ -31,6 +34,8 @@ pub(crate) const PACK: Pack = Pack {
         volumes::ZPOOL,
         volumes::ZFS,
         volumes::BTRFS,
+        volumes::BTRFSCK,
+        volumes::DMSETUP,
         volumes::MDADM,
         volumes::CRYPTSETUP,
         mac::DISKUTIL,
@@ -44,23 +49,26 @@ pub(crate) const PACK: Pack = Pack {
 /// What stands on a disk is gone.
 const ERASES: &str = "erases a disk or a part of one, with everything on it";
 
-/// Whether a path is a disk, a part of one, or a volume, by the names Linux
-/// (admin-guide/devices.txt) and macOS (diskutil(8) DEVICES) give them.
-fn is_disk(path: &str) -> bool {
-    const NAMES: [&str; 15] = [
+/// Whether a word is a disk, a part of one, or a volume, by the names Linux
+/// (admin-guide/devices.txt) and macOS (diskutil(8) DEVICES) give them, or
+/// `/dev/` and a variable.
+fn is_disk(word: &Word) -> bool {
+    const NAMES: [&str; 16] = [
         "sd", "hd", "vd", "xvd", "nvme", "mmcblk", "disk", "rdisk", "md", "dm-", "mapper/", "nbd",
-        "bcache", "drbd", "zvol/",
+        "bcache", "drbd", "zvol/", "$",
     ];
-    let Some(name) = path.strip_prefix("/dev/") else { return false };
+    let Some(name) = word.text.strip_prefix("/dev/") else { return false };
     NAMES.iter().any(|start| name.starts_with(start))
 }
 
 /// The same for tools that take nothing but disks and images of them: any
-/// device that is not backed by a file or by memory, also `/dev/vg/home`.
-fn is_device(path: &str) -> bool {
-    path.strip_prefix("/dev/").is_some_and(|name| {
-        !["loop", "ram", "zram", "null", "zero", "fd", "std"].iter().any(|s| name.starts_with(s))
-    })
+/// device that is not backed by a file or by memory, also `/dev/vg/home`, and
+/// a variable on its own.
+fn is_device(word: &Word) -> bool {
+    const HARMLESS: [&str; 7] = ["loop", "ram", "zram", "null", "zero", "fd", "std"];
+    let name = word.text.strip_prefix("/dev/");
+    let is_real = |name: &str| !HARMLESS.iter().any(|start| name.starts_with(start));
+    word.is_unknown() || name.is_some_and(is_real)
 }
 
 /// A disk in the words of a Mac's own tools, where `/dev/` may be left out.

@@ -5,6 +5,7 @@ use crate::{Grammar, Pack, Rule, Style, Tool, on, rule};
 pub(crate) const PACK: Pack = Pack {
     id: "terraform",
     title: "Terraform and OpenTofu",
+    also: &["opentofu"],
     always_on: false,
     tools: &[Tool::new(&["terraform", "tofu"], GRAMMAR, RULES)],
 };

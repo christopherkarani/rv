@@ -1,10 +1,13 @@
 //! Kubernetes: what `kubectl` and Helm take away with everything in it.
 
+use rv_shell::Word;
+
 use crate::{Call, Grammar, Pack, Rule, Style, Tool, on, rule};
 
 pub(crate) const PACK: Pack = Pack {
     id: "kubernetes",
     title: "Kubernetes and Helm",
+    also: &["k8s"],
     always_on: false,
     tools: &[Tool::new(&["kubectl"], KUBECTL, RULES), Tool::new(&["helm"], HELM, RELEASES)],
 };
@@ -47,13 +50,20 @@ fn is_one(kind: &str, of: &[&str]) -> bool {
 }
 
 /// Whether the command names an object of one of these kinds, as `kind name`,
-/// `kind,kind name`, `kind.group name` or `kind/name`.
+/// `kind,kind name`, `kind.group name`, `kind/name`, or as what
+/// `kubectl get kind -o name` lists.
 fn names(call: &Call, kinds: &[&str]) -> bool {
-    let words = || call.words().iter().map(|word| word.text.as_str());
+    let words = || call.words().iter().map(|word| listed(word).unwrap_or(&word.text));
     match words().next() {
         Some(first) if !first.contains('/') => first.split(',').any(|kind| is_one(kind, kinds)),
         _ => words().filter_map(|word| word.split_once('/')).any(|(kind, _)| is_one(kind, kinds)),
     }
+}
+
+/// The kind in `$(kubectl get kind -o name)`, also as `xargs` hands it over.
+fn listed(word: &Word) -> Option<&str> {
+    let list = word.source.split_once("kubectl get ").filter(|_| word.is_unknown())?.1;
+    list.split([' ', ')']).next()
 }
 
 /// Whether all the kinds in `kind,kind` are among these.
@@ -78,6 +88,8 @@ const RULES: &[Rule] = &[
             "kubectl --context prod delete ns/web",
             "kubectl -n prod delete pod/a ns/web",
             "kubectl delete deploy,ns web",
+            "kubectl get ns -o name | xargs kubectl delete",
+            "kubectl delete $(kubectl get ns -o name)",
         ])
         .runs(&[
             "kubectl get ns",
@@ -85,6 +97,7 @@ const RULES: &[Rule] = &[
             "kubectl delete pod/ns",
             "kubectl delete ns prod --dry-run=client",
             "kubectl create namespace delete",
+            "kubectl get pods -o name | xargs kubectl delete",
         ]),
     rule("kubernetes/delete-storage", "deletes a volume, and often the data on it")
         .on(&[on("delete").when(|call| names(call, STORAGE)).unless(NOT_REALLY)])
