@@ -15,7 +15,6 @@ final class XattrCopyTrace: Sendable {
         var largestRead = 0
         var largestWrite = 0
         var forkBytesWritten = 0
-        var fcopyfileInvoked = false
     }
 
     private let state = Mutex(State())
@@ -25,7 +24,6 @@ final class XattrCopyTrace: Sendable {
     var largestRead: Int { state.withLock { $0.largestRead } }
     var largestWrite: Int { state.withLock { $0.largestWrite } }
     var forkBytesWritten: Int { state.withLock { $0.forkBytesWritten } }
-    var fcopyfileInvoked: Bool { state.withLock { $0.fcopyfileInvoked } }
 
     func noteRead(_ count: Int) {
         state.withLock { $0.largestRead = max($0.largestRead, count) }
@@ -38,17 +36,6 @@ final class XattrCopyTrace: Sendable {
     func noteFork(_ count: Int) {
         state.withLock { $0.forkBytesWritten = max($0.forkBytesWritten, count) }
     }
-
-    func noteFcopyfile() {
-        state.withLock { $0.fcopyfileInvoked = true }
-    }
-}
-
-/// A failed path lookup must not skip the named fork. That skip is what
-/// lets one unbounded copy of `..namedfork/rsrc` run with no further clock
-/// check. No resolved path means the copy stops.
-func namedForkCopyStarts(pathResolved: Bool) -> Bool {
-    pathResolved
 }
 
 /// Copy extended attributes in slices that keep checking the clock.
@@ -181,24 +168,6 @@ func readXattrWindow(_ fd: Int32, _ name: String, offset: Int, length: Int) -> [
     return bytes ?? nil
 }
 
-/// Walk `byteCount` in chunks. Each chunk checks the clock before it counts.
-/// A large resource fork that starts with budget left stops while detach
-/// time remains.
-func copyXattrBytesObservingClock(
-    byteCount: Int,
-    chunkBytes: Int = 64 * 1024,
-    mayContinue: () -> Bool
-) -> Bool {
-    if byteCount == 0 { return mayContinue() }
-    let step = max(1, chunkBytes)
-    var offset = 0
-    while offset < byteCount {
-        if mayContinue() == false { return false }
-        offset += min(step, byteCount - offset)
-    }
-    return mayContinue()
-}
-
 func listXattrNames(_ fd: Int32) -> [String]? {
     let sized = diskImageValueWithinCopyClock(duplicating: fd) { xattrListSize($0) }
     guard let needed = sized else { return nil }
@@ -284,9 +253,11 @@ func copyResourceForkObservingClock(
     trace: XattrCopyTrace = XattrCopyTrace(),
     mayContinue: () -> Bool
 ) -> Bool {
+    // A failed path lookup stops the copy. Skipping the named fork instead
+    // would publish a file without it.
     guard let sourcePath = pathForFileDescriptor(source),
         let destinationPath = pathForFileDescriptor(destination)
-    else { return namedForkCopyStarts(pathResolved: false) }
+    else { return false }
     let sourceFork = sourcePath + "/..namedfork/rsrc"
     let destinationFork = destinationPath + "/..namedfork/rsrc"
     let sourceFile: OwnedDescriptor
@@ -337,125 +308,6 @@ func pathForFileDescriptor(_ fd: Int32) -> String? {
         return String(decoding: buffer[..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
     return path ?? nil
-}
-
-func copyXattrsWithFcopyfile(
-    from source: Int32,
-    to destination: Int32,
-    trace: XattrCopyTrace = XattrCopyTrace(),
-    mayContinue: @escaping () -> Bool
-) -> Bool {
-    if mayContinue() == false { return false }
-    // `fcopyfile` copies the other attributes. The named fork is skipped
-    // there and copied in 64KB slices so a short clock stops during it.
-    // A status callback that quits does not skip that slice copy.
-    let attributesCopied = copyXattrsByFcopyfile(
-        from: source,
-        to: destination,
-        trace: trace,
-        mayContinue: mayContinue
-    )
-    let forkCopied = copyResourceForkObservingClock(
-        from: source,
-        to: destination,
-        trace: trace,
-        mayContinue: mayContinue
-    )
-    return attributesCopied && forkCopied
-}
-
-private final class FcopyfileClockBox {
-    let mayContinue: () -> Bool
-    var statusQuit = false
-    var skippedNames: [String] = []
-    init(_ mayContinue: @escaping () -> Bool) {
-        self.mayContinue = mayContinue
-    }
-}
-
-private func xattrFcopyfileStatus(
-    _: Int32,
-    _: Int32,
-    _ state: copyfile_state_t?,
-    _: UnsafePointer<CChar>?,
-    _: UnsafePointer<CChar>?,
-    _ ctx: UnsafeMutableRawPointer?
-) -> Int32 {
-    guard let ctx else { return COPYFILE_QUIT }
-    let box = Unmanaged<FcopyfileClockBox>.fromOpaque(ctx).takeUnretainedValue()
-    var attributeName: String?
-    if let state {
-        var name: UnsafePointer<CChar>?
-        let read = withUnsafeMutablePointer(to: &name) { pointer in
-            copyfile_state_get(
-                state,
-                UInt32(COPYFILE_STATE_XATTRNAME),
-                UnsafeMutableRawPointer(pointer)
-            )
-        }
-        if read == 0, let name {
-            if strcmp(name, "com.apple.ResourceFork") == 0 { return COPYFILE_SKIP }
-            attributeName = String(cString: name)
-        }
-    }
-    if box.mayContinue() == false {
-        box.statusQuit = true
-        return COPYFILE_QUIT
-    }
-    // A true clock at `COPYFILE_START` is not permission to `fsetxattr`
-    // the whole value. Skip it here and copy it with a check on the set.
-    if let attributeName {
-        box.skippedNames.append(attributeName)
-    }
-    return COPYFILE_SKIP
-}
-
-private func copyXattrsByFcopyfile(
-    from source: Int32,
-    to destination: Int32,
-    trace: XattrCopyTrace,
-    mayContinue: @escaping () -> Bool
-) -> Bool {
-    guard let state = copyfile_state_alloc() else { return false }
-    defer { copyfile_state_free(state) }
-    let box = FcopyfileClockBox(mayContinue)
-    let context = Unmanaged.passUnretained(box).toOpaque()
-    // `copyfile_state_set` stores the pointer bits as the callback and the
-    // context. The address of a local that holds those pointers is not
-    // `xattrFcopyfileStatus`, so the status function would never run.
-    let callback = xattrFcopyfileStatus as copyfile_callback_t
-    let callbackBits = unsafeBitCast(callback, to: UInt.self)
-    guard let callbackPointer = UnsafeRawPointer(bitPattern: callbackBits) else { return false }
-    let contextSet = copyfile_state_set(
-        state,
-        UInt32(COPYFILE_STATE_STATUS_CTX),
-        UnsafeRawPointer(context)
-    )
-    let callbackSet = copyfile_state_set(
-        state,
-        UInt32(COPYFILE_STATE_STATUS_CB),
-        callbackPointer
-    )
-    guard contextSet == 0, callbackSet == 0 else { return false }
-    trace.noteFcopyfile()
-    let status = fcopyfile(source, destination, state, copyfile_flags_t(COPYFILE_XATTR))
-    // `COPYFILE_QUIT` sets `ECANCELED` and still returns 0. That is not success.
-    guard fcopyfileAttributeCopySucceeded(toolStatus: status, statusQuit: box.statusQuit) else {
-        return false
-    }
-    for name in box.skippedNames where name != "com.apple.ResourceFork" {
-        if copyOneXattrObservingClock(
-            from: source,
-            to: destination,
-            name: name,
-            chunkBytes: 64 * 1024,
-            trace: trace,
-            mayContinue: mayContinue
-        ) == false {
-            return false
-        }
-    }
-    return true
 }
 
 private func xattrListSize(_ fd: Int32) -> Int {
