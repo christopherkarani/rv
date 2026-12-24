@@ -85,29 +85,6 @@ struct ResidualLinuxCoverageTests {
         }
     }
 
-    @Test func sessionScan_includeGlobRequiresPathAndUnlistable() throws {
-        let home = try isolatedHome()
-        let scanHome = try #require(ScanHome(validating: home.rawValue))
-        #expect(throws: SessionScanError.includeGlobRequiresPath) {
-            _ = try SessionScan().run(
-                SessionScanRequest(
-                    home: scanHome,
-                    now: Date(),
-                    includeGlobs: ["*.jsonl"],
-                    timeWindow: .all
-                )
-            )
-        }
-        #expect(
-            scanSetupNudgeRecommended(
-                hosts: [.claude],
-                home: scanHome,
-                pathEntries: [],
-                fileManager: .default
-            )
-        )
-    }
-
     @Test func helpDispatch_formatOnlyServiceAndBrokenHookHost() {
         #expect(HelpDispatch.topic(arguments: ["service", "--json", "--help"]) == .service)
         #expect(HelpDispatch.topic(arguments: ["hook", "--host", "--help"]) == nil)

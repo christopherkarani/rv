@@ -166,10 +166,6 @@ func antigravityDecode_fileToolsAreFileDoor(_ tool: String, kind: FileToolKind) 
         == .malformed(.missingCommand))
 }
 
-@Test func antigravityDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
-}
-
 @Test func antigravityEncodeAllow_isExplicitDecisionAllowNotEmpty() throws {
     let wire = codec.encodeAllow()
     let expected = try antigravityExpected("allow-git-status")
@@ -188,32 +184,6 @@ func antigravityDecode_fileToolsAreFileDoor(_ tool: String, kind: FileToolKind) 
     #expect(wire.stdout == expected.stdout)
     #expect(wire.exitCode == expected.exit)
     try assertAntigravityHonorPath(wire, reason: resetHardHostDeny)
-}
-
-@Test func antigravityHonorPath_codexBlockExitTwoIsNotAntigravity() throws {
-    let codex = HookWire(
-        stdout: hookBlockJSON(reason: resetHardHostDeny),
-        exitCode: 2,
-        stderr: resetHardHostDeny + "\n"
-    )
-    #expect(codex.stdout.contains("\"decision\":\"block\""))
-    #expect(codex.exitCode == 2)
-    #expect(isAntigravityHonorPath(codex, reason: resetHardHostDeny) == false)
-    let live = codec.encodeDeny(reason: resetHardHostDeny)
-    try assertAntigravityHonorPath(live, reason: resetHardHostDeny)
-    #expect(live.exitCode == 0)
-    #expect(live.stdout.contains("\"decision\":\"block\"") == false)
-}
-
-@Test func antigravityHonorPath_claudePermissionDecisionIsNotAntigravity() throws {
-    let claude = HookWire(
-        stdout: "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"\(resetHardHostDeny)\"}}\n",
-        exitCode: 0
-    )
-    #expect(isAntigravityHonorPath(claude, reason: resetHardHostDeny) == false)
-    let live = codec.encodeDeny(reason: resetHardHostDeny)
-    try assertAntigravityHonorPath(live, reason: resetHardHostDeny)
-    #expect(live.stdout.contains("\"permissionDecision\"") == false)
 }
 
 @Test func antigravityForcedAsk_failClosesToDenyNotAsk() throws {

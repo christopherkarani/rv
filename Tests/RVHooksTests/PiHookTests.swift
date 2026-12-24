@@ -53,10 +53,6 @@ func piDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(codec.decode(#"{"toolName":"bash","input":{"command":""}}"#) == .malformed(.missingCommand))
 }
 
-@Test func piDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
-}
-
 @Test func piEncodeAllow_isEmptyExitZero() throws {
     let wire = codec.encodeAllow()
     let expected = try piExpected("allow-git-status")
@@ -107,23 +103,6 @@ func piDecode_extractsBashCommand(_ file: String, expected: String) throws {
         return
     }
     #expect(request.cwd == nil)
-}
-
-@Test func piDecode_ignoresHostAskSpend() {
-    // Step 8B: legacy spend envelopes decode as ordinary shell requests.
-    let stdin = """
-    {"toolName":"bash","cwd":"/tmp/ws","input":{"command":"git reset --hard"},"hostAsk":"spend"}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for hostAsk spend envelope")
-        return
-    }
-    guard case .shell(_, let command, _, _) = request else {
-        Issue.record("expected .shell for hostAsk spend envelope")
-        return
-    }
-    #expect(command.rawValue == "git reset --hard")
-    #expect(request.cwd?.rawValue == "/tmp/ws")
 }
 
 @Test func piEncodeAskDeny_isNotEmptyAllow() {

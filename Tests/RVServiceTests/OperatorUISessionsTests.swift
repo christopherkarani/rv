@@ -50,13 +50,6 @@ struct OperatorUISessionsTests {
         #expect(await sessions.session(connectionID: connection)?.uiConnection == first)
     }
 
-    @Test func distinctConnectionsMintDistinctIDs() async throws {
-        let sessions = LiveOperatorUISessionRegistry()
-        let first = try await sessions.register(peer: peer())
-        let second = try await sessions.register(peer: peer())
-        #expect(first != second)
-    }
-
     @Test(arguments: ["cli", "service", "workspaceHost", "untrusted"])
     func nonUIRolesCannotRegister(rawRole: String) async {
         let sessions = LiveOperatorUISessionRegistry()

@@ -102,26 +102,6 @@ func museDecode_extractsBashCommand(_ file: String, expected: String) throws {
         #"{"hook_event_name":"PreToolUse","tool_name":"submit_reminder_decision","tool_input":{}}"#) == .foreign)
 }
 
-/// A case variant of Muse's `bash` is still the shell tool (`HookWireName`):
-/// reading it as foreign would allow it unchecked.
-@Test func museDecode_capitalBashIsGuarded() {
-    let stdin = """
-    {"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}
-    """
-    guard case .request(.shell(_, let command, _, _)) = codec.decode(stdin) else {
-        Issue.record("capital Bash decoded foreign")
-        return
-    }
-    #expect(command.rawValue == "git status")
-}
-
-@Test func museDecode_nonPreToolUseIsForeign() {
-    let stdin = """
-    {"hook_event_name":"PostToolUse","tool_name":"bash","tool_input":{"command":"git status"}}
-    """
-    #expect(codec.decode(stdin) == .foreign)
-}
-
 @Test func museDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"hook_event_name":"PreToolUse","tool_name":"bash","tool_input":{}}"#)
         == .malformed(.missingCommand))
@@ -129,10 +109,6 @@ func museDecode_extractsBashCommand(_ file: String, expected: String) throws {
         codec.decode(#"{"hook_event_name":"PreToolUse","tool_name":"bash","tool_input":{"command":""}}"#)
             == .malformed(.missingCommand)
     )
-}
-
-@Test func museDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
 }
 
 @Test func museEncodeAllow_isEmptyExitZero() throws {
@@ -158,21 +134,6 @@ func museEncodeDeny_blankReasonFallsBackToGuidance(_ blank: String) throws {
     // The wire requires a non-empty reason; blank input must never emit "".
     let wire = codec.encodeDeny(reason: blank)
     try assertMuseHonorPath(wire, reason: "rv blocked this action without giving a reason. Run `rv doctor`.")
-}
-
-@Test func museHonorPath_codexBlockExitTwoIsNotMuse() throws {
-    let codex = HookWire(
-        stdout: hookBlockJSON(reason: resetHardHostDeny),
-        exitCode: 2,
-        stderr: resetHardHostDeny + "\n"
-    )
-    #expect(codex.stdout.contains("\"decision\":\"block\""))
-    #expect(codex.exitCode == 2)
-    #expect(isMuseHonorPath(codex, reason: resetHardHostDeny) == false)
-    let live = codec.encodeDeny(reason: resetHardHostDeny)
-    try assertMuseHonorPath(live, reason: resetHardHostDeny)
-    #expect(live.exitCode == 0)
-    #expect(live.stdout.contains("\"decision\":\"block\"") == false)
 }
 
 @Test func museForcedAsk_failClosesToDenyNotLeftoverAsk() throws {

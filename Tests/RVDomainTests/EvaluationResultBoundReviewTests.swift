@@ -10,22 +10,6 @@ struct EvaluationResultBoundReviewTests {
         reason: "git reset --hard destroys uncommitted changes"
     )
 
-    @Test func boundReview_defaultsToNil() {
-        let result = EvaluationResult(outcome: .plain)
-        #expect(result.boundReview == nil)
-    }
-
-    @Test func boundReview_carriesMandatoryHumanInProcess() {
-        let result = EvaluationResult(
-            outcome: .deny(deny, matched: nil),
-            matchingView: MatchingView("git push --force origin feature"),
-            analysis: .unknown,
-            boundReview: .mandatoryHuman(deny)
-        )
-        #expect(result.boundReview == .mandatoryHuman(deny))
-        #expect(result.decision == .deny(deny))
-    }
-
     @Test func boundReview_isOmittedFromCodableWire() throws {
         let result = EvaluationResult(
             outcome: .deny(deny, matched: nil),

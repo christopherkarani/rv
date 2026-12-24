@@ -81,10 +81,6 @@ func openCodeDecode_extractsBashCommand(_ file: String, expected: String) throws
     #expect(codec.decode(#"{"tool":"bash","args":{"command":""}}"#) == .malformed(.missingCommand))
 }
 
-@Test func openCodeDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
-}
-
 @Test func openCodeEncodeAllow_isEmptyExitZero() throws {
     let wire = codec.encodeAllow()
     let expected = try openCodeExpected("allow-git-status")

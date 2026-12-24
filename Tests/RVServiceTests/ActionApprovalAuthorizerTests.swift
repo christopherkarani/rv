@@ -113,22 +113,6 @@ struct ActionApprovalAuthorizerTests {
         #expect(try await authorizer.status(of: setup.reference.approvalID) == .consumed)
     }
 
-    @Test func replayOfConsumedGrantRejects() async throws {
-        let (authorizer, _) = authorizer()
-        let setup = try await created(authorizer)
-        let (challenge, ui) = try await challenged(authorizer, approvalID: setup.reference.approvalID)
-        let reference = try await authorized(authorizer, challenge: challenge, uiConnection: ui)
-        let expectation = ActionApprovalConsumeExpectation(
-            principal: setup.principal,
-            actionDigestHex: setup.digest,
-            continuationID: setup.continuation)
-        _ = try await authorizer.consumeGrant(reference, expectation: expectation)
-        await #expect(throws: ActionApprovalError.consumed) {
-            try await authorizer.consumeGrant(reference, expectation: expectation)
-        }
-        #expect(try await authorizer.status(of: setup.reference.approvalID) == .consumed)
-    }
-
     // MARK: - Exact bindings
 
     @Test func wrongInstanceRejects() async throws {

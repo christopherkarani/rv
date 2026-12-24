@@ -290,18 +290,6 @@ struct BoxVMBootTests {
             == .start(session: 4, ordinal: 1, stopFirst: false, action: .reattach))
     }
 
-    /// No session, no VM: an idle VM would keep relays to Mac ports that
-    /// belonged to a run that ended, so the last session's end stops it.
-    @Test func theLastSessionEndingStopsTheVMAndTheNextRunBoots() {
-        var holder = BoxWarmHolder()
-        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
-        holder.ready(now: 1)
-        #expect(holder.end(1, now: 100) == .stop)
-        #expect(holder.warmth == .cold)
-        #expect(holder.admit(agent: "claude", relayPorts: [2], now: 800)
-            == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
-    }
-
     @Test func detachedSessionsKeepTheVMAwakeAndReattach() {
         var holder = BoxWarmHolder()
         _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)

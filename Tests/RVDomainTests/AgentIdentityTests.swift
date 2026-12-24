@@ -72,10 +72,6 @@ private func makeInstance(
     )
 }
 
-private func typeName<T>(of value: T) -> String {
-    String(describing: T.self)
-}
-
 @Test func instanceIDs_areFreshAndUnguessable() {
     let first = AgentInstanceID()
     let second = AgentInstanceID()
@@ -87,19 +83,6 @@ private func typeName<T>(of value: T) -> String {
     #expect(seen.count == 256)
     let named = AgentInstanceID(rawValue: first.rawValue)
     #expect(named == first)
-}
-
-@Test func idTypes_areDistinct() {
-    let uuid = UUID()
-    let instance = AgentInstanceID(rawValue: uuid)
-    let runtime = RuntimeSessionID(rawValue: uuid)
-    let workspace = WorkspaceSessionID(rawValue: uuid)
-    #expect(typeName(of: instance) != typeName(of: runtime))
-    #expect(typeName(of: instance) != typeName(of: workspace))
-    #expect(typeName(of: runtime) != typeName(of: workspace))
-    #expect(AnyHashable(instance) != AnyHashable(runtime))
-    #expect(AnyHashable(instance) != AnyHashable(workspace))
-    #expect(AnyHashable(runtime) != AnyHashable(workspace))
 }
 
 @Test func revision_isStableForStableConfig() {

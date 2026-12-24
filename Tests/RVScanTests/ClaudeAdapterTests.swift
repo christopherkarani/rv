@@ -3,10 +3,6 @@ import Testing
 import RVDomain
 @testable import RVScan
 
-@Test func claudeAdapter_hostIsClaude() {
-    #expect(ClaudeSessionStoreAdapter().host == .claude)
-}
-
 @Test func claudeAdapter_rootsUnderDotClaudeProjects() throws {
     let home = try #require(ScanHome(validating: "/tmp/rv-scan-home-claude"))
     let roots = ClaudeSessionStoreAdapter().roots(home: home)

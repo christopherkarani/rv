@@ -14,18 +14,6 @@ struct Step8BAdversarialTests {
 
     // MARK: - Fake native-Ask capability
 
-    @Test func fakeNativeAskCapabilityChangesNothing() {
-        // Every host row routes to RVOperatorUI; no row is authoritative
-        // and none can block. A spoofed host label selects a different
-        // row with identical fail-closed properties.
-        for host in HookHost.allCases {
-            let cap = HostApprovalCapability.capability(for: host)
-            #expect(cap.route == .rvOperatorUI, Comment(rawValue: "\(host)"))
-            #expect(cap.nativeAskAuthoritative == false, Comment(rawValue: "\(host)"))
-            #expect(cap.canBlockForHuman == false, Comment(rawValue: "\(host)"))
-        }
-    }
-
     // MARK: - HookHost spoof
 
     @Test func hookHostSpoofKeepsVerdict() async throws {

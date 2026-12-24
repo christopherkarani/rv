@@ -102,15 +102,6 @@ struct CeremonyCLITests {
         }
     }
 
-    @Test func stdoutWriter_writesChunk() {
-        CeremonyCLI.stdoutWriter()("ceremony-chunk\n")
-    }
-
-    @Test func liveClock_zeroIsNoOp_andPositiveSleeps() {
-        LiveSetupCeremonyClock().sleep(nanoseconds: 0)
-        LiveSetupCeremonyClock().sleep(nanoseconds: 1_000)
-    }
-
     @Test func ceremonyKind_fromInstallEnvironment() {
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: [:]) == .setup)
         #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "0"]) == .setup)

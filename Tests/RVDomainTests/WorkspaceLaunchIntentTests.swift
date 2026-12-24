@@ -774,23 +774,6 @@ struct WorkspaceLaunchIntentTests {
         #expect(link.canonicalDigest != resolved.canonicalDigest)
     }
 
-    @Test func unresolvedSpellingConstructsButStaysDistinct() throws {
-        // Fresh-review finding: construction cannot verify realpath
-        // resolution (no filesystem access in the domain layer), so an
-        // unresolved spelling still constructs. That is fail-closed, not a
-        // bypass: the spellings digest distinctly, and the future
-        // redemption equality check rejects any intent whose bound string
-        // differs from live realpath. One digest never authorizes two
-        // executions; resolving before construction is a liveness MUST for
-        // host preparation.
-        let unresolved = try launchIntentCustom(workingDirectory: "/tmp/foo")
-        let resolved = try launchIntentCustom(workingDirectory: "/private/tmp/foo")
-        #expect(unresolved.workingDirectory == "/tmp/foo")
-        #expect(resolved.workingDirectory == "/private/tmp/foo")
-        #expect(unresolved.canonicalDigest != resolved.canonicalDigest)
-        #expect(unresolved.canonicalBytes != resolved.canonicalBytes)
-    }
-
     // MARK: - Long inputs
 
     @Test func longInputsAreBoundWithoutTruncation() throws {

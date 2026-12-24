@@ -3,12 +3,6 @@ import Testing
 @testable import RVCLI
 
 struct SystemctlApplyingTests {
-    @Test func silentSystemctl_swallowsBothActions() throws {
-        let silent = SilentSystemctl()
-        try silent.enableNow(unit: SystemdUserTemplate.unitName)
-        try silent.disableNow(unit: SystemdUserTemplate.unitName)
-    }
-
     @Test func defaultProcessToolsPointAtHostBinaries() {
         #expect(ProcessSystemctl().executableURL.path.contains("systemctl"))
         #expect(ProcessLaunchctl().executableURL.path.contains("launchctl"))

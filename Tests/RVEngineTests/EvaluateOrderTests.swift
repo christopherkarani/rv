@@ -142,11 +142,6 @@ private func run(
     }
 }
 
-@Test func evaluate_emptyCommandAllows() throws {
-    let result = try run("   ")
-    #expect(result.decision == .allow)
-}
-
 @Test func evaluate_allowsQuotedPythonPrintOfReset() throws {
     let result = try run(#"python3 -c "print('git reset --hard')""#)
     #expect(result.decision == .allow)

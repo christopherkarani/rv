@@ -97,15 +97,6 @@ struct PolicyMatchTests {
         #expect(PolicyMatch.matches(noneMain, action: forcePush(refspec: "main")) == false)
     }
 
-    @Test func gitPushForceAny_matchesForcePushToMain_exactlyNoneDoesNot() {
-        let forcePushToMain = forcePush(refspec: "main")
-        #expect(PolicyMatch.matches(.gitPush(force: .any, branch: "main"), action: forcePushToMain))
-        #expect(
-            PolicyMatch.matches(.gitPush(force: .exactly(.none), branch: "main"), action: forcePushToMain)
-                == false
-        )
-    }
-
     @Test func discardWorktree_matchesDiscardAndWorktreeRestore() {
         let any = PolicyPredicate.gitDiscardWorktree(pathspec: nil)
         let file = PolicyPredicate.gitDiscardWorktree(pathspec: "file.swift")

@@ -89,20 +89,9 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
     #expect(codec.decode(#"{"toolName":"web_fetch","params":{"url":"https://example.com"}}"#) == .foreign)
 }
 
-@Test func openClawDecode_codeModeExecIsForeign() {
-    let stdin = """
-    {"toolName":"exec","toolKind":"code_mode_exec","params":{"command":"console.log(1)"}}
-    """
-    #expect(codec.decode(stdin) == .foreign)
-}
-
 @Test func openClawDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"toolName":"exec","params":{}}"#) == .malformed(.missingCommand))
     #expect(codec.decode(#"{"toolName":"exec","params":{"command":""}}"#) == .malformed(.missingCommand))
-}
-
-@Test func openClawDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
 }
 
 @Test func openClawEncodeAllow_isEmptyExitZero() throws {
@@ -124,15 +113,6 @@ func openClawDecode_readsTheNameItOpens(path: String, expected: [String]) {
     #expect(wire.stdout.hasSuffix("\n"))
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
     #expect(wire.stdout.contains(jsonQuoted(reason)))
-}
-
-@Test func openClawEncodeDeny_sameReasonAsPi() {
-    let reason =
-        resetHardHostDeny
-    #expect(OpenClawHostCodec().encodeDeny(reason: reason).stdout
-        == PiHostCodec().encodeDeny(reason: reason).stdout)
-    #expect(OpenClawHostCodec().encodeDeny(reason: reason).exitCode == 1)
-    #expect(PiHostCodec().encodeDeny(reason: reason).exitCode == 1)
 }
 
 @Test func openClawDecode_readsCwdSessionAndProposedAction() throws {

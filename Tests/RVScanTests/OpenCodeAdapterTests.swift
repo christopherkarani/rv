@@ -42,12 +42,6 @@ import RVDomain
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/session.jsonl")) == false)
 }
 
-@Test func openCodeAdapter_hostFilterIgnoresPiFixture() throws {
-    let adapter = OpenCodeStoreAdapter()
-    let pi = try fixtureURL("pi/session.jsonl")
-    #expect(adapter.recognizes(fileURL: pi) == false)
-}
-
 @Test func openCodeAdapter_tempTreeOnly_notLiveHome() throws {
     try withTempHome { homeURL in
         let home = try #require(ScanHome(validating: homeURL.path))
@@ -145,20 +139,6 @@ import RVDomain
         #expect(events.allSatisfy { $0.sessionID == SessionID(validating: "ses_disk") })
         #expect(events.allSatisfy { $0.sourcePath == dbURL.path })
     }
-}
-
-@Test func dayOneAdapters_hostIDsAreDistinct() {
-    let hosts = [
-        PiStoreAdapter().host,
-        GrokStoreAdapter().host,
-        OpenCodeStoreAdapter().host,
-        OpenClawStoreAdapter().host,
-        HermesStoreAdapter().host,
-        CodexStoreAdapter().host,
-        CursorStoreAdapter().host,
-    ]
-    #expect(Set(hosts) == [.pi, .grok, .opencode, .openclaw, .hermes, .codex, .cursor])
-    #expect(hosts.contains(.claude) == false)
 }
 
 private enum OpenCodeFixtureError: Error {

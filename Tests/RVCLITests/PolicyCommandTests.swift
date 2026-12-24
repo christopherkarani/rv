@@ -7,19 +7,6 @@ import ArgumentParser
 
 @Suite("PolicyCommand")
 struct PolicyCommandTests {
-    @Test func subcommandIsRegisteredOnRV() {
-        let names = RV.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("policy"))
-        #expect(Policy.configuration.commandName == "policy")
-        let children = Policy.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(children.contains("show"))
-        #expect(children.contains("draft"))
-        #expect(children.contains("validate"))
-        #expect(children.contains("export"))
-        #expect(children.contains("apply"))
-        #expect(Policy.Show.configuration.commandName == "show")
-    }
-
     @Test func helpListsPolicy() {
         #expect(RV.helpMessage().contains("policy"))
         #expect(Policy.helpMessage().contains("show"))

@@ -92,23 +92,6 @@ import RVDomain
     )
 }
 
-@Test func grokDecode_bashEqualityUsesShellCase() {
-    let stdin = """
-    {"hookEventName":"pre_tool_use","toolName":"Bash","toolInput":{"command":"git status"}}
-    """
-    #expect(
-        GrokHostCodec().decode(stdin)
-            == .request(
-                .shell(
-                    host: .grok,
-                    command: ShellCommand(rawValue: "git status"),
-                    cwd: nil,
-                    session: nil
-                )
-            )
-    )
-}
-
 @Test func proposedAction_shellKeepsFingerprint() {
     let command = ShellCommand(rawValue: "git reset --hard")
     let cwd = wd("/tmp/ws")

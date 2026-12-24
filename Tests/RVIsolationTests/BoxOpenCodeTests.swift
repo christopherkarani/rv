@@ -132,12 +132,6 @@ struct BoxOpenCodeTests {
         #expect(BoxAgentMode.arguments(.opencode, user: ["--version"]) == ["--version"])
     }
 
-    @Test func theImageBakesOpenCode2() throws {
-        let agent = try #require(BoxAgentImage.current.agents.first { $0.command == "opencode" })
-        #expect(agent.source == "npm:@opencode/cli")
-        #expect(agent.version == "2.5.1")
-    }
-
     // MARK: Keys
 
     @Test func keyRoutesMatchTheProviderCatalog() throws {

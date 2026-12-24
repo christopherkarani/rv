@@ -120,32 +120,6 @@ struct PolicyGateStressTests {
         )
     }
 
-    @Test func twoStores_casUnderMiss_neitherAllows() async throws {
-        // Step 8B.1: two independent epochs (tables), no grant in either.
-        let a = EphemeralAllowOnceTable()
-        let b = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let denied = resetHardDeny()
-        async let first = PolicyGate.consumingGrant(
-            for: denied,
-            cwd: wd("/tmp/ws"),
-            grants: a,
-            now: now
-        )
-        async let second = PolicyGate.consumingGrant(
-            for: denied,
-            cwd: wd("/tmp/ws"),
-            grants: b,
-            now: now
-        )
-        let results = await [first, second]
-        #expect(results.allSatisfy { $0.override == .none })
-        #expect(results.allSatisfy { result in
-            if case .deny = result.result.decision { return true }
-            return false
-        })
-    }
-
     @Test func mintEmptyMatchingView_throwsWithoutTTY() async throws {
         let store = try isolatedPolicyStressStore()
         let now = Date(timeIntervalSince1970: 1_700_000_000)

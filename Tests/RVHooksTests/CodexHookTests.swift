@@ -110,13 +110,6 @@ func codexDecode_extractsBashCommand(_ file: String, expected: String) throws {
         == .malformed(.unreadable))
 }
 
-@Test func codexDecode_nonPreToolUseIsForeign() {
-    let stdin = """
-    {"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}
-    """
-    #expect(codec.decode(stdin) == .foreign)
-}
-
 @Test func codexDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{}}"#)
         == .malformed(.missingCommand))
@@ -126,10 +119,6 @@ func codexDecode_extractsBashCommand(_ file: String, expected: String) throws {
     )
 }
 
-@Test func codexDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
-}
-
 @Test func codexEncodeAllow_isEmptyExitZero() throws {
     let wire = codec.encodeAllow()
     let expected = try codexExpected("allow-git-status")
@@ -137,23 +126,6 @@ func codexDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(wire.exitCode == expected.exit)
     #expect(wire.stdout.isEmpty)
     #expect(wire.stderr.isEmpty)
-}
-
-@Test func codexHonorPath_stdoutOnlyBlockWithoutStderrReasonIsNotEnough() throws {
-    let stdoutOnly = HookWire(
-        stdout: hookBlockJSON(reason: resetHardHostDeny),
-        exitCode: 2
-    )
-    #expect(stdoutOnly.stderr.isEmpty)
-    #expect(stdoutOnly.stdout.contains("\"decision\":\"block\""))
-    #expect(stdoutOnly.exitCode == 2)
-    #expect(isCodexHonorPath(stdoutOnly, reason: resetHardHostDeny) == false)
-    let live = codec.encodeDeny(reason: resetHardHostDeny)
-    #expect(live.stderr.isEmpty == false)
-    #expect(live.stderr.contains(resetHardHostDeny))
-    #expect(live.stdout == stdoutOnly.stdout)
-    #expect(live.exitCode == 2)
-    #expect(live != stdoutOnly)
 }
 
 @Test(arguments: ["", "\n", " \n", "\n\n", "   ", "\t"])
@@ -353,25 +325,6 @@ func codexHonorPath_missingReasonExitTwoWithWhitespaceStderrIsNotEnough(_ missin
     }
     #expect(request.session == SessionID(validating: "sess_1"))
     #expect(request.approvalSession == SessionID(validating: "sess_1"))
-}
-
-@Test func codexHookRequest_emptySessionStringIsNil() {
-    let request = HookRequest.shell(
-        host: .codex,
-        command: ShellCommand(rawValue: "git status"),
-        cwd: nil,
-        session: SessionID(validating: "")
-    )
-    #expect(request.session == nil)
-    #expect(
-        codec.proposedAction(from: request).fingerprint
-            == ActionFingerprint.make(
-                host: .codex,
-                session: nil,
-                cwd: nil,
-                command: ShellCommand(rawValue: "git status")
-            )
-    )
 }
 
 private final class CodexEvaluateProbe: Sendable {

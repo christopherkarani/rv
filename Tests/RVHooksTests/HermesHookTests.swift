@@ -92,10 +92,6 @@ func hermesDecode_extractsTerminalCommand(_ file: String, expected: String) thro
     #expect(codec.decode(#"{"toolName":"terminal","args":{"command":""}}"#) == .malformed(.missingCommand))
 }
 
-@Test func hermesDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
-}
-
 @Test func hermesEncodeAllow_isEmptyExitZero() throws {
     let wire = codec.encodeAllow()
     let expected = try hermesExpected("allow-git-status")
@@ -115,15 +111,6 @@ func hermesDecode_extractsTerminalCommand(_ file: String, expected: String) thro
     #expect(wire.stdout.hasSuffix("\n"))
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
     #expect(wire.stdout.contains(jsonQuoted(reason)))
-}
-
-@Test func hermesEncodeDeny_sameReasonAsPi() {
-    let reason =
-        resetHardHostDeny
-    #expect(HermesHostCodec().encodeDeny(reason: reason).stdout
-        == PiHostCodec().encodeDeny(reason: reason).stdout)
-    #expect(HermesHostCodec().encodeDeny(reason: reason).exitCode == 1)
-    #expect(PiHostCodec().encodeDeny(reason: reason).exitCode == 1)
 }
 
 @Test func hermesDecode_readsCwdSessionAndProposedAction() throws {

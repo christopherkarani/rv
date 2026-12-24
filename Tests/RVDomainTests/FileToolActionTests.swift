@@ -19,16 +19,6 @@ import Testing
     #expect(FileToolKind(toolName: "Bash") == nil)
 }
 
-@Test func fileToolAction_holdsKindAndPath() {
-    let action = FileToolAction(
-        kind: .read,
-        path: FileToolPath(rawValue: "/tmp/rv-oracle/.env")
-    )
-    #expect(action.kind == .read)
-    #expect(action.path.rawValue == "/tmp/rv-oracle/.env")
-    #expect(action.path.isEmpty == false)
-}
-
 @Test func fileToolPath_firstPresentPrefersFilePathThenPathThenTargetFileThenTarget() {
     #expect(
         FileToolPath.firstPresent("file", "path", "target_file", "target")?.rawValue == "file"

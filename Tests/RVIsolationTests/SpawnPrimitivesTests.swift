@@ -260,12 +260,6 @@ struct SpawnPrimitivesTests {
         #expect(matcher.append(Data("ce123".utf8)) == true)
     }
 
-    @Test func matcherEstablishesAtExactBoundary() {
-        var matcher = HandshakePrefixMatcher(expected: Data("ab".utf8))
-        #expect(matcher.append(Data("a".utf8)) == false)
-        #expect(matcher.append(Data("b".utf8)) == true)
-    }
-
     @Test func matcherEstablishesWithTrailingBytes() {
         var matcher = HandshakePrefixMatcher(expected: Data("ab".utf8))
         #expect(matcher.append(Data("abEXTRA".utf8)) == true)

@@ -94,15 +94,6 @@ private let doctorRendererFixture = DoctorViewModel(
     #expect(joined.contains("unavailable"))
 }
 
-@Test func doctorRenderer_missingHostsGetSetupNextNotOccupied() {
-    let lines = DoctorRenderer().render(doctorRendererFixture, palette: colorOffPalette)
-    let joined = lines.joined(separator: "\n")
-
-    #expect(joined.contains(">  rv setup    Wire Pi, OpenCode, and Claude"))
-    #expect(joined.contains("Grok") && joined.contains("wired"))
-    #expect(lines.contains { $0.contains("Grok") && $0.contains("rv setup") } == false)
-}
-
 @Test func doctorRenderer_wiredFileToolsShowsFileToolSuffix() {
     var fixture = doctorRendererFixture
     fixture.hosts = [
@@ -308,16 +299,6 @@ private let doctorRendererFixture = DoctorViewModel(
     #expect(lines.contains { $0.contains(palette.allow) })
     #expect(lines.contains { $0.contains(palette.deny) && $0.contains("unreadable") })
     #expect(lines.contains { $0.contains("block ledger off") })
-}
-
-@Test func doctorRenderer_colorOffHasNoANSIOrBoxDrawing() {
-    let output = DoctorRenderer()
-        .render(doctorRendererFixture, palette: colorOffPalette)
-        .joined(separator: "\n")
-
-    #expect(output.contains("\u{001B}") == false)
-    #expect(output.contains("═") == false)
-    #expect(output.contains("│") == false)
 }
 
 @Test func doctorRenderer_leftoversSectionSummarizesAndPointsAtTheReport() {

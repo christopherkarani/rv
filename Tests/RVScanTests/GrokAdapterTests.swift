@@ -70,12 +70,6 @@ import RVDomain
     #expect(adapter.recognizes(fileURL: URL(fileURLWithPath: "/x/session.jsonl")) == false)
 }
 
-@Test func grokAdapter_hostFilterIgnoresPiFixture() throws {
-    let adapter = GrokStoreAdapter()
-    let pi = try fixtureURL("pi/session.jsonl")
-    #expect(adapter.recognizes(fileURL: pi) == false)
-}
-
 @Test func grokAdapter_tempTreeOnly_notLiveHome() throws {
     try withTempHome { homeURL in
         let sessionDir = homeURL

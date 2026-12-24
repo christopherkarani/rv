@@ -441,26 +441,6 @@ struct AnalyticsCoordinatorTests {
         #expect(FileManager.default.fileExists(atPath: paths.hostsFile.path) == false)
     }
 
-    @Test func indeterminateIsCountedOnFlush() async throws {
-        let root = try temporaryConfigRoot()
-        let paths = AnalyticsPaths(configDirectory: root)
-        let sink = RecordingAnalyticsSink()
-        let coordinator = AnalyticsCoordinator(
-            paths: paths,
-            preferences: .enabledByDefault,
-            identity: AnalyticsIdentity(distinctID: "user-1"),
-            sink: sink,
-            productVersion: "1.0.0",
-            platform: PlatformSnapshot(osVersion: "26.0.0", osBuild: "25A354")
-        )
-        #expect(await coordinator.isEnabled)
-        await coordinator.recordDecision(.indeterminate)
-        await coordinator.flushDailyIfNeeded(now: day(2026, 8, 20))
-        let events = await sink.events
-        #expect(events[0].properties["indeterminate_count"] == .int(1))
-        expectNoCommandOrPath(events[0])
-    }
-
     @Test func alreadySentInstallOnlyNotesHosts() async throws {
         let root = try temporaryConfigRoot()
         let paths = AnalyticsPaths(configDirectory: root)

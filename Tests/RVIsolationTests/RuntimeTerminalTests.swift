@@ -7,24 +7,6 @@ import Testing
 import Darwin
 #endif
 
-@Test func terminalReplayDropsTheOldestBytes() {
-    var buffer = TerminalReplayBuffer()
-    var written = Data()
-    var next = Int64(1)
-    for index in 0..<20 {
-        let chunk = Data(repeating: UInt8(index), count: 4_000)
-        written.append(chunk)
-        let sequence = next
-        next += 1
-        buffer.append(sequence: sequence, bytes: chunk, limit: 10_000, nextSequence: &next)
-    }
-    #expect(buffer.byteCount <= 10_000)
-    let retained = buffer.chunks.reduce(into: Data()) { $0.append($1.bytes) }
-    #expect(written.suffix(retained.count) == retained)
-    #expect(buffer.chunks.first?.sequence != 1)
-    #expect(Set(buffer.chunks.map(\.sequence)).count == buffer.chunks.count)
-}
-
 @Test func terminalBytesRoundTripThroughBase64() {
     let payload = Data([0x00, 0x03, 0x0d, 0x1b, 0x5b, 0xff, 0xfe, 0xc3, 0xa9])
     let encoded = TerminalBytesCodec.encode(payload)

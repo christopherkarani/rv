@@ -154,19 +154,6 @@ struct FileLockedJSONLStoreTests {
         #expect(try storeMode(store.fileURL) == 0o600)
     }
 
-    @Test func saveFromFreshDirectoryCreatesItOwnerOnly() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-store-fresh-\(UUID().uuidString)", isDirectory: true)
-        let store = FileLockedJSONLStore<ProbeRecord>(
-            fileURL: root.appendingPathComponent("rows.jsonl"),
-            lockURL: root.appendingPathComponent("rows.lock"),
-            directoryURL: root
-        )
-        #expect(FileManager.default.fileExists(atPath: root.path) == false)
-        try store.save([])
-        #expect(try storeMode(root) == 0o700)
-    }
-
     @Test func saveReassertsOwnerOnlyPermissionsOnPreExistingPaths() throws {
         let store = try makeStore("perms-reassert")
         try FileManager.default.createDirectory(

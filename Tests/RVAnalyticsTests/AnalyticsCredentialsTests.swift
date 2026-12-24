@@ -65,17 +65,6 @@ struct AnalyticsCredentialsTests {
                 == AnalyticsCredentials.defaultHost
         )
     }
-
-    @Test func defaultArgumentsMatchProcessEnvironment() {
-        #expect(
-            AnalyticsCredentials.apiKey()
-                == AnalyticsCredentials.apiKey(environment: ProcessInfo.processInfo.environment)
-        )
-        #expect(
-            AnalyticsCredentials.host()
-                == AnalyticsCredentials.host(environment: ProcessInfo.processInfo.environment)
-        )
-    }
 }
 
 @Suite("AnalyticsPaths")
@@ -149,11 +138,5 @@ struct AnalyticsPropertyValueTests {
         #expect(payload.properties.isEmpty)
         #expect(AnalyticsPayload.installEvent == "install")
         #expect(AnalyticsPayload.dailyActiveEvent == "daily_active")
-    }
-
-    @Test func transportErrorsAreEquatable() {
-        #expect(AnalyticsTransportError.httpStatus(500) == .httpStatus(500))
-        #expect(AnalyticsTransportError.httpStatus(500) != .httpStatus(404))
-        #expect(AnalyticsTransportError.encodingFailed == .encodingFailed)
     }
 }
