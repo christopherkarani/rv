@@ -258,6 +258,33 @@ public struct PolicyWorkspace: Sendable {
         }
     }
 
+    /// What `resetMachineLog` would start the machine history over from.
+    public struct MachineLogReset: Sendable, Equatable {
+        public let condition: MachineLogCondition
+        /// `policy.toml` as it loads now; it becomes r1.
+        public let document: PolicyDocument
+    }
+
+    /// Read-only. Throws `invalidFile` when `policy.toml` does not load.
+    public func previewMachineLogReset() throws -> MachineLogReset {
+        let store = try machineStoreForLog()
+        return MachineLogReset(
+            condition: try store.machineLogCondition(), document: try store.loadMachineDocument())
+    }
+
+    /// Starts the machine revision log over at r1 from the document
+    /// `preview` showed. Refuses `headChanged`, with nothing written, when
+    /// the document or the log moved since.
+    public func resetMachineLog(_ preview: MachineLogReset, by authority: borrowing ChangeAuthority) throws {
+        try machineStoreForLog()
+            .reinitializeMachineLog(sealing: PolicyRevisionIdentity.hash(preview.document), by: authority)
+    }
+
+    private func machineStoreForLog() throws(PolicyWorkspaceError) -> TypedRuleStore {
+        guard let directory = machineDirectory else { throw .missingLayer(.machine) }
+        return TypedRuleStore(baseDirectory: directory)
+    }
+
     /// Rollback re-submits an earlier revision's document as a new head.
     /// The log is append-only: earlier lines are never rewritten. Restores
     /// that drop a live deny or ask, relax a surviving predicate's verdict,

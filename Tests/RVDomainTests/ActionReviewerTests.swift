@@ -135,36 +135,24 @@ struct ActionReviewerTests {
         #expect(bound.decision != .allow)
     }
 
-    @Test func lowConfidenceAllow_doesNotAuthorize() async throws {
-        let reviewer = StubActionReviewer(
-            providerID: ReviewerProviderID(rawValue: "stub.low-confidence"),
-            result: .success(
-                ActionReviewerFixtures.review(
-                    decision: .allow,
-                    confidence: .low,
-                    rationaleCategory: .allow
-                )
-            )
+    @Test func lowConfidenceAllow_doesNotAuthorize() {
+        let review = ActionReviewerFixtures.review(
+            decision: .allow,
+            confidence: .low,
+            rationaleCategory: .allow
         )
-        let review = try await reviewer.review(request)
         let bound = ReviewBind.apply(hardDecision: eligible, review: .success(review))
         #expect(bound == .mandatoryHuman(ActionReviewerFixtures.fallbackDeny))
         #expect(bound.decision != .allow)
     }
 
-    @Test func conflictingRationale_doesNotAuthorize() async throws {
-        let reviewer = StubActionReviewer(
-            providerID: ReviewerProviderID(rawValue: "stub.conflict"),
-            result: .success(
-                ActionReviewerFixtures.review(
-                    decision: .allow,
-                    confidence: .high,
-                    rationaleCategory: .deny,
-                    rationale: "looks destructive"
-                )
-            )
+    @Test func conflictingRationale_doesNotAuthorize() {
+        let review = ActionReviewerFixtures.review(
+            decision: .allow,
+            confidence: .high,
+            rationaleCategory: .deny,
+            rationale: "looks destructive"
         )
-        let review = try await reviewer.review(request)
         let bound = ReviewBind.apply(hardDecision: eligible, review: .success(review))
         #expect(bound == .mandatoryHuman(ActionReviewerFixtures.fallbackDeny))
         #expect(bound.decision != .allow)
@@ -181,18 +169,12 @@ struct ActionReviewerTests {
         #expect(bound.decision != .allow)
     }
 
-    @Test func hardDeny_isNotLiftedByStubAllow() async throws {
-        let reviewer = StubActionReviewer(
-            providerID: ReviewerProviderID(rawValue: "stub.allow"),
-            result: .success(
-                ActionReviewerFixtures.review(
-                    decision: .allow,
-                    confidence: .high,
-                    rationaleCategory: .allow
-                )
-            )
+    @Test func hardDeny_isNotLiftedByStubAllow() {
+        let review = ActionReviewerFixtures.review(
+            decision: .allow,
+            confidence: .high,
+            rationaleCategory: .allow
         )
-        let review = try await reviewer.review(request)
         let bound = ReviewBind.apply(
             hardDecision: .hardDeny(ActionReviewerFixtures.hardDeny),
             review: .success(review)
@@ -201,61 +183,22 @@ struct ActionReviewerTests {
         #expect(bound.decision == .deny(ActionReviewerFixtures.hardDeny))
     }
 
-    @Test func mandatoryHuman_isNotLiftedByStubAllow() async throws {
+    @Test func mandatoryHuman_isNotLiftedByStubAllow() {
         let ask = Deny(
             ruleID: RuleID(pack: PackID(unchecked: "core.git"), pattern: "force-push"),
             reason: "Shared-branch mutation needs a human."
         )
-        let reviewer = StubActionReviewer(
-            providerID: ReviewerProviderID(rawValue: "stub.allow"),
-            result: .success(
-                ActionReviewerFixtures.review(
-                    decision: .allow,
-                    confidence: .high,
-                    rationaleCategory: .allow
-                )
-            )
+        let review = ActionReviewerFixtures.review(
+            decision: .allow,
+            confidence: .high,
+            rationaleCategory: .allow
         )
-        let review = try await reviewer.review(request)
         let bound = ReviewBind.apply(
             hardDecision: .mandatoryHuman(ask),
             review: .success(review)
         )
         #expect(bound == .mandatoryHuman(ask))
         #expect(bound.decision == .deny(ask))
-    }
-
-    @Test func swappingStubReviewers_usesDomainBindOnly() async throws {
-        let allowStub = StubActionReviewer(
-            providerID: ReviewerProviderID(rawValue: "stub.allow"),
-            result: .success(
-                ActionReviewerFixtures.review(
-                    decision: .allow,
-                    confidence: .high,
-                    rationaleCategory: .allow
-                )
-            )
-        )
-        let denyStub = StubActionReviewer(
-            providerID: ReviewerProviderID(rawValue: "stub.deny"),
-            result: .success(
-                ActionReviewerFixtures.review(
-                    decision: .deny,
-                    confidence: .high,
-                    rationaleCategory: .deny
-                )
-            )
-        )
-        let reviewers: [any ActionReviewer] = [allowStub, denyStub]
-        var bounds: [BoundReview] = []
-        for reviewer in reviewers {
-            let review = try await reviewer.review(request)
-            bounds.append(ReviewBind.apply(hardDecision: eligible, review: .success(review)))
-        }
-        #expect(allowStub.providerID != denyStub.providerID)
-        #expect(bounds.count == 2)
-        #expect(bounds[0] == .allow)
-        #expect(bounds[1] == .deny(ActionReviewerFixtures.fallbackDeny))
     }
 
     @Test func qualifiedAllow_appliesOnlyWhenReviewEligible() {
@@ -441,9 +384,6 @@ struct ActionReviewerTests {
     }
 
     @Test func reviewTypes_roundTripCodable() throws {
-        let provider = ReviewerProviderID(rawValue: "stub.codec")
-        #expect(try JSONDecoder().decode(ReviewerProviderID.self, from: JSONEncoder().encode(provider)) == provider)
-
         let review = ActionReview.make(
             decision: .abstain,
             risk: .critical,

@@ -21,9 +21,6 @@ public struct RoutedEvaluation: Sendable, Equatable {
 
 public struct ServiceClient: Sendable {
     let transport: (any ServiceTransport)?
-    /// `events` long polls go here: a connection of their own, so a parked
-    /// poll never shares a lock or a connection with owner actions.
-    let eventsTransport: (any ServiceTransport)?
     private let door: GatedEvaluate
     private let store: AllowOnceStore
     private let home: HomeDirectory?
@@ -94,7 +91,6 @@ public struct ServiceClient: Sendable {
         clock: @escaping @Sendable () -> Date
     ) {
         self.transport = resolvedTransport
-        self.eventsTransport = resolvedTransport?.longPollChannel()
         if let session {
             self.door = GatedEvaluate(session)
         } else {
@@ -115,7 +111,6 @@ public struct ServiceClient: Sendable {
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.transport = transport
-        self.eventsTransport = transport?.longPollChannel()
         self.door = GatedEvaluate(lazySession: lazySession)
         self.store = Self.resolveStore(store: nil, allowOnceDirectory: allowOnceDirectory, home: home)
         self.home = home
@@ -218,12 +213,6 @@ public struct ServiceClient: Sendable {
         case service(IPCError)
     }
 
-    /// `undecodableIsServiceError`: an rvd that cannot decode the request
-    /// (one that predates its method) answers `decodeFailed`, or
-    /// `handshakeRequired` before a hello, under a fresh id, since it never
-    /// read the request's. With this set those answers throw `.service`
-    /// instead of `.identityMismatch`, so the caller can act on them.
-    ///
     /// rvd's Unix socket runs nothing before a hello unless the request
     /// carries its own version. It then answers this request with
     /// `handshakeRequired`, so `send` says hello and asks once more. XPC says
@@ -233,8 +222,7 @@ public struct ServiceClient: Sendable {
         _ call: C,
         using transport: any ServiceTransport,
         timeoutMs: Int? = nil,
-        hookConsult: Bool = false,
-        undecodableIsServiceError: Bool = false
+        hookConsult: Bool = false
     ) async throws -> C.Reply {
         let request = IPCRequest(method: call.method)
         let body = try IPCJSON.encode(request)
@@ -251,7 +239,7 @@ public struct ServiceClient: Sendable {
             return try IPCJSON.decode(IPCResponse.self, from: data)
         }
         var response = try await ask()
-        if undecodableIsServiceError == false, response.id == request.id,
+        if response.id == request.id,
            case .error(.protocolSkew(.handshakeRequired)) = response.result, request.method.isHookEvaluate == false
         {
             let version = ProtocolVersion.serviceSemver
@@ -263,12 +251,6 @@ public struct ServiceClient: Sendable {
                 throw IPCCallError.service(.protocolSkew(.handshakeRequired))
             }
             response = try await ask()
-        }
-        if undecodableIsServiceError, response.protocolName == request.protocolName,
-           case .error(let error) = response.result,
-           error == .decodeFailed || error == .protocolSkew(.handshakeRequired)
-        {
-            throw IPCCallError.service(error)
         }
         guard response.id == request.id, response.protocolName == request.protocolName else {
             throw IPCCallError.identityMismatch

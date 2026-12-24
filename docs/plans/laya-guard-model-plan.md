@@ -94,13 +94,12 @@ silent token drift = silently wrong probabilities.
 - Floors exist: `HardPolicyDecision` zones `hardAllow` / `hardDeny` /
   `mandatoryHuman` / `reviewEligible(fallback:)`. The Laya judge runs in
   `reviewEligible` and in the review-floor cases below.
-- The current model adds zero live protection:
-  [FoundationModelsActionReviewer.swift](../../Sources/RVPolicy/FoundationModelsActionReviewer.swift)
-  is shadow-only via `ShadowReviewRunner`, referenced only inside `RVPolicy`,
+- The Apple FM reviewer added zero live protection: it was shadow-only,
   categorical (`allow/deny/abstain` + `RiskLevel` + self-reported
   confidence), macOS 26+ only, 3 s timeout, no probabilities. Under this
   plan Apple FM leaves the judge seat entirely; it keeps only generation
-  jobs (English policy compilation).
+  jobs (English policy compilation). The reviewer and its shadow runner
+  were deleted on 24 Dec 2026, because nothing ran them.
 - `rvd` is the warm home: `Sources/RVService/CoreWarmup.swift` already
   pre-compiles packs at daemon start; model load joins that path.
   Owner-authenticated IPC replaces laya-guard's unauthenticated

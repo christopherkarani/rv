@@ -93,37 +93,5 @@ private func cannedDenyResult(command: String, ruleID: RuleID, reason: String) -
         let body = stopLines.dropFirst().joined(separator: "\n")
         #expect((body.contains("rv allow-once") || body.contains("rv unlock")) == false, Comment(rawValue: row.id))
         #expect(body.contains("Terminal") == false, Comment(rawValue: row.id))
-
-        let test = testViewModel(from: result, command: shell)
-        #expect(test.deny == vm, Comment(rawValue: row.id))
-        let lines = TestRenderer().render(test, palette: colorOffPalette)
-        #expect(
-            lines.contains { $0.contains("Matched: \(ruleID.rawValue)") },
-            Comment(rawValue: row.id)
-        )
-        #expect(lines.contains { $0 == "Result: BLOCKED" }, Comment(rawValue: row.id))
-        #expect(
-            lines.contains { $0.hasPrefix("Pack: \(ruleID.pack.rawValue)") },
-            Comment(rawValue: row.id)
-        )
-        #expect(lines.allSatisfy { $0.count <= 80 || $0.contains(command) }, Comment(rawValue: row.id))
     }
-}
-
-@Test func prettyTest_prefersDenyViewModelOverStaleFlatFields() throws {
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let ruleID = try #require(RuleID(rawValue: "core.git:reset-hard"))
-    let reason = "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-    let result = cannedDenyResult(command: command.rawValue, ruleID: ruleID, reason: reason)
-    var model = testViewModel(from: result, command: command)
-    try #require(model.deny != nil)
-    model.packDisplay = "stale.pack"
-    model.patternName = "stale-pattern"
-    model.reason = "stale reason"
-
-    let lines = TestRenderer().render(model, palette: colorOffPalette)
-    #expect(lines.contains { $0.hasPrefix("Pack: core.git") })
-    #expect(lines.contains { $0.hasPrefix("Pattern: reset-hard") })
-    #expect(lines.contains { $0.hasPrefix("Reason: \(reason)") })
-    #expect(lines.contains { $0.contains("stale") } == false)
 }

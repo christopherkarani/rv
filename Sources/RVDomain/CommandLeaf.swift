@@ -57,6 +57,7 @@ public enum CommandLeaf: String, CaseIterable, Sendable {
     case policyCeilingShow = "policy ceiling show"
     case policyCeilingSet = "policy ceiling set"
     case policyStatus = "policy status"
+    case policyResetLog = "policy reset-log"
     case ruleAdd = "rule add"
     case ruleKeep = "rule keep"
     case ruleUndo = "rule undo"
@@ -214,10 +215,10 @@ public enum CommandLeaf: String, CaseIterable, Sendable {
              // Pick where the audit trail goes, or take rv off.
              .connectLink, .uninstall:
             .loosens
-        case .box, .term, .review, .tune, .packsDisable, .protect, .policyDraft, .policyRollback, .setup,
-             .`init`, .upgrade, .allowlistAdd, .allowlistAddCommand, .safety, .hostMode, .hooks, .pause, .observe,
-             .auto, .usage, .auditForward, .secretsImport, .loginConnect, .loginLogout, .mcpAdd, .mcpFix, .mcpRemove,
-             .mcpSetup, .mcpOnboard, .mcpConnect:
+        case .box, .term, .review, .tune, .packsDisable, .protect, .policyDraft, .policyRollback,
+             .policyResetLog, .setup, .`init`, .upgrade, .allowlistAdd, .allowlistAddCommand, .safety, .hostMode, .hooks,
+             .pause, .observe, .auto, .usage, .auditForward, .secretsImport, .loginConnect, .loginLogout, .mcpAdd, .mcpFix,
+             .mcpRemove, .mcpSetup, .mcpOnboard, .mcpConnect:
             .depends
         }
     }
