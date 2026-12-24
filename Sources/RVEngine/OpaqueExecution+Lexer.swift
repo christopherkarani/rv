@@ -166,11 +166,10 @@ enum ShellLexer {
             }
         }
 
+        /// The length of a line continuation here. A backslash before CRLF
+        /// is none: it quotes the CR, and the newline ends the command.
         private func continuation() -> Int? {
-            guard s[index] == "\\", let next = peek(1) else { return nil }
-            if next == "\n" { return 2 }
-            if next == "\r", peek(2) == "\n" { return 3 }
-            return nil
+            s[index] == "\\" && peek(1) == "\n" ? 2 : nil
         }
 
         private func text(from start: Int) -> String {
