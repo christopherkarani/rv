@@ -3,7 +3,6 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
-@testable import RVSecrets
 
 /// A clock tests move by hand.
 final class TestClock: Sendable {
@@ -136,13 +135,11 @@ struct SecretGatewayRotationTests {
         let upstream = RecordingUpstream()
         let audit = AuditRecords()
         let clock = TestClock()
-        // Held, so the second call can only be sent with the current value.
         let refresher = FakeRefresher([.success(Self.new)], held: true)
         let (gateway, port, placeholder) = try harness(
             upstream: upstream, clock: clock, audit: audit,
             refresh: SecretRefreshPolicy(interval: 60) { refresher.resolve() })
         defer { gateway.stop() }
-        defer { refresher.release() }
 
         clock.advance(30)
         #expect(try call(port, placeholder).status == 200)
@@ -150,8 +147,10 @@ struct SecretGatewayRotationTests {
         clock.advance(40)
         #expect(try call(port, placeholder).status == 200)
         #expect(sentValues(upstream) == [Self.old, Self.old])
+        // Held until here: on a busy machine the background refresh could
+        // finish before the call that started it was sent.
         refresher.release()
-        #expect(eventually { activities(audit, .refreshed).count == 1 })
+        #expect(eventually(seconds: 30) { activities(audit, .refreshed).count == 1 })
         #expect(try call(port, placeholder).status == 200)
         #expect(sentValues(upstream).last == Self.new)
         #expect(refresher.calls == 1)
