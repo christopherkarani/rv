@@ -598,6 +598,9 @@ struct ParseFilesystemWritersTests {
         expectWriterParsed(parseTar(["fC", "x.tar", ".git", "-x"]), "overwrite", paths: [".git"])
         // Old-style letters take the words after them in turn.
         expectWriterParsed(parseTar(["xfC", "x.tar", "/etc"]), "overwrite", paths: ["/etc"])
+        // `-G` takes no value, so `f` and `C` keep theirs.
+        expectWriterParsed(parseTar(["xGfC", "x.tar", "/etc"]), "overwrite", paths: [".", "/etc"])
+        expectWriterParsed(parseTar(["-xG", "-C", ".git", "-f", "x.tar"]), "overwrite", paths: [".", ".git"])
         expectWriterParsed(parseTar(["xCf", "/etc", "x.tar"]), "overwrite", paths: ["/etc"])
         expectWriterParsed(parseTar(["cbf", "20", "/tmp/x.tar", "m"]), "overwrite", paths: ["/tmp/x.tar"])
     }

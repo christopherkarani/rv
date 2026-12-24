@@ -23,6 +23,7 @@ struct LeanStopsTests {
             "unlink src/old.swift",
             "truncate -s 0 src/log.txt",
             "tar cf old.tar src/old --remove-files",
+            "tar -czf old.tgz --exclude .git src/old --remove-files",
             "touch /tmp/rv-lean-out",
             "mkdir -p /tmp/rv-lean-dir",
             "cp notes.txt /tmp/rv-lean-notes.txt",

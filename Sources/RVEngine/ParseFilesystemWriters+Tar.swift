@@ -15,8 +15,8 @@ import RVDomain
 /// `.delete`, each in the `-C` folder before it, with the archive after them.
 /// `-P` extract, exec-flags (`-I`, `--to-command`, `--info-script`,
 /// `--new-volume-script`, `--rsh-command`, `exec=...` checkpoint actions),
-/// and the `-g`/`-G` snapshot file fail closed or collect as documented below.
-/// `--volno-file`/`--index-file` sidecars collect; bare `--incremental`
+/// and the `-g` snapshot file fail closed or collect as documented below.
+/// `--volno-file`/`--index-file` sidecars collect; `-G`/`--incremental`
 /// reads the working directory. Longs resolve unique prefixes (both tars
 /// abbreviate). Unknown shorts are SKIPPED (not failed) while every
 /// value-taking short consumes: member operands never feed a destination,
@@ -42,7 +42,7 @@ func tarRemovedMembers(_ argv: Argv) -> [String] {
 /// name. A command it would refuse counts.
 func tarChangesNamedFiles(_ args: [String]) -> Bool {
     guard let scan = tarScan(args) else { return true }
-    return scan.mode == "x" || scan.removesMembers || scan.unboundedExec
+    return scan.mode == "x" || scan.removesMembers
 }
 
 private func tarScan(_ args: [String]) -> TarScan? {
@@ -156,7 +156,7 @@ private func tarBundle(
     return true
 }
 
-private let tarValueLetters: Set<Character> = ["f", "C", "b", "g", "G", "H", "L", "V", "K", "N", "T", "X"]
+private let tarValueLetters: Set<Character> = ["f", "C", "b", "g", "H", "L", "V", "K", "N", "T", "X"]
 
 /// One dashed cluster or old-style bundle. False only when the tool errors.
 /// Unknown shorts skip (member operands never feed a destination), but every
@@ -194,6 +194,9 @@ private func tarCluster(
             continue
         case "P":
             scan.absoluteNames = true
+        case "G":
+            // `--incremental`, which takes no value.
+            scan.snapshotFiles.append(".")
         case "I", "F":
             scan.unboundedExec = true
             // The program/script value is an ignored member-word; only the
@@ -215,7 +218,7 @@ private func tarRecordValue(_ letter: Character, value: String, scan: inout TarS
         scan.archive = value
     case "C":
         scan.changeDirectory(to: value)
-    case "g", "G":
+    case "g":
         scan.snapshotFiles.append(value)
     case "I", "F":
         scan.unboundedExec = true
@@ -322,12 +325,23 @@ private func tarLong(
         }
     case "help", "version":
         return nil
+    case _ where tarPlainValueLongs.contains(name):
+        // A value that is no place: left as a word it would read as a member.
+        if attached == nil { _ = nextWord() }
     default:
         break
     }
     args.formIndex(after: &index)
     return true
 }
+
+/// Longs that need a value in GNU tar, attached or as the next word, and
+/// whose value names nothing tar writes or deletes. Spelled out in full only:
+/// a shortened one is left unread, so its value counts as a member.
+private let tarPlainValueLongs: Set<String> = [
+    "exclude", "exclude-from", "exclude-tag", "format", "group", "label", "mode", "mtime", "owner",
+    "strip-components", "transform", "xform",
+]
 
 /// Resolves a tar long against the handled universe (exact first, then the
 /// unique prefix), matching getopt_long abbreviation on both GNU and BSD
