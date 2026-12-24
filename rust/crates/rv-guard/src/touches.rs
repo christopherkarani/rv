@@ -240,6 +240,8 @@ pub(crate) struct Landing {
     pub(crate) real: PathBuf,
     /// The word was a pattern for all there is in this folder: `build/*`.
     pub(crate) sweeps: bool,
+    /// What a link at the end points to is changed, not the link.
+    pub(crate) follows: bool,
 }
 
 /// Every place a touch lands on; `None` when rv cannot tell.
@@ -275,10 +277,11 @@ pub(crate) fn landings(
             named: named.join(name),
             real: real.join(name),
             sweeps: false,
+            follows: true,
         };
         return Some(touch.names.iter().map(inside).collect());
     }
-    Some(vec![Landing { named, real, sweeps }])
+    Some(vec![Landing { named, real, sweeps, follows }])
 }
 
 /// Whether a file name pattern matches every name, or nearly: `*`, `.*`,

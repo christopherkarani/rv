@@ -103,9 +103,12 @@ fn search(
             continue;
         }
         let line = data::without_data(run);
+        let short = data::without_texts(run);
         let part = Text::new(&line);
+        let core = short.as_deref().map(Text::new);
         for pack in on() {
-            for rule in pack.search(&part, Scope::Command)? {
+            let core = core.as_ref().filter(|_| pack.id.starts_with("core."));
+            for rule in pack.search(core.unwrap_or(&part), Scope::Command)? {
                 let one = Found::pack(pack, rule, &line);
                 // Code may have raised this very rule for this very command.
                 let known = found.iter().skip(by_code).any(|other| other.hit.rule == one.hit.rule);
@@ -116,7 +119,7 @@ fn search(
         }
         // Text that goes into a pipe is no longer just printed.
         let feeds = reading.runs.get(at + 1).is_some_and(|next| next.joint == Joint::Pipe);
-        texts.add(run, &if feeds { run.line() } else { line });
+        texts.add(run, &if feeds { run.line() } else { short.unwrap_or(line) });
     }
     // Text that did not parse is also looked at as it was written. A rule
     // that a piece of it met already has its answer from there.

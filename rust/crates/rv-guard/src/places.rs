@@ -7,7 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use rv_core::ToolCall;
-use rv_shell::{Run, START, TEMP, TOP};
+use rv_shell::{Run, START, TEMP, TOP, Word};
 
 use crate::Around;
 
@@ -40,6 +40,45 @@ fn from_known(text: &str, call: &ToolCall, around: &Around) -> Option<PathBuf> {
         .or_else(|| below(START, call.cwd.as_deref()))
         .or_else(|| below(TOP, around.project.as_deref()))
         .or_else(|| below(TEMP, Some(Path::new("/tmp"))))
+}
+
+/// What a word may come to when rv does not know all of it, such as
+/// `packages/$p/dist`: `$p` read as some name, and as nothing at all. `None`
+/// when it starts with something unknown.
+pub(crate) fn readings(word: &Word) -> Option<Vec<Word>> {
+    if word.exact {
+        return Some(vec![word.clone()]);
+    }
+    let known = ["$HOME", START, TOP, TEMP].into_iter().find(|known| {
+        word.text.strip_prefix(known).is_some_and(|rest| rest.starts_with(['/', '$']))
+    });
+    let (start, rest) = word.text.split_at(known.map_or(0, str::len));
+    if known.is_none() && rest.starts_with(['$', '`', '~']) {
+        return None;
+    }
+    let with = |name: &str| Word::plain(&format!("{start}{}", unknown_as(rest, name)));
+    Some(vec![with("…"), with("")])
+}
+
+/// The text with every `$NAME`, `${…}`, `$(…)` and `$…` replaced.
+fn unknown_as(text: &str, name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('$') {
+        out.push_str(before);
+        out.push_str(name);
+        let end = match after.chars().next() {
+            Some('{') => after.find('}').map_or(after.len(), |at| at + 1),
+            Some('(') => after.rfind(')').map_or(after.len(), |at| at + 1),
+            Some(c) if c.is_alphanumeric() || c == '_' => {
+                after.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(after.len())
+            }
+            Some(c) => c.len_utf8(),
+            None => 0,
+        };
+        rest = after.get(end..).unwrap_or("");
+    }
+    out + rest
 }
 
 /// Where the agent's own file tool points.
@@ -131,6 +170,19 @@ mod tests {
         assert!(is_in(folder, folder));
         assert!(!is_in(Path::new("/Users/ann/.rv2-old/config.json"), folder));
         assert!(!is_in(Path::new("/Users/ann"), folder));
+    }
+
+    #[test]
+    fn a_word_that_is_known_in_part() {
+        let read = |text: &str| {
+            let word = Word { exact: false, ..Word::plain(text) };
+            readings(&word).map(|words| words.into_iter().map(|w| w.text).collect::<Vec<_>>())
+        };
+        assert_eq!(read("a/$p/b"), Some(vec!["a/…/b".to_owned(), "a//b".to_owned()]));
+        assert_eq!(read("a-${x:-y}.log"), Some(vec!["a-….log".to_owned(), "a-.log".to_owned()]));
+        assert_eq!(read("$HOME/$x"), Some(vec!["$HOME/…".to_owned(), "$HOME/".to_owned()]));
+        assert_eq!(read("$p/a"), None);
+        assert_eq!(read("$(…)"), None);
     }
 
     #[test]

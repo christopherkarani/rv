@@ -45,7 +45,9 @@ fn is_download(run: &Run) -> bool {
 
 /// `sh`, `bash -s -- x`, `python3 -`: no script, and no program text.
 fn reads_program_from_input(run: &Run) -> bool {
-    if !RUNS_ITS_INPUT.contains(&run.program()) || run.code.is_some() {
+    // `bash -n` only checks the spelling.
+    let checks = run.program().ends_with("sh") && run.args().iter().any(|w| w.text == "-n");
+    if !RUNS_ITS_INPUT.contains(&run.program()) || run.code.is_some() || checks {
         return false;
     }
     let gives_program = |text: &str| {

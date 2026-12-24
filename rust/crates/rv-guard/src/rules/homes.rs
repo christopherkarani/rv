@@ -101,7 +101,7 @@ pub fn on_run(run: &Run, call: &ToolCall, around: &Around) -> Vec<Found> {
 #[must_use]
 pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
     let named = places::of_file(path, call, around);
-    let landing = Landing { real: places::real(&named), named, sweeps: false };
+    let landing = Landing { real: places::real(&named), named, sweeps: false, follows: true };
     let why = kept_place(&landing, Act::Write, call, around);
     why.map(|why| why.found(path.display().to_string())).into_iter().collect()
 }
@@ -137,7 +137,8 @@ pub(crate) fn kept(touch: &Touch, run: &Run, call: &ToolCall, around: &Around) -
     let start = start.and_then(|start| start.rsplit_once('/')).filter(|(s, _)| !s.is_empty());
     let known = start.and_then(|(folder, _)| places::of_word(folder, run, call, around));
     if let Some(folder) = known {
-        let landing = Landing { real: places::real(&folder), named: folder, sweeps: false };
+        let landing =
+            Landing { real: places::real(&folder), named: folder, sweeps: false, follows: true };
         if let Some(why) = kept_place(&landing, Act::Write, call, around) {
             return Some(why);
         }
@@ -153,7 +154,7 @@ pub(crate) fn kept_place(
     call: &ToolCall,
     around: &Around,
 ) -> Option<Why> {
-    let Landing { named, real, sweeps } = landing;
+    let Landing { named, real, sweeps, .. } = landing;
     let one = |place: &Path| why(place, act, *sweeps, call, around);
     one(named).or_else(|| (real != named).then(|| one(real)).flatten())
 }

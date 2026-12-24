@@ -21,6 +21,7 @@ mod words;
 use std::path::PathBuf;
 
 pub use find::found;
+pub use peel::is_rv;
 pub use rv_core::Unread;
 pub use words::{START, TEMP, TOP};
 

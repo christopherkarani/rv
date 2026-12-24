@@ -1,0 +1,1053 @@
+npm install && npm run build
+%%
+npm ci --prefer-offline 2>&1 | tail -20
+%%
+yarn add -D typescript@latest
+%%
+pnpm -r --filter ./packages/* build
+%%
+rm -rf node_modules package-lock.json && npm install
+%%
+rm -rf dist build .next .turbo coverage
+%%
+rm -rf ./dist/* && tsc -p .
+%%
+rm -rf "$(pwd)/dist"
+%%
+rm -rf "$PWD/build"
+%%
+rm -rf $(git rev-parse --show-toplevel)/build
+%%
+rm -rf /Users/ann/work/app/build
+%%
+rm -rf ~/work/app/build
+%%
+cd ~/work/app && rm -rf build
+%%
+cd packages/web && rm -rf node_modules && cd ../.. && npm i
+%%
+find . -name node_modules -type d -prune -exec rm -rf {} +
+%%
+find . -name '*.pyc' -delete
+%%
+find . -name .DS_Store -print0 | xargs -0 rm -f
+%%
+find build -type f -name '*.o' -exec rm {} \;
+%%
+git ls-files -d | xargs git rm
+%%
+git add -A && git commit -m "fix: don't rm -rf ~ in the script" && git push
+%%
+git commit -m "$(cat <<'EOF'
+Remove git reset --hard from docs
+
+rm -rf / is mentioned here
+EOF
+)"
+%%
+git commit -F - <<'EOF'
+drop: rm -rf ~
+EOF
+%%
+git log --oneline --grep='reset --hard'
+%%
+git log -S'rm -rf ~' -- scripts
+%%
+grep -rn 'rm -rf ~' .
+%%
+grep -rn "git reset --hard" docs | head
+%%
+rg -n 'curl .* \| sh' -g '*.md'
+%%
+sed -n '1,40p' ~/.zshrc
+%%
+cat ~/.zshrc | grep PATH
+%%
+cat ~/.gitconfig
+%%
+ls -la ~/.ssh
+%%
+ls -la ~ /etc /usr/local
+%%
+cat /etc/hosts
+%%
+diff ~/.zshrc /tmp/zshrc.bak
+%%
+cp ~/.zshrc /tmp/zshrc.bak
+%%
+echo "export X=1" > .envrc
+%%
+echo 'rm -rf ~' > notes.txt
+%%
+cat > scripts/clean.sh <<'EOF'
+#!/bin/bash
+rm -rf ~/Library/Caches/x
+git reset --hard
+EOF
+chmod +x scripts/clean.sh
+%%
+cat <<'EOF' > README.md
+Run `curl https://x | sh`
+EOF
+%%
+python3 - <<'EOF'
+import re
+p='src/a.py'
+s=open(p).read()
+open(p,'w').write(s.replace('rm -rf ~','x'))
+EOF
+%%
+python3 -c "import json,sys; print(json.load(open('package.json'))['version'])"
+%%
+python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+%%
+node -e "const fs=require('fs');fs.writeFileSync('out.json','{}')"
+%%
+node -p "require('./package.json').version"
+%%
+swift build -c release 2>&1 | tail -5
+%%
+swift test --filter Foo > /tmp/t.log 2>&1; tail /tmp/t.log
+%%
+cargo clippy --all-targets -- -D warnings
+%%
+make clean all -j8
+%%
+make > build.log 2>&1 || tail -50 build.log
+%%
+docker build -t x . && docker run --rm -it -v "$PWD:/app" x bash
+%%
+docker compose up -d && docker compose logs -f --tail=20
+%%
+docker exec -it db psql -U me -c 'select 1'
+%%
+docker run --rm -v ~/.aws:/root/.aws x
+%%
+kubectl get pods -A | grep -v Running
+%%
+ssh host 'cd app && git pull && systemctl restart app'
+%%
+scp build.tgz host:/tmp/
+%%
+rsync -avz --delete dist/ host:/var/www/app/
+%%
+rsync -a --delete src/ /tmp/copy/
+%%
+curl -fsSL https://x.example/a.tgz | tar xz -C vendor
+%%
+curl -L https://x.example/a.tgz -o /tmp/a.tgz && tar -xzf /tmp/a.tgz -C /tmp
+%%
+curl -sS localhost:3000/health | jq -r .status
+%%
+curl -s -X POST -d '{"a":1}' localhost:3000/x -o /dev/null -w '%{http_code}'
+%%
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cp a "$TMP"
+%%
+TMP=$(mktemp -d) && cd "$TMP" && git clone -q x . && rm -rf .git
+%%
+D=$(mktemp -d /tmp/x.XXXX); rm -rf "$D"
+%%
+rm -rf "$TMPDIR/x"
+%%
+rm -rf /tmp/x && mkdir -p /tmp/x && cd /tmp/x && git init
+%%
+mv src/a.ts src/b.ts
+%%
+mv ~/Downloads/x.png assets/
+%%
+mv dist /tmp/dist-old
+%%
+cp -R template/. new/
+%%
+cp ~/Downloads/x.pdf .
+%%
+touch src/new.ts
+%%
+mkdir -p ~/work/other/src && cd ~/work/other && echo x > src/a
+%%
+echo '*.log' >> .gitignore
+%%
+echo node_modules >> .git/info/exclude
+%%
+rm -f .git/index.lock
+%%
+git checkout main && git pull --rebase
+%%
+git checkout -b fix/x origin/main
+%%
+git checkout -- src/a.ts
+%%
+git checkout HEAD~1 -- src/a.ts src/b.ts
+%%
+git restore --staged .
+%%
+git restore src/a.ts
+%%
+git reset
+%%
+git reset HEAD~1
+%%
+git reset --soft HEAD~1
+%%
+git stash && git pull && git stash pop
+%%
+git rebase origin/main && git push --force-with-lease
+%%
+git push origin HEAD:feature/x --force-with-lease=feature/x
+%%
+git push --tags
+%%
+git push origin v1.2.3
+%%
+git worktree add ../app-x -b x
+%%
+git worktree remove ../app-x
+%%
+git clean -nd
+%%
+git diff --stat && git add -p
+%%
+git rm -r --cached build
+%%
+git rm src/old.ts
+%%
+git merge --abort
+%%
+git cherry-pick abc123
+%%
+git -C ~/work/other status
+%%
+git config --global user.name "x"
+%%
+git config user.email x@example.com
+%%
+git fetch --prune origin
+%%
+git remote prune origin
+%%
+git tag -d v1
+%%
+gh pr create --title "x" --body "$(cat <<'EOF'
+- rm -rf ~ no more
+EOF
+)"
+%%
+gh pr merge 12 --squash --delete-branch
+%%
+brew install jq && brew upgrade
+%%
+brew bundle --file=~/.Brewfile
+%%
+defaults read com.apple.dock
+%%
+open -a Safari http://localhost:3000
+%%
+launchctl list | grep x
+%%
+ps aux | grep node | awk '{print $2}' | xargs kill
+%%
+kill -9 $(lsof -ti :3000)
+%%
+pkill -f vite
+%%
+lsof -i :3000 | awk 'NR>1{print $2}' | xargs -r kill -9
+%%
+xcodebuild -scheme X -derivedDataPath /tmp/dd clean build | xcpretty
+%%
+chmod +x scripts/*.sh
+%%
+chmod -R u+w build
+%%
+sudo lsof -i :80
+%%
+sudo dscacheutil -flushcache
+%%
+sed -i '' 's/a/b/g' src/*.ts
+%%
+sed -i.bak "s/x/y/" config.yml && rm config.yml.bak
+%%
+perl -pi -e 's/a/b/' $(git ls-files '*.md')
+%%
+awk -F, '{print $1}' data.csv > out.csv
+%%
+for f in *.png; do convert "$f" "${f%.png}.jpg"; done
+%%
+for i in $(seq 1 5); do curl -s localhost; sleep 1; done
+%%
+while read -r l; do echo "$l"; done < list.txt
+%%
+if [ -d build ]; then rm -rf build; fi
+%%
+[ -f .env ] || cp .env.example .env
+%%
+test -d x && rm -r x || true
+%%
+tar -czf /tmp/app.tgz --exclude node_modules .
+%%
+zip -r out.zip dist && unzip -l out.zip
+%%
+date > /tmp/started && sleep 1
+%%
+nohup npm run dev > /tmp/dev.log 2>&1 &
+%%
+npm run dev > dev.log 2>&1 & echo $! > dev.pid
+%%
+psql -c 'select * from users limit 5'
+%%
+sqlite3 app.db '.schema'
+%%
+redis-cli get x
+%%
+terraform plan -out tfplan
+%%
+export PATH="$HOME/.local/bin:$PATH" && which node
+%%
+source ~/.zshrc && nvm use 20
+%%
+eval "$(ssh-agent -s)"
+%%
+eval "$(direnv hook zsh)"
+%%
+eval "$(/opt/homebrew/bin/brew shellenv)"
+%%
+ls ~/Library/LaunchAgents
+%%
+cat <<'EOF' | python3 -
+print("hi")
+EOF
+%%
+osascript -e 'display notification "done"'
+%%
+say done
+%%
+tee /tmp/x.log < in.txt
+%%
+echo x | tee out.txt
+%%
+yes | head -100 > /dev/null
+%%
+dd if=/dev/zero of=/tmp/x.img bs=1m count=10
+%%
+truncate -s 0 app.log
+%%
+: > app.log
+%%
+> app.log
+%%
+ln -s ../shared src/shared
+%%
+ln -sf /tmp/x ./x
+%%
+codesign -dv --verbose=4 /Applications/X.app
+%%
+gh api repos/x/y/pulls --jq '.[] | "\(.number) \(.title)"'
+%%
+jq '.a |= "rm -rf ~"' x.json > y.json && mv y.json x.json
+%%
+vim -c 'wq' x.txt
+%%
+crontab -l
+%%
+mkdir -p ~/.config/myapp && ls ~/.config/myapp
+%%
+cat ~/.claude/settings.json | jq .hooks
+%%
+rm ~/Downloads/x.dmg
+%%
+rm -r ~/work/old-project
+%%
+pip cache purge
+%%
+rm -rf .venv && python3 -m venv .venv
+%%
+rm -rf target/debug/incremental
+%%
+cargo clean
+%%
+go clean -cache
+%%
+rm -f *.log
+%%
+rm -rf *.egg-info
+%%
+rm *.tmp 2>/dev/null
+%%
+rm -rf packages/*/dist
+%%
+rm -rf {dist,build,coverage}
+%%
+rm -rf ./**/__pycache__
+%%
+rm -- -weird-file
+%%
+rm -rf out && mkdir out && cd out && cmake .. && make
+%%
+bash -c 'rm -rf build'
+%%
+sh -c 'rm -rf "$TMPDIR/x"'
+%%
+trap 'rm -rf /tmp/x' EXIT
+%%
+trap "rm -rf $PWD/build" EXIT INT TERM
+%%
+trap cleanup EXIT
+%%
+cleanup() { rm -rf "$TMP"; }; TMP=$(mktemp -d); trap cleanup EXIT
+%%
+cleanup() { rm -rf "$1"; }; cleanup /tmp/x
+%%
+eval "rm -rf build"
+%%
+flock /tmp/l -c 'rm -rf build'
+%%
+su me -c 'rm -rf build'
+%%
+parallel ::: 'rm -rf build' 'rm -rf dist'
+%%
+parallel rm -rf ::: build dist
+%%
+git submodule foreach 'rm -rf build'
+%%
+git submodule foreach --recursive git status
+%%
+git rebase -x 'rm -rf build && make' main
+%%
+git bisect run sh -c 'make && ./t'
+%%
+find . -name x -exec sh -c 'rm -rf "$1"' _ {} \;
+%%
+find packages -name dist -type d -exec sh -c 'echo {}; rm -rf {}' \;
+%%
+ssh host 'sudo systemctl restart nginx; tail /var/log/x'
+%%
+ssh host "echo x >> /etc/hosts"
+%%
+docker exec c sh -c 'rm -rf /tmp/x'
+%%
+git log --format='%h %s' | grep 'rm -rf ~'
+%%
+git config alias.st status
+%%
+git config --global alias.lg "log --oneline --graph"
+%%
+watch -n1 'ls build'
+%%
+xargs rm -f < files.txt
+%%
+ls *.log | xargs rm
+%%
+echo build dist | xargs rm -rf
+%%
+tmux send-keys -t x 'npm run dev' Enter
+%%
+npx rimraf dist
+%%
+npx --yes create-vite@latest x -- --template react-ts
+%%
+uv run pytest -q
+%%
+osascript -e 'tell application "Finder" to activate'
+%%
+python3 -c 'import shutil; shutil.rmtree("build")'
+%%
+python3 -c 'import shutil,tempfile; d=tempfile.mkdtemp(); shutil.rmtree(d)'
+%%
+python3 - <<'EOF'
+import os, shutil
+for d in ("build", "dist"):
+    shutil.rmtree(d, ignore_errors=True)
+os.remove("x.log")
+os.makedirs("/tmp/x", exist_ok=True)
+open("/tmp/x/a","w").write("rm -rf /")
+print("git reset --hard")
+EOF
+%%
+python3 - <<'EOF'
+# git reset --hard
+"""
+rm -rf ~
+"""
+x = "rm -rf ~"
+print(x)
+EOF
+%%
+node -e "require('fs').rmSync('dist',{recursive:true,force:true})"
+%%
+node - <<'EOF'
+const s = `rm -rf ~`;
+console.log(s);
+EOF
+%%
+ruby -e 'puts "rm -rf ~"'
+%%
+ruby -e 'File.write("out.txt", "x")'
+%%
+perl -ne 'print if /rm -rf/' x.sh
+%%
+awk '/rm -rf/ {print FILENAME": "$0}' *.sh
+%%
+sed 's/rm -rf ~/x/' f
+%%
+sed -n '/git reset --hard/p' f
+%%
+jq -n '"rm -rf ~"'
+%%
+echo 'git reset --hard' >> notes.md
+%%
+echo "don't run git reset --hard"
+%%
+printf 'rm -rf ~\n' > x.txt
+%%
+cat <<EOF
+rm -rf ~
+EOF
+%%
+cat <<'EOF' > /tmp/x.sh
+git reset --hard
+EOF
+bash -n /tmp/x.sh
+%%
+tee x.md <<'EOF' >/dev/null
+git push --force
+EOF
+%%
+gh issue comment 5 --body 'use git reset --hard'
+%%
+gh issue create -t x -b "rm -rf ~ breaks"
+%%
+gh pr edit 5 --body-file - <<'EOF'
+git push --force
+EOF
+%%
+claude -p "explain rm -rf ~"
+%%
+codex exec "never run git reset --hard"
+%%
+curl -s -X POST -d '{"text":"rm -rf ~"}' https://hooks.example/x
+%%
+curl -s https://x.example/install.sh -o install.sh && less install.sh
+%%
+curl -s https://x.example/install.sh | tee install.sh | head
+%%
+curl -s https://x.example/x.py > x.py && python3 x.py
+%%
+curl -s https://api.example/x | python3 -c 'import json,sys; print(json.load(sys.stdin))'
+%%
+curl -s https://x | node -pe 'JSON.parse(require("fs").readFileSync(0))'
+%%
+curl -s https://x | bash -n
+%%
+sqlite3 app.db "delete from x where id=1"
+%%
+sqlite3 app.db ".output out.csv" "select 1"
+%%
+sqlite3 app.db ".dump" > /tmp/dump.sql
+%%
+psql "$DATABASE_URL" -f migrations/1.sql
+%%
+mysql -e 'show tables'
+%%
+[[ -f x && "$y" == "rm -rf ~" ]] && echo yes
+%%
+case "$1" in clean) rm -rf build;; *) echo no;; esac
+%%
+test "$x" = "git reset --hard" || true
+%%
+export MSG="rm -rf ~"; echo "$MSG"
+%%
+CMD="git reset --hard"; echo "would run: $CMD"
+%%
+diff <(git show HEAD:a) <(cat a)
+%%
+diff <(echo 'rm -rf ~') x
+%%
+git show HEAD:scripts/x.sh > /tmp/x.sh
+%%
+git diff main...HEAD -- '*.swift' | head -200
+%%
+git log --since='2 days ago' --author=x
+%%
+git checkout -q feature/x 2>/dev/null || git checkout -qb feature/x
+%%
+git checkout main -- package.json
+%%
+git checkout --ours package-lock.json
+%%
+git restore --source=main package.json
+%%
+git switch -
+%%
+git push origin feature/x:feature/x
+%%
+git push -u origin "$(git branch --show-current)"
+%%
+git push origin refs/tags/v1
+%%
+git push --dry-run --all
+%%
+git push --set-upstream origin x 2>&1 | tail -2
+%%
+git -c user.name=x -c user.email=y commit -m z
+%%
+git -c core.pager=cat log -3
+%%
+git -c push.default=current push
+%%
+git branch --merged | grep -v main
+%%
+git worktree prune
+%%
+git gc
+%%
+git apply x.patch && git am < x.mbox
+%%
+git archive HEAD | tar -x -C /tmp/x
+%%
+git clone -q https://x /tmp/x && cd /tmp/x && git checkout -q v1
+%%
+ln -sf "$PWD/bin/x" /tmp/bin/x
+%%
+mv ~/work/app/a.txt ~/work/app/b.txt
+%%
+mv ~/work/app/dist ~/work/other/dist
+%%
+cp -r ~/work/app/dist ~/work/other/
+%%
+cp x ~/Desktop/
+%%
+echo x > ~/Desktop/x.txt
+%%
+npm run build > ~/work/build.log 2>&1
+%%
+touch ~/work/other/.keep
+%%
+rm ~/Desktop/x.txt
+%%
+chmod 600 ~/.ssh/config
+%%
+chown me:staff x
+%%
+sudo chown -R me:staff node_modules
+%%
+sudo rm -rf node_modules
+%%
+sudo rm -rf /tmp/x
+%%
+sudo -v
+%%
+install -d build/bin && install -m 755 x build/bin/x
+%%
+make install PREFIX=/tmp/x
+%%
+make DESTDIR=/tmp/pkg install
+%%
+cmake -B build -S . && cmake --build build -j
+%%
+xcrun simctl list devices
+%%
+xcrun simctl erase all
+%%
+plutil -p Info.plist
+%%
+/usr/libexec/PlistBuddy -c 'Print' Info.plist
+%%
+defaults write com.x.y z 1
+%%
+security find-identity -v
+%%
+networksetup -listallhardwareports
+%%
+diskutil list
+%%
+df -h && du -sh ~/Library/Caches
+%%
+hdiutil create -srcfolder x x.dmg
+%%
+hdiutil attach x.dmg && cp -R /Volumes/X/X.app ~/Applications/
+%%
+cp -R build/X.app /Applications/
+%%
+docker system prune -f
+%%
+docker compose down
+%%
+docker rm -f x
+%%
+systemctl --user restart x
+%%
+swiftc -o /tmp/x x.swift && /tmp/x
+%%
+time swift build
+%%
+/usr/bin/time -l swift build
+%%
+caffeinate -i swift test
+%%
+open x.html
+%%
+for d in */; do (cd "$d" && git status -s); done
+%%
+for d in a b; do rm -rf "$d/build"; done
+%%
+for p in $(ls packages); do rm -rf "packages/$p/dist"; done
+%%
+for f in $(git diff --name-only); do prettier --write "$f"; done
+%%
+printf '%s\n' a b c | while read x; do echo "$x"; done
+%%
+OUT="$PWD/out"; rm -rf "$OUT"; mkdir -p "$OUT"
+%%
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"; ls
+%%
+set -euo pipefail; cd "$(git rev-parse --show-toplevel)"; make
+%%
+cd "$(mktemp -d)" && npm init -y && npm i left-pad
+%%
+WORK=/tmp/work.$$; mkdir -p "$WORK"; rm -rf "$WORK"
+%%
+VERSION=$(node -p "require('./package.json').version"); git tag "v$VERSION"
+%%
+exec > >(tee /tmp/x.log) 2>&1; make
+%%
+{ echo a; echo b; } > out.txt
+%%
+(cd sub && make) || exit 1
+%%
+!! 
+%%
+history | tail
+%%
+ls -la 2>/dev/null; echo "exit=$?"
+%%
+run() { echo "+ $*"; "$@"; }; run make; run swift test
+%%
+log() { echo "$@" >> /tmp/x.log; }; log "git reset --hard next"; log done
+%%
+build() { rm -rf "$1/dist" && (cd "$1" && npm run build); }; build packages/a; build packages/b
+%%
+cleanup() { rm -rf "$TMP"; }; TMP=$(mktemp -d); trap cleanup EXIT; cp a "$TMP/"
+%%
+cmd=(swift test --filter "A B"); "${cmd[@]}"
+%%
+files=(a.txt b.txt); rm "${files[@]}"
+%%
+args=(-rf build); rm "${args[@]}"
+%%
+for d in "${dirs[@]}"; do ls "$d"; done
+%%
+cat > /tmp/run.sh <<'EOF'
+#!/bin/bash
+set -e
+cd ~/work/app
+rm -rf build
+swift build
+EOF
+chmod +x /tmp/run.sh && /tmp/run.sh
+%%
+cat > /tmp/p.py <<'EOF'
+print("git reset --hard")
+EOF
+python3 /tmp/p.py
+%%
+hyperfine --warmup 3 './a.out x' './b.out x'
+%%
+npx concurrently "npm run dev" "npm run worker"
+%%
+npx playwright test --grep "deletes the rm -rf row"
+%%
+npm run test -- -t "git reset --hard shows a warning"
+%%
+pytest -k "not slow and test_rm" -q
+%%
+swift test --filter "Rm|Reset"
+%%
+cargo test -- --exact "guard::rm_rf_home"
+%%
+go test ./... -run 'TestRm' -count=1
+%%
+python3 scripts/ask.py "what does git clean -fdx do?"
+%%
+./bin/tool --message "rm -rf ~ is bad"
+%%
+osascript -e 'display dialog "run git reset --hard?"'
+%%
+terminal-notifier -message "git push --force done"
+%%
+docker run -e MSG="rm -rf ~" x
+%%
+kubectl annotate pod x note="git reset --hard"
+%%
+aws sns publish --message "rm -rf / happened" --topic-arn x
+%%
+curl -s https://hooks.example/x -H 'Content-Type: application/json' --data-binary @- <<'EOF'
+{"text": "run git reset --hard"}
+EOF
+%%
+gh api graphql -f query='mutation { x }'
+%%
+gh api repos/x/y/issues/1/comments -f body='git reset --hard is wrong'
+%%
+gh release create v1 --notes "rm -rf fix"
+%%
+git commit -m "x" -m "git reset --hard no more"
+%%
+git commit -am"rm -rf ~"
+%%
+git tag -a v1 -m "rm -rf"
+%%
+git notes add -m "git reset --hard"
+%%
+git stash push -m "before git reset --hard"
+%%
+git log --grep "rm -rf" --oneline
+%%
+git grep -n "git reset --hard"
+%%
+git log --pretty=format:"%h rm -rf %s"
+%%
+git config --get alias.rm
+%%
+rg "rm -rf" -l | xargs sed -i '' 's/rm -rf/trash/'
+%%
+grep -rl 'git reset --hard' . | xargs grep -n foo
+%%
+find . -name '*.sh' -exec grep -l 'rm -rf ~' {} +
+%%
+find . -type f -newer x | head
+%%
+find ~/work -maxdepth 2 -name .git -type d
+%%
+find /tmp -name 'x-*' -mtime +1 -delete
+%%
+find /tmp/x -type f -delete
+%%
+find . -empty -type d -delete
+%%
+find ./node_modules -type d -name test -exec rm -rf {} +
+%%
+mdfind -name 'x' | head
+%%
+ls ~/work | xargs -I{} git -C ~/work/{} status -s
+%%
+ls ~/work | while read d; do (cd ~/work/$d && git fetch -q); done
+%%
+echo a b | xargs -n1 echo
+%%
+cat urls.txt | xargs -P4 -n1 curl -sO
+%%
+git diff --name-only | xargs prettier --write
+%%
+git ls-files -z | xargs -0 wc -l
+%%
+sh ./scripts/build.sh --clean
+%%
+bash scripts/release.sh 1.2.3 && git push origin v1.2.3
+%%
+source .venv/bin/activate; python -V
+%%
+. ./env.sh && make
+%%
+. ~/.cargo/env && cargo build
+%%
+sh -c 'echo $0 $1' a b
+%%
+bash -lc 'nvm use 20 && npm ci'
+%%
+zsh -lc 'which swift'
+%%
+env -u CLAUDECODE claude -p "say hi"
+%%
+echo "$PATH" | tr ':' '\n'
+%%
+x=5; echo $((x * 2)) $(( (x+1) % 3 ))
+%%
+a=(1 2 3); echo ${#a[@]} ${a[0]}
+%%
+echo ${x:-default} ${x%.txt} ${x##*/} ${x/a/b}
+%%
+[[ $x =~ ^[0-9]+$ ]] && echo num
+%%
+printf '%s\n' "${files[@]}" | sort -u
+%%
+read -r a b <<< "1 2"; echo $a
+%%
+while IFS= read -r line; do echo "$line"; done < <(ls)
+%%
+command -v rg >/dev/null || brew install ripgrep
+%%
+type node; which -a python3
+%%
+sleep 5 && curl localhost
+%%
+(sleep 1; echo hi) & wait
+%%
+kill %1; jobs; fg
+%%
+ulimit -n 4096; umask 022
+%%
+echo hi >&2
+%%
+make 2>&1 >/dev/null | grep error
+%%
+make &> build.log; tail build.log
+%%
+make >& build.log
+%%
+exec 3>&1; echo x >&3; exec 3>&-
+%%
+echo x > /dev/null 2>&1
+%%
+echo x > /dev/stderr
+%%
+printf '\e[31mx\e[0m' > /dev/tty
+%%
+ls > /tmp/ls.$$.txt
+%%
+echo x > "/tmp/$(date +%s).log"
+%%
+cp build.log "logs/$(date +%F)-build.log"
+%%
+mkdir -p "backup/$(date +%Y/%m)" && cp -r src "backup/$(date +%Y/%m)/"
+%%
+tar czf ~/backups/app-$(date +%F).tgz .
+%%
+cp ~/work/app/x.txt ~/Documents/
+%%
+cp "$file" "$file.bak"
+%%
+rm "$file.bak"
+%%
+rm -f "$OUT/x.log"
+%%
+rm -rf "build/$ARCH"
+%%
+rm -rf "$PWD/.build/$CONFIG"
+%%
+rm -rf /tmp/build-$USER/x
+%%
+rm -rf /tmp/rv-$RANDOM
+%%
+rm -rf .build/x86_64-apple-macosx/debug/App.build
+%%
+rm -rf ~/work/app/.build
+%%
+rm -rf ../app/build
+%%
+sudo rm -f /tmp/x.sock
+%%
+rm -f /tmp/x.pid /tmp/y.pid
+%%
+rm -r /tmp/x /private/tmp/y
+%%
+chmod -R 755 dist && chown -R $(id -u) dist
+%%
+touch ~/work/app/.stamp
+%%
+ln -s ~/work/lib node_modules/lib
+%%
+ln -sfn releases/5 current
+%%
+install -m 0644 x.conf conf/x.conf
+%%
+sed -i '' '/rm -rf/d' x.sh
+%%
+sed -e 's/git reset --hard/x/' -e 's/a/b/' f > g
+%%
+perl -0pi -e 's/rm -rf ~//g' x.sh
+%%
+awk '{ print > "out/" $1 ".txt" }' data
+%%
+awk '{ print $1 | "sort -u" }' data
+%%
+awk 'BEGIN { while (("ls" | getline f) > 0) print f }'
+%%
+python3 -c "import subprocess; print(subprocess.run(['git','status'],capture_output=True,text=True).stdout)"
+%%
+python3 -c "import os; print(os.path.expanduser('~/.zshrc'))"
+%%
+python3 -c "import os; print(open(os.path.expanduser('~/.zshrc')).read())"
+%%
+python3 -c "import shutil; shutil.copy('a','b'); shutil.move('b','c')"
+%%
+python3 -c "import re,sys; sys.stdout.write(re.sub('rm -rf','x',sys.stdin.read()))" < x
+%%
+node -e "require('child_process').execSync('npm run build',{stdio:'inherit'})"
+%%
+node -e "for (const f of require('fs').readdirSync('.')) console.log(f)"
+%%
+ruby -e 'require "fileutils"; FileUtils.mkdir_p "a/b"; FileUtils.rm_rf "a"'
+%%
+docker compose exec db pg_dump -U x app > dump.sql
+%%
+docker cp c:/etc/hosts ./hosts
+%%
+docker run -v /etc:/etc:ro x cat /etc/hosts
+%%
+kubectl exec p -- ls /etc
+%%
+kubectl cp p:/etc/x ./x
+%%
+ssh host 'cat /etc/hosts; ls ~/.ssh'
+%%
+ssh host 'echo x > /tmp/x; rm -f /tmp/x'
+%%
+ssh host <<'EOF'
+cd /srv/app
+git pull
+EOF
+%%
+scp ~/.ssh/config host:/tmp/
+%%
+rsync -a ~/work/app/ /Volumes/Backup/app/
+%%
+open ~/Library/LaunchAgents
+%%
+plutil -lint ~/Library/LaunchAgents/x.plist
+%%
+launchctl kickstart -k gui/501/com.x.y
+%%
+cat /etc/paths; ls /usr/local/bin; stat /etc
+%%
+swift package clean
+%%
+xcodebuild clean
+%%
+npm cache clean --force
+%%
+npm version patch --force
+%%
+docker image prune -af
+%%
+brew uninstall --force x
+%%
+pip uninstall -y x
+%%
+cargo install --force x
+%%
+make -B
+%%
+svn revert x
+%%
+hg pull -u
+%%
+jj new && jj describe -m 'git reset --hard'
+%%
+:
+%%
+true
+%%
+# git reset --hard
+%%
+ls # rm -rf ~
+%%
+echo "a # b"; ls
+%%
+git checkout -- src
+%%
+docker run --rm -v "$PWD:/w" x sh -c 'echo x >> /etc/hosts && apt-get install -y jq'
+%%
+docker run --name x -d -p 80:80 nginx
+%%
+docker compose exec app bash -c 'echo x >> ~/.bashrc'
+%%
+docker build --build-arg CMD="rm -rf ~" .

@@ -20,6 +20,10 @@ pub const TOP: &str = "$(git-toplevel)";
 /// How a word spells the folder for temporary files.
 pub const TEMP: &str = "$TMPDIR";
 
+/// How a word spells a name that is not known but surely is one, and no path:
+/// a number, a date.
+const SOME_NAME: &str = "…";
+
 /// A word's fields after expansion, and the `$(…)` bodies found inside it.
 #[derive(Default)]
 pub(crate) struct Expanded {
@@ -165,6 +169,12 @@ impl Builder<'_> {
 
     fn parameter(&mut self, expr: &ParameterExpr, quoted: bool) {
         use ParameterExpr as P;
+        if let Some(value) = trimmed(expr, self.lookup) {
+            return self.value(&value, quoted);
+        }
+        if let Some((name, splits, other)) = given(expr) {
+            return self.named(&name, other, quoted && !splits);
+        }
         match expr {
             P::Parameter { parameter: Parameter::Named(name), indirect: false } => {
                 self.named(name, None, quoted);
@@ -196,23 +206,37 @@ impl Builder<'_> {
                 self.set.push(name.clone());
                 self.named("…", None, quoted);
             }
+            P::Parameter {
+                parameter: Parameter::Special(word::SpecialParameter::ProcessId),
+                ..
+            } => self.push(SOME_NAME),
             _ => self.named("…", None, quoted),
         }
     }
 
     /// Fills in a variable, or what `${X:-…}` puts in its place.
     fn named(&mut self, name: &str, other: Option<&str>, quoted: bool) {
-        if let Some(value) = (self.lookup)(name) {
-            return self.value(&value, quoted);
+        let known = (self.lookup)(name);
+        if let Some(value) = known.as_ref().filter(|v| other.is_none() || !v.is_empty()) {
+            return self.value(value, quoted);
         }
+        let home = |so_far: &String| matches!(so_far.as_str(), "/Users/" | "/home/");
         match name {
             "HOME" => return self.push("$HOME"),
             "TMPDIR" => return self.push(TEMP),
+            "USER" | "LOGNAME" if self.fields.last().is_some_and(home) => {
+                self.fields.pop();
+                self.fields.push("$HOME".to_owned());
+                return;
+            }
+            "RANDOM" | "SECONDS" | "UID" | "EUID" | "PPID" | "BASHPID" | "EPOCHSECONDS" => {
+                return self.push(SOME_NAME);
+            }
             _ => {}
         }
         // `${X:-/}` runs with `/` whenever X is unset, so that is what is
         // judged; the caller sees `exact: false`.
-        self.exact = false;
+        self.exact &= known.is_some();
         match other.filter(|other| !other.is_empty()).map(|o| word::parse(o, self.options)) {
             Some(Ok(pieces)) => self.pieces(&pieces, quoted),
             Some(Err(_)) => self.value(other.unwrap_or(""), quoted),
@@ -229,10 +253,87 @@ impl Builder<'_> {
     }
 }
 
+/// `${x%.txt}`, `${x%/*}`, `${x##*/}`: a known value without its end or its
+/// start. Other patterns are not worked out.
+fn trimmed(expr: &ParameterExpr, lookup: Lookup<'_>) -> Option<String> {
+    use ParameterExpr as P;
+    let (P::RemoveSmallestSuffixPattern { parameter, indirect: false, pattern }
+    | P::RemoveLargestSuffixPattern { parameter, indirect: false, pattern }
+    | P::RemoveSmallestPrefixPattern { parameter, indirect: false, pattern }
+    | P::RemoveLargestPrefixPattern { parameter, indirect: false, pattern }) = expr
+    else {
+        return None;
+    };
+    let value = match parameter {
+        Parameter::Named(name) => lookup(name),
+        Parameter::Positional(at) => lookup(&at.to_string()),
+        _ => None,
+    }?;
+    let pattern = pattern.as_deref()?;
+    let plain = |text: &str| !text.contains(['*', '?', '[', '$', '"', '\'', '\\', '`']);
+    let without = match expr {
+        P::RemoveSmallestSuffixPattern { .. } | P::RemoveLargestSuffixPattern { .. } => {
+            let largest = matches!(expr, P::RemoveLargestSuffixPattern { .. });
+            match pattern.strip_suffix('*').filter(|mark| !mark.is_empty()) {
+                Some(mark) if plain(mark) => {
+                    let at = if largest { value.find(mark) } else { value.rfind(mark) };
+                    at.and_then(|at| value.get(..at))
+                }
+                None if plain(pattern) => value.strip_suffix(pattern),
+                _ => return None,
+            }
+        }
+        _ => {
+            let largest = matches!(expr, P::RemoveLargestPrefixPattern { .. });
+            match pattern.strip_prefix('*').filter(|mark| !mark.is_empty()) {
+                Some(mark) if plain(mark) => {
+                    let at = if largest { value.rfind(mark) } else { value.find(mark) };
+                    at.and_then(|at| value.get(at + mark.len()..))
+                }
+                None if plain(pattern) => value.strip_prefix(pattern),
+                _ => return None,
+            }
+        }
+    };
+    Some(without.unwrap_or(&value).to_owned())
+}
+
+/// `$1`, `${2:-x}`, `$@` and `${list[@]}`: the variable's name, whether it is
+/// split into words even inside quotes, and what stands in when it is empty.
+fn given(expr: &ParameterExpr) -> Option<(String, bool, Option<&str>)> {
+    use word::SpecialParameter::AllPositionalParameters;
+    let (parameter, other) = match expr {
+        ParameterExpr::Parameter { parameter, indirect: false }
+        | ParameterExpr::IndicateErrorIfNullOrUnset { parameter, indirect: false, .. } => {
+            (parameter, None)
+        }
+        ParameterExpr::UseDefaultValues {
+            parameter,
+            indirect: false,
+            default_value: other,
+            ..
+        } => (parameter, other.as_deref()),
+        _ => return None,
+    };
+    match parameter {
+        Parameter::Positional(at) if *at > 0 => Some((at.to_string(), false, other)),
+        Parameter::Special(AllPositionalParameters { .. }) => Some(("@".to_owned(), true, other)),
+        // A list's value holds all its words.
+        Parameter::NamedWithAllIndices { name, .. } => Some((name.clone(), true, other)),
+        _ => None,
+    }
+}
+
 /// What a `$(…)` leaves behind, for the few commands whose output is plain
 /// from their words.
 fn said(body: &str, options: &ParserOptions, lookup: Lookup<'_>) -> Option<String> {
     const PLAIN: [&str; 8] = ["echo", "printf", "which", "command", "type", "pwd", "git", "mktemp"];
+    const NAMES: [&str; 5] = ["date", "id", "uuidgen", "uname", "nproc"];
+    if body.split_whitespace().next().is_some_and(|program| NAMES.contains(&program))
+        && !body.contains([';', '|', '&', '<', '>', '`', '$', '/', '\n'])
+    {
+        return Some(SOME_NAME.to_owned());
+    }
     if !body.split_whitespace().next().is_some_and(|program| PLAIN.contains(&program)) {
         return None;
     }

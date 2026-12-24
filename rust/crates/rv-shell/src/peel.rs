@@ -13,6 +13,12 @@ pub(crate) struct Peeled {
     pub(crate) words: Vec<Word>,
     /// Shell text the command runs: `sh -c TEXT`.
     pub(crate) scripts: Vec<String>,
+    /// The file a shell reads its commands from: `sh x.sh`, `source x.sh`.
+    pub(crate) script_file: Option<Word>,
+    /// `xargs` adds words to the command that nobody knows here.
+    adds_words: bool,
+    /// What a script is given as `$1` and on, when that is known.
+    pub(crate) given: Option<Vec<Word>>,
     /// Shell text that runs in this very shell: `eval TEXT`.
     pub(crate) evals: Vec<String>,
     /// More commands it runs besides itself: `find … -exec rm {} \;`.
@@ -47,6 +53,30 @@ const fn wrapper(
     Wrapper { name, short, long, skip }
 }
 
+const DOCKER_RUN: &[&str] = &[
+    "--add-host",
+    "--cpus",
+    "--entrypoint",
+    "--env",
+    "--env-file",
+    "--gpus",
+    "--hostname",
+    "--label",
+    "--memory",
+    "--mount",
+    "--name",
+    "--network",
+    "--platform",
+    "--publish",
+    "--pull",
+    "--restart",
+    "--shm-size",
+    "--tmpfs",
+    "--user",
+    "--volume",
+    "--workdir",
+];
+
 const WRAPPERS: &[Wrapper] = &[
     wrapper(
         "sudo",
@@ -79,6 +109,8 @@ const WRAPPERS: &[Wrapper] = &[
     wrapper("nocorrect", "", &[], 0),
     wrapper("arch", "", &[], 0),
     wrapper("unbuffer", "", &[], 0),
+    // What `expect` starts programs with.
+    wrapper("spawn", "", &[], 0),
     wrapper("entr", "", &[], 0),
     wrapper("script", "", &[], 1),
     wrapper("screen", "SchpstT", &[], 0),
@@ -97,6 +129,8 @@ const WRAPPERS: &[Wrapper] = &[
     wrapper("tmux send", "tN", &[], 0),
     wrapper("docker exec", "euw", &["--env", "--user", "--workdir", "--env-file"], 1),
     wrapper("podman exec", "euw", &["--env", "--user", "--workdir", "--env-file"], 1),
+    wrapper("docker run", "aehlmpuvw", DOCKER_RUN, 1),
+    wrapper("podman run", "aehlmpuvw", DOCKER_RUN, 1),
     wrapper("kubectl exec", "nc", &["--namespace", "--container"], 1),
     // Programs that set something up first: keys, a tool version, a venv.
     wrapper("rv run", "", &["--key", "--env"], 0),
@@ -159,6 +193,10 @@ fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: Option<&str>) -> bool
             peeled.reads_script_from_stdin = true;
             return false;
         }
+        "source" | "." => {
+            peeled.script_file = args.first().cloned();
+            return false;
+        }
         "at" | "batch" => {
             peeled.reads_script_from_stdin = true;
             return false;
@@ -211,6 +249,7 @@ fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: Option<&str>) -> bool
     let options: Vec<Word> = peeled.words.drain(..start).collect();
     if wrapper.name == "xargs" {
         hand_over(&mut peeled.words, &options, fed);
+        peeled.adds_words = fed.is_none();
     }
     peeled.under.push(program);
     true
@@ -351,6 +390,148 @@ fn parallel(peeled: &mut Peeled, fed: Option<&str>) {
     }
 }
 
+/// Programs that rules look for by name.
+const LOOKED_FOR: [&str; 36] = [
+    "rm", "rmdir", "unlink", "mv", "cp", "ln", "dd", "tee", "touch", "truncate", "shred",
+    "install", "find", "xargs", "env", "sudo", "sh", "bash", "zsh", "sed", "awk", "perl", "python",
+    "python3", "node", "ruby", "rsync", "tar", "chmod", "chown", "curl", "wget", "diskutil", "git",
+    "cd", ":",
+];
+
+pub(crate) fn is_looked_for(program: &str) -> bool {
+    LOOKED_FOR.contains(&program)
+}
+
+/// A Mac finds `rm` under the name `RM` too. Only for the programs above,
+/// because others do differ in case: `R` is no `r`.
+pub(crate) fn lower_case(program: &mut Word) {
+    let at = program.text.rfind('/').map_or(0, |at| at + 1);
+    let name = program.text.get(at..).unwrap_or("");
+    let lower = name.to_ascii_lowercase();
+    if lower != name && is_looked_for(&lower) {
+        program.text.replace_range(at.., &lower);
+    }
+}
+
+/// Programs that never run their arguments, whatever those say.
+const NEVER_RUN: [&str; 62] = [
+    "echo",
+    "printf",
+    "print",
+    "say",
+    "man",
+    "tldr",
+    "whatis",
+    "apropos",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "ag",
+    "ack",
+    "ugrep",
+    "jq",
+    "yq",
+    "git",
+    "gh",
+    "glab",
+    "hg",
+    "svn",
+    "jj",
+    "curl",
+    "wget",
+    "http",
+    "test",
+    "[",
+    "export",
+    "declare",
+    "typeset",
+    "local",
+    "readonly",
+    "read",
+    "set",
+    "alias",
+    "trap",
+    "rm",
+    "mv",
+    "cp",
+    "ln",
+    "ls",
+    "cat",
+    "tee",
+    "touch",
+    "mkdir",
+    "head",
+    "tail",
+    "diff",
+    "sort",
+    "sed",
+    "gsed",
+    "rsync",
+    "claude",
+    "codex",
+    "gemini",
+    "opencode",
+    "cursor-agent",
+    "find",
+    "gfind",
+    "fd",
+    "fdfind",
+];
+
+/// Whether a program's name means the installed rv. `./rv` and `/tmp/rv` are
+/// somebody else's until shown otherwise.
+#[must_use]
+pub fn is_rv(name: &str) -> bool {
+    ["rv", rv_core::paths::COMMAND_NAME].contains(&name)
+        || name.ends_with(".local/bin/rv")
+        || name.ends_with("/.rv2/bin/rv")
+}
+
+/// Arguments of a program rv does not know that may be shell text:
+/// `hyperfine 'rm -rf x'`, `foo --command "rm -rf x"`. A text of several
+/// lines counts only behind such an option; elsewhere it is somebody's prose.
+/// Also says whether it stands behind one.
+pub(crate) fn may_run(words: &[Word]) -> impl Iterator<Item = (&str, bool)> {
+    const OPTIONS: [&str; 7] = ["-c", "-lc", "-ic", "-x", "--command", "--cmd", "--exec"];
+    // What stands behind these is meant for a person.
+    const PROSE: [&str; 20] = [
+        "-m",
+        "-t",
+        "-g",
+        "-b",
+        "-n",
+        "-d",
+        "-message",
+        "-title",
+        "--message",
+        "--msg",
+        "--title",
+        "--body",
+        "--description",
+        "--notes",
+        "--note",
+        "--text",
+        "--prompt",
+        "--comment",
+        "--subject",
+        "--grep",
+    ];
+    let name = words.first().map_or("", |w| w.text.as_str());
+    let program = name.rsplit('/').next().unwrap_or("");
+    let runs = !NEVER_RUN.contains(&program) && !is_rv(name);
+    words.iter().zip(words.iter().skip(1)).filter_map(move |(before, word)| {
+        let text = word.text.as_str();
+        let asked = OPTIONS.contains(&before.text.as_str());
+        let several = text.trim().contains('\n') && !asked;
+        let prose = PROSE.contains(&before.text.as_str());
+        // `vim -c '!rm x'`, `vim '+!rm x'`
+        let command = text.trim().trim_start_matches(['+', ':', '!']);
+        (runs && !several && !prose && command.contains(char::is_whitespace))
+            .then_some((command, asked))
+    })
+}
+
 /// Reads a shell's own arguments: `sh script`, `sh -c TEXT`, or its input.
 fn shell_script(peeled: &mut Peeled) {
     let mut takes_text = false;
@@ -363,6 +544,9 @@ fn shell_script(peeled: &mut Peeled) {
         }
         if !text.starts_with(['-', '+']) || text == "-" {
             break;
+        }
+        if !text.starts_with("--") && text.contains('n') {
+            return; // It only checks the spelling.
         }
         if text == "--command" || (!text.starts_with("--") && text.contains('c')) {
             takes_text = true;
@@ -379,11 +563,15 @@ fn shell_script(peeled: &mut Peeled) {
         };
     }
     match peeled.words.get(at) {
-        Some(text) if takes_text => peeled.scripts.push(text.text.clone()),
+        Some(text) if takes_text => {
+            peeled.scripts.push(text.text.clone());
+            let given = peeled.words.get(at + 2..).unwrap_or(&[]);
+            peeled.given = (!peeled.adds_words).then(|| given.to_vec());
+        }
         Some(file) if matches!(&*file.text, "/dev/stdin" | "-" | "<(…)") => {
             peeled.reads_script_from_stdin = true;
         }
-        Some(_) => {}
+        Some(file) => peeled.script_file = Some(file.clone()),
         None => peeled.reads_script_from_stdin = !takes_text,
     }
 }

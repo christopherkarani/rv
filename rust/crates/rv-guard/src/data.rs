@@ -6,9 +6,10 @@
 
 use rv_shell::{Run, Word};
 
-/// Programs whose every argument is text.
-const ALL_DATA: [&str; 9] =
-    ["echo", "printf", "man", "tldr", "whatis", "apropos", "awk", "gawk", "jq"];
+/// Programs whose every argument is text, or, for `parallel`, commands that
+/// the reader has read.
+const ALL_DATA: [&str; 10] =
+    ["echo", "printf", "man", "tldr", "whatis", "apropos", "awk", "gawk", "jq", "parallel"];
 
 /// Programs whose first plain argument is a search pattern.
 const SEARCHES: [&str; 7] = ["grep", "egrep", "fgrep", "rg", "ag", "ack", "ugrep"];
@@ -56,8 +57,8 @@ pub(crate) fn asks_for_help(run: &Run) -> bool {
 /// The command's line with data arguments left out.
 pub(crate) fn without_data(run: &Run) -> String {
     let program = run.program();
-    let asks_rv =
-        is_rv(run) && run.first_plain_arg().is_some_and(|word| ASKS_ABOUT.contains(&word));
+    let asks_rv = run.words.first().is_some_and(|w| rv_shell::is_rv(&w.text))
+        && run.first_plain_arg().is_some_and(|word| ASKS_ABOUT.contains(&word));
     if asks_rv || ALL_DATA.contains(&program) {
         return Run { words: vec![Word::plain(program)], ..run.clone() }.line();
     }
@@ -74,15 +75,33 @@ pub(crate) fn without_data(run: &Run) -> String {
     Run { words: kept, ..run.clone() }.line()
 }
 
-/// Whether this is the installed rv. `./rv` and `/tmp/rv` are somebody
-/// else's program until shown otherwise.
-fn is_rv(run: &Run) -> bool {
-    let name = run.words.first().map_or("", |w| w.text.as_str());
-    let installed = ["rv", rv_core::paths::COMMAND_NAME].contains(&run.program());
-    installed
-        && (!name.contains('/')
-            || name.ends_with(".local/bin/rv")
-            || name.ends_with("/.rv2/bin/rv"))
+/// Programs that the `core` packs have rules about. Their arguments count,
+/// also those with a space in them: `rm -rf "/Users/ann/My Files"`.
+const IN_CORE: [&str; 20] = [
+    "rm", "grm", "rmdir", "unlink", "srm", "trash", "mv", "gmv", "cp", "gcp", "ln", "truncate",
+    "shred", "tar", "gtar", "dd", "rsync", "tee", "install", "git",
+];
+
+/// The same line for the `core` packs, whose patterns look for `rm` and `git`
+/// anywhere. An argument with spaces is a sentence, a request body or a
+/// script; the reader has read those it knows to run.
+pub(crate) fn without_texts(run: &Run) -> Option<String> {
+    let text = |w: &Word| w.text.trim().contains(char::is_whitespace);
+    // Git and `find` run some of theirs, which is when they are texts too.
+    let runs_after: &[&str] = match run.program() {
+        "git" => &["-x", "--exec", "foreach", "run", "-c"],
+        "find" | "gfind" | "fd" | "fdfind" => &["-exec", "-execdir", "-ok", "-name", "-x", "-X"],
+        program if IN_CORE.contains(&program) => return None,
+        _ => &[""],
+    };
+    let from = run.words.iter().position(|w| runs_after.contains(&&*w.text) || runs_after == [""]);
+    let hides = |(at, w): (usize, &Word)| from.is_some_and(|from| at > from) && text(w);
+    if !run.words.iter().enumerate().any(hides) {
+        return None;
+    }
+    let word = |(at, w)| if hides((at, w)) { Word::plain("…") } else { w.clone() };
+    let words = run.words.iter().enumerate().map(word).collect();
+    Some(without_data(&Run { words, ..run.clone() }))
 }
 
 fn hidden_args(program: &str, run: &Run) -> Vec<bool> {

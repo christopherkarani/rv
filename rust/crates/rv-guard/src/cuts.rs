@@ -11,7 +11,7 @@ use rv_core::{Hit, ToolCall};
 use rv_shell::{RedirectKind, Run};
 
 use crate::rules::{git, homes};
-use crate::touches::{Act, Landing, landings, touches};
+use crate::touches::{Act, Landing, Touch, landings, touches};
 use crate::{Around, places};
 
 /// Disk commands that change nothing a person would miss.
@@ -62,14 +62,21 @@ pub(crate) fn cut(
             git::names_its_files(run, call, around).then_some(Cut::CopiedFirst)
         }
         "core.filesystem" => {
-            let run = run.filter(|run| !run.is_elsewhere())?;
+            let run = run?;
+            if run.is_elsewhere() {
+                // Nothing is known of that computer but where temporary
+                // files are.
+                let temporary = cleans_up(rule, run, all, call, around)? == Cut::Temporary;
+                let named = run.args().iter().all(|w| w.text.starts_with(['-', '/']));
+                return (temporary && named).then_some(Cut::Temporary);
+            }
             if rule.starts_with("redirect-") {
                 return overwrites_at_home(run, call, around);
             }
             if rule.starts_with("mv-") {
                 return moves_at_home(run, all, call, around);
             }
-            cleans_up(rule, run, call, around)
+            cleans_up(rule, run, all, call, around)
         }
         _ => None,
     }
@@ -78,14 +85,28 @@ pub(crate) fn cut(
 /// `rm -rf build`, `truncate -s 0 app.log`, `rm -rf /tmp/work`: everything it
 /// names is inside the project, where `rv undo` has a copy, or a temporary
 /// folder.
-fn cleans_up(rule: &str, run: &Run, call: &ToolCall, around: &Around) -> Option<Cut> {
+fn cleans_up(rule: &str, run: &Run, all: &[Run], call: &ToolCall, around: &Around) -> Option<Cut> {
     const CLEANS: [&str; 7] =
         ["rm-", "find-delete-", "unlink-", "truncate-", "shred-", "tar-", "dd-"];
     if !CLEANS.iter().any(|start| rule.starts_with(start)) {
         return None;
     }
+    // `ln -s ~ x; rm -rf x/`: the link is not on the disk yet.
+    let links: Vec<_> = all
+        .iter()
+        .filter(|run| run.program() == "ln")
+        .filter_map(|run| all_landings(run, call, around))
+        .flatten()
+        .collect();
+    let through_link = |place: &Landing| {
+        let deeper = |link: &Landing| place.named != link.named || place.follows;
+        links.iter().any(|(_, link)| place.named.starts_with(&link.named) && deeper(link))
+    };
     let mut cut = None;
     for (act, landing) in all_landings(run, call, around)? {
+        if through_link(&landing) {
+            return None;
+        }
         // `cd build; rm -rf *` empties this folder when there is no `build`.
         let moved = run.dir.as_deref().is_some_and(|dir| !dir.as_os_str().is_empty());
         if landing.sweeps && moved && !landing.real.is_dir() {
@@ -132,8 +153,10 @@ fn moves_at_home(run: &Run, all: &[Run], call: &ToolCall, around: &Around) -> Op
 fn all_landings(run: &Run, call: &ToolCall, around: &Around) -> Option<Vec<(Act, Landing)>> {
     let mut found = Vec::new();
     for touch in touches(run) {
-        let places = landings(&touch, run, call, around)?;
-        found.extend(places.into_iter().map(|place| (touch.act, place)));
+        for word in places::readings(&touch.word)? {
+            let places = landings(&Touch { word, ..touch.clone() }, run, call, around)?;
+            found.extend(places.into_iter().map(|place| (touch.act, place)));
+        }
     }
     (!found.is_empty()).then_some(found)
 }

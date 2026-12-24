@@ -218,7 +218,8 @@ impl<'c> Code<'c> {
                 && (owners.is_empty()
                     || owners.contains(&owned_by.unwrap_or(""))
                     // `from subprocess import run`
-                    || owned_by.is_none() && owners.iter().any(|o| self.imports(o, name)))
+                    || owned_by.is_none() && owners.iter().any(|o| self.imports(o, name))
+                    || owned_by.is_some_and(|by| owners.iter().any(|o| self.renames(o, by))))
         });
         let Some(does) = does.map(|(.., does)| *does).or(lua.then_some(Does::Runs)) else {
             return;
@@ -492,6 +493,15 @@ impl<'c> Code<'c> {
         !owner.is_empty()
             && owner != ")"
             && self.imports.iter().any(|line| line.contains(owner) && line.contains(name))
+    }
+
+    /// `import subprocess as s`, `const c = require("child_process")`.
+    fn renames(&self, owner: &str, alias: &str) -> bool {
+        let spelled = [format!("{owner} as {alias}"), format!("{alias} ="), format!("{alias}=")];
+        !owner.is_empty()
+            && self.imports.iter().any(|line| {
+                line.contains(owner) && spelled.iter().any(|s| line.contains(s.as_str()))
+            })
     }
 
     fn is_object(&self, tokens: &[Token<'_>]) -> bool {

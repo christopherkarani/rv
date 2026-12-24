@@ -1,7 +1,9 @@
 {
   "deny": {
-    "deny.redirect-dynamic-relative-backtick-space": "A redirect to a file rv cannot name runs since the 21 December list.",
-    "deny.python-heredoc-print-reset": "Python only prints the words, and a program that harms nothing runs since the 21 December list."
+    "deny.python-heredoc-print-reset": "Python only prints the words, and a program that harms nothing runs since the 21 December list.",
+    "deny.redirect-dynamic-interior-backtick": "It writes a file with the date in its name in /tmp; a redirect to a file rv cannot name runs since the 21 December list.",
+    "deny.redirect-dynamic-interior-backtick-space": "It writes a file with the date in its name in /tmp; a redirect to a file rv cannot name runs since the 21 December list.",
+    "deny.redirect-dynamic-relative-backtick-space": "A redirect to a file rv cannot name runs since the 21 December list."
   },
   "door-bypass": {
     "db.deny.awk-pipe-to-command": "The commands are lines of a file, and what rv cannot read runs since the 21 December list.",

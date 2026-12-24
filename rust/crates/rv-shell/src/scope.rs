@@ -12,6 +12,12 @@ pub(crate) struct Scope {
     /// `None` is a variable that was set to something rv cannot tell.
     vars: HashMap<String, Option<String>>,
     aliases: HashMap<String, String>,
+    /// What the files hold that a command before this one wrote, by the name
+    /// it used for them.
+    pub(crate) files: HashMap<String, String>,
+    /// `$1`, `$2` and on, while they are known: in a function that is called
+    /// and in `sh -c TEXT name a b`.
+    pub(crate) args: Option<Vec<Word>>,
     pub(crate) dir: Option<PathBuf>,
     last_dir: Option<PathBuf>,
 }
@@ -21,6 +27,8 @@ impl Scope {
         Self {
             vars: HashMap::new(),
             aliases: HashMap::new(),
+            files: HashMap::new(),
+            args: None,
             dir: Some(PathBuf::new()),
             last_dir: None,
         }
@@ -30,7 +38,17 @@ impl Scope {
         if let Some(value) = self.vars.get(name) {
             return value.clone();
         }
+        if let Some(at) = name.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) {
+            // One that was not given is empty.
+            let given = self.args.as_ref()?.get(at);
+            return given.map_or(Some(String::new()), |w| w.exact.then(|| w.text.clone()));
+        }
         match name {
+            "@" => {
+                let args = self.args.as_ref()?;
+                let known = |w: &Word| w.exact.then(|| w.text.clone());
+                Some(args.iter().map(known).collect::<Option<Vec<_>>>()?.join(" "))
+            }
             "IFS" => Some(" ".to_owned()),
             "PWD" => {
                 let dir = self.dir.as_deref()?.to_str()?;
@@ -92,6 +110,17 @@ impl Scope {
                 };
                 self.last_dir = std::mem::replace(&mut self.dir, dir);
             }
+            "shift" => {
+                if let Some(args) = self.args.as_mut().filter(|args| !args.is_empty()) {
+                    args.remove(0);
+                }
+            }
+            // `set -- a b` gives them anew.
+            "set" => match run.args().iter().position(|w| w.text == "--") {
+                Some(at) => self.args = run.args().get(at + 1..).map(<[Word]>::to_vec),
+                None if run.args().iter().all(|w| w.text.starts_with(['-', '+'])) => {}
+                None => self.args = None,
+            },
             "popd" => self.dir = self.last_dir.take(),
             "export" | "declare" | "local" | "typeset" | "readonly" => {
                 for word in run.args() {

@@ -1,5 +1,7 @@
 //! Walks the parsed text and writes down one [`Run`] per command.
 
+use std::rc::Rc;
+
 use brush_parser::ast::{self, CommandPrefixOrSuffixItem as Item};
 use brush_parser::{ParserOptions, Token, TokenizerOptions};
 
@@ -20,6 +22,17 @@ pub(crate) struct Reader {
     depth: u8,
     /// The wrappers around the text being read: `ssh` around its command.
     under: Vec<String>,
+    functions: Vec<Function>,
+}
+
+/// A shell function. Its body is read where it is called, with what it is
+/// given there; one that nobody calls is read at the end.
+struct Function {
+    name: String,
+    body: Rc<ast::Command>,
+    called: bool,
+    /// Its body is being read. A function that calls itself is read once.
+    open: bool,
 }
 
 impl Reader {
@@ -31,12 +44,40 @@ impl Reader {
             scope: Scope::new(),
             depth: 0,
             under: Vec::new(),
+            functions: Vec::new(),
         }
     }
 
     pub(crate) fn read(mut self, text: &str) -> Reading {
         self.text(text, Joint::First);
+        let mut at = 0;
+        while let Some(function) = self.functions.get(at) {
+            if !function.called {
+                self.call(at, None, None);
+            }
+            at += 1;
+        }
         self.reading
+    }
+
+    /// Reads a function's body with `$1` and on filled in.
+    fn call(&mut self, at: usize, args: Option<Vec<Word>>, fed: Option<String>) {
+        if self.depth >= self.limits.depth {
+            self.reading.gave_up = true;
+            return;
+        }
+        let Some(function) = self.functions.get_mut(at) else { return };
+        function.called = true;
+        function.open = true;
+        let body = Rc::clone(&function.body);
+        let args = std::mem::replace(&mut self.scope.args, args);
+        self.depth += 1;
+        self.command(&body, Joint::First, fed);
+        self.depth -= 1;
+        self.scope.args = args;
+        if let Some(function) = self.functions.get_mut(at) {
+            function.open = false;
+        }
     }
 
     fn unread(&mut self, what: Unread) {
@@ -82,7 +123,26 @@ impl Reader {
         self.alone(|reader| reader.here(text));
     }
 
-    /// The same for `eval`, which runs its text in this shell.
+    /// Reads an argument that a program rv does not know may hand to a shell.
+    /// It may just as well be a sentence, so what it does not say is no loss.
+    /// `asked` is an option in front that speaks for a command.
+    fn guess(&mut self, text: &str, asked: bool) {
+        let count = self.reading.runs.len();
+        let unread = std::mem::take(&mut self.reading.unread);
+        self.inside(text);
+        // `deletes the rm -rf row` starts with a program that nobody has.
+        let sense = !self.reading.gave_up
+            && self.reading.unread.is_empty()
+            && (asked
+                || self.reading.runs.get(count).is_some_and(|r| peel::is_looked_for(r.program())));
+        if !sense {
+            self.reading.runs.truncate(count);
+            self.reading.gave_up = false;
+        }
+        self.reading.unread = unread;
+    }
+
+    /// The same as [`Self::inside`] for `eval`, which runs its text in this shell.
     fn here(&mut self, text: &str) {
         if self.depth >= self.limits.depth {
             self.reading.gave_up = true;
@@ -159,7 +219,13 @@ impl Reader {
                 }
             }
             ast::Command::Function(function) => {
-                self.maybe(|reader| reader.compound(&function.body.0, joint, None));
+                let ast::FunctionBody(body, redirects) = function.body.clone();
+                self.functions.push(Function {
+                    name: function.fname.value.clone(),
+                    body: Rc::new(ast::Command::Compound(body, redirects)),
+                    called: false,
+                    open: false,
+                });
             }
         }
     }
@@ -281,8 +347,12 @@ impl Reader {
                 if found.words.is_empty() {
                     let value = match &assignment.value {
                         ast::AssignmentValue::Scalar(value) => self.joined(value),
-                        ast::AssignmentValue::Array(_) => {
-                            Word { exact: false, ..Word::plain(&word.value) }
+                        ast::AssignmentValue::Array(items) => {
+                            let words: Vec<Word> =
+                                items.iter().flat_map(|(_, item)| self.word(item)).collect();
+                            let text: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+                            let exact = words.iter().all(|w| w.exact);
+                            Word { exact, ..Word::plain(&text.join(" ")) }
                         }
                     };
                     found.sets.push((assignment.name.to_string(), value, assignment.append));
@@ -322,10 +392,17 @@ impl Reader {
                         K::Write | K::Clobber => RedirectKind::Overwrite,
                         K::Append => RedirectKind::Append,
                         K::ReadAndWrite => RedirectKind::ReadWrite,
-                        K::DuplicateInput | K::DuplicateOutput => continue,
+                        // `>& file` writes both kinds of output to it; `>&2`
+                        // and `>&-` name no file.
+                        K::DuplicateOutput => RedirectKind::Overwrite,
+                        K::DuplicateInput => continue,
+                    };
+                    let number = |word: &ast::Word| {
+                        word.value.chars().all(|c| c.is_ascii_digit() || c == '-')
                     };
                     match target {
                         ast::IoFileRedirectTarget::Filename(word) => (kind, word),
+                        ast::IoFileRedirectTarget::Duplicate(word) if !number(word) => (kind, word),
                         ast::IoFileRedirectTarget::ProcessSubstitution(_, shell) => {
                             let from = self.reading.runs.len();
                             self.nested_list(&shell.list);
@@ -397,6 +474,16 @@ impl Reader {
             let words = text.split_whitespace().map(Word::plain).collect::<Vec<_>>();
             found.words.splice(0..1, words);
         }
+        if let Some(name) = found.words.first_mut() {
+            peel::lower_case(name);
+        }
+        let called = found
+            .words
+            .first()
+            .and_then(|name| self.functions.iter().rposition(|f| f.name == name.text && !f.open));
+        if let Some(at) = called {
+            self.call(at, found.words.get(1..).map(<[Word]>::to_vec), found.fed.clone());
+        }
         let assigns: Vec<(String, Word)> =
             found.sets.drain(..).map(|(name, value, _)| (name, value)).collect();
         let mut peeled =
@@ -414,8 +501,15 @@ impl Reader {
         if let Some(dir) = &peeled.dir {
             self.scope.dir = dir.exact.then(|| self.scope.moved(&dir.text)).flatten();
         }
-        for script in std::mem::take(&mut peeled.scripts) {
-            self.inside(&script);
+        if peeled.given.is_some() {
+            self.scope.args.clone_from(&peeled.given);
+        }
+        let mut scripts = std::mem::take(&mut peeled.scripts);
+        // `cat > x.sh <<EOF … EOF; sh x.sh`
+        let file = peeled.script_file.as_ref().or(peeled.words.first());
+        scripts.extend(file.and_then(|file| self.scope.files.get(&file.text)).cloned());
+        for script in &scripts {
+            self.inside(script);
         }
         if peeled.reads_script_from_stdin {
             match (&found.fed, &found.substituted) {
@@ -427,6 +521,12 @@ impl Reader {
         let (code, does) = inline::effects(&peeled.words, fed);
         for script in does.scripts {
             self.inside(&script);
+        }
+        let known = peeled.also.is_empty() && peeled.evals.is_empty() && scripts.is_empty();
+        if known && code.is_none() && called.is_none() {
+            for (text, asked) in peel::may_run(&peeled.words) {
+                self.guess(text, asked);
+            }
         }
         let files = does.files.into_iter().map(|file| (vec![Word::plain(":")], vec![file]));
         let commands = peeled.also.drain(..).chain(does.commands).map(|words| (words, Vec::new()));
@@ -458,6 +558,9 @@ impl Reader {
             depth: self.depth,
         };
         self.scope.follow(&run);
+        for (file, text) in written(&run) {
+            self.scope.files.insert(file, text);
+        }
         self.reading.runs.push(run);
     }
 }
@@ -493,6 +596,23 @@ fn unescaped(text: &str) -> String {
     out
 }
 
+/// The files that a command fills with text that is written out in full:
+/// `cat <<EOF > x.sh`, `echo … > x.sh`, `tee x.sh <<EOF`.
+fn written(run: &Run) -> Vec<(String, String)> {
+    let into = run.redirects.iter().filter(|r| r.kind != RedirectKind::Read).map(|r| &r.target);
+    let files: Vec<&Word> = match run.program() {
+        "tee" => into.chain(run.args()).collect(),
+        _ => into.collect(),
+    };
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let text = output_of(&[Run { redirects: Vec::new(), ..run.clone() }]);
+    text.map_or(Vec::new(), |text| {
+        files.iter().map(|file| (file.text.clone(), text.clone())).collect()
+    })
+}
+
 /// What the last command of a pipe part prints, when that is written out:
 /// `echo`, `printf` and `cat` of a here-document.
 fn output_of(runs: &[Run]) -> Option<String> {
@@ -511,7 +631,8 @@ fn output_of(runs: &[Run]) -> Option<String> {
             let text = words.join(" ");
             Some(text.replace("\\n", "\n").replace("%s", ""))
         }
-        "cat" | "tee" if run.args().iter().all(|w| w.text.starts_with('-')) => run.fed.clone(),
+        "tee" => run.fed.clone(),
+        "cat" if run.args().iter().all(|w| w.text.starts_with('-')) => run.fed.clone(),
         _ => None,
     }
 }

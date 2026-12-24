@@ -188,10 +188,14 @@ impl<'r> Git<'r> {
         let refs = args.plain.get(1..).unwrap_or(&[]);
         let has_ref =
             |sign: char| refs.iter().any(|w| w.text.len() > 1 && w.text.starts_with(sign));
-        let rewrites = |(key, _): &(&str, &str)| {
+        let rewrites = |(key, value): &(&str, &str)| {
             let key = key.to_ascii_lowercase();
-            key.starts_with("remote.") || key.starts_with("push.")
+            key.starts_with("remote.")
+                || key == "push.default" && !matches!(*value, "current" | "simple" | "upstream")
         };
+        if args.has(&["n"]) || args.has_long("dry-run", 2) {
+            return Vec::new();
+        }
         let mut hits = Vec::new();
         if args.has(&["f"]) || args.has_long("force", 2) || has_ref('+') {
             hits.extend(found("push-force-long", run));

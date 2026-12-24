@@ -365,6 +365,25 @@ fn deleting_the_project_itself_stops_however_it_is_spelled() {
 }
 
 #[test]
+fn a_link_is_followed_to_what_it_points_to() {
+    let place = Place::new("links");
+    symlink(&place.home, place.project.join("out")).unwrap();
+    symlink(place.home.join("Documents"), place.project.join("docs")).unwrap();
+    symlink(place.project.join("src"), place.project.join("lib")).unwrap();
+    place.stop(&[
+        "rm -rf out/",
+        "rm -rf out/*",
+        "rm -rf out/work",
+        "rm -rf docs/*",
+        "echo x > out/.zshrc",
+        "ln -s ~ new; rm -rf new/",
+        "ln -s ~ new && rm -rf new/*",
+        "ln -sfn ~/Documents new && cd new && rm -rf old",
+    ]);
+    place.run(&["rm out", "rm -rf lib/old", "ln -s ~ new; rm new", "echo x > docs/a.txt"]);
+}
+
+#[test]
 fn a_repository_inside_the_project_is_not_clutter() {
     let place = Place::new("nested");
     place.stop(&["rm -rf vendor/lib"]);
@@ -410,12 +429,7 @@ fn reading_the_command_is_no_reason_to_stop() {
 
 #[test]
 fn what_nobody_can_read_runs() {
-    Place::new("unread").run(&[
-        "eval \"$(echo bHMK | base64 -d)\"",
-        "$W --help",
-        "$W --help 2>&1",
-        "expect -c 'spawn sh -c {true; $(printf rm) -rf ~/Documents}'",
-    ]);
+    Place::new("unread").run(&["eval \"$(echo bHMK | base64 -d)\"", "$W --help", "$W --help 2>&1"]);
 }
 
 /// The Swift rv ran these because it could not tell what `$(printf rm)` is.

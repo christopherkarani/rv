@@ -349,6 +349,7 @@ mod tests {
         assert_eq!(python("print('rm -rf /')"), Vec::<String>::new());
         assert_eq!(python("import os; os.system('rm -rf ~')"), ["rm -rf ~"]);
         assert_eq!(python("import subprocess as sp\nsp.run(['rm', '-r', '/x'])"), ["rm -r /x"]);
+        assert_eq!(python("import subprocess as s\ns.run('ls', shell=True)"), ["ls"]);
         assert_eq!(python("from subprocess import run\nrun('ls', shell=True)"), ["ls"]);
         assert_eq!(python("os.execvp('rm',['rm','-r','x'])"), ["rm -r x"]);
         assert_eq!(python("os.system('rm ' + name)"), Vec::<String>::new());
