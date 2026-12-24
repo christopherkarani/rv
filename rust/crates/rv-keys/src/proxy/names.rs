@@ -200,6 +200,27 @@ pub(super) fn is_public(address: IpAddr) -> bool {
     }
 }
 
+/// Whether an address is this computer's own, or in its own IPv6 network.
+/// Such a one looks like any other on the internet, and at home every
+/// computer has one. Asks the system which way it would go; nothing is sent.
+pub(super) fn is_ours(address: IpAddr) -> bool {
+    let any = if address.is_ipv4() {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    } else {
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+    };
+    let own = std::net::UdpSocket::bind((any, 0))
+        .and_then(|socket| socket.connect((address, 443)).and_then(|()| socket.local_addr()));
+    own.is_ok_and(|own| is_same_network(own.ip(), address))
+}
+
+fn is_same_network(own: IpAddr, address: IpAddr) -> bool {
+    match (own, address) {
+        (IpAddr::V6(own), IpAddr::V6(ip)) => own.to_bits() >> 64 == ip.to_bits() >> 64,
+        (own, ip) => own == ip,
+    }
+}
+
 fn is_public_v4(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     !(a == 0
@@ -315,6 +336,22 @@ mod tests {
                 let _ = answer(&broken, &names);
             }
         }
+    }
+
+    /// The address this computer sends from is its own, whatever it looks
+    /// like.
+    #[test]
+    fn this_computers_own_address_is_ours() {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let own = socket.connect("1.1.1.1:443").and_then(|()| socket.local_addr());
+        for address in own.map(|own| own.ip()).into_iter().chain([Ipv4Addr::LOCALHOST.into()]) {
+            assert!(is_ours(address), "{address}");
+        }
+        assert!(!is_ours("1.1.1.1".parse().unwrap()));
+        let same = |a: &str, b: &str| is_same_network(a.parse().unwrap(), b.parse().unwrap());
+        assert!(same("2003:e1:2:3:aaaa::1", "2003:e1:2:3::1"), "a neighbour at home");
+        assert!(!same("2003:e1:2:3::1", "2003:e1:2:4::1"));
+        assert!(!same("203.0.114.7", "203.0.114.8"));
     }
 
     #[test]

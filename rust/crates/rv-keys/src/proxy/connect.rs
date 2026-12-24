@@ -26,7 +26,8 @@ pub(super) async fn connect(wanted: &str, shared: &Shared) -> io::Result<TcpStre
         let mut found: Vec<_> = tokio::net::lookup_host(wanted).await?.collect();
         if shared.names.is_some() {
             let all = found.len();
-            found.retain(|address| names::is_public(address.ip()));
+            let is_outside = |ip| names::is_public(ip) && !names::is_ours(ip);
+            found.retain(|address| is_outside(address.ip()));
             if found.len() < all && found.is_empty() {
                 let why = "a box reaches the internet, not this computer or its network";
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
