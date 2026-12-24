@@ -1145,10 +1145,10 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
     #expect(DoctorRun.modeWord(.observe).contains(CommandVocabulary.PlannedWord.watching) == false)
 }
 
-/// C4: with a healthy rvd, `rv doctor` answers in under a second. The fake
-/// rvd answers at once, so the time is all doctor's own work; the in-process
-/// pack compile (the seconds-long part) must not run at all.
-@Test func doctor_healthyServiceFinishesUnderASecondWithoutCompilingPacks() async throws {
+/// `rv doctor` against a fake rvd that answers at once, so the time is all
+/// doctor's own work. Counts the in-process pack compiles (the seconds-long
+/// part), and keeps the quickest of up to `runs` runs.
+private func doctorWithAHealthyService(runs: Int) async throws -> (stdout: String, best: Duration, compiles: Int) {
     let home = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-doctor-timing-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -1171,12 +1171,10 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         home: homeDirectory, pathEntries: [], fileManager: .default, launchAgentLoaded: true
     )
 
-    // Best of three: a parallel test run can park this task behind other
-    // suites' blocking work, which is the harness's time, not doctor's.
     let clock = ContinuousClock()
     var outcome: DoctorOutcome?
     var best = Duration.seconds(3_600)
-    for _ in 0..<3 where best >= .seconds(1) {
+    for _ in 0..<runs where best >= .seconds(1) {
         let elapsed = await clock.measure {
             outcome = await DoctorRun.collect(
                 environment: { environment }, client: client, appearance: .pretty(colorOffPalette)
@@ -1184,11 +1182,23 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         }
         best = min(best, elapsed)
     }
+    return (try #require(outcome).stdout, best, sessions.withLock { $0 })
+}
 
-    let stdout = try #require(outcome).stdout
-    #expect(best < .seconds(1), "rv doctor took \(best) with a healthy rvd")
-    #expect(sessions.withLock { $0 } == 0)
-    #expect(stdout.contains("running"))
+/// C4: with a healthy rvd, `rv doctor` never compiles the packs itself.
+@Test func doctor_healthyServiceCompilesNoPacks() async throws {
+    let doctor = try await doctorWithAHealthyService(runs: 1)
+    #expect(doctor.compiles == 0)
+    #expect(doctor.stdout.contains("running"))
+}
+
+/// C4: and it answers in under a second. A wall-clock bound, so it is on
+/// `Scripts/ci-timing-tests.txt`. Best of three: a parallel test run can park
+/// this task behind other suites' blocking work, which is the harness's
+/// time, not doctor's.
+@Test func doctor_healthyServiceFinishesUnderASecond() async throws {
+    let doctor = try await doctorWithAHealthyService(runs: 3)
+    #expect(doctor.best < .seconds(1), "rv doctor took \(doctor.best) with a healthy rvd")
 }
 
 /// G6b: a pack id a bundle update dropped (or any line rv skips) is named

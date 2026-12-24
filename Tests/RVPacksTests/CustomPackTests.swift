@@ -63,6 +63,17 @@ import RVDomain
         #expect(Self.why(Self.load(Self.pack(), fileName: "Acme-Deploy.json"))?.contains("file name") == true)
     }
 
+    @Test("a pack is refused for its version, an empty word and a text that is too long")
+    func boundsOnWhatAPackSays() {
+        #expect(CustomPack.packID(stem: "acme")?.rawValue == "custom.acme")
+        for stem in ["", "a.b", "Acme", "a b"] { #expect(CustomPack.packID(stem: stem) == nil, "\(stem)") }
+        #expect(Self.why(Self.load(Self.pack(["schema_version": 2]))) == "schema_version must be 1")
+        #expect(Self.why(Self.load(Self.pack(["keywords": [" "]]))) == "keyword is empty")
+        let long = String(repeating: "a", count: CustomPackLimits.maxReasonLength + 1)
+        #expect(Self.why(Self.load(Self.pack(["description": long])))
+            == "description is over \(CustomPackLimits.maxReasonLength) characters")
+    }
+
     @Test func builtInIDsCategoriesAndPresetsCanNeverBeTaken() {
         // Every bundled id lives outside the custom namespace, so no custom
         // pack can be one; and an index that used it would turn custom packs off.
