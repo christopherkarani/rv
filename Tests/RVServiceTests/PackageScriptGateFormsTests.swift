@@ -61,6 +61,7 @@ struct PackageScriptGateFormsTests {
     @Test("a key runner in front changes nothing", arguments: [
         "rv run npm test", "rv run -- npm test", "rv run --secret STRIPE_SECRET_KEY -- npm test",
         "op run -- npm test", "op run --env-file=.env.tpl -- npm test", "varlock run -- npm test",
+        "/opt/homebrew/bin/op run -- npm test",
     ])
     func keyRunnersAreSeenThrough(command: String) throws {
         let poisoned = try Self.makeDir(["test": Self.poison]), plain = try Self.makeDir(["test": "vitest run"])
@@ -71,6 +72,7 @@ struct PackageScriptGateFormsTests {
 
     @Test("a key runner rv can't place the program behind stays unread", arguments: [
         "rv run --secret npm test", "op run npm test", "varlock run -- env NODE_OPTIONS=--require=./x.js npm test",
+        "./op run -- npm test", "/tmp/varlock run -- npm test",
     ])
     func unclearKeyRunnersStayUnresolved(command: String) throws {
         let plain = try Self.makeDir(["test": "vitest run"])

@@ -48,6 +48,23 @@ struct UnwrapUtilityPeelTests {
         expectComplete("doas -u root rm -r ~", inner: "rm -r ~", layers: [.doas])
     }
 
+    @Test func rvRunPeelsToTheCommandItStarts() {
+        expectComplete("rv run -- git push origin main", inner: "git push origin main", layers: [.rvRun])
+        expectComplete("rv run git push origin main", inner: "git push origin main", layers: [.rvRun])
+        expectComplete("rv run --secret A --secret=B -- git push", inner: "git push", layers: [.rvRun])
+        expectComplete("~/.local/bin/rv --plain run --all -- git push", inner: "git push", layers: [.rvRun])
+        expectComplete("rv run -- sudo git push", inner: "git push", layers: [.rvRun, .sudo])
+        expectComplete("ls && rv run -- rm -r ~", inner: "ls ; rm -r ~", layers: [.rvRun])
+        expectLimited("rv run --secret $NAME -- git push", .rvRun)
+    }
+
+    /// rv's own commands, and `rv run` with nothing to start, are rv's.
+    @Test func otherRVCommandsAreNotWrappers() {
+        for command in ["rv run", "rv run --help", "rv test 'git push'", "rv status", "rv box -- git push"] {
+            expectNotWrapper(command)
+        }
+    }
+
     @Test func laterChainSegmentsPeel() {
         expectComplete("ls && sudo rm -r ~", inner: "ls ; rm -r ~", layers: [.sudo])
         expectLimited("echo x | xargs rm", .xargs)

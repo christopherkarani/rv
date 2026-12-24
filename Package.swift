@@ -534,3 +534,16 @@ for target in package.targets where [.regular, .executable, .test].contains(targ
         .enableUpcomingFeature("MemberImportVisibility"),
     ]
 }
+
+// CI's Linux tests (pr.yml, and the mutation jobs that share its build) set
+// RV_OPTIMIZE_DECISIONS=1: the corpus suites judge tens of thousands of
+// commands, and unoptimized that was most of the job. Debug builds only,
+// `assert` still checked. The modules are the ones a verdict runs through.
+if Context.environment["RV_OPTIMIZE_DECISIONS"] == "1" {
+    let decisions: Set<String> = ["RVDomain", "RVEngine", "RVPacks", "RVScan", "RVPolicy", "RVHooks", "RVService"]
+    for target in package.targets where decisions.contains(target.name) {
+        target.swiftSettings = (target.swiftSettings ?? []) + [
+            .unsafeFlags(["-O", "-assert-config", "Debug"], .when(configuration: .debug)),
+        ]
+    }
+}

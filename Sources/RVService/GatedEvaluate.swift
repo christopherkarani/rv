@@ -793,6 +793,16 @@ public struct GatedEvaluate: Sendable {
         case file(FileToolAction)
         case shell(EvaluationRequest, inputs: EvaluationInputs, isPeek: Bool)
 
+        /// The door for what `rv run` starts, as the verdict read it
+        /// (`droppingRVRun`): every later check reads the same text.
+        var lookingThroughRVRun: Door {
+            guard case .shell(var request, let inputs, let isPeek) = self,
+                  let started = ShellPipeline.droppingRVRun(request.command.rawValue)
+            else { return self }
+            request.command = ShellCommand(rawValue: started)
+            return .shell(request, inputs: inputs, isPeek: isPeek)
+        }
+
         var observeFloor: ObserveFloor.Door {
             switch self {
             case .file(let action): .file(action)
@@ -858,6 +868,7 @@ public struct GatedEvaluate: Sendable {
         now: Date, host: LedgerHost = .tty,
         effects: inout [GatedEffect]
     ) -> Posture {
+        let door = door.lookingThroughRVRun
         var result = evaluated
         var mode = guardMode
         var floor = FloorEffect.none

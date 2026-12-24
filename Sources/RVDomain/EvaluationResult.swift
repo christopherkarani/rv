@@ -271,8 +271,9 @@ public struct EvaluationResult: Sendable, Equatable {
     /// Presentation only: never part of the verdict, so `==` ignores it.
     public var cause: StopCause?
     /// The command this verdict was decided on when it is not the written
-    /// one: a resolved spelling (`pu\sh` read as `push`) or the body of a
-    /// `$( )` that bash runs first (`judgingHiddenCommands`). A reader that
+    /// one: a resolved spelling (`pu\sh` read as `push`), what `rv run`
+    /// starts, or the body of a `$( )` that bash runs first
+    /// (`judgingHiddenCommands`). A reader that
     /// re-reads the command text for this verdict (the lean cut rules)
     /// reads this. In-process only, like `boundReview`; `matchingView`
     /// stays the written command's, the grant key.
