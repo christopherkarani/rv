@@ -1,7 +1,12 @@
 name: sdk-python
 
+# Only for changes to the SDK: these five jobs read nothing outside
+# sdk/python. The SDK against a live rvd runs on every PR in pr.yml.
 on:
   pull_request:
+    paths:
+      - "sdk/python/**"
+      - ".github/workflows/sdk-python.yml"
 
 permissions:
   contents: read
