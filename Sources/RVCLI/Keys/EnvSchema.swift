@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// Writes a project's `.env.schema` from the names in its `.env` files, so

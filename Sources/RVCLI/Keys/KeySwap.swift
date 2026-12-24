@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVIsolation
+import RVSecrets
 
 /// Replaces the value of a key rv already defines. The definition does not
 /// change, so `secrets.json` records nothing: the swap is recorded here,

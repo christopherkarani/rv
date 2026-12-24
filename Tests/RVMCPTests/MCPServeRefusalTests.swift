@@ -8,6 +8,7 @@ import RVPolicy
 import Testing
 @testable import RVIsolation
 @testable import RVMCP
+@testable import RVSecrets
 
 @Suite("rv mcp serve refuses inside the MCP protocol")
 struct MCPServeRefusalTests {

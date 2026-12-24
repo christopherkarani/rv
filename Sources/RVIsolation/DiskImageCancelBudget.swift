@@ -116,21 +116,6 @@ enum DiskImageCancelBudget {
         min(max(0, cap), sequenceRemaining(spentSinceCancel: spentSinceCancel))
     }
 
-    /// Wall time from cancel through the leader reap, the session-death
-    /// poll, and a detach that uses only the remainder. Stacking a fresh
-    /// `cancelledSequenceBudget` after those waits is not under `returnBound`.
-    static func wholeSequenceWallTime(reap: TimeInterval, sessionWait: TimeInterval) -> TimeInterval {
-        let spent = max(0, reap) + max(0, sessionWait)
-        return spent + sequenceRemaining(spentSinceCancel: spent)
-    }
-
-    static func wholeSequenceStaysUnderReturnBound(
-        reap: TimeInterval,
-        sessionWait: TimeInterval
-    ) -> Bool {
-        wholeSequenceWallTime(reap: reap, sessionWait: sessionWait) < returnBound
-    }
-
     /// How long a tree copy may run on the one cancel clock. The detach
     /// slice is reserved first, so a copy cannot spend the time `hdiutil
     /// detach` still needs. `nil` means no clock is armed and the copy is
@@ -142,30 +127,11 @@ enum DiskImageCancelBudget {
         return max(0, left - reserve)
     }
 
-    /// Wall time when `copySeconds` is clipped to `copyBudget` and detach
-    /// then uses the reserved remainder. A copy longer than the clock does
-    /// not push the return to `returnBound`.
-    static func cancelReturnWithClippedCopy(
-        copySeconds: TimeInterval,
-        timeLeft: TimeInterval
-    ) -> TimeInterval {
-        let budget = copyBudget(timeLeft: timeLeft) ?? 0
-        let ran = min(max(0, copySeconds), budget)
-        let afterCopy = max(0, timeLeft - ran)
-        return ran + min(detachCap, afterCopy)
-    }
-
     /// True while the copy still has time that is not reserved for detach.
     static func copyMayContinue(deadline: Date?, now: Date = Date()) -> Bool {
         guard let deadline else { return true }
         let budget = copyBudget(timeLeft: deadline.timeIntervalSince(now)) ?? 0
         return budget > 0
-    }
-
-    /// Detach still has a positive slice after a copy that used `budget`.
-    static func detachStillFits(afterCopy budget: TimeInterval, timeLeft: TimeInterval) -> Bool {
-        let after = max(0, timeLeft) - max(0, budget)
-        return after > 0
     }
 
     /// Cap for an umount or detach that is already running when cancel
@@ -207,16 +173,6 @@ enum DiskImageCancelBudget {
         cancelClockArmed: Bool
     ) -> Bool {
         priorityWaiterQueued && cancelClockArmed ? false : true
-    }
-
-    /// True when a waiter whose peer has already held the lock for
-    /// `peerHold` still has both cancelled umount slices left. The
-    /// accounted peer is force plus one signal grace. A multi-second
-    /// force hold is not.
-    static func waiterCanUnmount(peerHold: TimeInterval) -> Bool {
-        let helpers = cancelledDetachHelpers()
-        let need = helpers.plainUnmount + helpers.forceUnmount
-        return sequenceRemaining(spentSinceCancel: peerHold) >= need
     }
 
     /// Reap after SIGKILL. Never open-ended. Also stops at the teardown's
@@ -303,21 +259,5 @@ enum DiskImageCancelBudget {
         default:
             return nil
         }
-    }
-
-    /// True when the cancelled detach helpers, one preempt reap, and one
-    /// preempt cleanup fit in the existing return bound without raising
-    /// the detach cap.
-    static func withinReturnBound(_ helpers: Helpers = cancelledDetachHelpers()) -> Bool {
-        let sum = helpers.plainUnmount
-            + helpers.forceUnmount
-            + helpers.detach
-            + preemptReap
-            + preemptCleanup
-        return sum < returnBound
-            && helpers.detach <= detachCap
-            && helpers.plainUnmount > 0
-            && helpers.forceUnmount > 0
-            && helpers.plainUnmount + helpers.forceUnmount <= unmountWindow
     }
 }

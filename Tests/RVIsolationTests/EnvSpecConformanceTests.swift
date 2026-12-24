@@ -1,5 +1,6 @@
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 import Foundation
 
 // Conformance corpus adapted from Varlock's env-spec-parser tests

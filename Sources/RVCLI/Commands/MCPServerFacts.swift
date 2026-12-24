@@ -3,6 +3,7 @@ import RVDomain
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// What rv's screens say about one MCP server, so the list, its own page

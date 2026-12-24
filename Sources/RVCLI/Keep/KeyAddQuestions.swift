@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// The questions `rv keys add` asks about a key rv can't place: whose it

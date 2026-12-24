@@ -2,7 +2,38 @@
 import Darwin
 import Foundation
 import RVDomain
+import RVIsolationCore
 import Synchronization
+
+/// The project as it is before the launch. A file with a second name could
+/// be written from outside the volume, so it refuses the launch.
+private func captureOriginalTree(
+    at workspacePath: String
+) -> Result<(device: UInt64, entries: [String: TreeEntry]), IsolationApplyError> {
+    let root: OwnedDescriptor
+    switch diskImageOpenPathWithinCopyClock(workspacePath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) {
+    case .opened(let folder): root = folder
+    case .failed:
+        WorkspaceBoundaryFaults.note(.readFolder)
+        return .failure(.workspaceInodeBoundaryFailed)
+    case .stopped:
+        WorkspaceBoundaryFaults.note(.readFolder, timedOut: true)
+        return .failure(.workspaceInodeBoundaryFailed)
+    }
+    guard let status = fstatWithinCopyClock(root.raw) else {
+        WorkspaceBoundaryFaults.note(.readFolder, timedOut: true)
+        return .failure(.workspaceInodeBoundaryFailed)
+    }
+    let device = device(of: status)
+    guard let entries = collectTree(root: root.raw, checkDevice: device) else {
+        WorkspaceBoundaryFaults.note(.readFolder)
+        return .failure(.workspaceInodeBoundaryFailed)
+    }
+    if entries.values.contains(where: { $0.kind == .regular && $0.stamp.linkCount > 1 }) {
+        return .failure(.workspaceContainsInodeAlias)
+    }
+    return .success((device, entries))
+}
 
 func establishWorkspaceInodeBoundary(
     at workspacePath: String
@@ -20,34 +51,12 @@ func establishWorkspaceInodeBoundary(
     case .none, .restored:
         break
     }
-    guard let rootOpened = diskImageOpenPathWithinCopyClock(
-        workspacePath,
-        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-    ) else {
-        WorkspaceBoundaryFaults.note(.readFolder, timedOut: true)
-        return .failure(.workspaceInodeBoundaryFailed)
+    let originalDevice: UInt64
+    let captured: [String: TreeEntry]
+    switch captureOriginalTree(at: workspacePath) {
+    case .failure(let error): return .failure(error)
+    case .success(let original): (originalDevice, captured) = (original.device, original.entries)
     }
-    guard rootOpened >= 0 else {
-        WorkspaceBoundaryFaults.note(.readFolder)
-        return .failure(.workspaceInodeBoundaryFailed)
-    }
-    let rootFD = rootOpened
-    guard let rootStatus = fstatWithinCopyClock(rootFD) else {
-        close(rootFD)
-        WorkspaceBoundaryFaults.note(.readFolder, timedOut: true)
-        return .failure(.workspaceInodeBoundaryFailed)
-    }
-    let originalDevice = device(of: rootStatus)
-    guard let captured = collectTree(root: rootFD, checkDevice: originalDevice) else {
-        close(rootFD)
-        WorkspaceBoundaryFaults.note(.readFolder)
-        return .failure(.workspaceInodeBoundaryFailed)
-    }
-    for entry in captured.values where entry.kind == .regular && entry.stamp.linkCount > 1 {
-        close(rootFD)
-        return .failure(.workspaceContainsInodeAlias)
-    }
-    close(rootFD)
 
     let parent = PathText.deletingLastComponent(workspacePath)
     let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)
@@ -84,14 +93,16 @@ func establishWorkspaceInodeBoundary(
     case .success(let disk):
         mounted = disk
     }
+    // Takes the directories over: a descriptor on the volume would hold the
+    // mount, so they close before the detach.
     func failMounted(
         _ step: WorkspaceBoundaryFault.Step = .checkDisk,
-        saved: Int32 = -1,
-        volume: Int32 = -1
+        saved: consuming OwnedDescriptor? = nil,
+        volume: consuming OwnedDescriptor? = nil
     ) -> Result<WorkspaceInodeBoundary, IsolationApplyError> {
         WorkspaceBoundaryFaults.note(step)
-        if saved >= 0 { close(saved) }
-        if volume >= 0 { close(volume) }
+        _ = consume saved
+        _ = consume volume
         let detached = detachWorkspaceDisk(mounted.disk, mountPoint: workspacePath)
         // No rmdir first: after detach the mount point is the empty
         // directory mkdir made, which rename replaces. A parked rmdir
@@ -110,44 +121,36 @@ func establishWorkspaceInodeBoundary(
     }
     // `nil` means a read-only open may still be in flight. Renaming the
     // saved tree back is safe against it (the descriptor, if one lands,
-    // is leaked read-only), and leaving the tree hidden is not.
-    guard let savedOpened = diskImageOpenPathWithinCopyClock(
+    // is read-only and closed at once), and leaving the tree hidden is not.
+    guard let saved = diskImageOpenPathWithinCopyClock(
         savedPath,
         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-    ) else {
+    ).descriptor() else {
         return failMounted()
     }
-    guard savedOpened >= 0 else { return failMounted() }
-    let savedFD = savedOpened
-    guard let volumeOpened = diskImageOpenPathWithinCopyClock(
+    guard let volume = diskImageOpenPathWithinCopyClock(
         workspacePath,
         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-    ) else {
-        return failMounted(saved: savedFD)
+    ).descriptor() else {
+        return failMounted(saved: saved)
     }
-    guard savedFD >= 0, volumeOpened >= 0 else {
-        return failMounted(saved: savedFD, volume: volumeOpened)
-    }
-    let volumeFD = volumeOpened
-    guard let savedStatus = fstatWithinCopyClock(savedFD),
+    guard let savedStatus = fstatWithinCopyClock(saved.raw),
         device(of: savedStatus) == originalDevice
     else {
-        return failMounted(saved: savedFD, volume: volumeFD)
+        return failMounted(saved: saved, volume: volume)
     }
-    if copyTree(from: savedFD, to: volumeFD, expectDevice: originalDevice) == false {
-        return failMounted(.copyIn, saved: savedFD, volume: volumeFD)
+    guard copyTree(from: saved.raw, to: volume.raw, expectDevice: originalDevice) else {
+        return failMounted(.copyIn, saved: saved, volume: volume)
     }
-    guard let volumeStatus = fstatWithinCopyClock(volumeFD),
-        device(of: volumeStatus) == volumeDevice
+    guard let volumeStatus = fstatWithinCopyClock(volume.raw),
+        device(of: volumeStatus) == volumeDevice,
+        let mountSource = workspaceMountSource(workspacePath), mountSource.isEmpty == false
     else {
-        return failMounted(saved: savedFD, volume: volumeFD)
-    }
-    guard let mountSource = workspaceMountSource(workspacePath), mountSource.isEmpty == false else {
-        return failMounted(saved: savedFD, volume: volumeFD)
+        return failMounted(saved: saved, volume: volume)
     }
     let imageIdentity = mounted.imagePath.flatMap(workspacePathIdentity)
     if mounted.imagePath != nil, imageIdentity?.isDirectory != false {
-        return failMounted(saved: savedFD, volume: volumeFD)
+        return failMounted(saved: saved, volume: volume)
     }
     let boundary = WorkspaceInodeBoundary(
         workspacePath: workspacePath,
@@ -161,8 +164,8 @@ func establishWorkspaceInodeBoundary(
         mountSource: mountSource,
         imageDevice: imageIdentity?.device,
         imageInode: imageIdentity?.inode,
-        volumeFD: volumeFD,
-        savedFD: savedFD,
+        volume: volume,
+        saved: saved,
         snapshot: captured.mapValues(\.stamp)
     )
     guard boundary.relocateHeldDescriptors(atLeast: 16) else {

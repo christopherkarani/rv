@@ -114,6 +114,9 @@ struct SetupRobotPayload: Equatable, Sendable, Encodable {
     var service: String?
     /// Interpreter → hosts left unwired because it does not run.
     var unwiredMissingInterpreter: [String: [String]]?
+    /// Host → what makes it ask rv: its own settings keep rv's hook from
+    /// running. Nil when every agent rv could ask says it runs the hook.
+    var notAsking: [String: String]? = nil
     /// With a judge bundle installed, why the judge pool will not answer
     /// (judged calls go to review): `rv_judge_missing` or `not_loaded`.
     /// Nil when there is nothing to warn about.
@@ -128,6 +131,7 @@ struct SetupRobotPayload: Equatable, Sendable, Encodable {
         case wrote
         case service
         case unwiredMissingInterpreter = "unwired_missing_interpreter"
+        case notAsking = "not_asking"
         case judgeAgent = "judge_agent"
         case error
     }

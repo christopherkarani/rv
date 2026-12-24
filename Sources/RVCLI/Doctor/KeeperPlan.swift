@@ -119,7 +119,7 @@ enum KeeperPlan {
                 heals.append(KeeperItem(
                     check: "hook-lost-\(view.host.rawValue)",
                     words: "\(name) lost rv's hook · its settings file was rewritten", heal: .rewireHook(view.host)))
-            case .occupied where remembered.contains(view.host):
+            case .occupied where remembered.contains(view.host) && model.occupiedHosts.contains(view.host):
                 needs.append(KeeperItem(
                     check: "hook-taken-\(view.host.rawValue)", words: "Another tool holds \(name)'s hook slot", heal: nil))
             case .absentFile, .occupied, .missing, .wired:
@@ -131,7 +131,7 @@ enum KeeperPlan {
                 check: "hook-lost-\(host.rawValue)", words: "\(host.agentName) lost rv's hook · its settings were removed",
                 heal: .rewireHook(host)))
         }
-        for proof in model.unprovedHosts {
+        for proof in model.failedProofs {
             needs.append(KeeperItem(
                 check: "hook-proof-\(proof.host.rawValue)",
                 words: "\(proof.host.agentName)'s hook didn't pass rv's proof", heal: nil))

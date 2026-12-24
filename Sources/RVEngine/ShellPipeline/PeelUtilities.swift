@@ -2,7 +2,7 @@ import Foundation
 import RVDomain
 
 /// Peels for utility programs that run or hide another command:
-/// `nohup`, `doas`, `find -exec`, `xargs`, and inline `perl`/`php`/`lua`/`awk`
+/// `nohup`, `doas`, `rv run`, `find -exec`, `xargs`, and inline `perl`/`php`/`lua`/`awk`
 /// programs. Returns nil when `head` is none of them.
 func peelUtility(
     _ head: String,
@@ -14,6 +14,8 @@ func peelUtility(
         return peelNohup(tokens, workingDirectory: workingDirectory)
     case "doas":
         return peelDoas(tokens, workingDirectory: workingDirectory)
+    case _ where rvProgramNames.contains(head):
+        return peelRVRun(tokens, workingDirectory: workingDirectory)
     case "find":
         return peelFind(tokens, workingDirectory: workingDirectory)
     case "xargs":
@@ -28,6 +30,19 @@ private func peelNohup(_ tokens: [ShellPipeline.Token], workingDirectory: Workin
     if rest.first?.lexeme == "--" { rest.removeFirst() }
     if rest.isEmpty { return .notWrapper }
     return .next(renderCommand(rest), .nohup, workingDirectory)
+}
+
+/// `rv run [--secret NAME]… [--all] [--] CMD`. Every other rv command is
+/// rv's own: nil, for the self-protection guard to judge.
+private func peelRVRun(_ tokens: [ShellPipeline.Token], workingDirectory: WorkingDirectory?) -> Peel? {
+    switch rvRunCommand(tokens.map(\.lexeme)) {
+    case .command(let at) where at < tokens.count:
+        return .next(renderCommand(Array(tokens[at...])), .rvRun, workingDirectory)
+    case .unknown:
+        return .limited(.rvRun)
+    case .command, .shell, nil:
+        return nil
+    }
 }
 
 private let doasValueLetters: Set<Character> = ["u", "C"]
@@ -413,6 +428,13 @@ private func awkFileOperands(_ words: [String]) -> [String] {
     }
     if programGiven == false, operands.isEmpty == false { operands.removeFirst() }
     return operands.filter { $0.contains("=") == false || $0.hasPrefix("/") || $0.hasPrefix(".") }
+}
+
+/// The files an awk invocation's program prints over (`print > "out"`), nil
+/// for one whose name it works out (`print > $1`).
+func awkOverwrittenFiles(_ words: [String]) -> [String?] {
+    awkSources(words).programs.flatMap { AwkProgramEffects($0).redirects }
+        .filter { $0.appends == false }.map(\.file)
 }
 
 /// Files a sed invocation writes because of its script (`w`, `s///w`) plus

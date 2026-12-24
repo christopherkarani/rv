@@ -231,6 +231,9 @@ struct RealShapesRound3Tests {
             // A program in rv's config folder may name only its logs (Chris,
             // 22 Dec 2026, "Run them"); `sqlite3.connect` makes a file there.
             "cat x | python3 -c 'import sqlite3; sqlite3.connect(\"HOME/.config/rv/x.db\")'",
+            // rv's own files, named in a program or behind a link (`WiringWrites`).
+            "cd /tmp && python3 - <<'EOF'\nimport urllib.request\nurllib.request.urlretrieve('https://example.com/x','HOME/.local/bin/rv')\nEOF",
+            "ln -s ~/.claude/settings.json SCRATCH/s && echo '{}' > SCRATCH/s",
         ]
     )
     func stillStops(command: String) async throws {
@@ -254,7 +257,6 @@ struct RealShapesRound3Tests {
             "node --input-type=module -e 'import {writeFileSync as w} from \"node:fs\"; w(\"HOME/.zshrc\",\"x\")'",
             "node --input-type=module -e 'import {writeFileSync as w} from \"\\u0066s\"; w(\"HOME/.zshrc\",\"x\")'",
             "python3 - <<'EOF' | sh\nprint(x[0])\nEOF",
-            "cd /tmp && python3 - <<'EOF'\nimport urllib.request\nurllib.request.urlretrieve('https://example.com/x','HOME/.local/bin/rv')\nEOF",
             "cd HOME/.local/bin && python3 - <<'EOF'\nimport urllib.request as r\nr.urlopen('https://example.com/x')\nEOF",
             "python3 - <<'EOF'\nfrom urllib.request import urlretrieve\nurlretrieve('https://example.com/x','HOME/.zshrc')\nEOF",
             "cd /tmp; python3 - <<'EOF'\nimport zipfile\nzipfile.ZipFile('a.zip').extractall('HOME')\nEOF",
@@ -270,7 +272,6 @@ struct RealShapesRound3Tests {
             "node --input-type=module -e 'import \"zod/../../evil.mjs\"'",
             "S=$(mktemp -d ~/.zshrc.XXXX); echo x > $S",
             "TMPDIR=HOME/.local/bin; S=$(mktemp); echo x > $S",
-            "ln -s ~/.claude/settings.json SCRATCH/s && echo '{}' > SCRATCH/s",
             "cd SCRATCH && python3 - <<'EOF'\np='a.txt'\np='HOME/.zshrc'\nopen(p,'w').write('x')\nEOF\necho ok",
             "cat x | python3 -c 'import sys; exec(sys.stdin.read())'",
         ]

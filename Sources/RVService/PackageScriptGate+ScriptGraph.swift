@@ -33,6 +33,8 @@ extension PackageScriptGate {
                 let result = evalBody(ShellCommand(rawValue: body), packageCwd)
                 switch result.decision {
                 case .allow: break
+                // Says nothing about the scripts after it: read those too.
+                case .indeterminate(.secretSearchUnfinished): unresolved = true
                 case .deny, .indeterminate: return .deny(result)
                 }
                 if result.readings(of: ShellCommand(rawValue: body)).contains(where: { InlineProgramGuard.requiresJudge($0) }) {
@@ -54,6 +56,7 @@ extension PackageScriptGate {
         /// A cd, prefix, workspace or override inside the body means the
         /// nested runner may read another package: unresolved.
         private mutating func nested(_ body: String, depth: Int) -> Verdict {
+            let body = ShellPipeline.droppingRVRun(body) ?? body
             let launched = launchedCommands(body)
             let bodyTokens = PackageScriptGate.tokens(in: body)
             let movesCwd = PackageScriptGate.changesDirectory(launched, bodyTokens)

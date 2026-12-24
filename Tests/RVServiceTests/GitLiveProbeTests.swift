@@ -139,6 +139,11 @@ struct GitLiveProbeTests {
         let resolved = try #require(GitLiveProbe.resolvedGitDir(repoRoot: worktree.path))
         #expect(FileManager.default.fileExists(atPath: resolved + "/HEAD"))
         #expect(FileManager.default.fileExists(atPath: resolved + "/rebase-merge"))
+        #expect(GitRebaseProbe.rebaseInProgress(cwd: wd(worktree.path)) == false, "a folder alone is no rebase")
+        for name in ["orig-head", "onto"] {
+            try (String(repeating: "a", count: 40) + "\n").write(
+                to: gitdir.appendingPathComponent("rebase-merge/" + name), atomically: true, encoding: .utf8)
+        }
         #expect(GitRebaseProbe.rebaseInProgress(cwd: wd(worktree.path)))
         let context = try requireProbed(fallback: wd(worktree.path))
         #expect(context.currentBranch == "feature")

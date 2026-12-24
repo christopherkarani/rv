@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 
 /// `rv secrets edit NAME --allow RULE`: change a key's allow rules after it
 /// was defined, as the owner, with the diff shown first. The only other way

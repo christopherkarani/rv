@@ -288,6 +288,44 @@ extension ShellPipeline {
         return (values, String(rest))
     }
 
+    /// `text` with every value an assignment word gets from a substitution
+    /// written as `$_`: `env HOME=$(mktemp -d) claude` is
+    /// `env HOME=$_ claude`. Split at blanks the substitution would end the
+    /// word early, and the command after it be read as another. Nil when
+    /// there is none.
+    static func unnamingAssignedSubstitutions(_ text: String) -> String? {
+        guard text.contains("="), carriesSubstitution(text) else { return nil }
+        var out = ""
+        var rest = text[...]
+        var quote: Character?
+        var isChanged = false
+        while let next = rest.first {
+            let startsWord = quote == nil && (out.last?.isWhitespace ?? true)
+            if startsWord, let parsed = parseAssignmentPrefix(rest) {
+                let word = rest[..<parsed.rest.startIndex]
+                if carriesSubstitution(parsed.value), let equals = word.firstIndex(of: "=") {
+                    out += word[...equals] + "$_ "
+                    isChanged = true
+                } else {
+                    out += word
+                }
+                rest = parsed.rest
+                if word.isEmpty == false { continue }
+            }
+            out.append(next)
+            rest = rest.dropFirst()
+            if next == "\\", quote != "'", let escaped = rest.first {
+                out.append(escaped)
+                rest = rest.dropFirst()
+            } else if quote == nil, next == "'" || next == "\"" {
+                quote = next
+            } else if next == quote {
+                quote = nil
+            }
+        }
+        return isChanged ? out : nil
+    }
+
     /// Substitution-carrying assignment values across every top-level piece
     /// of peeled text, in order. The analyze layer threads these alongside
     /// the matched view as an exemption budget: matching rewrites values to

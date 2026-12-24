@@ -197,6 +197,20 @@ struct HostWireVocabularyTests {
         #expect(OpenClawToolName(wireValue: "execute") == .other("execute"))
         #expect(OpenClawToolName(wireValue: "execute").looseMatch == .foreign)
         #expect(OpenClawToolName(wireValue: nil) == nil)
+        let files: [(String, OpenClawToolName, FileToolKind)] = [
+            ("read", .read, .read),
+            ("write", .write, .write),
+            ("edit", .edit, .edit),
+            ("apply_patch", .applyPatch, .edit),
+        ]
+        for (spelling, expected, kind) in files {
+            let parsed = OpenClawToolName(wireValue: spelling)
+            #expect(parsed == expected)
+            #expect(parsed.wireValue == spelling)
+            #expect(parsed.match(policy: .strict) == .file(kind))
+            // Loose skips file tools: shell extraction only.
+            #expect(parsed.match(policy: .loose) == .foreign)
+        }
     }
 
     @Test func openClawToolNamesCodeAsWireStrings() throws {
@@ -231,6 +245,21 @@ struct HostWireVocabularyTests {
         #expect(HermesToolName(wireValue: "shell") == .other("shell"))
         #expect(HermesToolName(wireValue: "shell").strictMatch == .foreign)
         #expect(HermesToolName(wireValue: nil) == nil)
+        let others: [(String, HermesToolName, HostToolMatch)] = [
+            ("execute_code", .executeCode, .shell),
+            ("read_file", .readFile, .file(.read)),
+            ("write_file", .writeFile, .file(.write)),
+            ("patch", .patch, .file(.edit)),
+            ("search_files", .searchFiles, .file(.read)),
+        ]
+        for (spelling, expected, strict) in others {
+            let parsed = HermesToolName(wireValue: spelling)
+            #expect(parsed == expected)
+            #expect(parsed.wireValue == spelling)
+            #expect(parsed.match(policy: .strict) == strict)
+            // Loose reads the terminal only.
+            #expect(parsed.match(policy: .loose) == .foreign)
+        }
     }
 
     @Test func hermesToolNamesCodeAsWireStrings() throws {
@@ -245,6 +274,7 @@ struct HostWireVocabularyTests {
             ("bash", .bashLowercase, .foreign, .shell),
             ("shell", .shell, .foreign, .shell),
             ("local_shell", .localShell, .foreign, .shell),
+            ("apply_patch", .applyPatch, .file(.edit), .foreign),
         ]
         for (spelling, expected, strict, loose) in rows {
             let parsed = CodexToolName(wireValue: spelling)
@@ -359,8 +389,19 @@ struct HostWireVocabularyTests {
         #expect(parsed.match(policy: .strict) == .shell)
         #expect(parsed.match(policy: .loose) == .shell)
         #expect(MuseToolName(wireValue: Optional("bash")) == .bash)
-        // v1 is shell-only: the capitalized spelling and file tools stay foreign.
-        for unknown in ["Bash", "shell", "read_file", "submit_reminder_decision"] {
+        // Shared file aliases delegate to FileToolKind, as Grok's do.
+        for (spelling, kind) in [("read_file", FileToolKind.read), ("Edit", .edit), ("write_file", .write)] {
+            let file = MuseToolName(wireValue: spelling)
+            #expect(file == .file(kind))
+            #expect(file.wireValue == kind.ledgerName)
+            #expect(file.match(policy: .strict) == .file(kind))
+            #expect(file.match(policy: .loose) == .foreign)
+        }
+        #expect(MuseToolName(wireValue: "apply_patch") == .applyPatch)
+        #expect(MuseToolName.applyPatch.wireValue == "apply_patch")
+        #expect(MuseToolName.applyPatch.match(policy: .strict) == .file(.edit))
+        #expect(MuseToolName.applyPatch.match(policy: .loose) == .foreign)
+        for unknown in ["Bash", "shell", "submit_reminder_decision"] {
             let carried = MuseToolName(wireValue: unknown)
             #expect(carried == .other(unknown))
             #expect(carried.strictMatch == .foreign)

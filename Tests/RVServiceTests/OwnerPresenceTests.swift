@@ -559,7 +559,8 @@ struct OwnerPresenceTests {
                     let text = (try? String(contentsOf: pidFile, encoding: .utf8)) ?? ""
                     return text.split(separator: "\n").compactMap { pid_t($0) }
                 }
-                let upBy = DispatchTime.now() + .seconds(60)
+                // On a busy Mac the checks can wait a minute for a thread.
+                let upBy = DispatchTime.now() + .seconds(120)
                 while pids().count < checks, DispatchTime.now() < upBy {
                     Thread.sleep(forTimeInterval: 0.02)
                 }

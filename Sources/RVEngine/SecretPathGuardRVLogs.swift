@@ -231,7 +231,7 @@ extension SecretPathGuard {
     /// Whether `rest`, a path inside rv's config folder as written (no
     /// leading `/`), names a file or log folder that holds no key, token or
     /// login (pack fix 1).
-    static func isReadableRVConfigName(_ rest: String) -> Bool {
+    package static func isReadableRVConfigName(_ rest: String) -> Bool {
         // No brace expansion either: `decisions/.{.,}/mcp.json` is `../mcp.json`.
         guard rest.isEmpty == false, rest.contains("..") == false, rest.contains("\\") == false,
               rest.contains(where: { "$`{},".contains($0) }) == false,

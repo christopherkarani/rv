@@ -107,9 +107,9 @@ struct ParkedSavedFolderTests {
     @Test func aDamagedLifecycleLogIsNotKnown() {
         #expect(WorkspaceHosts.lifecycleLogWhole(.missing))
         #expect(WorkspaceHosts.lifecycleLogWhole(.unreadable) == false)
-        #expect(WorkspaceHosts.lifecycleLogWhole(.decoded(WorkspaceLogRead(records: [], tornTrailing: false, interiorCorruption: false))))
-        #expect(WorkspaceHosts.lifecycleLogWhole(.decoded(WorkspaceLogRead(records: [], tornTrailing: true, interiorCorruption: false))) == false)
-        #expect(WorkspaceHosts.lifecycleLogWhole(.decoded(WorkspaceLogRead(records: [], tornTrailing: false, interiorCorruption: true))) == false)
+        #expect(WorkspaceHosts.lifecycleLogWhole(.decoded(WorkspaceLifecycleLog.Read(records: [], tornTrailing: false, interiorCorruption: false))))
+        #expect(WorkspaceHosts.lifecycleLogWhole(.decoded(WorkspaceLifecycleLog.Read(records: [], tornTrailing: true, interiorCorruption: false))) == false)
+        #expect(WorkspaceHosts.lifecycleLogWhole(.decoded(WorkspaceLifecycleLog.Read(records: [], tornTrailing: false, interiorCorruption: true))) == false)
     }
     #endif
 }

@@ -5,6 +5,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `rv keys find`: look for keys in plain files and offer to keep them.

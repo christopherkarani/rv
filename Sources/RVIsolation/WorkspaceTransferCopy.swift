@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVFileStore
+import RVIsolationCore
 
 // MARK: - Copying (planning and paths: WorkspaceTransfer.swift)
 
@@ -16,7 +17,7 @@ private enum DestinationMode {
     case createOnly
 }
 
-private struct TreeCopier {
+private struct TreeCopier: ~Copyable {
     let prepared: PreparedTransfer
     let mode: DestinationMode
     let limits: WorkspaceTransferLimits
@@ -34,36 +35,25 @@ private struct TreeCopier {
     mutating func run() -> WorkspaceTransferRefusal? {
         // Open directory pairs for the current chain: index k holds the
         // directory at depth k (the top is depth 0).
-        var sources: [Int32] = []
-        var destinations: [Int32] = []
-        defer {
-            sources.forEach { _ = close($0) }
-            destinations.forEach { _ = close($0) }
-        }
+        var sources = DescriptorStack()
+        var destinations = DescriptorStack()
         for entry in prepared.plan.entries {
-            while sources.count > entry.path.count {
-                close(sources.removeLast())
-                close(destinations.removeLast())
-            }
-            let sourceParent = entry.path.isEmpty ? prepared.sourceParent : sources[entry.path.count - 1]
+            sources.truncate(to: entry.path.count)
+            destinations.truncate(to: entry.path.count)
+            let sourceParent = entry.path.isEmpty ? prepared.sourceParent.raw : sources[entry.path.count - 1]
             let sourceName = entry.path.last ?? prepared.sourceName
-            let destinationParent = entry.path.isEmpty ? prepared.destinationParent : destinations[entry.path.count - 1]
+            let destinationParent = entry.path.isEmpty ? prepared.destinationParent.raw : destinations[entry.path.count - 1]
             let destinationName = entry.path.last ?? prepared.destinationName
             if entry.isDirectory {
-                let source = openDirectoryAt(sourceParent, sourceName)
-                guard source >= 0 else { return .changed(display(entry.path)) }
-                guard let info = fstatOf(source), NodeIdentity(info) == entry.identity else {
-                    close(source)
-                    return .changed(display(entry.path))
+                guard let source = openDirectoryAt(sourceParent, sourceName),
+                    let info = fstatOf(source.raw), NodeIdentity(info) == entry.identity
+                else { return .changed(display(entry.path)) }
+                do throws(WorkspaceTransferRefusal) {
+                    destinations.push(try makeDirectory(destinationParent, destinationName, path: entry.path))
+                } catch {
+                    return error
                 }
-                switch makeDirectory(destinationParent, destinationName, path: entry.path) {
-                case .failure(let refusal):
-                    close(source)
-                    return refusal
-                case .success(let destination):
-                    sources.append(source)
-                    destinations.append(destination)
-                }
+                sources.push(source)
             } else if let refusal = copyFile(entry, from: sourceParent, sourceName, to: destinationParent, destinationName) {
                 return refusal
             }
@@ -76,32 +66,31 @@ private struct TreeCopier {
         path.isEmpty ? .destinationExists(display(path)) : .changed(display(path))
     }
 
-    private mutating func makeDirectory(_ parent: Int32, _ name: String?, path: [String]) -> Result<Int32, WorkspaceTransferRefusal> {
+    private mutating func makeDirectory(
+        _ parent: Int32, _ name: String?, path: [String]
+    ) throws(WorkspaceTransferRefusal) -> OwnedDescriptor {
         guard let name else {
-            let fd = dup(parent)
-            return fd >= 0 ? .success(fd) : .failure(.io(display(path), errno))
+            guard let same = OwnedDescriptor(duplicating: parent) else { throw .io(display(path), errno) }
+            return same
         }
         if name.withCString({ mkdirat(parent, $0, 0o755) }) != 0 {
             let code = errno
-            guard code == EEXIST, mode == .replace else {
-                return .failure(code == EEXIST ? existed(path) : .io(display(path), code))
-            }
+            guard code == EEXIST, mode == .replace else { throw code == EEXIST ? existed(path) : .io(display(path), code) }
             let (found, _) = lstatAt(parent, name)
             switch found.map(NodeKind.init) {
             case .directory?: break
-            case .symlink?: return .failure(.symlink(display(path)))
-            default: return .failure(.destinationConflict(display(path)))
+            case .symlink?: throw .symlink(display(path))
+            default: throw .destinationConflict(display(path))
             }
         } else if path.isEmpty, mode == .createOnly {
             createdTop = true
         }
-        let fd = openDirectoryAt(parent, name)
-        guard fd >= 0 else { return .failure(errno == ELOOP ? .symlink(display(path)) : .io(display(path), errno)) }
-        guard let info = fstatOf(fd), UInt64(truncatingIfNeeded: info.st_dev) == prepared.destinationDevice else {
-            close(fd)
-            return .failure(.otherDevice(display(path)))
+        guard let directory = openDirectoryAt(parent, name) else {
+            throw errno == ELOOP ? .symlink(display(path)) : .io(display(path), errno)
         }
-        return .success(fd)
+        guard let info = fstatOf(directory.raw), UInt64(truncatingIfNeeded: info.st_dev) == prepared.destinationDevice
+        else { throw .otherDevice(display(path)) }
+        return directory
     }
 
     private mutating func copyFile(
@@ -109,10 +98,9 @@ private struct TreeCopier {
         to destinationParent: Int32, _ destinationName: String?
     ) -> WorkspaceTransferRefusal? {
         guard let destinationName else { return .unsafePath(".") }
-        let source = sourceName.withCString { openat(sourceParent, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
-        guard source >= 0 else { return .changed(display(entry.path)) }
-        defer { close(source) }
-        guard let info = fstatOf(source), NodeKind(info) == .file, NodeIdentity(info) == entry.identity else {
+        guard let source = OwnedDescriptor(
+            sourceName.withCString { openat(sourceParent, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }),
+            let info = fstatOf(source.raw), NodeKind(info) == .file, NodeIdentity(info) == entry.identity else {
             return .changed(display(entry.path))
         }
         if mode == .replace {
@@ -125,15 +113,13 @@ private struct TreeCopier {
             }
         }
         let permissions: mode_t = entry.executable ? 0o755 : 0o644
-        let destination = destinationName.withCString {
+        guard let destination = OwnedDescriptor(destinationName.withCString {
             openat(destinationParent, $0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, permissions)
-        }
-        guard destination >= 0 else {
+        }) else {
             return errno == EEXIST ? existed(entry.path) : .io(display(entry.path), errno)
         }
         if entry.path.isEmpty, mode == .createOnly { createdTop = true }
-        defer { close(destination) }
-        switch copyAll(from: source, to: destination, limit: Int(clamping: limits.maxBytes - copied)) {
+        switch copyAll(from: source.raw, to: destination.raw, limit: Int(clamping: limits.maxBytes - copied)) {
         case .copied(let count):
             copied += UInt64(count)
             return nil
@@ -144,20 +130,22 @@ private struct TreeCopier {
 }
 
 extension WorkspaceTransfer {
-    static func copyUpload(_ prepared: PreparedTransfer, limits: WorkspaceTransferLimits) -> Result<WorkspaceTransferSummary, WorkspaceTransferRefusal> {
+    static func copyUpload(_ prepared: consuming PreparedTransfer, limits: WorkspaceTransferLimits) -> Result<WorkspaceTransferSummary, WorkspaceTransferRefusal> {
         var copier = TreeCopier(prepared: prepared, mode: .replace, limits: limits)
         if let refusal = copier.run() { return .failure(refusal) }
-        return .success(summary(prepared.plan, copied: copier.copied))
+        return .success(summary(copier.prepared.plan, copied: copier.copied))
     }
 
-    static func copyDownload(_ prepared: PreparedTransfer, limits: WorkspaceTransferLimits) -> Result<WorkspaceTransferSummary, WorkspaceTransferRefusal> {
+    static func copyDownload(_ prepared: consuming PreparedTransfer, limits: WorkspaceTransferLimits) -> Result<WorkspaceTransferSummary, WorkspaceTransferRefusal> {
         var copier = TreeCopier(prepared: prepared, mode: .createOnly, limits: limits)
         if let refusal = copier.run() {
             // Only a top this copy created, and so everything under it, is ours.
-            if copier.createdTop, let name = prepared.destinationName { removeTree(prepared.destinationParent, name) }
+            if copier.createdTop, let name = copier.prepared.destinationName {
+                removeTree(copier.prepared.destinationParent.raw, name)
+            }
             return .failure(refusal)
         }
-        return .success(summary(prepared.plan, copied: copier.copied))
+        return .success(summary(copier.prepared.plan, copied: copier.copied))
     }
 
     private static func summary(_ plan: TransferPlan, copied: UInt64) -> WorkspaceTransferSummary {
@@ -170,14 +158,12 @@ extension WorkspaceTransfer {
         let (found, _) = lstatAt(parent, name)
         guard let info = found else { return }
         if NodeKind(info) == .directory {
-            let fd = openDirectoryAt(parent, name)
-            if fd >= 0 {
+            if let directory = openDirectoryAt(parent, name) {
                 var children: [[UInt8]] = []
-                if case .names(let listed) = directoryNames(fd) { children = listed }
+                if case .names(let listed) = directoryNames(directory.raw) { children = listed }
                 for child in children {
-                    if let childName = String(validating: child, as: UTF8.self) { removeTree(fd, childName) }
+                    if let childName = String(validating: child, as: UTF8.self) { removeTree(directory.raw, childName) }
                 }
-                close(fd)
             }
             _ = name.withCString { unlinkat(parent, $0, AT_REMOVEDIR) }
         } else {

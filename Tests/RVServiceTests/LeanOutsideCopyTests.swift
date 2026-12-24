@@ -49,6 +49,21 @@ struct LeanOutsideCopyTests {
         #expect(try String(contentsOf: folder.appendingPathComponent("report.txt.from-agent"), encoding: .utf8) == "notes")
     }
 
+    @Test("a program rv can't read keeps what its text names outside the project too", arguments: [
+        "awk 'BEGIN{printf \"\" > \"REPORT\"}'", "python3 - <<'E' > REPORT\nprint(d['a'])\nE",
+    ])
+    func unreadOverwriteKeepsCopy(_ form: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let folder = try Self.outsideFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let report = folder.appendingPathComponent("report.txt")
+        try "old report".write(to: report, atomically: true, encoding: .utf8)
+        #expect(await Self.apply(form.replacingOccurrences(of: "REPORT", with: report.path), place).decision == .allow)
+        let kept = Self.store(place).list()
+        #expect(kept.contains { $0.kind == .outside && $0.paths == [report.path] }, "\(kept.map(\.kind))")
+    }
+
     @Test("a brand-new file outside runs and keeps no copy")
     func newFileKeepsNone() async throws {
         let place = try LeanStopsTests.place()

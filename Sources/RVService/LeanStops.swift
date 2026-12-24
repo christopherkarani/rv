@@ -67,7 +67,7 @@ enum LeanStops {
     /// home and outside the temp folders, and nothing in the command
     /// deletes (`mv ~/proj /tmp/x && rm -rf /tmp/x` and `mv ~/proj ./build
     /// && rm -rf build` stay stopped). A rename loses nothing; a file it
-    /// replaces is copied first (`UndoPlan.outsideTarget`).
+    /// replaces is copied first (`CommandCopies`).
     static let movesWithinHomeRules: Set<RuleID> = [
         RuleID(pack: .coreFilesystem, pattern: "mv-sensitive-source-root-home"),
     ]
@@ -88,13 +88,14 @@ enum LeanStops {
         _ result: EvaluationResult, command: String, cwd: WorkingDirectory?, home: HomePath? = nil
     ) -> Bool {
         guard case .deny(let deny) = result.decision else { return false }
-        // An agent launched with its prompts off is asked about even when
-        // something else stopped the line first: no cut lifts that ask.
-        if NestedAgentLaunch.launchesUnprompted(command) { return false }
+        // An agent launched with its prompts off, or without rv, is asked
+        // about even when something else stopped the line first: no cut
+        // lifts that ask.
+        if NestedAgentLaunch.ask(ShellCommand(rawValue: command), cwd: cwd, home: home) != nil { return false }
         // A verdict read on a resolved spelling or a `$( )` body is cut,
         // or not, on that text: the written one may not show what it does.
         let command = result.judgedText?.rawValue ?? command
-        if NestedAgentLaunch.launchesUnprompted(command) { return false }
+        if NestedAgentLaunch.ask(ShellCommand(rawValue: command), cwd: cwd, home: home) != nil { return false }
         if result.analysis.innermost == .unwrapLimited { return false }
         if movesWithinHomeRules.contains(deny.ruleID) {
             guard let home, case .move(let sources, let destination)? = result.analysis.filesystemAction
@@ -132,6 +133,8 @@ enum LeanStops {
             guard case .push(_, let refspec, .none)? = result.analysis.gitAction else { return false }
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?, .unresolvedPath?:
+            if let action = result.analysis.filesystemAction,
+               takesFromHome(action, command: command, cwd: cwd, home: home) { return false }
             // Outside the repository a write or delete stops only on a
             // kept place (`HostStopList.isKeptPlace`): `/`, home or above,
             // home's dotfiles, system folders. A compound segment carries
@@ -141,6 +144,26 @@ enum LeanStops {
         default:
             return false
         }
+    }
+
+    /// A move that takes a file or folder of home's somewhere else than
+    /// `movesWithinHome` lets `mv` take it: `rsync --remove-source-files
+    /// ~/Documents/ /tmp/x/`, which no `mv` rule reads. A source named from
+    /// the project (`../other/a.txt`) is not one, as for `mv`. An `mv`
+    /// itself has its own pack rule (`movesWithinHomeRules`).
+    private static func takesFromHome(
+        _ action: FilesystemAction, command: String, cwd: WorkingDirectory?, home: HomePath?
+    ) -> Bool {
+        guard case .move(let sources, let destination) = action,
+              ShellPipeline.tokenize(command).contains(where: { PathText.lastComponent($0.lexeme) == "mv" }) == false
+        else { return false }
+        let written = sources.filter { source in
+            let isInHome = home.map { LexicalPath.normalized(source.apparent).hasPrefix($0.rawValue + "/") } ?? false
+            return source.apparent.hasPrefix("~") || isInHome
+        }
+        guard written.isEmpty == false else { return false }
+        guard let home else { return true }
+        return movesWithinHome(sources: written, destination: destination, home: home, cwd: cwd) == false
     }
 
     /// What lean needs to let `result` run, when it is cut, and every command it is
@@ -163,12 +186,12 @@ enum LeanStops {
         segmentVerdict: ((ShellCommand) -> EvaluationResult)?
     ) -> [CopyFirst]? {
         guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID),
-              NestedAgentLaunch.launchesUnprompted(command.rawValue) == false
+              NestedAgentLaunch.ask(command, cwd: cwd, home: home) == nil
         else { return nil }
         // A verdict read on a resolved spelling or a `$( )` body is cut on
         // that text, segments and copies included (`isCut`).
         let command = result.judgedText ?? command
-        guard NestedAgentLaunch.launchesUnprompted(command.rawValue) == false else { return nil }
+        guard NestedAgentLaunch.ask(command, cwd: cwd, home: home) == nil else { return nil }
         var copies: [CopyFirst] = []
         var wholeCut = isCut(result, command: command.rawValue, cwd: cwd, home: home)
         if wholeCut, deny.ruleID == homeRedirectRule {
@@ -233,7 +256,7 @@ enum LeanStops {
             }
             let read = segmentVerdict(ShellCommand(rawValue: segment))
             switch read.decision {
-            case .allow:
+            case .allow, .indeterminate(.secretSearchUnfinished):
                 continue
             case .indeterminate:
                 return nil

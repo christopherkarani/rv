@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// The box home in the micro-VM: the host stages the same files the cage
 /// writes into one launch folder (rv-owned apart from copied user files),

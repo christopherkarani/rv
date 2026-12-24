@@ -390,6 +390,8 @@ public struct DecisionStory: Equatable, Sendable {
             return "rv can't see what this command runs" + blind
         case .budgetExhausted?:
             return "rv ran out of time checking this long command"
+        case .secretSearchUnfinished?:
+            return "rv ran out of time looking for secret files where it searches" + (stopped ? "" : ", and let it run")
         case .commandTooLarge?:
             return "the command is too long for rv to check"
         case .corePacksUnavailable?:

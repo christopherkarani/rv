@@ -11,6 +11,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import Synchronization
 
 /// What serve launches: the mcp.json `MCPRun.upstreamLaunches` verified,

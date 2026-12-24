@@ -13,6 +13,7 @@ import RVIsolation
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 import RVIsolationCore
 
 /// A console that answers rv connect's two endpoints from a script.

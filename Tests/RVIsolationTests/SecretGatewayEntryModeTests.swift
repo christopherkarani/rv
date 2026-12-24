@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// S3: an entry is either a substitution entry (surfaces, no signing) or an
 /// AWS signing entry (a binding, no surfaces). The two cannot be mixed.

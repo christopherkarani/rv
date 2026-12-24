@@ -1,5 +1,5 @@
 {
   "hook_event_name": "PreToolUse",
-  "tool_name": "apply_patch",
-  "tool_input": { "command": "*** Begin Patch\n*** End Patch" }
+  "tool_name": "view_image",
+  "tool_input": { "path": "/tmp/rv-hook-fixture/screen.png" }
 }

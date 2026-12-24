@@ -16,8 +16,8 @@ Sources/RVDomain/HardPolicyDecision.swift 3 | hardAllow and an aligned allow rev
 Sources/RVDomain/HookAuthorization.swift 1 | allow only when the bound review and the pack decision are both allow
 Sources/RVDomain/HostNativeAsk.swift 2 | hardAllow and reviewEligible stay quiet on the hook door until typed effects exist (see doc comment)
 Sources/RVHooks/HookProofWire.swift 5 | reads a hook's answer to rv's own rm -rf ~ proof; an allow here is a failed proof (not proved), never a verdict
-Sources/RVIsolation/ProviderProfile.swift 1 | call to SecretsDecoding.allow(_:at:), a decoder for an endpoint's allow list; not a verdict
-Sources/RVIsolation/URLSessionStreamingTransport.swift 2 | URLSession response disposition for an interim 1xx head; not a policy verdict
+Sources/RVSecrets/ProviderProfile.swift 1 | call to SecretsDecoding.allow(_:at:), a decoder for an endpoint's allow list; not a verdict
+Sources/RVSecrets/URLSessionStreamingTransport.swift 2 | URLSession response disposition for an interim 1xx head; not a policy verdict
 Sources/RVLaya/LayaJudge.swift 1 | advisory judge action below both risk thresholds; the pack decision still governs
 Sources/RVMCP/MCPConfiguration.swift 3 | owner allow globs for MCP tools; the strictest match wins; two are list enumerations
 Sources/RVMCP/MCPGatewayCore+Restart.swift 1 | audit record label for a call that ran without an ask; not the gate itself

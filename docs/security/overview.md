@@ -110,10 +110,10 @@ The code states its assumptions in several places. Taken together:
   lives in `~/.config/rv` **[C6]**. Owner authentication stops an agent
   from loosening rv *through `rv`*; the CLI, not `rvd`, performs the change
   after approval, and the files remain the user's to write **[C7]**. The
-  hook guard refuses an agent's file-tool writes to rv's wiring files, and
-  its file-tool reads and writes of `~/.config/rv` through the secret-path
-  catalog **[C8]**, but that is a check on the agent's tool calls, not an
-  OS permission.
+  hook guard refuses an agent's writes to rv's wiring files, by a file tool
+  or a shell command, and its file-tool reads and writes of `~/.config/rv`
+  through the secret-path catalog **[C8] [C206]**, but that is a check on
+  the agent's tool calls, not an OS permission.
 - **Root is not defended against.** `rv doctor` warns against running
   agents as root, and the Linux MCP sandbox page against running
   `rv mcp serve` as root **[C9]**.
@@ -240,7 +240,13 @@ stopping or asking.
   `core.secrets` deny, and an `rv` command that weakens rv (uninstall,
   `packs disable`, `allowlist add`, allow-once, `policy apply`,
   `mcp approve`, secrets writes, `host mode` other than block, …) becomes
-  indeterminate **[C37]**. Observe mode keeps self-protection, the
+  indeterminate **[C37]**. A command that may write over, take away or lock
+  a file that starts rv's hook or `rvd` becomes a pinned deny: one that
+  names it, fills a folder around it, or hands it to a program rv has no
+  parser for **[C206]**. A command that prints files from a folder without
+  naming them (`grep -r`, `find | xargs cat`) becomes the same pinned
+  `core.secrets` deny when a line it would print holds a secret of a known
+  secret file there **[C209]**. Observe mode keeps self-protection, the
   rv-config, Secret Service and secret-store rules and the wiring guard
   enforced; other
   secret-path denies are only recorded there **[C53]**.
@@ -287,9 +293,11 @@ stopping or asking.
   A judge bundle dir that is not there at all gives packs-only evaluation
   plus a note, not a fail-closed answer **[C50]**; one that is there but
   fails to load (partial, corrupt, uncheckable) is review.
-- Rebase recovery is enabled by the existence of a `rebase-merge` or
-  `rebase-apply` directory in the git directory **[C51]**, and lifts the
-  working-tree-discard rule **[C52]**.
+- In the middle of a rebase or a `git am`, the working-tree-discard rule
+  lets go **[C52]**, and only once rv has a copy of the unsaved work the
+  command throws away. The proof is the commit ids git itself writes into
+  `rebase-merge` or `rebase-apply` before it touches a file **[C51]**; the
+  folder alone, which any command could make, proves nothing.
 - Observe mode lets denied calls run (they are recorded as observed),
   except rv's own floor: self-protection, rv's config directory, rv's
   Linux Secret Service rule and rv's wiring files, and, in observe only,
@@ -322,7 +330,9 @@ configuration files.
 
 **How.** The file door checks the target path against the secret-path
 catalog; an empty path or a catalog hit is a pinned `core.secrets` deny
-**[C54]**. The catalog includes `.env` variants, `.npmrc`, `.pypirc`,
+**[C54]**. A patch that changes several files is judged file by file, sent
+to the agent's patch tool or typed in its shell (`cd src && apply_patch
+<<'X'`) **[C207]**. The catalog includes `.env` variants, `.npmrc`, `.pypirc`,
 `.netrc`, `.git-credentials`, private key names, and under home `.ssh`,
 `.aws`, `.config/gcloud`, `.kube/config`, `.docker/config.json`, `.azure`,
 `.gnupg`, keychains and keyrings, `.password-store`, `.config/gh`,
@@ -331,14 +341,22 @@ and to host MCP configs are denied separately **[C8]**.
 
 **Does not stop.**
 
-- A search with no explicit path. Claude `Grep`/`Glob` without a path and
-  without a secret-named glob is not graded, and can match inside
-  non-ignored secret files in the working directory **[C56]**.
-- Secret contents reached by any route other than the named path (a copy,
-  a symlink the agent made elsewhere and the catalog does not resolve, an
-  allowed command that prints the file). rv does not read file contents.
-- File-tool coverage for hosts other than Claude Code was not read for
-  this document (not verified).
+- A search that answers with names only (`Glob`, `Grep` for files), with no
+  path and no secret-named glob **[C56]**. One that answers with lines is
+  judged as the `rg` it runs: where it would print a secret from a known
+  secret file, it stops **[C209]**.
+- Secret contents reached by any route other than the named path or a list
+  of files rv can follow (a copy, a symlink the agent made elsewhere and the
+  catalog does not resolve, a program rv does not know that opens the file).
+- What an agent types into a program that is already running. Codex,
+  Hermes and OpenClaw have a tool for that, and no hook sees it. rv stops
+  the command that opens a shell to type into (`bash`, `sudo -i`, `ssh
+  host`; `builtin.action:waiting-shell`) **[C208]**, and looks for no other
+  program that takes commands (`python3`, `vim`, `tmux`).
+- Tools rv does not know the name of. Which tools each agent has was read
+  from, and tried on, Codex 0.180.0, Hermes 0.19.0 and OpenClaw 2026.12.18.
+  Muse has not been checked: rv has only seen its shell and its file reads,
+  and takes the usual names for the rest.
 
 ### 3.3 Owner authentication and allow-once
 
@@ -942,8 +960,9 @@ commit.
    command substitution (four spellings, bare and under four wrappers), a
    glob class closed by a brace alternative, and a nameref whose target is
    an expansion **[C202]**.
-7. Rebase recovery is enabled by the presence of a rebase directory and
-   lifts the working-tree-discard rule **[C51] [C52]**.
+7. The proof of a rebase is files in the git directory **[C51]**. A program
+   rv cannot read could write all of them and lift the working-tree-discard
+   rule **[C52]**; the unsaved work is still copied first.
 8. Observe mode allows denied calls (except rv's own floor), and allows
    calls unchecked while `rvd` is absent before it first ran or during an
    announced restart. The agent runs as the same user, so one opaque
@@ -952,7 +971,8 @@ commit.
    on, rv stops nothing and protects nothing.
 9. A missing judge bundle dir degrades to packs-only **[C50]** (a broken
    one goes to review).
-10. Searches without a path can match inside secret files **[C56]**.
+10. Archives written to the screen and programs rv does not know can print
+    a secret file nobody named **[C209]**.
 11. On Linux the owner-check lockout is in `rvd`'s memory **[C68]**.
 
 **Secrets**
@@ -1037,7 +1057,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C21 | Sources/RVIsolation/MacOSPeerAuthenticator.swift:18-25; Sources/RVIsolation/WorkspacePeerAuthenticator.swift:406-423; Sources/RVIsolation/WorkspacePeerAuthenticator.swift:117; Sources/RVService/XPCListener.swift:183-193 |
 | C22 | Sources/RVService/UnixConnectionLimits.swift:8-17; Sources/RVIPC/FrameCodec.swift:11 |
 | C23 | Sources/RVLaya/LayaJudge.swift:115-143 |
-| C24 | Sources/RVIsolation/SecretGatewayPeer.swift:57-65; Sources/RVIsolation/SecretGatewayPeer.swift:145-180; Sources/RVIsolation/SecretGateway.swift:580; Sources/RVIsolation/SecretGateway.swift:837-881 |
+| C24 | Sources/RVSecrets/SecretGatewayPeer.swift:57-65; Sources/RVSecrets/SecretGatewayPeer.swift:145-180; Sources/RVSecrets/SecretGateway.swift:580; Sources/RVSecrets/SecretGateway.swift:837-881 |
 | C25 | Sources/RVIsolation/EgressProxy.swift:55-90 |
 | C26 | Sources/RVIsolation/SessionSupervisor.swift:1089-1105 |
 | C27 | Sources/RVCLI/Resources/launchd/dev.rv.mcp-custodian.plist |
@@ -1046,7 +1066,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C30 | Sources/RVMCP/CustodianSocketClient.swift:84-86; Sources/RVMCP/CustodianSocketClient.swift:147; Sources/RVMCP/CustodianSocketService.swift:238; Sources/RVMCP/CustodianSocketService.swift:271 |
 | C31 | Sources/RVMCPCustodianCore/CustodianXPCListener.swift:106-111; Sources/RVMCPCustodianCore/CustodianRequestHandler.swift:44-54; Sources/RVMCP/CustodianXPCClient.swift:128-146 |
 | C32 | Sources/RVIsolation/WorkspaceHostServer.swift:337-339; Sources/RVIsolation/WorkspaceHostClient.swift:217-220; Sources/RVService/XPCWorkspaceHostBridge.swift:76-78 |
-| C33 | Sources/RVService/GatedEvaluate.swift:1086; Sources/RVService/GatedEvaluate.swift:1117; Sources/RVService/OwnerPresence.swift:394; Sources/RVService/ManagedGateAudit.swift:53; Sources/RVCLI/Commands/MCPCommand.swift:1052; Sources/RVCLI/Commands/MCPCommand.swift:1064; Sources/RVIsolation/SecretLaunchBroker.swift:117-119; Sources/RVHistory/ConfigChangeAudit.swift:24-27; Sources/RVHistory/ConfigChangeAudit.swift:129-139 |
+| C33 | Sources/RVService/GatedEvaluate.swift:1086; Sources/RVService/GatedEvaluate.swift:1117; Sources/RVService/OwnerPresence.swift:394; Sources/RVService/ManagedGateAudit.swift:53; Sources/RVCLI/Commands/MCPCommand.swift:1052; Sources/RVCLI/Commands/MCPCommand.swift:1064; Sources/RVSecrets/SecretLaunchBroker.swift:117-119; Sources/RVHistory/ConfigChangeAudit.swift:24-27; Sources/RVHistory/ConfigChangeAudit.swift:129-139 |
 | C34 | Sources/RVHooks/HookDispatch.swift:37-78; Sources/RVHooks/HookDecode.swift:11-13 |
 | C35 | Sources/RVEngine/Evaluate.swift:260-297; Sources/RVEngine/Evaluate.swift:343-349 |
 | C36 | Sources/RVDomain/RVDomain.swift:7-11 |
@@ -1064,12 +1084,12 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C48 | Sources/RVHooks/HookDispatch.swift:72-73; Sources/RVHooks/HookDecode.swift:13 |
 | C49 | Sources/RVHooks/ClaudeHostCodec.swift:10-11; Sources/RVHooks/ClaudeHostCodec.swift:61 |
 | C50 | Sources/RVService/JudgeGate.swift:412-423; Sources/RVService/JudgeGate.swift:584-585 |
-| C51 | Sources/RVService/GitRebaseProbe.swift:6-16 |
-| C52 | Sources/RVPolicy/RebaseRecovery.swift:20-30; Sources/RVPolicy/PolicyGate.swift:49-50 |
+| C51 | Sources/RVService/GitRebaseProbe.swift:7-41 |
+| C52 | Sources/RVPolicy/RebaseRecovery.swift:20-30; Sources/RVPolicy/PolicyGate.swift:51-53 |
 | C53 | Sources/RVService/ObserveFloor.swift:5-26; Sources/RVService/ObserveFloor.swift:68-116; Sources/RVService/ObserveFloor.swift:122-132; Sources/RVService/ObserveFloor.swift:159-220; Sources/RVService/ObserveFloor.swift:237-280; Sources/RVService/ObserveReadProof.swift:3-32; Sources/RVEngine/OpaqueExecution.swift:3-32; Sources/RVEngine/OpaqueExecution+Programs.swift:219-315; Sources/RVEngine/OpaqueExecution+Input.swift:4-16; Sources/RVEngine/OpaqueExecution+Scan.swift:3-80; Sources/RVEngine/OpaqueExecution+Lexer.swift:3-12; Sources/RVEngine/OpaqueExecution+Lexer.swift:77-82; Sources/RVService/GatedEvaluate.swift:710-719 |
 | C54 | Sources/RVEngine/FileToolEvaluate.swift:10-33 |
 | C55 | Sources/RVDomain/SecretPathCatalog.swift:93-127 |
-| C56 | Sources/RVHooks/ClaudeSearchTarget.swift:7-10 |
+| C56 | Sources/RVHooks/ClaudeSearchTarget.swift (`searchRead`) |
 | C57 | Sources/RVPolicy/AllowOnceStore.swift:635-644 |
 | C58 | Sources/RVPolicy/AllowOnceStore.swift:172-190; Sources/RVPolicy/AllowOnceStore.swift:223-231 |
 | C59 | Sources/RVDomain/HookAuthorization.swift:85-90; Sources/RVService/GatedEvaluate.swift:914-917 |
@@ -1082,32 +1102,32 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C66 | Sources/RVCLI/OwnerAccountPassword.swift:8-15; Sources/RVCLI/OwnerAccountPassword.swift:26-52 |
 | C67 | Sources/RVService/ServiceRuntime.swift:467-469 |
 | C68 | Sources/RVService/OwnerPresence.swift:247-249 |
-| C69 | Sources/RVIsolation/SecretStore.swift:55-56; Sources/RVIsolation/SecretStore.swift:85-98; Sources/RVEngine/SecretServiceGuard.swift:4-7; Sources/RVIsolation/SecretServiceStore.swift:22-27 |
-| C70 | Sources/RVIsolation/SecretServiceStore.swift:15-21; Sources/RVIsolation/SecretServiceStore.swift:29 |
-| C71 | Sources/RVIsolation/SecretServiceStore.swift:22-27 |
-| C72 | Sources/RVIsolation/SecretProviders.swift:147-287; Sources/RVIsolation/SecretProviders.swift:310-333 |
-| C73 | Sources/RVIsolation/SecretProviders.swift:414-434; Sources/RVIsolation/SecretProviders.swift:465-474 |
-| C74 | Sources/RVIsolation/SecretStore.swift:142-231 |
-| C75 | Sources/RVFileStore/OwnerOnlyFile.swift:16-18; Sources/RVFileStore/OwnerOnlyFile.swift:29-32; Sources/RVFileStore/OwnerOnlyFile.swift:50-61; Sources/RVIsolation/SecretsConfiguration.swift:277-278; Sources/RVIsolation/SecretStore.swift:263-267 |
-| C76 | Sources/RVIsolation/SecretLaunchBroker.swift:191; Sources/RVIsolation/SecretRun.swift:93-98 |
-| C77 | Sources/RVIsolation/SecretGatewayProtocol.swift:190-195 |
-| C78 | Sources/RVIsolation/SecretGatewayProtocol.swift:3-4; Sources/RVIsolation/SecretGatewayProtocol.swift:20-23; Sources/RVIsolation/SecretLaunchBroker.swift:221 |
-| C79 | Sources/RVIsolation/SecretGateway.swift:344-346 |
-| C80 | Sources/RVIsolation/ProcFSProcessTable.swift:348-360; Sources/RVIsolation/SecretGatewayPeer.swift:301-305; Sources/RVIsolation/SecretRunProcess.swift:16-27 |
-| C81 | Sources/RVIsolation/SecretLaunchBroker.swift:221-230 |
-| C82 | Sources/RVIsolation/SecretLaunchBroker.swift:213-216; Sources/RVIsolation/SecretStore.swift:45 |
-| C83 | Sources/RVIsolation/SecretRelease.swift:187-198 |
-| C84 | Sources/RVIsolation/SecretLaunchBroker.swift:164-169; Sources/RVIsolation/SecretRunPlan.swift:175-190 |
-| C85 | Sources/RVIsolation/SecretGatewayScrubber.swift:6-20; Sources/RVIsolation/SecretGatewayScrubber.swift:32-38 |
-| C86 | Sources/RVIsolation/SecretGatewayScrubber.swift:22-25; Sources/RVIsolation/SecretGateway.swift:1000-1008 |
-| C87 | Sources/RVIsolation/SecretGateway.swift:769-773 |
-| C88 | Sources/RVIsolation/SecretGateway.swift:28-58; Sources/RVIsolation/SecretGatewayProtocol.swift:58-65; Sources/RVIsolation/SecretLaunchBroker.swift:437-460 |
+| C69 | Sources/RVSecrets/SecretStore.swift:55-56; Sources/RVSecrets/SecretStore.swift:85-98; Sources/RVEngine/SecretServiceGuard.swift:4-7; Sources/RVSecrets/SecretServiceStore.swift:22-27 |
+| C70 | Sources/RVSecrets/SecretServiceStore.swift:15-21; Sources/RVSecrets/SecretServiceStore.swift:29 |
+| C71 | Sources/RVSecrets/SecretServiceStore.swift:22-27 |
+| C72 | Sources/RVSecrets/SecretProviders.swift:147-287; Sources/RVSecrets/SecretProviders.swift:310-333 |
+| C73 | Sources/RVSecrets/SecretProviders.swift:414-434; Sources/RVSecrets/SecretProviders.swift:465-474 |
+| C74 | Sources/RVSecrets/SecretStore.swift:142-231 |
+| C75 | Sources/RVFileStore/OwnerOnlyFile.swift:16-18; Sources/RVFileStore/OwnerOnlyFile.swift:29-32; Sources/RVFileStore/OwnerOnlyFile.swift:50-61; Sources/RVSecrets/SecretsConfiguration.swift:277-278; Sources/RVSecrets/SecretStore.swift:263-267 |
+| C76 | Sources/RVSecrets/SecretLaunchBroker.swift:191; Sources/RVIsolation/SecretRun.swift:93-98 |
+| C77 | Sources/RVSecrets/SecretGatewayProtocol.swift:190-195 |
+| C78 | Sources/RVSecrets/SecretGatewayProtocol.swift:3-4; Sources/RVSecrets/SecretGatewayProtocol.swift:20-23; Sources/RVSecrets/SecretLaunchBroker.swift:221 |
+| C79 | Sources/RVSecrets/SecretGateway.swift:344-346 |
+| C80 | Sources/RVIsolation/ProcFSProcessTable.swift:348-360; Sources/RVSecrets/SecretGatewayPeer.swift:301-305; Sources/RVIsolation/SecretRunProcess.swift:16-27 |
+| C81 | Sources/RVSecrets/SecretLaunchBroker.swift:221-230 |
+| C82 | Sources/RVSecrets/SecretLaunchBroker.swift:213-216; Sources/RVSecrets/SecretStore.swift:45 |
+| C83 | Sources/RVSecrets/SecretRelease.swift:187-198 |
+| C84 | Sources/RVSecrets/SecretLaunchBroker.swift:164-169; Sources/RVIsolation/SecretRunPlan.swift:175-190 |
+| C85 | Sources/RVSecrets/SecretGatewayScrubber.swift:6-20; Sources/RVSecrets/SecretGatewayScrubber.swift:32-38 |
+| C86 | Sources/RVSecrets/SecretGatewayScrubber.swift:22-25; Sources/RVSecrets/SecretGateway.swift:1000-1008 |
+| C87 | Sources/RVSecrets/SecretGateway.swift:769-773 |
+| C88 | Sources/RVSecrets/SecretGateway.swift:28-58; Sources/RVSecrets/SecretGatewayProtocol.swift:58-65; Sources/RVSecrets/SecretLaunchBroker.swift:437-460 |
 | C89 | Sources/RVIsolation/WorkspaceSessionSupervisor.swift:1454-1463 |
 | C90 | Sources/RVMCP/MCPSandbox.swift:153-158; Sources/RVMCP/MCPSandboxLinux.swift:184; Sources/RVDomain/EgressPolicy.swift:64-66; Sources/RVDomain/EgressPolicy.swift:93-97 |
 | C91 | Sources/RVMCP/MCPSandbox.swift:336-339; CHANGELOG.md:39 |
 | C92 | Sources/RVEngine/SecretServiceGuard.swift:1-16 |
 | C93 | Tests/RVIsolationTests/URLSessionStreamingTransportTests.swift:736-761; CHANGELOG.md:116 |
-| C94 | Sources/RVIsolation/URLSessionStreamingTransport.swift:19-31; Sources/RVIsolation/URLSessionStreamingTransport.swift:42-63; Sources/RVIsolation/URLSessionStreamingTransport.swift:208; Sources/RVIsolation/URLSessionStreamingTransport.swift:339-347; Sources/RVIsolation/SecretGateway.swift:1054-1084 |
+| C94 | Sources/RVSecrets/URLSessionStreamingTransport.swift:19-31; Sources/RVSecrets/URLSessionStreamingTransport.swift:42-63; Sources/RVSecrets/URLSessionStreamingTransport.swift:208; Sources/RVSecrets/URLSessionStreamingTransport.swift:339-347; Sources/RVSecrets/SecretGateway.swift:1054-1084 |
 | C95 | Sources/RVIsolation/WorkspaceSessionSupervisor.swift:1462; Sources/RVDomain/EgressPolicy.swift:49-61; Sources/RVDomain/EgressPolicy.swift:69-100 |
 | C96 | Sources/RVIsolation/EgressAdmission.swift:88-93 |
 | C97 | Sources/RVIsolation/EgressProxy.swift:695-696 |
@@ -1156,12 +1176,12 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C140 | Sources/RVHistory/AuditChain.swift:37-45; Sources/RVHistory/AuditChain.swift:129 |
 | C141 | Sources/RVHistory/AuditLog.swift:158; Sources/RVHistory/AuditLog.swift:164 |
 | C142 | Sources/RVHistory/AuditChain.swift:126-163; Sources/RVCLI/Commands/AuditCommand.swift:157-180; Tests/RVHistoryTests/AuditChainTests.swift:69-122 |
-| C143 | Sources/RVHistory/AuditEvent.swift:75-97; Sources/RVService/GatedEvaluate.swift:1076-1085; Sources/RVService/GatedEvaluate.swift:989-992; Sources/RVHistory/DenialPathRedaction.swift:6-21; Sources/RVMCP/MCPGatewayCore.swift:2056-2088; Sources/RVService/OwnerPresence.swift:389; Sources/RVIsolation/SecretGatewayProtocol.swift:58-65; Sources/RVIsolation/SecretGateway.swift:612 |
+| C143 | Sources/RVHistory/AuditEvent.swift:75-97; Sources/RVService/GatedEvaluate.swift:1076-1085; Sources/RVService/GatedEvaluate.swift:989-992; Sources/RVHistory/DenialPathRedaction.swift:6-21; Sources/RVMCP/MCPGatewayCore.swift:2056-2088; Sources/RVService/OwnerPresence.swift:389; Sources/RVSecrets/SecretGatewayProtocol.swift:58-65; Sources/RVSecrets/SecretGateway.swift:612 |
 | C144 | Sources/RVCLI/Commands/AuditForward.swift:139-152; Sources/RVHistory/AuditCursor.swift:9-15; Sources/RVHistory/AuditEvent.swift:94-97 |
 | C145 | Sources/RVPolicy/ManagedPolicy.swift:391-416; Sources/RVPolicy/ManagedPolicy.swift:476-494 |
 | C146 | Sources/RVPolicy/ManagedPolicy.swift:533-560 |
 | C147 | Sources/RVPolicy/ManagedPolicy.swift:541-549 |
-| C148 | Sources/RVService/ManagedGate.swift:97-106; Sources/RVService/ManagedGate.swift:117-125; Sources/RVCLI/Commands/MCPCommand.swift:122-124; Sources/RVCLI/Commands/SecretsCommand.swift:407-409; Sources/RVIsolation/SecretRelease.swift:72 |
+| C148 | Sources/RVService/ManagedGate.swift:97-106; Sources/RVService/ManagedGate.swift:117-125; Sources/RVCLI/Commands/MCPCommand.swift:122-124; Sources/RVCLI/Commands/SecretsCommand.swift:407-409; Sources/RVSecrets/SecretRelease.swift:72 |
 | C149 | Sources/RVPolicy/ManagedSerialRecord.swift:3-5; Sources/RVPolicy/ManagedSerialRecord.swift:49-71 |
 | C150 | Sources/RVPolicy/ManagedPolicy.swift:523-524 |
 | C151 | Sources/rv-c/hook_fallback.c:104-119; Sources/rv-c/hook_fallback.c:171-177 |
@@ -1182,8 +1202,8 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C165 | install.sh:341-345 |
 | C166 | Sources/RVFileStore/FileLockedJSONLStore.swift:178; Sources/RVFileStore/FileLockedJSONLStore.swift:243-258 |
 | C167 | Sources/RVFileStore/OwnerOnlyFile.swift:30-32; Sources/RVFileStore/OwnerOnlyFile.swift:50-61 |
-| C168 | Sources/RVIsolation/SecretFingerprint.swift:14; Sources/RVIsolation/SecretFingerprint.swift:30-41 |
-| C169 | Sources/RVIsolation/SecretOAuth.swift:71; Sources/RVIsolation/SecretOAuth.swift:139-149; Sources/RVIsolation/SecretOAuth.swift:378-401 |
+| C168 | Sources/RVSecrets/SecretFingerprint.swift:14; Sources/RVSecrets/SecretFingerprint.swift:30-41 |
+| C169 | Sources/RVSecrets/SecretOAuth.swift:71; Sources/RVSecrets/SecretOAuth.swift:139-149; Sources/RVSecrets/SecretOAuth.swift:378-401 |
 | C170 | Sources/RVMCP/MCPOAuth.swift:736-760 |
 | C171 | Sources/RVPolicy/AllowOnceRecord.swift:64-66 |
 | C172 | Sources/RVDomain/PendingApproval.swift:275 |
@@ -1200,7 +1220,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C183 | Sources/RVCLI/Commands/AuditForward.swift:49-71; Sources/RVCLI/Commands/AuditForward.swift:174-176; Sources/RVCLI/Commands/AuditForward.swift:194-201; Sources/RVCLI/Commands/AuditForward.swift:343-363 |
 | C184 | install.sh:71; install.sh:545 |
 | C185 | Sources/RVPolicy/FoundationModelsActionReviewer.swift:131-138; Sources/RVPolicy/FoundationModelsEnglishCompiler.swift:173-180; Sources/RVCLI/Commands/PolicyDraftCommand.swift:35; Sources/RVPolicy/EnglishCompileChain.swift:3-22 |
-| C186 | Sources/RVIsolation/SecretGateway.swift:796; Sources/RVIsolation/URLSessionStreamingTransport.swift:590 |
+| C186 | Sources/RVSecrets/SecretGateway.swift:796; Sources/RVSecrets/URLSessionStreamingTransport.swift:590 |
 | C187 | Sources/RVMCP/MCPApprovalKey.swift:46-49; Sources/RVMCPCustodianCore/ApprovalKeychain.swift:261-271; Sources/RVMCPCustodianCore/ApprovalKeychain.swift:488 |
 | C188 | Sources/RVMCPCustodianCore/ApprovalKeychain.swift:544-549 |
 | C189 | Sources/RVMCP/CustodianSocketService.swift:12-16; Sources/RVMCP/CustodianSocketService.swift:293-297; Sources/RVMCP/CustodianSocketWire.swift:40-41; Sources/rv-mcp-custodian-linux/main.swift:275-285 |
@@ -1221,3 +1241,7 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C203 | CHANGELOG.md:133; Sources/RVService/GatedEvaluate.swift:805-806 |
 | C204 | Sources/RVMCP/MCPGatewayRuntime.swift:80-96; Sources/RVCLI/Commands/MCPCommand.swift:1203-1218 |
 | C205 | Sources/RVHistory/AuditLog.swift:111; Sources/RVHistory/AuditLedger.swift:25-26 |
+| C206 | Sources/RVEngine/WiringWrites.swift:4-24; Sources/RVEngine/ApplySemantics.swift:50-83; Tests/RVEngineTests/WiringWritesTests.swift |
+| C207 | Sources/RVDomain/FileToolAction.swift (`patched(by:)`); Sources/RVEngine/TypedPatch.swift; Sources/RVService/GatedEvaluate+Files.swift; Tests/RVServiceTests/TypedPatchTests.swift |
+| C208 | Sources/RVEngine/WaitingShell.swift; Sources/RVDomain/HookHost.swift (`typesIntoPrograms`); Sources/RVService/WaitingShellStop.swift; Tests/RVServiceTests/WaitingShellStopTests.swift |
+| C209 | Sources/RVEngine/FolderReads/FolderReads.swift; Sources/RVService/SecretFolderStop.swift; Sources/RVService/SecretFolderLook.swift; Sources/RVHooks/SearchToolCall.swift; Tests/RVServiceTests/SecretFolderStopTests.swift |

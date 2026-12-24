@@ -76,9 +76,9 @@ struct OpenCodeFileToolTests {
         #expect(codec.decode(#"{"tool":"write","args":{"path":["/tmp/.env"]}}"#) == .malformed(.unreadable))
     }
 
-    /// A cwd-wide search that cannot select a secret stays foreign, as on Claude.
-    @Test func benignSearchWithoutPathIsForeign() {
-        #expect(codec.decode(#"{"tool":"grep","args":{"pattern":"TODO"}}"#) == .foreign)
+    /// A cwd-wide search for names that cannot select a secret stays
+    /// foreign, as on Claude. `grep` answers with lines (`SearchToolCallTests`).
+    @Test func benignGlobWithoutPathIsForeign() {
         #expect(codec.decode(#"{"tool":"glob","args":{"pattern":"**/*.ts"}}"#) == .foreign)
     }
 

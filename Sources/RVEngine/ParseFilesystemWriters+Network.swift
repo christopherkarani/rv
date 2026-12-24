@@ -3,6 +3,18 @@ import RVDomain
 // Part of the filesystem-writer parsers. Soundness rules shared by every
 // writer parser live in the `ParseFilesystemWriters.swift` file header.
 
+/// The addresses in `args`. In a folder, a download is named after the last
+/// part of its address, unless a flag of `naming` lets the server name it,
+/// or has it fetch what the page links to.
+private func addresses(_ args: [String], naming: Set<Character>, _ longs: [String]) -> [String] {
+    let isNamedElsewhere = args.contains { word in
+        word.hasPrefix("--")
+            ? word.count > 4 && longs.contains { $0.hasPrefix(word.prefix { $0 != "=" }) }
+            : word.hasPrefix("-") && word.dropFirst().contains(where: naming.contains)
+    }
+    return isNamedElsewhere ? [] : args.filter { $0.contains("://") }
+}
+
 // MARK: - curl
 
 /// `curl` file destinations: `-o`/`--output`, `-O`/`--remote-name` /
@@ -125,7 +137,8 @@ func parseCurl(_ argv: Argv) -> ParsedFilesystemCommand? {
         }
     }
     dests.removeAll { $0 == "-" }
-    return writerParsed(operation: .overwrite, paths: dests)
+    return writerParsed(
+        operation: .overwrite, paths: dests, sources: addresses(argv.args, naming: ["J"], ["--remote-header-name"]))
 }
 
 /// Joins a curl `-o`-family dest onto one --output-dir. Absolute dests
@@ -192,9 +205,26 @@ func parseWget(_ argv: Argv) -> ParsedFilesystemCommand? {
         skipShorts: ["e"],
         skipLongs: ["execute"]
     )
-    return writerParsed(operation: .overwrite, paths: dests)
+    return writerParsed(
+        operation: .overwrite, paths: dests,
+        sources: addresses(
+            argv.args, naming: ["i", "r", "m", "p", "x"],
+            ["--input-file", "--recursive", "--mirror", "--page-requisites", "--force-directories", "--content-disposition",
+             "--trust-server-names"]))
 }
 
 func parseWget(_ args: [String]) -> ParsedFilesystemCommand? {
     parseWget(Argv(program: "wget", args: args))
+}
+
+/// `scp` writes its last operand. `host:path` there is another machine's.
+func parseScp(_ argv: Argv) -> ParsedFilesystemCommand? {
+    let scan = scanWriterArgs(
+        argv.args,
+        valueShorts: ["c", "D", "F", "i", "J", "l", "o", "P", "S", "X"], valueLongs: [],
+        bareShorts: ["3", "4", "6", "A", "B", "C", "O", "p", "q", "R", "r", "s", "T", "v"], bareLongs: [])
+    guard scan.failed == false, scan.operands.count >= 2, let last = scan.operands.last,
+        last.prefix(while: { $0 != "/" }).contains(":") == false
+    else { return nil }
+    return writerParsed(operation: .overwrite, paths: [last], sources: Array(scan.operands.dropLast()))
 }

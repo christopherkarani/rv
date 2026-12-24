@@ -87,6 +87,12 @@ write the change. A skipped check counts as a failure.
   changes Darwin isolation, MCP sandboxing, the C hook, the micro-VM or
   release staging is opened or marked ready for review, with only the jobs
   for the paths it touches.
+- PR runs start from the build of the last merge to main.
+  [`Scripts/ci-source-mtimes.py`](Scripts/ci-source-mtimes.py) gives each
+  file main already built its old time back, so only what the PR changed is
+  compiled. Main itself compiles everything. The `swift test` job builds the
+  modules a verdict runs through with `-O` (`RV_OPTIMIZE_DECISIONS=1`); set
+  it locally too when you run the corpus suites.
 - A failed test in the blocking Swift runs gets one more run alone
   ([`Scripts/ci-retry-failed.py`](Scripts/ci-retry-failed.py)). If it
   passes then, the check stays green with a "flaky test" warning naming
@@ -102,6 +108,14 @@ write the change. A skipped check counts as a failure.
 - Required checks: `preflight`, `swift test`, `linux root e2e` and
   `macos essentials`. Everything else (fuzz, SDK, macos full) informs but
   does not block a merge.
+- `linux root e2e` ends with six real agents (Claude Code, Codex, Hermes,
+  OpenClaw, Pi, OpenCode) against the rv it built, with a stand-in for the
+  model: no account, no key ([`Scripts/real-agents-proof.py`](Scripts/real-agents-proof.py),
+  `AGENT-01`). Their versions are pinned there.
+  [`agents-latest.yml`](.github/workflows/agents-latest.yml) runs the same
+  proof every day with the newest ones. When it fails, an agent changed how
+  it calls its hook: fix rv, then move the pin. On Linux, after `swift build`:
+  `python3 Scripts/real-agents-proof.py .build/debug codex`.
 - Timing-sensitive tests (a wall-clock or CPU budget, or a race window,
   that a loaded shared runner can miss) are listed in
   [`Scripts/ci-timing-tests.txt`](Scripts/ci-timing-tests.txt). The

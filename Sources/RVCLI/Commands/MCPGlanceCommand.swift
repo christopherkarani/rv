@@ -5,6 +5,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// Bare `rv mcp`. A person at a terminal gets the glance (`MCPGlance`);

@@ -61,6 +61,7 @@ struct PackageScriptGateFormsTests {
     @Test("a key runner in front changes nothing", arguments: [
         "rv run npm test", "rv run -- npm test", "rv run --secret STRIPE_SECRET_KEY -- npm test",
         "op run -- npm test", "op run --env-file=.env.tpl -- npm test", "varlock run -- npm test",
+        "/opt/homebrew/bin/op run -- npm test",
     ])
     func keyRunnersAreSeenThrough(command: String) throws {
         let poisoned = try Self.makeDir(["test": Self.poison]), plain = try Self.makeDir(["test": "vitest run"])
@@ -71,6 +72,7 @@ struct PackageScriptGateFormsTests {
 
     @Test("a key runner rv can't place the program behind stays unread", arguments: [
         "rv run --secret npm test", "op run npm test", "varlock run -- env NODE_OPTIONS=--require=./x.js npm test",
+        "./op run -- npm test", "/tmp/varlock run -- npm test",
     ])
     func unclearKeyRunnersStayUnresolved(command: String) throws {
         let plain = try Self.makeDir(["test": "vitest run"])
@@ -252,6 +254,21 @@ struct PackageScriptGateFormsTests {
         let dir = try Self.makeDir(["test": "node ok.js"])
         defer { try? FileManager.default.removeItem(at: dir) }
         #expect(Self.isClear(Self.evaluate(command, cwd: dir)) == false, "\(command)")
+    }
+
+    @Test("a heredoc's lines are data unless a shell reads them")
+    func heredocLines() throws {
+        let dir = try Self.makeDir(["add": "ls"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for writer in ["cat > notes.md", "apply_patch", "gh pr create --body-file -"] {
+            for line in ["*** Update File: a.txt", "*** Add File: a.txt", "$NPM test"] {
+                #expect(Self.isClear(Self.evaluate("\(writer) <<'X'\n\(line)\nX", cwd: dir)), "\(writer): \(line)")
+            }
+        }
+        for reader in ["bash", "sudo -s", "ssh host", "xargs -I{} sh -c '{}'"] {
+            #expect(Self.isUnresolved(Self.evaluate("\(reader) <<'X'\n$NPM test\nX", cwd: dir)), "\(reader)")
+        }
+        #expect(Self.isUnresolved(Self.evaluate("cat <<X\n$($NPM test)\nX", cwd: dir)))
     }
 
     @Test("persistent runner config that swaps the shell or preloads code is unresolved", arguments: [

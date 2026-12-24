@@ -2,6 +2,7 @@ import Foundation
 import RVIsolation
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 import ArgumentParser
 import Synchronization
 

@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// The first `rv box <agent>` signs the agent in, in place (piece 3.1):

@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVSecrets
 
 /// `rv secrets scan [PATH...]` (v6 "Scan a file. Trust the exit code."):
 /// files and folders, for editors and lint-staged. Exit 0 clean, 1 a

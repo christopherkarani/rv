@@ -9,6 +9,7 @@ import RVMCP
 import RVPolicy
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// `rv mcp list` and `check` never call a server governed when
 /// `rv mcp serve` would refuse to start it.

@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import RVDomain
+import RVIsolationCore
 import Synchronization
 
 enum LegacyTerminalEnsureLock {
@@ -17,39 +18,29 @@ enum LegacyTerminalEnsureLock {
             .path
     }
 
-    static func acquire() -> Int32? {
+    private static func acquire() -> OwnedDescriptor? {
         guard WorkspaceControlSocket.prepareDirectory(directoryPath) else { return nil }
         let path = lockPath
-        let fd = path.withCString {
+        guard let file = OwnedDescriptor(path.withCString {
             Darwin.open($0, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, mode_t(S_IRUSR | S_IWUSR))
-        }
-        guard fd >= 0 else { return nil }
+        }) else { return nil }
         var info = stat()
-        guard fstat(fd, &info) == 0,
+        guard fstat(file.raw, &info) == 0,
             info.st_uid == getuid(),
             (info.st_mode & S_IFMT) == S_IFREG,
             (info.st_mode & 0o077) == 0
         else {
-            Darwin.close(fd)
             return nil
         }
-        while flock(fd, LOCK_EX) != 0 {
-            guard errno == EINTR else {
-                Darwin.close(fd)
-                return nil
-            }
+        while flock(file.raw, LOCK_EX) != 0 {
+            guard errno == EINTR else { return nil }
         }
-        return fd
-    }
-
-    static func release(_ fd: Int32) {
-        _ = flock(fd, LOCK_UN)
-        Darwin.close(fd)
+        return file
     }
 
     static func withLock<Value>(_ body: () -> Value) -> Value? {
-        guard let fd = acquire() else { return nil }
-        defer { release(fd) }
+        guard let file = acquire() else { return nil }
+        defer { _ = flock(file.raw, LOCK_UN) }
         return body()
     }
 }
@@ -219,7 +210,7 @@ public final class WorkspaceClient: Sendable {
         else {
             return .failure(.staleEndpoint)
         }
-        let fd: Int32
+        let connection: OwnedDescriptor?
         switch WorkspaceControlSocket.connect(
             path: endpoint.socketPath,
             timeout: WorkspaceControlLimits.connectTimeoutSeconds
@@ -229,23 +220,22 @@ public final class WorkspaceClient: Sendable {
         case .failure:
             return .failure(.disconnected)
         case .success(let connected):
-            fd = connected
+            connection = OwnedDescriptor(connected)
         }
+        guard let connection else { return .failure(.disconnected) }
         guard let after = WorkspaceControlSocket.identity(endpoint.socketPath),
             after == identity
         else {
-            close(fd)
             return .failure(.staleEndpoint)
         }
         // Authenticate the live host before disclosing the endpoint owner token.
         guard let trust = try? ProtectedPeerTrustConfiguration.installed(),
-            let peer = try? WorkspacePeerAuthenticator.capture(fd: fd, trust: trust),
+            let peer = try? WorkspacePeerAuthenticator.capture(fd: connection.raw, trust: trust),
             peer.effectiveUserID == getuid(), peer.componentRole == .workspaceHost
         else {
-            close(fd)
             return .failure(.unauthorizedClient)
         }
-        let client = WorkspaceClient(fd: fd, endpoint: endpoint)
+        let client = WorkspaceClient(fd: connection.release(), endpoint: endpoint)
         switch client.hello() {
         case .failure(let error):
             client.finish()

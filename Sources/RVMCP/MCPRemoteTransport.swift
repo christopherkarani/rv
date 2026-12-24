@@ -3,6 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 import RVIsolation
+import RVSecrets
 
 /// Incremental `text/event-stream` parser (WHATWG server-sent events). An
 /// event that is still open when the stream ends is dropped, as the spec says.

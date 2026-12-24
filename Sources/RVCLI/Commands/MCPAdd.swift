@@ -11,6 +11,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import RVTheme
 import Synchronization
 

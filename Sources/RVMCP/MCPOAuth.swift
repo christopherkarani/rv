@@ -10,6 +10,7 @@ import FoundationNetworking
 import RVDomain
 import RVFileStore
 import RVIsolation
+import RVSecrets
 import Synchronization
 
 /// What `rv mcp connect` stored for one server, including what a refresh needs.

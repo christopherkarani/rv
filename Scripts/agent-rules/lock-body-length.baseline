@@ -10,7 +10,7 @@ DenialAudit 2
 DenialLedger 1
 DiskImageCancelClock 2
 DiskImageSyscallPool 1
-DiskImageToolSerialization 3
+DiskImageToolSerialization 2
 DoctorCursor 2
 GatedEvaluate 1
 GatewayOutsiderAudit 1

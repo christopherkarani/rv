@@ -66,7 +66,8 @@ A final answer is therefore only:
 - a shell deny the Policy gate never sees (`policyGateAccess == .skip`)
   that no transport may unlock (`denyPinned`);
 - a file-tool allow or deny (the file door has no Policy gate, unlock
-  code or pending row);
+  code or pending row). A patch asks about each file it changes in one
+  call: the first stop answers it, and an allow needs every file's;
 - the foreign-tool allow (not this host's tool).
 
 Indeterminate results, malformed payloads, a second evaluation in one
@@ -151,6 +152,12 @@ about. Only with time left before the write deadline, waiting at most
 50 ms for the day file's lock; a row that cannot land is dropped, as rvd
 drops one. `decisions.enabled` is read with `readRegularFile`. Pruning old
 day files is left to rvd.
+
+After that come the undo copies of what the command deletes or writes over
+(`UndoHookPoint.keepInTime`), in what is left before the write deadline. A
+copy cut short is no copy, and the command runs all the same: with rvd down
+a large folder, or a project whose unsaved work takes git longer than that,
+has no way back.
 
 `judge-log.jsonl` was serialized only in-process (seek to end, write;
 `.atomic` replace on first create). It now goes through

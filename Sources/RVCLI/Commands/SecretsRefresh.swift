@@ -1,4 +1,5 @@
 import RVIsolation
+import RVSecrets
 
 extension SecretDefinition {
     /// Applies a `--refresh` edit. A refusal carries the `secrets.json is invalid:`

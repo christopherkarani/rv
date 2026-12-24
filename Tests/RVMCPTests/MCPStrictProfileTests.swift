@@ -8,6 +8,7 @@ import RVDomain
 import RVIsolation
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 @Suite("MCP strict profile and sandbox hosts")
 struct MCPStrictProfileTests {

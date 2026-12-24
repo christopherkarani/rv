@@ -200,7 +200,7 @@ extension SecretPathGuard {
     static func blankingSearchSegments(_ segments: [String], in view: String) -> String {
         var blanked = view
         for segment in segments {
-            guard segment.contains(where: { "$`()<>\\".contains($0) }) == false else { continue }
+            guard isPlainText(segment) else { continue }
             let words = ShellPipeline.tokenize(segment)
             guard let head = words.first, head.wasQuoted == false, searchHeads.contains(basename(head.lexeme)),
                   let range = boundedRange(of: segment, in: blanked)
@@ -208,6 +208,21 @@ extension SecretPathGuard {
             blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
         }
         return blanked
+    }
+
+    /// No expansion, substitution or redirect. The `\.` and the last `$` of a
+    /// pattern (`grep -v '^\.env$'`) are none.
+    private static func isPlainText(_ segment: String) -> Bool {
+        var last: Character = " "
+        for character in segment + " " {
+            switch last {
+            case "`", "(", ")", "<", ">": return false
+            case "$" where character.isWhitespace == false: return false
+            case "\\" where character != "." && character.isLetter == false: return false
+            default: last = character
+            }
+        }
+        return true
     }
 }
 

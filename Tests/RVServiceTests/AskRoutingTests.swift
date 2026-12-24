@@ -31,6 +31,8 @@ struct AskRoutingTests {
         #expect(await tier("claude -p 'fix it' --dangerously-skip-permissions") == (.ask, .ask))
         #expect(await tier("codex exec --yolo 'fix it'") == (.ask, .ask))
         #expect(await tier("bash -c 'codex --ask-for-approval never'") == (.ask, .ask))
+        #expect(await tier("claude --bare -p 'fix it'") == (.ask, .ask))
+        #expect(await tier("CODEX_HOME=/tmp/c codex exec 'fix it'") == (.ask, .ask))
         #expect(await tier("git reset --hard").1 == .stop)
         #expect(await tier("git push --force origin feature").1 == .stop)
         #expect(await tier("git stash clear").1 == .stop)
@@ -67,6 +69,24 @@ struct AskRoutingTests {
         #expect(NestedAgentLaunch.launchesUnprompted(#"bash -c 'codex -a never'"#))
         #expect(NestedAgentLaunch.launchesUnprompted(#"git commit -m "document codex --yolo""#) == false)
         #expect(NestedAgentLaunch.launchesUnprompted(#"echo 'claude --dangerously-skip-permissions' > notes.md"#) == false)
+    }
+
+    @Test("an agent started without rv is read with the settings file it names")
+    func nestedAgentSettingsFile() throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        func ask(_ command: String) -> RuleID? {
+            NestedAgentLaunch.ask(ShellCommand(rawValue: command), cwd: place.cwd, home: place.lean)?.ruleID
+        }
+        let file = URL(fileURLWithPath: place.cwd.rawValue).appendingPathComponent("agent.json")
+        try Data("{}".utf8).write(to: file)
+        #expect(ask("claude --settings agent.json -p x") == nil)
+        try Data(#"{"disableAllHooks": true}"#.utf8).write(to: file)
+        #expect(ask("claude --settings agent.json -p x") == BuiltinRule.nestedAgentWithoutRV.ruleID)
+        #expect(ask("claude --settings \(file.path) -p x") == BuiltinRule.nestedAgentWithoutRV.ruleID)
+        #expect(ask("claude --settings none.json -p x") == BuiltinRule.nestedAgentWithoutRV.ruleID)
+        // Both at once: the one nothing checks is named.
+        #expect(ask("claude --bare --dangerously-skip-permissions -p x") == BuiltinRule.nestedAgentWithoutRV.ruleID)
     }
 
     /// No asks in the free product (Chris, 18 Dec): no agent's own prompt

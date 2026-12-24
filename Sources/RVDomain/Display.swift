@@ -41,6 +41,11 @@ public let packageScriptUnresolvedSentence =
 public let unresolvedInvocationSentence =
     "rv could not tell which program this command runs, because its name is only known when it runs. Run it in Terminal."
 
+/// `IndeterminateReason.secretSearchUnfinished`: a search through folders
+/// too big, or too slow to answer, for rv to look at every file name first.
+public let secretSearchUnfinishedSentence =
+    "rv ran out of time looking for secret files in the folders this command prints from. Search a smaller folder, or run it in Terminal."
+
 /// The sentence a person reads for an indeterminate verdict: each reason
 /// has its own, so no verdict reads as an unexplained "could not finish".
 public func indeterminateSentence(_ reason: IndeterminateReason) -> String {
@@ -53,6 +58,7 @@ public func indeterminateSentence(_ reason: IndeterminateReason) -> String {
     case .inlineProgramNeedsJudge: inlineProgramNeedsJudgeSentence
     case .packageScriptUnresolved: packageScriptUnresolvedSentence
     case .unresolvedInvocation: unresolvedInvocationSentence
+    case .secretSearchUnfinished: secretSearchUnfinishedSentence
     }
 }
 

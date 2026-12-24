@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVMCP
+import RVSecrets
 
 /// What a running `rv mcp serve` picks up without a restart (Chris, 21 Dec
 /// 2026: a new server reaches agents that are already running): a server

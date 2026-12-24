@@ -7,6 +7,7 @@ import Foundation
 import RVIsolationCore
 import RVDomain
 import RVPolicy
+import RVSecrets
 
 /// The keys one launch gets beside its profile's own, and for an agent in a
 /// box its way to ask for more.

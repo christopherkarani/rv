@@ -259,15 +259,8 @@ extension SetupRun {
             let findings = SetupFindings.make(
                 before: performed.before, report: performed.report, recorded: recorded, story: .check, layout: layout,
                 hookFiles: hookFiles, now: Date())
-            GuardedAgents.write(Set(findings.guarded), layout: layout, files: files)
-            let lines = findings.changes.compactMap { change -> String? in
-                switch change {
-                case .newAgent(let host): "Now guarding \(host.displayName)"
-                case .putBack(let host, _): "Put back \(host.displayName)'s hook"
-                case .fixed(let host): "Fixed \(host.displayName)'s hook"
-                case .updated: nil
-                }
-            }
+            GuardedAgents.write(findings.wired, layout: layout, files: files)
+            let lines = findings.changes.compactMap { $0.note(off: findings.notAsking[$0.host]) }
             AgentWatch.Note.record(changes: lines, layout: layout, files: files)
             return SetupOutcome(stdout: "", exitCode: 0)
         } catch {

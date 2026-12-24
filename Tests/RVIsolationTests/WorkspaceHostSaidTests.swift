@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVIsolationCore
 import Testing
 @testable import RVIsolation
 
@@ -14,11 +15,11 @@ import Testing
 struct WorkspaceHostSaidTests {
     @Test("the last lines a host wrote come back once, as one line, and leave nothing on disk")
     func lastWordsComeBackOnce() throws {
-        let fd = try #require(WorkspaceHostSaid.open())
+        let file = try #require(WorkspaceHostSaid.open())
         let text = "starting\nworkspace host failed: apply(workspaceInodeBoundaryFailed)\n\n"
-        _ = text.utf8CString.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count - 1) }
+        _ = text.utf8CString.withUnsafeBufferPointer { write(file.descriptor.raw, $0.baseAddress, $0.count - 1) }
         let pid = pid_t(Int32.max - 7)
-        WorkspaceHostSaid.keep(fd, for: pid)
+        WorkspaceHostSaid.keep(file, for: pid)
         #expect(WorkspaceHostSaid.take(pid) == "starting · workspace host failed: apply(workspaceInodeBoundaryFailed)")
         #expect(WorkspaceHostSaid.take(pid) == nil)
         let left = try FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())
@@ -27,9 +28,9 @@ struct WorkspaceHostSaidTests {
 
     @Test("a host that wrote nothing, or one this process never started, says nothing")
     func silence() throws {
-        let fd = try #require(WorkspaceHostSaid.open())
+        let file = try #require(WorkspaceHostSaid.open())
         let pid = pid_t(Int32.max - 8)
-        WorkspaceHostSaid.keep(fd, for: pid)
+        WorkspaceHostSaid.keep(file, for: pid)
         #expect(WorkspaceHostSaid.take(pid) == nil)
         #expect(WorkspaceHostSaid.take(pid_t(Int32.max - 9)) == nil)
         #expect(WorkspaceHostSaid.lastWords(Array("a\nb\nc\nd\n".utf8)) == "b · c · d")

@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVMCP
+import RVSecrets
 import RVService
 
 /// What `rv uninstall` leaves of rv's own data, and how to remove it.

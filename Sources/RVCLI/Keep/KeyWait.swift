@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// One look while rv waits for a key: what came in through the terminal,

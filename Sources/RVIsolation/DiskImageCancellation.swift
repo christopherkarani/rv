@@ -184,25 +184,6 @@ func diskImageRecheckStatBudget(cancelDeadline: Date?, now: Date) -> DiskImageRe
     return .limited(left)
 }
 
-func diskImageRecheckMayStat(
-    cancelDeadline: Date?,
-    sharedCancelDeadline: Date? = nil,
-    now: Date
-) -> Bool {
-    switch diskImageRecheckStatBudget(
-        cancelDeadline: diskImageRecheckStatDeadline(
-            local: cancelDeadline,
-            shared: sharedCancelDeadline
-        ),
-        now: now
-    ) {
-    case .skip:
-        return false
-    case .uncancelled, .limited:
-        return true
-    }
-}
-
 /// The shared clock `Flag.cancel()` armed on this thread. A nil result is a
 /// non-cancelled acquire. Polling this during a syscall is what stops the
 /// call when cancel arms after the syscall has already started.
@@ -276,11 +257,6 @@ func diskImageMountStatAllowance(sharedDeadline: Date?, now: Date) -> DiskImageR
         cancelDeadline: diskImageRecheckStatDeadline(local: nil, shared: sharedDeadline),
         now: now
     )
-}
-
-/// `fcopyfile` returns 0 after `COPYFILE_QUIT`. That is not a copied attribute.
-func fcopyfileAttributeCopySucceeded(toolStatus: Int32, statusQuit: Bool) -> Bool {
-    statusQuit == false && toolStatus == 0
 }
 
 /// The 45-second slice starts once, when this waiter takes the lock. A

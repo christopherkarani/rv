@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import RVIsolation
+@testable import RVSecrets
 
 @Suite struct SecretGitHookScanTests {
     private func makeRepo() throws -> URL {

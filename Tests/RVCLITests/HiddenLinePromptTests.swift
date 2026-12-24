@@ -172,21 +172,25 @@ struct HiddenLinePromptTests {
         sigaction(SIGTERM, &quiet, &previous)
         defer { sigaction(SIGTERM, &previous, nil) }
 
-        let pty = try PTY()
-        defer { pty.close() }
-        var before = termios()
-        #expect(tcgetattr(pty.replica, &before) == 0)
-        let reader = Reader()
-        reader.start(fd: pty.replica)
-        _ = pty.readOutput(until: "Value for TOKEN: ")
-        #expect(pty.waitForHiddenMode())
-        pty.write("half")
-        if let thread = reader.thread { pthread_kill(thread, SIGTERM) }
-        #expect(reader.finish(pty), "the prompt never returned")
-        #expect(reader.outcome == .cancelled)
-        var after = termios()
-        #expect(tcgetattr(pty.replica, &after) == 0)
-        #expect(sameLocalModes(after, before))
+        // Many times over, because the signal has to find the reader at every
+        // point: waiting for a key, and at work on one it has just read.
+        for attempt in 0..<200 {
+            let pty = try PTY()
+            defer { pty.close() }
+            var before = termios()
+            #expect(tcgetattr(pty.replica, &before) == 0)
+            let reader = Reader()
+            reader.start(fd: pty.replica)
+            _ = pty.readOutput(until: "Value for TOKEN: ")
+            #expect(pty.waitForHiddenMode())
+            pty.write("half")
+            if let thread = reader.thread { pthread_kill(thread, SIGTERM) }
+            try #require(reader.finish(pty), "the prompt never returned, attempt \(attempt)")
+            #expect(reader.outcome == .cancelled)
+            var after = termios()
+            #expect(tcgetattr(pty.replica, &after) == 0)
+            #expect(sameLocalModes(after, before))
+        }
     }
 
     @Test func aPipeIsNotATerminal() throws {

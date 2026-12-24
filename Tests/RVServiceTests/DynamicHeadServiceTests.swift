@@ -72,11 +72,8 @@ struct DynamicHeadServiceTests {
     /// A name read as a program that denies stops the full list, also when
     /// another reading is one rv cannot read. On the host's lean route the
     /// stop list decides (Chris, 21 and 22 Dec 2026): the name stops at
-    /// least where its plain reading does, and a delete of a home folder
-    /// runs there after a copy, as the plain `rm -r` does.
+    /// least where its plain reading does.
     @Test(arguments: [
-        ("$EDITOR -r ~/Documents/thesis", "rm -r ~/Documents/thesis"),
-        ("$X -r ~/Documents/thesis", "rm -r ~/Documents/thesis"),
         ("$EDITOR ~/Documents/a.md; $X -rf .", "rm -rf ."),
         ("$SHELL -c 'rm -r ~/Documents/thesis'", "bash -c 'rm -r ~/Documents/thesis'"),
     ])
@@ -86,6 +83,16 @@ struct DynamicHeadServiceTests {
         #expect(decisions.last != .allow, "\(command): the full list stops it")
         #expect(decisions.first != .allow || plainDecisions.first == .allow,
                 "\(command): lean \(String(describing: decisions.first)), plain \(String(describing: plainDecisions.first))")
+    }
+
+    /// The host stops `rm -r` of a home folder like `rm -rf` (Chris, 24 Dec
+    /// 2026). A name nothing says is `rm` runs there with either flag:
+    /// `$EDITOR -r ~/notes.md` is how vim recovers a file.
+    @Test(arguments: ["$EDITOR", "$X"], ["-r", "-rf"])
+    func anUnnamedHeadOnAHomeFolderRunsOnTheHost(name: String, flag: String) async throws {
+        let decisions = try await Self.decisions("\(name) \(flag) ~/Documents/thesis")
+        #expect(decisions.first == .allow)
+        #expect(decisions.last != .allow, "the full list stops it")
     }
 
     /// Otherwise a lookup gets the verdict of the name it finds.

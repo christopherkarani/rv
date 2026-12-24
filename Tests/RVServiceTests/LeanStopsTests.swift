@@ -40,6 +40,7 @@ struct LeanStopsTests {
             "git push --follow-tags -u origin feature",
             "rm -rf src/old && git push origin feature",
             "echo start && git push origin feature",
+            "rsync -a --delete src/ /tmp/rv-lean-mirror/",
             // A body's cut verdict is cut as the body alone would be.
             "echo \"$(mkdir -p /tmp/rv-lean-dir)\"",
         ]
@@ -95,6 +96,9 @@ struct LeanStopsTests {
             "rm -rf .git",
             "rm -rf .",
             "rm -rf ..",
+            "rsync -a --delete /tmp/rv-lean-empty/ .",
+            "rsync -a --del /tmp/rv-lean-empty/ ~/",
+            "rsync -a --delete-after /tmp/rv-lean-empty/ /",
             "rm -rf src/old && git reset --hard",
             "rm -rf src/old && rm -rf ~",
             "git push origin feature; git stash clear",
@@ -136,6 +140,7 @@ struct LeanStopsTests {
             // when the reader stops the line first on a write lean cuts.
             "claude --dangerously-skip-permissions -p \"$(mkdir -p /tmp/rv-lean-dir; cat notes.txt)\"",
             "mkdir -p /tmp/rv-lean-dir && claude --dangerously-skip-permissions -p x",
+            "mkdir -p /tmp/rv-lean-dir && claude --bare -p x",
         ]
     )
     func hiddenBodyStops(command: String) async throws {
@@ -145,17 +150,33 @@ struct LeanStopsTests {
         #expect(lean.result.decision != .allow, "\(command) must stop under lean")
     }
 
-    /// A delete outside the project hidden in a `$( )` body runs with a
+    /// So does a folder of home's deleted in a `$( )` body, as the plain
+    /// `rm -r` does (Chris, 24 Dec 2026).
+    @Test(
+        "kept: a home folder deleted in a substitution body",
+        arguments: [
+            "echo \"$( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
+            "cd ~ && echo \"$(rm -r rv-lean-doc)\"",
+            "echo \"$(mkdir -p /tmp/rv-lean-dir)\" \"$( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
+            "echo \"$\\\n( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
+        ]
+    )
+    func hiddenHomeFolderDeleteStops(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
+
+    /// A file outside the project deleted in a `$( )` body runs with a
     /// copy kept on the host stop list, as the plain form does (Chris, 22 Dec
     /// 2026: build 35's run-and-log wins over main's stop; packs are the stop
     /// list, 21 Dec). Full still stops these.
     @Test(
         "runs on the host stop list: a delete outside the project hidden in a substitution body",
         arguments: [
-            "echo \"$( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
-            "cd ~ && echo \"$(rm -r rv-lean-doc)\"",
-            "echo \"$(mkdir -p /tmp/rv-lean-dir)\" \"$( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
-            "echo \"$\\\n( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
+            "echo \"$( true; bash -c \"rm ~/rv-lean-doc.txt\"\n)\"",
+            "cd ~ && echo \"$(rm rv-lean-doc.txt)\"",
             "cd ~ || cd /tmp; echo \"$(rm -r rv-lean-doc)\"",
             "source env.sh; echo \"$(rm -r src)\"",
             // A body rv cannot read never hides the stop of another one.
@@ -204,17 +225,15 @@ struct LeanStopsTests {
     }
 
     /// Build 29: a delete outside the repo stops only on a kept place, so a
-    /// delete the cd moves into ~/Documents runs and is logged.
+    /// file the cd moves into ~/Documents is deleted and logged. A folder
+    /// deleted there stops (Chris, 24 Dec 2026).
     @Test(
         "runs on the host stop list (build 29): a delete after a cd into an unkept home folder",
         arguments: [
-            // A delete without -f after a cd reads as in-repo at the first
-            // folder; read in the folder the cd leaves, it is outside.
-            "cd ~ && rm -r Documents",
+            // A delete after a cd reads as in-repo at the first folder; read
+            // in the folder the cd leaves, it is outside.
             "cd ~/Documents && rm thesis.tex",
-            "mkdir -p /tmp/rv-lean-cd && cd ~ && rm -r Documents",
-            "command cd ~ && echo hi > /tmp/rv-lean-cd.txt && rm -r Documents",
-            "cd ~ && mv Documents /tmp/rv-lean-gone && rm -r Documents",
+            "mkdir -p /tmp/rv-lean-cd && cd ~/Documents && rm -f thesis.tex",
         ]
     )
     func cdIntoUnkeptHomeRuns(command: String) async throws {

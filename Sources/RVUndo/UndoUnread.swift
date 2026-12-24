@@ -64,16 +64,19 @@ enum UndoUnread {
         }
     }
 
-    /// A folder a tool fills again by itself, which the program's text does
-    /// not name (`UnreadWrites.rebuilt`).
-    private static func isRebuilt(_ entry: String, root: String, named: [String]) -> Bool {
-        entry.split(separator: "/").contains { part in
+    /// A folder a tool fills again by itself (`UnreadWrites.rebuilt`), or
+    /// something in one. Not one the command names (`named`).
+    static func isRebuilt(_ entry: String, root: String, named: [String] = []) -> Bool {
+        var path = root
+        for part in entry.split(separator: "/") {
+            path += "/" + part
             let name = String(part)
-            guard UnreadWrites.rebuilt.contains(name), named.contains(name) == false else { return false }
+            guard UnreadWrites.rebuilt.contains(name), named.contains(name) == false else { continue }
             guard name == "target" else { return true }
             var info = stat()
-            return lstat(root + "/" + entry + "/CACHEDIR.TAG", &info) == 0
+            if lstat(path + "/CACHEDIR.TAG", &info) == 0 { return true }
         }
+        return false
     }
 
     /// The first file `writes` names that a link leads out of the

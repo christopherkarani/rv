@@ -119,7 +119,7 @@ private let readyService = DoctorServiceView(
 /// finish, in words and as a code.
 @Test(arguments: [
     IndeterminateReason.packageScriptUnresolved, .unresolvedInvocation, .inlineProgramNeedsJudge,
-    .corePacksUnavailable, .budgetExhausted, .selfProtection,
+    .corePacksUnavailable, .budgetExhausted, .selfProtection, .secretSearchUnfinished,
 ])
 func robotPayloads_indeterminateCarryReasonCode(reason: IndeterminateReason) throws {
     let result = EvaluationResult(outcome: .indeterminate(reason))

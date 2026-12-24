@@ -8,6 +8,7 @@ import Foundation
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `c` on a key's page: the value goes to the owner's clipboard after Touch

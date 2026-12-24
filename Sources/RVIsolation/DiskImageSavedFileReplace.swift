@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVIsolationCore
 import Synchronization
 
 /// How a clocked file copy ended. `.stopped` means the copy clock
@@ -90,24 +91,6 @@ func copyFileLeavingDetachReserve(
     ) == .finished
 }
 
-/// A clock stop is not a successful publish, including when a row was
-/// already rejected or a staged copy wrote only part of a file.
-enum SavedTreePublish: Equatable, Sendable {
-    case success
-    case failed
-}
-
-func savedTreePublishOutcome(
-    clockAllowsCopy: Bool,
-    rejected: Bool,
-    stagedCopyFinished: Bool
-) -> SavedTreePublish {
-    if clockAllowsCopy == false || rejected || stagedCopyFinished == false {
-        return .failed
-    }
-    return .success
-}
-
 /// The original inode is replaced only after the staged copy finished and
 /// the clock still leaves the detach reserve. Otherwise the original stays.
 func mayReplaceSavedFile(stagedCopyFinished: Bool, clockAllowsCopy: Bool) -> Bool {
@@ -129,10 +112,6 @@ struct SavedReplaceOutcome: Equatable, Sendable {
     /// With `retainBackup`, the host path of the pre-commit bytes after a
     /// commit. The caller owns and unlinks it.
     var retainedBackup: String? = nil
-}
-
-func savedTreeMayRenameOntoWorkspace(originalIntact: Bool, restoreFinished: Bool) -> Bool {
-    originalIntact && restoreFinished
 }
 
 /// Stage `source` onto a temp file. `ftruncate` of `original` runs only
@@ -161,24 +140,17 @@ func replaceOriginalOnlyAfterStagedCopy(
     if mayContinue(.bytes) == false { return untouched() }
     let stagedURL = stagedDirectory
         .appendingPathComponent("rv-stage-\(UUID().uuidString)")
-    // `nil` is the copy clock. Do not unlink a path the worker may still
-    // be opening. A finished `-1` did not create the file.
-    guard let stagedOpened = diskImageOpenPathWithinCopyClock(
+    guard let staged = diskImageOpenPathWithinCopyClock(
         stagedURL.path,
         O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC,
         mode_t(0o600)
-    ) else {
+    ).descriptor() else {
         return untouched()
     }
-    guard stagedOpened >= 0 else { return untouched() }
-    let staged = stagedOpened
-    defer {
-        close(staged)
-        _ = diskImageUnlinkWithinCopyClock(stagedURL.path)
-    }
+    defer { _ = diskImageUnlinkWithinCopyClock(stagedURL.path) }
     guard copyFileLeavingDetachReserve(
         from: source,
-        to: staged,
+        to: staged.raw,
         mayContinue: mayContinue,
         copyXattr: copyXattr
     ) else { return untouched() }
@@ -188,18 +160,15 @@ func replaceOriginalOnlyAfterStagedCopy(
     ) else { return untouched() }
     let backupURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-backup-\(UUID().uuidString)")
-    guard let backupOpened = diskImageOpenPathWithinCopyClock(
+    guard let backup = diskImageOpenPathWithinCopyClock(
         backupURL.path,
         O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC,
         mode_t(0o600)
-    ) else {
+    ).descriptor() else {
         return untouched()
     }
-    guard backupOpened >= 0 else { return untouched() }
-    let backup = backupOpened
     var consumedBackup = false
     defer {
-        close(backup)
         if consumedBackup == false {
             _ = diskImageUnlinkWithinCopyClock(backupURL.path)
         }
@@ -207,7 +176,7 @@ func replaceOriginalOnlyAfterStagedCopy(
     guard lseek(original, 0, SEEK_SET) == 0 else { return untouched() }
     guard copyFileLeavingDetachReserve(
         from: original,
-        to: backup,
+        to: backup.raw,
         mayContinue: mayContinue,
         copyXattr: { _, _ in true }
     ) else { return untouched() }
@@ -215,7 +184,7 @@ func replaceOriginalOnlyAfterStagedCopy(
         stagedCopyFinished: true,
         clockAllowsCopy: mayContinue(.bytes)
     ) else { return untouched() }
-    guard lseek(staged, 0, SEEK_SET) == 0, lseek(original, 0, SEEK_SET) == 0 else {
+    guard lseek(staged.raw, 0, SEEK_SET) == 0, lseek(original, 0, SEEK_SET) == 0 else {
         return untouched()
     }
     switch diskImageFtruncateWithinCopyClock(original, 0) {
@@ -236,7 +205,7 @@ func replaceOriginalOnlyAfterStagedCopy(
         )
     }
     let committed = copyFileLeavingDetachReserve(
-        from: staged,
+        from: staged.raw,
         to: original,
         mayContinue: mayContinue,
         copyXattr: copyXattr
@@ -254,7 +223,7 @@ func replaceOriginalOnlyAfterStagedCopy(
     return restoreBackupAfterTruncate(
         original: original,
         originalPath: originalPath,
-        backup: backup,
+        backup: backup.raw,
         backupURL: backupURL,
         mayContinue: mayContinue,
         consumedBackup: &consumedBackup
@@ -332,9 +301,7 @@ enum BackupInstall: Equatable, Sendable {
 func descriptorSize(_ fd: Int32) -> off_t? {
     let size = diskImageValueWithinCopyClock(duplicating: fd) { copy -> off_t? in
         var status = stat()
-        let found = fstat(copy, &status) == 0
-        close(copy)
-        return found ? status.st_size : nil
+        return fstat(copy, &status) == 0 ? status.st_size : nil
     }
     return size ?? nil
 }
@@ -403,30 +370,26 @@ func installBackupAcrossDevices(
     mayContinue: (CopyClockPoint) -> Bool
 ) -> BackupInstall {
     let staging = path + ".rv-restore"
-    // `nil` is the copy clock. The worker may still be inside `open`, so
-    // this thread does not unlink the staging name or the saved file.
-    guard let staged = diskImageOpenPathWithinCopyClock(
+    let staged: OwnedDescriptor
+    switch diskImageOpenPathWithinCopyClock(
         staging,
         O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC,
         mode_t(0o600)
-    ) else {
-        return .failed
+    ) {
+    case .opened(let file): staged = file
+    case .failed: return preserveTruncatedSaved(path, backupURL: backupURL)
+    // The staging name and the saved file stay as they are.
+    case .stopped: return .failed
     }
-    guard staged >= 0 else {
-        return preserveTruncatedSaved(path, backupURL: backupURL)
-    }
-    defer {
-        close(staged)
-        _ = diskImageUnlinkWithinCopyClock(staging)
-    }
+    defer { _ = diskImageUnlinkWithinCopyClock(staging) }
     _ = lseek(backup, 0, SEEK_SET)
     let copied = copyFileLeavingDetachReserve(
         from: backup,
-        to: staged,
+        to: staged.raw,
         mayContinue: mayContinue,
         copyXattr: { _, _ in true }
     )
-    let stagedSize = descriptorSize(staged)
+    let stagedSize = descriptorSize(staged.raw)
     let backupSize = descriptorSize(backup)
     let complete = copied && stagedSize == backupSize && stagedSize != nil
     guard complete else {
@@ -449,18 +412,13 @@ private func preserveTruncatedSaved(_ path: String, backupURL: URL) -> BackupIns
     _ = diskImageUnlinkWithinCopyClock(aside)
     guard diskImageRenameWithinCopyClock(path, aside) == true else { return .failed }
     let marker = path + ".rv-backup-pointer"
-    if let markerFD = diskImageOpenPathWithinCopyClock(
+    if let markerFile = diskImageOpenPathWithinCopyClock(
         marker,
         O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
         mode_t(0o600)
-    ), markerFD >= 0 {
+    ).descriptor() {
         let text = Array((backupURL.path + "\n").utf8)
-        _ = diskImageWriteWithinCopyClock(markerFD, bytes: text, offset: 0, count: text.count)
-        close(markerFD)
+        _ = diskImageWriteWithinCopyClock(markerFile.raw, bytes: text, offset: 0, count: text.count)
     }
     return .preservedBackup
-}
-
-func unlinkTruncatedSaved(_ path: String) {
-    _ = diskImageUnlinkWithinCopyClock(path)
 }

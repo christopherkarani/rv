@@ -5,6 +5,8 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVIsolationCore
+import RVSecrets
 import Synchronization
 
 /// rv's own MCP server in a box (`keys`): the agent says which key it needs
@@ -58,30 +60,28 @@ package final class BoxKeyDesk: Sendable {
     /// cage the agent may write beside it, so its path could be made to
     /// lead elsewhere by the time a key arrives; the open folder can't.
     private final class Folder: Sendable {
-        let fd: Int32
+        let folder: OwnedDescriptor
         /// Whether the box answers for sites itself (the VM alone).
         let answersSites: Bool
 
         init?(_ path: String, answersSites: Bool) {
-            fd = openNew(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0)
+            guard let descriptor = OwnedDescriptor(openFolder(path)) else { return nil }
+            folder = descriptor
             self.answersSites = answersSites
-            guard fd >= 0 else { return nil }
         }
-
-        deinit { if fd >= 0 { _ = closeFile(fd) } }
 
         /// Whole or not at all, and readable by the box's user, whose number
         /// is not the Mac user's. The folder is rv's own.
         func write(_ text: String, to name: String) {
             let new = name + ".new"
-            _ = unlinkat(fd, new, 0)
-            let file = openat(fd, new, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o644))
+            _ = unlinkat(folder.raw, new, 0)
+            let file = openat(folder.raw, new, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o644))
             guard file >= 0 else { return }
             let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
             guard (try? handle.write(contentsOf: Data(text.utf8))) != nil, fchmod(file, 0o644) == 0,
-                renameat(fd, new, fd, name) == 0
+                renameat(folder.raw, new, folder.raw, name) == 0
             else {
-                _ = unlinkat(fd, new, 0)
+                _ = unlinkat(folder.raw, new, 0)
                 return
             }
         }
@@ -497,6 +497,5 @@ package enum BoxKeyNotice {
     }
 }
 
-/// `open(2)` and `close(2)`: ``BoxKeyDesk`` has an `open` and `close` of its own.
-private func openNew(_ path: String, _ flags: Int32, _ mode: mode_t) -> Int32 { open(path, flags, mode) }
-private func closeFile(_ fd: Int32) -> Int32 { close(fd) }
+/// `open(2)`: ``BoxKeyDesk`` has an `open` of its own.
+private func openFolder(_ path: String) -> Int32 { open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }

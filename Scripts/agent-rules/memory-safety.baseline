@@ -6,13 +6,14 @@ RVFileStore 15
 RVHistory 13
 RVHooks 5
 RVIPC 1
-RVIsolation 232
-RVIsolationCore 19
+RVIsolation 201
+RVIsolationCore 21
 RVJudgePool 8
 RVLaya 5
 RVMCPCustodianCore 1
 RVPolicy 10
 RVScan 54
+RVSecrets 18
 RVTheme 3
 RVUndo 8
 RVWorkspaceTUI 1

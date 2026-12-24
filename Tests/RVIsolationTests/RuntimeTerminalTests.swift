@@ -376,10 +376,15 @@ struct RuntimeTerminalTests {
         #expect(terminal.subscribe(client: id, emit: failed.append).isSuccess)
         terminal.activate(client: id)
         #expect(terminal.acquireInput(client: id).isSuccess)
+        // Only now: activating sends the replay's frame already, and a send
+        // that fails there drops the subscriber before it can claim input.
+        failed.startFailing()
         #expect(writeAll(fd: slave, bytes: Data([0x02])))
         #expect(waitUntil(seconds: 2) { failed.sawOverflow })
         #expect(failed.calls >= 2)
-        #expect(terminal.hasInputOwner == false)
+        // The overflow is seen inside `emit`. The subscriber and its input
+        // claim go once `emit` has returned, a moment later on a busy Mac.
+        #expect(waitUntil(seconds: 5) { terminal.hasInputOwner == false })
         #expect(terminal.subscribe(client: id, emit: { _ in true }).isSuccess)
         terminal.detach(client: id)
     }
@@ -1748,20 +1753,27 @@ private final class FinishedFlag: Sendable {
     }
 }
 
+/// Takes every notice until `startFailing()`, then refuses and counts them.
 private final class FailSendBox: Sendable {
     private let box = Mutex<State>(State())
 
     private struct State {
+        var isFailing = false
         var overflow = false
         var count = 0
     }
 
+    func startFailing() {
+        box.withLock { $0.isFailing = true }
+    }
+
     func append(_ notice: TerminalNotice) -> Bool {
         box.withLock {
+            guard $0.isFailing else { return true }
             $0.count += 1
             if case .overflow = notice { $0.overflow = true }
+            return false
         }
-        return false
     }
 
     var sawOverflow: Bool {

@@ -6,7 +6,8 @@ import Foundation
 /// `git config alias.z 'reset --hard'` arms that command for every later
 /// `git z`. rv never reads git config, so a body is judged where it is
 /// visible: at an inline `-c alias.X=` use, at `git config alias.X`
-/// definition time, and at a same-line shell `alias name=value` use.
+/// definition time, and at a same-line shell `alias name=value` use. So is
+/// a same-line variable that holds several words (`resolvingWordLists`).
 ///
 /// The expansion is an extra command the gate evaluates next to the
 /// original (it can only tighten). A body or name rv cannot read
@@ -38,6 +39,13 @@ private let maxAliasDepth = 8
 
 func expandAliases(_ command: String) -> AliasExpansion {
     let command = maskNonExecutingHeredocBodies(command)
+    // `O='reset --hard'; git $O`: a variable of several words hides a
+    // command as an alias does.
+    if let spread = resolvingWordLists(command) {
+        var inner = expandAliases(spread)
+        inner.expansion = [spread, inner.expansion].compactMap(\.self).joined(separator: " ; ")
+        return inner
+    }
     if gitEnvironmentInjection(command) { return .unverifiableConstruct }
     // A same-line function whose body reads no call arguments runs exactly
     // the body text, which every pass already judges as its own segments.

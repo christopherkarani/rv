@@ -110,21 +110,7 @@ enum RvdIdentity {
     }
 
 #if os(Linux)
-    private static func ownRvdPIDs() -> [Int32]? {
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: "/proc") else { return nil }
-        let uid = getuid()
-        var pids: [Int32] = []
-        for entry in entries {
-            guard let pid = Int32(entry) else { continue }
-            var owner = stat()
-            guard stat("/proc/\(entry)", &owner) == 0, owner.st_uid == uid,
-                  let comm = try? String(contentsOfFile: "/proc/\(entry)/comm", encoding: .utf8),
-                  comm.trimmingCharacters(in: .whitespacesAndNewlines) == "rvd"
-            else { continue }
-            pids.append(pid)
-        }
-        return pids
-    }
+    private static func ownRvdPIDs() -> [Int32]? { RvdInstanceProbe.scanRvdPids() }
 
     private static func runs(pid: Int32, file: stat) -> Bool {
         var exe = stat()

@@ -4,6 +4,7 @@ import RVTheme
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// `rv run` with no flags, `.env.schema` writing and `rv keys find`, as the
 /// page Chris approved on 21 Dec 2026 draws them.

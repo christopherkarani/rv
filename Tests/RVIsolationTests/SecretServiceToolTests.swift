@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 @Suite struct SecretServiceToolTests {
     private static func probe(

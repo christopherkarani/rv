@@ -600,6 +600,22 @@ struct DoctorGlanceProofTests {
         #expect(DoctorRepair.plan(model) == .setup)
     }
 
+    /// Its settings are still there, without rv's hook: the agent runs
+    /// without asking, so a script reading the exit code must hear it too.
+    @Test func aStrippedHookFailsDoctorOnceEverywhere() {
+        var model = DoctorGlanceRendererTests.model(hosts: [
+            DoctorHostView(host: .claude, state: .absentFile), DoctorHostView(host: .codex, state: .wired),
+        ])
+        #expect(model.isHealthy, "an agent rv never wired is setup's to offer")
+        model.strippedHooks = [.claude]
+        #expect(model.isHealthy == false)
+        let payload = doctorRobotPayload(from: model)
+        #expect(payload.lostHooks == ["claude"])
+        #expect(payload.problems?.filter { $0.id == "hook-lost" }.map(\.fix) == ["rv setup"])
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.filter { $0.contains("lost rv's hook") }.count == 1)
+    }
+
     @Test func detailsListEveryProof() {
         var proofs = Self.ten.prefix(2).map { HookProofResult(host: $0, outcome: .proved, milliseconds: 41) }
         proofs[1].outcome = .answeredAllow

@@ -7,6 +7,7 @@ import RVTheme
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 @Suite("rv claude, rv codex, rv agy")
 struct AgentFrontDoorTests {

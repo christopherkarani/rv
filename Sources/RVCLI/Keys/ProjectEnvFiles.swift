@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVSecrets
 
 /// The keys sitting in a project's own `.env` files, where any agent on the
 /// Mac could read them. Values stay in memory (`FoundKeyValue` prints as

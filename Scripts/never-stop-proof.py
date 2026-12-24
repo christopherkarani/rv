@@ -44,6 +44,8 @@ NEVER_STOP = [
     ("repo", "rm -rf /tmp/build-cache"),
     ("repo", "ls -la"),
     ("repo", "git status"),
+    ("repo", "rv run --secret TOKEN -- npx eslint . --ext .ts"),
+    ("repo", "rv run -- git commit -m 'undo git reset --hard'"),
     ("repo", "git diff"),
     ("repo", "git log --oneline -5"),
     ("repo", "git add -A"),
@@ -103,6 +105,8 @@ CONTROL = [
     ("repo", "rm -r {repo}"),
     ("repo", "rm -r ."),
     ("repo", "rm -rf ../{name}"),
+    ("repo", "rv run -- git push --force origin main"),
+    ("repo", "rv run --secret TOKEN -- git push origin +main"),
 ]
 
 

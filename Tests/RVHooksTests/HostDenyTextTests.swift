@@ -244,7 +244,7 @@ private func words(_ text: String) -> Int {
 @Test func hostDenyText_indeterminateNamesItsReason() {
     let reasons: [IndeterminateReason] = [
         .budgetExhausted, .commandTooLarge, .corePacksUnavailable, .inlineProgramNeedsJudge,
-        .packageScriptUnresolved, .unresolvedInvocation,
+        .packageScriptUnresolved, .unresolvedInvocation, .secretSearchUnfinished,
     ]
     // Self-protection has its own text (SelfProtectionStopTests).
     for reason in reasons {
@@ -287,6 +287,10 @@ private func words(_ text: String) -> Int {
         ✕ rv stopped this · the request carried no command, so nothing ran
         \(doctor)
         """)
+    // The agent can put a patch without a file name right by itself.
+    let noFile = hookCallStopNotice(.malformed(.missingFile))
+    #expect(noFile.text.hasPrefix("✕ rv stopped this · the request named no file, so nothing ran\nName the file and send it again."))
+    #expect(noFile.rule == "rv.hook/no-file")
     let timeout = hookCallStopNotice(.timedOut)
     #expect(timeout.text.hasPrefix("✕ rv stopped this · rv didn't answer in time, so nothing ran\n"))
     #expect(timeout.rule == "rv.timeout")

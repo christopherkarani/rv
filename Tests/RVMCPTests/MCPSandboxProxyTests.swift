@@ -9,6 +9,7 @@ import RVIsolation
 import Synchronization
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 @Suite("MCPSandbox proxies")
 struct MCPSandboxProxyTests {

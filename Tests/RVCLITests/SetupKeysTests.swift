@@ -5,6 +5,7 @@ import RVPolicy
 import RVTheme
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 import RVDomain
 import RVIPC
 import Synchronization

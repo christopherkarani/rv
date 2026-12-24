@@ -1695,15 +1695,21 @@ private enum ForegroundProof {
 
 /// Polls until the session leader is the foreground group, the leader has
 /// exited after the post-claim handshake, or the deadline passes.
-/// Two seconds is the claim itself, not a test timeout. A live mismatch
-/// is `.failed`.
+/// A live mismatch at the deadline is `.failed`. The wait ends as soon as
+/// the claim shows or the leader exits; the deadline only bounds a leader
+/// that has not run yet. It was two seconds, which a just-resumed
+/// `rv-pty-claim` missed on a Mac at load 43 with a fresh install's
+/// first launch (24 Dec 2026: `rv opencode` stopped as "the process group
+/// could not be owned", and the next start a minute later worked).
+private let foregroundClaimSeconds: TimeInterval = 15
+
 private func proveForegroundGroup(
     _ terminal: RuntimeTerminal,
     pid: pid_t,
     handshake: Int32,
     nonce: Data
 ) -> ForegroundProof {
-    let deadline = Date().addingTimeInterval(2)
+    let deadline = Date().addingTimeInterval(foregroundClaimSeconds)
     while true {
         if blockingWorkIsCancelled() {
             return .cancelled

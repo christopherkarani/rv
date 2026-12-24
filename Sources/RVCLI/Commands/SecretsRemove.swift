@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVIsolation
+import RVSecrets
 
 /// Taking keys out of rv: `rv secrets remove`, `rv keys remove` and
 /// signing out all go through `drop`.

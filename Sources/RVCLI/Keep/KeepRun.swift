@@ -10,6 +10,7 @@ import RVHistory
 import RVIsolation
 import RVTheme
 import RVPolicy
+import RVSecrets
 
 /// `rv keep [NAME]`: keep the key on the clipboard (or piped on stdin).
 /// The hook guard refuses it from an agent (`SelfProtectionGuard`).

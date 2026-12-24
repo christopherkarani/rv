@@ -8,6 +8,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 let placeholderSecretsJSON = """
     {"version":1,"secrets":[

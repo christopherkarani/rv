@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// What `rv keys add` says once the key is kept: what agents can do with

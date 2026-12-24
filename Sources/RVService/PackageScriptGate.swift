@@ -104,10 +104,9 @@ enum PackageScriptGate {
         var allBodiesSafe = true
         var chainOverride = false
         var configNamed = false
-        // A data heredoc's body (`cat > x.py <<'E'` … `E`) is a file's
-        // text, not commands: its lines never read as runners. A body a
-        // shell or other program reads stays (`DataHeredocs`).
-        for unit in chainUnits(DataHeredocs(command.rawValue).text) {
+        // A heredoc's lines are data unless a shell reads them: `*** Update
+        // File: x` in a patch is no runner behind a dynamic head.
+        for unit in chainUnits(selfProtectionLaunchView(command.rawValue)) {
             let launched = launchedCommands(unit.text)
             let unitTokens = tokens(in: unit.text)
             if let target = plainCD(unitTokens, launched) {

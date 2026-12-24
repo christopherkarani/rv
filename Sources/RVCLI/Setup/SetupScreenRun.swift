@@ -10,6 +10,7 @@ import RVHistory
 import RVIsolation
 import RVPolicy
 import RVPresentation
+import RVSecrets
 import RVService
 import RVTheme
 
@@ -160,7 +161,7 @@ extension SetupRun {
             }
             if screen.analyticsNoteShown { AnalyticsNotice.markShown(paths: analyticsPaths) }
         }
-        GuardedAgents.write(Set(findings.guarded), layout: layout, files: files)
+        GuardedAgents.write(findings.wired, layout: layout, files: files)
 
         let observing = env.observing.isMachineWide
         let direct = report.serviceStartedDirectly

@@ -30,7 +30,7 @@ public enum AskTier: Sendable, Equatable {
         if result.analysis.innermost == .unwrapLimited { return .stop }
         if askRules.contains(deny.ruleID) { return .ask }
         switch BuiltinRule(deny.ruleID) {
-        case .nestedAgentBypass?:
+        case .nestedAgentBypass?, .nestedAgentWithoutRV?:
             return .ask
         case .remoteBranchMutation?:
             // Deleting a branch that is not shared (shared ones are a pinned

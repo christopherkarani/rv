@@ -3,6 +3,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `rv keys` at the owner's own terminal: a list that stays open, with one

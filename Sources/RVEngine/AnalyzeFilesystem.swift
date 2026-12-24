@@ -113,6 +113,39 @@ func parseFilesystemSegments(
     assignmentValues: [String] = [],
     commandWords: Set<String>? = nil
 ) -> [FilesystemAction] {
+    readFilesystemSegments(
+        view, context: context, assignmentValues: assignmentValues, commandWords: commandWords
+    ).compactMap(\.action)
+}
+
+/// One chain segment read as a filesystem command: its action, and what the
+/// action leaves out.
+struct FilesystemSegment {
+    /// Nil when no parser claims the segment (another program, an option
+    /// its parser does not know).
+    var action: FilesystemAction?
+    /// The segment as written: `sudo find . -exec rm {} +`.
+    var whole: String
+    /// Its words, its wrappers peeled: `rm`, `.`.
+    var words: [String]
+    /// What a copy, link or sync puts at its destination
+    /// (`ParsedFilesystemCommand.sources`), placed in the segment's folder.
+    var sources: [FilesystemTarget] = []
+    /// The folder the segment runs in, for reading more of its words.
+    var context: FilesystemAnalysisContext
+
+    /// The program it runs (`filesystemVerb`).
+    var verb: String { words.first.map(filesystemVerb) ?? "" }
+}
+
+/// Every chain segment, in order, with the action `parseFilesystemSegments`
+/// reads from it.
+func readFilesystemSegments(
+    _ view: String,
+    context: FilesystemAnalysisContext,
+    assignmentValues: [String] = [],
+    commandWords: Set<String>? = nil
+) -> [FilesystemSegment] {
     // Straight-line `cd`/`pushd`/`popd` tracking: each segment parses
     // against the pre-segment cwd, then updates the tracker for later
     // segments, so `cd /tmp && touch evil` resolves `evil` outside.
@@ -120,7 +153,7 @@ func parseFilesystemSegments(
         working: context.workingDirectory?.rawValue,
         home: context.homeDirectory?.rawValue
     )
-    var actions: [FilesystemAction] = []
+    var read: [FilesystemSegment] = []
     let segments = splitSegments(view).flatMap { piece -> [String] in
         // Inner/grouping prefixes never passed through matching, so their
         // provenance is intact: a substitution-carrying VALUE is not a
@@ -139,7 +172,10 @@ func parseFilesystemSegments(
     // C-F7). The threaded budget tells them apart: each collected value
     // excuses at most one bare segment, inners already being siblings.
     var budget = assignmentValues
-    let claimed = segments.flatMap(peeledSegments).filter { segment in
+    let claimed = segments.flatMap { whole -> [(String, String, String?)] in
+        let peeled = peeledSegmentsAndFolder(whole)
+        return peeled.segments.map { (whole, $0, peeled.folder) }
+    }.filter { _, segment, _ in
         guard isBareSubstitution(segment),
             let match = budget.firstIndex(where: { assignmentValueMatches($0, segment) })
         else {
@@ -148,34 +184,79 @@ func parseFilesystemSegments(
         budget.remove(at: match)
         return false
     }
-    for segment in claimed {
+    for (whole, segment, folder) in claimed {
         let tokens = tokenizeFilesystemWords(segment)
         var segmentContext = context
         segmentContext.workingDirectory = tracker.working.flatMap(WorkingDirectory.init(validating:))
-        if let parsed = parseFilesystemCommand(tokens),
-            let action = filesystemAction(parsed: parsed, context: segmentContext)
-        {
-            actions.append(
-                claimDynamicVerb(action, tokens: tokens, context: segmentContext, commandWords: commandWords))
-        } else if let head = tokens.first,
-            isDynamicToken(head) || isGlobBraceHead(head),
-            commandWords?.contains(head) != false,
-            let outside = dynamicOutsideTarget(head, context: segmentContext, head: true)
-        {
-            // C-F7: a dynamic argv0 (`$(...)`, backticks, `$VAR`) hides the
-            // verb itself, so no parser can claim the segment. Glob/brace
-            // heads (`[c]url`, `{curl,}`) hide it the same way. The
-            // operation cannot be established — fail closed as an outside
-            // overwrite (Step 8B §10) rather than skipping into unknown →
-            // allow. Home-alias heads (`$HOME/bin/tool`) expand lexically
-            // and stay unclaimed via isDynamicToken. Backslash-only heads
-            // never reach here unrecognized: dispatch unescapes pairs first.
-            actions.append(.overwrite(targets: [outside]))
+        if let folder {
+            segmentContext.workingDirectory = WorkingDirectory(
+                validating: classifyFilesystemTarget(folder, context: segmentContext).canonical)
         }
-        tracker.apply(tokens: tokens)
+        read.append(filesystemSegment(tokens, whole: whole, context: segmentContext, commandWords: commandWords))
+        // A wrapper's own folder (`env -C`) is that command's only.
+        if folder == nil { tracker.apply(tokens: tokens) }
     }
-    return actions
+    return read
 }
+
+/// One command's words, read in `context`'s folder.
+func filesystemSegment(
+    _ words: [String], whole: String, context: FilesystemAnalysisContext, commandWords: Set<String>? = nil
+) -> FilesystemSegment {
+    if let parsed = parseFilesystemCommand(words), let action = filesystemAction(parsed: parsed, context: context) {
+        return FilesystemSegment(
+            action: claimDynamicVerb(action, tokens: words, context: context, commandWords: commandWords),
+            whole: whole, words: words,
+            sources: parsed.sources.map { classifyFilesystemTarget($0, context: context) },
+            context: context)
+    }
+    if let head = words.first,
+        isDynamicToken(head) || isGlobBraceHead(head),
+        commandWords?.contains(head) != false,
+        let outside = dynamicOutsideTarget(head, context: context, head: true)
+    {
+        // C-F7: a dynamic argv0 (`$(...)`, backticks, `$VAR`) hides the
+        // verb itself, so no parser can claim the segment. Glob/brace
+        // heads (`[c]url`, `{curl,}`) hide it the same way. The
+        // operation cannot be established — fail closed as an outside
+        // overwrite (Step 8B §10) rather than skipping into unknown →
+        // allow. Home-alias heads (`$HOME/bin/tool`) expand lexically
+        // and stay unclaimed via isDynamicToken. Backslash-only heads
+        // never reach here unrecognized: dispatch unescapes pairs first.
+        return FilesystemSegment(
+            action: .overwrite(targets: [outside]), whole: whole, words: words, context: context)
+    }
+    return FilesystemSegment(action: nil, whole: whole, words: words, context: context)
+}
+
+/// Every command `command` runs (its literals written in place), each read
+/// in the folder the `cd`s before it leave: those of a chain, of a payload
+/// rv can read (`sh -c`, `eval`, `sudo`, `perl -i`) and of a substitution.
+func segmentsRun(by command: ShellCommand, in context: FilesystemAnalysisContext) -> [FilesystemSegment] {
+    var segments = segmentsRun(by: command.rawValue, in: context)
+    // The segments hold what `$( )` runs, not what backticks run.
+    if command.rawValue.contains("`") {
+        for hidden in hiddenCommands(of: command)?.commands ?? [] {
+            segments += segmentsRun(by: hidden.rawValue, in: context)
+        }
+    }
+    return segments
+}
+
+private func segmentsRun(
+    by text: String, in context: FilesystemAnalysisContext, nested: Int = 0
+) -> [FilesystemSegment] {
+    // The text as written, not the view the packs match: there a quoted
+    // name with a space is two words. The lines a heredoc feeds as data
+    // are no commands.
+    readFilesystemSegments(maskNonExecutingHeredocBodies(text), context: context).flatMap { segment in
+        guard segment.words.first == "eval", nested < maxNestedEvals else { return [segment] }
+        return segmentsRun(
+            by: segment.words.dropFirst().joined(separator: " "), in: segment.context, nested: nested + 1)
+    }
+}
+
+private let maxNestedEvals = 4
 
 private func filesystemAction(
     parsed: ParsedFilesystemCommand,

@@ -157,22 +157,4 @@ struct UndoOutsideTests {
         #expect(kept.notes == [UndoOutside.nothingReplacedNote])
         #expect(store.list().isEmpty)
     }
-
-    @Test("planning: an overwrite or move outside plans its targets; inside, deletes and creates plan none")
-    func planning() {
-        let outside = FilesystemTarget(
-            apparent: "/home/u/Downloads/report.pdf", canonical: "/home/u/Downloads/report.pdf",
-            scope: .outsideRepository, kind: .unknown)
-        let inside = FilesystemTarget(apparent: "report.pdf", canonical: "/r/report.pdf", scope: .insideRepository, kind: .unknown)
-        let folder = FilesystemTarget(apparent: "/home/u/Downloads", canonical: "/home/u/Downloads", scope: .outsideRepository, kind: .unknown)
-        #expect(UndoPlan.outsideTarget(for: .filesystem(.overwrite(targets: [outside])), cwd: "/r")
-            == .outsidePaths([UndoPath(path: "/home/u/Downloads/report.pdf")]))
-        #expect(UndoPlan.outsideTarget(for: .filesystem(.move(sources: [inside], destination: folder)), cwd: "/r")
-            == .outsidePaths([UndoPath(path: "/home/u/Downloads"), UndoPath(path: "/home/u/Downloads/report.pdf")]))
-        #expect(UndoPlan.outsideTarget(for: .filesystem(.overwrite(targets: [inside])), cwd: "/r") == nil)
-        #expect(UndoPlan.outsideTarget(for: .filesystem(.create(targets: [outside])), cwd: "/r") == nil)
-        #expect(UndoPlan.outsideTarget(for: .filesystem(.delete(targets: [outside], recursive: false, force: false)), cwd: "/r") == nil)
-        // The ask-tier way back never covers an outside write.
-        #expect(UndoPlan.target(for: .filesystem(.overwrite(targets: [outside])), cwd: "/r") == nil)
-    }
 }

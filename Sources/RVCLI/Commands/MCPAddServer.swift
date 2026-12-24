@@ -3,6 +3,7 @@ import RVDomain
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `rv mcp add linear`, and `rv mcp add` with a server's setup on the

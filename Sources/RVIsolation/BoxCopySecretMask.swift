@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVFileStore
 import RVDomain
+import RVSecrets
 
 /// Plan piece 5.3 at the box copy: keys in the project's own files (`.env`
 /// and the rest `ProjectSecretMask` reads) become placeholders in the box's
@@ -56,11 +57,6 @@ enum BoxCopySecretMask {
             let files = swaps.map(\.file).reduce(into: [String]()) { if $0.contains($1) == false { $0.append($1) } }
             return ProjectSecretMask.summary(
                 count: swaps.count, files: files, urlPasswords: swaps.contains { $0.name == "url password" })
-        }
-
-        /// `text` with every placeholder of this manifest back to its real value.
-        func unmask(_ text: String) -> String {
-            swaps.reduce(text) { $0.replacingOccurrences(of: $1.placeholder.text, with: $1.value) }
         }
     }
 

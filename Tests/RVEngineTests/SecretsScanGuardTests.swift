@@ -337,6 +337,24 @@ struct SecretsScanGuardTests {
         #expect(weakens)
     }
 
+    @Test("a command that names files in many folders is no change to the commit check")
+    func manyFoldersAreLookedInto() {
+        func weakens(_ folders: Int, hookIn repository: String? = nil, also: String = "") -> Bool {
+            let files = (0..<folders).map { "m\($0)/f" }.joined(separator: " ")
+            return SecretsScanGuard.weakensScan(
+                ShellCommand(rawValue: "rm -f \(files)\(also)"), cwd: WorkingDirectory(validating: "/work")
+            ) { directory in
+                repository.flatMap { directory.hasPrefix($0) ? $0 + "/.husky/pre-commit" : nil }
+            }
+        }
+        #expect(weakens(40) == false)
+        #expect(weakens(400) == false)
+        #expect(weakens(400, hookIn: "/work/m7") == false)
+        #expect(weakens(400, hookIn: "/work/last", also: " last/.husky"))
+        // Past the limit the repository is unknown.
+        #expect(weakens(SecretsScanGuard.maximumFolderProbes + 1))
+    }
+
     @Test("with rv's hook installed, everyday commits stay allowed", arguments: [
         "git commit -am x",
         "git commit --amend -m x",

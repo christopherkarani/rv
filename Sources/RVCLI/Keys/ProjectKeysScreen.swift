@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// `rv keys` inside a project: the keys its `.env.schema` lists, test and

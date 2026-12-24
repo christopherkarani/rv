@@ -3,6 +3,7 @@ import RVDomain
 import RVFileStore
 import RVIsolation
 import RVMCP
+import RVSecrets
 import RVTheme
 
 /// `rv claude`'s first run (and `rv codex`'s and `rv agy`'s) picks up the

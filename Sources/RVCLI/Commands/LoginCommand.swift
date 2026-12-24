@@ -9,6 +9,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// One third-party app `rv login` can hold a credential for. The value

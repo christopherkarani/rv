@@ -258,6 +258,8 @@ MODULE_LAYERS = {
     # 2 — policy, scanning and presentation built on layer 1.
     "RVPolicy": 2, "RVScan": 2, "RVGlance": 2, "RVTUI": 2, "RVTerm": 2,
     "RVIsolationCore": 2,
+    # 2.5 — what isolation is built from: the secret store and its gateway.
+    "RVSecrets": 2.5,
     # 3 — isolation and the menu-bar views.
     "RVIsolation": 3, "RVGlanceUI": 3,
     # 4 — adapters over isolation.
@@ -273,6 +275,10 @@ MODULE_LAYERS = {
     "rv-menu": 9, "rv-operator-ui": 9, "rv-pty-claim": 9, "rv-run-probe": 9,
     "rv-terminal-probe": 9, "rv-workspace-host": 9,
 }
+
+# RVIsolation and the modules split out of it: they own processes, sockets
+# and descriptors, and share one set of ratchets.
+ISOLATION_MODULES = ["RVIsolationCore", "RVSecrets", "RVIsolation"]
 
 # Third-party and UI frameworks that only some modules may import, so a core
 # module can't grow a UI, argument-parsing or terminal dependency by accident.
@@ -1007,7 +1013,7 @@ def check_engine_regex(rebaseline: bool) -> list[str]:
 # verdict-default: a switch whose cases name a verdict (allow, deny, ask,
 # indeterminate, tuples included) lists every case; `default:` would decide
 # what the next verdict case means without anyone seeing it.
-VERDICT_MODULES = DECISION_CORE + ["RVService", "RVIsolation", "RVIsolationCore", "RVMCP"]
+VERDICT_MODULES = DECISION_CORE + ["RVService", *ISOLATION_MODULES, "RVMCP"]
 VERDICT_IN_CASE = re.compile(r"\.(?:allow|deny|ask|indeterminate)\b")
 DEFAULT_ARM = re.compile(r"(?:^|[;{}])\s*default\s*:", re.M)
 
@@ -1753,14 +1759,53 @@ LONG_SIGNATURES_HELP = """
 
 def check_long_signatures(rebaseline: bool) -> list[str]:
     counts: dict[str, int] = {}
-    for p in swift_files(SOURCES / "RVIsolation"):
+    for p in (p for m in ISOLATION_MODULES for p in swift_files(SOURCES / m)):
         code = _code_only(p.read_text(encoding="utf-8", errors="replace"))
         n = sum(1 for _, parameters, _, _, _ in swift_functions(code) if len(parameters) >= LONG_SIGNATURE)
         if n:
             counts[rel(p)] = n
-    errs = ratchet("long-signatures", "functions with 10+ parameters per file (RVIsolation)",
+    errs = ratchet("long-signatures", "functions with 10+ parameters per file (the isolation modules)",
                    counts, 0, rebaseline, admit_new=False)
     return errs + [LONG_SIGNATURES_HELP] if errs else []
+
+
+# ─── raw-descriptors: a descriptor closes itself ────────────────────────────
+#
+# A hand-written close is one more exit path to remember: a guard added above
+# it leaks the descriptor, and a second close on the same number can hit a file
+# another thread just opened. OwnedDescriptor closes once, when its scope ends.
+
+RAW_CLOSE = re.compile(r"(?<![\w.])(?:(?:Darwin|Glibc)\.)?(?:close|closeOwnedSocket)\(\s*[\w($]")
+RAW_CLOSE_DECLARATION = re.compile(r"\bfunc\s+$")
+RAW_DESCRIPTORS_HELP = """
+  a descriptor is closed by hand; let its owner close it:
+    bad:  let fd = open(path, O_RDONLY | O_CLOEXEC)
+          guard fd >= 0 else { return nil }
+          guard fstat(fd, &info) == 0 else { close(fd); return nil }
+    good: guard let file = OwnedDescriptor(open(path, O_RDONLY | O_CLOEXEC)),
+              fstat(file.raw, &info) == 0
+          else { return nil }
+  A writer that must know its bytes landed: `guard file.close() else { … }`.
+  Example: BoxFileRead.openRegular in Sources/RVIsolation/BoxHomecomingScan.swift."""
+
+
+def raw_closes(code: str) -> int:
+    return sum(1 for m in RAW_CLOSE.finditer(code)
+               if not RAW_CLOSE_DECLARATION.search(code[max(0, m.start() - 16):m.start()]))
+
+
+def check_raw_descriptors(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ISOLATION_MODULES:
+        for p in swift_files(SOURCES / module):
+            if p.name == "OwnedDescriptor.swift":
+                continue
+            n = raw_closes(_code_only(p.read_text(encoding="utf-8", errors="replace")))
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("raw-descriptors", "descriptors closed by hand per file (the isolation modules)",
+                   counts, 0, rebaseline, admit_new=False)
+    return errs + [RAW_DESCRIPTORS_HELP] if errs else []
 
 
 # ─── ignored-params: a parameter decides something or is not there ──────────
@@ -1795,7 +1840,7 @@ def ignored_parameters(code: str) -> int:
 
 def check_ignored_params() -> list[str]:
     errs = []
-    for p in swift_files(SOURCES / "RVIsolation"):
+    for p in (p for m in ISOLATION_MODULES for p in swift_files(SOURCES / m)):
         n = ignored_parameters(_code_only(p.read_text(encoding="utf-8", errors="replace")))
         if n:
             errs.append(f"{rel(p)}: {n} parameter{'s' if n > 1 else ''} thrown away with `_ = name`")
@@ -1807,7 +1852,7 @@ def check_ignored_params() -> list[str]:
 # Per file and kind; a file not in the baseline must have none. Counts only go
 # down: when a screen moves onto Ink, run `--rebaseline` in the same change.
 
-CLI_STYLE_MODULES = ["RVCLI", "RVTUI", "RVPresentation", "RVIsolation", "RVMCP"]
+CLI_STYLE_MODULES = ["RVCLI", "RVTUI", "RVPresentation", *ISOLATION_MODULES, "RVMCP"]
 CLI_STYLE_KINDS = {
     # "rv: …" / "rv connect: …" / "rv policy ceiling set: …" at the start of
     # a string a person reads; the same with the command interpolated
@@ -2143,6 +2188,7 @@ CHECKS = {
     "stringly-id": check_stringly_id,
     "flag-soup": check_flag_soup,
     "long-signatures": check_long_signatures,
+    "raw-descriptors": check_raw_descriptors,
     "ignored-params": lambda _rebaseline: check_ignored_params(),
     "cli-style": check_cli_style,
     "no-rank-int": check_no_rank_int,

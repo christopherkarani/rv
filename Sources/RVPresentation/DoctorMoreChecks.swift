@@ -96,6 +96,9 @@ public enum DoctorCheckAction: Equatable, Sendable {
     /// Turn off box micro-VMs an earlier rv left on with no box helper
     /// (SIGTERM to each `rv-microvm hold`, read again first; disks stay).
     case stopVMs([DoctorVMOn])
+    /// Turn rv's plugin on with the agent's own command
+    /// (`openclaw plugins enable rv-guard`): it keeps a new plugin off.
+    case turnOnPlugin(HookHost)
 
     /// The tier its yes belongs to.
     public var tier: DoctorFixTier {
@@ -116,6 +119,7 @@ public enum DoctorCheckAction: Equatable, Sendable {
             folders.count == 1 ? "Put 1 folder back where it was" : "Put \(folders.count) folders back where they were"
         case .stopVMs(let vms):
             vms.count == 1 ? "Turn off 1 box VM left on" : "Turn off \(vms.count) box VMs left on"
+        case .turnOnPlugin(let host): "Turn on rv's plugin in \(host.agentName)"
         }
     }
 }

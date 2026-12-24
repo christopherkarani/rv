@@ -3,6 +3,7 @@ import RVIsolation
 import RVMCP
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 @Suite("Box MCP pickup")
 struct BoxMCPPickupTests {

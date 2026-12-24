@@ -9,6 +9,7 @@ import RVIPC
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Plan piece 4.5 at the proxy: bytes a project's boxes relay toward a host
 /// rv hasn't seen are counted per project per host, small uploads pass and

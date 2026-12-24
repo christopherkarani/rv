@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVSecrets
 
 /// Where a key that was copied goes: its name, the site it may be sent to,
 /// and what agents may do with it.

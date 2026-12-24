@@ -3,6 +3,7 @@ import RVHistory
 import RVIsolation
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// What `rv keys --json` prints and the screens read: health from the calls
 /// the gateway logged, never from a separate check, and never a value.

@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVSecrets
 
 /// One contained runtime launch, decided. `WorkspaceSessionSupervisor`
 /// builds it, and every step down to `posix_spawn` reads it.

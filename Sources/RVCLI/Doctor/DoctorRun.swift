@@ -31,6 +31,10 @@ struct DoctorEnvironment {
     /// Nil skips proofs; `proofs` holds what it found once `collect` ran it.
     var prove: (@Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult])? = nil
     var proofs: [HookProofResult]? = nil
+    /// Asks the agents rv's hook is in whether they run it. Nil asks
+    /// nobody; `answers` holds what they said once `collect` asked.
+    var askAgents: (@Sendable ([HookHost]) async -> AgentAnswers)? = nil
+    var answers = AgentAnswers()
     /// Agents rv remembers wiring (`WiredAgentsRecord`).
     var wiredMemory: Set<HookHost> = []
     /// Hook miss notes from the last week (`HookMissNotes`). Nil skips
@@ -55,8 +59,11 @@ struct DoctorEnvironment {
     /// `rv observe on` is in force (`observingAll(home:)`).
     var observingAll: Bool = false
 
+    /// `person`: a person or a script ran `rv doctor`. rv's keeper passes
+    /// false: it leaves the project folders alone, since macOS would ask the
+    /// person about `~/Documents` out of nowhere, and prints no details.
     static func live(
-        environment: [String: String] = CLIProcess.environment()
+        environment: [String: String] = CLIProcess.environment(), person: Bool = true
     ) -> DoctorEnvironment? {
         guard let home = HomeDirectory(validating: environment["HOME"] ?? "") else { return nil }
         let pathEntries = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -80,6 +87,9 @@ struct DoctorEnvironment {
         }
         let helperView = BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date())
         let vmsOn = BoxHelperFix.vmsOn(home: home.rawValue)
+        let agents = AgentHookUse.live(home: home, environment: environment)
+        let config = URL(fileURLWithPath: paths.configDirectory, isDirectory: true)
+        let current = FileManager.default.currentDirectoryPath
         return DoctorEnvironment(
             home: home,
             pathEntries: pathEntries,
@@ -97,6 +107,17 @@ struct DoctorEnvironment {
             // C hook and the wrappers check `rv_proof`), so it runs while
             // observing too; its stop stays out of the records.
             prove: liveProve,
+            askAgents: { hosts in
+                async let uses = BlockingIO.run { agents.uses(of: hosts) }
+                guard person else { return await AgentAnswers(uses: uses) }
+                async let folders = BlockingIO.run { agents.claudeFoldersWithoutHooks(current: current) }
+                async let lastAsked = BlockingIO.run {
+                    DecisionLog.isEnabled(inConfigDirectory: config)
+                        ? DecisionLog(configDirectory: config).lastAsked(
+                            by: Set(hosts), days: DoctorAsked.days, now: Date()) : nil
+                }
+                return await AgentAnswers(uses: uses, claudeFoldersOff: folders, lastAsked: lastAsked)
+            },
             wiredMemory: WiredAgentsRecord(
                 configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
             ).read(),
@@ -258,13 +279,16 @@ enum DoctorRun {
             _ = await diagnostics
             return nil
         }
-        // Proof calls run beside rvd's snapshot, every agent at once.
-        if let prove = environment.prove {
-            let paths = OwnedPaths(home: environment.home)
-            if let snapshot = try? HostAdapterInstallation.inspect(
-                paths: paths, pathEntries: environment.pathEntries, fileManager: environment.fileManager) {
-                environment.proofs = await prove(snapshot, paths)
-            }
+        // Proof calls run beside rvd's snapshot, every agent at once, and so
+        // does asking the agents themselves.
+        let paths = OwnedPaths(home: environment.home)
+        if let snapshot = try? HostAdapterInstallation.inspect(
+            paths: paths, pathEntries: environment.pathEntries, fileManager: environment.fileManager) {
+            let (prove, askAgents) = (environment.prove, environment.askAgents)
+            let hosts = HookHost.setupSlotOrder.filter { [.wired, .occupied].contains(snapshot.state(for: $0)) }
+            async let answers = askAgents?(hosts)
+            environment.proofs = await prove?(snapshot, paths)
+            environment.answers = await answers ?? AgentAnswers()
         }
         let result = await diagnostics
         // Timed only once rvd answered: 20 hook-shaped calls, well under
@@ -421,10 +445,24 @@ enum DoctorRun {
         model.boxHelpers = environment.boxHelpers
         model.vmsOn = environment.vmsOn
         model.windowless = environment.windowless
-        model.proofs = environment.proofs
+        model.proofs = environment.proofs.map { proofs in
+            proofs.map { proof in
+                // The hook works and the agent never calls it.
+                guard case .off? = environment.answers.uses[proof.host],
+                      proof.isProved || (environment.observingAll && proof.outcome == .answeredAllow)
+                else { return proof }
+                return HookProofResult(host: proof.host, outcome: .notAsked, milliseconds: proof.milliseconds)
+            }
+        }
+        model.asked = environment.answers.lastAsked.map { asked in
+            asked.mapValues { DoctorAsked(at: $0, words: SetupScreenWords.when($0, now: environment.now)) }
+        }
         model.lostHooks = HookHost.setupSlotOrder.filter {
             environment.wiredMemory.contains($0) && snapshot.hosts.installation(for: $0).state == .missing
         }
+        model.strippedHooks = model.hosts
+            .filter { [.absentFile, .broken].contains($0.state) && environment.wiredMemory.contains($0.host) }
+            .map(\.host)
         if let notes = environment.missNotes {
             model.speed = DoctorSpeedCheck.view(
                 timing: environment.speedTiming, notes: notes, instances: environment.rvdInstances,
@@ -437,6 +475,7 @@ enum DoctorRun {
             let superseded = model.checks.reduce(into: Set<String>()) { $0.formUnion($1.supersedes) }
             model.problems.removeAll { superseded.contains($0.id) }
         }
+        model.checks = hookUseChecks(environment, hosts: snapshot.hosts) + model.checks
         model.week = environment.week
         model.rvdHealth = environment.rvdHealth
         model.rvdUptime = environment.rvdUptime
@@ -449,6 +488,28 @@ enum DoctorRun {
                 GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment, now: Date()),
                 paused: config.activePause(at: Date()) != nil)
         return model
+    }
+
+    /// What the agents themselves say about rv's hook, as findings. A hook
+    /// slot rv can't read counts only when the agent refuses the file too:
+    /// anything else there is another tool's hook.
+    private static func hookUseChecks(
+        _ environment: DoctorEnvironment, hosts: HostAdapterInstallationSnapshot
+    ) -> [DoctorMoreCheck] {
+        var checks = HookHost.setupSlotOrder.compactMap { host -> DoctorMoreCheck? in
+            let wired = hosts.state(for: host) == .wired
+            switch environment.answers.uses[host] {
+            case .off(.refused(let file, let why))?: return .hookOff(host, .refused(file: file, why: why))
+            case .off(let off)? where wired: return .hookOff(host, off)
+            case .noAnswer? where wired: return .hookUnknown(host)
+            case .on?, .off?, .noAnswer?, .cannotAsk?, nil: return nil
+            }
+        }
+        if hosts.state(for: .claude) == .wired, checks.contains(where: { $0.id == DoctorMoreCheck.hookOffID(.claude) }) == false,
+           let folders = DoctorMoreCheck.hookOffFolders(environment.answers.claudeFoldersOff) {
+            checks.append(folders)
+        }
+        return checks
     }
 
     /// `rv observe on`, read the way rvd and the hooks read it.

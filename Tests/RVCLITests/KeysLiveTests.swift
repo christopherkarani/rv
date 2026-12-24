@@ -4,6 +4,7 @@ import RVIsolation
 import RVPolicy
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 /// `rv keys stripe live` and `rv keys stripe test`: the live key in a
 /// project is a loosening, so it takes the owner's yes and is recorded.

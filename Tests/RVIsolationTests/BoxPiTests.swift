@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import RVDomain
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// `rv pi`: Pi in the box on every key rv holds that Pi can use.
 @Suite("Box Pi")
@@ -56,7 +57,6 @@ struct BoxPiTests {
     }
 
     @Test func everyWordAfterPiGoesToPiWithOfflineFirst() {
-        #expect(BoxAgentMode.noPromptFlag(.pi) == nil)
         #expect(BoxAgentMode.arguments(.pi, user: []) == ["--offline"])
         #expect(BoxAgentMode.arguments(.pi, user: ["--model", "sonnet", "fix it"]) == ["--offline", "--model", "sonnet", "fix it"])
         #expect(BoxAgentMode.arguments(.pi, user: ["-p", "mcp"]) == ["--offline", "-p", "mcp"])

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import RVDomain
 import RVHistory
+import RVHooks
 import RVIPC
 import RVPolicy
 @testable import RVService
@@ -42,6 +43,46 @@ struct LocalHookDecisionLogTests {
         #expect(row.path == "~/work/.env")
         #expect(row.command == nil)
         #expect(row.rule?.isEmpty == false)
+    }
+
+    /// A patch is one call and leaves one row: the file that stopped it,
+    /// else the first.
+    @Test func aPatchLeavesOneRow() async throws {
+        let fixture = try LocalHookFixture()
+        for file in ["b.txt", ".env"] {
+            let stdin = codexPatch("*** Update File: a.py", "*** Update File: \(file)", "*** Add File: c.txt", cwd: fixture.workspace)
+            guard case .final = await fixture.decider.decide(host: .codex, stdin: stdin) else {
+                Issue.record("a patch must be decided locally: \(file)")
+                return
+            }
+        }
+        let rows = fixture.decisionRows()
+        #expect(rows.map(\.verdict) == [.allowed, .denied])
+        #expect(rows.map(\.path) == ["a.py", ".env"])
+        #expect(rows.map(\.tool) == [.file(.edit), .file(.edit)])
+        #expect(fixture.ledgerRows().map(\.id) == [rows.last?.id])
+    }
+
+    /// While rv only watches, that is the last file that would have stopped.
+    @Test func whileWatchingAPatchsRowNamesTheFileThatWouldHaveStopped() async {
+        let wouldBe = DecisionWouldBe(verdict: .denied, rule: "core.secrets:env-basename", ask: false)
+        let world = HookEvaluateWorld(
+            evaluate: { _, _ in EvaluationResult(outcome: .plain) },
+            evaluateFile: { action, _ in
+                if action.path.rawValue == "b" { DecisionCall.current?.note(wouldBe) }
+                return EvaluationResult(outcome: .plain)
+            },
+            mintOnDeny: { _, _ in nil },
+            recordHostAsk: { _, _ in })
+        let (tap, call) = (HookDecisionTap(), DecisionCall())
+        let tapped = tap.tapping(world, host: .codex, clock: { Date(timeIntervalSince1970: 0) })
+        await DecisionCall.$current.withValue(call) {
+            for file in ["a", "b", "c"] {
+                _ = await tapped.evaluateFile(FileToolAction(kind: .edit, path: FileToolPath(rawValue: file)), nil)
+            }
+        }
+        #expect(tap.capture.map { DecisionLogRecorder.row(for: $0, timedOut: false, call: call, home: nil).path } == "b")
+        #expect(tap.capture?.wouldBe == wouldBe)
     }
 
     @Test func anEscalationLogsNothing() async throws {

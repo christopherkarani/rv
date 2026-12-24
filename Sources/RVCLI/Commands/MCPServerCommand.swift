@@ -4,6 +4,7 @@ import RVDomain
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// `rv mcp playwright`, `rv mcp playwright off codex`, `rv mcp playwright

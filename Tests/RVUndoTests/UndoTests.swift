@@ -174,9 +174,11 @@ struct UndoFileTests {
         try FileManager.default.removeItem(atPath: scratch.path("repo/build"))
         try scratch.write("repo/build/out.txt", "new\n")
         let outcome = try UndoRestore.restore(kept, from: scratch.store, into: scratch.path("repo"))
-        // `build` exists again (the agent made a new one): left alone.
-        #expect(outcome == .files(restored: 0, leftInPlace: ["build"]))
+        // `build` exists again (the agent made a new one): it gets what it
+        // lacks, and its own file is left alone.
+        #expect(outcome == .files(restored: 1, leftInPlace: ["build/out.txt"]))
         #expect(scratch.read("repo/build/out.txt") == "new\n")
+        #expect(scratch.read("repo/build/key.pem") == "secret\n")
 
         try FileManager.default.removeItem(atPath: scratch.path("repo/build"))
         let again = try UndoRestore.restore(kept, from: scratch.store, into: scratch.path("repo"))
@@ -553,6 +555,22 @@ struct UndoStoreTests {
         #expect(FileManager.default.fileExists(atPath: scratch.path("store/\(old.id)")) == false)
     }
 
+    @Test("of two copies kept in one second the later is listed first")
+    func newestWithinASecond() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makePlainRepo()
+        let now = Date()
+        for round in 0..<8 {
+            try scratch.write("repo/x.txt", "x\(round)")
+            let kept = UndoKeeper.keep(
+                request(.paths([UndoPath(path: scratch.path("repo/x.txt"))]), cwd: scratch.path("repo")),
+                in: scratch.store, now: now, clones: false)
+            #expect(scratch.store.list().first?.id == kept.id)
+            usleep(20_000)
+        }
+    }
+
     static func manifest(_ id: String, _ kind: UndoManifest.Kind, daysAgo: Double, bytes: UInt64 = 0, now: Date)
         -> UndoManifest {
         var tally = UndoTally()
@@ -640,6 +658,10 @@ struct UndoGitTests {
         try scratch.makeRepo()
         try scratch.write("repo/a.txt", "one\ntwo\nthree\n")
         try scratch.write("repo/b.txt", "new file\n")
+        // Older than the index: a file as new as the index is hashed again to
+        // be sure, and then its bytes count too.
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: scratch.path("repo/b.txt"))
         try scratch.git(["add", "b.txt"])
 
         let kept = UndoKeeper.keep(request(.gitWorkingTree, cwd: scratch.path("repo")), in: scratch.store)
@@ -670,13 +692,80 @@ struct UndoGitTests {
             == "rv/restore-0800")
     }
 
-    @Test("a restore refuses to run over unsaved changes")
-    func restoreNeverOverwrites() throws {
+    @Test("a deleted branch comes back beside unsaved work, which stays as it is", arguments: [true, false])
+    func deletedBranch(besideUnsavedWork unsaved: Bool) throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeRepo()
+        try scratch.git(["checkout", "-q", "-b", "saved"])
+        try scratch.git(["commit", "-q", "--allow-empty", "-m", "only here"])
+        let tip = try scratch.git(["rev-parse", "HEAD"])
+        try scratch.git(["checkout", "-q", "main"])
+        let kept = UndoKeeper.keep(request(.gitBranch("saved"), cwd: scratch.path("repo")), in: scratch.store)
+        #expect(kept.git?.head == tip.trimmingCharacters(in: .newlines))
+        try scratch.git(["branch", "-q", "-D", "saved"])
+        if unsaved { try scratch.write("repo/a.txt", "not saved\n") }
+
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        let outcome = try UndoRestore.restore(
+            kept, from: scratch.store, into: scratch.path("repo"), now: Date(timeIntervalSince1970: 1_800_000_000),
+            timeZone: utc)
+        #expect(outcome == (unsaved ? .branchBeside("rv/restore-0800") : .branch("rv/restore-0800")))
+        #expect(try scratch.git(["rev-parse", "rv/restore-0800"]) == tip)
+        #expect(try scratch.git(["rev-parse", "--abbrev-ref", "HEAD"]) == (unsaved ? "main\n" : "rv/restore-0800\n"))
+        #expect(scratch.read("repo/a.txt") == (unsaved ? "not saved\n" : "one\n"))
+    }
+
+    @Test("with other unsaved work here, each file goes back in its place and what was there is moved beside it")
+    func restoreBesideUnsavedWork() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeRepo()
+        for (path, text) in ["src/b.txt": "b\n", "gone/c.sh": "c\n", "blocked/d.txt": "d\n", ".env": "KEY=1\n", "two.txt": "2\n"] {
+            try scratch.write("repo/" + path, text, mode: path.hasSuffix(".sh") ? 0o755 : 0o644)
+        }
+        try scratch.git(["add", "-A"])
+        try scratch.git(["commit", "-q", "-m", "more"])
+        try scratch.write("repo/a.txt", "one\ntwo\n")
+        let kept = UndoKeeper.keep(request(.gitWorkingTree, cwd: scratch.path("repo")), in: scratch.store)
+
+        try scratch.write("repo/a.txt", "someone else's work\n")
+        try scratch.write("repo/src/b.txt", "written over\n")
+        for folder in ["gone", "blocked"] { try FileManager.default.removeItem(atPath: scratch.path("repo/" + folder)) }
+        try scratch.write("repo/blocked", "a file now\n")
+        try scratch.write("repo/made-since.txt", "new\n")
+        // Never in a git copy, so never written over by one.
+        try scratch.write("repo/.env", "KEY=2\n")
+        try scratch.write("repo/two.txt", "changed\n")
+        #expect(link(scratch.path("repo/two.txt"), scratch.path("second-name.txt")) == 0)
+
+        let outcome = try UndoRestore.restore(kept, from: scratch.store, into: scratch.path("repo"))
+        #expect(outcome == .files(restored: 3, leftInPlace: ["blocked/d.txt"], swapped: [
+            UndoPutBack(path: "a.txt", beside: "a.txt.from-agent"),
+            UndoPutBack(path: "src/b.txt", beside: "b.txt.from-agent"),
+        ]))
+        #expect(scratch.read("repo/a.txt") == "one\ntwo\n")
+        #expect(scratch.read("repo/a.txt.from-agent") == "someone else's work\n")
+        #expect(scratch.read("repo/src/b.txt") == "b\n")
+        #expect(scratch.read("repo/src/b.txt.from-agent") == "written over\n")
+        #expect(scratch.read("repo/gone/c.sh") == "c\n")
+        #expect(scratch.mode("repo/gone/c.sh") & 0o100 != 0)
+        #expect(scratch.read("repo/blocked") == "a file now\n")
+        #expect(scratch.read("repo/made-since.txt") == "new\n")
+        #expect(scratch.read("repo/.env") == "KEY=2\n")
+        #expect(scratch.read("repo/two.txt") == "changed\n")
+        #expect(try scratch.git(["rev-parse", "--abbrev-ref", "HEAD"]) == "main\n")
+        #expect(FileManager.default.fileExists(atPath: scratch.path("store/\(kept.id)/stage")) == false)
+    }
+
+    @Test("unsaved work on another commit than the copy's: a restore changes nothing")
+    func restoreRefusesOverMovedWork() throws {
         let scratch = try Scratch()
         defer { scratch.remove() }
         try scratch.makeRepo()
         try scratch.write("repo/a.txt", "one\ntwo\n")
         let kept = UndoKeeper.keep(request(.gitWorkingTree, cwd: scratch.path("repo")), in: scratch.store)
+        try scratch.git(["commit", "-q", "-am", "since"])
         try scratch.write("repo/a.txt", "someone else's work\n")
         #expect(throws: UndoRestoreRefusal.unsavedChanges) {
             _ = try UndoRestore.restore(kept, from: scratch.store, into: scratch.path("repo"))
@@ -834,6 +923,24 @@ struct UndoGitTests {
         #expect(UndoKeeper.keptWholly(keep(nil, .gitWorkingTree)))
     }
 
+    @Test("after a command rv can't read, each file that differs goes back, and what is there now stays beside it")
+    func unreadPutsBack() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try scratch.makeRepo()
+        for name in ["new.txt", "gone.txt", "same.txt"] { try scratch.write("repo/" + name, "mine\n") }
+        var asked = request(.gitUntracked, cwd: scratch.path("repo"))
+        asked.unread = .anywhere(named: [])
+        let kept = UndoKeeper.keep(asked, in: scratch.store, clones: false)
+        try scratch.write("repo/new.txt", "the program's\n")
+        try FileManager.default.removeItem(atPath: scratch.path("repo/gone.txt"))
+        #expect(try UndoRestore.restore(kept, from: scratch.store, into: scratch.path("repo")) == .files(
+            restored: 2, leftInPlace: [], swapped: [UndoPutBack(path: "new.txt", beside: "new.txt.from-agent")]))
+        #expect(scratch.read("repo/new.txt") == "mine\n")
+        #expect(scratch.read("repo/gone.txt") == "mine\n")
+        #expect(scratch.read("repo/new.txt.from-agent") == "the program's\n")
+    }
+
     @Test("repository hooks never run while rv keeps a copy")
     func hooksNeverRun() throws {
         let scratch = try Scratch()
@@ -968,10 +1075,16 @@ struct UndoGitTests {
         symlink(scratch.path("repo/.git"), scratch.path("linked/.git"))
         for cwd in [scratch.path("repo/sub"), scratch.path("linked")] {
             #expect(UndoKeeper.repositoryRoot(from: cwd) == nil)
-            let kept = UndoKeeper.keep(request(.gitWorkingTree, cwd: cwd), in: scratch.store)
-            #expect(kept.notes == [UndoSkip.notInRepository.note])
+            // The files are copied as they are, with no git.
+            let kept = UndoKeeper.keep(request(.gitWorkingTree, cwd: cwd), in: scratch.store, temporary: [])
+            #expect(kept.git == nil)
+            #expect(kept.repoRoot == cwd)
+            #expect(kept.paths == (cwd == scratch.path("repo/sub") ? ["x.txt"] : []))
+            let unread = UndoRequest(
+                target: .gitWorkingTree, cwd: cwd, command: "x", host: "claude", reason: .watched, budget: .seconds(10),
+                unread: .anywhere(named: []))
+            #expect(UndoKeeper.keep(unread, in: scratch.store).notes == [UndoSkip.notInRepository.note])
         }
-        #expect(FileManager.default.fileExists(atPath: scratch.path("store")) == false)
         #expect(try scratch.git(["for-each-ref", "refs/rv"]).isEmpty)
     }
 

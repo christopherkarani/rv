@@ -5,6 +5,7 @@ import Synchronization
 import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
+@testable import RVSecrets
 
 /// `rv run`'s Linux spawn: the launcher (`rv-isolation-exec --stopped`), a
 /// real child of it, and the `/proc` reading of rv's process group. Part of

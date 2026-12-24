@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Known answers for the pure SigV4 signer: AWS's own suite (aws-c-auth,
 /// see `Fixtures/aws-sigv4/README.md`) plus S3-mode answers from curl's

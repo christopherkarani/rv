@@ -50,6 +50,12 @@ private func proposedSemantics(
         enabledPacks: enabledPacks,
         policy: policy
     )
+    // A write that may land on rv's own wiring, over any other verdict but
+    // the one that says so for the path itself: a caller may cut the others
+    // (the lean stop list lets a write outside the project run).
+    if let deny = wiringDeny(over: afterFilesystem, command: command, world: filesystemWorld, analysis: analysis) {
+        return deny
+    }
     // Host MCP config writes the filesystem parser cannot see
     // (`mcpHostConfigUnmodeledWrite`), only while the guard is on.
     guard case .allow = afterFilesystem.decision, case .probed(let context) = filesystemWorld,
@@ -57,6 +63,23 @@ private func proposedSemantics(
           mcpHostConfigUnmodeledWrite(command.rawValue, guard: guarded, context: context)
     else { return afterFilesystem }
     return mcpHostConfigDeny(pack: afterFilesystem, analysis: analysis)
+}
+
+/// `WiringWrites` as a verdict. A program rv can't read counts by the names
+/// in its text.
+private func wiringDeny(
+    over result: EvaluationResult, command: ShellCommand, world: FilesystemAnalysisWorld, analysis: SemanticAnalysis
+) -> EvaluationResult? {
+    if case .deny(let deny) = result.decision, BuiltinRule(deny.ruleID) == .protectedPathMutation { return nil }
+    let context = if case .probed(let probed) = world { probed } else { FilesystemAnalysisContext.empty }
+    let isUnread = if case .unwrapLimited = analysis.innermost { true } else { false }
+    guard WiringWrites.mayHappen(by: command, in: context)
+        || (isUnread && WiringWrites.areNamed(in: command, context))
+    else { return nil }
+    return EvaluationResult(
+        outcome: .deny(Deny(ruleID: RVWiringPaths.ruleID, reason: RVWiringPaths.reason), matched: nil),
+        matchingView: result.matchingView,
+        analysis: analysis)
 }
 
 extension EvaluationResult {
