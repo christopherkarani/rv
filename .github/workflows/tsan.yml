@@ -32,7 +32,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [RVIsolationTests, RVMCPTests, RVServiceTests]
+        # minutes: about twice what the suite takes when nothing hangs
+        # (RVServiceTests: 53). A hang used to hold the job to its 120.
+        include:
+          - { suite: RVIsolationTests, minutes: 30 }
+          - { suite: RVMCPTests, minutes: 20 }
+          - { suite: RVServiceTests, minutes: 80 }
     steps:
       - uses: actions/checkout@v4
 
@@ -61,20 +66,32 @@ jobs:
       # MCPGatewayRuntime.listChangeWaiting, both sides under one Mutex).
       # NSLock, DispatchQueue and pthread locks are seen correctly, which is
       # where the state this job is for lives. A failing test still fails.
-      - name: swift test --sanitize=thread
-        env:
-          TSAN_OPTIONS: "halt_on_error=0 second_deadlock_stack=1 exitcode=0"
+      # The programs and this job's own test bundle; `swift test` alone
+      # compiles all of the package's bundles, sanitized, to run one.
+      - name: Build with --sanitize=thread
         run: |
-          set -o pipefail
           # The TSan runtime carries libdispatch interceptors. A C-only
           # executable (rv-isolation-exec) does not link libdispatch on its
           # own, so the sanitized link fails with undefined dispatch_* and
           # _Block_* symbols. Link the toolchain's copies explicitly.
           lib="$(dirname "$(dirname "$(command -v swift)")")/lib/swift/linux"
-          swift test --sanitize=thread \
+          flags=(--sanitize=thread -Xlinker -L"$lib" -Xlinker -rpath -Xlinker "$lib"
+            -Xlinker -ldispatch -Xlinker -lBlocksRuntime)
+          swift build "${flags[@]}"
+          swift build "${flags[@]}" --target "${{ matrix.suite }}-test-runner"
+
+      # The watchdog prints the process tree of a hung suite and stops it.
+      - name: swift test --sanitize=thread
+        env:
+          TSAN_OPTIONS: "halt_on_error=0 second_deadlock_stack=1 exitcode=0"
+        run: |
+          set -o pipefail
+          lib="$(dirname "$(dirname "$(command -v swift)")")/lib/swift/linux"
+          Scripts/ci-watchdog.sh $(( ${{ matrix.minutes }} * 60 )) \
+            swift test --skip-build --sanitize=thread \
             -Xlinker -L"$lib" -Xlinker -rpath -Xlinker "$lib" \
             -Xlinker -ldispatch -Xlinker -lBlocksRuntime \
-            --filter "${{ matrix.suite }}" 2>&1 | tee tsan.log
+            --test-product "${{ matrix.suite }}" --filter "${{ matrix.suite }}" 2>&1 | tee tsan.log
 
       - name: Race summary
         if: ${{ always() }}
