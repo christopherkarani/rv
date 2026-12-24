@@ -42,8 +42,13 @@ int rv_landlock_confine_port(int argc, char **argv);
 int rv_landlock_confine_listens(int argc, char **argv);
 
 /* Whether the request asks the connector to judge signals on every
- * kernel (--signals connector): 1, 0, or -1 when asked without --listen. */
+ * kernel (--signals connector): 1, 0, or -1 when asked without --listen
+ * or --vsock. */
 int rv_landlock_confine_signals(int argc, char **argv);
+
+/* The VM's vsock socket and the pid that starts it (--vsock SOCKET
+ * --parent PID): 1, 0 when neither is asked for, -1 when malformed. */
+int rv_landlock_confine_vsock(int argc, char **argv, const char **socket, int *parent);
 
 /* The running kernel's Landlock ABI; 0 when it has none. */
 int rv_landlock_abi(void);

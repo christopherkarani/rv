@@ -11,7 +11,14 @@ on:
   pull_request:
     paths: &paths
       - Sources/rv-guest-init/**
-      - Sources/RVIsolation/Firecracker*.swift
+      - Sources/RVFirecracker/FirecrackerMachine.swift
+      - Sources/RVFirecracker/FirecrackerLimits.swift
+      - Sources/rv-isolation-exec/**
+      - Sources/RVIsolation/landlock_confine.c
+      - Sources/RVIsolation/socket_filter.c
+      - Sources/RVIsolation/proxy_connector.c
+      - Sources/RVIsolation/include/rv_landlock_apply.h
+      - Sources/rv-c/tests/vmm_cage_probe.c
       - Packages/rv-microvm/image/agent-image.json
       - Scripts/build-guest-init.sh
       - Scripts/build-erofs-utils.sh

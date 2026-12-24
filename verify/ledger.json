@@ -517,11 +517,17 @@
     {
       "id": "BOX-05",
       "tier": "T2",
-      "promise": "On Linux with KVM a box boots the pinned agent image under Firecracker with no network card, and refuses to start with one",
-      "artifact": "Linux port plan, step A2; docs/security/linux-firecracker.md",
+      "promise": "On Linux with KVM a box boots the pinned agent image under Firecracker with no network card, and refuses to start with one; Firecracker itself runs under limits that keep it from the user's files, sockets and processes",
+      "artifact": "Linux port plan, steps A2 and B3; docs/security/linux-firecracker.md",
       "paths": [
         "Sources/rv-guest-init/**",
-        "Sources/RVIsolation/Firecracker*.swift",
+        "Sources/RVFirecracker/FirecrackerMachine.swift",
+        "Sources/RVFirecracker/FirecrackerLimits.swift",
+        "Sources/rv-isolation-exec/**",
+        "Sources/RVIsolation/landlock_confine.c",
+        "Sources/RVIsolation/socket_filter.c",
+        "Sources/RVIsolation/proxy_connector.c",
+        "Sources/rv-c/tests/vmm_cage_probe.c",
         "Packages/rv-microvm/image/agent-image.json",
         "Scripts/build-guest-init.sh",
         "Scripts/build-erofs-utils.sh",
@@ -657,10 +663,6 @@
     "RVAnalytics": {
       "kind": "gap",
       "why": "local analytics counters; no promise row yet"
-    },
-    "RVFirecracker": {
-      "kind": "gap",
-      "why": "how rv runs a command in the Linux box's VM; no program calls it until rv box starts on Firecracker (port plan step B4), whose row takes it"
     },
     "RVFileStore": {
       "kind": "gap",

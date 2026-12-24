@@ -32,7 +32,7 @@ final class OneShot: Sendable {
 }
 
 /// An exit status set once.
-final class OneShotStatus: Sendable {
+package final class OneShotStatus: Sendable {
     private struct State {
         var value: Int32?
         var waiters: [CheckedContinuation<Int32, Never>] = []
@@ -40,7 +40,9 @@ final class OneShotStatus: Sendable {
 
     private let state = Mutex(State())
 
-    func signal(_ value: Int32) {
+    package init() {}
+
+    package func signal(_ value: Int32) {
         let waiters = state.withLock { state -> [CheckedContinuation<Int32, Never>] in
             guard state.value == nil else { return [] }
             state.value = value
@@ -50,7 +52,7 @@ final class OneShotStatus: Sendable {
         waiters.forEach { $0.resume(returning: value) }
     }
 
-    func wait() async -> Int32 {
+    package func wait() async -> Int32 {
         await withCheckedContinuation { continuation in
             let ready = state.withLock { state -> Int32? in
                 if let value = state.value { return value }

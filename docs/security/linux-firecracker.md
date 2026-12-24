@@ -6,7 +6,7 @@ how one boots and what has been proved. **No rv command starts one yet**:
 
 ## How a box boots
 
-`FirecrackerMachine` (RVIsolation) writes the configuration file Firecracker
+`FirecrackerMachine` (RVFirecracker) writes the configuration file Firecracker
 reads with `--no-api --config-file`. It has no network card and no API
 socket. The only way in or out of the VM is vsock.
 
@@ -36,6 +36,47 @@ the top of its source.
 | `vdf` | the agent's sign-in | yes | yes |
 | `vdg` on | add-ons, such as Swift | no | shared by every box |
 
+## Limits on Firecracker itself
+
+Firecracker runs as the user, without root and without its jailer. A guest
+that broke out of the VM would be that user, so rv puts the process in a cage
+of its own first. `FirecrackerLimits` writes the request and
+`rv-isolation-exec --confine --vsock` applies it. The cage needs Landlock ABI
+4 (Linux 6.7). Below it nothing starts.
+
+| Firecracker may | How the rest is refused |
+|---|---|
+| read its binary, its configuration, the kernel, the initramfs, the image and add-ons | Landlock: no other file or folder |
+| write this box's own disks | Landlock |
+| use `/dev/kvm` | Landlock; from ABI 5 also `ioctl` on any other device |
+| bind the VM's vsock socket | the connector binds that one path and refuses every other |
+| connect to `<socket>_<port>` while rv listens there | the connector makes the connection itself, and only the port is taken from what was asked |
+| start threads | the seccomp filter refuses `fork`, `vfork` and any `clone` that is not a thread |
+| signal its own threads | Landlock from ABI 6, the connector below it |
+
+It gets no internet, netlink, vsock or datagram socket, no io_uring, no
+descriptor of rv's, no environment and no core dump. It ends when the rv
+process that started it does. Firecracker's own seccomp filters stay on top.
+
+The connector is the helper process itself, Firecracker's parent. It works
+the same on every kernel from ABI 4. Landlock alone would confine Unix sockets
+only from ABI 9, and until then an escaped Firecracker could have reached the
+user's container daemon or SSH agent.
+
+What the cage does not cover:
+
+- the kernel. A guest that takes over the host kernel through KVM is outside
+  every limit here;
+- the machine's resources. Nothing caps the VM's CPU or disk use beyond its
+  own size;
+- a host where the helper may not copy a child's sockets
+  (`kernel.yama.ptrace_scope` 2 or 3, or a container without
+  `CAP_SYS_PTRACE`). The box does not start there, and says why.
+
+`Sources/rv-c/tests/vmm_cage_test.sh` runs the full list with a probe in
+Firecracker's place. `Scripts/linux-kernel-e2e.sh` runs a shorter one on each
+pinned kernel.
+
 ## The root image and mkfs.erofs
 
 `Scripts/build-erofs-utils.sh` builds a pinned mkfs.erofs 1.9.1. Ubuntu
@@ -50,14 +91,17 @@ archive file by file: all 31,528 files matched.
 `.github/workflows/firecracker-e2e.yml` runs it on a hosted x86-64 runner
 (ledger row BOX-05). The checks are in `Scripts/firecracker-e2e/checks.py`:
 commands and a terminal, exit statuses, the user, disk order, the read-only
-image, no network, and clean disks after the VM ends. A second boot with a
-network card must be refused.
+image, no network, the one host port rv serves, and clean disks after the VM
+ends. Firecracker runs under the limits above, and a probe under the same
+limits must get at nothing outside the box. A second boot with a network card
+must be refused; it runs without the limits, which would refuse the tap device
+first.
 
 Not proved:
 
 - **arm64.** The parts are pinned, and the kernel and init boot under QEMU,
   but hosted arm64 runners have no KVM. Nothing has run under Firecracker on
   arm64.
-- **Limits on Firecracker itself.** It runs here as an ordinary process of
-  the user. Until rv confines it, a guest that breaks out of Firecracker is
-  that user.
+- **An independent look at the limits.** They were tested by the author, with
+  a probe that asks for what an escaped guest would. Nobody else has reviewed
+  them yet.

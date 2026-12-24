@@ -512,9 +512,14 @@ let boxHostTargets: [Target] = [
     // Firecracker behind the holder.
     .target(name: "RVFirecracker", dependencies: ["RVBoxHost", "RVMicroVMCore"]),
 ]
+// The channel is tested against the holder's sockets, the machine against the
+// guest plan's device names, and the limits through the real helper.
+let firecrackerTestDependencies: [Target.Dependency] = [
+    "RVFirecracker", "RVBoxHost", "RVMicroVMCore", "RVTestLaws", "rv-isolation-exec",
+]
 let boxHostTestTargets: [Target] = [
     .testTarget(name: "RVBoxHostTests", dependencies: ["RVBoxHost", "RVMicroVMCore"]),
-    .testTarget(name: "RVFirecrackerTests", dependencies: ["RVFirecracker", "RVBoxHost", "RVTestLaws"]),
+    .testTarget(name: "RVFirecrackerTests", dependencies: firecrackerTestDependencies),
 ]
 let boxHostFuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
     .executableTarget(

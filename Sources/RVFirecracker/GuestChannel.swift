@@ -1,10 +1,6 @@
-#if canImport(Glibc)
-import Glibc
-#elseif canImport(Darwin)
-import Darwin
-#endif
 import Dispatch
 import Foundation
+import Glibc
 import RVBoxHost
 
 /// The way into one Firecracker VM: a unix socket that connects to the

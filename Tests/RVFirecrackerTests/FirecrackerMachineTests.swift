@@ -1,7 +1,7 @@
 import Foundation
+import RVMicroVMCore
 import Testing
-
-@testable import RVIsolation
+@testable import RVFirecracker
 
 @Suite("Firecracker machine")
 struct FirecrackerMachineTests {
@@ -114,12 +114,4 @@ struct FirecrackerMachineTests {
         long.vsockPath = "/" + String(repeating: "a", count: 101)
         #expect(long.validate() == .vsockPathTooLong(long.vsockPath + "_41000"))
     }
-
-    #if os(Linux)
-    @Test("the process argv has no API socket")
-    func argv() {
-        #expect(FirecrackerProcess.arguments(configurationPath: "/run/rv/box-1/firecracker.json", id: "box-1")
-            == ["--no-api", "--config-file", "/run/rv/box-1/firecracker.json", "--id", "box-1"])
-    }
-    #endif
 }

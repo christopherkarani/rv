@@ -21,18 +21,18 @@ import Foundation
 /// hands to the Unix socket `<vsock path>_<port>` on the host; rv listens
 /// there and bridges to the service on host loopback (the proxy, the
 /// gateway), exactly the ports the Mac micro-VM relays.
-public struct FirecrackerMachine: Equatable, Sendable {
-    public struct Image: Equatable, Sendable {
+package struct FirecrackerMachine: Equatable, Sendable {
+    package struct Image: Equatable, Sendable {
         /// For the host's architecture: an uncompressed ELF `vmlinux` on
         /// x86-64, a PE `Image` on arm64.
-        public var kernel: String
+        package var kernel: String
         /// The uncompressed cpio archive whose `/init` is `rv-guest-init`.
-        public var initialRamdisk: String
+        package var initialRamdisk: String
         /// The agent image as one EROFS file, attached read-only: every
         /// box on the machine shares it.
-        public var rootFilesystem: String
+        package var rootFilesystem: String
 
-        public init(kernel: String, initialRamdisk: String, rootFilesystem: String) {
+        package init(kernel: String, initialRamdisk: String, rootFilesystem: String) {
             self.kernel = kernel
             self.initialRamdisk = initialRamdisk
             self.rootFilesystem = rootFilesystem
@@ -41,20 +41,20 @@ public struct FirecrackerMachine: Equatable, Sendable {
 
     /// The disks after the root, in attach order. The guest finds each by
     /// its device name (`vdb` on), which that order alone decides.
-    public struct Disks: Equatable, Sendable {
+    package struct Disks: Equatable, Sendable {
         /// Writable, kept between boots.
-        public var project: String
-        public var home: String
-        public var build: String
+        package var project: String
+        package var home: String
+        package var build: String
         /// Writable, blank at every boot: `rv-guest-init` formats it and
         /// keeps the box's changes to the image there.
-        public var scratch: String
+        package var scratch: String
         /// Writable, kept between boots: the agent's sign-in.
-        public var signIn: String?
+        package var signIn: String?
         /// Read-only EROFS files, such as the Swift toolchain.
-        public var addons: [String]
+        package var addons: [String]
 
-        public init(
+        package init(
             project: String, home: String, build: String, scratch: String, signIn: String? = nil, addons: [String] = []
         ) {
             self.project = project
@@ -70,7 +70,7 @@ public struct FirecrackerMachine: Equatable, Sendable {
         }
     }
 
-    public enum Invalid: Error, Equatable, Sendable {
+    package enum Invalid: Error, Equatable, Sendable {
         case notAbsolute(String)
         case vcpuCount(Int)
         case memory(Int)
@@ -84,31 +84,31 @@ public struct FirecrackerMachine: Equatable, Sendable {
     }
 
     /// The vsock CID that means "the host" to a guest.
-    public static let hostCID: UInt32 = 2
+    package static let hostCID: UInt32 = 2
     /// Longest path a Unix socket address holds (`sun_path` less its NUL).
-    public static let maximumSocketPath = 107
+    package static let maximumSocketPath = 107
     /// Serial console with warnings only, no PCI scan, a reset ends the
     /// VM. No `ip=`: there is no network to configure.
-    public static let bootArguments = "console=ttyS0 reboot=k panic=1 pci=off loglevel=4 8250.nr_uarts=1"
+    package static let bootArguments = "console=ttyS0 reboot=k panic=1 pci=off loglevel=4 8250.nr_uarts=1"
 
-    public var image: Image
-    public var disks: Disks
-    public var vcpuCount: Int = 2
-    public var memoryMiB: Int = 2048
-    public var guestCID: UInt32 = 3
+    package var image: Image
+    package var disks: Disks
+    package var vcpuCount: Int = 2
+    package var memoryMiB: Int = 2048
+    package var guestCID: UInt32 = 3
     /// The host side of the guest's vsock device.
-    public var vsockPath: String
+    package var vsockPath: String
     /// Host loopback ports the guest may reach, each through its own
     /// `<vsock path>_<port>` socket.
-    public var relayPorts: [Int] = []
+    package var relayPorts: [Int] = []
 
     /// The host Unix socket a guest connection to the host's `port`
     /// arrives on.
-    public func relaySocket(forPort port: Int) -> String {
+    package func relaySocket(forPort port: Int) -> String {
         "\(vsockPath)_\(port)"
     }
 
-    public func validate() -> Invalid? {
+    package func validate() -> Invalid? {
         let paths = [image.kernel, image.initialRamdisk, image.rootFilesystem, vsockPath] + disks.paths
         if let path = paths.first(where: { $0.hasPrefix("/") == false }) { return .notAbsolute(path) }
         guard (1...32).contains(vcpuCount) else { return .vcpuCount(vcpuCount) }
@@ -122,7 +122,7 @@ public struct FirecrackerMachine: Equatable, Sendable {
     }
 
     /// Firecracker's `--config-file` JSON, keys sorted.
-    public func configuration() -> Result<Data, Invalid> {
+    package func configuration() -> Result<Data, Invalid> {
         if let invalid = validate() { return .failure(invalid) }
         // The order is the guest's device names: vda, then vdb on.
         var drives = [

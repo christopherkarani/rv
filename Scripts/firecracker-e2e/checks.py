@@ -144,6 +144,25 @@ def no_network(path):
         raise AssertionError("an outside address answered oddly: %r %r" % (status, err))
 
 
+@check("the box reaches the host port rv serves, and no other")
+def host_ports(path):
+    # vmm.py listens on port 5000 of the host, CID 2.
+    script = """if True:
+        import socket
+        for port in (5000, 5001, 29302):
+            try:
+                with socket.socket(socket.AF_VSOCK) as host:
+                    host.settimeout(5)
+                    host.connect((2, port))
+                    print(port, host.recv(64))
+            except OSError:
+                print(port, "refused")
+    """
+    command = guest.Command(path, ["/usr/bin/python3", "-c", script], user="rv", env=[guest.PATH])
+    status, out, err = command.finish()
+    expect((status, out, err), (0, b"5000 b'hello from rv\\n'\n5001 refused\n29302 refused\n", b""))
+
+
 @check("rv cannot gain privileges")
 def no_new_privileges(path):
     expect(guest.run(path, "grep NoNewPrivs /proc/self/status"), (0, b"NoNewPrivs:\t1\n", b""))

@@ -7,10 +7,14 @@
 # Two boots, both from the configuration FirecrackerMachine writes
 # (firecracker-e2e/machine.json, held equal by FirecrackerMachineTests):
 #
-#   1. The box: firecracker-e2e/checks.py runs commands and a terminal in
-#      it, then the VM is asked to end and its disks must be clean.
-#   2. The same box with a network card on tap device NAME. rv-guest-init
-#      must refuse to start it. NAME must exist and be usable by this user:
+#   1. The box, with Firecracker under rv's limits (firecracker-e2e/
+#      limits.json, held equal by FirecrackerLimitsTests):
+#      firecracker-e2e/checks.py runs commands and a terminal in it, then the
+#      VM is asked to end and its disks must be clean. A probe under the same
+#      limits must then get at nothing outside the box.
+#   2. The same box with a network card on tap device NAME, without the
+#      limits, which would refuse the tap device first. rv-guest-init must
+#      refuse to start it. NAME must exist and be usable by this user:
 #      sudo ip tuntap add NAME mode tap user "$USER"
 #
 # Needs a Linux host with a usable /dev/kvm, docker, curl, zstd, python3,
@@ -47,13 +51,14 @@ ARCH="$(uname -m)"
 case "$ARCH" in x86_64|aarch64) ;; *) die "no pinned assets for $ARCH" 2 ;; esac
 [[ -r /dev/kvm && -w /dev/kvm ]] || die "/dev/kvm is missing or not usable by this user" 2
 [[ -e "/sys/class/net/$TAP" ]] || die "no tap device $TAP" 2
-for tool in docker curl zstd python3 mkfs.ext4 e2fsck dumpe2fs debugfs cpio autoconf tar sha256sum timeout; do
+for tool in docker curl zstd python3 cc mkfs.ext4 e2fsck dumpe2fs debugfs cpio autoconf tar sha256sum timeout; do
   command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool" 2
 done
 
 mkdir -p "$CACHE"
 CACHE="$(cd "$CACHE" && pwd)"
 RUN="$(mktemp -d "${TMPDIR:-/tmp}/rv-fc.XXXXXX")"
+RUN="$(cd "$RUN" && pwd -P)"
 VM=""
 CONTAINER=""
 cleanup() {
@@ -93,7 +98,8 @@ get_kernel() {
     is_sha "$sha" "$RUN/kernel.part" || die "SHA-256 mismatch for the guest kernel"
     mv "$RUN/kernel.part" "$CACHE/$sha"
   fi
-  ln -s "$CACHE/$sha" "$RUN/vmlinux"
+  # Not a link: the limits follow none.
+  cp "$CACHE/$sha" "$RUN/vmlinux"
 }
 
 # The image goes straight from docker into one read-only file: nothing is
@@ -123,11 +129,26 @@ make_disks() {
   truncate -s 4G "$RUN/scratch.ext4"
 }
 
-# start_vm CONFIG LOG
-start_vm() {
-  rm -f "$RUN/v.sock"
-  "$RUN/firecracker" --no-api --config-file "$1" --id rv-e2e < /dev/null > "$2" 2>&1 &
+start_box() {
+  python3 "$DATA/vmm.py" "$RUN/rv-isolation-exec" "$RUN" < /dev/null > "$RUN/box.log" 2>&1 &
   VM=$!
+}
+
+start_vm_with_network() {
+  rm -f "$RUN/v.sock"
+  "$RUN/firecracker" --no-api --config-file "$RUN/network.json" --id rv-e2e \
+    < /dev/null > "$RUN/network.log" 2>&1 &
+  VM=$!
+}
+
+# refused NAME OPERATION [ARG...]: EACCES (13), and from the probe itself.
+refused() {
+  local name="$1" status=0
+  shift
+  timeout 30 python3 "$DATA/vmm.py" "$RUN/rv-isolation-exec" "$RUN" --probe "$RUN/vmm_cage_probe" "$@" \
+    < /dev/null > "$RUN/probe.log" 2>&1 || status=$?
+  [[ "$status" == 13 ]] && status=0 || { cat "$RUN/probe.log" >&2; status=1; }
+  result "$status" "$name"
 }
 
 # wait_vm SECONDS: the VM must end by itself, with status 0.
@@ -162,6 +183,10 @@ make_disks
 wait "$firecracker_job" || die "no Firecracker"
 wait "$kernel_job" || die "no guest kernel"
 "$ROOT/Scripts/build-guest-init.sh" "$RUN/init.cpio" "$ARCH"
+cc -O2 -std=gnu11 -I "$ROOT/Sources/RVIsolation/include" "$ROOT/Sources/rv-isolation-exec/main.c" \
+  -o "$RUN/rv-isolation-exec"
+# Static: under the limits it can load no library.
+cc -static -O2 -std=gnu11 -pthread "$ROOT/Sources/rv-c/tests/vmm_cage_probe.c" -o "$RUN/vmm_cage_probe"
 
 sed "s|/RUN/|$RUN/|g" "$DATA/machine.json" > "$RUN/machine.json"
 python3 - "$RUN/machine.json" "$RUN/network.json" "$TAP" <<'PY'
@@ -172,7 +197,7 @@ json.dump(machine, open(sys.argv[2], "w"))
 PY
 
 "$RUN/firecracker" --version | head -n 1 >&2
-start_vm "$RUN/machine.json" "$RUN/box.log"
+start_box
 status=0
 timeout 600 python3 "$DATA/checks.py" "$RUN/v.sock" || status=$?
 result "$status" "the box's own checks"
@@ -191,7 +216,16 @@ status=0
 result "$status" "a file the box wrote is on the project disk"
 
 if [[ -n "$VM" ]]; then kill -9 "$VM"; wait "$VM" 2>/dev/null || true; VM=""; fi
-start_vm "$RUN/network.json" "$RUN/network.log"
+
+refused "Firecracker's limits: no reading outside the box" read /etc/passwd
+refused "Firecracker's limits: no writing outside the box" write "$RUN/outside"
+refused "Firecracker's limits: no writing its own configuration" write "$RUN/machine.json"
+refused "Firecracker's limits: no writing the shared image" write "$RUN/rootfs.erofs"
+refused "Firecracker's limits: no internet socket" socket 2 1
+refused "Firecracker's limits: no other program's socket" connect /run/docker.sock
+refused "Firecracker's limits: no new process" fork
+
+start_vm_with_network
 status=0
 wait_vm 30 || status=$?
 grep -q 'rv-guest-init: FAILED the VM has a network interface' "$RUN/network.log" || status=1

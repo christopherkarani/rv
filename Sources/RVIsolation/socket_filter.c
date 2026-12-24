@@ -34,6 +34,14 @@
  *             `rt_tgsigqueueinfo` and `pidfd_send_signal` are handed to
  *             the connector, which lets through only those aimed at the
  *             cage's own processes
+ *   Firecracker  (--vsock SOCKET) Unix stream and sequenced-packet
+ *             sockets on every kernel, and no other: its `bind` and
+ *             `connect` are handed to the connector, which knows the few
+ *             paths they may name. Its signals are handed over as the
+ *             agent cage's are. It may start threads and no process
+ *             (`fork`, `vfork`, `clone` without CLONE_THREAD; `clone3`,
+ *             whose flags are in memory, answers ENOSYS): nothing of it
+ *             outlives the one process rv ends
  *   setsockopt  SO_REUSEPORT is refused in the agent cage: a socket that
  *             shares a port could take connections meant for another
  *             program of the user's on that port
@@ -61,6 +69,7 @@
 #include <errno.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
+#include <linux/sched.h>
 #include <linux/seccomp.h>
 #include <netinet/in.h>
 #include <stddef.h>
@@ -78,6 +87,9 @@
 
 #ifndef MSG_FASTOPEN
 #define MSG_FASTOPEN 0x20000000
+#endif
+#ifndef SYS_clone3
+#define SYS_clone3 435
 #endif
 #ifndef SECCOMP_GET_ACTION_AVAIL
 #define SECCOMP_GET_ACTION_AVAIL 2
@@ -106,20 +118,25 @@
  * otherwise. `unix_allowed`: Landlock confines AF_UNIX sockets on this
  * kernel. `loopback_listen` (only with `inet_allowed`): the connector
  * also carries out the cage's `bind` and `listen`. `mediate_signals`
- * (only with `loopback_listen`): the connector judges each signal the
- * cage sends. 0, or -1 with errno set. */
+ * (only with `loopback_listen` or `vsock`): the connector judges each
+ * signal the cage sends. `vsock` (never with `inet_allowed` or
+ * `unix_allowed`): the cage is Firecracker's, and the connector carries
+ * out its `bind` and `connect`. 0, or -1 with errno set. */
 static int rv_socket_filter_install(
-    int inet_allowed, int unix_allowed, int loopback_listen, int mediate_signals, int *listener) {
+    int inet_allowed, int unix_allowed, int loopback_listen, int mediate_signals, int vsock, int *listener) {
     const int serves = inet_allowed && loopback_listen;
-    const unsigned int signalling = serves && mediate_signals ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
+    const int connector = inet_allowed || vsock;
+    const unsigned int signalling =
+        (serves || vsock) && mediate_signals ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     const unsigned int inet = inet_allowed ? RV_SECCOMP_ALLOW : RV_SECCOMP_DENY;
     const unsigned int local = unix_allowed ? RV_SECCOMP_ALLOW : RV_SECCOMP_DENY;
     const unsigned int listening =
         serves ? SECCOMP_RET_USER_NOTIF : (inet_allowed ? RV_SECCOMP_DENY : RV_SECCOMP_ALLOW);
-    const unsigned int binding = serves ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
+    const unsigned int binding = serves || vsock ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     const unsigned int sharing = serves ? RV_SECCOMP_DENY : RV_SECCOMP_ALLOW;
-    const unsigned int local_stream = serves ? RV_SECCOMP_ALLOW : local;
-    const unsigned int connecting = inet_allowed ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
+    const unsigned int local_stream = serves || vsock ? RV_SECCOMP_ALLOW : local;
+    const unsigned int forking = vsock ? RV_SECCOMP_DENY : RV_SECCOMP_ALLOW;
+    const unsigned int connecting = connector ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     int installed;
     /* Each jump is "skip this many instructions": (if equal, if not). */
     struct sock_filter program[] = {
@@ -144,6 +161,20 @@ static int rv_socket_filter_install(
         RV_IF_EQUAL(SYS_rt_tgsigqueueinfo, 1, 0),
         RV_IF_EQUAL(SYS_pidfd_send_signal, 0, 1),
         RV_RETURN(signalling),
+
+        RV_IF_EQUAL(SYS_clone3, 0, 1),
+        RV_RETURN(vsock ? RV_SECCOMP_UNSUPPORTED : RV_SECCOMP_ALLOW),
+#if defined(__x86_64__)
+        RV_IF_EQUAL(SYS_fork, 1, 0),
+        RV_IF_EQUAL(SYS_vfork, 0, 1),
+        RV_RETURN(forking),
+#endif
+        /* clone(flags, ...) */
+        RV_IF_EQUAL(SYS_clone, 0, 4),
+        RV_LOAD(RV_SECCOMP_ARG(0)),
+        BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_THREAD, 1, 0),
+        RV_RETURN(forking),
+        RV_RETURN(RV_SECCOMP_ALLOW),
 
         RV_IF_EQUAL(SYS_listen, 0, 1),
         RV_RETURN(listening),
@@ -215,7 +246,7 @@ static int rv_socket_filter_install(
         .filter = program,
     };
     *listener = -1;
-    if (!inet_allowed) {
+    if (!connector) {
         return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &filter, 0, 0);
     }
     /* Once the connector has a call, only a fatal signal interrupts it: a
@@ -244,11 +275,12 @@ static int rv_socket_filter_available(void) {
 #else
 
 static int rv_socket_filter_install(
-    int inet_allowed, int unix_allowed, int loopback_listen, int mediate_signals, int *listener) {
+    int inet_allowed, int unix_allowed, int loopback_listen, int mediate_signals, int vsock, int *listener) {
     (void)inet_allowed;
     (void)unix_allowed;
     (void)loopback_listen;
     (void)mediate_signals;
+    (void)vsock;
     (void)listener;
     return -1;
 }
