@@ -8,7 +8,8 @@ func peelLauncher(
 ) -> Peel? {
     let grammar = execWrappers[head] ?? peelOnlyWrappers[head]
     let isRV = rvProgramNames.contains(head)
-    guard grammar != nil || isRV || verbLaunchers[head] != nil || irregularLaunchers.contains(head) else { return nil }
+    let isKnown = grammar != nil || isRV || verbLaunchers[head] != nil || irregularLaunchers.contains(head)
+    guard isKnown else { return nil } // mutate:skip: a shortcut, no other program has a command to skip to
     let kind: WrapperKind = isRV ? .rvRun : .launcher
     let words = markingRedirects(tokens)
     switch grammar.map({ skipWrapper($0, words, from: 1) }) ?? verbLauncherCommand(words) {
@@ -17,7 +18,8 @@ func peelLauncher(
         let redirects = words.indices.filter { $0 < at && isRedirectWord(words[$0]) }.map { tokens[$0] }
         var started = writtenTail(of: text, tokens, from: at)
         if redirects.isEmpty == false {
-            guard started.contains("\n") == false else { return .limited(kind) }
+            // It would land on a heredoc's last line.
+            guard started.contains("\n") == false || started.contains("<<") == false else { return .limited(kind) }
             started += " " + renderCommand(redirects)
         }
         let folder = launcherFolder(Array(words[..<at]), grammar)
@@ -32,23 +34,18 @@ func peelLauncher(
 }
 
 /// `text` with the launchers before its command off (`uv run bash <<'EOF'`
-/// reads as `bash <<'EOF'`), the program it runs, and the folder that
-/// command starts in.
-func withoutLaunchers(
-    _ text: String, workingDirectory: WorkingDirectory?
-) -> (text: String, head: String?, folder: WorkingDirectory?) {
+/// reads as `bash <<'EOF'`), and the folder that command starts in.
+func withoutLaunchers(_ text: String, workingDirectory: WorkingDirectory?) -> (text: String, folder: WorkingDirectory?) {
     var started = (text: text, folder: workingDirectory)
-    var depth = 0
-    while true {
+    for _ in 0..<UnwrapBudget.default.maxDepth {
         let tokens = ShellPipeline.tokenize(started.text)
-        let head = tokens.first.map { unescapeBackslashPairs(basename($0.lexeme)).lowercased() }
-        guard depth < UnwrapBudget.default.maxDepth, let head,
+        guard let head = tokens.first.map({ unescapeBackslashPairs(basename($0.lexeme)).lowercased() }),
               case .next(let inner, _, let folder)? = peelLauncher(
                   head, text: started.text, tokens: tokens, workingDirectory: started.folder)
-        else { return (started.text, head, started.folder) }
+        else { break }
         started = (inner, folder)
-        depth += 1
     }
+    return started
 }
 
 /// `text` from its token `at` on, as written, so a heredoc, a `"$X"` or a

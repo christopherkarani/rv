@@ -36,7 +36,7 @@ extension ShellPipeline {
             let name = word.split(separator: "/").last.map(String.init) ?? ""
             return name == "run" || starters[name] != nil
         }
-        guard mayStart else { return nil }
+        guard mayStart else { return nil } // mutate:skip: a shortcut, every piece is tried below
         var before = ""
         var keep = false
         let dropped = mapTopLevelPieces(text) { piece in

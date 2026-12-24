@@ -80,7 +80,8 @@ struct UnwrapUtilityPeelTests {
             ("script -q /dev/null -c 'CMD'", "CMD"), ("script -c ls --comm 'CMD'", "CMD"), ("script -t 0 f CMD", "CMD"),
             ("CI=1 A='b c' uv run CMD", "CMD"), ("setsid 2>/dev/null CMD", "CMD 2>/dev/null"),
             ("uv run --with 'a b' CMD \"$X\"", "CMD \"$X\""), ("uv run bash <<'EOF'\nCMD\nEOF", "CMD"),
-            ("watch -n 5 'ls; CMD'", "ls; CMD"), ("watch -x sh -c 'CMD'", "CMD"), ("entr -rs 'ls; CMD'", "ls; CMD"),
+            ("watch -n 5 'ls; CMD'", "ls; CMD"), ("watch -x sh -c 'CMD'", "CMD"),
+            ("watch --exec sh -c 'CMD'", "CMD"), ("entr -rs 'ls; CMD'", "ls; CMD"),
             ("script -q /dev/null CMD", "CMD"), ("script -qc 'CMD' /dev/null", "CMD"), ("script -c'CMD' f", "CMD"),
         ])
     func aLauncherPeelsToTheCommandItStarts(line: String, inner: String) {
@@ -107,6 +108,38 @@ struct UnwrapUtilityPeelTests {
             "arch", "script", "watch --version", "nix build", "conda install numpy", "doppler setup",
         ])
     func aLauncherThatStartsNothingIsItself(line: String) { expectNotWrapper(line) }
+
+    /// Its redirect cannot be moved behind a heredoc's last line.
+    @Test func aRedirectBeforeALaunchedHeredocIsNotGuessed() {
+        expectLimited("ls; setsid >f cat <<'EOF'\nx\nEOF", .launcher)
+        expectComplete("setsid >f git commit -m 'a\nb'", inner: "git commit -m 'a\nb' >f", layers: [.launcher])
+    }
+
+    @Test func aFolderNamedFromHomeStaysAsWritten() {
+        guard case .complete(let unwrapped) = unwrapCommand(
+            ShellCommand(rawValue: "uv run --directory ~/api ls"), workingDirectory: WorkingDirectory(validating: "/w"))
+        else {
+            Issue.record("not read")
+            return
+        }
+        #expect(unwrapped.workingDirectory?.rawValue == "~/api")
+    }
+
+    @Test func noWordsAreNoLauncher() {
+        #expect(verbLauncherCommand([]) == nil)
+        #expect(verbLauncherCommand(["uv"], head: 1) == nil)
+    }
+
+    /// Only a folder named from home is placed; any other stays as written,
+    /// because a link in it may lead elsewhere (`/a/link/..`).
+    @Test func onlyAFolderNamedFromHomeIsPlacedOnIt() throws {
+        let home = HomePath(validating: "/Users/me")
+        func placed(_ folder: String) throws -> String {
+            placingHome(try #require(WorkingDirectory(validating: folder)), home: home).rawValue
+        }
+        #expect(try placed("~/api") == "/Users/me/api")
+        #expect(try placed("/a/link/../b") == "/a/link/../b")
+    }
 
     @Test func laterChainSegmentsPeel() {
         expectComplete("ls && sudo rm -r ~", inner: "ls ; rm -r ~", layers: [.sudo])
