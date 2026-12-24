@@ -39,7 +39,7 @@ struct AssetPreparer {
         try FileManager.default.createDirectory(at: layout.root, withIntermediateDirectories: true)
         // One prepare at a time. A second rv waits for the first and shows
         // the first one's bytes, then finds the files ready.
-        let lock = try await FileLock.acquire(path: layout.lockFile, reporter: reporter)
+        let lock = try await PrepareLock.acquire(path: layout.lockFile, reporter: reporter)
         defer {
             reporter.finish()
             lock.release()
@@ -310,58 +310,4 @@ func sha256(of file: URL) throws -> String {
         hasher.update(data: chunk)
     }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-}
-
-/// Exclusive advisory lock that serializes `prepare` runs.
-final class FileLock {
-    private let descriptor: Int32
-
-    private init(descriptor: Int32) {
-        self.descriptor = descriptor
-    }
-
-    /// Takes the lock. When another prepare holds it, says so once
-    /// (`reporter.waiting`) and passes that one's progress on until it is
-    /// free, instead of blocking with nothing on screen.
-    static func acquire(path: URL, reporter: PrepareReporter) async throws -> FileLock {
-        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let descriptor = open(path.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { throw AssetError("cannot open \(path.path): \(String(cString: strerror(errno)))") }
-        var said = false
-        while true {
-            if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { return FileLock(descriptor: descriptor) }
-            guard errno == EWOULDBLOCK || errno == EINTR else {
-                let reason = String(cString: strerror(errno))
-                close(descriptor)
-                throw AssetError("cannot lock \(path.path): \(reason)")
-            }
-            if said == false {
-                reporter.waiting()
-                said = true
-            }
-            reporter.relayOther()
-            do {
-                try await Task.sleep(nanoseconds: 250_000_000)
-            } catch {
-                close(descriptor)
-                throw error
-            }
-        }
-    }
-
-    init(path: URL) throws {
-        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-        descriptor = open(path.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { throw AssetError("cannot open \(path.path): \(String(cString: strerror(errno)))") }
-        while flock(descriptor, LOCK_EX) != 0 {
-            guard errno == EINTR else {
-                close(descriptor)
-                throw AssetError("cannot lock \(path.path): \(String(cString: strerror(errno)))")
-            }
-        }
-    }
-
-    func release() {
-        close(descriptor)
-    }
 }

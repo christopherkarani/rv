@@ -510,12 +510,27 @@ let boxHostTargets: [Target] = [
     // own module.
     .target(name: "RVBoxHost", dependencies: ["RVMicroVMCore"]),
     // Firecracker behind the holder.
-    .target(name: "RVFirecracker", dependencies: ["RVBoxHost", "RVMicroVMCore"]),
+    .target(
+        name: "RVFirecracker",
+        dependencies: ["RVBoxHost", "RVMicroVMCore", .product(name: "Crypto", package: "swift-crypto")]
+    ),
+    // The same command line as the Mac's (Packages/rv-microvm).
+    .executableTarget(
+        name: "rv-microvm",
+        dependencies: [
+            "RVFirecracker", "RVBoxHost", "RVMicroVMCore",
+            .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        ]
+    ),
+]
+let boxHostProducts: [Product] = [
+    .executable(name: "rv-microvm", targets: ["rv-microvm"])
 ]
 // The channel is tested against the holder's sockets, the machine against the
 // guest plan's device names, and the limits through the real helper.
 let firecrackerTestDependencies: [Target.Dependency] = [
     "RVFirecracker", "RVBoxHost", "RVMicroVMCore", "RVTestLaws", "rv-isolation-exec",
+    .product(name: "Crypto", package: "swift-crypto"),
 ]
 let boxHostTestTargets: [Target] = [
     .testTarget(name: "RVBoxHostTests", dependencies: ["RVBoxHost", "RVMicroVMCore"]),
@@ -528,6 +543,7 @@ let boxHostFuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
 ] : []
 #else
 let boxHostTargets: [Target] = []
+let boxHostProducts: [Product] = []
 let boxHostTestTargets: [Target] = []
 let boxHostFuzzTargets: [Target] = []
 let linuxCustodianTargets: [Target] = []
@@ -540,7 +556,7 @@ let package = Package(
         .macOS(.v15),
     ],
     products: coreProducts + isolationExecProducts + terminalProbeProducts + serviceProducts + cliProducts
-        + linuxCustodianProducts + macOSMenuProducts,
+        + linuxCustodianProducts + boxHostProducts + macOSMenuProducts,
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.7.0"),
         // Fork of 0.14.0 with RV's small public bracketed-paste hook (View.onPaste).

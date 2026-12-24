@@ -529,6 +529,8 @@
         "Sources/RVIsolation/proxy_connector.c",
         "Sources/rv-c/tests/vmm_cage_probe.c",
         "Packages/rv-microvm/image/agent-image.json",
+        "Packages/rv-microvm/image/build-linux.sh",
+        "Packages/rv-microvm/image/linux-assets.tsv",
         "Scripts/build-guest-init.sh",
         "Scripts/build-erofs-utils.sh",
         "Scripts/firecracker-e2e.sh",
@@ -715,6 +717,10 @@
     "rv-menu": {
       "kind": "gap",
       "why": "menu-bar app (macOS); needs an L3 row"
+    },
+    "rv-microvm": {
+      "kind": "gap",
+      "why": "on Linux it downloads and checks what a box boots, and boots none yet; BoxFileStoreTests and ResumableDownloadTests cover it until the Linux port's step B5 brings a boot proof"
     },
     "rv-operator-ui": {
       "kind": "gap",

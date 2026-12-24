@@ -77,6 +77,27 @@ What the cage does not cover:
 Firecracker's place. `Scripts/linux-kernel-e2e.sh` runs a shorter one on each
 pinned kernel.
 
+## Where the files come from
+
+`rv-microvm prepare` gets three files into `~/.config/rv/microvm/images`, each
+named by its SHA-256. It is the only part that uses the network.
+
+| File | From | Checked |
+|---|---|---|
+| Firecracker | its own release, pinned in `FirecrackerPins` | hashed at download and before every boot |
+| guest kernel | an rv release, the pin from `FirecrackerPins` | the same |
+| agent image (and add-ons) | an rv release, pinned in `agent-image.json` | hashed at download; before a boot its inode, size and times must be what they were then |
+
+rv never runs a `firecracker` from `PATH`. The VM's startup program is not
+downloaded: it is installed beside `rv-microvm`.
+
+The `agent-image` workflow makes the kernel and image files with
+`Packages/rv-microvm/image/build-linux.sh`, from the image digest already
+pinned, and publishes them as the GitHub release `agent-image-<version>`. It
+is started by hand and never replaces a release. Until one is pinned, an image
+built here can be installed with `rv-microvm prepare --image <reference>
+--load <folder>`. Once it is pinned, `--load` takes only the same bytes.
+
 ## The root image and mkfs.erofs
 
 `Scripts/build-erofs-utils.sh` builds a pinned mkfs.erofs 1.9.1. Ubuntu

@@ -17,10 +17,13 @@ package enum SecretRunLauncher {
     /// `/proc/self/exe`, never from `PATH` or `argv[0]`. Nil when it is
     /// not there or not an executable file. The MCP gateway's Landlock
     /// cage runs through the same helper.
-    package static func path(besideExecutable executable: String? = posixRealpath("/proc/self/exe")) -> String? {
+    package static func path(
+        named name: String = IsolationBackends.isolationExecName,
+        besideExecutable executable: String? = posixRealpath("/proc/self/exe")
+    ) -> String? {
         guard let executable else { return nil }
         let path = URL(fileURLWithPath: executable).deletingLastPathComponent()
-            .appendingPathComponent(IsolationBackends.isolationExecName).path
+            .appendingPathComponent(name).path
         var info = stat()
         guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, access(path, X_OK) == 0 else { return nil }
         return path

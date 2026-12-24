@@ -117,6 +117,9 @@ enum RangeTransfer {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         if let range = microVMResumeRange(have: have) { request.setValue(range, forHTTPHeaderField: "Range") }
+        // The pinned size and digest are of the file itself, and half of a
+        // compressed answer cannot be unpacked.
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let delegate = try Receiver(partial: partial, have: have, expectedSize: expectedSize, reporter: reporter,
                                     authorizationHost: url.host)
         let configuration = URLSessionConfiguration.ephemeral
@@ -134,13 +137,49 @@ enum RangeTransfer {
         }
     }
 
+    /// The partial file while one request adds to it.
+    ///
+    /// Behind an HTTPS proxy, URLSession on Linux reports the proxy's own
+    /// `200` for the tunnel first, then the server's answer. So an answer
+    /// changes the file only when bytes follow it.
+    struct Body {
+        private let handle: FileHandle
+        /// The newest answer.
+        private var code = 0
+        private var started = false
+
+        init(_ partial: URL) throws {
+            handle = try FileHandle(forWritingTo: partial)
+            try handle.seekToEnd()
+        }
+
+        mutating func answered(_ code: Int) throws(Status) {
+            self.code = code
+            guard code == 200 || code == 206 else { throw Status(code: code) }
+        }
+
+        /// True when the server sent the whole file, not the rest of it, so
+        /// what was here is gone.
+        mutating func write(_ data: Data) throws -> Bool {
+            let restarts = started == false && code == 200
+            started = true
+            if restarts { try handle.truncate(atOffset: 0) }
+            try handle.write(contentsOf: data)
+            return restarts
+        }
+
+        func close() {
+            try? handle.synchronize()
+            try? handle.close()
+        }
+    }
+
     /// Appends what arrives; resolves the continuation once, at the end.
     final class Receiver: NSObject, URLSessionDataDelegate, Sendable {
         private struct State {
-            var handle: FileHandle
+            var body: Body
             var continuation: CheckedContinuation<Void, any Error>?
             var failure: (any Error)?
-            var restarted = false
         }
 
         private let state: Mutex<State>
@@ -150,9 +189,7 @@ enum RangeTransfer {
         private let authorizationHost: String?
 
         init(partial: URL, have: Int64, expectedSize: Int64?, reporter: PrepareReporter, authorizationHost: String?) throws {
-            let handle = try FileHandle(forWritingTo: partial)
-            try handle.seekToEnd()
-            state = Mutex(State(handle: handle))
+            state = Mutex(State(body: try Body(partial)))
             self.have = have
             self.expectedSize = expectedSize
             self.reporter = reporter
@@ -168,41 +205,31 @@ enum RangeTransfer {
             completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
         ) {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            switch code {
-            case 206:
-                completionHandler(.allow)
-            case 200:
-                // The server sent the whole file: start the partial over.
-                let restarted: Bool = state.withLock { state in
-                    do {
-                        try state.handle.truncate(atOffset: 0)
-                        state.restarted = true
-                        return true
-                    } catch {
-                        state.failure = error
-                        return false
-                    }
-                }
-                if restarted { reporter.drop(have) }
-                completionHandler(restarted ? .allow : .cancel)
-            default:
-                state.withLock { $0.failure = Status(code: code) }
-                completionHandler(.cancel)
-            }
-        }
-
-        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-            let wrote: Bool = state.withLock { state in
-                guard state.failure == nil else { return false }
+            let goesOn: Bool = state.withLock { state in
                 do {
-                    try state.handle.write(contentsOf: data)
+                    try state.body.answered(code)
                     return true
                 } catch {
                     state.failure = error
                     return false
                 }
             }
-            if wrote { reporter.add(Int64(data.count)) } else { dataTask.cancel() }
+            completionHandler(goesOn ? .allow : .cancel)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            let restarted: Bool? = state.withLock { state in
+                guard state.failure == nil else { return nil }
+                do {
+                    return try state.body.write(data)
+                } catch {
+                    state.failure = error
+                    return nil
+                }
+            }
+            guard let restarted else { return dataTask.cancel() }
+            if restarted { reporter.drop(have) }
+            reporter.add(Int64(data.count))
         }
 
         func urlSession(
@@ -220,8 +247,7 @@ enum RangeTransfer {
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
             let (continuation, result): (CheckedContinuation<Void, any Error>?, (any Error)?) = state.withLock { state in
-                try? state.handle.synchronize()
-                try? state.handle.close()
+                state.body.close()
                 let continuation = state.continuation
                 state.continuation = nil
                 return (continuation, state.failure ?? error)

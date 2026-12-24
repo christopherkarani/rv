@@ -278,7 +278,7 @@ MODULE_LAYERS = {
     "rv-hook-local": 9,
     "rv-isolation-exec": 9, "rv-judge": 9, "rv-mcp-custodian": 9,
     "rv-mcp-custodian-linux": 9, "rv-mcp-probe": 9, "rv-mcp-signal-probe": 9,
-    "rv-menu": 9, "rv-operator-ui": 9, "rv-pty-claim": 9, "rv-run-probe": 9,
+    "rv-menu": 9, "rv-microvm": 9, "rv-operator-ui": 9, "rv-pty-claim": 9, "rv-run-probe": 9,
     "rv-terminal-probe": 9, "rv-workspace-host": 9,
 }
 
@@ -289,7 +289,7 @@ ISOLATION_MODULES = ["RVIsolationCore", "RVSecrets", "RVIsolation"]
 # Third-party and UI frameworks that only some modules may import, so a core
 # module can't grow a UI, argument-parsing or terminal dependency by accident.
 EXTERNAL_HOMES = {
-    "ArgumentParser": {"RVCLI", "rv"},
+    "ArgumentParser": {"RVCLI", "rv", "rv-microvm"},
     "SwiftUI": {"RVGlanceUI", "RVOperatorUI", "rv-menu", "rv-operator-ui"},
     "AppKit": {"RVGlanceUI", "RVOperatorUI", "RVCLI", "rv-menu", "rv-operator-ui"},
     # The umbrella that re-exports AppKit.

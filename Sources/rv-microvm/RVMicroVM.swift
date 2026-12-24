@@ -1,9 +1,17 @@
 import ArgumentParser
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVBoxHost
 import RVMicroVMCore
 
+/// The command line rv starts on both hosts, so that one set of arguments
+/// fits both: on macOS `Packages/rv-microvm` compiles this file with
+/// Containerization behind it, on Linux the main package does with
+/// Firecracker (`LinuxAssets.swift`).
 @main
 struct RVMicroVM: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -12,9 +20,9 @@ struct RVMicroVM: AsyncParsableCommand {
         subcommands: [Prepare.self, Run.self, Status.self, Hold.self, Turn.self]
     )
 
+    /// Empty without a HOME, which `RootOption` refuses.
     static var defaultRoot: String {
-        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
-        return "\(home)/.config/rv/microvm"
+        ProcessInfo.processInfo.environment["HOME"].map { "\($0)/.config/rv/microvm" } ?? ""
     }
 }
 
@@ -31,7 +39,7 @@ struct RootOption: ParsableArguments {
 
 struct Prepare: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Download and cache the guest kernel, init filesystem, and optionally an image."
+        abstract: "Download and cache what the VM boots, and optionally an image."
     )
 
     @OptionGroup var root: RootOption
@@ -39,10 +47,12 @@ struct Prepare: AsyncParsableCommand {
     @Option(help: "OCI image to pull and unpack, e.g. alpine:3.20.")
     var image: String?
 
+    #if os(macOS)
     @Option(help: "rv-guest-relay to install (default: next to this executable).")
     var relayBinary: String?
+    #endif
 
-    @Option(help: "OCI image layout directory to load --image from instead of pulling it (a local build of rv's agent image).")
+    @Option(help: "Folder to take --image from instead of downloading it (a local build of rv's agent image): an OCI image layout on a Mac, what build-linux.sh wrote on Linux.")
     var load: String?
 
     func run() async throws {
@@ -55,11 +65,16 @@ struct Prepare: AsyncParsableCommand {
         }
         if load != nil, reference == nil { throw ValidationError("--load needs --image (the reference to store it under)") }
         if let load, !load.hasPrefix("/") { throw ValidationError("--load must be an absolute path") }
-        let relay = relayBinary.map { URL(fileURLWithPath: $0) } ?? siblingExecutable(MicroVMGuest.relayName)
+        let folder = load.map { URL(fileURLWithPath: $0, isDirectory: true) }
         let reporter = PrepareReporter(layout: root.layout)
         do {
+            #if os(macOS)
+            let relay = relayBinary.map { URL(fileURLWithPath: $0) } ?? siblingExecutable(MicroVMGuest.relayName)
             try await AssetPreparer(layout: root.layout, reporter: reporter).prepare(
-                image: reference, relayBinary: relay, layoutDirectory: load.map { URL(fileURLWithPath: $0, isDirectory: true) })
+                image: reference, relayBinary: relay, layoutDirectory: folder)
+            #else
+            try await LinuxAssets(layout: root.layout).prepare(image: reference, built: folder, reporter: reporter)
+            #endif
         } catch {
             // rv says the reason plainly from this line; the helper's own
             // words stay for `--verbose`.
@@ -88,7 +103,11 @@ struct Status: AsyncParsableCommand {
             case .success(let value): reference = value
             }
         }
+        #if os(macOS)
         let problems = await AssetStatus(layout: root.layout).problems(image: reference)
+        #else
+        let problems = LinuxAssets(layout: root.layout).problems(image: reference)
+        #endif
         guard problems.isEmpty else {
             problems.forEach { print("not ready: \($0)") }
             throw ExitCode(1)
@@ -182,8 +201,13 @@ struct Run: AsyncParsableCommand {
         if let box = options.box {
             throw ExitCode(await BoxRunClient(options: options, box: box, hostEnvironment: environment).run())
         }
+        #if os(macOS)
         let status = await MicroVMRunner(options: options, hostEnvironment: environment).run()
         throw ExitCode(status)
+        #else
+        report("on Linux it runs boxes only (--box-id)")
+        throw ExitCode(MicroVMExit.couldNotEstablish)
+        #endif
     }
 }
 
