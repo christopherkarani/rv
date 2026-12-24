@@ -75,6 +75,10 @@ struct FolderFlow {
             let states = worked.union(doubted)
             return states.isEmpty ? failed : states
         }
+
+        /// Where what follows `||` runs: `cd web && make || true` speaks of
+        /// `make`, `cd web || true` of the `cd`.
+        var otherwise: FolderStates { doubted.isEmpty ? failed : doubted }
     }
 
     /// The folders each program was reached in, by its place.
@@ -87,6 +91,7 @@ struct FolderFlow {
     private var branches = 0
     private var calls = 0
     private var loops = 0
+    private var groups = 0
     /// Where `return`, and where `break` and `continue`, leave from.
     private var returned = FolderStates()
     private var broken = FolderStates()
@@ -152,7 +157,7 @@ struct FolderFlow {
     private mutating func run(_ chain: Tree.Chain, from start: FolderStates) -> Outcome {
         var outcome = run(chain.first, from: start)
         for (connector, pipeline) in chain.rest {
-            let next = inBranch { $0.run(pipeline, from: connector == .or ? outcome.failed : outcome.worked) }
+            let next = inBranch { $0.run(pipeline, from: connector == .or ? outcome.otherwise : outcome.worked) }
             if connector == .or {
                 outcome = Outcome(worked: outcome.worked.union(next.worked), failed: next.failed, doubted: next.doubted)
             } else {
@@ -203,7 +208,7 @@ struct FolderFlow {
         case .command(let command):
             return run(command, from: start)
         case .group(let list):
-            return run(list, from: start)
+            return loops > 0 ? run(list, from: start) : group(list, from: start)
         case .subshell(let list):
             return runApart(list, from: start)
         case .function(let name, let member):
@@ -232,6 +237,20 @@ struct FolderFlow {
             }
             return .anyway(after)
         }
+    }
+
+    /// A loop over words the text gives is written out as a group of its
+    /// passes (`LiteralForLoops`): a `continue` there left its own pass, and
+    /// is read as leaving the group.
+    private mutating func group(_ list: Tree.List, from start: FolderStates) -> Outcome {
+        let outer = broken
+        broken = FolderStates()
+        groups += 1
+        var outcome = run(list, from: start)
+        groups -= 1
+        outcome.worked.formUnion(broken)
+        broken = outer
+        return outcome
     }
 
     private mutating func loop(
@@ -308,7 +327,8 @@ struct FolderFlow {
         case "return" where words.count <= 2 && calls > 0:
             returned.formUnion(start)
             return .never
-        case "break" where words.count <= 2 && loops > 0, "continue" where words.count <= 2 && loops > 0:
+        case "break" where words.count <= 2 && loops + groups > 0,
+            "continue" where words.count <= 2 && loops + groups > 0:
             broken.formUnion(start)
             return .never
         case "trap" where words.contains(where: ["ERR", "DEBUG", "RETURN"].contains):
@@ -343,19 +363,6 @@ struct FolderFlow {
         return after
     }
 
-    /// `words` without the redirects written before the command's name.
-    private func afterRedirects(_ words: [String]) -> [String] {
-        var rest = words[...]
-        while let first = rest.first, let sign = first.firstIndex(where: { $0.isNumber == false }),
-              "<>".contains(first[sign]) || first[sign...].hasPrefix("&>")
-        {
-            rest.removeFirst()
-            // The file is a word of its own, after a bare operator.
-            if first.allSatisfy({ $0.isNumber || "<>&|".contains($0) }), first.last?.isNumber == false { rest = rest.dropFirst() }
-        }
-        return Array(rest)
-    }
-
     private mutating func call(_ bodies: [Tree.Member], from start: FolderStates) -> Outcome {
         guard calls < Self.maxCalls, bodies.count <= Self.maxDefinitions else {
             return .anyway(start.map { DirectoryTracker(working: nil, home: $0.home) })
@@ -376,4 +383,17 @@ struct FolderFlow {
         (returned, broken, loops) = outer
         return outcome
     }
+}
+
+/// `words` without the redirects written before the command's name.
+func afterRedirects(_ words: [String]) -> [String] {
+    var rest = words[...]
+    while let first = rest.first, let sign = first.firstIndex(where: { $0.isNumber == false }),
+          "<>".contains(first[sign]) || first[sign...].hasPrefix("&>")
+    {
+        rest.removeFirst()
+        // The file is a word of its own, after a bare operator.
+        if first.allSatisfy({ $0.isNumber || "<>&|".contains($0) }), first.last?.isNumber == false { rest = rest.dropFirst() }
+    }
+    return Array(rest)
 }

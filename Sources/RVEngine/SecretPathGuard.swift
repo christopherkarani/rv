@@ -96,11 +96,18 @@ enum SecretPathGuard {
                 exempts: exempts
             )
         }
+        /// A segment, and one that ends in a group (`bash -c (cat .env)`, its
+        /// quotes gone in the view) without the parens that close it: they
+        /// are no part of its last word.
+        func scanSegment(_ segment: String, memo: inout EvaluationMemo) -> RuleMatch? {
+            if let hit = scan(segment, treatOverflowAsDenial: true, memo: &memo) { return hit }
+            guard segment.hasSuffix(")"), segment.contains(" (") else { return nil }
+            let open = String(segment.reversed().drop { $0 == ")" || $0 == " " }.reversed())
+            return scan(open, treatOverflowAsDenial: true, memo: &memo)
+        }
         if segments.count > 1 {
             for segment in segments {
-                if let hit = scan(segment, treatOverflowAsDenial: true, memo: &memo) {
-                    return hit
-                }
+                if let hit = scanSegment(segment, memo: &memo) { return hit }
             }
             // Whole-view fallback: every segment scan already ran to
             // completion (an overflow denies above), so an operand drop from
@@ -113,7 +120,9 @@ enum SecretPathGuard {
                 segments, in: blankingMetadataSegments(segments, in: view, includeMetadata: includeMetadata))
             return scan(joined, treatOverflowAsDenial: false, memo: &memo)
         }
-        return scan(view, treatOverflowAsDenial: true, memo: &memo)
+        if let hit = scan(view, treatOverflowAsDenial: true, memo: &memo) { return hit }
+        // `(cat .env)`: the view's last word is `.env)`, the segment's is not.
+        return segments.first.flatMap { scanSegment($0, memo: &memo) }
     }
 
     /// `view` with each segment that a metadata head (`ls`, `stat`, `du`,
@@ -304,12 +313,6 @@ enum SecretPathGuard {
             if plain.hasPrefix(">") { plain.removeFirst() }
         }
         while plain.hasPrefix("@") { plain.removeFirst() }
-        // `(cat .env)`: the word ends before the paren that closes the line's.
-        var open = plain.count { $0 == ")" } - plain.count { $0 == "(" }
-        while open > 0, plain.hasSuffix(")") {
-            plain.removeLast()
-            open -= 1
-        }
         add(plain)
         // `curl -F f=@.env`, `f=<.env`, httpie `f@.env`: the file follows an
         // `@` or `=<` inside the word, and runs to a `;` (curl's field

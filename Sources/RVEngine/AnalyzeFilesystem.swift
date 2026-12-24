@@ -224,7 +224,7 @@ private struct FolderProgram {
         let words = tokenizeFilesystemWords(segment)
         commands.append((whole, words))
         // A trap's code may move it.
-        moves = moves || words.first == "trap" || DirectoryTracker.moves(words)
+        moves = moves || words.first == "trap" || DirectoryTracker.moves(afterRedirects(words))
         return .program(commands.count - 1, words: words)
     }
 }

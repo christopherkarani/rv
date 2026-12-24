@@ -266,8 +266,8 @@ characters where it may run, such as a long JSON body given to `curl
   move or overwrite in every folder the shell may be in. Any
   command but a few (`echo`, `mkdir`, …) may fail, so after `make && cd web;`
   both folders count, and `rm -r ../dist` then stops. *Known limits:* a `cd`
-  that nothing on the line checks is taken to work, so `cd missing; rm -r x`
-  is checked in `missing` although the shell stays where it was; an alias that
+  is taken to work unless its own `||` or `if` says otherwise, so `cd missing;
+  rm -r x` is checked in `missing` although the shell stays where it was; an alias that
   moves the shell is not followed; and the search for secret files a command
   would print still uses the last `cd` written on the line.
 - **What a database client runs.** rv reads what a database client (`psql`,

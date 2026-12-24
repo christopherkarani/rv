@@ -699,4 +699,5 @@
 "[ -d web ] && cd web; mkdir -p dist"
 "for d in web frontend; do (cd \"$d\" && ls); done; touch notes.md"
 "ls src | while read -r f; do echo \"$f\"; done; touch notes.md"
+"for p in web src; do cd $p || continue; rm -r dist; cd ..; done"
 "if ! cd web; then echo missing; exit 1; fi; touch notes.md"

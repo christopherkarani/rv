@@ -42,6 +42,9 @@ struct FolderFlowDoorTests {
         "if a; then f() { cd ~; }; else f() { cd src; }; fi; f; rm -r Documents",
         "f() { cd ~; }; trap f DEBUG; rm -r Documents",
         "f() { cd ~; }; mapfile -C f -c 1 a < list; rm -r Documents",
+        "for p in a b; do cd $p || continue; cd ..; cd ..; rm -r dist; done",
+        "for p in a b; do cd ~ && continue; done; rm -r Documents",
+        ">/dev/null cd ~; rm -r Documents",
         "coproc cd src/utils; rm -r ../../other",
     ]
 
@@ -63,7 +66,14 @@ struct FolderFlowDoorTests {
         "mkdir -p build && cd build; rm -r ../dist",
         "f() { cd src || return 1; ls; }; f; rm -r old",
         "trap 'cd /; ls' EXIT; rm -r dist",
+        // A loop over literal words, written out.
+        "{ cd packages/a || continue ; rm -r dist ; cd ../.. ; cd packages/b || continue ; rm -r dist ; cd ../.. ; }",
         "(cat README.md)",
+        "(ls -la .env)",
+        "(test -f .env)",
+        "(cd web && find . -name .env)",
+        "cd web && npm test || true; cd ..; rm -f out.log",
+        "cd web && test -f a && echo yes || echo no; rm -f ../a.txt",
     ]
 
     @Test(arguments: runs)
