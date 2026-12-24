@@ -49,6 +49,12 @@ enum BoxStartFailure {
         "the workspace host was refused",
     ]
 
+    /// The host stopped a start whose processes it could not own as one
+    /// group (`IsolationApplyError.lifetimeBoundaryFailed`).
+    static let groupNotOwned = BoxRefusal(
+        why: "The box helper couldn't take charge of the agent's processes, so rv stopped this start before the agent ran.",
+        fix: "run rv box again; if it repeats: rv doctor")
+
     static func mayBeTrust(_ message: String) -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         return trustSensitivePrefixes.contains { trimmed.hasPrefix($0) }
@@ -133,6 +139,15 @@ enum BoxStartFailure {
             why: "The box helper did not understand this start.", fix: doctor)),
         Entry(prefix: "invalid workspace request", refusal: BoxRefusal(
             why: "The box helper did not understand this start.", fix: doctor)),
+        // The host could not hold the agent's processes as one group it
+        // owns, so it stopped the start before the agent ran (24 Dec 2026,
+        // ~/CodingProjects/rv: rv opencode on a busy Mac; rv claude a
+        // minute later started). Nothing is wrong with the install, so
+        // the fix is a fresh start, not `rv doctor`.
+        Entry(prefix: "invalid workspace request: apply(the process group could not be owned)",
+              refusal: groupNotOwned),
+        Entry(prefix: "invalid workspace request: apply(RVIsolation.IsolationApplyError.lifetimeBoundaryFailed)",
+              refusal: groupNotOwned),
         Entry(prefix: "command exceeds the workspace control limit", refusal: BoxRefusal(
             why: "That command line is too long for a box.", fix: "shorten it, or put it in a script: rv box -- ./script.sh",
             exitCode: 64)),
