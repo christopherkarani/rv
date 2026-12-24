@@ -6,7 +6,7 @@
 //! name, and a link on the way ends the step.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::os::fd::{AsFd as _, BorrowedFd};
 use std::path::{Component, Path, PathBuf};
@@ -88,7 +88,6 @@ pub(crate) struct Putter<'a> {
     /// Where the first name of a file with several names is.
     names: HashMap<(u64, u64), PathBuf>,
     pub(crate) done: PutBack,
-    temporary: u32,
 }
 
 impl<'a> Putter<'a> {
@@ -122,7 +121,6 @@ impl<'a> Putter<'a> {
             notes: HashMap::new(),
             names: HashMap::new(),
             done: PutBack::default(),
-            temporary: 0,
         })
     }
 
@@ -570,14 +568,16 @@ impl<'a> Putter<'a> {
         path: &Path,
         make: impl FnOnce(BorrowedFd<'_>, &OsStr) -> std::result::Result<(), Errno>,
     ) -> std::result::Result<(), Errno> {
-        self.temporary += 1;
-        let new = OsString::from(format!(".rv-undo-{}-{}", std::process::id(), self.temporary));
+        // Always the same name, and one undo at a time: what a killed one left
+        // behind goes when the next one comes to the same file.
+        let new = OsStr::new(".rv-undo-new");
         let (folder, name) = self.place(path)?;
+        let _ = rustix::fs::unlinkat(folder, new, AtFlags::empty());
         let moved =
-            make(folder, &new).and_then(|()| rustix::fs::renameat(folder, &new, folder, name));
+            make(folder, new).and_then(|()| rustix::fs::renameat(folder, new, folder, name));
         // After a move this finds nothing, except when both were names of one
         // file; then it is one name too many.
-        let _ = rustix::fs::unlinkat(folder, &new, AtFlags::empty());
+        let _ = rustix::fs::unlinkat(folder, new, AtFlags::empty());
         moved
     }
 

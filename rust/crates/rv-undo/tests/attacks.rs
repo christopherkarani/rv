@@ -277,6 +277,46 @@ fn a_process_killed_while_it_keeps_offers_nothing() {
 }
 
 #[test]
+fn an_undo_that_was_killed_is_finished_by_the_next() {
+    let world = World::empty();
+    for number in 0..10_000 {
+        world.write(format!("many/{}/{number}", number % 30), vec![b'x'; 100]);
+    }
+    let before = world.tree();
+    let copy = world.does("rm -r many").unwrap();
+    let me = std::env::current_exe().unwrap();
+    for wait in [1, 10, 20, 30] {
+        let mut child = Command::new(&me)
+            .args(["--ignored", "--exact", "undoes_in_another_process"])
+            .env("RV_TEST_HOME", &world.home)
+            .env("RV_TEST_ID", &copy.id)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while !world.exists("many") && start.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_micros(300));
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    assert!(world.tree() != before, "no undo was killed in time");
+    let back = world.undo(&copy);
+    assert_eq!(back.left, Vec::<String>::new());
+    common::same(&world.tree(), &before, "undone after four that were killed");
+}
+
+#[test]
+#[ignore = "run by an_undo_that_was_killed_is_finished_by_the_next"]
+fn undoes_in_another_process() {
+    let Some(home) = std::env::var_os("RV_TEST_HOME") else { return };
+    let keeper = rv_undo::Keeper::at(Path::new(&home).join(".rv2/undo"));
+    keeper.put_back(&std::env::var("RV_TEST_ID").unwrap()).unwrap();
+}
+
+#[test]
 #[ignore = "run by a_process_killed_while_it_keeps_offers_nothing"]
 fn keeps_in_another_process() {
     let Some(home) = std::env::var_os("RV_TEST_HOME") else { return };
