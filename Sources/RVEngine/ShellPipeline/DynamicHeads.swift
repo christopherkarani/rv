@@ -123,12 +123,12 @@ extension ShellPipeline {
         guard mayHold else { return nil }
         let parse = ShellSyntax.parse(command)
         let utf8 = Array(command.utf8)
-        let simples = parse.script.simpleCommands.map(behindLaunchers)
-        let written = parse.unresolved.filter { $0.site == .dynamicHead }.map(\.span.utf8)
+        let written = parse.script.simpleCommands
+        let simples = written.map(behindLaunchers)
         // `uv run $X`: `$X` is the head, as in `$X` alone.
-        let launched = simples.compactMap(\.head).filter { $0.isDynamic && $0.dynamicPathBasename == nil }
-            .map(\.span.utf8).filter { written.contains($0) == false }
-        let sites = written + launched
+        let launched = zip(written, simples).filter { $0.words.count > $1.words.count }.compactMap(\.1.head)
+            .filter { $0.isDynamic && $0.dynamicPathBasename == nil }
+        let sites = parse.unresolved.filter { $0.site == .dynamicHead }.map(\.span.utf8) + launched.map(\.span.utf8)
         // Only the first command at the top of the line runs before
         // anything else on it: not one in a function or loop body.
         var first: Range<Int>?

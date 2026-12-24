@@ -362,13 +362,12 @@ enum LeanStops {
     /// (`git -c remote.origin.push=+…`, `--config-env`, `GIT_CONFIG_*`).
     static func isPlainPush(_ command: String) -> Bool {
         if command.contains("GIT_CONFIG") { return false }
-        // What a launcher starts: `flock f -c 'git push origin x'`.
+        // What a launcher starts, so its own `-c` is not taken for git's
+        // (`nix develop -c git push`, `flock f -c 'git push origin x'`).
         let tokens = ShellPipeline.tokenize(startedAlone(command))
         let words = tokens.map(\.lexeme)
         guard let push = words.firstIndex(of: "push") else { return false }
-        // A launcher's own `-c` is not git's (`nix develop -c git push`).
-        let options = words[(words[..<push].lastIndex(of: "git") ?? 0)..<push]
-        if options.contains(where: { $0.hasPrefix("-c") || $0.hasPrefix("--config-env") }) { return false }
+        if words[..<push].contains(where: { $0.hasPrefix("-c") || $0.hasPrefix("--config-env") }) { return false }
         var expectsValue = false
         var redirectTarget = false
         for index in tokens.indices where index > push {
