@@ -194,20 +194,24 @@ struct DecisionRedactionTests {
         let chunk = "curl -u bob:hunter2 -H 'X-Api-Key: abc' https://x.example/a?b=c && mysql -phunter2 shop; "
         let command = String(repeating: chunk, count: 8 * 1024 / chunk.utf8.count + 1)
         #expect(command.utf8.count >= 8 * 1024)
-        let clock = ContinuousClock()
-        var shown = ""
-        var quickest = Duration.seconds(10)
-        for _ in 0..<10 {
-            quickest = min(quickest, clock.measure { shown = DecisionRedaction.command(command, home: home) })
-        }
+        let before = threadCPUTime()
+        let shown = DecisionRedaction.command(command, home: home)
+        let spent = threadCPUTime() - before
         #expect(shown.contains("hunter2") == false)
         #expect(shown.hasSuffix("…"))
         #expect(shown.utf8.count <= DecisionRedaction.maxCommandBytes + "…".utf8.count)
-        // The quickest of ten runs, so a busy CI box timing one late run
-        // doesn't count: one redaction stays far inside the 750 ms budget
-        // even in a debug build.
-        #expect(quickest < .milliseconds(100), "\(quickest) at best")
+        // This thread's CPU time, not the clock on the wall: a busy CI box
+        // that parks the thread doesn't count. One redaction stays far
+        // inside the 750 ms budget even in a debug build.
+        #expect(spent < .milliseconds(100), "\(spent) of CPU")
     }
+}
+
+/// CPU time this thread has used so far.
+private func threadCPUTime() -> Duration {
+    var now = timespec()
+    _ = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now)
+    return .seconds(Int64(now.tv_sec)) + .nanoseconds(Int64(now.tv_nsec))
 }
 
 @Suite("Decision ids")

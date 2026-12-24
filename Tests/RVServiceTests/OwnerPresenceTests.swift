@@ -14,6 +14,7 @@ import RVHistory
 import RVIPC
 @testable import RVIsolation
 import RVPolicy
+import RVTestLaws
 @testable import RVService
 
 /// rvd's owner-presence check for owner actions (packs, safety, allowlist,
@@ -543,7 +544,9 @@ struct OwnerPresenceTests {
             return checker
         }()
         let checks = ProcessInfo.processInfo.activeProcessorCount * 3
-        let running = Task {
+        // Off the pool: a full run can keep these tasks off it past the 60
+        // seconds below, and then no helper has started.
+        let running = Task(executorPreference: DedicatedTaskExecutor(label: "rv.test.chkpwd")) {
             await withTaskGroup(of: Bool?.self) { group in
                 for _ in 0..<checks {
                     group.addTask { await checker.check("rv-test-password") }

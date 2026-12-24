@@ -12,9 +12,10 @@ private func lines(_ text: String) -> [String] {
     text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
 }
 
-/// `[12ms]` and the like vary run to run.
+/// `[12ms]` and the like vary run to run, and only slow work shows one: drop
+/// it with the spaces that line the times up.
 private func untimed(_ text: String) -> String {
-    text.replacingOccurrences(of: #" \[[0-9.]+(ms|s)\]"#, with: "", options: .regularExpression)
+    text.replacingOccurrences(of: #" +\[([0-9]+m [0-9]+s|[0-9.]+(ms|s))\]"#, with: "", options: .regularExpression)
 }
 
 @Test func setup_pretty_freshInstall_noAgents_saysReadyAndOneNextStep() throws {
