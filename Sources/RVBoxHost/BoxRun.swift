@@ -1,8 +1,21 @@
-import ContainerizationOS
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVMicroVMCore
 import Synchronization
+
+#if !canImport(Darwin)
+/// glibc 2.34's, declared only under `_GNU_SOURCE`: Ubuntu 22.04's Glibc
+/// module (where Linux releases are built) does not export it.
+@_silgen_name("posix_spawn_file_actions_addclosefrom_np")
+private func systemSpawnAddCloseFrom(_ actions: UnsafeMutablePointer<posix_spawn_file_actions_t>, _ from: Int32) -> Int32
+
+/// `POSIX_SPAWN_SETSID` of glibc's <spawn.h>, under `_GNU_SOURCE` too.
+private let spawnSetSID: Int16 = 0x80
+#endif
 
 /// `rv-microvm run --box-id <id> --box-agent <name>`: one agent session in
 /// the project's warm VM (plan pieces 1.5, 1.6).
@@ -16,10 +29,16 @@ import Synchronization
 /// which forwards signals to its whole group.
 ///
 /// Exit status is the guest's; 125 when nothing ran; 0 after a detach.
-struct BoxRunClient {
+package struct BoxRunClient {
     let options: RunOptions
     let box: BoxRunRequest
     let hostEnvironment: [String: String]
+
+    package init(options: RunOptions, box: BoxRunRequest, hostEnvironment: [String: String]) {
+        self.options = options
+        self.box = box
+        self.hostEnvironment = hostEnvironment
+    }
 
     /// How long a start keeps trying to reach its project's holder. The
     /// host waits 45 s for the handshake; a Mac busy with a build can take
@@ -30,7 +49,7 @@ struct BoxRunClient {
     /// new one will listen once it is gone.
     private static let restartSeconds: Double = 2
 
-    func run() async -> Int32 {
+    package func run() async -> Int32 {
         signal(SIGPIPE, SIG_IGN)
         // The holder copies the staged home before the guest command
         // starts; after the run it is only a leftover.
@@ -68,8 +87,11 @@ struct BoxRunClient {
         }
         if terminal { session.sendSize() }
 
-        let signals = AsyncSignalHandler.create(notify: [SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGWINCH])
-        let stream = signals.signals
+        guard let stream = HostSignals.stream([SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGWINCH]) else {
+            report("cannot listen for signals: \(String(cString: strerror(errno)))")
+            close(fd)
+            return MicroVMExit.couldNotEstablish
+        }
         let forwarder = Task {
             for await number in stream { session.handle(signal: number) }
         }
@@ -152,8 +174,13 @@ struct BoxRunClient {
         _ = fcntl(readEnd, F_SETFD, FD_CLOEXEC)
         defer { close(readEnd) }
 
+        #if canImport(Darwin)
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
+        #else
+        var actions = posix_spawn_file_actions_t()
+        var attributes = posix_spawnattr_t()
+        #endif
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawnattr_init(&attributes)
@@ -169,9 +196,17 @@ struct BoxRunClient {
         sigemptyset(&mask)
         posix_spawnattr_setsigdefault(&attributes, &defaults)
         posix_spawnattr_setsigmask(&attributes, &mask)
+        #if canImport(Darwin)
         posix_spawnattr_setflags(
             &attributes,
             Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        #else
+        posix_spawnattr_setflags(&attributes, spawnSetSID | Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        guard systemSpawnAddCloseFrom(&actions, 4) == 0 else {
+            close(writeEnd)
+            return .failure(SetupError("cannot keep this run's descriptors out of the box holder"))
+        }
+        #endif
 
         let arguments = [
             executable, "hold",
@@ -266,7 +301,7 @@ final class BoxClientSession: Sendable {
 
     func sendSize() {
         var size = winsize()
-        guard ioctl(STDIN_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 0, size.ws_row > 0 else { return }
+        guard ioctl(STDIN_FILENO, UInt(TIOCGWINSZ), &size) == 0, size.ws_col > 0, size.ws_row > 0 else { return }
         send(.resize(columns: size.ws_col, rows: size.ws_row))
     }
 
@@ -281,7 +316,7 @@ final class BoxClientSession: Sendable {
             // launch: the holder sees the connection end and starts nothing.
             report("interrupted by signal \(number) before the guest command started")
             finished.signal(MicroVMExit.couldNotEstablish)
-            _ = Darwin.shutdown(fd, SHUT_RDWR)
+            HostSocket.shutDown(fd)
             return
         }
         send(.signal(number))
@@ -294,7 +329,7 @@ final class BoxClientSession: Sendable {
         writer.withLock { closed in
             if !closed {
                 closed = true
-                _ = Darwin.close(fd)
+                HostSocket.close(fd)
             }
         }
         return status
@@ -457,37 +492,6 @@ final class BoxClientSession: Sendable {
                 send(.detach)
                 return
             }
-        }
-    }
-}
-
-/// An exit status set once.
-final class OneShotStatus: Sendable {
-    private struct State {
-        var value: Int32?
-        var waiters: [CheckedContinuation<Int32, Never>] = []
-    }
-
-    private let state = Mutex(State())
-
-    func signal(_ value: Int32) {
-        let waiters = state.withLock { state -> [CheckedContinuation<Int32, Never>] in
-            guard state.value == nil else { return [] }
-            state.value = value
-            defer { state.waiters = [] }
-            return state.waiters
-        }
-        waiters.forEach { $0.resume(returning: value) }
-    }
-
-    func wait() async -> Int32 {
-        await withCheckedContinuation { continuation in
-            let ready = state.withLock { state -> Int32? in
-                if let value = state.value { return value }
-                state.waiters.append(continuation)
-                return nil
-            }
-            if let ready { continuation.resume(returning: ready) }
         }
     }
 }

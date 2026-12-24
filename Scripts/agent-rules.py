@@ -268,6 +268,9 @@ MODULE_LAYERS = {
     "RVService": 5, "RVMCPCustodianCore": 5, "RVOperatorUI": 5,
     # 6 — the CLI.
     "RVCLI": 6,
+    # 2 — the box VM's holder. It imports only RVMicroVMCore, whose sources
+    # are in Packages/rv-microvm: that package compiles both on macOS.
+    "RVBoxHost": 2,
     # 9 — executables: may import any library; nothing imports them.
     "rv": 9, "rvd": 9, "rv-c": 9, "rv-guest-init": 9, "rv-guest-relay": 9,
     "rv-hook-local": 9,

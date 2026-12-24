@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVMicroVMCore
 import Synchronization
@@ -6,7 +10,7 @@ import Synchronization
 /// Host half of the loopback relays: one unix listener per relayed port,
 /// each accepted connection bridged to host `127.0.0.1:<port>`.
 /// Containerization connects to these sockets for every guest connection.
-final class HostRelay: Sendable {
+package final class HostRelay: Sendable {
     private let listeners: [Int32]
     private let paths: [String]
     private let stopped = Atomic<Bool>(false)
@@ -27,7 +31,7 @@ final class HostRelay: Sendable {
     }
 
     /// Binds every listener before returning. On failure nothing is left bound.
-    static func start(_ plan: RelayPlan, activity: BoxActivity? = nil) -> Result<HostRelay, RelayError> {
+    package static func start(_ plan: RelayPlan, activity: BoxActivity? = nil) -> Result<HostRelay, RelayError> {
         var listeners: [Int32] = []
         var paths: [String] = []
         for entry in plan.entries {
@@ -49,14 +53,14 @@ final class HostRelay: Sendable {
         return .success(relay)
     }
 
-    func stop() {
+    package func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         listenerStop.fire()
         paths.forEach { unlink($0) }
     }
 
     /// Opens the relays of `ports` and shuts every other one.
-    func setOpen(ports: Set<Int>) { openPorts.withLock { $0 = ports } }
+    package func setOpen(ports: Set<Int>) { openPorts.withLock { $0 = ports } }
 
     private func acceptLoop(listener: Int32, port: Int) {
         defer { close(listener) }
@@ -86,27 +90,13 @@ final class HostRelay: Sendable {
     }
 
     static func bindListener(path: String) -> Result<Int32, RelayError> {
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let fd = HostSocket.make(AF_UNIX)
         guard fd >= 0 else { return .failure(.socket(errno)) }
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        let capacity = MemoryLayout.size(ofValue: address.sun_path)
-        guard path.utf8.count < capacity else {
+        guard let address = HostSocket.unixAddress(path) else {
             close(fd)
             return .failure(.pathTooLong(path))
         }
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path.utf8)
-            raw[path.utf8.count] = 0
-        }
-        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 64) == 0 else {
+        guard HostSocket.bind(fd, to: address), chmod(path, 0o600) == 0, listen(fd, 64) == 0 else {
             let code = errno
             close(fd)
             unlink(path)
@@ -122,10 +112,10 @@ final class HostRelay: Sendable {
 /// of its path, and the request goes to rv's gateway on `gatewayPort`; the
 /// rest is copied both ways. A head that does not arrive, or that the
 /// rewrite refuses, never reaches the gateway.
-final class GitHubAPIRelay: Sendable {
+package final class GitHubAPIRelay: Sendable {
     private let listener: Int32
     private let path: String
-    let gatewayPort: Int
+    package let gatewayPort: Int
     private let stopped = Atomic<Bool>(false)
     private let listenerStop = ListenerStop()
     private let budget = BridgeBudget(limit: 32)
@@ -140,7 +130,7 @@ final class GitHubAPIRelay: Sendable {
         self.gatewayPort = gatewayPort
     }
 
-    static func start(hostSocket: String, gatewayPort: Int) -> Result<GitHubAPIRelay, RelayError> {
+    package static func start(hostSocket: String, gatewayPort: Int) -> Result<GitHubAPIRelay, RelayError> {
         switch HostRelay.bindListener(path: hostSocket) {
         case .failure(let error):
             return .failure(error)
@@ -151,13 +141,13 @@ final class GitHubAPIRelay: Sendable {
         }
     }
 
-    func stop() {
+    package func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         listenerStop.fire()
         unlink(path)
     }
 
-    func setOpen(_ value: Bool) { open.store(value, ordering: .releasing) }
+    package func setOpen(_ value: Bool) { open.store(value, ordering: .releasing) }
 
     private func acceptLoop() {
         defer { close(listener) }
@@ -219,12 +209,12 @@ final class GitHubAPIRelay: Sendable {
     }
 }
 
-enum RelayError: Error, CustomStringConvertible {
+package enum RelayError: Error, CustomStringConvertible {
     case socket(Int32)
     case pathTooLong(String)
     case bind(String, Int32)
 
-    var description: String {
+    package var description: String {
         switch self {
         case .socket(let code): "cannot create relay socket: \(String(cString: strerror(code)))"
         case .pathTooLong(let path): "relay socket path is too long: \(path)"
@@ -237,7 +227,7 @@ enum RelayError: Error, CustomStringConvertible {
 /// host unix socket Containerization relays out of the guest (`.outOf`),
 /// where the guest relay's `pub:` pair connects to guest 127.0.0.1:<port>.
 /// Loopback only: nothing off the Mac reaches the box.
-final class PublishRelay: Sendable {
+package final class PublishRelay: Sendable {
     private let listeners: [Int32]
     private let stopped = Atomic<Bool>(false)
     private let listenerStop = ListenerStop()
@@ -253,7 +243,7 @@ final class PublishRelay: Sendable {
     /// `ports` pairs each Mac port with its host unix socket. A port the
     /// Mac already uses is skipped and named in `busy`, never fatal: the
     /// box still starts and the agent's server is reachable from inside.
-    static func start(
+    package static func start(
         _ ports: [(port: Int, hostSocket: String)], activity: BoxActivity? = nil
     ) -> (relay: PublishRelay, busy: [Int]) {
         var listeners: [Int32] = []
@@ -274,7 +264,7 @@ final class PublishRelay: Sendable {
         return (relay, busy)
     }
 
-    func stop() {
+    package func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         listenerStop.fire()
     }
@@ -309,22 +299,11 @@ final class PublishRelay: Sendable {
     /// first.
     static func bindLoopback(port: Int) -> Int32? {
         guard isServedOnLoopback(port: port) == false else { return nil }
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        let fd = HostSocket.make(AF_INET)
         guard fd >= 0 else { return nil }
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var one: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = in_port_t(UInt16(port).bigEndian)
-        address.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard bound == 0, listen(fd, 64) == 0 else {
+        guard HostSocket.bind(fd, to: HostSocket.loopbackAddress(port: port)), listen(fd, 64) == 0 else {
             close(fd)
             return nil
         }
@@ -337,24 +316,13 @@ extension PublishRelay {
     /// included). Fails closed: no answer within 200 ms, or an error other
     /// than a refusal, counts as served.
     static func isServedOnLoopback(port: Int) -> Bool {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        let fd = HostSocket.make(AF_INET)
         guard fd >= 0 else { return true }
-        defer { Darwin.close(fd) }
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        defer { close(fd) }
         SocketBridge.suppressSigpipe(fd)
         let flags = fcntl(fd, F_GETFL, 0)
         guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return true }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = in_port_t(UInt16(port).bigEndian)
-        address.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
-        let connected = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        if connected == 0 { return true }
+        if HostSocket.connect(fd, to: HostSocket.loopbackAddress(port: port)) { return true }
         if errno == ECONNREFUSED { return false }
         guard errno == EINPROGRESS else { return true }
         var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
@@ -368,27 +336,9 @@ extension PublishRelay {
 
 /// Connects to a host unix socket, nil when nobody listens.
 func connectUnix(path: String) -> Int32? {
-    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    let fd = HostSocket.make(AF_UNIX)
     guard fd >= 0 else { return nil }
-    _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-    var address = sockaddr_un()
-    address.sun_family = sa_family_t(AF_UNIX)
-    let capacity = MemoryLayout.size(ofValue: address.sun_path)
-    guard path.utf8.count < capacity else {
-        close(fd)
-        return nil
-    }
-    withUnsafeMutableBytes(of: &address.sun_path) { raw in
-        raw.copyBytes(from: path.utf8)
-        raw[path.utf8.count] = 0
-    }
-    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-    let connected = withUnsafePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-        }
-    }
-    guard connected == 0 else {
+    guard let address = HostSocket.unixAddress(path), HostSocket.connect(fd, to: address) else {
         close(fd)
         return nil
     }

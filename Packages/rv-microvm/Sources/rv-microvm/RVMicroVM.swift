@@ -1,6 +1,7 @@
 import ArgumentParser
 import Darwin
 import Foundation
+import RVBoxHost
 import RVMicroVMCore
 
 @main
@@ -232,7 +233,7 @@ struct Hold: AsyncParsableCommand {
         let hold = BoxHoldOptions(
             layout: options.layout, image: options.image, project: box.project, id: box.id, cpus: options.cpus,
             memoryMiB: options.memoryMiB, addons: options.addons)
-        throw ExitCode(await BoxHolderMain(options: hold, readyDescriptor: readyFd).run())
+        throw ExitCode(await BoxHolderMain(options: hold, readyDescriptor: readyFd, boot: BoxMachine.start).run())
     }
 }
 

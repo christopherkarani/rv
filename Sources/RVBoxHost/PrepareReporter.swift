@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVMicroVMCore
 import Synchronization
@@ -8,7 +12,7 @@ import Synchronization
 /// `<root>/.prepare-progress`, so a second rv that waits on the lock shows
 /// the same bytes instead of nothing. Byte counts are throttled to five
 /// lines a second.
-final class PrepareReporter: Sendable {
+package final class PrepareReporter: Sendable {
     private struct State {
         var asset: MicroVMPrepareAsset = .image
         var done: Int64 = 0
@@ -22,13 +26,13 @@ final class PrepareReporter: Sendable {
     private let emits: Bool
     private let progressFile: URL
 
-    init(layout: MicroVMLayout, environment: [String: String] = ProcessInfo.processInfo.environment) {
+    package init(layout: MicroVMLayout, environment: [String: String] = ProcessInfo.processInfo.environment) {
         emits = environment[MicroVMPrepareEvent.environmentKey] == "1"
         progressFile = layout.root.appendingPathComponent(".prepare-progress")
     }
 
     /// Starts counting `asset`: `done` bytes already here of `total`.
-    func begin(_ asset: MicroVMPrepareAsset, done: Int64, total: Int64) {
+    package func begin(_ asset: MicroVMPrepareAsset, done: Int64, total: Int64) {
         state.withLock { state in
             state.asset = asset
             state.done = done
@@ -39,7 +43,7 @@ final class PrepareReporter: Sendable {
     }
 
     /// `count` more bytes arrived.
-    func add(_ count: Int64) {
+    package func add(_ count: Int64) {
         let event: MicroVMPrepareEvent? = state.withLock { state in
             state.done += count
             if state.total > 0, state.done > state.total { state.total = state.done }
@@ -52,7 +56,7 @@ final class PrepareReporter: Sendable {
     }
 
     /// The image has `total` layers, `done` of them already here.
-    func layers(done: Int, total: Int) {
+    package func layers(done: Int, total: Int) {
         state.withLock { state in
             state.layersDone = done
             state.layers = total
@@ -61,7 +65,7 @@ final class PrepareReporter: Sendable {
     }
 
     /// One more layer arrived whole.
-    func layerDone() {
+    package func layerDone() {
         let event: MicroVMPrepareEvent? = state.withLock { state in
             guard state.layers > 0 else { return nil }
             state.layersDone = min(state.layers, state.layersDone + 1)
@@ -71,12 +75,12 @@ final class PrepareReporter: Sendable {
     }
 
     /// The size grew (a download whose size is learnt as it goes).
-    func addTotal(_ count: Int64) {
+    package func addTotal(_ count: Int64) {
         state.withLock { $0.total += count }
     }
 
     /// A download is going to be tried again from where it stopped.
-    func retrying(attempt: Int, limit: Int, droppedBytes: Int64 = 0) {
+    package func retrying(attempt: Int, limit: Int, droppedBytes: Int64 = 0) {
         let event: MicroVMPrepareEvent = state.withLock { state in
             state.done = max(0, state.done - droppedBytes)
             return .retrying(state.asset, attempt: attempt, limit: limit, done: state.done, total: state.total)
@@ -85,22 +89,22 @@ final class PrepareReporter: Sendable {
     }
 
     /// Bytes that were counted but are thrown away (a restart from zero).
-    func drop(_ count: Int64) {
+    package func drop(_ count: Int64) {
         state.withLock { $0.done = max(0, $0.done - count) }
     }
 
-    func unpacking(_ asset: MicroVMPrepareAsset) { send(.unpacking(asset)) }
+    package func unpacking(_ asset: MicroVMPrepareAsset) { send(.unpacking(asset)) }
     /// Said only on this rv's own stderr: the shared line stays the other one's.
-    func waiting() { emit(MicroVMPrepareEvent.waiting.line) }
-    func ready() { send(.ready) }
+    package func waiting() { emit(MicroVMPrepareEvent.waiting.line) }
+    package func ready() { send(.ready) }
 
-    func failed(_ why: MicroVMPrepareFailure) {
+    package func failed(_ why: MicroVMPrepareFailure) {
         let event: MicroVMPrepareEvent = state.withLock { .failed(why, done: $0.done, total: $0.total) }
         send(event)
     }
 
     /// The other rv's newest line, passed on while this one waits.
-    func relayOther() {
+    package func relayOther() {
         guard let text = try? String(contentsOf: progressFile, encoding: .utf8),
             let event = MicroVMPrepareEvent(line: text)
         else { return }
@@ -111,7 +115,7 @@ final class PrepareReporter: Sendable {
     }
 
     /// Clears the shared line once this prepare is over.
-    func finish() {
+    package func finish() {
         try? FileManager.default.removeItem(at: progressFile)
     }
 
@@ -132,7 +136,7 @@ final class PrepareReporter: Sendable {
 }
 
 /// The plain reason a prepare stopped, for `MicroVMPrepareEvent.failed`.
-func prepareFailure(_ error: any Error) -> MicroVMPrepareFailure {
+package func prepareFailure(_ error: any Error) -> MicroVMPrepareFailure {
     if let failure = error as? DownloadFailure { return failure.kind }
     let ns = error as NSError
     if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENOSPC) || ns.code == Int(EDQUOT) { return .disk }
@@ -148,8 +152,8 @@ func prepareFailure(_ error: any Error) -> MicroVMPrepareFailure {
 /// Whether `error` is a dropped or failed connection, which a retry may
 /// get past: URLSession's errors and the NIO/AsyncHTTPClient errors the
 /// registry client throws (an HTTP/2 stream closed, a reset, a timeout).
-func isNetworkError(_ error: any Error) -> Bool {
-    if error is DownloadFailure { return (error as! DownloadFailure).kind == .network }
+package func isNetworkError(_ error: any Error) -> Bool {
+    if let failure = error as? DownloadFailure { return failure.kind == .network }
     let ns = error as NSError
     if ns.domain == NSURLErrorDomain { return ns.code != NSURLErrorCancelled }
     if ns.domain == NSPOSIXErrorDomain {

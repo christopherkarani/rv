@@ -5,6 +5,7 @@ import ContainerizationOCI
 import CryptoKit
 import Darwin
 import Foundation
+import RVBoxHost
 import RVMicroVMCore
 
 struct AssetError: Error, CustomStringConvertible {

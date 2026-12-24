@@ -181,6 +181,9 @@ check_value_types() {
   #            an AnyObject protocol, as SecretPlaceholderGroup is.
   #   rv-mcp-probe GatewaySink — the secrets gateway's `SecretResponseSink`
   #            is an `AnyObject` protocol, so the probe's sink is a class.
+  #   RVBoxHost — the box VM's holder: every class is one live thing (a
+  #            connection, a relay's listeners, a guest process), as in
+  #            RVIsolation.
   #   RVDomain/SharedState.swift Locked and OneShot — the two shared-state
   #            primitives (a Mutex, and a Mutex plus a semaphore) that
   #            escaping callbacks and worker threads share by reference;
@@ -196,6 +199,7 @@ check_value_types() {
   local pat='^\s*(@[A-Za-z][A-Za-z0-9_ ]*\s)?(public |package |internal |private |fileprivate |open |final )*(class|actor) '
   local matches
   matches=$(grep -rnE "$pat" "$SOURCES" --include='*.swift' \
+    | grep -v 'Sources/RVBoxHost/' \
     | grep -v 'Sources/RVService/' | grep -v 'Sources/RVXPC/' | grep -v 'Sources/RVPolicy/' | grep -v 'Sources/RVAnalytics/' \
     | grep -vE 'Sources/(RVIsolation[A-Za-z]*|RVSecrets)/' | grep -v 'Sources/RVWorkspaceTUI/' | grep -v 'Sources/RVLaya/' \
     | grep -v 'Sources/RVOperatorUI/' | grep -v 'Sources/RVGlanceUI/' | grep -v 'Sources/RVMCPCustodianCore/' | grep -v 'Sources/RVJudgePool/' \

@@ -494,7 +494,28 @@ let linuxCustodianTargets: [Target] = [
 let linuxCustodianProducts: [Product] = [
     .executable(name: "rv-mcp-custodian", targets: ["rv-mcp-custodian"])
 ]
+// The box VM's holder. On macOS Packages/rv-microvm compiles the same
+// sources with Containerization behind them; that package needs macOS, so
+// on Linux they build here, and Firecracker will stand behind them.
+let boxHostTargets: [Target] = [
+    .target(
+        name: "RVMicroVMCore",
+        path: "Packages/rv-microvm/Sources/RVMicroVMCore",
+        exclude: [
+            "MacVMChannel.swift", "MacVMHost.swift", "MacVMImage.swift", "MacVMProtocol.swift", "MacVMRuns.swift",
+            "MacVMSession.swift",
+        ]
+    ),
+    // Never RVIsolation too: RVMicroVMCore holds the same types under its
+    // own module.
+    .target(name: "RVBoxHost", dependencies: ["RVMicroVMCore"]),
+]
+let boxHostTestTargets: [Target] = [
+    .testTarget(name: "RVBoxHostTests", dependencies: ["RVBoxHost", "RVMicroVMCore"]),
+]
 #else
+let boxHostTargets: [Target] = []
+let boxHostTestTargets: [Target] = []
 let linuxCustodianTargets: [Target] = []
 let linuxCustodianProducts: [Product] = []
 #endif
@@ -516,7 +537,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-collections.git", exact: "1.6.0"),
     ] + extraPackageDependencies,
     targets: coreLibraryTargets + isolationExecTargets + terminalProbeTargets + serviceLibraryAndDaemon + cliTargets
-        + linuxCustodianTargets + coreTestTargets + serviceTestTargets + cliTestTargets + fuzzTargets
+        + linuxCustodianTargets + boxHostTargets + boxHostTestTargets + coreTestTargets + serviceTestTargets + cliTestTargets + fuzzTargets
         + macOSMenuTargets + macOSMenuTestTargets,
     swiftLanguageModes: [.v6]
 )

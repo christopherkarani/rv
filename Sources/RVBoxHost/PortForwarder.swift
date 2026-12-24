@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVMicroVMCore
 import Synchronization
@@ -14,7 +18,7 @@ import Synchronization
 /// Fail closed: a dialog that fails, times out or prints anything but yes
 /// or no opens nothing and records nothing; a `list` that fails or is cut
 /// is read as what arrived (a port seen nowhere is never opened).
-final class BoxPortForwarder: Sendable {
+package final class BoxPortForwarder: Sendable {
     private struct State {
         var watch: BoxPortWatch
         var grants: BoxPortGrants
@@ -52,7 +56,7 @@ final class BoxPortForwarder: Sendable {
     }
 
     /// `reserved`: rv's relayed ports and the ports published at boot.
-    static func start(
+    package static func start(
         hostSocket: String, project: String, layout: BoxProjectVMLayout, reserved: Set<Int>,
         activity: BoxActivity? = nil
     ) -> BoxPortForwarder {
@@ -64,22 +68,22 @@ final class BoxPortForwarder: Sendable {
     }
 
     /// Where the one-line notes go (the attached sessions).
-    func onNote(_ note: @escaping @Sendable (String) -> Void) {
+    package func onNote(_ note: @escaping @Sendable (String) -> Void) {
         state.withLock { $0.note = note }
     }
 
     /// A relay lane opened on `ports` (``BoxPortWatch/reserveLane(_:)``).
-    func reserveLane(_ ports: [Int]) {
+    package func reserveLane(_ ports: [Int]) {
         let actions = state.withLock { $0.watch.reserveLane(ports) }
         perform(actions)
     }
 
     /// The lane on `ports` closed.
-    func releaseLane(_ ports: [Int]) {
+    package func releaseLane(_ ports: [Int]) {
         state.withLock { $0.watch.releaseLane(ports) }
     }
 
-    func stop() {
+    package func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         // Each accept loop's stop fires; it closes its listener.
         let listeners = state.withLock { state -> [(fd: Int32, stop: ListenerStop)] in
@@ -91,10 +95,10 @@ final class BoxPortForwarder: Sendable {
     }
 
     /// The VM is about to pause: ask the guest nothing until ``wake()``.
-    func rest() { resting.store(true, ordering: .releasing) }
+    package func rest() { resting.store(true, ordering: .releasing) }
 
     /// The VM runs again: ask at once, then on the usual beat.
-    func wake() {
+    package func wake() {
         resting.store(false, ordering: .releasing)
         nudge.signal()
     }

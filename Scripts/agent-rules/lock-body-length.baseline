@@ -3,7 +3,10 @@
 AgentInstanceRegistry 5
 AuditDropLog 1
 AuthContextWindow 1
+BoxClientSession 1
+BoxConnection 4
 BoxMCPBridge 1
+BoxSession 3
 CooperativeLaunchStop.Flag 3
 CustomPackDirectory 1
 DenialAudit 2
@@ -12,6 +15,7 @@ DiskImageCancelClock 2
 DiskImageSyscallPool 1
 DiskImageToolSerialization 2
 DoctorCursor 2
+FileSink 1
 GatedEvaluate 1
 GatewayOutsiderAudit 1
 HookLocalSpoolDrainer 1
@@ -33,8 +37,11 @@ OnceResume 2
 ParkedToolProcesses 1
 PinnedTLSConnection 2
 PosixWorkerProcess 1
+PrepareReporter 1
 PreparedLaunchStore 3
 ProjectUploadMeter 2
+RangeTransfer.Receiver 3
+ReadyLatch 1
 ReplyWaiter 1
 RuntimeAdmissionSession 11
 SecretPlaceholderGroup 1

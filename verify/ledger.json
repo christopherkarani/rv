@@ -508,7 +508,7 @@
       "paths": [
         "Sources/RVSecrets/BoxGitHubAPI.swift",
         "Sources/RVSecrets/BoxGitHubRelay.swift",
-        "Packages/rv-microvm/Sources/rv-microvm/HostRelay.swift",
+        "Sources/RVBoxHost/HostRelay.swift",
         "Packages/rv-microvm/Sources/rv-microvm/BoxMachine.swift"
       ],
       "proof": null,

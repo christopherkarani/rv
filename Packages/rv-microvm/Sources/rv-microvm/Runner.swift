@@ -4,6 +4,7 @@ import ContainerizationOCI
 import ContainerizationOS
 import Darwin
 import Foundation
+import RVBoxHost
 import RVMicroVMCore
 import Synchronization
 
@@ -127,8 +128,8 @@ struct MicroVMRunner {
             config.process.workingDirectory = "/"
             config.process.user = User()
             config.process.terminal = false
-            config.process.stdout = ready
-            config.process.stderr = relayErrors
+            config.process.stdout = SinkWriter(sink: ready)
+            config.process.stderr = SinkWriter(sink: relayErrors)
             config.hostname = MicroVMGuest.hostname
             let workspaceShare = Mount.share(source: options.workspace, destination: options.workspace)
             config.mounts.append(workspaceShare)
@@ -326,11 +327,6 @@ final class InterruptState: Sendable {
             try? await guest.kill(Signal(rawValue: signal))
         }
     }
-}
-
-struct SetupError: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
 }
 
 /// Teardown steps, run in reverse order of registration.

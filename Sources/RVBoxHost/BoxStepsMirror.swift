@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVMicroVMCore
 
@@ -32,7 +36,7 @@ actor BoxStepsMirror {
 
     /// Reads what is new from every log. `final`: a session ended; wait for
     /// a pull already running, then pull.
-    func pull(_ machine: BoxMachine, final: Bool) async {
+    func pull(_ machine: any BoxGuestMachine, final: Bool) async {
         if pulling {
             guard final else { return }
             for _ in 0..<50 where pulling { try? await Task.sleep(for: .milliseconds(100)) }
@@ -115,13 +119,6 @@ actor BoxStepsMirror {
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, Int(info.st_size) < BoxStepsRecord.maximumFileBytes
         else { return false }
         let bytes = Array((rows.joined(separator: "\n") + "\n").utf8)
-        var written = 0
-        while written < bytes.count {
-            let count = bytes[written...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-            if count < 0, errno == EINTR { continue }
-            guard count > 0 else { return false }
-            written += count
-        }
-        return true
+        return writeAll(fd, bytes)
     }
 }
