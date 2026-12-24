@@ -87,6 +87,12 @@ write the change. A skipped check counts as a failure.
   changes Darwin isolation, MCP sandboxing, the C hook, the micro-VM or
   release staging is opened or marked ready for review, with only the jobs
   for the paths it touches.
+- PR runs start from the build of the last merge to main.
+  [`Scripts/ci-source-mtimes.py`](Scripts/ci-source-mtimes.py) gives each
+  file main already built its old time back, so only what the PR changed is
+  compiled. Main itself compiles everything. The `swift test` job builds the
+  modules a verdict runs through with `-O` (`RV_OPTIMIZE_DECISIONS=1`); set
+  it locally too when you run the corpus suites.
 - A failed test in the blocking Swift runs gets one more run alone
   ([`Scripts/ci-retry-failed.py`](Scripts/ci-retry-failed.py)). If it
   passes then, the check stays green with a "flaky test" warning naming
