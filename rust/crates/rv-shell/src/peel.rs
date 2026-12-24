@@ -4,26 +4,31 @@
 //! which options take a value, so the real program's name is found and not an
 //! option's value.
 
-use crate::Word;
+use crate::{Word, find, inline, words};
 
 /// A command with its wrappers taken off.
 #[derive(Default)]
 pub(crate) struct Peeled {
     /// The real program and its arguments.
     pub(crate) words: Vec<Word>,
-    /// Shell text the command runs: `sh -c TEXT`, `eval TEXT`.
+    /// Shell text the command runs: `sh -c TEXT`.
     pub(crate) scripts: Vec<String>,
+    /// Shell text that runs in this very shell: `eval TEXT`.
+    pub(crate) evals: Vec<String>,
     /// More commands it runs besides itself: `find … -exec rm {} \;`.
     pub(crate) also: Vec<Vec<Word>>,
     /// Variables set by `env` or `sudo`.
     pub(crate) assigns: Vec<(String, Word)>,
     /// The wrappers, outermost first.
     pub(crate) under: Vec<String>,
+    /// The folder a wrapper runs it in: `env -C DIR`.
+    pub(crate) dir: Option<Word>,
     /// A shell with nothing to run but its input: `… | sh`.
     pub(crate) reads_script_from_stdin: bool,
 }
 
 struct Wrapper {
+    /// The program, and the word after it when only that makes it a wrapper.
     name: &'static str,
     /// Short options that take the next word, as single letters.
     short: &'static str,
@@ -50,7 +55,7 @@ const WRAPPERS: &[Wrapper] = &[
         0,
     ),
     wrapper("doas", "uC", &[], 0),
-    wrapper("env", "uC", &["--unset", "--chdir"], 0),
+    wrapper("env", "uCSP", &["--unset", "--chdir", "--split-string"], 0),
     wrapper("nohup", "", &[], 0),
     wrapper("time", "fo", &["--format", "--output"], 0),
     wrapper("gtime", "fo", &["--format", "--output"], 0),
@@ -64,7 +69,7 @@ const WRAPPERS: &[Wrapper] = &[
     wrapper("builtin", "", &[], 0),
     wrapper("exec", "a", &[], 0),
     wrapper("caffeinate", "tw", &[], 0),
-    wrapper("chroot", "", &[], 1),
+    wrapper("chroot", "", &["--userspec", "--groups"], 1),
     wrapper("flock", "wE", &["--timeout", "--conflict-exit-code"], 1),
     wrapper("watch", "n", &["--interval"], 0),
     wrapper("strace", "eopsuE", &[], 0),
@@ -74,75 +79,138 @@ const WRAPPERS: &[Wrapper] = &[
     wrapper("nocorrect", "", &[], 0),
     wrapper("arch", "", &[], 0),
     wrapper("unbuffer", "", &[], 0),
+    wrapper("entr", "", &[], 0),
+    wrapper("script", "", &[], 1),
+    wrapper("screen", "SchpstT", &[], 0),
     wrapper(
         "xargs",
-        "adEeIiLlnPsJRS",
-        &["--arg-file", "--delimiter", "--replace", "--max-lines", "--max-args", "--max-procs"],
+        "adEIJLnPRsS",
+        &["--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars"],
         0,
     ),
+    wrapper("tmux new-session", "sncxytFe", &[], 0),
+    wrapper("tmux new", "sncxytFe", &[], 0),
+    wrapper("tmux new-window", "nctFe", &[], 0),
+    wrapper("tmux neww", "nctFe", &[], 0),
+    wrapper("tmux split-window", "lctFe", &[], 0),
+    wrapper("tmux send-keys", "tN", &[], 0),
+    wrapper("tmux send", "tN", &[], 0),
+    wrapper("docker exec", "euw", &["--env", "--user", "--workdir", "--env-file"], 1),
+    wrapper("podman exec", "euw", &["--env", "--user", "--workdir", "--env-file"], 1),
+    wrapper("kubectl exec", "nc", &["--namespace", "--container"], 1),
+    // Programs that set something up first: keys, a tool version, a venv.
+    wrapper("rv run", "", &["--key", "--env"], 0),
+    wrapper("rv2 run", "", &["--key", "--env"], 0),
+    wrapper("op run", "", &["--env-file", "--account"], 0),
+    wrapper("varlock run", "", &[], 0),
+    wrapper("doppler run", "pc", &["--project", "--config"], 0),
+    wrapper("infisical run", "", &["--env", "--path"], 0),
+    wrapper("uv run", "p", &["--with", "--python", "--extra", "--group", "--env-file"], 0),
+    wrapper("poetry run", "", &[], 0),
+    wrapper("pipenv run", "", &[], 0),
+    wrapper("bundle exec", "", &[], 0),
+    wrapper("pnpm exec", "", &[], 0),
+    wrapper("npm exec", "", &[], 0),
+    wrapper("yarn exec", "", &[], 0),
+    wrapper("npx", "p", &["--package"], 0),
+    wrapper("bunx", "", &[], 0),
+    wrapper("direnv exec", "", &[], 1),
+    wrapper("mise exec", "", &[], 0),
+    wrapper("mise x", "", &[], 0),
+    wrapper("asdf exec", "", &[], 0),
+    wrapper("aws-vault exec", "d", &["--duration"], 1),
 ];
 
-const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "dash", "ksh", "fish", "ash"];
+/// Wrappers whose command runs in another place than this computer.
+pub(crate) const ELSEWHERE: [&str; 4] = ["ssh", "docker", "podman", "kubectl"];
+
+/// The most input lines that `xargs` and `parallel` are followed through.
+const FOLLOWED_LINES: usize = 64;
 
 /// Takes wrappers off until a program is left that does its own work.
-pub(crate) fn peel(words: Vec<Word>, fed: Option<&str>) -> Peeled {
+pub(crate) fn peel(words: Vec<Word>, sets: &[(String, Word)], fed: Option<&str>) -> Peeled {
     let mut peeled = Peeled { words, ..Peeled::default() };
     // Every step takes at least one word off, so this ends.
-    while step(&mut peeled, fed) {}
+    while step(&mut peeled, sets, fed) {}
+    // `watch 'rm x | y'` hands its words to a shell.
+    let one_text = peeled.words.first().is_some_and(|w| w.text.contains(char::is_whitespace));
+    if one_text && !peeled.under.is_empty() {
+        peeled.scripts.push(join(&peeled.words));
+        peeled.words.clear();
+    }
     peeled
 }
 
-fn step(peeled: &mut Peeled, fed: Option<&str>) -> bool {
-    let Some(program) = peeled.words.first().map(|w| base(&w.text).to_owned()) else {
-        return false;
-    };
+fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: Option<&str>) -> bool {
+    let Some(program) = peeled.words.first().map(|w| w.text.clone()) else { return false };
+    let args = peeled.words.get(1..).unwrap_or(&[]);
+    let first = args.first().map_or("", |w| w.text.as_str());
+    let program = program.rsplit('/').next().unwrap_or("").to_owned();
     match program.as_str() {
-        shell if SHELLS.contains(&shell) => return shell_script(peeled),
+        shell if inline::is_shell(shell) => {
+            shell_script(peeled);
+            return false;
+        }
         "eval" => {
-            let text = join(peeled.words.get(1..).unwrap_or(&[]));
-            peeled.scripts.push(text);
+            peeled.evals.push(join(args));
+            return false;
+        }
+        "source" | "." if matches!(first, "/dev/stdin" | "<(…)") => {
+            peeled.reads_script_from_stdin = true;
+            return false;
+        }
+        "at" | "batch" => {
+            peeled.reads_script_from_stdin = true;
             return false;
         }
         "ssh" => return ssh(peeled),
-        "find" | "fd" | "fdfind" => {
-            peeled.also.extend(find_commands(&peeled.words));
+        "find" | "gfind" | "fd" | "fdfind" => {
+            let also = find::commands(&peeled.words);
+            peeled.also.extend(also);
             return false;
         }
-        "su" | "runuser" | "script" | "nix-shell" => {
-            if let Some(text) = value_of(&peeled.words, &["-c", "--command", "--run"]) {
+        "su" | "runuser" | "script" | "nix-shell" | "flock" | "entr" => {
+            let short = if program == "entr" { "s" } else { "c" };
+            if let Some(text) = value_of(&peeled.words, short, &["--command", "--run"]) {
                 peeled.scripts.push(text);
+                return false;
             }
-            return false;
+            if program == "su" {
+                peeled.reads_script_from_stdin = true;
+                return false;
+            }
         }
         "trap" => {
-            if let Some(text) = peeled.words.get(1).filter(|w| !w.text.starts_with('-')) {
-                peeled.scripts.push(text.text.clone());
-            }
+            let text = args.first().filter(|w| !w.text.starts_with('-'));
+            peeled.scripts.extend(text.map(|w| w.text.clone()));
             return false;
         }
-        "command" if peeled.words.get(1).is_some_and(|w| matches!(&*w.text, "-v" | "-V")) => {
+        "parallel" => {
+            parallel(peeled, fed);
             return false;
         }
-        "mise" | "direnv" => {
-            let after = peeled.words.iter().position(|w| w.text == "--");
-            let is_exec = peeled.words.get(1).is_some_and(|w| matches!(&*w.text, "exec" | "x"));
-            let Some(at) = after.filter(|_| is_exec) else { return false };
-            peeled.words.drain(..=at);
-            peeled.under.push(program);
-            return true;
+        "git" => {
+            let also = git_scripts(&peeled.words, sets);
+            peeled.scripts.extend(also);
+            return false;
         }
+        "command" if matches!(first, "-v" | "-V") => return false,
         _ => {}
     }
-    let Some(wrapper) = WRAPPERS.iter().find(|w| w.name == program) else { return false };
-    let Some(start) = program_at(wrapper, peeled) else { return false };
+    let named = |wrapper: &&Wrapper| match wrapper.name.split_once(' ') {
+        Some((name, second)) => name == program && args.iter().any(|w| w.text == second),
+        None => wrapper.name == program,
+    };
+    let Some(wrapper) = WRAPPERS.iter().find(named) else { return false };
+    let start = program_at(wrapper, peeled);
     if start >= peeled.words.len() {
+        // `sudo -s <<EOF` and a bare `sudo -i` are shells.
+        peeled.reads_script_from_stdin = matches!(wrapper.name, "sudo" | "doas");
         return false;
     }
-    peeled.words.drain(..start);
-    if wrapper.name == "xargs"
-        && let Some(text) = fed
-    {
-        peeled.words.extend(text.split_whitespace().take(64).map(Word::plain));
+    let options: Vec<Word> = peeled.words.drain(..start).collect();
+    if wrapper.name == "xargs" {
+        hand_over(&mut peeled.words, &options, fed);
     }
     peeled.under.push(program);
     true
@@ -150,29 +218,47 @@ fn step(peeled: &mut Peeled, fed: Option<&str>) -> bool {
 
 /// Where the wrapped program starts, after options, `NAME=value` and the
 /// words the wrapper keeps for itself.
-fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> Option<usize> {
+fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> usize {
     let mut at = 1;
     let mut skip = wrapper.skip;
-    loop {
-        let word = peeled.words.get(at)?;
+    if let Some((_, second)) = wrapper.name.split_once(' ') {
+        at += peeled.words.iter().skip(1).position(|w| w.text == second).unwrap_or(0) + 1;
+    }
+    let sets_variables = matches!(wrapper.name, "env" | "sudo" | "doas");
+    while let Some(word) = peeled.words.get(at) {
         let text = word.text.as_str();
         if text == "--" {
             at += 1;
             if skip == 0 {
-                return Some(at);
+                return at;
             }
             continue;
         }
         if text.len() > 1 && text.starts_with('-') {
-            if wrapper.name == "env" && matches!(text, "-S" | "--split-string") {
-                let script = peeled.words.get(at + 1)?.text.clone();
-                peeled.scripts.push(script);
-                return None;
+            let next = takes_value(wrapper, text);
+            let value = if next {
+                peeled.words.get(at + 1).cloned()
+            } else {
+                Some(Word { text: glued(text).to_owned(), ..word.clone() })
+            };
+            let is = |short: &str, long: &str| {
+                text.starts_with(long) || !text.starts_with("--") && text.contains(short)
+            };
+            if wrapper.name == "env" && is("S", "--split-string") {
+                // The value holds the start of the command.
+                let rest = join(peeled.words.get(at + 1 + usize::from(next)..).unwrap_or(&[]));
+                let first = value.map_or(String::new(), |word| word.text);
+                peeled.scripts.push(format!("{first} {rest}"));
+                peeled.words.truncate(1);
+                return 0;
             }
-            at += if takes_value(wrapper, text) { 2 } else { 1 };
+            if wrapper.name == "env" && is("C", "--chdir") || wrapper.name == "sudo" && is("D", "--chdir") {
+                peeled.dir = value;
+            }
+            at += if next { 2 } else { 1 };
             continue;
         }
-        if matches!(wrapper.name, "env" | "sudo" | "doas")
+        if sets_variables
             && let Some((name, value)) = text.split_once('=')
             && !name.is_empty()
             && !name.contains('/')
@@ -187,8 +273,9 @@ fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> Option<usize> {
             at += 1;
             continue;
         }
-        return Some(at);
+        return at;
     }
+    at
 }
 
 /// Whether an option uses up the next word. `-uroot` and `--user=root` carry
@@ -204,7 +291,66 @@ fn takes_value(wrapper: &Wrapper, option: &str) -> bool {
         .is_some_and(|(i, c)| i + c.len_utf8() == letters.len())
 }
 
-fn shell_script(peeled: &mut Peeled) -> bool {
+/// `root` in `--user=root` and `-uroot`.
+fn glued(option: &str) -> &str {
+    option.split_once('=').map(|(_, value)| value).or_else(|| option.get(2..)).unwrap_or("")
+}
+
+/// The arguments `xargs` gives its command: `echo a b | xargs rm` is
+/// `rm a b`. Input that is not known shows as a word that is not either.
+fn hand_over(words: &mut Vec<Word>, options: &[Word], fed: Option<&str>) {
+    let replaces = |(at, option): (usize, &Word)| match option.text.as_str() {
+        "-I" | "-J" => options.get(at + 1).map(|word| word.text.clone()),
+        "-i" | "--replace" => Some("{}".to_owned()),
+        text if text.starts_with("-I") => Some(glued(text).to_owned()),
+        text if text.starts_with("--replace=") => Some(glued(text).to_owned()),
+        _ => None,
+    };
+    let mark = options.iter().enumerate().find_map(replaces).filter(|mark| !mark.is_empty());
+    let known: Option<Vec<Word>> = fed.map(|text| {
+        let items: Vec<&str> =
+            if mark.is_some() { text.lines().collect() } else { text.split_whitespace().collect() };
+        items.into_iter().take(FOLLOWED_LINES).map(|item| Word::plain(&unquoted(item))).collect()
+    });
+    match (mark, known) {
+        (Some(mark), known) => {
+            let unknown = || vec![Word { exact: false, ..Word::plain("$…") }];
+            *words = find::filled_in(words, &mark, &known.unwrap_or_else(unknown));
+        }
+        (None, Some(known)) => words.extend(known),
+        (None, None) => {}
+    }
+}
+
+/// `xargs` takes quotes off its input itself.
+fn unquoted(item: &str) -> String {
+    item.replace(['"', '\'', '\\'], "")
+}
+
+/// `parallel rm ::: a b`, `parallel ::: 'rm a'`, `… | parallel rm`.
+fn parallel(peeled: &mut Peeled, fed: Option<&str>) {
+    let args = peeled.words.get(1..).unwrap_or(&[]);
+    let start = args.iter().position(|w| !w.text.starts_with('-')).unwrap_or(args.len());
+    let args = args.get(start..).unwrap_or(&[]);
+    let split = args.iter().position(|w| w.text.starts_with(":::")).unwrap_or(args.len());
+    let command = join(args.get(..split).unwrap_or(&[]));
+    let given = args.iter().skip(split + 1).map(|w| w.text.as_str());
+    let items: Vec<&str> = given.chain(fed.unwrap_or("").lines()).take(FOLLOWED_LINES).collect();
+    if items.is_empty() {
+        peeled.scripts.push(command);
+        return;
+    }
+    for item in items {
+        peeled.scripts.push(if command.contains("{}") {
+            command.replace("{}", item)
+        } else {
+            format!("{command} {item}")
+        });
+    }
+}
+
+/// Reads a shell's own arguments: `sh script`, `sh -c TEXT`, or its input.
+fn shell_script(peeled: &mut Peeled) {
     let mut takes_text = false;
     let mut at = 1;
     while let Some(word) = peeled.words.get(at) {
@@ -218,6 +364,11 @@ fn shell_script(peeled: &mut Peeled) -> bool {
         }
         if text == "--command" || (!text.starts_with("--") && text.contains('c')) {
             takes_text = true;
+        }
+        // `bash -s arg` reads its input and hands it `arg`.
+        if !text.starts_with("--") && text.contains('s') {
+            at = usize::MAX;
+            break;
         }
         at += if matches!(text, "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file") {
             2
@@ -233,7 +384,6 @@ fn shell_script(peeled: &mut Peeled) -> bool {
         Some(_) => {}
         None => peeled.reads_script_from_stdin = !takes_text,
     }
-    false
 }
 
 /// `ssh host rm -rf /` runs `rm -rf /` over there.
@@ -247,48 +397,93 @@ fn ssh(peeled: &mut Peeled) -> bool {
         at += if word.text.len() == 2 && "bcDEeFIiJLlmOopQRSWw".contains(last) { 2 } else { 1 };
     }
     let rest = peeled.words.get(at + 1..).unwrap_or(&[]);
-    if !rest.is_empty() {
+    if rest.is_empty() {
+        peeled.reads_script_from_stdin = at < peeled.words.len();
+    } else {
         peeled.scripts.push(join(rest));
+        peeled.words.clear();
     }
+    peeled.under.push("ssh".to_owned());
     false
 }
 
-/// The commands `find` runs for each match, without `find`'s own words.
-fn find_commands(words: &[Word]) -> Vec<Vec<Word>> {
+/// Shell text that Git runs for you: aliases, `rebase --exec`,
+/// `submodule foreach`, `bisect run`.
+fn git_scripts(words: &[Word], sets: &[(String, Word)]) -> Vec<String> {
+    // An alias is Git's own words, or shell text after a `!`.
+    let alias = |value: &str, args: &[Word]| match value.strip_prefix('!') {
+        Some(script) => format!("{script} {}", join(args)),
+        None => format!("git {value} {}", spelled(args)),
+    };
     let mut found = Vec::new();
-    let mut rest = words;
-    while let Some(at) = rest.iter().position(|w| {
-        matches!(&*w.text, "-exec" | "-execdir" | "-ok" | "-okdir" | "-x" | "--exec" | "-X")
-    }) {
-        let command = rest.get(at + 1..).unwrap_or(&[]);
-        let end =
-            command.iter().position(|w| matches!(&*w.text, ";" | "+")).unwrap_or(command.len());
-        let start_folder = words.get(1).filter(|w| !w.text.starts_with('-')).cloned();
-        let one: Vec<Word> = command
-            .iter()
-            .take(end)
-            .map(|w| match (&*w.text, &start_folder) {
-                ("{}", Some(folder)) => folder.clone(),
-                _ => w.clone(),
-            })
-            .collect();
-        if !one.is_empty() {
-            found.push(one);
+    let mut aliases = Vec::new();
+    let mut at = 1;
+    while let Some(word) = words.get(at).filter(|w| w.text.starts_with('-')) {
+        if word.text == "-c"
+            && let Some((name, value)) = words.get(at + 1).and_then(|w| w.text.split_once('='))
+            && let Some(name) = alias_name(name)
+        {
+            aliases.push((name, value));
         }
-        rest = command.get(end..).unwrap_or(&[]);
+        let valued = matches!(&*word.text, "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace");
+        at += if valued { 2 } else { 1 };
+    }
+    let Some(command) = words.get(at) else { return found };
+    let args = words.get(at + 1..).unwrap_or(&[]);
+    for (name, value) in aliases {
+        let called = name.eq_ignore_ascii_case(&command.text);
+        found.push(alias(value, if called { args } else { &[] }));
+    }
+    // GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!rm x'
+    let is_value = |name: &str| name.starts_with("GIT_CONFIG_VALUE_");
+    found.extend(sets.iter().filter(|(n, _)| is_value(n)).map(|(_, v)| alias(&v.text, &[])));
+    match command.text.as_str() {
+        "config" => {
+            let mut rest = args.iter().skip_while(|w| alias_name(&w.text).is_none()).skip(1);
+            found.extend(rest.next().map(|value| alias(&value.text, &[])));
+        }
+        "rebase" => {
+            for (at, word) in args.iter().enumerate() {
+                match word.text.as_str() {
+                    "-x" | "--exec" => found.extend(args.get(at + 1).map(|w| w.text.clone())),
+                    text if text.starts_with("--exec=") => found.push(glued(text).to_owned()),
+                    _ => {}
+                }
+            }
+        }
+        "submodule" | "bisect" => {
+            let mut rest = args.iter().skip_while(|w| !matches!(&*w.text, "foreach" | "run"));
+            rest.next();
+            let rest: Vec<Word> = rest.skip_while(|w| w.text.starts_with('-')).cloned().collect();
+            found.push(join(&rest));
+        }
+        _ => {}
     }
     found
 }
 
-fn value_of(words: &[Word], options: &[&str]) -> Option<String> {
-    let at = words.iter().position(|w| options.contains(&w.text.as_str()))?;
-    words.get(at + 1).map(|w| w.text.clone())
+fn alias_name(key: &str) -> Option<&str> {
+    key.get(..6).filter(|start| start.eq_ignore_ascii_case("alias."))?;
+    key.get(6..)
+}
+
+/// The value of a short option, also at the end of a group (`-qc TEXT`), or
+/// of a long one.
+fn value_of(words: &[Word], short: &str, long: &[&str]) -> Option<String> {
+    let is_it = |w: &Word| {
+        let group = w.text.strip_prefix('-').filter(|letters| !letters.starts_with('-'));
+        long.contains(&w.text.as_str())
+            || group.is_some_and(|letters| letters.ends_with(|c| short.contains(c)))
+    };
+    let at = words.iter().skip(1).position(is_it)?;
+    words.get(at + 2).map(|w| w.text.clone())
 }
 
 fn join(words: &[Word]) -> String {
     words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")
 }
 
-fn base(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+/// The words as somebody would type them, quotes and all.
+fn spelled(args: &[Word]) -> String {
+    args.iter().map(words::spell).collect::<Vec<_>>().join(" ")
 }

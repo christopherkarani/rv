@@ -10,14 +10,17 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
+mod find;
 mod inline;
 mod peel;
 mod pieces;
+mod scope;
 mod walk;
 mod words;
 
 use std::path::PathBuf;
 
+pub use find::found;
 pub use rv_core::Unread;
 
 /// Everything a piece of shell text would run.
@@ -150,6 +153,13 @@ impl Run {
     #[must_use]
     pub fn first_plain_arg(&self) -> Option<&str> {
         self.args().iter().map(|w| w.text.as_str()).find(|t| !t.starts_with('-'))
+    }
+
+    /// Whether it runs on another computer or in a container, so that its
+    /// paths are not this computer's.
+    #[must_use]
+    pub fn is_elsewhere(&self) -> bool {
+        self.under.iter().any(|wrapper| peel::ELSEWHERE.contains(&wrapper.as_str()))
     }
 
     /// The command as one line, the way rule patterns expect to see it: the

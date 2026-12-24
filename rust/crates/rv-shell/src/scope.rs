@@ -1,0 +1,145 @@
+//! What the commands so far mean for the ones after them: variables, aliases
+//! and the folder they run in.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use crate::words::{START, TOP};
+use crate::{Run, Word};
+
+#[derive(Clone)]
+pub(crate) struct Scope {
+    /// `None` is a variable that was set to something rv cannot tell.
+    vars: HashMap<String, Option<String>>,
+    aliases: HashMap<String, String>,
+    pub(crate) dir: Option<PathBuf>,
+    last_dir: Option<PathBuf>,
+}
+
+impl Scope {
+    pub(crate) fn new() -> Self {
+        Self {
+            vars: HashMap::new(),
+            aliases: HashMap::new(),
+            dir: Some(PathBuf::new()),
+            last_dir: None,
+        }
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<String> {
+        if let Some(value) = self.vars.get(name) {
+            return value.clone();
+        }
+        match name {
+            "IFS" => Some(" ".to_owned()),
+            "PWD" => {
+                let dir = self.dir.as_deref()?.to_str()?;
+                Some(match dir {
+                    "" => START.to_owned(),
+                    known if known.starts_with(['/', '~', '$']) => known.to_owned(),
+                    below => format!("{START}/{below}"),
+                })
+            }
+            // Asked for by `$(git rev-parse --show-toplevel)`.
+            "TOP…" => self
+                .dir
+                .as_deref()
+                .filter(|dir| !dir.starts_with("/") && !dir.starts_with("~"))
+                .map(|_| TOP.to_owned()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set(&mut self, name: &str, value: Option<String>) {
+        self.vars.insert(name.to_owned(), value);
+    }
+
+    /// `NAME=value` and `NAME+=value`.
+    pub(crate) fn assign(&mut self, name: &str, value: &Word, append: bool) {
+        let mut text = value.exact.then(|| value.text.clone());
+        if append && let Some(before) = self.vars.get(name) {
+            text = before.clone().zip(text).map(|(before, more)| before + &more);
+        }
+        self.set(name, text);
+    }
+
+    pub(crate) fn alias(&self, name: &Word) -> Option<&String> {
+        self.aliases.get(&name.source)
+    }
+
+    /// Ends a part that may not have run, such as the body of an `if`: a
+    /// variable that had another value before it is unknown from here on.
+    pub(crate) fn maybe(&mut self, before: &Self) {
+        for (name, value) in &before.vars {
+            if let Some(now) = self.vars.get_mut(name)
+                && now != value
+            {
+                *now = None;
+            }
+        }
+    }
+
+    /// `cd`, `export`, `read` and friends.
+    pub(crate) fn follow(&mut self, run: &Run) {
+        match run.program() {
+            "cd" | "pushd" => {
+                let to = run.args().iter().find(|w| w.text == "-" || !w.text.starts_with('-'));
+                let dir = match to {
+                    None => Some(PathBuf::from("~")),
+                    Some(to) if to.text == "-" => self.last_dir.take(),
+                    Some(to) if to.exact => self.moved(&to.text),
+                    Some(_) => None,
+                };
+                self.last_dir = std::mem::replace(&mut self.dir, dir);
+            }
+            "popd" => self.dir = self.last_dir.take(),
+            "export" | "declare" | "local" | "typeset" | "readonly" => {
+                for word in run.args() {
+                    if let Some((name, value)) = word.text.split_once('=') {
+                        self.set(name, word.exact.then(|| value.to_owned()));
+                    }
+                }
+            }
+            "alias" => {
+                for (name, value) in run.args().iter().filter_map(|w| w.text.split_once('=')) {
+                    self.aliases.insert(name.to_owned(), value.to_owned());
+                }
+            }
+            // Each writes to the variables it names: `read X`, `printf -vX`.
+            "read" | "mapfile" | "readarray" | "unset" | "getopts" | "compgen" | "wait" => {
+                for word in run.args() {
+                    self.forget(&word.text);
+                }
+            }
+            "printf" | "print" => {
+                let named = run.args().iter().position(|w| w.text.starts_with("-v"));
+                for word in named.and_then(|at| run.args().get(at..at + 2)).into_iter().flatten() {
+                    self.forget(&word.text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn forget(&mut self, word: &str) {
+        self.set(word, None);
+        if let Some(glued) = word.get(2..).filter(|_| word.starts_with('-')) {
+            self.set(glued, None);
+        }
+    }
+
+    /// Where `cd to` leads. Paths stay relative to the folder the text starts
+    /// in; `~` and absolute paths replace it.
+    pub(crate) fn moved(&self, to: &str) -> Option<PathBuf> {
+        if let Some(rest) = to.strip_prefix("$HOME") {
+            return Some(PathBuf::from(format!("~{rest}")));
+        }
+        if let Some(rest) = to.strip_prefix(START) {
+            return Some(PathBuf::from(rest.trim_start_matches('/')));
+        }
+        if to.starts_with(['/', '~']) || to.starts_with(TOP) {
+            return Some(PathBuf::from(to));
+        }
+        Some(self.dir.as_deref()?.join(to))
+    }
+}

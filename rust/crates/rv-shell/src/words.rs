@@ -1,12 +1,21 @@
 //! What a word means: quotes removed, known variables filled in.
 
 use brush_parser::ParserOptions;
-use brush_parser::word::{self, Parameter, ParameterExpr, TildeExpr, WordPiece};
+use brush_parser::word::{
+    self, Parameter, ParameterExpr, TildeExpr, WordPiece, WordPieceWithSource,
+};
 
 use crate::Word;
 
 /// Looks up a variable set earlier in the same text.
 pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// What a word says instead of the folder the text starts in. `$HOME` stands
+/// for itself in the same way; both count as known.
+pub(crate) const START: &str = "$PWD";
+
+/// What a word says instead of `$(git rev-parse --show-toplevel)`.
+pub(crate) const TOP: &str = "$(git-toplevel)";
 
 /// A word's fields after expansion, and the `$(…)` bodies found inside it.
 #[derive(Default)]
@@ -16,6 +25,8 @@ pub(crate) struct Expanded {
     pub(crate) words: Vec<Word>,
     /// Command substitutions, to be read as text of their own.
     pub(crate) inner: Vec<String>,
+    /// Variables the word itself gives a value: zsh's `${X::=/}`.
+    pub(crate) set: Vec<String>,
 }
 
 /// A word being put together from its pieces.
@@ -28,6 +39,7 @@ struct Builder<'a> {
     open: bool,
     exact: bool,
     inner: Vec<String>,
+    set: Vec<String>,
 }
 
 pub(crate) fn expand(source: &str, options: &ParserOptions, lookup: Lookup<'_>) -> Expanded {
@@ -40,15 +52,17 @@ pub(crate) fn expand(source: &str, options: &ParserOptions, lookup: Lookup<'_>) 
             open: false,
             exact: true,
             inner: Vec::new(),
+            set: Vec::new(),
         };
         match word::parse(&spelled, options) {
-            Ok(pieces) => pieces.iter().for_each(|p| builder.piece(&p.piece, false)),
+            Ok(pieces) => builder.pieces(&pieces, false),
             Err(_) => {
                 builder.push(&spelled.replace(['\'', '"'], ""));
                 builder.exact = false;
             }
         }
         out.inner.append(&mut builder.inner);
+        out.set.append(&mut builder.set);
         let exact = builder.exact;
         if !builder.open {
             builder.fields.pop();
@@ -84,6 +98,26 @@ impl Builder<'_> {
             self.fields.push(String::new());
             self.push(part);
         }
+        if text.ends_with(char::is_whitespace) && self.open {
+            self.fields.push(String::new());
+            self.open = false;
+        }
+    }
+
+    fn pieces(&mut self, pieces: &[WordPieceWithSource], quoted: bool) {
+        for (at, piece) in pieces.iter().enumerate() {
+            let after = pieces.get(at + 1).map(|next| &next.piece);
+            match (&piece.piece, after) {
+                // zsh reads `$X:h` as the folder that holds `$X`.
+                (WordPiece::ParameterExpansion(_), Some(WordPiece::Text(next)))
+                    if next.strip_prefix(':').is_some_and(|m| m.starts_with(char::is_alphabetic)) =>
+                {
+                    self.exact = false;
+                    self.push("$…");
+                }
+                (piece, _) => self.piece(piece, quoted),
+            }
+        }
     }
 
     fn piece(&mut self, piece: &WordPiece, quoted: bool) {
@@ -97,11 +131,11 @@ impl Builder<'_> {
             WordPiece::DoubleQuotedSequence(inner)
             | WordPiece::GettextDoubleQuotedSequence(inner) => {
                 self.push("");
-                inner.iter().for_each(|p| self.piece(&p.piece, true));
+                self.pieces(inner, true);
             }
             WordPiece::TildeExpansion(TildeExpr::Home) => self.push("~"),
             WordPiece::TildeExpansion(TildeExpr::UserHome(user)) => self.push(&format!("~{user}")),
-            WordPiece::TildeExpansion(TildeExpr::WorkingDir) => self.push("$PWD"),
+            WordPiece::TildeExpansion(TildeExpr::WorkingDir) => self.named("PWD", None, quoted),
             WordPiece::TildeExpansion(_) => {
                 self.exact = false;
                 self.push("$OLDPWD");
@@ -111,7 +145,7 @@ impl Builder<'_> {
             | WordPiece::BackquotedCommandSubstitution(body) => {
                 self.inner.push(body.clone());
                 if let Some(value) = said(body, self.options, self.lookup) {
-                    if quoted { self.push(&value) } else { self.push_split(&value) }
+                    self.value(&value, quoted);
                 } else {
                     self.exact = false;
                     self.push("$(…)");
@@ -125,60 +159,114 @@ impl Builder<'_> {
     }
 
     fn parameter(&mut self, expr: &ParameterExpr, quoted: bool) {
-        let (name, fallback) = match expr {
-            ParameterExpr::Parameter { parameter: Parameter::Named(name), indirect: false } => {
-                (name.as_str(), None)
+        use ParameterExpr as P;
+        match expr {
+            P::Parameter { parameter: Parameter::Named(name), indirect: false } => {
+                self.named(name, None, quoted);
             }
-            ParameterExpr::UseDefaultValues {
+            P::UseDefaultValues {
                 parameter: Parameter::Named(name),
                 indirect: false,
-                default_value,
+                default_value: other,
                 ..
             }
-            | ParameterExpr::AssignDefaultValues {
+            | P::AssignDefaultValues {
                 parameter: Parameter::Named(name),
                 indirect: false,
-                default_value,
+                default_value: other,
                 ..
-            } => (name.as_str(), default_value.as_deref()),
-            _ => ("…", None),
-        };
+            } => self.named(name, other.as_deref(), quoted),
+            P::IndicateErrorIfNullOrUnset {
+                parameter: Parameter::Named(name),
+                indirect: false,
+                ..
+            } => self.named(name, None, quoted),
+            P::UseAlternativeValue { alternative_value: other, .. } => {
+                self.named("…", other.as_deref(), quoted);
+            }
+            P::Substring { parameter: Parameter::Named(name), offset, .. }
+                if offset.value.starts_with([':', '=']) =>
+            {
+                self.set.push(name.clone());
+                self.named("…", None, quoted);
+            }
+            _ => self.named("…", None, quoted),
+        }
+    }
+
+    /// Fills in a variable, or what `${X:-…}` puts in its place.
+    fn named(&mut self, name: &str, other: Option<&str>, quoted: bool) {
         if let Some(value) = (self.lookup)(name) {
-            if quoted {
-                self.push(&value)
-            } else {
-                self.push_split(&value)
-            }
-            return;
+            return self.value(&value, quoted);
+        }
+        if name == "HOME" {
+            return self.push("$HOME");
         }
         // `${X:-/}` runs with `/` whenever X is unset, so that is what is
         // judged; the caller sees `exact: false`.
         self.exact = false;
-        match fallback {
-            Some(value) if !value.is_empty() => {
-                let value = value.trim_matches(['"', '\'']);
-                if quoted { self.push(value) } else { self.push_split(value) }
-            }
-            _ => self.push(&format!("${name}")),
+        match other.filter(|other| !other.is_empty()).map(|o| word::parse(o, self.options)) {
+            Some(Ok(pieces)) => self.pieces(&pieces, quoted),
+            Some(Err(_)) => self.value(other.unwrap_or(""), quoted),
+            None => self.push(&format!("${name}")),
+        }
+    }
+
+    fn value(&mut self, value: &str, quoted: bool) {
+        if quoted {
+            self.push(value);
+        } else {
+            self.push_split(value);
         }
     }
 }
 
-/// What `$(echo rm)` or `$(printf rm)` leaves behind, when that is plain.
+/// What a `$(…)` leaves behind, for the few commands whose output is plain
+/// from their words.
 fn said(body: &str, options: &ParserOptions, lookup: Lookup<'_>) -> Option<String> {
-    let rest = body.trim().strip_prefix("echo ").or_else(|| body.trim().strip_prefix("printf "))?;
-    if rest.contains(['|', ';', '&', '<', '>', '`', '$', '\n', '%', '\\', '(']) {
+    const PLAIN: [&str; 8] =
+        ["echo", "printf", "which", "command", "type", "pwd", "git", "mktemp"];
+    if !body.split_whitespace().next().is_some_and(|program| PLAIN.contains(&program)) {
         return None;
     }
-    let _ = lookup;
-    let words: Vec<String> = rest
-        .split_whitespace()
-        .filter(|w| !matches!(*w, "-n" | "-e" | "-ne"))
-        .map(|w| {
-            word::parse(w, options).ok().map(|_| w.replace(['\'', '"'], "")).unwrap_or_default()
-        })
-        .collect();
-    Some(words.join(" "))
+    let tokens = brush_parser::uncached_tokenize_str(body.trim(), &Default::default()).ok()?;
+    let mut words = Vec::new();
+    for token in &tokens {
+        let brush_parser::Token::Word(word, _) = token else { return None };
+        // Deeper `$(…)` bodies are read by the caller, as text of their own.
+        let expanded = expand(word, options, lookup);
+        for word in expanded.words {
+            words.push(word.exact.then_some(word.text)?);
+        }
+    }
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["echo" | "printf", said @ ..] => {
+            let said: Vec<&str> =
+                said.iter().copied().filter(|w| !matches!(*w, "-n" | "-e" | "-ne")).collect();
+            let plain = !said.iter().any(|w| w.contains(['%', '\\', '\n']));
+            plain.then(|| said.join(" "))
+        }
+        // `$(which rm) -rf x` runs rm.
+        ["which" | "command" | "type", options @ .., name] => {
+            options.iter().all(|o| o.starts_with('-')).then(|| (*name).to_owned())
+        }
+        ["pwd"] => lookup("PWD"),
+        ["git", "rev-parse", "--show-toplevel"] => lookup("TOP…"),
+        ["mktemp", options @ ..] => Some(made(options)),
+        _ => None,
+    }
+}
+
+/// The name `mktemp` gives what it makes, near enough to say which folder it
+/// is in.
+fn made(options: &[&str]) -> String {
+    let template = options.iter().find(|o| o.contains("XXX"));
+    match template {
+        Some(template) if template.contains('/') => (*template).to_owned(),
+        Some(template) => format!("/tmp/{template}"),
+        None => "/tmp/tmp.XXXXXXXXXX".to_owned(),
+    }
 }
 
 /// `{a,b}` written out, at most 64 words. Anything larger, and number ranges,
@@ -301,8 +389,19 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_echo_is_known() {
+    fn some_output_is_known() {
         assert_eq!(texts("$(echo rm)"), ["rm"]);
+        assert_eq!(texts("$(echo 'rm -rf')"), ["rm", "-rf"]);
+        assert_eq!(texts("$(command -v rm)"), ["rm"]);
+        assert_eq!(texts("$(mktemp -d)/x"), ["/tmp/tmp.XXXXXXXXXX/x"]);
+        assert_eq!(texts("$(mktemp -d /tmp/a.XXXX)"), ["/tmp/a.XXXX"]);
         assert_eq!(texts("$(cat list)"), ["$(…)"]);
+        assert_eq!(texts("$(echo $Y)"), ["$(…)"]);
+    }
+
+    #[test]
+    fn a_zsh_modifier_makes_a_value_unknown() {
+        assert_eq!(texts("$X:h/a"), ["$…:h/a"]);
+        assert_eq!(texts("$X:/app"), ["rm", "-rf:/app"]);
     }
 }

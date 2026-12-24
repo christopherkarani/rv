@@ -1,11 +1,9 @@
 //! Walks the parsed text and writes down one [`Run`] per command.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
 use brush_parser::ast::{self, CommandPrefixOrSuffixItem as Item};
-use brush_parser::{ParserOptions, Token, TokenizerOptions};
+use brush_parser::{ParserOptions, Token, TokenizerError, TokenizerOptions};
 
+use crate::scope::Scope;
 use crate::words::{self, Expanded};
 use crate::{
     Joint, Limits, Reading, Redirect, RedirectKind, Run, Unread, Word, inline, peel, pieces,
@@ -18,9 +16,10 @@ pub(crate) struct Reader {
     limits: Limits,
     options: ParserOptions,
     reading: Reading,
-    vars: HashMap<String, Option<String>>,
-    dir: Option<PathBuf>,
+    scope: Scope,
     depth: u8,
+    /// The wrappers around the text being read: `ssh` around its command.
+    under: Vec<String>,
 }
 
 impl Reader {
@@ -29,9 +28,9 @@ impl Reader {
             limits: *limits,
             options: ParserOptions::default(),
             reading: Reading::default(),
-            vars: HashMap::new(),
-            dir: Some(PathBuf::new()),
+            scope: Scope::new(),
             depth: 0,
+            under: Vec::new(),
         }
     }
 
@@ -52,8 +51,7 @@ impl Reader {
         if self.reading.gave_up || text.trim().is_empty() {
             return;
         }
-        let tokens = brush_parser::uncached_tokenize_str(text, &TokenizerOptions::default()).ok();
-        let program = tokens.and_then(|tokens| match nesting(&tokens) {
+        let program = tokenized(text).and_then(|tokens| match nesting(&tokens) {
             Nesting::Deeper(depth) if depth > self.limits.nesting => {
                 self.reading.gave_up = true;
                 None
@@ -70,35 +68,56 @@ impl Reader {
             }
         } else {
             self.unread(Unread::BadSyntax);
-            for words in pieces::cut(text) {
-                self.finish(Found { words, ..Found::default() }, Joint::Then);
+            for (joint, words, redirects) in pieces::cut(text) {
+                self.finish(Found { words, redirects, ..Found::default() }, joint);
             }
         }
     }
 
-    /// Reads text found inside a word or an argument.
+    /// Reads text found inside a word or an argument. It runs in a shell of
+    /// its own, so what it sets is gone after it.
     fn inside(&mut self, text: &str) {
+        self.alone(|reader| reader.here(text));
+    }
+
+    /// The same for `eval`, which runs its text in this shell.
+    fn here(&mut self, text: &str) {
         if self.depth >= self.limits.depth {
             self.reading.gave_up = true;
             return;
         }
         self.depth += 1;
-        let dir = self.dir.clone();
         self.text(text, Joint::First);
-        self.dir = dir;
         self.depth -= 1;
+    }
+
+    /// Reads a part that cannot change this shell: `( … )`, `… | …`.
+    fn alone(&mut self, read: impl FnOnce(&mut Self)) {
+        let scope = self.scope.clone();
+        read(self);
+        self.scope = scope;
+    }
+
+    /// Reads a part that may not run at all.
+    fn maybe(&mut self, read: impl FnOnce(&mut Self)) {
+        let before = self.scope.clone();
+        read(self);
+        self.scope.maybe(&before);
     }
 
     fn list(&mut self, list: &ast::CompoundList, first: Joint) {
         let mut joint = first;
         for ast::CompoundListItem(and_or, separator) in &list.0 {
             self.pipeline(&and_or.first, joint);
-            for more in &and_or.additional {
-                let (pipeline, joint) = match more {
-                    ast::AndOr::And(p) => (p, Joint::And),
-                    ast::AndOr::Or(p) => (p, Joint::Or),
-                };
-                self.pipeline(pipeline, joint);
+            if !and_or.additional.is_empty() {
+                self.maybe(|reader| {
+                    for more in &and_or.additional {
+                        match more {
+                            ast::AndOr::And(p) => reader.pipeline(p, Joint::And),
+                            ast::AndOr::Or(p) => reader.pipeline(p, Joint::Or),
+                        }
+                    }
+                });
             }
             joint = match separator {
                 ast::SeparatorOperator::Async => Joint::Background,
@@ -112,11 +131,11 @@ impl Reader {
         for (i, command) in pipeline.seq.iter().enumerate() {
             let joint = if i == 0 { first } else { Joint::Pipe };
             let before = self.reading.runs.len();
-            // Each part of a pipe runs in its own shell: `cd x | y` moves nothing.
-            let dir = (pipeline.seq.len() > 1).then(|| self.dir.clone());
-            self.command(command, joint, said.take());
-            if let Some(dir) = dir {
-                self.dir = dir;
+            let fed = said.take();
+            if pipeline.seq.len() > 1 {
+                self.alone(|reader| reader.command(command, joint, fed));
+            } else {
+                self.command(command, joint, fed);
             }
             said = self.reading.runs.get(before..).and_then(output_of);
         }
@@ -138,7 +157,7 @@ impl Reader {
                 }
             }
             ast::Command::Function(function) => {
-                self.compound(&function.body.0, joint, None);
+                self.maybe(|reader| reader.compound(&function.body.0, joint, None));
             }
         }
     }
@@ -148,9 +167,7 @@ impl Reader {
         match compound {
             C::BraceGroup(group) => self.group(&group.list, joint, fed),
             C::Subshell(shell) => {
-                let dir = self.dir.clone();
-                self.group(&shell.list, joint, fed);
-                self.dir = dir;
+                self.alone(|reader| reader.group(&shell.list, joint, fed));
             }
             C::ForClause(clause) => {
                 let values: Vec<Word> =
@@ -160,33 +177,38 @@ impl Reader {
                     && values.iter().all(|v| v.exact);
                 if known {
                     for value in values {
-                        self.vars.insert(clause.variable_name.clone(), Some(value.text));
+                        self.scope.set(&clause.variable_name, Some(value.text));
                         self.list(&clause.body.list, joint);
                     }
                 } else {
-                    self.vars.insert(clause.variable_name.clone(), None);
+                    self.scope.set(&clause.variable_name, None);
                     self.list(&clause.body.list, joint);
                 }
             }
             C::CaseClause(clause) => {
                 self.word(&clause.value);
-                for body in clause.cases.iter().filter_map(|case| case.cmd.as_ref()) {
-                    self.list(body, Joint::Then);
+                for case in &clause.cases {
+                    for pattern in &case.patterns {
+                        self.word(pattern);
+                    }
+                    if let Some(body) = &case.cmd {
+                        self.maybe(|reader| reader.list(body, Joint::Then));
+                    }
                 }
             }
             C::IfClause(clause) => {
                 self.list(&clause.condition, joint);
-                self.list(&clause.then, Joint::Then);
+                self.maybe(|reader| reader.list(&clause.then, Joint::Then));
                 for other in clause.elses.iter().flatten() {
                     if let Some(condition) = &other.condition {
                         self.list(condition, Joint::Then);
                     }
-                    self.list(&other.body, Joint::Then);
+                    self.maybe(|reader| reader.list(&other.body, Joint::Then));
                 }
             }
             C::WhileClause(clause) | C::UntilClause(clause) => {
                 self.list(&clause.0, joint);
-                self.list(&clause.1.list, Joint::Then);
+                self.maybe(|reader| reader.list(&clause.1.list, Joint::Then));
             }
             C::ArithmeticForClause(clause) => self.list(&clause.body.list, joint),
             C::Coprocess(coprocess) => self.command(&coprocess.body, joint, fed),
@@ -217,23 +239,32 @@ impl Reader {
 
     fn simple(&mut self, simple: &ast::SimpleCommand, joint: Joint, fed: Option<String>) {
         let mut found = Found { fed, ..Found::default() };
-        for item in simple.prefix.iter().flat_map(|p| &p.0) {
-            self.item(item, &mut found);
-        }
+        let items = simple.prefix.iter().flat_map(|p| &p.0);
+        items.for_each(|item| self.item(item, &mut found));
         if let Some(name) = &simple.word_or_name {
+            // `!(rm x)` without a space is a pattern to bash and a group to
+            // everybody else.
+            if let Some(group) = name.value.strip_prefix("!(").and_then(|g| g.strip_suffix(')')) {
+                self.inside(group);
+            }
             found.words.extend(self.word(name));
         }
-        for item in simple.suffix.iter().flat_map(|s| &s.0) {
-            self.item(item, &mut found);
-        }
+        let items = simple.suffix.iter().flat_map(|s| &s.0);
+        items.for_each(|item| self.item(item, &mut found));
         if found.words.is_empty() {
-            for (name, value) in &found.assigns {
-                self.vars.insert(name.clone(), value.exact.then(|| value.text.clone()));
+            for (name, value, append) in &found.sets {
+                self.scope.assign(name, value, *append);
             }
             if !found.redirects.is_empty() {
                 // `> file` on its own empties the file.
                 found.words.push(Word::plain(":"));
             }
+        }
+        // zsh reads `${x:-{} <<END }` as one word, so to zsh the text after
+        // it is commands.
+        let braces = |word: &Word| word.source.matches('{').count() > word.source.matches('}').count();
+        if let Some(text) = found.fed.as_ref().filter(|_| found.words.iter().any(braces)) {
+            self.inside(&text.clone());
         }
         self.finish(found, joint);
     }
@@ -251,7 +282,7 @@ impl Reader {
                             Word { exact: false, ..Word::plain(&word.value) }
                         }
                     };
-                    found.assigns.push((assignment.name.to_string(), value));
+                    found.sets.push((assignment.name.to_string(), value, assignment.append));
                 } else {
                     found.words.extend(self.word(word));
                 }
@@ -272,11 +303,9 @@ impl Reader {
     }
 
     fn nested_list(&mut self, list: &ast::CompoundList) {
-        let dir = self.dir.clone();
         self.depth = self.depth.saturating_add(1);
-        self.list(list, Joint::First);
+        self.alone(|reader| reader.list(list, Joint::First));
         self.depth = self.depth.saturating_sub(1);
-        self.dir = dir;
     }
 
     fn redirects<'r>(&mut self, items: impl Iterator<Item = &'r ast::IoRedirect>) -> Found {
@@ -307,10 +336,18 @@ impl Reader {
                     (if *append { RedirectKind::Append } else { RedirectKind::Overwrite }, word)
                 }
                 ast::IoRedirect::HereDocument(_, doc) => {
+                    let mut text = doc.doc.value.clone();
                     if doc.requires_expansion {
-                        self.substituted_in(&doc.doc.value);
+                        self.substituted_in(&text);
+                        text = unescaped(&text);
                     }
-                    found.fed = Some(doc.doc.value.clone());
+                    // A file with Windows line ends closes here to its
+                    // writer, and further down to the shell.
+                    let end = format!("{}\r\n", doc.here_end.value);
+                    if let Some((_, rest)) = text.split_once(&end) {
+                        self.inside(&rest.to_owned());
+                    }
+                    found.fed = Some(text);
                     continue;
                 }
                 ast::IoRedirect::HereString(_, word) => {
@@ -333,9 +370,12 @@ impl Reader {
     }
 
     fn word(&mut self, word: &ast::Word) -> Vec<Word> {
-        let vars = &self.vars;
-        let lookup = |name: &str| vars.get(name).cloned().flatten();
-        let Expanded { words, inner } = words::expand(&word.value, &self.options, &lookup);
+        let scope = &self.scope;
+        let lookup = |name: &str| scope.get(name);
+        let Expanded { words, inner, set } = words::expand(&word.value, &self.options, &lookup);
+        for name in set {
+            self.scope.set(&name, None);
+        }
         for body in inner {
             self.inside(&body);
         }
@@ -350,10 +390,25 @@ impl Reader {
         if self.reading.gave_up || found.words.is_empty() {
             return;
         }
-        let mut peeled = peel::peel(std::mem::take(&mut found.words), found.fed.as_deref());
-        peeled.assigns.splice(0..0, found.assigns);
+        if let Some(text) = found.words.first().and_then(|name| self.scope.alias(name)) {
+            let words = text.split_whitespace().map(Word::plain).collect::<Vec<_>>();
+            found.words.splice(0..1, words);
+        }
+        let assigns: Vec<(String, Word)> =
+            found.sets.drain(..).map(|(name, value, _)| (name, value)).collect();
+        let mut peeled = peel::peel(std::mem::take(&mut found.words), &assigns, found.fed.as_deref());
+        peeled.assigns.splice(0..0, assigns);
+        let under = [self.under.as_slice(), &peeled.under].concat();
         if peeled.words.first().is_some_and(|w| !w.exact && w.text.contains('$')) {
             self.unread(Unread::ProgramName);
+        }
+
+        // What it runs besides itself. All of that hangs under the same
+        // wrappers, and the folder a wrapper sets holds for it too.
+        let around = std::mem::replace(&mut self.under, under);
+        let scope = self.scope.clone();
+        if let Some(dir) = &peeled.dir {
+            self.scope.dir = dir.exact.then(|| self.scope.moved(&dir.text)).flatten();
         }
         for script in std::mem::take(&mut peeled.scripts) {
             self.inside(&script);
@@ -364,18 +419,28 @@ impl Reader {
                 (None, None) => self.unread(Unread::Program),
             }
         }
-        for words in std::mem::take(&mut peeled.also) {
-            let dir = self.dir.clone();
-            self.depth = self.depth.saturating_add(1);
-            self.finish(Found { words, ..Found::default() }, Joint::First);
-            self.depth = self.depth.saturating_sub(1);
-            self.dir = dir;
+        let fed = found.fed.as_deref().or(found.substituted.as_deref());
+        let (code, does) = inline::effects(&peeled.words, fed);
+        for script in does.scripts {
+            self.inside(&script);
         }
-        let code = inline::program_text(&peeled.words);
-        if let Some(text) = code.and_then(|at| peeled.words.get(at)) {
-            for called in inline::called_text(&text.text) {
-                self.inside(&called);
-            }
+        let files = does.files.into_iter().map(|file| (vec![Word::plain(":")], vec![file]));
+        let commands = peeled.also.drain(..).chain(does.commands).map(|words| (words, Vec::new()));
+        for (words, redirects) in commands.chain(files).collect::<Vec<_>>() {
+            self.depth = self.depth.saturating_add(1);
+            self.alone(|reader| {
+                reader.finish(Found { words, redirects, ..Found::default() }, Joint::First);
+            });
+            self.depth = self.depth.saturating_sub(1);
+        }
+        let under = std::mem::replace(&mut self.under, around);
+        let dir = std::mem::replace(&mut self.scope, scope).dir;
+
+        for script in std::mem::take(&mut peeled.evals) {
+            self.here(&script);
+        }
+        if peeled.words.is_empty() {
+            return;
         }
         let run = Run {
             code,
@@ -383,45 +448,13 @@ impl Reader {
             redirects: found.redirects,
             assigns: peeled.assigns,
             fed: found.fed,
-            dir: self.dir.clone(),
-            under: peeled.under,
+            dir,
+            under,
             joint,
             depth: self.depth,
         };
-        self.follow(&run);
-        if !run.words.is_empty() {
-            self.reading.runs.push(run);
-        }
-    }
-
-    /// `cd`, `export` and friends change what the commands after them mean.
-    fn follow(&mut self, run: &Run) {
-        match run.program() {
-            "cd" | "pushd" => {
-                self.dir = match run.args().iter().find(|w| !w.text.starts_with('-')) {
-                    None => Some(PathBuf::from("~")),
-                    Some(to) if to.exact || to.text.starts_with("$HOME") => {
-                        moved(self.dir.as_deref(), &to.text.replacen("$HOME", "~", 1))
-                    }
-                    Some(_) => None,
-                };
-            }
-            "popd" => self.dir = None,
-            "export" | "declare" | "local" | "typeset" | "readonly" => {
-                for word in run.args() {
-                    if let Some((name, value)) = word.text.split_once('=') {
-                        let value = word.exact.then(|| value.to_owned());
-                        self.vars.insert(name.to_owned(), value);
-                    }
-                }
-            }
-            "read" | "mapfile" | "readarray" | "unset" => {
-                for word in run.args() {
-                    self.vars.insert(word.text.clone(), None);
-                }
-            }
-            _ => {}
-        }
+        self.scope.follow(&run);
+        self.reading.runs.push(run);
     }
 }
 
@@ -429,23 +462,45 @@ impl Reader {
 #[derive(Default)]
 struct Found {
     words: Vec<Word>,
-    assigns: Vec<(String, Word)>,
+    /// `NAME=value`, and whether it was `NAME+=value`.
+    sets: Vec<(String, Word, bool)>,
     redirects: Vec<Redirect>,
     fed: Option<String>,
     /// What `<(…)` holds: `bash <(echo 'rm -rf ~')`.
     substituted: Option<String>,
 }
 
-/// Where `cd to` leads from `from`. Paths stay relative to the start folder;
-/// `~` and absolute paths replace it.
-fn moved(from: Option<&Path>, to: &str) -> Option<PathBuf> {
-    if to == "-" {
-        return None;
+/// The text as tokens. A here-document that never ends runs to the end of the
+/// text, as it does in a shell.
+fn tokenized(text: &str) -> Option<Vec<Token>> {
+    let options = TokenizerOptions::default();
+    match brush_parser::uncached_tokenize_str(text, &options) {
+        Err(TokenizerError::UnterminatedHereDocuments(ends, _)) => {
+            let ends = ends.replace(", ", "\n").replace(['`', '\'', '"', '\\'], "");
+            let ended = format!("{text}\n{ends}\n");
+            brush_parser::uncached_tokenize_str(&ended, &options).ok()
+        }
+        tokens => tokens.ok(),
     }
-    if to.starts_with(['/', '~']) {
-        return Some(PathBuf::from(to));
+}
+
+/// What a here-document says once the shell has read its backslashes.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('\\', Some('\n')) => {
+                chars.next();
+            }
+            ('\\', Some(next @ ('\\' | '$' | '`'))) => {
+                out.push(*next);
+                chars.next();
+            }
+            _ => out.push(c),
+        }
     }
-    Some(from?.join(to))
+    out
 }
 
 /// What the last command of a pipe part prints, when that is written out:
