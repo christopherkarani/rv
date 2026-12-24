@@ -2,14 +2,16 @@
 //!
 //! No other process takes part. The order is fixed: read, judge, keep a copy
 //! when the command runs and takes something away, write the log, answer.
-//! Whatever fails after the judgement fails quietly; the answer stands.
+//! Whatever fails after the judgement fails quietly; the answer stands. Once
+//! an hour, after the answer, old copies are thrown away.
 
 use std::ffi::OsStr;
 use std::io::{Read as _, Write as _};
+use std::os::unix::process::CommandExt as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::time::Instant;
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant, SystemTime};
 
 use jiff::Timestamp;
 use rv_core::{CallKind, Config, Host, Judgement, Paths, Severity, Stop, ToolCall, Verdict};
@@ -22,7 +24,19 @@ use rv_undo::{Budget, Keeper, losses};
 /// left unread, the JSON does not parse, and the call is stopped.
 const MOST_INPUT: u64 = 16 * 1024 * 1024;
 
+/// What `rv hook sweep` is called, which no agent is.
+const SWEEP: &str = "sweep";
+/// How much of a command the log and the copy show.
+const MOST_SHOWN: usize = 8 * 1024;
+
+const BETWEEN_SWEEPS: Duration = Duration::from_secs(60 * 60);
+
 pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
+    if host.is_some_and(|word| word == SWEEP) {
+        // Nobody is there to read a fault. `rv undo` works without a sweep.
+        let _ = Paths::installed().and_then(|paths| Keeper::at(paths.undo()).sweep());
+        return ExitCode::SUCCESS;
+    }
     let Some(host) = host.and_then(OsStr::to_str).and_then(Host::from_word) else {
         // A hook that names no agent rv knows was not written by rv.
         return ExitCode::from(64);
@@ -42,7 +56,29 @@ pub(crate) fn answer(host: Option<&OsStr>) -> ExitCode {
         Request::Unreadable => codec.stop(&unreadable(), None),
         Request::Call(call) => judged(codec, &call),
     };
-    send(&reply)
+    let code = send(&reply);
+    let _ = catch_unwind(AssertUnwindSafe(sweep_now_and_then));
+    code
+}
+
+/// Throws old copies away, at most once an hour. A process of its own does
+/// it: the agent waits until this one ends.
+fn sweep_now_and_then() -> Option<()> {
+    let paths = Paths::installed().ok()?;
+    // Without this folder there are no copies.
+    let marker = paths.undo().join(".swept");
+    let swept = marker.metadata().and_then(|m| m.modified()).ok();
+    // A time in the future is a clock that was wrong.
+    let age = swept.and_then(|at| SystemTime::now().duration_since(at).ok());
+    if age.is_some_and(|age| age < BETWEEN_SWEEPS) {
+        return None;
+    }
+    // First the marker: when it cannot be written, not every hook must sweep.
+    std::fs::write(&marker, "\n").ok()?;
+    let mut sweep = Command::new(paths.binary());
+    sweep.args(["hook", SWEEP]).process_group(0).current_dir(paths.root());
+    sweep.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    sweep.spawn().ok().map(drop)
 }
 
 fn judged(codec: &dyn Codec, call: &ToolCall) -> Reply {
@@ -87,15 +123,19 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
     let now = Timestamp::now();
     let id = new_id(now);
     let (kind, what) = match &call.kind {
-        CallKind::Shell(text) => ("shell", rv_core::redact::command(text)),
-        CallKind::Read(path) => ("read", path.display().to_string()),
+        CallKind::Shell(text) => ("shell", shown(text)),
+        // A file's name can hold a key too.
+        CallKind::Read(path) => ("read", shown(&path.display().to_string())),
         CallKind::Write(paths) => {
             let all: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-            ("write", all.join(" "))
+            ("write", shown(&all.join(" ")))
         }
         CallKind::Other(_) => return,
     };
-    let kept = if judgement.stops() { None } else { keep(call, &id, &what, paths) };
+    let (kept, stop) = match &judgement.verdict {
+        Verdict::Run => (keep(call, &id, &what, paths), None),
+        Verdict::Stop(stop) => (None, Some(stop.clone())),
+    };
     let entry = Entry {
         id,
         at: now,
@@ -106,6 +146,7 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
             kind: kind.to_owned(),
             what,
             stopped: judgement.stops(),
+            stop,
             rules: judgement.hits.iter().map(Into::into).collect(),
             unread: judgement.unread.clone(),
             kept,
@@ -117,6 +158,19 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
     let _ = Log::at(paths.log()).add(&entry);
 }
 
+/// The text without credentials, and without the end when it is long. The cut
+/// is between two words, so that no half of a key is left, which redaction
+/// would not know.
+fn shown(text: &str) -> String {
+    let Some(start) = text.get(..text.floor_char_boundary(MOST_SHOWN)).filter(|s| *s != text)
+    else {
+        return rv_core::redact::command(text);
+    };
+    let start = start.rsplit_once(char::is_whitespace).map_or("", |(start, _)| start);
+    let more = (text.len() - start.len()).div_ceil(1024);
+    format!("{} … and {more} KB more", rv_core::redact::command(start))
+}
+
 /// Keeps a copy of what the command takes away. Its id is the log line's.
 fn keep(call: &ToolCall, id: &str, shown: &str, paths: &Paths) -> Option<String> {
     let CallKind::Shell(text) = &call.kind else { return None };
@@ -126,7 +180,7 @@ fn keep(call: &ToolCall, id: &str, shown: &str, paths: &Paths) -> Option<String>
     if losses.is_empty() {
         return None;
     }
-    let keeper = Keeper::at(paths.undo());
+    let keeper = Keeper::at(paths.undo()).with_home(paths.home()).started_in(start);
     let copy = keeper.keep(id, call.host, shown, &losses, Budget::default()).ok()??;
     Some(copy.id)
 }

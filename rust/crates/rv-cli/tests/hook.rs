@@ -1,62 +1,12 @@
 //! The installed binary, asked the way an agent asks it.
 
-#![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
+#![allow(missing_docs, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 use std::io::Write as _;
-use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
 
-struct Installed {
-    home: tempfile::TempDir,
-}
+mod common;
 
-impl Installed {
-    fn new() -> Self {
-        let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        let bin = home.path().join(".rv2/bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        // A link, not a copy: a file that is still being written cannot be
-        // started, and another test may be starting a process right now.
-        std::fs::hard_link(env!("CARGO_BIN_EXE_rv"), bin.join("rv")).unwrap();
-        Self { home }
-    }
-
-    fn rv(&self, args: &[&str], input: &str) -> Output {
-        let program: PathBuf = self.home.path().join(".rv2/bin/rv");
-        let mut child = Command::new(program)
-            .args(args)
-            // Neither of these may move rv's folder.
-            .env("HOME", "/tmp/elsewhere")
-            .env("RV_HOME", "/tmp/elsewhere")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-        child.wait_with_output().unwrap()
-    }
-
-    fn ask_claude(&self, command: &str) -> Output {
-        let call = serde_json::json!({
-            "hook_event_name": "PreToolUse",
-            "session_id": "s1",
-            "cwd": self.home.path(),
-            "tool_name": "Bash",
-            "tool_input": { "command": command },
-        });
-        self.rv(&["hook", "claude"], &call.to_string())
-    }
-
-    fn log(&self) -> String {
-        let folder = self.home.path().join(".rv2/log");
-        let mut text = String::new();
-        for file in std::fs::read_dir(folder).unwrap() {
-            text += &std::fs::read_to_string(file.unwrap().path()).unwrap();
-        }
-        text
-    }
-}
+use common::Installed;
 
 #[test]
 fn a_harmful_command_is_stopped_and_logged() {
@@ -103,4 +53,122 @@ fn rv_test_answers_a_person() {
     assert_eq!(stopped.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&stopped.stdout).contains("✕ Stopped"));
     assert!(rv.rv(&["test", "git status"], "").status.success());
+}
+
+#[test]
+fn two_hooks_at_once_leave_two_whole_lines() {
+    let rv = Installed::with_project();
+    let project = rv.project();
+    let long = "x ".repeat(3_000);
+    for round in 0..200 {
+        let mut asked = ["claude", "claude"].map(|host| rv.start(&project, &["hook", host]));
+        for (at, child) in asked.iter_mut().enumerate() {
+            let call = Installed::call(&project, &format!("echo {round}-{at} {long}"));
+            child.stdin.take().unwrap().write_all(call.as_bytes()).unwrap();
+        }
+        for child in asked {
+            assert!(child.wait_with_output().unwrap().status.success());
+        }
+        // `entries` fails on a line that is not whole.
+        let mut entries = rv.entries();
+        assert_eq!(entries.len(), 2 * (round + 1));
+        let mut last = entries.split_off(2 * round);
+        last.sort_by_key(|entry| entry["what"].to_string());
+        for (at, entry) in last.iter().enumerate() {
+            let what = entry["what"].as_str().unwrap();
+            assert_eq!(what, format!("echo {round}-{at} {long}"));
+        }
+        assert_ne!(last[0]["id"], last[1]["id"]);
+    }
+}
+
+#[test]
+fn no_credential_reaches_the_log_or_a_copy() {
+    let rv = Installed::with_project();
+    let secret = "hunter2hunter2";
+    for command in [
+        "true --password hunter2hunter2 && rm a.txt",
+        "true -H 'Authorization: Bearer hunter2hunter2'",
+        "true -H \"X-Api-Key: hunter2hunter2\"",
+        "true -u bob:hunter2hunter2",
+        "DB_PASSWORD=hunter2hunter2 true",
+        "true https://bob:hunter2hunter2@example.com/x",
+        "true 'https://example.com/x?access_token=hunter2hunter2'",
+        "true '{\"client_secret\": \"hunter2hunter2\"}'",
+        "true mysql -phunter2hunter2",
+        "cat > .env <<'E'\nAPI_KEY=hunter2hunter2\nE",
+        "PASSWORD=hunter2hunter2 git reset --hard",
+        "git push --force https://bob:hunter2hunter2@example.com/r main",
+    ] {
+        rv.agent_runs(command);
+        let entries = rv.entries();
+        let what = entries.last().unwrap()["what"].as_str().unwrap();
+        assert!(what.contains("[redacted]"), "{command}: {what}");
+        assert!(!rv.log().contains(secret), "{command}: {}", rv.log());
+    }
+    for name in ["read", "write"] {
+        let input = serde_json::json!({
+            "hook_event_name": "PreToolUse", "session_id": "s", "cwd": rv.project(),
+            "tool_name": if name == "read" { "Read" } else { "Write" },
+            "tool_input": { "file_path": "/tmp/sk_live_hunter2hunter2hunter2", "content": secret },
+        });
+        rv.rv(&["hook", "claude"], &input.to_string());
+        assert!(!rv.log().contains(secret), "{}", rv.log());
+    }
+    let undo = rv.home.path().join(".rv2/undo");
+    for copy in std::fs::read_dir(undo).unwrap() {
+        let text = std::fs::read_to_string(copy.unwrap().path().join("copy.json"));
+        assert!(!text.unwrap_or_default().contains(secret));
+    }
+}
+
+#[test]
+fn a_very_long_command_costs_no_time_and_little_room() {
+    let rv = Installed::with_project();
+    let start = std::time::Instant::now();
+    assert!(!rv.agent_runs(&format!("echo {}", "word ".repeat(1_000_000))));
+    assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+    assert!(rv.log().len() < 10_000);
+    assert!(rv.log().contains("KB more"));
+    // The key that the cut goes through is left out, not halved.
+    rv.agent_runs(&format!("echo {} ghp_{} end", "word ".repeat(1_635), "a1B2".repeat(20)));
+    assert!(!rv.log().contains("ghp_"), "{}", rv.log());
+}
+
+#[test]
+fn old_copies_go_once_an_hour() {
+    let rv = Installed::with_project();
+    let undo = rv.home.path().join(".rv2/undo");
+    let marker = undo.join(".swept");
+    std::fs::create_dir(&undo).unwrap();
+    std::fs::write(&marker, "").unwrap();
+    assert!(rv.agent_runs("rm a.txt"));
+    // Three weeks go by for the copy.
+    let copy = undo.join(rv.entries()[0]["kept"].as_str().unwrap()).join("copy.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&copy).unwrap()).unwrap();
+    record["at"] = "2020-01-01T00:00:00Z".into();
+    std::fs::write(&copy, record.to_string()).unwrap();
+
+    assert!(rv.agent_runs("git status"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(copy.exists(), "swept twice within an hour");
+
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3_601);
+    std::fs::File::open(&marker).unwrap().set_modified(hour_ago).unwrap();
+    assert!(rv.agent_runs("git status"));
+    assert!(marker.metadata().unwrap().modified().unwrap() > hour_ago);
+    let start = std::time::Instant::now();
+    while copy.exists() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(20), "never swept");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_copy_that_cannot_be_kept_stops_nothing() {
+    let rv = Installed::with_project();
+    std::fs::write(rv.home.path().join(".rv2/undo"), "a file where the folder goes").unwrap();
+    assert!(rv.agent_runs("rm a.txt"));
+    assert_eq!(rv.entries()[0]["kept"], serde_json::Value::Null);
 }

@@ -6,12 +6,15 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
+mod lines;
+
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use rv_core::{Error, Hit, Host, Result, RuleId, Unread, verdict::Cut};
+pub use rv_core::new_id;
+use rv_core::{Error, Hit, Host, Result, RuleId, Stop, Unread, verdict::Cut};
 use serde::{Deserialize, Serialize};
 
 /// One line of the log.
@@ -46,6 +49,9 @@ pub enum Event {
         what: String,
         /// Whether it was stopped.
         stopped: bool,
+        /// The card the agent got, when it was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<Box<Stop>>,
         /// Every rule that matched.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         rules: Vec<Matched>,
@@ -129,23 +135,61 @@ impl Log {
         file.write_all(&line).map_err(Error::file("Writing", &path))
     }
 
-    /// The newest entries first, at most `most`, that `wanted` picks. Lines
-    /// that do not parse are skipped: a newer rv may have written them.
+    /// Every entry, newest first. Only as much of the log is read as is
+    /// asked for. Lines that do not parse are skipped: a newer rv may have
+    /// written them.
+    ///
+    /// # Errors
+    ///
+    /// When the folder cannot be read, or, for one item, a file. No log at all
+    /// is an empty one.
+    pub fn entries(&self) -> Result<impl Iterator<Item = Result<Entry>> + use<>> {
+        Ok(self.lines()?.filter_map(|line| line.map(|line| parse(&line)).transpose()))
+    }
+
+    /// The newest entries first, at most `most`, that `wanted` picks.
     ///
     /// # Errors
     ///
     /// When a file exists and cannot be read. No log at all is an empty one.
     pub fn newest(&self, most: usize, wanted: impl Fn(&Entry) -> bool) -> Result<Vec<Entry>> {
-        let mut found = Vec::new();
-        for path in self.files()?.into_iter().rev() {
-            let text = std::fs::read_to_string(&path).map_err(Error::file("Reading", &path))?;
-            let entries = text.lines().rev().filter_map(|l| serde_json::from_str(l).ok());
-            found.extend(entries.filter(|e| wanted(e)).take(most - found.len()));
-            if found.len() == most {
-                break;
+        self.entries()?.filter(|e| e.as_ref().map_or(true, &wanted)).take(most).collect()
+    }
+
+    /// The newest entry with this id, or with an id that ends in it.
+    ///
+    /// # Errors
+    ///
+    /// When there is none, or a file cannot be read.
+    pub fn find(&self, id: &str) -> Result<Entry> {
+        for line in self.lines()?.filter(|_| !id.is_empty()) {
+            let line = line?;
+            // Only a line with this id is worth parsing.
+            let Some(start) = last_start(&line) else { continue };
+            let own = line.get(start + START.len()..).unwrap_or(&[]);
+            if own.split(|b| *b == b'"').next().is_some_and(|own| own.ends_with(id.as_bytes()))
+                && let Some(entry) = parse(&line)
+            {
+                return Ok(entry);
             }
         }
-        Ok(found)
+        let id = id.replace(char::is_control, "?");
+        Err(Error::NotFound {
+            what: format!("Nothing in the log is called {id}."),
+            try_this: Some("rv log"),
+        })
+    }
+
+    fn lines(&self) -> Result<impl Iterator<Item = Result<Vec<u8>>> + use<>> {
+        let files = self.files()?.into_iter().rev();
+        Ok(files.flat_map(|path| {
+            let (lines, failed) = match lines::Backwards::open(&path) {
+                Ok(lines) => (Some(lines), None),
+                Err(e) => (None, Some(Err(e))),
+            };
+            let lines = lines.into_iter().flatten().chain(failed);
+            lines.map(move |line| line.map_err(Error::file("Reading", &path)))
+        }))
     }
 
     fn files(&self) -> Result<Vec<PathBuf>> {
@@ -163,26 +207,26 @@ impl Log {
     }
 }
 
+/// How every line starts. Inside a value, the quotes would be escaped.
+const START: &[u8] = b"{\"id\":\"";
+
+/// Where the last entry in a line starts. When the disk was full, half an
+/// entry can stand in front of a whole one.
+fn last_start(line: &[u8]) -> Option<usize> {
+    line.windows(START.len()).rposition(|part| part == START)
+}
+
+fn parse(line: &[u8]) -> Option<Entry> {
+    serde_json::from_slice(line).ok().or_else(|| {
+        let start = last_start(line).filter(|start| *start > 0)?;
+        serde_json::from_slice(line.get(start..)?).ok()
+    })
+}
+
 /// Makes a folder only its owner can open.
 fn private_folder(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt as _;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
-}
-
-/// An id for an entry or a kept copy: the time in milliseconds and the
-/// process, in base 32. Two agents cannot make the same one, and ids sort by
-/// time.
-#[must_use]
-pub fn new_id(now: Timestamp) -> String {
-    const DIGITS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
-    let process = u64::from(std::process::id()) & 0xFFFF;
-    let mut number = (now.as_millisecond().unsigned_abs() << 16) | process;
-    let mut id: Vec<u8> = Vec::new();
-    while number > 0 {
-        id.extend(DIGITS.get((number % 32) as usize));
-        number /= 32;
-    }
-    id.iter().rev().map(|b| char::from(*b)).collect()
 }
 
 #[cfg(test)]
@@ -201,6 +245,7 @@ mod tests {
                 kind: "shell".into(),
                 what: what.into(),
                 stopped: false,
+                stop: None,
                 rules: Vec::new(),
                 unread: Vec::new(),
                 kept: None,
@@ -237,6 +282,32 @@ mod tests {
             }
         });
         assert_eq!(log.newest(1_000, |_| true).unwrap().len(), 400);
+    }
+
+    #[test]
+    fn half_a_line_costs_only_itself() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = Log::at(folder.path());
+        let path = folder.path().join("2026-12.jsonl");
+        let (a, b) =
+            (entry("2026-12-01T10:00:00Z", "a \"{\"id\":\""), entry("2026-12-01T10:00:01Z", "b"));
+        log.add(&a).unwrap();
+        let whole = std::fs::read(&path).unwrap();
+        // The disk was full after 40 bytes; then there was room again.
+        std::fs::write(&path, [&whole, &whole[..40]].concat()).unwrap();
+        log.add(&b).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"\xff\xfe\0\n{")
+            .unwrap();
+        assert_eq!(log.newest(9, |_| true).unwrap(), [b.clone(), a.clone()]);
+        assert_eq!(log.find(&a.id).unwrap(), a);
+        assert_eq!(log.find(&b.id[4..]).unwrap(), b);
+        for wrong in ["", "nope", "\"", "\u{1b}[2J"] {
+            assert_eq!(log.find(wrong).unwrap_err().exit_code(), 2, "{wrong:?}");
+        }
     }
 
     #[test]

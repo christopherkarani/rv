@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 jiff.workspace = true
-reflink-copy.workspace = true
+rustix.workspace = true
 rv-core.workspace = true
 rv-shell.workspace = true
 serde.workspace = true

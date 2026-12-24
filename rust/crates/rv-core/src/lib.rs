@@ -9,6 +9,7 @@
 pub mod call;
 pub mod config;
 pub mod error;
+mod id;
 pub mod paths;
 pub mod redact;
 pub mod verdict;
@@ -16,6 +17,7 @@ pub mod verdict;
 pub use call::{CallKind, Host, ToolCall};
 pub use config::Config;
 pub use error::{Error, Result};
+pub use id::new_id;
 pub use paths::Paths;
 pub use verdict::{Hit, Judgement, RuleId, Severity, Stop, Unread, Verdict};
 
