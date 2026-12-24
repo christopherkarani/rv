@@ -45,6 +45,26 @@ pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Found> {
     files::of(&name, around).map(|holds| changes(holds, &part)).into_iter().collect()
 }
 
+/// What the agent's own file tool puts into a file, where that decides.
+#[must_use]
+pub fn on_new_text(path: &Path, text: &str, call: &ToolCall, around: &Around) -> Vec<Found> {
+    let name = Name::of_place(&places::of_file(path, call, around));
+    // The name alone may be put in front of a `true` that is there already.
+    let ends_in_name = text.trim_end_matches(['"', '\'']).ends_with("disableAllHooks");
+    if files::is_project_settings(&name) && (files::switches_hooks_off(text) || ends_in_name) {
+        vec![hooks_off(&path.display().to_string())]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether the text of a project's own agent settings turns hooks off.
+/// `rv doctor` asks this about the project it is started in.
+#[must_use]
+pub fn turns_hooks_off(text: &str) -> bool {
+    files::switches_hooks_off(text)
+}
+
 fn on_file(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Found> {
     let touches = touch::touches(run, call, around);
     let changed = touches.iter().find_map(|touch| files::changed(touch, run, call, around));
@@ -63,9 +83,11 @@ fn on_file(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Fo
     };
     let said =
         run.args().iter().any(|word| says(&word.text)) || run.fed.as_deref().is_some_and(says);
-    (said && (writes || run.program() == "jq")).then(|| {
-        found("rv:hooks-off", "switches off the hooks that rv is asked through", None, part)
-    })
+    (said && (writes || run.program() == "jq")).then(|| hooks_off(part))
+}
+
+fn hooks_off(part: &str) -> Found {
+    found("rv:hooks-off", "switches off the hooks that rv is asked through", None, part)
 }
 
 fn on_agent(run: &Run, call: &ToolCall, around: &Around, part: &str) -> Option<Found> {

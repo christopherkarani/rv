@@ -89,7 +89,7 @@ fn record(call: &ToolCall, judgement: &Judgement, micros: u64, paths: &Paths) {
     let (kind, what) = match &call.kind {
         CallKind::Shell(text) => ("shell", rv_core::redact::command(text)),
         CallKind::Read(path) => ("read", path.display().to_string()),
-        CallKind::Write(paths) => {
+        CallKind::Write(paths) | CallKind::WriteText { paths, .. } => {
             let all: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
             ("write", all.join(" "))
         }

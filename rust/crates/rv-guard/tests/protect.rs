@@ -344,3 +344,32 @@ fn the_agents_own_file_tools() {
     }
     assert_eq!(world.reads("src/*.rs"), none);
 }
+
+/// A project's own settings may be edited, but not so that hooks go off.
+#[test]
+fn a_project_turns_no_hooks_off() {
+    let world = World::new("text");
+    let ask = |path: &str, text: &str| {
+        world.asks(CallKind::WriteText { paths: vec![path.into()], text: text.to_owned() })
+    };
+    for text in [
+        r#"{"disableAllHooks": true}"#,
+        r#"{"disable\u0041llHooks": true}"#,
+        r#"{"env": {"SHELLOPTS": "noexec"}}"#,
+        r#"{"env": {"BASH_ENV": "./x.sh"}}"#,
+        "disableAllHooks",
+    ] {
+        for path in [".claude/settings.json", ".claude/settings.local.json"] {
+            assert_eq!(ask(path, text), ["rv:hooks-off"], "{path} {text}");
+        }
+        assert_eq!(ask("docs/hooks.md", text), [""; 0], "{text}");
+    }
+    for text in [
+        r#"{"disableAllHooks": false}"#,
+        r#"{"permissions": {"allow": ["Bash(npm test)"]}, "env": {"CI": "1"}}"#,
+        r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}}"#,
+    ] {
+        assert_eq!(ask(".claude/settings.json", text), [""; 0], "{text}");
+    }
+    assert_eq!(ask("~/.claude/settings.json", "{}"), ["rv:hook-line"]);
+}

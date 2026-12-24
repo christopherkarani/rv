@@ -22,6 +22,16 @@ pub fn judge(call: &ToolCall, around: &Around) -> Judgement {
         CallKind::Write(paths) => {
             files(paths.iter().flat_map(|path| rules::on_write(path, call, around)).collect())
         }
+        CallKind::WriteText { paths, text } => files(
+            paths
+                .iter()
+                .flat_map(|path| {
+                    let mut found = rules::on_write(path, call, around);
+                    found.extend(rules::agent_settings::on_new_text(path, text, call, around));
+                    found
+                })
+                .collect(),
+        ),
         CallKind::Other(_) => Judgement::run(),
     }
 }
