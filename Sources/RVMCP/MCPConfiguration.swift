@@ -3,6 +3,7 @@ import RVDomain
 import RVFileStore
 import RVIsolation
 import RVPolicy
+import RVSecrets
 
 public enum MCPToolDecision: String, Sendable, Equatable, CaseIterable, Comparable {
     case allow

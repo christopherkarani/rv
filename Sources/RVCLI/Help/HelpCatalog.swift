@@ -1250,14 +1250,12 @@ enum HelpCatalog {
                     name: "draft",
                     description: "A plain sentence to a typed rule preview: git push, reset, clean or restore, rm or mv. Rules only add stops; an allow rule never loosens rv or a pack."
                 ),
-                HelpRow(
-                    name: "apply",
-                    description: "Previews a shared policy.toml merged into the machine (or --repo) layer; --save writes it after owner approval."
-                ),
+                HelpRow(name: "apply", description: "Previews a shared policy.toml merged into the machine (or --repo) layer; --save writes it after owner approval."),
                 HelpRow(
                     name: "rollback",
                     description: "Previews the restore (effective-rule diff and risk); --save re-submits it as a new head after owner approval. A restore that drops or relaxes a deny or ask is refused (exit 2)."
                 ),
+                HelpRow(name: "reset-log", description: "A lost or damaged history stops every policy save. Previews starting it over at r1 from the machine rules in use now; --save does it after owner approval. The rules stay; earlier revisions are gone."),
                 HelpRow(
                     name: "status",
                     description: "Asks rvd whether it loads the current machine and repo policy, and which revisions. rvd re-reads policy on every evaluation; a policy it cannot load denies every action (typed-rules-invalid), never an earlier one. Exit 1 when the load fails; exit 3 whenever rvd did not answer, unreachable or busy (the report is then this CLI's own view, loaded or failed, unconfirmed by rvd). --wait on a save blocks until rvd loads it (--wait-timeout, default 10s)."

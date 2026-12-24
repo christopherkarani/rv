@@ -7,6 +7,7 @@ import Foundation
 import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
+@testable import RVSecrets
 
 /// A `/proc` tree on disk. The Linux table reads it exactly as it reads the
 /// kernel's, so the scan, the binary walk and group capture are exercised on

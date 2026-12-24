@@ -6,6 +6,7 @@ import RVIsolation
 import RVMCP
 import RVPolicy
 import RVIsolationCore
+import RVSecrets
 
 /// `rv report`: one machine's governance posture for MDM / fleet collection.
 /// Never resolves secret values, so it never prompts or touches the network.

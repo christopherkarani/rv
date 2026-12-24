@@ -4,6 +4,7 @@ import RVDomain
 import RVIsolation
 import RVPolicy
 @testable import RVCLI
+import RVSecrets
 
 /// Store writes with the owner's word, for tests that only need a file in
 /// place. Tests of who approved a change pass `by:` themselves.

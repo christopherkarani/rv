@@ -560,11 +560,6 @@ actor ActionApprovalCeremonyService {
         await prune()
     }
 
-    func principalLost(_ instanceID: AgentInstanceID) async {
-        await authorizer.principalInvalidated(instanceID)
-        await prune()
-    }
-
     func uiSessionAuthenticated() {
         emit(.uiSessionAuthenticated, approvalID: nil, principal: nil,
             digest: nil, continuation: nil, outcome: "registered")

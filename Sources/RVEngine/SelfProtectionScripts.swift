@@ -122,7 +122,7 @@ private func programKind(_ program: String) -> ProgramKind {
 /// alone they would flag any one-liner that imports a module. Matched
 /// case-sensitively, as the CLI parses them.
 private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
-    "uninstall", "setup", "--observe", "--save", "draft", "rollback", "disable", "add-command",
+    "uninstall", "setup", "--observe", "--save", "draft", "rollback", "reset-log", "disable", "add-command",
     "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling", "tune", "term",
     // `rv keys forget`: `keys` alone only reads, so the removal word is the one needed.
     "forget",

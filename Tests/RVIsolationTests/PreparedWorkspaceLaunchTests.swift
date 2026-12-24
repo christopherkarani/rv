@@ -780,31 +780,6 @@ struct PreparedWorkspaceLaunchTests {
         )
     }
 
-    @Test func explicitInvalidateMakesPreparedUnusable() throws {
-        let tree = try ContainmentTree()
-        let supervisor = try preparedSupervisor(tree)
-        defer { _ = supervisor.close() }
-        let definition = preparedDefinition(projects: [tree.workspaceURL.path])
-        let selection = preparedNamedSelection(definition)
-        let (host, generation) = preparedHost()
-        let prepared = try supervisor.prepareIdentityLaunch(
-            selection: selection, arguments: [], io: .discard,
-            host: host, generation: generation
-        ).get()
-        let id = prepared.binding.preparedLaunchID
-        #expect(supervisor.describePreparedLaunch(id) != nil)
-        supervisor.invalidatePreparedLaunch(id)
-        supervisor.invalidatePreparedLaunch(id)
-        #expect(supervisor.describePreparedLaunch(id) == nil)
-        #expect(
-            dispatchFailure(supervisor.dispatchPreparedLaunch(
-                prepared,
-                sessionStore: .file(tree.rootURL.appendingPathComponent("inv-runtime.jsonl")),
-                admission: .failClosed
-            )) == .unknownPreparedLaunch
-        )
-    }
-
     @Test func workspaceClosureInvalidatesPrepared() throws {
         let tree = try ContainmentTree()
         let supervisor = try preparedSupervisor(tree)

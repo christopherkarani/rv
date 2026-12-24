@@ -1,6 +1,6 @@
 # AWS Signature Version 4 test vectors
 
-Known-answer vectors for `AWSSigV4` (`Sources/RVIsolation/SecretGatewaySigV4.swift`),
+Known-answer vectors for `AWSSigV4` (`Sources/RVSecrets/SecretGatewaySigV4.swift`),
 driven by `Tests/RVIsolationTests/SecretGatewaySigV4Tests.swift`.
 
 - Source: https://github.com/awslabs/aws-c-auth, `tests/aws-signing-test-suite/v4/`

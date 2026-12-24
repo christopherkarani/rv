@@ -1,4 +1,5 @@
 import Foundation
+import RVSecrets
 
 /// An agent CLI that runs in rv's boxes, and how its model login reaches
 /// the box (plan piece 3.1).

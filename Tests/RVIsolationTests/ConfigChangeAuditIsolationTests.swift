@@ -8,6 +8,7 @@ import RVHistory
 import RVIsolation
 import Testing
 import RVPolicy
+import RVSecrets
 
 /// `secrets.json` saves and accepted organization serials are recorded in
 /// `audit.jsonl` by name and number only, before they take effect.

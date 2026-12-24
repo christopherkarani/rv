@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// `rv keys forget NAME` (v6b "Forget, with a safety net", with Q1's name):

@@ -172,45 +172,6 @@ public struct AgentInstance: Hashable, Sendable, Equatable {
         self.delegableAuthority = delegableAuthority
         self.mintedAt = mintedAt
     }
-
-    /// Creates the record for a delegated child of this instance, or nil
-    /// when `authority` widens beyond this instance's delegable authority.
-    /// Equal authority is accepted; authority only narrows.
-    ///
-    /// The child always mints a fresh instance ID, binds the caller-supplied
-    /// fresh runtime session, keeps an explicit parent reference with its own
-    /// authority snapshot, and inherits owner, definition, and workspace from
-    /// the parent. No parent credential material is copied: the child carries
-    /// none.
-    public func makeDelegatedChild(
-        authority: AgentAuthority,
-        runtimeSessionID: RuntimeSessionID,
-        executableEvidence: ExecutableEvidence,
-        assurance: ExecutableAssurance,
-        groupLeader: RuntimeChildIdentity,
-        workloadProcess: RuntimeChildIdentity?,
-        mintedAt: Date
-    ) -> AgentInstance? {
-        guard delegableAuthority.contains(authority) else {
-            return nil
-        }
-        return AgentInstance(
-            id: AgentInstanceID(),
-            owner: owner,
-            definitionID: definitionID,
-            definitionRevision: definitionRevision,
-            workspaceSessionID: workspaceSessionID,
-            runtimeSessionID: runtimeSessionID,
-            executableEvidence: executableEvidence,
-            assurance: assurance,
-            groupLeader: groupLeader,
-            workloadProcess: workloadProcess,
-            parent: AgentDelegation(parentInstanceID: id, delegatedAuthority: authority),
-            effectiveAuthority: authority,
-            delegableAuthority: authority,
-            mintedAt: mintedAt
-        )
-    }
 }
 
 /// Trusted principal context for admission and policy evaluation.

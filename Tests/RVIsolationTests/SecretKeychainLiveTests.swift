@@ -3,6 +3,7 @@ import Foundation
 import Security
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Real login-keychain round trip through the production resolver.
 /// Opt in with `RV_LIVE_KEYCHAIN=1` (CI keychains are often locked).

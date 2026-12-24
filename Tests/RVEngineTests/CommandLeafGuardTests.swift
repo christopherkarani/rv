@@ -69,6 +69,7 @@ struct CommandLeafGuardTests {
         .protect: (["git off"], ["git", "git off --propose"]),
         .policyDraft: (["--save"], [""]),
         .policyRollback: (["--save"], [""]),
+        .policyResetLog: (["--save", "$S"], ["", "--json"]),
         .setup: (["--observe"], [""]),
         .`init`: (["--varlock .env.schema"], ["", "--varlock .env.schema --dry-run"]),
         .upgrade: (["", "--undo", "--plain", "--list --undo"], ["--list", "--rehearse", "--list --plain"]),

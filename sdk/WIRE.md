@@ -444,7 +444,7 @@ impossible combinations (the Swift side throws `EvaluationResultDecodingError`):
 - `SafeMatch{packID, patternName}`. `MatchingView` is a string newtype
   (T1-normalized command text, distinct from the raw command).
 - `analysis` is present only when the analyzer produced a non-unknown analysis,
-  and is omitted otherwise (verified: `PendingActionTests` asserts the key
+  and is omitted otherwise (verified: `StoredShellActionTests` asserts the key
   absent). Its object shape is Swift-synthesized with a single case key; observed
   encodings: `{"git":{"_0":{...}}}`, `{"filesystem":{"_0":{...}}}`,
   `{"wrapper":{"_0":"bash","inner":{...}}}`, `{"unwrapLimited":{}}`,

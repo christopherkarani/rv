@@ -5,6 +5,7 @@ import RVMCP
 import Synchronization
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 private typealias JSONValue = RVMCP.JSONValue
 

@@ -1,6 +1,7 @@
 import Dispatch
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 @Suite("Secret gateway stages")
 struct SecretGatewayStagesTests {

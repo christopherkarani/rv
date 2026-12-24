@@ -14,6 +14,7 @@ import RVIsolation
 import RVMCP
 import RVPolicy
 import RVIsolationCore
+import RVSecrets
 
 /// `rv connect [<console url>]`: device-code sign-in, then forwarding.
 ///

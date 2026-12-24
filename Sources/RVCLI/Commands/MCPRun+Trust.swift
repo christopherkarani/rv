@@ -11,6 +11,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVSecrets
 import Synchronization
 
 /// `rv mcp trust`: sign mcp.json and the queued tool definitions after the owner reviews them.

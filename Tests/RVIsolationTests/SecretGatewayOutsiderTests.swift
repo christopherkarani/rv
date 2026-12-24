@@ -7,6 +7,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 import RVIsolationCore
 
 /// A peer is a member of the runtime only when its client port was marked.

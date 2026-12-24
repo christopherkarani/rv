@@ -7,6 +7,7 @@ import Foundation
 import RVPolicy
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Characterization pins for the secret definition's cross-field rules, written
 /// against the decoder as it stands. They exist so a later restructuring of where

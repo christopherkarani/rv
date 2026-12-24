@@ -1,4 +1,5 @@
 import Foundation
+import RVIsolationCore
 
 /// `start` on a port the project's warm VM already relays to
 /// (``BoxWarmPorts``), else on any free port as before. A port another
@@ -8,23 +9,7 @@ import Foundation
 /// fresh port is used. A listener already running keeps its port.
 extension EgressProxy {
     public func start(preferring port: Int?) -> Result<Int, EgressStartError> {
-        if let port, BoxWarmPorts.isUsable(port), LoopbackProbe.isServed(port: port) == false {
-            lock.lock()
-            requestedPort = port
-            lock.unlock()
-            let preferred = start()
-            lock.lock()
-            requestedPort = 0
-            lock.unlock()
-            if case .success = preferred { return preferred }
-        }
-        return start()
-    }
-}
-
-extension SecretGateway {
-    public func start(preferring port: Int?) -> Result<Int, EgressStartError> {
-        if let port, BoxWarmPorts.isUsable(port), LoopbackProbe.isServed(port: port) == false {
+        if let port = LoopbackProbe.free(port) {
             lock.lock()
             requestedPort = port
             lock.unlock()

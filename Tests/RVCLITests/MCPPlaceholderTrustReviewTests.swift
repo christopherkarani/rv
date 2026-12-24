@@ -3,6 +3,7 @@ import RVIsolation
 import RVMCP
 import Testing
 @testable import RVCLI
+@testable import RVSecrets
 
 @Suite("rv mcp trust: placeholders")
 struct MCPPlaceholderTrustReviewTests {

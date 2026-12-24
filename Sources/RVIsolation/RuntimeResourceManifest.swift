@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVFileStore
 import RVDomain
+import RVSecrets
 
 /// A credential-selection tag derived from a trusted agent definition.
 ///

@@ -8,6 +8,7 @@ import Synchronization
 import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
+@testable import RVSecrets
 
 /// A stand-in runtime group; the stub checks below never query the kernel.
 let testProcessGroup = ProcessGroupFact(pgid: ValidatedPGID(4242)!, startSeconds: 1, startMicroseconds: 2)

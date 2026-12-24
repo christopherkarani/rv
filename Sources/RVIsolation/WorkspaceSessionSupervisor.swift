@@ -6,6 +6,7 @@ import Foundation
 import RVDomain
 import RVPolicy
 import RVIsolationCore
+import RVSecrets
 
 /// Why a workspace operation stopped.
 ///
@@ -1138,17 +1139,6 @@ final class WorkspaceSessionSupervisor: Sendable {
     /// retained execution state.
     func describePreparedLaunch(_ id: PreparedLaunchID, now: Date = Date()) -> PreparedLaunchDescription? {
         preparedLaunches.description(for: id, now: now)
-    }
-
-    /// Explicitly invalidates one prepared launch. Idempotent. Takes the
-    /// lifecycle lock (ordering: lifecycle, then store) so removal is
-    /// mutually exclusive with the spawn-commit check: an invalidation
-    /// racing dispatch either lands before the commit check (dispatch
-    /// fails) or after the spawn commits (too late, correctly).
-    func invalidatePreparedLaunch(_ id: PreparedLaunchID) {
-        state.withLock { _ in
-            preparedLaunches.remove(id)
-        }
     }
 
     /// Derives spawn-commit executable verification from the retained

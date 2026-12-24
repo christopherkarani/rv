@@ -11,6 +11,7 @@ import FoundationNetworking
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Loopback HTTP/1.1 upstream, one thread per connection, counting the
 /// requests it receives by method and path. `/big` answers `bigBytes` x's

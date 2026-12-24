@@ -195,7 +195,9 @@ struct PolicyRollbackCommandTests {
                     try await PolicyRollbackCommand.parse(["1", "--save"]).run()
                 }
             }
-            #expect(missing.stderr == "✕ The policy revision log is missing; nothing was changed.\n")
+            #expect(
+                missing.stderr == "✕ The policy revision log is missing; nothing was changed.\n\n"
+                    + "  See it and start it over:\n    rv policy reset-log\n")
             #expect(try fixture.session.loadMachineDocument().rules == [denyPush, allowDiscard])
         }
     }
@@ -492,7 +494,7 @@ struct PolicyRollbackCommandTests {
     @Test func showRevisionFailuresDoNotClaimAWrite() {
         let line = PolicyRollbackRun.failure(
             TypedRuleStoreError.logMissing, revision: 1, repo: false, command: "policy show")
-        #expect(line == "✕ The policy revision log is missing.\n")
+        #expect(line.hasPrefix("✕ The policy revision log is missing.\n"))
     }
 
     @Test func showRevisionPrintsThatRevisionsTOML() async throws {
@@ -550,7 +552,7 @@ private final class SummaryRecorder {
     var summaries: [String] = []
 }
 
-private struct RollbackFixture {
+struct RollbackFixture {
     let home: HomeDirectory
     let workspace: URL
     var config: URL { RVPolicyPaths.configDirectory(home: home) }
@@ -576,7 +578,7 @@ private struct RollbackFixture {
     }
 }
 
-private func withRollbackFixture(_ body: (RollbackFixture) async throws -> Void) async throws {
+func withRollbackFixture(_ body: (RollbackFixture) async throws -> Void) async throws {
     let home = try isolatedHome()
     let workspace = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-rollback-ws-\(UUID().uuidString)", isDirectory: true)

@@ -4,6 +4,7 @@ import RVPolicy
 import Synchronization
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 @Suite("MCP under organization policy")
 struct MCPManagedPolicyTests {

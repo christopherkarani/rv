@@ -22,7 +22,10 @@ extension TypedRuleStore {
         try saveRepo(rules, workspace: workspace, by: .testOwner)
     }
 
-    func reinitializeMachineLog() throws { try reinitializeMachineLog(by: .testOwner) }
+    /// Starts the log over from whatever `policy.toml` holds now.
+    func reinitializeMachineLog() throws {
+        try reinitializeMachineLog(sealing: PolicyRevisionIdentity.hash(try loadMachineDocument()), by: .testOwner)
+    }
 
     @discardableResult
     func rollbackMachine(
@@ -107,16 +110,4 @@ extension HostModeStore {
     }
 
     func savePause(_ window: GuardWindow) throws { try savePause(window, by: .testOwner) }
-}
-
-extension RulePinStore {
-    @discardableResult
-    func save(
-        record: PendingApproval, polarity: PinnedRulePolarity, draft: String, now: Date,
-        matchingView: MatchingView? = nil, maskedSegments: [String]? = nil
-    ) throws -> RuleSaveOutcome {
-        try save(
-            record: record, polarity: polarity, draft: draft, now: now, matchingView: matchingView,
-            maskedSegments: maskedSegments, by: .testOwner)
-    }
 }

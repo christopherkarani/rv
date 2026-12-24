@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Fast warm start: the VM stays warm between runs, each run asks for the
 /// ports the VM relays to, and the image probe is skipped when nothing
