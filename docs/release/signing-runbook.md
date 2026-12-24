@@ -79,7 +79,7 @@ to a password manager or an offline encrypted disk.
    check there is a private key under it. Right-click → **Export…** → format
    **Personal Information Exchange (.p12)** → save as `<path-to-your.p12>` and
    set a **non-empty** password. The workflow treats an empty password as a
-   missing secret (`.github/workflows/release.yml:104`).
+   missing secret (`.github/workflows/release.yml:92`).
 
 What comes out: `<path-to-your.p12>` (certificate + private key) and its password.
 
@@ -227,12 +227,12 @@ base64 < <file> | tr -d '\n' | base64 --decode | cmp - <file>
 | 4 | `NOTARY_KEY_ID` | API Key ID | plain text | `Scripts/sign-macos.sh:168,314` |
 | 5 | `NOTARY_ISSUER_ID` | Issuer ID | plain text | `Scripts/sign-macos.sh:169,314` |
 | 6 | `NOTARY_KEY_P8` | the `.p8` file | **base64** of the file, not the PEM text | `Scripts/sign-macos.sh:299` |
-| 7 | `RV_CUSTODIAN_PROVISIONING_PROFILE_B64` | the `.provisionprofile` | base64 | `.github/workflows/release.yml:99-103` |
+| 7 | `RV_CUSTODIAN_PROVISIONING_PROFILE_B64` | the `.provisionprofile` | base64 | `.github/workflows/release.yml:87-91` |
 | 8 | `RV_RELEASE_SSH_SIGNING_KEY` | the private key file | **raw text**, not base64 | `Scripts/release-sign-sums.sh:182` |
 
 Secrets 1 to 7 reach only the gate job's **Sign and notarize** step
-(`.github/workflows/release.yml:82-115`). Secret 8 reaches only the publish
-job's **Sign SHA256SUMS** step (`.github/workflows/release.yml:400-407`).
+(`.github/workflows/release.yml:70-103`). Secret 8 reaches only the publish
+job's **Sign SHA256SUMS** step (`.github/workflows/release.yml:514-521`).
 
 ### 2.1 `DEVELOPER_ID_APP`
 
@@ -314,7 +314,7 @@ base64 < <path-to-AuthKey_KEYID.p8> | tr -d '\n' | gh secret set NOTARY_KEY_P8 -
 * Contains: the `.provisionprofile` from 1.4.
 * Encoding: base64 of the file. The workflow decodes it into
   `rv-custodian.provisionprofile` and exports its path as
-  `RV_CUSTODIAN_PROVISIONING_PROFILE` (`.github/workflows/release.yml:99-103`).
+  `RV_CUSTODIAN_PROVISIONING_PROFILE` (`.github/workflows/release.yml:87-91`).
   `sign-macos.sh` copies it to `RVApprovals.app/Contents/embedded.provisionprofile`
   (`Scripts/sign-macos.sh:282`).
 * Store:
@@ -340,7 +340,7 @@ gh secret set RV_RELEASE_SSH_SIGNING_KEY --repo christopherkarani/rv < <path-to>
 
 This is a variable, not a secret. Set to `1`, the gate fails when any of
 secrets 1 to 6 is missing instead of shipping an unsigned macOS build
-(`.github/workflows/release.yml:108-110`), and publish fails without secret 8
+(`.github/workflows/release.yml:96-98`), and publish fails without secret 8
 (`Scripts/release-sign-sums.sh:165-168`).
 
 ```bash
@@ -370,9 +370,9 @@ binaries. Before tagging `v<X.Y.Z>`, merge a PR that sets the new version in:
 
 ### 3.2 Rehearse with a manual run (signs and notarizes, publishes nothing)
 
-`workflow_dispatch` runs gate (including real signing and notarization),
-macOS 15 smoke, Linux builds and install smoke, but **skips publish**
-(`.github/workflows/release.yml:372`, `if: github.event_name == 'push'`), and so
+`workflow_dispatch` runs gate (including real signing and notarization), the
+macOS tests, macOS 15 smoke, Linux builds and install smoke, but **skips publish**
+(`.github/workflows/release.yml:482`, `if: github.event_name == 'push'`), and so
 also skips the SSH signature step.
 
 ```bash
@@ -427,11 +427,13 @@ verified here for a signed run.
 
 | Job | Runner | Does | v0.2.1 time |
 |---|---|---|---|
-| `gate` | macos-26 | Installs Swift 6.4; preflight and module tests (≈10 min); isolation tests in three shards (≈14 min); `Scripts/release.sh` builds and stages everything, including `RVApprovals.app` (≈6 min); **Sign and notarize** (`Scripts/sign-macos.sh --keychain-from-env`); C hook and host-attach proofs against the signed stage; uploads `rv-<tag>` (the stage) and `release-assets-darwin-arm64` (renamed by `Scripts/release-assets.sh`, with `RVApprovals.app` zipped as `rv-approvals-darwin-arm64.zip`). Timeout 120 min. | 33 min (+ notarization) |
+| `gate` | macos-26 | Installs Swift 6.4; `Scripts/release.sh` builds and stages everything, including `RVApprovals.app` (≈6 min); **Sign and notarize** (`Scripts/sign-macos.sh --keychain-from-env`); C hook and host-attach proofs against the signed stage; uploads `rv-<tag>` (the stage) and `release-assets-darwin-arm64` (renamed by `Scripts/release-assets.sh`, with `RVApprovals.app` zipped as `rv-approvals-darwin-arm64.zip`). Timeout 90 min. | 33 min (+ notarization), with the tests still in this job |
+| `module-tests` | macos-26 | Preflight and every module test except isolation, then the non-blocking timing tests. Runs in parallel with gate. | part of gate |
+| `isolation-tests` | macos-26 | Isolation tests in three runs, one after another. Runs in parallel with gate. | part of gate |
 | `linux` ×2 | ubuntu-22.04 / -arm | Builds and stages the Linux binaries, smoke-runs them, checks the glibc floor against `install.sh`, uploads `release-assets-linux-*`. Runs in parallel with gate. | 8–11 min |
 | `sequoia-smoke` | macos-15 | Checks `minos 15.0`; when gate reports `signed=1`, verifies the hardened Developer ID signature and Gatekeeper `source=Notarized Developer ID` for `rv`, `rv-cli`, `rvd`, `rv-workspace-host`, `rv-pty-claim`; runs the binaries. | < 1 min |
 | `install-smoke` ×4 | macos-15, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-22.04 | Runs the repo's `install.sh` against the renamed assets over loopback (`Scripts/install-smoke.sh --local`). | ≈1 min each |
-| `publish` | ubuntu-24.04 | Only on a tag push. Adds `install.sh` and `SHA256SUMS`, signs `SHA256SUMS` into `SHA256SUMS.sig` with secret 8, then creates the GitHub release (or uploads with `--clobber` if it exists). The release is **not** a draft: it becomes "latest" at once, and `curl … | sh` installs pick it up. | < 1 min |
+| `publish` | ubuntu-24.04 | Only on a tag push, and only when every job above passed. Adds `install.sh` and `SHA256SUMS`, signs `SHA256SUMS` into `SHA256SUMS.sig` with secret 8, then creates the GitHub release (or uploads with `--clobber` if it exists). The release is **not** a draft: it becomes "latest" at once, and `curl … | sh` installs pick it up. | < 1 min |
 | `curl-e2e` ×3 | macos-15, ubuntu-24.04, ubuntu-24.04-arm | Installs from the live URL `https://rykanv.com/install`. | < 1 min |
 
 Expect about 40–60 minutes from tag push to the end of `curl-e2e`.

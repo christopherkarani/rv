@@ -1201,10 +1201,10 @@ Line numbers are where the behaviour or the statement quoted is found.
 | C190 | Sources/RVCLI/Commands/MCPCustodianCommand.swift:38-73; Sources/RVCLI/Commands/MCPCustodianCommand.swift:101-106 |
 | C191 | Sources/RVCLI/Commands/MCPCustodianCommand.swift:209-216; Sources/RVCLI/Setup/RootTrust.swift:36-53 |
 | C192 | .github/workflows/release.yml:3-7 |
-| C193 | .github/workflows/release.yml:84-115; Scripts/sign-macos.sh:247-249; Scripts/sign-macos.sh:310-326 |
+| C193 | .github/workflows/release.yml:70-103; Scripts/sign-macos.sh:247-249; Scripts/sign-macos.sh:310-326 |
 | C194 | Scripts/sign-macos.sh:261-262 |
-| C195 | .github/workflows/release.yml:390-391; Scripts/release-sign-sums.sh:36-37; Scripts/release-sign-sums.sh:58-71 |
-| C196 | .github/workflows/release.yml:24 |
+| C195 | .github/workflows/release.yml:520; Scripts/release-sign-sums.sh:36-37; Scripts/release-sign-sums.sh:58-71 |
+| C196 | .github/workflows/release.yml:28 |
 | C197 | install.sh:71; install.sh:252 |
 | C198 | install.sh:101-111 |
 | C199 | install.sh:829-831; install.sh:866-881; install.sh:925-930 |
