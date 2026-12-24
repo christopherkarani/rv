@@ -162,7 +162,10 @@ const RULES: &[Rule] = &[
     rule("github/delete-secret", "deletes a secret, which GitHub never shows again")
         .on(&[on("secret delete|remove")])
         .instead("gh secret list", "shows the names of what there is")
-        .source("gh help secret delete; https://docs.github.com/actions/concepts/security/secrets")
+        .source(
+            "gh help secret delete; https://docs.github.com/rest/actions/secrets#get-a-repository-\
+             secret \"without revealing its encrypted value\"",
+        )
         .stops(&["gh secret delete API_KEY", "gh secret remove API_KEY --env prod"])
         .runs(&["gh secret set API_KEY", "gh secret list", "gh variable delete MODE"]),
     rule("github/delete-workspace", "deletes a codespace with work in it that was never pushed")

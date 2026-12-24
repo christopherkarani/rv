@@ -22,7 +22,9 @@ const RULES: &[Rule] = &[
     drop()
         .on(&[on("").unless("-readonly").when(|call| does(call, Loss::Whole))])
         .instead("sqlite3 FILE '.backup copy.db'", "keeps a copy first")
-        .source("https://sqlite.org/cli.html, lang_droptable.html \"there is no way to recover\"")
+        .source(
+            "https://sqlite.org/cli.html, lang_droptable.html \"The table can not be recovered\"",
+        )
         .stops(&[
             "sqlite3 app.db 'DROP TABLE users'",
             "sqlite3 -batch -cmd '.timeout 100' app.db 'drop table if exists users;'",
