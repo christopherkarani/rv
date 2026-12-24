@@ -130,6 +130,10 @@ impl Here<'_> {
         if !word.exact && (text.contains(['$', '`']) || text.starts_with("<(")) {
             return None;
         }
+        // Some of what `find` finds. `found` says which.
+        if text.ends_with("/…") {
+            return None;
+        }
         // The home folder of somebody else.
         if text.starts_with('~') && !is_literal {
             return None;

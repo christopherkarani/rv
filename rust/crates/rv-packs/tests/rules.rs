@@ -66,9 +66,13 @@ fn what_is_in_question_runs_when_the_owner_says_so() {
         assert_eq!(stopped_by(command, TODAY).len(), 1, "{command}");
         assert!(stopped_by(command, RUN_MORE).is_empty(), "{command}");
     }
-    for command in
-        ["git branch -D x", "git branch -df x", "git clean -fdx", "git clean -fd", "wipefs -a /dev/sda"]
-    {
+    for command in [
+        "git branch -D x",
+        "git branch -df x",
+        "git clean -fdx",
+        "git clean -fd",
+        "wipefs -a /dev/sda",
+    ] {
         assert_eq!(stopped_by(command, RUN_MORE).len(), 1, "{command}");
     }
 }

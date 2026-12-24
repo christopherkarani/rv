@@ -54,7 +54,9 @@ const OVERWRITE: &[Rule] =
 fn writes_to_a_disk(call: &Call<'_>) -> bool {
     let words = call.words();
     let by_words = match call.run.program() {
-        "dd" => words.iter().filter_map(|word| written(word)).any(|to| is_disk(&to) || to.is_unknown()),
+        "dd" => {
+            words.iter().filter_map(|word| written(word)).any(|to| is_disk(&to) || to.is_unknown())
+        }
         "tee" => words.iter().any(|word| is_disk(word)),
         "cp" => words.last().is_some_and(|word| is_disk(word)),
         _ => false,

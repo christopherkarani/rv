@@ -4,7 +4,7 @@
 //! which options take a value, so the real program's name is found and not an
 //! option's value.
 
-use crate::{Word, find, inline, words};
+use crate::{Run, Word, find, inline, words};
 
 /// A command with its wrappers taken off.
 #[derive(Default)]
@@ -131,6 +131,8 @@ const WRAPPERS: &[Wrapper] = &[
     wrapper("podman exec", "euw", &["--env", "--user", "--workdir", "--env-file"], 1),
     wrapper("docker run", "aehlmpuvw", DOCKER_RUN, 1),
     wrapper("podman run", "aehlmpuvw", DOCKER_RUN, 1),
+    wrapper("docker-compose exec", "euw", &["--env", "--user", "--workdir"], 1),
+    wrapper("docker-compose run", "euwvp", DOCKER_RUN, 1),
     wrapper("kubectl exec", "nc", &["--namespace", "--container"], 1),
     // Programs that set something up first: keys, a tool version, a venv.
     wrapper("rv run", "", &["--key", "--env"], 0),
@@ -156,7 +158,7 @@ const WRAPPERS: &[Wrapper] = &[
 ];
 
 /// Wrappers whose command runs in another place than this computer.
-pub(crate) const ELSEWHERE: [&str; 4] = ["ssh", "docker", "podman", "kubectl"];
+pub(crate) const ELSEWHERE: [&str; 5] = ["ssh", "docker", "docker-compose", "podman", "kubectl"];
 
 /// The most input lines that `xargs` and `parallel` are followed through.
 const FOLLOWED_LINES: usize = 64;
@@ -258,6 +260,11 @@ fn step(peeled: &mut Peeled, sets: &[(String, Word)], fed: &Fed<'_>) -> bool {
         return false;
     }
     let options: Vec<Word> = peeled.words.drain(..start).collect();
+    // `tmux send-keys 'rm -rf x' Enter`
+    if peeled.words.last().is_some_and(|w| program == "tmux" && matches!(&*w.text, "Enter" | "C-m"))
+    {
+        peeled.words.pop();
+    }
     if wrapper.name == "xargs" {
         hand_over(&mut peeled.words, &options, fed);
         peeled.adds_words = matches!(fed, Fed::Words(_));
@@ -291,7 +298,7 @@ fn program_at(wrapper: &Wrapper, peeled: &mut Peeled) -> usize {
                 // The text and the words after it make one command:
                 // `env -S'rm -rf' x`.
                 let from = if attached.is_empty() { at + 1 } else { at };
-                let rest = join(peeled.words.get(from + 1..).unwrap_or(&[]));
+                let rest = spelled(peeled.words.get(from + 1..).unwrap_or(&[]));
                 let first = if attached.is_empty() {
                     peeled.words.get(from).map_or("", |w| w.text.as_str())
                 } else {
@@ -434,7 +441,7 @@ const LOOKED_FOR: [&str; 36] = [
     "cd", ":",
 ];
 
-pub(crate) fn is_looked_for(program: &str) -> bool {
+fn is_looked_for(program: &str) -> bool {
     LOOKED_FOR.contains(&program)
 }
 
@@ -450,7 +457,7 @@ pub(crate) fn lower_case(program: &mut Word) {
 }
 
 /// Programs that never run their arguments, whatever those say.
-const NEVER_RUN: [&str; 62] = [
+const NEVER_RUN: [&str; 61] = [
     "echo",
     "printf",
     "print",
@@ -503,7 +510,6 @@ const NEVER_RUN: [&str; 62] = [
     "sort",
     "sed",
     "gsed",
-    "rsync",
     "claude",
     "codex",
     "gemini",
@@ -567,15 +573,40 @@ pub(crate) fn may_run(words: &[Word]) -> impl Iterator<Item = (&str, bool)> {
     let program = name.rsplit('/').next().unwrap_or("");
     let runs = !NEVER_RUN.contains(&program) && !is_rv(name);
     words.iter().zip(words.iter().skip(1)).filter_map(move |(before, word)| {
-        let text = word.text.as_str();
-        let asked = OPTIONS.contains(&before.text.as_str());
+        // `tar --to-command='rm x'`
+        let set = word.text.split_once('=').filter(|(name, _)| name.starts_with("--"));
+        let (option, text) = set.unwrap_or((&before.text, &word.text));
+        let asked = OPTIONS.contains(&option);
         let several = text.trim().contains('\n') && !asked;
-        let prose = PROSE.contains(&before.text.as_str());
+        let prose = PROSE.contains(&option);
         // `vim -c '!rm x'`, `vim '+!rm x'`
         let command = text.trim().trim_start_matches(['+', ':', '!']);
         (runs && !several && !prose && command.contains(char::is_whitespace))
             .then_some((command, asked))
     })
+}
+
+/// The command among the arguments of a program that rv does not know:
+/// `chronic git push --force`, `taskset 1 mkfs /dev/sda1`.
+pub(crate) fn may_start(words: &[Word], known: fn(&str) -> bool) -> Option<Vec<Word>> {
+    const HARMFUL: [&str; 11] =
+        ["rm", "mv", "find", "dd", "shred", "chmod", "chown", "git", "sh", "bash", "zsh"];
+    let (name, args) = words.split_first()?;
+    let program = name.text.rsplit('/').next().unwrap_or("");
+    // `fix: git reset --hard …` is a line of prose.
+    let never = known(program)
+        || NEVER_RUN.contains(&program)
+        || is_rv(&name.text)
+        || program.contains(':');
+    let starts = |word: &Word| HARMFUL.contains(&&*word.text) || known(&word.text);
+    let at = args.iter().position(starts).filter(|_| !never)?;
+    args.get(at..).filter(|command| command.len() > 1).map(<[Word]>::to_vec)
+}
+
+/// Whether `text` is a command that a rule may be about, and no sentence:
+/// `deletes the rm -rf row` starts with a program that nobody has.
+pub(crate) fn makes_sense(run: &Run, known: fn(&str) -> bool) -> bool {
+    is_looked_for(run.program()) || known(run.program())
 }
 
 /// Reads a shell's own arguments: `sh script`, `sh -c TEXT`, or its input.
@@ -624,17 +655,21 @@ fn shell_script(peeled: &mut Peeled) {
 
 /// `ssh host rm -rf /` runs `rm -rf /` over there.
 fn ssh(peeled: &mut Peeled) -> bool {
-    let mut at = 1;
-    while let Some(word) = peeled.words.get(at) {
-        if !word.text.starts_with('-') {
-            break;
+    let after_options = |mut at: usize| {
+        while let Some(word) = peeled.words.get(at).filter(|word| word.text.starts_with('-')) {
+            let last = word.text.chars().last().unwrap_or('-');
+            let valued = word.text.len() == 2 && "bcDEeFIiJLlmOopQRSWw".contains(last);
+            at += if valued { 2 } else { 1 };
+            if word.text == "--" {
+                break;
+            }
         }
-        let last = word.text.chars().last().unwrap_or('-');
-        at += if word.text.len() == 2 && "bcDEeFIiJLlmOopQRSWw".contains(last) { 2 } else { 1 };
-    }
-    let rest = peeled.words.get(at + 1..).unwrap_or(&[]);
+        at
+    };
+    let host = after_options(1);
+    let rest = peeled.words.get(after_options(host + 1)..).unwrap_or(&[]);
     if rest.is_empty() {
-        peeled.reads_script_from_stdin = at < peeled.words.len();
+        peeled.reads_script_from_stdin = host < peeled.words.len();
     } else {
         peeled.scripts.push(join(rest));
         peeled.words.clear();
@@ -648,9 +683,11 @@ fn ssh(peeled: &mut Peeled) -> bool {
 fn git_scripts(words: &[Word], sets: &[(String, Word)]) -> Vec<String> {
     let mut found = Vec::new();
     let Some((command, args)) = git_command(words) else { return found };
-    for (_, pair) in words.iter().zip(words.iter().skip(1)).filter(|(option, _)| option.text == "-c")
+    for (_, pair) in
+        words.iter().zip(words.iter().skip(1)).filter(|(option, _)| option.text == "-c")
     {
-        let set = pair.text.split_once('=').and_then(|(key, value)| Some((alias_name(key)?, value)));
+        let set =
+            pair.text.split_once('=').and_then(|(key, value)| Some((alias_name(key)?, value)));
         found.extend(set.map(|(name, value)| {
             alias(value, if name.eq_ignore_ascii_case(command) { args } else { &[] })
         }));
@@ -659,6 +696,13 @@ fn git_scripts(words: &[Word], sets: &[(String, Word)]) -> Vec<String> {
     let is_value = |name: &str| name.starts_with("GIT_CONFIG_VALUE_");
     found.extend(sets.iter().filter(|(n, _)| is_value(n)).map(|(_, v)| alias(&v.text, &[])));
     match command {
+        "filter-branch" => {
+            let is_filter =
+                |word: &Word| word.text.starts_with("--") && word.text.ends_with("-filter");
+            let filters =
+                args.iter().zip(args.iter().skip(1)).filter(|(option, _)| is_filter(option));
+            found.extend(filters.map(|(_, script)| script.text.clone()));
+        }
         "rebase" => {
             for (at, word) in args.iter().enumerate() {
                 match word.text.as_str() {
@@ -672,7 +716,8 @@ fn git_scripts(words: &[Word], sets: &[(String, Word)]) -> Vec<String> {
             let mut rest = args.iter().skip_while(|w| !matches!(&*w.text, "foreach" | "run"));
             rest.next();
             let rest: Vec<Word> = rest.skip_while(|w| w.text.starts_with('-')).cloned().collect();
-            found.push(join(&rest));
+            // `submodule foreach` puts its words together as `ssh` does.
+            found.push(if command == "bisect" { spelled(&rest) } else { join(&rest) });
         }
         _ => {}
     }
@@ -694,7 +739,7 @@ pub(crate) fn git_command(words: &[Word]) -> Option<(&str, &[Word])> {
 /// What an alias runs. It is Git's own words, or shell text after a `!`.
 pub(crate) fn alias(value: &str, args: &[Word]) -> String {
     match value.strip_prefix('!') {
-        Some(script) => format!("{script} {}", join(args)),
+        Some(script) => format!("{script} {}", spelled(args)),
         None => format!("git {value} {}", spelled(args)),
     }
 }

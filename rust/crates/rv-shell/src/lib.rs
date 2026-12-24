@@ -200,8 +200,8 @@ impl Run {
     }
 }
 
-/// How far the reader goes before it gives up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How far the reader goes before it gives up, and what it looks for.
+#[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// Commands found in one text.
     pub runs: usize,
@@ -210,11 +210,14 @@ pub struct Limits {
     /// Open `(`, `{`, `if`, `for`, `case` at once. The parser recurses on
     /// these and overflows an 8 MB stack near 3,000.
     pub nesting: usize,
+    /// Programs that rules know. When one of them stands among the arguments
+    /// of a program that nobody knows, it is read as a command of its own.
+    pub known: fn(&str) -> bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { runs: 2_000, depth: 12, nesting: 100 }
+        Self { runs: 2_000, depth: 12, nesting: 100, known: |_| false }
     }
 }
 

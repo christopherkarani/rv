@@ -101,15 +101,15 @@ pub(super) const BTRFS: Tool = Tool::new(
         .beginnings(),
     &[
         rule("disk/delete-subvolume", VOLUME)
-        .on(&[on("subvolume delete")])
-        .instead("btrfs subvolume list /", "shows the subvolumes there are")
-        .source("btrfs-subvolume(8) delete; btrfs(8) COMMAND SYNTAX")
-        .stops(&[
-            "btrfs subvolume delete x",
-            "btrfs sub del x",
-            "btrfs -q subvolume delete -i 5 /mnt",
-        ])
-        .runs(&["btrfs subvolume list /", "btrfs subvolume create x", "btrfs scrub start /"]),
+            .on(&[on("subvolume delete")])
+            .instead("btrfs subvolume list /", "shows the subvolumes there are")
+            .source("btrfs-subvolume(8) delete; btrfs(8) COMMAND SYNTAX")
+            .stops(&[
+                "btrfs subvolume delete x",
+                "btrfs sub del x",
+                "btrfs -q subvolume delete -i 5 /mnt",
+            ])
+            .runs(&["btrfs subvolume list /", "btrfs subvolume create x", "btrfs scrub start /"]),
         REPAIR
             .on(&[on("check").with("--repair")])
             .stops(&["btrfs check --repair /dev/sdb1"])
@@ -117,12 +117,10 @@ pub(super) const BTRFS: Tool = Tool::new(
     ],
 );
 
-const REPAIR: Rule = rule(
-    "disk/repair-btrfs",
-    "rewrites a broken file system, and may lose what can still be read",
-)
-.instead("btrfs check --readonly /dev/sda1", "says what is wrong, and changes nothing")
-.source("btrfs-check(8) --repair: \"Do not use --repair unless you are advised to do so\"");
+const REPAIR: Rule =
+    rule("disk/repair-btrfs", "rewrites a broken file system, and may lose what can still be read")
+        .instead("btrfs check --readonly /dev/sda1", "says what is wrong, and changes nothing")
+        .source("btrfs-check(8) --repair: \"Do not use --repair unless you are advised to do so\"");
 
 pub(super) const BTRFSCK: Tool = Tool::new(
     &["btrfsck"],

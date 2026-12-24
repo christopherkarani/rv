@@ -96,15 +96,16 @@ impl Grammar {
     }
 
     /// The option that a long name stands for, in the first table that has it.
+    /// A tool refuses a name cut so short that it may mean two, so it does not
+    /// matter which of them this gives.
     pub(crate) fn long(&self, tables: &[&'static str], name: &str) -> Option<Entry> {
         tables.iter().find_map(|options| {
             let exact = entries(options).find(|entry| entry.is(name));
             if exact.is_some() || self.style != Style::Gnu {
                 return exact;
             }
-            let mut like = entries(options)
-                .filter(|entry| entry.names().any(|n| n.starts_with("--") && n.starts_with(name)));
-            like.next().filter(|_| like.next().is_none())
+            entries(options)
+                .find(|entry| entry.names().any(|n| n.starts_with("--") && n.starts_with(name)))
         })
     }
 

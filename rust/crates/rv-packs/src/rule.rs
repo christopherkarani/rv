@@ -155,9 +155,10 @@ impl Rule {
 
     pub(crate) fn matches(&self, call: &mut Call<'_>, choices: Choices) -> bool {
         (choices.stop_more || !self.proposed)
-            && self.shapes.iter().any(|shape| {
-                !(choices.run_more && shape.in_question) && shape.matches(call)
-            })
+            && self
+                .shapes
+                .iter()
+                .any(|shape| !(choices.run_more && shape.in_question) && shape.matches(call))
     }
 }
 

@@ -66,7 +66,7 @@ const GRAMMAR: Grammar = Grammar::new(
         "push",
         "--all --branches --prune --mirror -n|--dry-run --porcelain -d|--delete --tags \
          --follow-tags --signed[=] --atomic -o|--push-option= --receive-pack|--exec= \
-         --force-with-lease[=] -f|--force --force-if-includes --repo= -u|--set-upstream --thin \
+         -f|--force --force-with-lease[=] --force-if-includes --repo= -u|--set-upstream --thin \
          -q|--quiet -v|--verbose --progress --recurse-submodules= --verify -4|--ipv4 -6|--ipv6",
     ),
     (
@@ -99,7 +99,7 @@ const RULES: &[Rule] = &[
                 .unless("--patch")
                 .when(|call| reaches_unnamed(call, 0)),
         ])
-        .instead("git stash -u", SET_ASIDE)
+        .instead("git stash", SET_ASIDE)
         .source(
             "git-reset(1) --hard, --merge; git-checkout(1) --force and \"git checkout [--] \
              <pathspec>\"; git-switch(1) --discard-changes; git-restore(1) --worktree; \
@@ -344,9 +344,9 @@ const RULES: &[Rule] = &[
         .on(&[
             on("push|send-pack").with("--delete|--mirror|--prune").unless("--dry-run"),
             on("push|send-pack").unless("--dry-run").when(|call| refs(call).any(is_deleted)),
-            on("push").unless("--dry-run").when(|call| {
-                set_for_remote(call, "mirror").any(|value| !IS_OFF.contains(&value))
-            }),
+            on("push")
+                .unless("--dry-run")
+                .when(|call| set_for_remote(call, "mirror").any(|value| !IS_OFF.contains(&value))),
         ])
         .source(
             "git-push(1) --delete, --mirror, --prune, <refspec> \"Pushing an empty <src>\"; \

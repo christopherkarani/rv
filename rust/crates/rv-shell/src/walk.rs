@@ -147,11 +147,11 @@ impl Reader {
         self.inside(text);
         let sense = !self.reading.gave_up && self.reading.unread.is_empty();
         self.reading.gave_up = false;
-        // `deletes the rm -rf row` starts with a program that nobody has.
+        let known = self.limits.known;
         let mut at = 0;
         self.reading.runs.retain(|run| {
             at += 1;
-            at <= count || sense && (asked || peel::is_looked_for(run.program()))
+            at <= count || sense && (asked || peel::makes_sense(run, known))
         });
         self.reading.unread = unread;
     }
@@ -560,6 +560,9 @@ impl Reader {
             for (text, asked) in peel::may_run(&peeled.words) {
                 self.guess(text, asked);
             }
+        }
+        if code.is_none() && called.is_none() {
+            peeled.also.extend(peel::may_start(&peeled.words, self.limits.known));
         }
         let files = does.files.into_iter().map(|file| (vec![Word::plain(":")], vec![file]));
         let commands = peeled.also.drain(..).chain(does.commands).map(|words| (words, Vec::new()));

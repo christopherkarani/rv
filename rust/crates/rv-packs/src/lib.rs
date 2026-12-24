@@ -116,11 +116,18 @@ pub fn hits(run: &Run, on: &dyn Fn(&str) -> bool, choices: Choices) -> Vec<Hit> 
     hits
 }
 
+/// Whether a rule is about this program.
+#[must_use]
+pub fn knows(program: &str) -> bool {
+    !index::find(program).is_empty()
+}
+
 /// The pack a person means by a word: `databases`, `postgres` or `psql`.
 #[must_use]
 pub fn called(word: &str) -> Option<&'static Pack> {
     let is = |name: &&str| name.eq_ignore_ascii_case(word);
-    PACKS.iter().find(|pack| is(&pack.id) || pack.also.iter().any(is)).or_else(|| {
-        PACKS.iter().find(|pack| pack.tools.iter().flat_map(|tool| tool.names).any(is))
-    })
+    PACKS
+        .iter()
+        .find(|pack| is(&pack.id) || pack.also.iter().any(is))
+        .or_else(|| PACKS.iter().find(|pack| pack.tools.iter().flat_map(|tool| tool.names).any(is)))
 }

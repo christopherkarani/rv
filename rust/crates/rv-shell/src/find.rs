@@ -88,8 +88,8 @@ fn picks_some(args: &[Word]) -> bool {
     let end = args.iter().position(|w| w.text == "-delete" || exec_word(w)).unwrap_or(args.len());
     let text = |at: usize| args.get(at).map_or("", |w| w.text.as_str());
     (0..end).any(|at| {
-        let is_test = TESTS.contains(&text(at))
-            || text(at) == "-type" && !text(at + 1).contains(['f', 'd']);
+        let is_test =
+            TESTS.contains(&text(at)) || text(at) == "-type" && !text(at + 1).contains(['f', 'd']);
         let left_out = at.checked_sub(1).is_some_and(|at| matches!(text(at), "!" | "-not"));
         let is_all = text(at + 1).chars().all(|c| "*./".contains(c));
         is_test && !left_out && !is_all
