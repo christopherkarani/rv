@@ -1,5 +1,8 @@
 import Foundation
 import RVIPC
+#if os(Linux)
+import RVService
+#endif
 
 /// Loosen proposals (F2) over the hook-consult session, which verifies
 /// rvd the way owner calls do.
@@ -31,8 +34,26 @@ extension ServiceClient {
             return .success(reply)
         } catch let error as IPCCallError {
             return .failure(mapCallError(error))
+        } catch where Self.neverConnected(error) {
+            // Nothing was sent. After any other failure rvd may have acted
+            // on the request.
+            return .failure(.noTransport)
         } catch {
             return .failure(.transport(String(describing: error)))
         }
+    }
+
+    /// Whether a failed call never got as far as a connection. It words a
+    /// message; what a hook does about a miss is `HookDaemonFallback`'s.
+    private static func neverConnected(_ error: any Error) -> Bool {
+#if os(Linux)
+        if let failure = error as? UnixServiceConnection.TransportFailure {
+            return switch failure {
+            case .connect, .noSocketPath: true
+            case .untrustedDaemon, .io, .frameTooLarge: false
+            }
+        }
+#endif
+        return error as? ServiceTransportError == .connectFailed
     }
 }
