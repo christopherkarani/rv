@@ -1,5 +1,6 @@
 //! Puts rv's hook into an agent's settings, and takes it out again.
 
+mod codex;
 mod json;
 mod keep;
 mod parts;
@@ -115,47 +116,10 @@ fn switched_off(host: Host, paths: &Paths) -> Result<Wired> {
                 return Ok(Wired::Broken("its settings turn all plugins off".to_owned()));
             }
         }
-        Host::Codex => {
-            let text = read(".codex/config.toml")?.unwrap_or_default();
-            let mut section = "";
-            for line in text.lines().map(str::trim) {
-                if line.starts_with('[') {
-                    section = line;
-                }
-                let off = line.replace(' ', "");
-                let is_hooks = section == "[features]" && off.starts_with("hooks=false")
-                    || off.starts_with("features.hooks=false");
-                if is_hooks {
-                    return Ok(Wired::Broken("its settings turn all hooks off".to_owned()));
-                }
-            }
-            if !codex_trusts(&text, paths)? {
-                return Ok(Wired::Waiting("open Codex and say yes to rv's hook".to_owned()));
-            }
-        }
+        Host::Codex => return codex::listens(paths),
         _ => {}
     }
     Ok(Wired::Yes)
-}
-
-/// Codex runs a hook only after the person has said yes to it, and writes
-/// that down with the hook's place in the file.
-fn codex_trusts(settings: &str, paths: &Paths) -> Result<bool> {
-    let file = paths.home().join(".codex/hooks.json");
-    let text = keep::read(&file)?.unwrap_or_default();
-    let line = shell_line(Host::Codex, paths);
-    let place = json::parse(&text).ok().and_then(|root| {
-        let groups = root.at(&["hooks", "PreToolUse"])?.value();
-        groups.as_array()?.iter().enumerate().find_map(|(group, value)| {
-            let hooks = value.get("hooks")?.as_array()?;
-            let at = hooks.iter().position(|hook| hook["command"] == line.as_str())?;
-            Some(format!("hooks.json:pre_tool_use:{group}:{at}"))
-        })
-    });
-    let Some(place) = place else { return Ok(false) };
-    let after = settings.split_once(&place).map_or("", |(_, after)| after);
-    let entry = after.split("\n[").next().unwrap_or("");
-    Ok(entry.contains("trusted_hash") && !entry.replace(' ', "").contains("enabled=false"))
 }
 
 /// Adds rv's hook, by its full path, and leaves every other setting and its

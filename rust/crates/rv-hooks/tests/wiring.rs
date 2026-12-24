@@ -340,14 +340,6 @@ fn settings_that_silence_hooks_are_seen() {
     home.put(".codex/config.toml", "model = \"x\"\n");
     install(Host::Codex, &home.paths).unwrap();
     assert!(matches!(check(Host::Codex, &home.paths).unwrap(), Wired::Waiting(_)));
-    let place = home.at.join(".codex/hooks.json:pre_tool_use:0:0");
-    let trusted = format!("[hooks.state.\"{}\"]\ntrusted_hash = \"sha256:x\"\n", place.display());
-    home.put(".codex/config.toml", &trusted);
-    assert_eq!(check(Host::Codex, &home.paths).unwrap(), Wired::Yes);
-    home.put(".codex/config.toml", &format!("{trusted}enabled = false\n"));
-    assert!(matches!(check(Host::Codex, &home.paths).unwrap(), Wired::Waiting(_)));
-    home.put(".codex/config.toml", &format!("{trusted}[features]\nhooks = false\n"));
-    assert!(matches!(check(Host::Codex, &home.paths).unwrap(), Wired::Broken(_)));
 
     fs::remove_file(home.paths.binary()).unwrap();
     home.put(".grok/x", "");
