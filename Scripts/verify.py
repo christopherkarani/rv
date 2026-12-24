@@ -6,8 +6,10 @@ that proves it by driving the built binary the way a user would. See
 VERIFY.md for the rules this enforces.
 
   Scripts/verify.py list                 every row, its proof, where it runs
-  Scripts/verify.py check                validate the ledger, and that every Sources
-                                         module is in a row or listed as unledgered
+  Scripts/verify.py check                validate the ledger, that every Sources module
+                                         is in a row or listed as unledgered, and that
+                                         the CI job a row names really runs its proof
+  Scripts/verify.py self-test            check the CI-claim reader on small workflows
   Scripts/verify.py run BOX-01 STOP-01   run those rows' proofs
   Scripts/verify.py run --changed        run the rows whose paths this branch touches
 
@@ -47,6 +49,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / "verify" / "ledger.json"
+WORKFLOWS = ROOT / ".github" / "workflows"
 PLATFORMS = ("linux", "macos", "mac-local")
 TIERS = ("T0", "T1", "T2", "T3")
 OK_STATUSES = {"PASS", "BENCH", "INFO"}
@@ -141,6 +144,178 @@ def check_ledger(rows: list) -> list:
             if not gap.get("check") or not gap.get("why"):
                 problems.append("%s: each allowed_gaps entry needs 'check' and 'why'" % where)
     return problems
+
+
+# ─── CI claims: does the job a row names really run its proof? ───────────────
+
+# Ways a job stays green although the proof never ran, or ran and failed. A
+# step skipped by its runner or by a repo variable is how BOX-01 went unproved
+# from 2026-12-12 while its row still named the job.
+HOLLOW = (
+    (re.compile(r"\brunner\."), "depends on which runner it gets"),
+    (re.compile(r"\bvars\."), "depends on a repo variable"),
+)
+
+
+def yaml_lines(text: str) -> list:
+    """The lines that mean something: no blanks, no whole-line comments."""
+    return [line for line in text.split("\n") if line.strip() and not line.lstrip().startswith("#")]
+
+
+def indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def yaml_child(lines: list, key: str) -> list:
+    """The `key:` line at the top level of `lines` and everything under it."""
+    top = min((indent(line) for line in lines), default=0)
+    for start, line in enumerate(lines):
+        if indent(line) == top and re.match(r"%s:(\s|$)" % re.escape(key), line.strip()):
+            end = start + 1
+            # A list may sit at its key's own indent.
+            while end < len(lines) and (indent(lines[end]) > top or lines[end].lstrip().startswith("- ")):
+                end += 1
+            return lines[start:end]
+    return []
+
+
+def yaml_items(lines: list) -> list:
+    """The items of a block list, each as mapping lines with its dash blanked."""
+    items = []
+    top = min((indent(line) for line in lines), default=0)
+    for line in lines:
+        if indent(line) == top and line.lstrip().startswith("- "):
+            items.append([])
+            line = line.replace("- ", "  ", 1)
+        if items:
+            items[-1].append(line)
+    return items
+
+
+def yaml_scalar(lines: list, key: str) -> str:
+    return " ".join(line.strip() for line in yaml_child(lines, key))[len(key) + 1:].strip()
+
+
+def job_named(workflow: list, name: str) -> list:
+    """The body of the job with this `name:` (or id), or nothing."""
+    jobs = yaml_child(workflow, "jobs")[1:]
+    top = min((indent(line) for line in jobs), default=0)
+    for line in jobs:
+        if indent(line) == top:
+            key = line.strip().rstrip(":")
+            body = yaml_child(jobs, key)[1:]
+            if name in (key, yaml_scalar(body, "name").strip("'\"")):
+                return body
+    return []
+
+
+def ci_claim_problems(row: dict, workflow_text) -> list:
+    """Why the CI job in `proof.ci` ("workflow / job") doesn't prove this row.
+
+    `workflow_text` maps a workflow's file name, without `.yml`, to its text, or None.
+    """
+    proof = row["proof"]
+    claim = proof["ci"]
+    file, _, job_name = claim.partition(" / ")
+    text = workflow_text(file)
+    if text is None:
+        return ["ci %r: no .github/workflows/%s.yml" % (claim, file)]
+    workflow = yaml_lines(text)
+    job = job_named(workflow, job_name)
+    if not job:
+        return ["ci %r: %s.yml has no job named %r" % (claim, file, job_name)]
+    script = next((part for part in proof["run"] if str(part).startswith("Scripts/")), None)
+    wanted = re.compile(r"(?<![\w-])(%s)(?![\w.-])" % "|".join(re.escape(w) for w in (row["id"], script) if w))
+    steps = [step for step in yaml_items(yaml_child(job, "steps")[1:]) if wanted.search(yaml_scalar(step, "run"))]
+    if not steps:
+        return ["ci %r: no step there runs %s or %s" % (claim, row["id"], script)]
+
+    problems = []
+
+    def hollow(part: list) -> list:
+        why = [reason for pattern, reason in HOLLOW if pattern.search(yaml_scalar(part, "if"))]
+        return why + (["may fail and stay green (continue-on-error)"] if yaml_scalar(part, "continue-on-error") not in ("", "false") else [])
+
+    for reason in hollow(job):
+        problems.append("ci %r: the job %s" % (claim, reason))
+    # One step that always runs the proof is enough.
+    if all(hollow(step) for step in steps):
+        problems.append("ci %r: the step that runs the proof %s" % (claim, " and ".join(hollow(steps[0]))))
+    trigger = yaml_child(yaml_child(workflow, "on")[1:], "pull_request")[1:]
+    listed = [line.strip()[2:].strip("'\"") for line in yaml_child(trigger, "paths")[1:]]
+    missing = [path for path in row.get("paths", []) if listed and path not in listed]
+    if missing:
+        problems.append("ci %r: %s.yml doesn't start for %s, which the row covers" % (claim, file, ", ".join(missing)))
+    return problems
+
+
+def check_ci_claims(rows: list) -> list:
+    def text(name: str):
+        path = WORKFLOWS / (name + ".yml")
+        return path.read_text() if path.is_file() else None
+
+    return ["%s: %s" % (row["id"], problem) for row in rows if (row.get("proof") or {}).get("ci")
+            for problem in ci_claim_problems(row, text)]
+
+
+def self_test() -> int:
+    workflow = """
+on:
+  pull_request:
+    paths:
+      - "Sources/A/**"
+jobs:
+  first:
+    name: other job
+    steps:
+      - run: Scripts/a-proof.py
+  second:
+    name: the job
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      # - run: Scripts/commented-proof.py
+      - name: Proofs (NAMED-01)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 Scripts/a-proof.py --fast
+          python3 Scripts/verify.py run LIST-01 LIST-02
+      - name: Only some runners
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
+        run: Scripts/runner-proof.py
+      - run: Scripts/soft-proof.py
+        continue-on-error: true
+  third:
+    name: switched job
+    if: vars.ON == '1'
+    steps:
+      - run: Scripts/a-proof.py
+"""
+    failures = 0
+
+    def expect(what: str, want, script="Scripts/a-proof.py", ci="w / the job", row="ROW-01", paths=("Sources/A/**",)) -> None:
+        nonlocal failures
+        got = ci_claim_problems({"id": row, "paths": list(paths), "proof": {"run": ["python3", script], "ci": ci}},
+                                {"w": workflow}.get)
+        if (want is None and got) or (want is not None and not any(want in problem for problem in got)):
+            print("verify self-test: %s: got %r, want %r" % (what, got, want), file=sys.stderr)
+            failures += 1
+
+    expect("runs by script", None)
+    expect("runs by row id", None, script="Scripts/x.py", row="LIST-02")
+    expect("by job id", None, ci="w / second")
+    expect("no such workflow", "no .github/workflows/gone.yml", ci="gone / the job")
+    expect("no such job", "has no job named", ci="w / release")
+    expect("another job's step", "no step there runs", script="Scripts/x.py")
+    expect("only in a step's name", "no step there runs", script="Scripts/x.py", row="NAMED-01")
+    expect("only in a comment", "no step there runs", script="Scripts/commented-proof.py")
+    expect("a longer script name", "no step there runs", script="Scripts/a-proof")
+    expect("runner condition", "the step that runs the proof depends on which runner", script="Scripts/runner-proof.py")
+    expect("continue-on-error", "may fail and stay green", script="Scripts/soft-proof.py")
+    expect("job behind a variable", "the job depends on a repo variable", ci="w / switched job")
+    expect("path filter", "doesn't start for Sources/B/**", paths=("Sources/A/**", "Sources/B/**"))
+    print("verify self-test: %s" % ("%d failed" % failures if failures else "ok"))
+    return 1 if failures else 0
 
 
 def this_platform() -> str:
@@ -299,6 +474,7 @@ def main(argv=None) -> int:
     listing = sub.add_parser("list")
     listing.add_argument("--json", action="store_true")
     sub.add_parser("check")
+    sub.add_parser("self-test")
     run = sub.add_parser("run")
     run.add_argument("ids", nargs="*")
     run.add_argument("--changed", action="store_true")
@@ -309,12 +485,16 @@ def main(argv=None) -> int:
     run.add_argument("--summary")
     args = parser.parse_args(argv)
 
+    if args.command == "self-test":
+        return self_test()
     data = load_data()
     rows = data["rows"]
     if args.command == "list":
         return command_list(rows, args.json)
     if args.command == "check":
         problems = check_ledger(rows) + check_coverage(data)
+        # The claims read rows check_ledger already found well formed.
+        problems = problems or check_ci_claims(rows)
         for problem in problems:
             print("verify/ledger.json: " + problem, file=sys.stderr)
         if not problems:

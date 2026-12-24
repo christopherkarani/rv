@@ -32,8 +32,8 @@
         "platforms": [
           "macos"
         ],
-        "needs": "development peer trust installed: sudo Scripts/phase2a-development-trust.sh install (see pr.yml)",
-        "ci": "pr / macos essentials"
+        "needs": "development peer trust installed: sudo Scripts/phase2a-development-trust.sh install (see box-door.yml)",
+        "ci": "box-door / rv box on a Mac"
       }
     },
     {
@@ -170,7 +170,7 @@
         "platforms": [
           "macos"
         ],
-        "ci": "macos-full / release"
+        "ci": "macos-full / macos hook grade"
       }
     },
     {
