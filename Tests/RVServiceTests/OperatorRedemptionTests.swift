@@ -604,6 +604,26 @@ struct OperatorRedemptionTests {
         #expect(ServiceMethodAuthorization.requirement(for: status) == .launchProposal)
     }
 
+    @Test func redeemPendingResumesExactlyOnce() async throws {
+        // Reply racing timeout: the first finish wins, the second is
+        // dropped. A double resume would trap and fail the test.
+        let won: HostRedeemResponseDTO = try await withCheckedThrowingContinuation { continuation in
+            let pending = OnceResume(continuation)
+            pending.resume(with: .success(HostRedeemResponseDTO(
+                accepted: true, runtimeSessionID: UUID(), agentInstanceID: UUID())))
+            pending.resume(with: .failure(LiveWorkspaceHostError.redeemRPCFailed))
+        }
+        #expect(won.accepted == true)
+        await #expect(throws: LiveWorkspaceHostError.redeemRPCFailed) {
+            let _: HostRedeemResponseDTO = try await withCheckedThrowingContinuation { continuation in
+                let pending = OnceResume(continuation)
+                pending.resume(with: .failure(LiveWorkspaceHostError.redeemRPCFailed))
+                pending.resume(with: .success(HostRedeemResponseDTO(
+                    accepted: false, error: .unknown)))
+            }
+        }
+    }
+
     /// No UI request redeems or dispatches. The UI reports an authentication
     /// outcome; the service validates and redeems. Exhaustive with no
     /// default: adding a request breaks this switch until classified.

@@ -228,4 +228,13 @@ struct CommandContextTests {
         #expect(ctx.explicitRobot)
         #expect(ctx.appearance == .robot)
     }
+
+    @Test func resolveAppearance_plainPipedIsPretty() throws {
+        try withCLIProcess(environment: [:], stdinIsTTY: false, stdoutIsTTY: false) {
+            #expect(
+                CommandContext.resolveAppearance(json: false, robot: false, plain: true, noColor: false)
+                    == .pretty(colorOffPalette)
+            )
+        }
+    }
 }
