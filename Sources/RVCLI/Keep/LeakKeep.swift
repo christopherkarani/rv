@@ -8,6 +8,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 import RVTheme
 
 /// One leaked key the commit check can keep instead.

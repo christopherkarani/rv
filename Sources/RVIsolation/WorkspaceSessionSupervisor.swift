@@ -6,6 +6,7 @@ import Foundation
 import RVDomain
 import RVPolicy
 import RVIsolationCore
+import RVSecrets
 
 /// Why a workspace operation stopped.
 ///

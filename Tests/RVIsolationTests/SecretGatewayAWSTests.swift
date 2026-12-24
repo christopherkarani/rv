@@ -7,6 +7,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 import RVDomain
 
 /// Polls `condition` for up to `seconds`. File-private: other test files keep their own copy.

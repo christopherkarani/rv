@@ -8,6 +8,7 @@ import Synchronization
 import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
+@testable import RVSecrets
 
 private let runSecrets = """
     {"version":1,"secrets":[

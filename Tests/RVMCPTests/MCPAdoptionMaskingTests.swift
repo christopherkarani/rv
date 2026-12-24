@@ -3,6 +3,7 @@ import RVDomain
 import RVIsolation
 import Testing
 @testable import RVMCP
+@testable import RVSecrets
 
 private typealias JSONValue = RVMCP.JSONValue
 

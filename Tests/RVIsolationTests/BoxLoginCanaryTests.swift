@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Piece 3.5: a real-looking login never shows up in what the box can see.
 /// The Mac home is seeded with the token everywhere a careless copy could

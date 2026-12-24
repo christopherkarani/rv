@@ -7,7 +7,7 @@ import RVIsolationCore
 
 /// Whether the process holding the client end of a gateway connection belongs
 /// to the runtime a placeholder was leased to.
-enum GatewayPeerVerdict: Equatable, Sendable {
+package enum GatewayPeerVerdict: Equatable, Sendable {
     case member
     /// The runtime's process group holds no socket for this connection: the
     /// placeholder was presented from somewhere else.
@@ -17,8 +17,8 @@ enum GatewayPeerVerdict: Equatable, Sendable {
 }
 
 /// Decides whether a peer belongs to a runtime.
-struct GatewayPeerCheck: Sendable {
-    var verify: @Sendable (GatewayPeer, ProcessGroupFact) -> GatewayPeerVerdict
+package struct GatewayPeerCheck: Sendable {
+    package var verify: @Sendable (GatewayPeer, ProcessGroupFact) -> GatewayPeerVerdict
     /// For secrets bound to `binaries`: whether every runtime process
     /// holding the peer's socket runs, or descends from, a pinned binary.
     var binaries: @Sendable (GatewayPeer, ProcessGroupFact, [GatewayBinaryPin]) -> GatewayBinaryVerdict =
@@ -36,7 +36,7 @@ struct GatewayPeerCheck: Sendable {
     ///
     /// The scan is the same on both hosts; only the kernel reads differ
     /// (`ProcessTable`: libproc on macOS, `/proc` on Linux).
-    static let runtime = GatewayPeerCheck(
+    package static let runtime = GatewayPeerCheck(
         verify: { peer, group in
             GatewayPeerScan.verdict(peer, group: group, in: HostProcessTable.make())
         },

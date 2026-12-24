@@ -9,14 +9,14 @@ The current gateway is described here so the hook points below are
 concrete:
 
 - `SecretLaunchBroker.lease` resolves each definition, mints a placeholder,
-  and registers a `SecretGateway.Entry` (`Sources/RVIsolation/SecretLaunchBroker.swift:86-153`,
+  and registers a `SecretGateway.Entry` (`Sources/RVSecrets/SecretLaunchBroker.swift:86-153`,
   registration at `:129-140`).
 - `SecretGateway.handle` parses the head, routes `/s/<NAME>`, runs
   `GatewaySubstitution.apply`, builds the upstream URL, reads the body,
-  strips headers, sends, scrubs, and audits (`Sources/RVIsolation/SecretGateway.swift:374-437`).
-- `Entry` holds a single `SecretValue` (`Sources/RVIsolation/SecretGateway.swift:59-66`).
+  strips headers, sends, scrubs, and audits (`Sources/RVSecrets/SecretGateway.swift:374-437`).
+- `Entry` holds a single `SecretValue` (`Sources/RVSecrets/SecretGateway.swift:59-66`).
 - The definition types are `SecretSource`, `SecretGatewayBinding`, and
-  `SecretDelivery` (`Sources/RVIsolation/SecretsConfiguration.swift:10-63`).
+  `SecretDelivery` (`Sources/RVSecrets/SecretsConfiguration.swift:10-63`).
   The strict decoder lives at `SecretsDecoding.delivery` (`:349-372`).
 - Teardown happens through `SecretLaunchBroker.revoke(runtime:)`, called at
   runtime end (`Sources/RVIsolation/WorkspaceSessionSupervisor.swift:2067`).
@@ -51,7 +51,7 @@ the cage.
 **Proposed rv design.**
 - **Source.** Add `SecretSource.awsProfile(profile: String)`, resolved with
   `aws configure export-credentials --profile P --format process` through
-  the existing `BoundedProcess` (`Sources/RVIsolation/SecretProviders.swift:333-409`).
+  the existing `BoundedProcess` (`Sources/RVSecrets/SecretProviders.swift:333-409`).
   The output carries `AccessKeyId`, `SecretAccessKey`, `SessionToken`, and
   `Expiration`, which feeds PR 14's expiry.
 - **Delivery.** Add `SecretDelivery.awsSigV4(AWSSigningBinding)`:
@@ -392,7 +392,7 @@ gateway requests.
   }
   ```
 - **Hook point.** In `SecretGateway.handle`, after scoping and body read, and
-  before `transport.send` (`Sources/RVIsolation/SecretGateway.swift:414-424`):
+  before `transport.send` (`Sources/RVSecrets/SecretGateway.swift:414-424`):
   1. Compute `bodyHash = SHA-256(body)` over the placeholder form, so the
      hash carries no secret.
   2. Compute the action digest over
@@ -453,7 +453,7 @@ gateway requests.
   waiting, and gets 403 `approvalPending`, not 503.
 - *Hook point.* After the body read and before substitution and the
   forward record (`SecretGateway.handle`), in
-  `Sources/RVIsolation/SecretGatewayApproval.swift`. Policy maps
+  `Sources/RVSecrets/SecretGatewayApproval.swift`. Policy maps
   `ProposedAction.secretRequest` to `mandatoryHuman`; `perform` and compile
   refuse it, since only the gateway executes it.
 - After the human says yes, the entry is read and prepared again (revoked,
@@ -549,7 +549,7 @@ live only as long as the runtime, and be revoked when it ends.
   `BlockingHTTP` client.
 - **Lease tracking.** `SecretLaunchBroker` keeps
   `[runtime: [Lease]]` beside `byRuntime`
-  (`Sources/RVIsolation/SecretLaunchBroker.swift:47`).
+  (`Sources/RVSecrets/SecretLaunchBroker.swift:47`).
 - **Renewal.** A timer renews at `expires - min(ttl/5, 60 s)` until it
   reaches `maxExpiry`.
 - **Revocation.** `revoke(runtime:)` (`:167-172`) revokes the runtime's
@@ -583,7 +583,7 @@ live only as long as the runtime, and be revoked when it ends.
 
 **Problem.** Some APIs take credentials in a JSON or form body (OAuth
 `client_secret`, some webhook signers). Today the body passes through
-untouched (`Sources/RVIsolation/SecretGatewayProtocol.swift:207-208`).
+untouched (`Sources/RVSecrets/SecretGatewayProtocol.swift:207-208`).
 
 **Competitors.**
 - OpenShell does not rewrite bodies by default. Body rewriting is an
@@ -749,7 +749,7 @@ Each line was re-verified against the current tree.
      without `--to`.
 3. **Keychain items lack access control.**
    - `rv secrets set` adds items with only
-     `kSecAttrAccessibleWhenUnlocked` (`Sources/RVIsolation/SecretStore.swift:78`).
+     `kSecAttrAccessibleWhenUnlocked` (`Sources/RVSecrets/SecretStore.swift:78`).
      There is no `kSecAttrAccessControl` and no access group.
    - The update path changes only the data (`:72`), so even a future ACL
      would not apply to existing items.

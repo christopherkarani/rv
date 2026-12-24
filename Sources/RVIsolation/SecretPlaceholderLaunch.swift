@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import Synchronization
 import RVIsolationCore
+import RVSecrets
 
 /// Placeholders for a process rv starts itself outside `rv run`: a stdio MCP
 /// server. The same lease, gateway and process-group binding as `rv run`

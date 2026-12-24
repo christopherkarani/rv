@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Review: `aws-sm://file:///…` was refused only when `--from` was parsed;
 /// secrets.json, a Varlock schema and the provider itself must refuse it too,

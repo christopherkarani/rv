@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVIsolation
+import RVSecrets
 import RVTheme
 
 /// `rv keys` (v6b "Every key, at a glance"): one line per key rv keeps,

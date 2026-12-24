@@ -27,13 +27,13 @@ enum OAuthRecovery: String, Sendable, Equatable {
 /// The access token an `oauth` source resolves to and when it expires.
 /// It crosses the resolver as `{"access_token": …, "expires_at": epoch}` so
 /// the broker can bound the gateway entry by it, as with an AWS credential set.
-struct OAuthAccessToken: Sendable {
+package struct OAuthAccessToken: Sendable {
     static let unusable = "the token endpoint's answer could not be used"
 
-    let token: SecretValue
+    package let token: SecretValue
     let expires: Date?
 
-    init?(_ value: SecretValue) {
+    package init?(_ value: SecretValue) {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(value.bytes))) as? [String: Any],
             let text = object["access_token"] as? String, OAuthTokenMinter.usableToken(text),
             let token = SecretValue(text)
@@ -58,7 +58,7 @@ struct OAuthAccessToken: Sendable {
 /// in the Keychain. A refresh token that rotates is written back; an
 /// exchange whose outcome is unknown blocks that refresh token for good,
 /// because resending a rotated one can make the issuer revoke the grant.
-struct OAuthTokenMinter: Sendable {
+package struct OAuthTokenMinter: Sendable {
     enum Exchange: Sendable, Equatable {
         case response(status: Int, body: Data)
         /// Failed before the request could reach the issuer (DNS, connect, TLS).
@@ -258,7 +258,7 @@ struct OAuthTokenMinter: Sendable {
         }
     }
 
-    static func usableToken(_ text: String) -> Bool {
+    package static func usableToken(_ text: String) -> Bool {
         text.isEmpty == false && text.utf8.count <= maximumTokenBytes && text.utf8.allSatisfy { (0x21...0x7E).contains($0) }
     }
 

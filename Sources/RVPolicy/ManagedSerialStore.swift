@@ -6,7 +6,6 @@ import Glibc
 import Foundation
 import RVFileStore
 import RVHistory
-import RVPolicy
 import Synchronization
 
 /// The user's `managed-state.json`: applies the anti-rollback check to a
@@ -94,7 +93,7 @@ public struct ManagedSerialStore: Sendable {
             try FileManager.default.createDirectory(
                 at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch {
-            return nil
+            return nil  // swallow: no lock means `check` answers `.invalid`, so the policy fails closed
         }
         let lockURL = directory.appendingPathComponent(".\(state.lastPathComponent).lock")
         let fd = open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)

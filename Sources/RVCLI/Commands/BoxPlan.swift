@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVSecrets
 
 private typealias Glyph = CommandVocabulary.Glyph
 

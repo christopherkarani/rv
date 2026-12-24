@@ -10,6 +10,7 @@ import RVFileStore
 import RVPolicy
 import Synchronization
 import RVIsolationCore
+import RVSecrets
 
 /// Why one CONNECT was denied. Raw values are the `egress-denials.jsonl`
 /// spellings: existing values are preserved, and the old catch-all
@@ -119,18 +120,6 @@ public struct EgressProxyDenial: Sendable, Equatable {
         self.recordedAt = recordedAt
         self.binaryPath = binaryPath
     }
-}
-
-/// Why the egress proxy could not bind. Carries the phase plus the errno
-/// (or EAI code) observed there. Callers fail closed; the value exists for
-/// diagnostics and tests.
-public enum EgressStartError: Error, Sendable, Equatable {
-    /// `getaddrinfo("127.0.0.1", "0")` failed; the code is the EAI result.
-    case resolveLoopbackFailed(code: Int32)
-    case socketFailed(errno: Int32)
-    case bindFailed(errno: Int32)
-    case listenFailed(errno: Int32)
-    case addressFailed(errno: Int32)
 }
 
 /// One dial attempt's outcome. The proxy denies the CONNECT either way;

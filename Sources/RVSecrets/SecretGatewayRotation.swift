@@ -59,7 +59,7 @@ final class SecretRefreshFlight: Sendable {
     func wait(seconds: TimeInterval) -> Bool { group.wait(timeout: .now() + seconds) == .success }
 }
 
-struct SecretRotationState: Sendable {
+package struct SecretRotationState: Sendable {
     enum Step: Equatable {
         case serve
         /// Serve the current value and refresh behind it.

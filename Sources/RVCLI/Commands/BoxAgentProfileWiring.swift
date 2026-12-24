@@ -3,6 +3,7 @@ import RVDomain
 import RVHistory
 import RVIsolation
 import RVPolicy
+import RVSecrets
 
 /// How `rv claude`, `rv codex` and `rv agy` get the logins rv holds into
 /// the box (6.1 with 3.4 to 3.6). A box leases only what the project's

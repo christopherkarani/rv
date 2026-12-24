@@ -11,6 +11,11 @@ public struct SecretPlaceholder: Sendable, Hashable {
     public let token: String
     public let prefix: String
 
+    package init(token: String, prefix: String) {
+        self.token = token
+        self.prefix = prefix
+    }
+
     public var text: String { prefix + "rvph_" + token }
 
     public static func mint(prefix: String) -> SecretPlaceholder {
@@ -20,7 +25,7 @@ public struct SecretPlaceholder: Sendable, Hashable {
     }
 
     /// Every `rvph_<32 hex>` occurrence: (marker start, token).
-    static func occurrences(in bytes: [UInt8]) -> [(start: Int, token: String)] {
+    package static func occurrences(in bytes: [UInt8]) -> [(start: Int, token: String)] {
         var found: [(Int, String)] = []
         guard bytes.count >= marker.count + tokenLength else { return [] }
         var index = 0

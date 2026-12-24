@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Token-shaped fixtures are assembled at runtime so this file never holds a
 /// literal that another scanner (or rv itself) would flag.

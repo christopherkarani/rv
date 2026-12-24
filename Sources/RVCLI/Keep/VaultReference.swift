@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVSecrets
 
 /// `--from <ref>`: one string naming where a secret's value lives in a
 /// vault, parsed into the source object `secrets.json` holds. Pure. Each

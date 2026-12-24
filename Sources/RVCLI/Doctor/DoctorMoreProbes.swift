@@ -8,6 +8,7 @@ import RVDomain
 import RVIPC
 import RVIsolation
 import RVPresentation
+import RVSecrets
 #if os(macOS)
 import Security
 #endif

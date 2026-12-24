@@ -151,7 +151,7 @@ Enforcement:
 ## Provider profiles
 
 `rv secrets providers` lists profiles rv ships in
-`Sources/RVIsolation/Resources/providers/providers.json`. Each one names
+`Sources/RVSecrets/Resources/providers/providers.json`. Each one names
 one or more endpoints (an https upstream, its surfaces and allow rules), the
 variables clients read, and optionally `binaries`. `rv secrets set NAME
 --provider ID` turns the endpoint `NAME` belongs to into a gateway delivery.

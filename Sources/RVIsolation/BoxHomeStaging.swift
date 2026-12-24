@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVSecrets
 
 /// One file of the box's home, home-relative.
 public struct BoxHomeFile: Sendable, Equatable {

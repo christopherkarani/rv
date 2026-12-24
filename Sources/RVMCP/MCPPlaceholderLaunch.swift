@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVIsolation
+import RVSecrets
 
 /// Why a server that lists `placeholders` is not started. It is refused on
 /// its own: the other servers still start.

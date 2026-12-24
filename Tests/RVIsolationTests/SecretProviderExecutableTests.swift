@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// Provider CLIs receive and return secrets, so the caller's PATH must not
 /// pick which binary runs. Fixed directories win; PATH is a fallback only

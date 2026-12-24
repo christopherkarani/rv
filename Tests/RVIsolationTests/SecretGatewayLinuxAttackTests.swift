@@ -4,6 +4,7 @@ import Foundation
 import Testing
 @testable import RVIsolation
 @testable import RVIsolationCore
+@testable import RVSecrets
 
 /// The Linux peer binding against kernel states built to fool it, on the
 /// real kernel. Each test states what the check concludes. Assertions are on

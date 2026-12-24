@@ -7,6 +7,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 private let placeholderSecrets = """
     {"version":1,"secrets":[

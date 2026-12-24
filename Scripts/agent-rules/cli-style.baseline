@@ -14,8 +14,8 @@ errors Sources/RVCLI/Setup/SetupRun.swift 1
 errors Sources/RVCLI/Setup/SetupScreenRun.swift 2
 errors Sources/RVIsolation/BoxProjectVM.swift 1
 errors Sources/RVIsolation/BoxSharedSeat.swift 1
-errors Sources/RVIsolation/SecretServiceStore.swift 1
 errors Sources/RVMCP/MCPReview+Trust.swift 1
+errors Sources/RVSecrets/SecretServiceStore.swift 1
 escapes Sources/RVCLI/Commands/BoxCloseRun.swift 2
 escapes Sources/RVCLI/Commands/BoxEnd.swift 2
 escapes Sources/RVCLI/Commands/BoxStartGuards.swift 1
@@ -30,6 +30,6 @@ escapes Sources/RVIsolation/LocalTerminalMode.swift 12
 next-mark Sources/RVCLI/Commands/BoxDoneRender.swift 1
 next-mark Sources/RVCLI/Commands/MCPRun+Import.swift 1
 next-mark Sources/RVCLI/Keys/SecretsEdit.swift 1
-next-mark Sources/RVIsolation/SecretStore.swift 2
 next-mark Sources/RVMCP/MCPReview+Trust.swift 6
+next-mark Sources/RVSecrets/SecretStore.swift 2
 next-mark Sources/RVTUI/ExplainRenderer.swift 1

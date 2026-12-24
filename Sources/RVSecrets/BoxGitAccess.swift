@@ -1,4 +1,5 @@
 import Foundation
+import RVIsolationCore
 
 /// A GitHub repository named by a git remote URL, in any spelling a
 /// project's `.git/config` may hold.

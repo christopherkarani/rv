@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+@testable import RVSecrets
 
 /// gh in the box (decided 2026-12-09): gh's key is the GitHub login as a
 /// stand-in, sent through rv's gateway to api.github.com, where the GitHub

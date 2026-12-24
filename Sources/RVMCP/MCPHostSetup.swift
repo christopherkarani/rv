@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVFileStore
 import RVIsolation
+import RVSecrets
 
 /// `rv mcp import`: host entries → mcp.json definitions. Literal credentials
 /// (secret-looking env values and flag values) become rv secrets stored in
