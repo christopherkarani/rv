@@ -199,7 +199,7 @@ fn what_would_run_here_waits_and_both_versions_stay() {
         said.contains("◐ a.txt you changed it too · yours stays, claude's is beside"),
         "{said}"
     );
-    assert!(said.contains("  held .husky/pre-commit in ~/.rv2/box/held/"), "{said}");
+    assert!(said.contains("  held .husky/pre-commit in ~/.rv2/held/"), "{said}");
     let held = said
         .split("held .husky/pre-commit in ~/")
         .nth(1)
@@ -343,7 +343,7 @@ fn work_comes_home_when_rv_is_killed() {
         assert!(said.contains("While you were away"), "{said}");
         assert!(said.contains("✓ claude in ~/shop ended when its window closed"), "{said}");
         assert!(said.contains("landed 1 file · box stopped · rv2 undo there takes it"), "{said}");
-        assert!(said.contains("held .envrc in ~/.rv2/box/held/"), "{said}");
+        assert!(said.contains("held .envrc in ~/.rv2/held/"), "{said}");
         assert!(!screen().contains("While you were away"));
     }
 }
@@ -363,6 +363,7 @@ fn the_next_start_brings_home_what_a_crash_left() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(world.runs().len(), 1);
     assert!(!world.shop("done.txt").exists());
+    assert!(world.run("uninstall").0.contains("its work has not come home yet"));
 
     world.agent("test -f done.txt && echo seen > seen.txt");
     let (said, _) = world.run("claude");

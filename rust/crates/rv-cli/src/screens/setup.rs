@@ -127,6 +127,13 @@ fn set_up(host: Host, paths: &Paths) -> Result<Option<(Mark, String)>, String> {
 /// The hooks go first. A hook that calls an rv that is gone stops every
 /// command of its agent, so when one cannot be taken out, rv stays.
 pub(super) fn uninstall(paths: &Paths) -> Result<ExitCode> {
+    if rv_box::run::has_work(paths)? {
+        return Err(Error::NotHere(
+            "A box still runs, or its work has not come home yet. End it, or start the agent \
+             once more, and then uninstall."
+                .to_owned(),
+        ));
+    }
     let question = "Take rv off this computer? Agents then run commands without asking it.";
     if !person::agrees(question)? {
         println!("\nNothing was changed.");
@@ -167,14 +174,18 @@ fn take_off(paths: &Paths, keep_copies: bool) -> Result<ExitCode> {
         return Ok(ExitCode::FAILURE);
     }
     let has_keys = paths.keys().join("index.json").exists();
-    let kept: Vec<PathBuf> = [(keep_copies, paths.undo()), (has_keys, paths.keys())]
-        .into_iter()
-        .filter_map(|(keep, folder)| keep.then_some(folder))
-        .collect();
+    let held = rv_box::run::held(paths);
+    let has_held = held.exists();
+    let kept = [(keep_copies, paths.undo()), (has_keys, paths.keys()), (has_held, held.clone())];
+    let kept: Vec<PathBuf> =
+        kept.into_iter().filter_map(|(keep, folder)| keep.then_some(folder)).collect();
     take_away(paths, &kept)?;
     row(Mark::Done, "rv", "is off this computer");
     if keep_copies {
         row(Mark::Off, "Kept copies", &format!("stay in {}", short(&paths.undo(), paths)));
+    }
+    if has_held {
+        row(Mark::Off, "Held files", &format!("from boxes stay in {}", short(&held, paths)));
     }
     if has_keys {
         // The values are in the keychain, and only rv knows under which names.

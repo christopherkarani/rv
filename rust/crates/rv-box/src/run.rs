@@ -199,6 +199,16 @@ impl Run {
     }
 }
 
+/// Whether a box runs, or left work behind that has not come home.
+///
+/// # Errors
+///
+/// When their folder cannot be read.
+pub fn has_work(paths: &Paths) -> Result<bool> {
+    let others = Run::others(paths)?;
+    Ok(others.at_work > 0 || others.left.iter().any(|run| run.record().is_some()))
+}
+
 /// Removes folders that an earlier rv could not remove whole.
 pub fn clear_gone(paths: &Paths) {
     for entry in all(paths).read_dir().into_iter().flatten().flatten() {
@@ -286,7 +296,7 @@ pub fn home(paths: &Paths, host: Host) -> Result<PathBuf> {
 /// Where files wait that did not come home.
 #[must_use]
 pub fn held(paths: &Paths) -> PathBuf {
-    paths.boxes().join("held")
+    paths.root().join("held")
 }
 
 /// Work that came home while nobody was looking. `rv` alone tells it once.

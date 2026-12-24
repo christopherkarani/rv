@@ -290,7 +290,7 @@ fn few<T>(all: &[T], line: impl Fn(&T) -> String) -> Vec<String> {
     lines
 }
 
-/// `held .git/hooks/pre-commit in ~/.rv2/box/held/38n…`
+/// `held .git/hooks/pre-commit in ~/.rv2/held/38n…`
 pub(super) fn held(landed: &Landed, home: &Path) -> Option<String> {
     let first = landed.held.first()?;
     let what = match landed.held.len() {

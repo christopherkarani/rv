@@ -43,7 +43,7 @@ pub struct Engine {
 }
 
 /// One box to start.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Boot<'a> {
     /// `rv-` and the run's id.
     pub name: String,
@@ -380,14 +380,17 @@ mod tests {
             guard: &guard,
             ..boot(work, &words)
         };
-        let output = engine.start_command(&boot, &proxy, names).output().unwrap();
-        let said = String::from_utf8_lossy(&output.stderr).into_owned();
-        println!("{:?}\n{said}", output.status);
-        assert!(!output.status.success());
-        for refused in ["unexpected argument", "Usage:", "invalid", "parse"] {
-            assert!(!said.contains(refused), "{said}");
+        for on_terminal in [true, false] {
+            let boot = Boot { on_terminal, ..boot.clone() };
+            let output = engine.start_command(&boot, &proxy, names).output().unwrap();
+            let said = String::from_utf8_lossy(&output.stderr).into_owned();
+            println!("{:?}\n{said}", output.status);
+            assert!(!output.status.success());
+            for refused in ["unexpected argument", "Usage:", "invalid", "parse", "requires"] {
+                assert!(!said.contains(refused), "{said}");
+            }
+            engine.remove("rv-test").unwrap();
         }
-        engine.remove("rv-test").unwrap();
         engine.remove("rv-never-made").unwrap();
     }
 }

@@ -519,12 +519,15 @@ fn and_more(names: &[&str]) -> String {
     }
 }
 
-/// The last thing the engine said.
+/// Why the box did not start, as the engine says it.
 fn engine_said(run: &Run) -> String {
     let said = std::fs::read(run.folder().join("engine.log")).unwrap_or_default();
     let said = String::from_utf8_lossy(&said);
     let said = console::strip_ansi_codes(&said);
-    let line = said.lines().map(str::trim).rfind(|line| !line.is_empty());
+    // Its advice names a program that nobody has.
+    let lines = said.lines().map(|line| line.trim_start_matches([' ', '→']).trim());
+    let line = lines.filter(|line| !line.is_empty() && !line.contains("`msb ")).next_back();
+    let line = line.map(|line| line.trim_start_matches("error: ").trim_start_matches("other: "));
     format!("the box did not start: {}", look::plain(line.unwrap_or("it did not say why")))
 }
 
