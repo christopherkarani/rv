@@ -7,9 +7,10 @@ import Foundation
 /// starts it.
 ///
 /// The VM boots the agent image itself: an initramfs holding only
-/// `rv-guest-init` (`Scripts/build-guest-init.sh`) mounts it as the root
-/// filesystem, then runs what the host asks for over vsock. vminitd, the
-/// Mac micro-VM's init, is published for arm64 only.
+/// `rv-guest-init` (`Scripts/build-guest-init.sh`) puts a throwaway scratch
+/// disk over it as the root filesystem, then runs what the host asks for
+/// over vsock. vminitd, the Mac micro-VM's init, is published for arm64
+/// only.
 ///
 /// Firecracker has no shared folders, so the project's copy, the home
 /// folder and the build folders are disks (`BoxGuestDevices.firecracker`).
@@ -27,7 +28,8 @@ public struct FirecrackerMachine: Equatable, Sendable {
         public var kernel: String
         /// The uncompressed cpio archive whose `/init` is `rv-guest-init`.
         public var initialRamdisk: String
-        /// This box's copy of the agent image's root filesystem, writable.
+        /// The agent image as one EROFS file, attached read-only: every
+        /// box on the machine shares it.
         public var rootFilesystem: String
 
         public init(kernel: String, initialRamdisk: String, rootFilesystem: String) {
@@ -37,17 +39,34 @@ public struct FirecrackerMachine: Equatable, Sendable {
         }
     }
 
-    /// The box's own ext4 disks, all writable. All or none: the guest
-    /// finds each by its device name, which follows the attach order.
+    /// The disks after the root, in attach order. The guest finds each by
+    /// its device name (`vdb` on), which that order alone decides.
     public struct Disks: Equatable, Sendable {
+        /// Writable, kept between boots.
         public var project: String
         public var home: String
         public var build: String
+        /// Writable, blank at every boot: `rv-guest-init` formats it and
+        /// keeps the box's changes to the image there.
+        public var scratch: String
+        /// Writable, kept between boots: the agent's sign-in.
+        public var signIn: String?
+        /// Read-only EROFS files, such as the Swift toolchain.
+        public var addons: [String]
 
-        public init(project: String, home: String, build: String) {
+        public init(
+            project: String, home: String, build: String, scratch: String, signIn: String? = nil, addons: [String] = []
+        ) {
             self.project = project
             self.home = home
             self.build = build
+            self.scratch = scratch
+            self.signIn = signIn
+            self.addons = addons
+        }
+
+        var paths: [String] {
+            [project, home, build, scratch] + (signIn.map { [$0] } ?? []) + addons
         }
     }
 
@@ -60,19 +79,20 @@ public struct FirecrackerMachine: Equatable, Sendable {
         /// `<vsock path>_<port>` must fit a Unix socket address (107 bytes).
         case vsockPathTooLong(String)
         case relayPort(Int)
+        /// Without the sign-in disk an add-on would take its device name.
+        case addonWithoutSignIn
     }
 
     /// The vsock CID that means "the host" to a guest.
     public static let hostCID: UInt32 = 2
     /// Longest path a Unix socket address holds (`sun_path` less its NUL).
     public static let maximumSocketPath = 107
-    /// Serial console, no PCI scan, a reset ends the VM. No `ip=`: there
-    /// is no network to configure.
-    public static let bootArguments = "console=ttyS0 reboot=k panic=1 pci=off"
+    /// Serial console with warnings only, no PCI scan, a reset ends the
+    /// VM. No `ip=`: there is no network to configure.
+    public static let bootArguments = "console=ttyS0 reboot=k panic=1 pci=off loglevel=4 8250.nr_uarts=1"
 
     public var image: Image
-    /// Nil for a VM that only runs the image, such as a probe.
-    public var disks: Disks?
+    public var disks: Disks
     public var vcpuCount: Int = 2
     public var memoryMiB: Int = 2048
     public var guestCID: UInt32 = 3
@@ -89,12 +109,12 @@ public struct FirecrackerMachine: Equatable, Sendable {
     }
 
     public func validate() -> Invalid? {
-        let paths = [image.kernel, image.initialRamdisk, image.rootFilesystem, vsockPath]
-            + (disks.map { [$0.project, $0.home, $0.build] } ?? [])
+        let paths = [image.kernel, image.initialRamdisk, image.rootFilesystem, vsockPath] + disks.paths
         if let path = paths.first(where: { $0.hasPrefix("/") == false }) { return .notAbsolute(path) }
         guard (1...32).contains(vcpuCount) else { return .vcpuCount(vcpuCount) }
         guard memoryMiB >= 128 else { return .memory(memoryMiB) }
         guard guestCID > Self.hostCID else { return .guestCID(guestCID) }
+        guard disks.addons.isEmpty || disks.signIn != nil else { return .addonWithoutSignIn }
         if let port = relayPorts.first(where: { (1...65535).contains($0) == false }) { return .relayPort(port) }
         let longest = relayPorts.map(relaySocket(forPort:)).max(by: { $0.utf8.count < $1.utf8.count }) ?? vsockPath
         guard longest.utf8.count <= Self.maximumSocketPath else { return .vsockPathTooLong(longest) }
@@ -104,12 +124,19 @@ public struct FirecrackerMachine: Equatable, Sendable {
     /// Firecracker's `--config-file` JSON, keys sorted.
     public func configuration() -> Result<Data, Invalid> {
         if let invalid = validate() { return .failure(invalid) }
-        // The order is the guest's device names: vda, then vdb to vdd.
-        var drives = [Configuration.Drive(id: "rootfs", path: image.rootFilesystem, isRoot: true)]
-        if let disks {
-            drives.append(Configuration.Drive(id: "project", path: disks.project, isRoot: false))
-            drives.append(Configuration.Drive(id: "home", path: disks.home, isRoot: false))
-            drives.append(Configuration.Drive(id: "build", path: disks.build, isRoot: false))
+        // The order is the guest's device names: vda, then vdb on.
+        var drives = [
+            Configuration.Drive(id: "rootfs", path: image.rootFilesystem, isRoot: true, readOnly: true),
+            Configuration.Drive(id: "project", path: disks.project),
+            Configuration.Drive(id: "home", path: disks.home),
+            Configuration.Drive(id: "build", path: disks.build),
+            Configuration.Drive(id: "scratch", path: disks.scratch),
+        ]
+        if let signIn = disks.signIn {
+            drives.append(Configuration.Drive(id: "signin", path: signIn))
+        }
+        for (index, addon) in disks.addons.enumerated() {
+            drives.append(Configuration.Drive(id: "addon\(index)", path: addon, readOnly: true))
         }
         let configuration = Configuration(
             bootSource: .init(
@@ -140,7 +167,7 @@ public struct FirecrackerMachine: Equatable, Sendable {
         struct Drive: Encodable {
             var id: String
             var path: String
-            var isRoot: Bool
+            var isRoot = false
             var readOnly = false
             enum CodingKeys: String, CodingKey {
                 case id = "drive_id"

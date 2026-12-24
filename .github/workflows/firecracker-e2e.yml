@@ -1,0 +1,77 @@
+name: firecracker-e2e
+
+# The rv box on Linux, booted under real Firecracker: ledger row BOX-05. See
+# docs/security/linux-firecracker.md.
+#
+# Hosted x86-64 runners have KVM, though GitHub promises it nowhere; without
+# it this fails, because an emulated boot would prove something else. Hosted
+# arm64 runners have none, so arm64 is not proved here.
+
+on:
+  pull_request:
+    paths: &paths
+      - Sources/rv-guest-init/**
+      - Sources/RVIsolation/Firecracker*.swift
+      - Packages/rv-microvm/image/agent-image.json
+      - Scripts/build-guest-init.sh
+      - Scripts/build-erofs-utils.sh
+      - Scripts/firecracker-e2e.sh
+      - Scripts/firecracker-e2e/**
+      - .github/workflows/firecracker-e2e.yml
+  push:
+    # The work branch too, until its pull request exists.
+    branches: [main, claude/linux-firecracker-box]
+    paths: *paths
+  # Weekly, so a runner that loses KVM shows up without a PR touching this.
+  schedule:
+    - cron: "43 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firecracker-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boot:
+    name: boot the box under Firecracker (x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo "::error::this runner has no usable /dev/kvm, so nothing here can be proved"
+            exit 1
+          fi
+          uname -r
+          grep -m1 'model name' /proc/cpuinfo
+          df -h / | tail -n 1
+
+      - name: Install build tools
+        run: |
+          Scripts/ci-apt.sh autoconf automake libtool pkg-config make gcc liblz4-dev uuid-dev \
+            musl-tools cpio e2fsprogs zstd
+
+      # Keyed on the pins; the script checks each SHA-256 again on every use.
+      - name: Cache Firecracker and the guest kernel
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rv-firecracker-e2e
+          key: rv-firecracker-e2e-${{ runner.arch }}-${{ hashFiles('Scripts/firecracker-e2e/assets.tsv') }}
+
+      # For the boot that must be refused: a VM with a network card.
+      - name: Make a tap device
+        run: sudo ip tuntap add rvtap0 mode tap user "$USER"
+
+      - name: Boot the box and check it
+        run: Scripts/firecracker-e2e.sh --tap rvtap0

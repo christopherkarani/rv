@@ -5,9 +5,16 @@
  * was published, on x86-64 and arm64 alike. It:
  *
  *   1. refuses to go on when the VM has any network interface but `lo`;
- *   2. mounts the agent image (/dev/vda) as the root file system;
+ *   2. makes the root file system: the agent image (/dev/vda, EROFS,
+ *      read-only, one file for every box on the host) under a scratch disk
+ *      (/dev/vde) that it formats at every boot, so what a box changes in
+ *      the image is gone when the VM ends;
  *   3. runs commands the host asks for over vsock, each on a connection of
  *      its own, with pipes or a terminal.
+ *
+ * The other disks are the plan's to mount (BoxGuestDevices.firecracker).
+ * /rv/stage is a folder on the scratch disk that only root can enter, for
+ * files on their way in.
  *
  * It takes the place vminitd has in the Mac micro-VM. vminitd is published
  * for arm64 only and speaks gRPC to Apple's Containerization library.
@@ -42,6 +49,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <mntent.h>
 #include <net/if.h>
 #include <poll.h>
 #include <pwd.h>
@@ -71,7 +79,10 @@
 #define RV_REQUEST_MAX (4u * 1024u * 1024u)
 /* Stdin held for a command that is not reading. */
 #define RV_STDIN_MAX (2u * 1024u * 1024u)
-#define RV_CHUNK 65536
+/* At most 32 KiB: the guest kernel splits a larger vsock write in two, and
+ * QEMU's vhost-device-vsock drops the halves and stalls. Firecracker takes
+ * either. */
+#define RV_CHUNK 32768
 
 /* ---- small helpers ---- */
 
@@ -205,16 +216,69 @@ static void raise_loopback(void) {
     close(fd);
 }
 
-static void enter_root(void) {
-    if (mkdir("/root", 0700) != 0 && errno != EEXIST) {
-        fail("/root");
-    }
+/* Virtio disks appear a moment after boot; a missing one fails its mount. */
+static void wait_for_disk(const char *device) {
     struct timespec tick = {0, 10 * 1000 * 1000};
-    for (int i = 0; access("/dev/vda", F_OK) != 0 && i < 300; i++) {
+    for (int i = 0; access(device, F_OK) != 0 && i < 300; i++) {
         nanosleep(&tick, NULL);
     }
-    if (mount("/dev/vda", "/root", "ext4", MS_NOATIME, NULL) != 0) {
+}
+
+/* The scratch disk arrives blank. The image's own mkfs.ext4 formats it:
+ * the initramfs holds nothing but this program. */
+static void format_scratch(void) {
+    pid_t child = fork();
+    if (child == 0) {
+        char *const argv[] = {"mkfs.ext4", "-q", "-F", "-E", "lazy_itable_init=1,lazy_journal_init=1,nodiscard",
+                              "-O", "^has_journal", "/dev/vde", NULL};
+        char *const envp[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
+        if (chroot("/lower") != 0 || chdir("/") != 0) {
+            _exit(126);
+        }
+        execve("/usr/sbin/mkfs.ext4", argv, envp);
+        _exit(127);
+    }
+    int status = -1;
+    while (child > 0 && waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    }
+    if (child < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        fail("format the scratch disk");
+    }
+}
+
+static void make_directory(const char *path, mode_t mode) {
+    if (mkdir(path, mode) != 0 && errno != EEXIST) {
+        fail(path);
+    }
+}
+
+/* The image is attached read-only and shared by every box on the host;
+ * what a box writes to it goes to its own scratch disk, gone at the end. */
+static void enter_root(void) {
+    make_directory("/root", 0755);
+    make_directory("/lower", 0755);
+    make_directory("/scratch", 0700);
+    wait_for_disk("/dev/vda");
+    wait_for_disk("/dev/vde");
+    if (mount("/dev/vda", "/lower", "erofs", MS_RDONLY | MS_NOATIME, NULL) != 0) {
         fail("mount /dev/vda");
+    }
+    if (mount("/dev", "/lower/dev", NULL, MS_BIND, NULL) != 0) {
+        fail("/lower/dev");
+    }
+    format_scratch();
+    if (umount("/lower/dev") != 0) {
+        fail("/lower/dev");
+    }
+    if (mount("/dev/vde", "/scratch", "ext4", MS_NOATIME, NULL) != 0) {
+        fail("mount /dev/vde");
+    }
+    make_directory("/scratch/upper", 0755);
+    make_directory("/scratch/work", 0700);
+    make_directory("/scratch/stage", 0700);
+    if (mount("overlay", "/root", "overlay", MS_NOATIME,
+              "lowerdir=/lower,upperdir=/scratch/upper,workdir=/scratch/work") != 0) {
+        fail("overlay");
     }
     const char *moved[] = {"/dev", "/proc", "/sys"};
     for (size_t i = 0; i < sizeof(moved) / sizeof(moved[0]); i++) {
@@ -223,6 +287,11 @@ static void enter_root(void) {
         if ((mkdir(target, 0755) != 0 && errno != EEXIST) || mount(moved[i], target, NULL, MS_MOVE, NULL) != 0) {
             fail(target);
         }
+    }
+    make_directory("/root/rv", 0755);
+    make_directory("/root/rv/stage", 0700);
+    if (mount("/scratch/stage", "/root/rv/stage", NULL, MS_BIND, NULL) != 0) {
+        fail("/rv/stage");
     }
     /* An initramfs cannot be pivoted away from: move the root over it. */
     if (chdir("/root") != 0 || mount(".", "/", NULL, MS_MOVE, NULL) != 0 || chroot(".") != 0 || chdir("/") != 0) {
@@ -703,26 +772,46 @@ static void note_end(int signal_number) {
     ending = 1;
 }
 
-static void __attribute__((noreturn)) shut_down(void) {
-    (void)kill(-1, SIGTERM);
+/* Reaps until nothing is left, or for about two seconds. */
+static void reap_all(void) {
     struct timespec tick = {0, 20 * 1000 * 1000};
     for (int i = 0; i < 100; i++) {
         pid_t reaped;
         while ((reaped = waitpid(-1, NULL, WNOHANG)) > 0) {
         }
         if (reaped < 0 && errno == ECHILD) {
-            break;
+            return;
         }
         nanosleep(&tick, NULL);
     }
-    (void)kill(-1, SIGKILL);
-    sync();
-    /* 'u' remounts every file system read-only, the box disks included. */
-    int trigger = open("/proc/sysrq-trigger", O_WRONLY | O_CLOEXEC);
-    if (trigger >= 0) {
-        (void)!write(trigger, "u", 1);
-        close(trigger);
+}
+
+/* The pinned kernels have no sysrq, so each disk is made read-only by
+ * name: that writes its journal out and marks it clean. */
+static void settle_disks(void) {
+    FILE *mounts = setmntent("/proc/self/mounts", "r");
+    if (mounts == NULL) {
+        say("cannot list the mounts");
+        return;
     }
+    struct mntent *entry;
+    while ((entry = getmntent(mounts)) != NULL) {
+        if (strcmp(entry->mnt_type, "ext4") == 0 &&
+            mount(NULL, entry->mnt_dir, NULL, MS_REMOUNT | MS_RDONLY, NULL) != 0) {
+            (void)dprintf(STDERR_FILENO, "rv-guest-init: %s was still busy: %s\n", entry->mnt_dir, strerror(errno));
+        }
+    }
+    (void)endmntent(mounts);
+}
+
+static void __attribute__((noreturn)) shut_down(void) {
+    (void)kill(-1, SIGTERM);
+    reap_all();
+    (void)kill(-1, SIGKILL);
+    reap_all();
+    sync();
+    settle_disks();
+    say("ended");
     end_vm();
 }
 

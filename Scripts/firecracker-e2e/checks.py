@@ -2,8 +2,8 @@
 
 Usage: python3 checks.py <vsock-socket>
 
-Expects Scripts/firecracker-e2e.sh's three extra disks: project, home and
-build, each with a file `label` holding its own name. Prints one line per
+Expects the disks Scripts/firecracker-e2e.sh makes: each but the root and
+the scratch disk has a file `label` holding its own name. Prints one line per
 check, then asks the VM to end. Exits 1 when any check fails.
 """
 
@@ -132,11 +132,50 @@ def no_new_privileges(path):
     expect(guest.run(path, "grep NoNewPrivs /proc/self/status"), (0, b"NoNewPrivs:\t1\n", b""))
 
 
-@check("the disks come in the order BoxGuestDevices.firecracker names")
+@check("the disks come in the order FirecrackerMachine attaches them")
 def disks(path):
-    script = "mkdir -p /run/d && for d in vdb vdc vdd; do mount /dev/$d /run/d && cat /run/d/label && umount /run/d; done"
-    expect(root(path, script), (0, b"project\nhome\nbuild\n", b""))
-    expect(root(path, "findmnt -no SOURCE,FSTYPE /"), (0, b"/dev/vda ext4\n", b""))
+    script = """
+        mkdir -p /run/d
+        for d in vdb vdc vdd vdf vdg; do mount -r /dev/$d /run/d && cat /run/d/label && umount /run/d; done
+    """
+    expect(root(path, script), (0, b"project\nhome\nbuild\nsignin\naddon\n", b""))
+
+
+@check("the root is the shared image under the box's own scratch disk")
+def root_disk(path):
+    expect(root(path, "findmnt -no FSTYPE /; echo x > /etc/rv-e2e && cat /etc/rv-e2e"), (0, b"overlay\nx\n", b""))
+    expect(guest.run(path, "echo x >> /tmp/mine && cat /tmp/mine"), (0, b"x\n", b""))
+
+
+@check("not even root can write the shared image or an add-on")
+def shared_image(path):
+    script = """
+        for d in vda vdg; do
+            blockdev --getro /dev/$d
+            if dd if=/dev/zero of=/dev/$d bs=4096 count=1 conv=fsync 2>/dev/null; then echo "wrote $d"; fi
+        done
+    """
+    expect(root(path, script), (0, b"1\n1\n", b""))
+
+
+@check("every file of the image reads back")
+def image_reads(path):
+    # A file system made wrong shows only when the kernel reads the file.
+    script = "mkdir -p /run/i && mount -r /dev/vda /run/i && find /run/i -type f -print0 | xargs -0 cat > /dev/null"
+    expect(root(path, script + " && umount /run/i", timeout=180.0), (0, b"", b""))
+
+
+@check("rv owns its home and nothing of the system")
+def ownership(path):
+    script = """
+        for p in / /etc /etc/passwd /usr/local/bin /usr/local/sbin /rv /run /dev/vda /dev/vdb /dev/vde; do
+            if [ -w $p ]; then echo "can write $p"; fi
+        done
+        if ls /rv/stage 2>/dev/null; then echo "can enter /rv/stage"; fi
+        touch /home/rv/mine
+    """
+    expect(guest.run(path, script), (0, b"", b""))
+    expect(root(path, "touch /rv/stage/f && stat -c '%U %a' /rv/stage"), (0, b"root 700\n", b""))
 
 
 @check("the agents in the image start")
@@ -147,10 +186,17 @@ def agents(path):
         raise AssertionError("claude --version: %r %r %r" % (status, out, err))
 
 
-@check("a file written to a disk is flushed when the VM ends")
+@check("a disk is left busy for the VM's end")
 def leave_file(path):
-    # Left mounted and unsynced on purpose; firecracker-e2e.sh reads it back.
-    expect(root(path, "mkdir -p /run/p && mount /dev/vdb /run/p && echo kept > /run/p/written"), (0, b"", b""))
+    # Mounted, unsynced and held open by a process that ignores SIGTERM.
+    # firecracker-e2e.sh checks that the file and a clean disk came out.
+    script = """
+        mkdir -p /run/p && mount /dev/vdb /run/p && echo kept > /run/p/written
+        setsid sh -c 'trap "" TERM HUP; exec 9>/run/p/held; echo x >&9; while :; do sleep 1; done' \\
+            > /dev/null 2>&1 < /dev/null &
+        while [ ! -s /run/p/held ]; do sleep 0.05; done
+    """
+    expect(root(path, script), (0, b"", b""))
 
 
 def main():

@@ -14,8 +14,8 @@
 #      sudo ip tuntap add NAME mode tap user "$USER"
 #
 # Needs a Linux host with a usable /dev/kvm, docker, curl, zstd, python3,
-# e2fsprogs, cpio, and zig or musl-gcc; about 10 GB of disk under
-# ${TMPDIR:-/tmp}. Nothing here runs as root on the host. Downloads are
+# e2fsprogs, cpio, zig or musl-gcc, and what build-erofs-utils.sh names;
+# about 4 GB of disk under ${TMPDIR:-/tmp}, beside docker's copy of the image. Nothing here runs as root on the host. Downloads are
 # pinned by SHA-256 in firecracker-e2e/assets.tsv and checked on every run,
 # cached or not; the image is pinned by digest in rv-microvm's
 # agent-image.json.
@@ -47,7 +47,7 @@ ARCH="$(uname -m)"
 case "$ARCH" in x86_64|aarch64) ;; *) die "no pinned assets for $ARCH" 2 ;; esac
 [[ -r /dev/kvm && -w /dev/kvm ]] || die "/dev/kvm is missing or not usable by this user" 2
 [[ -e "/sys/class/net/$TAP" ]] || die "no tap device $TAP" 2
-for tool in docker curl zstd python3 e2fsck debugfs cpio tar sha256sum timeout; do
+for tool in docker curl zstd python3 mkfs.ext4 e2fsck dumpe2fs debugfs cpio autoconf tar sha256sum timeout; do
   command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool" 2
 done
 
@@ -96,31 +96,31 @@ get_kernel() {
   ln -s "$CACHE/$sha" "$RUN/vmlinux"
 }
 
-# The image is unpacked and made into a disk inside a container with no
-# network: its links never touch the host, and owners need no root here.
+# The image goes straight from docker into one read-only file: nothing is
+# unpacked on this host. The other disks each carry a `label` with their own
+# name, except scratch, which rv-guest-init must format itself. lz4 at its
+# default level: lz4hc is 15% smaller and takes five times as long.
 make_disks() {
-  local image
+  local image name
   image="$(python3 -c 'import json, sys; i = json.load(open(sys.argv[1])); print(i["repository"] + "@" + i["digest"])' \
     "$ROOT/Packages/rv-microvm/image/agent-image.json")"
   say "making the box disks from $image"
+  "$ROOT/Scripts/build-erofs-utils.sh" "$RUN/erofs" &
+  local tools=$!
   docker pull --quiet "$image" >/dev/null
-  mkdir "$RUN/disks"
-  chmod 777 "$RUN/disks"
+  wait "$tools" || die "no mkfs.erofs"
   CONTAINER="$(docker create "$image")"
-  # shellcheck disable=SC2016 # expands in the container
-  docker export "$CONTAINER" | docker run --rm --interactive --network none --user 0 \
-    --volume "$RUN/disks:/out" --entrypoint /bin/sh "$image" -euc '
-      mkdir /unpacked /label
-      tar -x --numeric-owner -C /unpacked
-      truncate -s 6G /out/rootfs.ext4
-      mkfs.ext4 -q -F -d /unpacked /out/rootfs.ext4
-      for name in project home build; do
-        echo "$name" > /label/label
-        truncate -s 64M "/out/$name.ext4"
-        mkfs.ext4 -q -F -d /label "/out/$name.ext4"
-      done
-      chown "$0" /out/*.ext4' "$(id -u):$(id -g)"
-  mv "$RUN"/disks/*.ext4 "$RUN/"
+  docker export "$CONTAINER" | "$RUN/erofs/mkfs.erofs" --quiet -zlz4 -C65536 --tar=f "$RUN/rootfs.erofs"
+  "$RUN/erofs/fsck.erofs" --extract "$RUN/rootfs.erofs" || die "the root image does not read back"
+  mkdir "$RUN/label"
+  for name in project home build signin; do
+    printf '%s\n' "$name" > "$RUN/label/label"
+    truncate -s 64M "$RUN/$name.ext4"
+    mkfs.ext4 -q -F -d "$RUN/label" "$RUN/$name.ext4"
+  done
+  printf 'addon\n' > "$RUN/label/label"
+  "$RUN/erofs/mkfs.erofs" --quiet "$RUN/addon.erofs" "$RUN/label"
+  truncate -s 4G "$RUN/scratch.ext4"
 }
 
 # start_vm CONFIG LOG
@@ -155,10 +155,12 @@ result() { # result STATUS NAME
 }
 
 get_firecracker &
+firecracker_job=$!
 get_kernel &
+kernel_job=$!
 make_disks
-# `wait` alone hides a failed job.
-for job in $(jobs -p); do wait "$job" || die "a download failed"; done
+wait "$firecracker_job" || die "no Firecracker"
+wait "$kernel_job" || die "no guest kernel"
 "$ROOT/Scripts/build-guest-init.sh" "$RUN/init.cpio" "$ARCH"
 
 sed "s|/RUN/|$RUN/|g" "$DATA/machine.json" > "$RUN/machine.json"
@@ -177,9 +179,11 @@ result "$status" "the box's own checks"
 status=0
 wait_vm 30 || status=$?
 result "$status" "the VM ends when it is asked to"
-for name in rootfs project home build; do
+for name in project home build signin; do
   status=0
   e2fsck -fn "$RUN/$name.ext4" > "$RUN/fsck.log" 2>&1 || status=$?
+  # Clean means unmounted, not only repairable from its journal.
+  if dumpe2fs -h "$RUN/$name.ext4" 2>/dev/null | grep -q needs_recovery; then status=1; fi
   result "$status" "the $name disk is clean after the VM ended"
 done
 status=0
