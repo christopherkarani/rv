@@ -1,0 +1,115 @@
+//! Asks for something that must not show.
+//!
+//! It talks to the terminal itself, so a program's input or output may be
+//! somewhere else, and it reads letter by letter, because a terminal cuts a
+//! pasted line off after 1,024 characters on a Mac.
+
+use std::fs::File;
+use std::io::{ErrorKind, Write as _};
+
+use rustix::termios::{
+    LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcsetattr,
+};
+use rv_core::{Error, Result};
+use zeroize::Zeroizing;
+
+use crate::Value;
+
+/// The most rv takes: more than any key fits in a request.
+const LONGEST: usize = 16 * 1024;
+
+/// Asks a question and reads the answer without showing it.
+///
+/// # Errors
+///
+/// When there is no terminal, or the person gave up with Ctrl-C.
+pub fn hidden(question: &str) -> Result<Value> {
+    crate::keep_memory_private();
+    let nobody = |_| Error::NotHere("rv must ask you something. Run this in a terminal.".into());
+    let terminal = File::options().read(true).write(true).open("/dev/tty").map_err(nobody)?;
+    let before = tcgetattr(&terminal).map_err(|e| nobody(e.into()))?;
+    let mut quiet = before.clone();
+    quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ICANON | LocalModes::ISIG);
+    quiet.special_codes[SpecialCodeIndex::VMIN] = 1;
+    quiet.special_codes[SpecialCodeIndex::VTIME] = 0;
+    tcsetattr(&terminal, OptionalActions::Now, &quiet).map_err(|e| nobody(e.into()))?;
+    let restore = Restore { terminal: &terminal, before };
+    let _ = write!(&terminal, "{question}: ");
+    let typed = read(&terminal);
+    drop(restore);
+    // As many dots every time: the length says something about the key.
+    let _ = writeln!(&terminal, "{}", if typed.is_some() { "••••••••" } else { "" });
+    typed.map(Value).ok_or_else(|| Error::NotHere("Stopped. Nothing was changed.".into()))
+}
+
+/// Shows typing again, however the question ended.
+struct Restore<'a> {
+    terminal: &'a File,
+    before: Termios,
+}
+
+impl Drop for Restore<'_> {
+    fn drop(&mut self) {
+        let _ = tcsetattr(self.terminal, OptionalActions::Now, &self.before);
+    }
+}
+
+/// One line. `None` when the person gave up.
+fn read(mut from: impl std::io::Read) -> Option<Zeroizing<String>> {
+    let mut line = Zeroizing::new(Vec::with_capacity(LONGEST));
+    let mut byte = [0_u8];
+    let mut escape = false;
+    loop {
+        match from.read(&mut byte) {
+            Ok(0) => return None,
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+        let [typed] = byte;
+        if escape {
+            // An arrow key, or the marks some terminals put around a paste.
+            escape = !(typed.is_ascii_alphabetic() || typed == b'~');
+            continue;
+        }
+        match typed {
+            b'\n' | b'\r' => break,
+            // Ctrl-C, and Ctrl-D on an empty line.
+            0x03 => return None,
+            0x04 if line.is_empty() => return None,
+            0x1b => escape = true,
+            // Backspace, and Ctrl-U for the whole line.
+            0x7f | 0x08 => {
+                line.pop();
+            }
+            0x15 => line.clear(),
+            _ if line.len() < LONGEST => line.push(typed),
+            _ => return None,
+        }
+    }
+    let text = std::str::from_utf8(&line).ok()?.trim();
+    Some(Zeroizing::new(text.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_read_as_a_person_means_it() {
+        for (typed, line) in [
+            ("abc\nrest", Some("abc")),
+            ("  abc \r", Some("abc")),
+            ("abx\x7fc\n", Some("abc")),
+            ("nope\x15abc\n", Some("abc")),
+            ("\x1b[200~abc\x1b[201~\n", Some("abc")),
+            ("abc\x03", None),
+            ("\x04", None),
+            ("cut off", None),
+        ] {
+            assert_eq!(read(typed.as_bytes()).as_deref().map(String::as_str), line, "{typed:?}");
+        }
+        let long = "k".repeat(5000);
+        assert_eq!(read(format!("{long}\n").as_bytes()).unwrap().len(), 5000);
+    }
+}

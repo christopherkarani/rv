@@ -7,17 +7,26 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing))]
 
+mod ask;
 mod authority;
+pub mod index;
+pub mod known;
 pub mod proxy;
 mod run;
 pub mod scrub;
+mod sealed;
+mod sign;
+mod stand_in;
 pub mod store;
 mod swap;
+mod trust;
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+pub use ask::hidden;
 pub use run::{Session, session_environment};
+pub use stand_in::SHORTEST_VALUE;
 
 /// What rv remembers about a key. Never the value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +62,17 @@ impl Site {
     }
 }
 
+impl std::fmt::Display for Site {
+    /// `api.stripe.com`, with the port when it is not the usual one.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.port == https() {
+            f.write_str(&self.host)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
+    }
+}
+
 /// How a key is used on the wire.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -60,8 +80,9 @@ pub enum KeyKind {
     /// Sent as it is, in a header, in Basic sign-in or in the address.
     #[default]
     Sent,
-    /// An AWS secret key. It is never sent; it signs. The proxy checks the
-    /// stand-in's signature shape and signs again with the real pair.
+    /// An AWS key: the value is `key id:secret key`. The secret is never sent;
+    /// it signs. The proxy checks what the stand-ins signed and signs it again
+    /// with the real pair.
     AwsSigning,
 }
 
@@ -103,7 +124,7 @@ pub struct Loan {
 impl Loan {
     /// Lends a key under a fresh stand-in.
     ///
-    /// The stand-in keeps the value's length and the part before its random
+    /// The stand-in keeps the value's length and the words before its random
     /// tail (`sk_live_`, `ghp_`), so a program that checks a key's shape is
     /// content, and so that swapping never changes the length of a message.
     ///
@@ -112,33 +133,44 @@ impl Loan {
     /// When the system has no random numbers to give, or the value is so
     /// short that a stand-in could be guessed or found by accident.
     pub fn new(key: Key, value: Value) -> rv_core::Result<Self> {
-        let stand_in = stand_in(value.expose())?;
+        let stand_in = stand_in::for_value(key.kind, value.expose())?;
         Ok(Self { key, stand_in, value })
+    }
+
+    /// Every secret in the value beside what the program sees of it: one
+    /// pair, or two for AWS, whose key id counts as a secret too.
+    pub(crate) fn pairs(&self) -> Vec<(&str, &str)> {
+        let whole = (self.value.expose(), self.stand_in.as_str());
+        match self.key.kind {
+            KeyKind::Sent => vec![whole],
+            KeyKind::AwsSigning => match (whole.0.split_once(':'), whole.1.split_once(':')) {
+                (Some(real), Some(shown)) => vec![(real.0, shown.0), (real.1, shown.1)],
+                _ => vec![whole],
+            },
+        }
+    }
+
+    /// Whether the key may go to this host and port.
+    pub(crate) fn belongs_to(&self, host: &str, port: u16) -> bool {
+        self.key.sites.iter().any(|site| site.host == host && site.port == port)
     }
 }
 
-/// The shortest value rv lends. Below this, scrubbing would hit ordinary text.
-pub const SHORTEST_VALUE: usize = 12;
-
-fn stand_in(value: &str) -> rv_core::Result<String> {
-    const LETTERS: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-    let refuse = |why: &str| rv_core::Error::NotHere(why.to_owned());
-    if value.len() < SHORTEST_VALUE || !value.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(refuse("This key is too short, or holds spaces, so rv cannot lend it safely."));
+/// Keeps other programs of the same person from reading rv's memory, and the
+/// system from writing it to a core file. Called before a value is there.
+pub(crate) fn keep_memory_private() {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+        let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
     }
-    let kept = value
-        .match_indices(['_', '-'])
-        .map(|(at, _)| at + 1)
-        .take_while(|at| *at <= 12 && value.len() - at >= SHORTEST_VALUE)
-        .last()
-        .unwrap_or(0);
-    let mut random = vec![0_u8; value.len() - kept];
-    getrandom::fill(&mut random).map_err(|_| refuse("This machine gave rv no random numbers."))?;
-    let tail = random.iter().map(|b| {
-        let index = usize::from(b % 32);
-        char::from(LETTERS.get(index).copied().unwrap_or(b'a'))
-    });
-    Ok(value.chars().take(kept).chain(tail).collect())
+    // A Mac refuses debuggers for a signed program by itself.
+    #[cfg(not(target_os = "linux"))]
+    {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+        let now = getrlimit(Resource::Core);
+        let _ = setrlimit(Resource::Core, Rlimit { current: Some(0), maximum: now.maximum });
+    }
 }
 
 #[cfg(test)]
@@ -146,22 +178,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stand_in_looks_like_the_key_and_is_not_it() {
-        for value in
-            ["sk_live_51H8abcdefghijklmnop", "ghp_0123456789abcdefghij", "0123456789abcdef"]
-        {
-            let one = stand_in(value).unwrap();
-            let two = stand_in(value).unwrap();
-            assert_eq!(one.len(), value.len());
-            assert_ne!(one, value);
-            assert_ne!(one, two);
-        }
-        assert!(stand_in("sk_live_51H8abcdefghijklmnop").unwrap().starts_with("sk_live_"));
-        assert!(stand_in("short").is_err());
-    }
-
-    #[test]
     fn a_value_does_not_print() {
-        assert_eq!(format!("{:?}", Value::new("hunter2hunter2".into())), "Value(hidden)");
+        let value = "hunter2hunter2";
+        let key = Key { name: "K".into(), sites: Vec::new(), kind: KeyKind::Sent };
+        let loan = Loan::new(key, Value::new(value.into())).unwrap();
+        assert_eq!(format!("{:?}", loan.value), "Value(hidden)");
+        assert!(!format!("{loan:?}").contains(value));
     }
 }

@@ -2546,7 +2546,6 @@ name = "rv-keys"
 version = "0.1.0"
 dependencies = [
  "age",
- "aho-corasick",
  "apple-native-keyring-store",
  "aws-credential-types",
  "aws-sigv4",

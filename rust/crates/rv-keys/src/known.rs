@@ -1,0 +1,198 @@
+//! What rv knows about keys by their name: whose they are, where they may go,
+//! and which variable points a program at another address.
+
+use rv_core::{Error, Result};
+
+use crate::{KeyKind, Site};
+
+/// A service, and the variable its programs read their key from.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Service {
+    id: &'static str,
+    /// `Stripe`.
+    pub name: &'static str,
+    /// `STRIPE_SECRET_KEY`.
+    pub variable: &'static str,
+    /// Every host that is the service's own.
+    pub hosts: &'static [&'static str],
+    /// The variable that many of its programs take an address from.
+    pub(crate) base_variable: &'static str,
+    /// The address they would use without it, without `https://`.
+    pub(crate) base: &'static str,
+}
+
+include!(concat!(env!("OUT_DIR"), "/services.rs"));
+
+/// The two names of an AWS key. rv keeps the pair under the second.
+pub const AWS_KEY_ID: &str = "AWS_ACCESS_KEY_ID";
+/// See [`AWS_KEY_ID`].
+pub const AWS_SECRET: &str = "AWS_SECRET_ACCESS_KEY";
+
+/// Parts of AWS whose answers hold new keys. Those keys would reach the
+/// program, and rv has no stand-in for them.
+const HANDS_OUT_KEYS: [&str; 13] = [
+    "sts",
+    "iam",
+    "sso",
+    "sso-oauth",
+    "awsssoportal",
+    "awsssooidc",
+    "signin",
+    "cognito-identity",
+    "cognito-idp",
+    "s3express",
+    "ecr",
+    "ecr-public",
+    "codeartifact",
+];
+
+/// The service a variable belongs to. The exact name first; then a name that
+/// holds the service's, as `STRIPE_API_KEY` and `MY_OPENAI_KEY` do.
+#[must_use]
+pub fn service(variable: &str) -> Option<&'static Service> {
+    let exact = SERVICES.iter().find(|service| service.variable == variable);
+    exact.or_else(|| {
+        let mut words = variable.split('_');
+        words.find_map(|word| SERVICES.iter().find(|s| s.id.eq_ignore_ascii_case(word)))
+    })
+}
+
+/// How a key by this name is used.
+#[must_use]
+pub fn kind(variable: &str) -> KeyKind {
+    if [AWS_KEY_ID, AWS_SECRET].contains(&variable) { KeyKind::AwsSigning } else { KeyKind::Sent }
+}
+
+/// Reads a site as a person writes it: `api.acme.com`, with a port, or a whole
+/// `https://` address.
+///
+/// # Errors
+///
+/// When it is not one exact name on the internet that speaks HTTPS.
+pub fn site(text: &str, kind: KeyKind) -> Result<Site> {
+    const EXAMPLE: Option<&str> = Some("rv keys add ACME_API_KEY --for api.acme.com");
+    let refuse = |what: String| Error::Usage { what, try_this: EXAMPLE };
+    let text = text.trim();
+    let rest = match text.split_once("://") {
+        None => text,
+        Some(("https", rest)) => rest,
+        Some(_) => {
+            return Err(refuse("A key only travels over https.".to_owned()));
+        }
+    };
+    let place = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (host, port) = match place.split_once(':') {
+        None => (place, Some(443)),
+        Some((host, port)) => (host, port.parse().ok().filter(|port| *port != 0)),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    let mut labels = host.split('.');
+    let is_name = host.contains('.')
+        && labels.all(label)
+        && !host.rsplit('.').next().is_some_and(|last| last.bytes().all(|b| b.is_ascii_digit()));
+    let (true, Some(port)) = (is_name, port) else {
+        return Err(refuse(format!(
+            "\u{201c}{place}\u{201d} is not the full name of a site. It cannot be a number or hold a *."
+        )));
+    };
+    if kind == KeyKind::AwsSigning
+        && let Some((part, _)) = aws_part(&host)
+        && HANDS_OUT_KEYS.contains(&part)
+    {
+        return Err(refuse(format!(
+            "{host} hands out new AWS keys, and a program would see those. rv does not sign for it."
+        )));
+    }
+    Ok(Site { host, port })
+}
+
+/// Which part of AWS a host is, and in which region: `s3` and `eu-central-1`
+/// for `photos.s3.eu-central-1.amazonaws.com`. `None` outside Amazon.
+pub(crate) fn aws_part(host: &str) -> Option<(&str, &str)> {
+    let inner = host.strip_suffix(".amazonaws.com").or(host.strip_suffix(".amazonaws.com.cn"))?;
+    let (before, last) = inner.rsplit_once('.').unwrap_or(("", inner));
+    // `iam.amazonaws.com` names no region. It is signed for the first one.
+    let is_region = last.contains('-') && last.ends_with(|c: char| c.is_ascii_digit());
+    let (part, region) = if is_region { (before, last) } else { (inner, "us-east-1") };
+    // `runtime.sagemaker` is sagemaker, `photos.s3` is s3.
+    let part = part.rsplit('.').next().unwrap_or(part);
+    let part = match part {
+        "email" | "email-smtp" => "ses",
+        name if name.starts_with("bedrock") => "bedrock",
+        name => name,
+    };
+    Some((part, region))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_service_of_the_swift_rv_is_here() {
+        let ids: std::collections::BTreeSet<_> = SERVICES.iter().map(|s| s.id).collect();
+        assert!(ids.len() >= 32, "{ids:?}");
+        let stripe = service("STRIPE_SECRET_KEY").unwrap();
+        assert_eq!((stripe.name, stripe.hosts), ("Stripe", ["api.stripe.com"].as_slice()));
+        assert_eq!(service("GITHUB_TOKEN").unwrap().hosts, ["api.github.com", "github.com"]);
+        assert_eq!(service("OPENAI_API_KEY").unwrap().base, "api.openai.com/v1");
+        assert_eq!(service("STRIPE_API_KEY").unwrap().name, "Stripe");
+        assert_eq!(service("ACME_API_KEY"), None);
+        for service in SERVICES {
+            for host in service.hosts {
+                assert_eq!(site(host, KeyKind::Sent).unwrap(), Site::new(host));
+            }
+        }
+    }
+
+    #[test]
+    fn a_site_is_one_exact_name() {
+        let read = |text| site(text, KeyKind::Sent).map(|site| site.to_string());
+        assert_eq!(read("API.Acme.com").unwrap(), "api.acme.com");
+        assert_eq!(read("https://api.acme.com/v1?x=1").unwrap(), "api.acme.com");
+        assert_eq!(read("api.acme.com:8443").unwrap(), "api.acme.com:8443");
+        for wrong in [
+            "",
+            "http://api.acme.com",
+            "*.acme.com",
+            "10.0.0.1",
+            "[::1]",
+            "localhost",
+            "a b.com",
+            "acme.com@evil.com",
+            "acme..com",
+            "acme.com:0",
+            "acme.com:https",
+            "acme.com\nevil.com",
+        ] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_aws_is_read_from_its_name() {
+        for (host, part) in [
+            ("s3.eu-central-1.amazonaws.com", ("s3", "eu-central-1")),
+            ("photos.s3.eu-central-1.amazonaws.com", ("s3", "eu-central-1")),
+            ("a.b.s3.us-west-2.amazonaws.com", ("s3", "us-west-2")),
+            ("s3.amazonaws.com", ("s3", "us-east-1")),
+            ("runtime.sagemaker.us-east-1.amazonaws.com", ("sagemaker", "us-east-1")),
+            ("bedrock-runtime.us-east-1.amazonaws.com", ("bedrock", "us-east-1")),
+            ("dynamodb.us-gov-west-1.amazonaws.com", ("dynamodb", "us-gov-west-1")),
+            ("sqs.cn-north-1.amazonaws.com.cn", ("sqs", "cn-north-1")),
+        ] {
+            assert_eq!(aws_part(host), Some(part), "{host}");
+        }
+        assert_eq!(aws_part("abc.r2.cloudflarestorage.com"), None);
+        assert_eq!(aws_part("amazonaws.com.evil.test"), None);
+        for host in ["sts.amazonaws.com", "sts.eu-west-1.amazonaws.com", "iam.amazonaws.com"] {
+            assert!(site(host, KeyKind::AwsSigning).is_err(), "{host}");
+        }
+    }
+}

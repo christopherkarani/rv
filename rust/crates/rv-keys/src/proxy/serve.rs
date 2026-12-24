@@ -1,4 +1,5 @@
-//! Connections: who may use the proxy, which ones are opened, and the swap.
+//! Connections from the program: who may use the proxy, and which way each one
+//! goes.
 
 use std::convert::Infallible;
 use std::io;
@@ -8,29 +9,27 @@ use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use base64::Engine as _;
-use http_body_util::combinators::UnsyncBoxBody;
-use http_body_util::{BodyExt as _, Full};
-use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
-use hyper::client::conn::http1::SendRequest;
+use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
+use hyper::http::uri::PathAndQuery;
 use hyper::service::service_fn;
-use hyper::{Method, Request, Response, StatusCode};
+use hyper::{Method, Request, StatusCode, Uri};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
-use tokio_rustls::{LazyConfigAcceptor, TlsConnector};
+use tokio::time::timeout;
+use tokio_rustls::LazyConfigAcceptor;
 
+use super::connect::{PATIENCE, connect};
+use super::upstream::{Answer, MOST_HEADERS, Upstream, names_only, say};
 use super::{Failure, Shared, Use};
-use crate::scrub::Scrubber;
-use crate::{Loan, swap};
 
-/// How long a client may take to say which host it wants, and a host to
-/// answer a connection.
-const PATIENCE: Duration = Duration::from_secs(20);
+/// The longest the start of a request may be, headers included.
+const LONGEST_HEAD: usize = 64 * 1024;
 
-type Answer = Response<UnsyncBoxBody<Bytes, hyper::Error>>;
+/// How long a program may leave a connection open without asking anything.
+const IDLE: Duration = Duration::from_secs(5 * 60);
 
 /// The `Authorization` value for a name and password.
 pub(super) fn basic(user: &str, password: &str) -> String {
@@ -54,280 +53,230 @@ pub(super) async fn accept(listener: std::net::TcpListener, shared: Arc<Shared>)
     }
 }
 
-/// One connection from a program: it must sign in, then asks for a tunnel.
+/// How rv reads requests, from the program or inside a tunnel.
+fn reader() -> hyper::server::conn::http1::Builder {
+    let mut reader = hyper::server::conn::http1::Builder::new();
+    reader
+        .timer(TokioTimer::new())
+        .header_read_timeout(IDLE)
+        .max_headers(MOST_HEADERS)
+        .max_header_size(LONGEST_HEAD);
+    reader
+}
+
+/// One connection from a program.
 async fn client(stream: TcpStream, shared: Arc<Shared>) {
-    let service = service_fn(move |mut request: Request<Incoming>| {
-        let shared = Arc::clone(&shared);
-        async move {
-            let welcome = request.headers().get(header::PROXY_AUTHORIZATION);
-            if !welcome.is_some_and(|sent| same(sent.as_bytes(), shared.welcome.as_bytes())) {
-                let mut answer =
-                    say(StatusCode::PROXY_AUTHENTICATION_REQUIRED, "This proxy serves one rv run.");
-                let ask = HeaderValue::from_static("Basic realm=\"rv\"");
-                answer.headers_mut().insert(header::PROXY_AUTHENTICATE, ask);
-                return Ok::<_, Infallible>(answer);
-            }
-            if request.method() != Method::CONNECT {
-                // Lane C: plain http:// requests, and the base-address door
-                // for programs that cannot trust a run's certificate.
-                return Ok(say(StatusCode::NOT_IMPLEMENTED, "Use https."));
-            }
-            let Some(wanted) = request.uri().authority().map(ToString::to_string) else {
-                return Ok(say(StatusCode::BAD_REQUEST, "No host."));
-            };
-            let upgrade = hyper::upgrade::on(&mut request);
-            tokio::spawn(async move {
-                if let Ok(open) = upgrade.await {
-                    // A failure here ends the connection; the program sees
-                    // it as the network failing.
-                    let _ = tunnel(TokioIo::new(open), &wanted, shared).await;
-                }
-            });
-            Ok(say(StatusCode::OK, ""))
+    let last = Arc::new(Mutex::new(None));
+    let service = service_fn(move |request| {
+        let (shared, last) = (Arc::clone(&shared), Arc::clone(&last));
+        async move { Ok::<_, Infallible>(front(request, shared, &last).await) }
+    });
+    let _ = reader().serve_connection(TokioIo::new(stream), service).with_upgrades().await;
+}
+
+/// Where the last request on a connection went. The next mostly goes there
+/// too, and can use the same way.
+type Last = Mutex<Option<Arc<Upstream>>>;
+
+/// Decides what a request to the proxy itself is: the second door, a tunnel,
+/// or one to pass on.
+async fn front(mut request: Request<Incoming>, shared: Arc<Shared>, last: &Last) -> Answer {
+    // Some programs send a request for this address through the proxy, too.
+    let to_us = shared.address.to_string();
+    if request.uri().authority().is_none_or(|a| a.as_str() == to_us)
+        && request.method() != Method::CONNECT
+    {
+        let Some((site, rest)) = shared.behind_the_door(request.uri()) else {
+            return say(StatusCode::NOT_FOUND, "This address serves one rv run.\n");
+        };
+        if !shared.loans.iter().any(|loan| loan.belongs_to(&site.0, site.1)) {
+            let text = format!("rv: no key of this run belongs to {}.\n", site.0);
+            return say(StatusCode::NOT_FOUND, &text);
+        }
+        *request.uri_mut() = rest.into();
+        return send(request, site, true, shared, last).await;
+    }
+
+    let welcome = request.headers().get(header::PROXY_AUTHORIZATION);
+    if !welcome.is_some_and(|sent| same(sent.as_bytes(), shared.welcome.as_bytes())) {
+        let text = "This proxy serves one rv run.\n";
+        let mut answer = say(StatusCode::PROXY_AUTHENTICATION_REQUIRED, text);
+        let ask = HeaderValue::from_static("Basic realm=\"rv\"");
+        answer.headers_mut().insert(header::PROXY_AUTHENTICATE, ask);
+        return answer;
+    }
+    if request.method() == Method::CONNECT {
+        return open_tunnel(request, shared).await;
+    }
+    // `GET http://site/path`, from a program that sends everything here.
+    // Without encryption no key goes along: [`Upstream`] sees to that. Some
+    // send `https://` this way too.
+    let secure = request.uri().scheme_str() == Some("https");
+    let site = request.uri().host().map(|host| {
+        let port = request.uri().port_u16().unwrap_or(if secure { 443 } else { 80 });
+        (host.to_ascii_lowercase(), port)
+    });
+    match site {
+        Some(site) => send(request, site, secure, shared, last).await,
+        None => say(StatusCode::BAD_REQUEST, "rv: this request names no site.\n"),
+    }
+}
+
+async fn send(
+    request: Request<Incoming>,
+    site: (String, u16),
+    secure: bool,
+    shared: Arc<Shared>,
+    last: &Last,
+) -> Answer {
+    let mut last = last.lock().await;
+    let upstream = match last.take() {
+        Some(upstream) if upstream.is(&site.0, site.1, secure) => upstream,
+        _ => {
+            let wanted = format!("{}:{}", site.0, site.1);
+            Arc::new(Upstream::new(site, wanted, secure, None, shared))
+        }
+    };
+    *last = Some(Arc::clone(&upstream));
+    drop(last);
+    upstream.answer(request).await
+}
+
+impl Shared {
+    /// Reads `/<password>/<host>/rest`, the second door. `None` when the
+    /// password is wrong.
+    fn behind_the_door(&self, uri: &Uri) -> Option<((String, u16), PathAndQuery)> {
+        let text = uri.path_and_query()?.as_str().strip_prefix('/')?;
+        let (password, text) = text.split_once('/')?;
+        if !same(password.as_bytes(), self.password.as_bytes()) {
+            return None;
+        }
+        let end = text.find(['/', '?']).unwrap_or(text.len());
+        let (site, rest) = text.split_at(end);
+        let (host, port) = match site.split_once(':') {
+            None => (site, 443),
+            Some((host, port)) => (host, port.parse().ok()?),
+        };
+        let slash = if rest.starts_with('/') { "" } else { "/" };
+        Some(((host.to_ascii_lowercase(), port), format!("{slash}{rest}").parse().ok()?))
+    }
+}
+
+/// `CONNECT host:port`. The way there is opened first, so that a program
+/// hears about a site that does not answer as it would without rv.
+async fn open_tunnel(mut request: Request<Incoming>, shared: Arc<Shared>) -> Answer {
+    let wanted = request.uri().authority().map(ToString::to_string);
+    let Some((wanted, (named, port))) = wanted.and_then(|w| Some((w.clone(), place(&w)?))) else {
+        return say(StatusCode::BAD_REQUEST, "rv: this names no site.\n");
+    };
+    let outside = match connect(&wanted, &shared).await {
+        Ok(outside) => outside,
+        Err(why) => {
+            return say(StatusCode::BAD_GATEWAY, &format!("rv could not reach {named}: {why}\n"));
+        }
+    };
+    let upgrade = hyper::upgrade::on(&mut request);
+    tokio::spawn(async move {
+        if let Ok(open) = upgrade.await {
+            // A failure here ends the connection; the program sees it as the
+            // network failing.
+            let _ = tunnel(TokioIo::new(open), outside, wanted, (named, port), shared).await;
         }
     });
-    let _ = hyper::server::conn::http1::Builder::new()
-        .timer(TokioTimer::new())
-        .serve_connection(TokioIo::new(stream), service)
-        .with_upgrades()
-        .await;
+    say(StatusCode::OK, "")
+}
+
+fn place(wanted: &str) -> Option<(String, u16)> {
+    let (host, port) = wanted.rsplit_once(':')?;
+    Some((host.to_ascii_lowercase(), port.parse().ok()?))
 }
 
 /// Passes a tunnel through, or opens it when a lent key belongs to its host.
-async fn tunnel<S>(inside: S, wanted: &str, shared: Arc<Shared>) -> Result<(), Failure>
+async fn tunnel<S>(
+    inside: S,
+    outside: TcpStream,
+    wanted: String,
+    (named, port): (String, u16),
+    shared: Arc<Shared>,
+) -> Result<(), Failure>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let (named, port) = wanted.rsplit_once(':').ok_or("no port")?;
-    let port: u16 = port.parse()?;
-    let keys_use_port = shared.loans.iter().flat_map(|l| &l.key.sites).any(|s| s.port == port);
-    if !keys_use_port {
-        return pass(inside, &[], wanted, &shared).await;
+    if !shared.loans.iter().flat_map(|l| &l.key.sites).any(|s| s.port == port) {
+        return pass(inside, outside, &[]).await;
     }
 
     // A box asks by address, so the name comes from the TLS greeting. The
     // greeting is recorded, to be replayed if the tunnel is only passed on.
     let recorder = Recorder { inside, heard: Vec::new(), recording: true };
     let mut acceptor = LazyConfigAcceptor::new(rustls::server::Acceptor::default(), recorder);
-    let greeting = tokio::time::timeout(PATIENCE, &mut acceptor).await?;
-    let Ok(greeting) = greeting else {
-        // Not TLS. A key never travels that way.
+    let Ok(Ok(mut greeting)) = timeout(PATIENCE, &mut acceptor).await else {
+        // Not TLS, or a program that waits to be greeted. A key never travels
+        // that way.
         let io = acceptor.take_io().ok_or("gone")?;
-        return pass(io.inside, &io.heard, wanted, &shared).await;
+        return pass(io.inside, outside, &io.heard).await;
     };
-    let host = greeting.client_hello().server_name().unwrap_or(named).to_ascii_lowercase();
-    let loans: Vec<Loan> = shared
-        .loans
-        .iter()
-        .filter(|l| l.key.sites.iter().any(|s| s.host == host && s.port == port))
-        .cloned()
-        .collect();
-    if loans.is_empty() {
+    let host = greeting.client_hello().server_name().unwrap_or(&named).to_ascii_lowercase();
+    if !shared.loans.iter().any(|loan| loan.belongs_to(&host, port)) {
         let io = greeting.io;
-        return pass(io.inside, &io.heard, wanted, &shared).await;
+        return pass(io.inside, outside, &io.heard).await;
     }
 
-    let mut greeting = greeting;
     greeting.io.stop_recording();
-    let inside = greeting.into_stream(shared.authority.answer_as(&host)?).await?;
-    let one =
-        Arc::new(Opened { host, wanted: wanted.to_owned(), loans, shared, open: Mutex::default() });
-    let service = service_fn(move |request| {
-        let one = Arc::clone(&one);
-        async move { Ok::<_, Infallible>(one.answer(request).await) }
+    let accepting = greeting.into_stream(shared.authority.answer_as(&host)?);
+    let inside = match timeout(PATIENCE, accepting).await? {
+        Ok(inside) => inside,
+        Err(why) => {
+            shared.not_trusted(&host, port, &why);
+            return Err(why.into());
+        }
+    };
+    let upstream = Upstream::new((host, port), wanted, true, Some(outside), shared);
+    let upstream = Arc::new(upstream);
+    let service = service_fn(move |request: Request<Incoming>| {
+        let to = Arc::clone(&upstream);
+        async move {
+            if !names_only(request.uri(), request.headers(), &to.host, to.port) {
+                let text = "rv: this request names another site than its connection.\n";
+                return Ok::<_, Infallible>(say(StatusCode::MISDIRECTED_REQUEST, text));
+            }
+            Ok(to.answer(request).await)
+        }
     });
-    hyper::server::conn::http1::Builder::new()
-        .timer(TokioTimer::new())
-        .serve_connection(TokioIo::new(inside), service)
-        .await?;
+    reader().serve_connection(TokioIo::new(inside), service).with_upgrades().await?;
     Ok(())
 }
 
-async fn pass<S>(mut inside: S, heard: &[u8], wanted: &str, shared: &Shared) -> Result<(), Failure>
+impl Shared {
+    /// Tells the run that its program turned the run's certificate down. The
+    /// program only says that the connection failed.
+    fn not_trusted(&self, host: &str, port: u16, why: &io::Error) {
+        let said_so = why.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>());
+        if !matches!(said_so, Some(rustls::Error::AlertReceived(_))) {
+            return;
+        }
+        let loans = self.loans.iter().filter(|loan| loan.belongs_to(host, port));
+        (self.on_use)(Use {
+            keys: loans.map(|loan| loan.key.name.clone()).collect(),
+            host: host.to_owned(),
+            method: "CONNECT".to_owned(),
+            path: String::new(),
+            status: None,
+            scrubbed: 0,
+            refused: Some(format!(
+                "The program does not trust this run's certificate, so it could not talk to {host}."
+            )),
+        });
+    }
+}
+
+async fn pass<S>(mut inside: S, mut outside: TcpStream, heard: &[u8]) -> Result<(), Failure>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut outside = connect(wanted, shared).await?;
     outside.write_all(heard).await?;
     tokio::io::copy_bidirectional(&mut inside, &mut outside).await?;
     Ok(())
-}
-
-async fn connect(wanted: &str, shared: &Shared) -> Result<TcpStream, Failure> {
-    let elsewhere = shared.addresses.get(wanted);
-    let connecting = async {
-        match elsewhere {
-            Some(address) => TcpStream::connect(address).await,
-            None => TcpStream::connect(wanted).await,
-        }
-    };
-    let stream = tokio::time::timeout(PATIENCE, connecting).await??;
-    stream.set_nodelay(true)?;
-    Ok(stream)
-}
-
-/// A tunnel to a key's own host.
-struct Opened {
-    host: String,
-    wanted: String,
-    loans: Vec<Loan>,
-    shared: Arc<Shared>,
-    open: Mutex<Option<SendRequest<Incoming>>>,
-}
-
-impl Opened {
-    async fn answer(&self, mut request: Request<Incoming>) -> Answer {
-        // The host inside must be the host outside, or a shared front end
-        // could hand the key to someone else's site.
-        let named = request.headers().get(header::HOST).and_then(|h| h.to_str().ok());
-        let named = named.map(|h| h.rsplit_once(':').map_or(h, |(host, _)| host));
-        if !named.is_some_and(|h| h.eq_ignore_ascii_case(&self.host)) {
-            return say(StatusCode::MISDIRECTED_REQUEST, "The Host header names another host.");
-        }
-        let loans: Vec<&Loan> = self.loans.iter().collect();
-        let mut used = Use {
-            method: request.method().to_string(),
-            path: request.uri().path().to_owned(),
-            host: self.host.clone(),
-            keys: swap::request(&mut request, &loans),
-            status: None,
-            scrubbed: 0,
-        };
-        // rv must be able to read the answer to scrub it.
-        request.headers_mut().insert(header::ACCEPT_ENCODING, HeaderValue::from_static("identity"));
-
-        let mut answer = match self.ask(request).await {
-            Ok(answer) => answer,
-            Err(why) => {
-                (self.shared.on_use)(used);
-                let text = format!("rv could not reach {}: {why}\n", self.host);
-                return say(StatusCode::BAD_GATEWAY, &text);
-            }
-        };
-        used.status = Some(answer.status().as_u16());
-        let packed = answer.headers().get(header::CONTENT_ENCODING);
-        if packed.is_some_and(|how| how.as_bytes() != b"identity") {
-            (self.shared.on_use)(used);
-            return say(
-                StatusCode::BAD_GATEWAY,
-                "The answer came compressed although rv asked for plain text, so rv could not \
-                 check it for your key and did not pass it on.\n",
-            );
-        }
-        let mut scrubber = Scrubber::new(&self.loans);
-        for (_, value) in answer.headers_mut().iter_mut() {
-            let clean = scrubber.whole(value.as_bytes());
-            if clean != value.as_bytes()
-                && let Ok(clean) = HeaderValue::from_bytes(&clean)
-            {
-                *value = clean;
-            }
-        }
-        let on_use = Arc::clone(&self.shared.on_use);
-        answer.map(|body| Scrubbed { body, scrubber, done: Some((used, on_use)) }.boxed_unsync())
-    }
-
-    /// Sends one request, over the connection the last one left open or a
-    /// new one. The system's own certificate check decides whether the far
-    /// end is who it says.
-    async fn ask(&self, request: Request<Incoming>) -> Result<Response<Incoming>, Failure> {
-        let mut open = self.open.lock().await;
-        let mut kept = open.take();
-        let still_open = match &mut kept {
-            Some(send) => send.ready().await.is_ok(),
-            None => false,
-        };
-        let mut send = match kept {
-            Some(send) if still_open => send,
-            _ => self.dial().await?,
-        };
-        let answer = send.send_request(request).await?;
-        *open = Some(send);
-        Ok(answer)
-    }
-
-    async fn dial(&self) -> Result<SendRequest<Incoming>, Failure> {
-        let stream = connect(&self.wanted, &self.shared).await?;
-        let name = ServerName::try_from(self.host.clone())?;
-        let connector = TlsConnector::from(Arc::clone(&self.shared.outside));
-        let stream = tokio::time::timeout(PATIENCE, connector.connect(name, stream)).await??;
-        let (send, connection) =
-            hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
-        tokio::spawn(connection);
-        Ok(send)
-    }
-}
-
-/// An answer's body with real values taken out as it streams.
-struct Scrubbed {
-    body: Incoming,
-    scrubber: Scrubber,
-    done: Option<(Use, super::OnUse)>,
-}
-
-impl Body for Scrubbed {
-    type Data = Bytes;
-    type Error = hyper::Error;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
-        loop {
-            match ready!(Pin::new(&mut self.body).poll_frame(cx)) {
-                Some(Ok(frame)) => match frame.into_data() {
-                    Ok(data) => {
-                        let clean = self.scrubber.next(&data);
-                        if !clean.is_empty() {
-                            return Poll::Ready(Some(Ok(Frame::data(clean.into()))));
-                        }
-                    }
-                    Err(other) => return Poll::Ready(Some(Ok(other))),
-                },
-                Some(Err(e)) => return Poll::Ready(Some(Err(e))),
-                None => {
-                    let rest = self.scrubber.finish();
-                    if rest.is_empty() {
-                        return Poll::Ready(None);
-                    }
-                    return Poll::Ready(Some(Ok(Frame::data(rest.into()))));
-                }
-            }
-        }
-    }
-
-    fn size_hint(&self) -> SizeHint {
-        // Replacements are as long as what they replace. Only bytes that are
-        // held back differ, and they were already counted as passed on.
-        let held = self.scrubber.held() as u64;
-        let inner = self.body.size_hint();
-        let mut hint = SizeHint::new();
-        hint.set_lower(inner.lower() + held);
-        if let Some(upper) = inner.upper() {
-            hint.set_upper(upper + held);
-        }
-        hint
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream() && self.scrubber.held() == 0
-    }
-}
-
-impl Drop for Scrubbed {
-    fn drop(&mut self) {
-        if let Some((mut used, on_use)) = self.done.take() {
-            used.scrubbed = self.scrubber.found;
-            on_use(used);
-        }
-    }
-}
-
-fn say(status: StatusCode, text: &str) -> Answer {
-    let body = Full::new(Bytes::copy_from_slice(text.as_bytes()));
-    let mut answer = Response::new(body.map_err(|never| match never {}).boxed_unsync());
-    *answer.status_mut() = status;
-    answer
 }
 
 /// Compares without telling how much was right.
