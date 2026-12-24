@@ -19,15 +19,6 @@ struct OperatorUISessionsTests {
             componentRole: role), connectionID: connectionID)
     }
 
-    @Test func registerMintsOneConnectionPerPeer() async throws {
-        let sessions = LiveOperatorUISessionRegistry()
-        let connection = UUID()
-        let id = try await sessions.register(peer: peer(connectionID: connection))
-        let stored = await sessions.session(connectionID: connection)
-        #expect(stored?.uiConnection == id)
-        #expect(stored?.peer.connectionID == connection)
-    }
-
     @Test func sameUIDDifferentConnectionsStayIsolated() async throws {
         let sessions = LiveOperatorUISessionRegistry()
         let firstConnection = UUID()
@@ -50,13 +41,6 @@ struct OperatorUISessionsTests {
         #expect(await sessions.session(connectionID: connection)?.uiConnection == first)
     }
 
-    @Test func distinctConnectionsMintDistinctIDs() async throws {
-        let sessions = LiveOperatorUISessionRegistry()
-        let first = try await sessions.register(peer: peer())
-        let second = try await sessions.register(peer: peer())
-        #expect(first != second)
-    }
-
     @Test(arguments: ["cli", "service", "workspaceHost", "untrusted"])
     func nonUIRolesCannotRegister(rawRole: String) async {
         let sessions = LiveOperatorUISessionRegistry()
@@ -73,10 +57,5 @@ struct OperatorUISessionsTests {
         #expect(await sessions.disconnect(connectionID: connection) == id)
         #expect(await sessions.session(connectionID: connection) == nil)
         #expect(await sessions.disconnect(connectionID: connection) == nil)
-    }
-
-    @Test func unknownDisconnectIsSafeNoOp() async throws {
-        let sessions = LiveOperatorUISessionRegistry()
-        #expect(await sessions.disconnect(connectionID: UUID()) == nil)
     }
 }

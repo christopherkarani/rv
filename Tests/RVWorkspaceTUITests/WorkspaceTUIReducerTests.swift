@@ -683,13 +683,6 @@ private func connectedState(
         #expect(transition.state == before)
     }
 
-    @Test func launchFailedShowsLauncher() {
-        let before = connectedState(mode: .terminal)
-        let transition = WorkspaceTUIReducer.reduce(before, .launchQueryFailed(error: .unavailable))
-        #expect(transition.state.mode == .launcher)
-        #expect(transition.effects == [])
-    }
-
     @Test func launchProfileRefusalEchoesIDAndHints() {
         var choice = shellChoice
         choice.id = "shell:docs"

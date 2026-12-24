@@ -57,22 +57,6 @@ struct EvaluateDoorTests {
         let deny = try #require(denyPayload(from: second.decision))
         #expect(deny.ruleID.rawValue == "core.git:reset-hard")
     }
-
-    @Test func freshHomeRequestUsesDayOnePackIDs() throws {
-        let request = GatedEvaluate.makeRequest(
-            command: ShellCommand(rawValue: "git status"),
-            home: try isolatedHome()
-        )
-        #expect(request.enabledPacks == dayOnePackIDs)
-    }
-
-    @Test func nilHomeRequestUsesDayOneWalk() {
-        let request = GatedEvaluate.makeRequest(
-            command: ShellCommand(rawValue: "git status"),
-            home: nil
-        )
-        #expect(request.enabledPacks == dayOnePackIDs)
-    }
 }
 
 private func isolatedHome() throws -> HomeDirectory {

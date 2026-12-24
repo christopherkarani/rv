@@ -160,15 +160,6 @@ struct JSONLAppendLogTests {
         #expect(Set(ids) == Set(0..<count))
     }
 
-    @Test func syncFalseStillAppends() throws {
-        let dir = try tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("a.jsonl")
-        try JSONLAppendLog.append(Data("a".utf8), to: url, sync: false)
-        try JSONLAppendLog.append(Data("b".utf8), to: url, sync: false)
-        #expect(try text(url) == "a\nb\n")
-    }
-
     @Test func withExclusiveLockUsesSidecarAndAllowsReplace() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

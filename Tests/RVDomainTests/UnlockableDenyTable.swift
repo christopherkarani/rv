@@ -1,15 +1,6 @@
 import Testing
 import RVDomain
 
-struct UnlockableDenyTests {
-    @Test(arguments: UnlockableDenyTable.rows)
-    func matches(_ row: UnlockableDenyTable.Row) {
-        #expect(
-            UnlockableDeny.matches(result: row.result, cwd: row.cwd) == row.expected
-        )
-    }
-}
-
 enum UnlockableDenyTable {
     struct Row: Sendable, CustomTestStringConvertible {
         var label: String

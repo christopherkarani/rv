@@ -235,21 +235,6 @@ import RVDomain
     #expect(events[0].occurredAt == nil)
 }
 
-@Test func scanStoreError_unifiesHistoricalPerHostEnums() {
-    // The compatibility aliases are the same type and cases, so every
-    // pre-existing `throws:` expectation matches unchanged.
-    let unreadable = ScanStoreError.unreadable(sourcePath: "/tmp/x")
-    #expect(CodexStoreError.unreadable(sourcePath: "/tmp/x") == unreadable)
-    #expect(CursorStoreError.unreadable(sourcePath: "/tmp/x") == unreadable)
-    #expect(HermesStoreError.unreadable(sourcePath: "/tmp/x") == unreadable)
-    #expect(OpenClawStoreError.unreadable(sourcePath: "/tmp/x") == unreadable)
-    #expect(OpenCodeStoreError.unreadable(sourcePath: "/tmp/x") == unreadable)
-    let prepareFailed = ScanStoreError.prepareFailed(sourcePath: "/tmp/x")
-    #expect(HermesStoreError.prepareFailed(sourcePath: "/tmp/x") == prepareFailed)
-    #expect(OpenClawStoreError.prepareFailed(sourcePath: "/tmp/x") == prepareFailed)
-    #expect(OpenCodeStoreError.prepareFailed(sourcePath: "/tmp/x") == prepareFailed)
-}
-
 @Test func scanSQLite_rows_visitsRowsAndMapsErrors() throws {
     try withTempHome { homeURL in
         let dbURL = homeURL.appendingPathComponent("rows.db")

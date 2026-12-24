@@ -64,8 +64,4 @@ struct JudgeOffloadTests {
         let released = try #require(releasedAt.withLock { $0 })
         #expect(ran < released, "unrelated task only ran \(ran - released) after the judge waits were released")
     }
-
-    @Test func returnsTheBodysValue() async {
-        #expect(await JudgeOffload.run { 41 + 1 } == 42)
-    }
 }

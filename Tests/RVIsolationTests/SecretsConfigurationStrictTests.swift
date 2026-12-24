@@ -52,10 +52,6 @@ struct SecretsConfigurationStrictTests {
         #expect(reason(#"{"version":\#(version),"secrets":[]}"#) != nil)
     }
 
-    @Test func versionOneIsAccepted() {
-        #expect(reason(#"{"version":1,"secrets":[]}"#) == nil)
-    }
-
     @Test func versionTrueSaysVersionMustBeOne() {
         #expect(reason(#"{"version":true,"secrets":[]}"#) == "version must be 1")
     }

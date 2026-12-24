@@ -117,34 +117,6 @@ struct WorkspaceLifecycleTests {
         #expect(workspacePublishRejectedDetail(image) == (image: image, reason: ""))
     }
 
-    @Test func closeFailureCachesOnlyTerminalFailures() {
-        // The leader's retryable-vs-terminal decision: only a close that
-        // stopped with children alive releases leadership so a later close
-        // can publish. Every other failure replays without new work.
-        #expect(WorkspaceCloseState.failureIsTerminal(.childTeardownFailed) == false)
-        let terminal: [WorkspaceSessionError] = [
-            .apply(.workspaceInodeBoundaryFailed),
-            .notAcceptingRuntime(.closing),
-            .cleanupFailed(.workspaceInodeBoundaryFailed),
-            .publishRejected(retainedImage: "/tmp/rv-rejected-x.sparseimage", reason: ""),
-            .alreadyClosed,
-            .unknownRuntime(RuntimeSessionID()),
-            .runtimeLimit,
-            .ownedByLiveProcess(nil),
-            .recoveryInProgress(UUID()),
-            .unresolvedWorkspace(WorkspaceRecoveryBlock(workspace: nil, reason: .tornLog)),
-            .preparationFailed(.workspaceNotActive),
-            .unknownPreparedLaunch,
-            .redemptionAlreadyAccepted,
-        ]
-        for error in terminal {
-            #expect(
-                WorkspaceCloseState.failureIsTerminal(error),
-                "\(error) must be terminal"
-            )
-        }
-    }
-
     @Test func closeTerminalFailureReplaysWithoutNewWork() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }

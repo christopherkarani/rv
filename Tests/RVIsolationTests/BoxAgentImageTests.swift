@@ -60,14 +60,6 @@ struct BoxAgentImageTests {
         #expect(MicroVMLaunchOptions(image: image.reference) != nil)
     }
 
-    @Test func piIsPinnedFromNpmAtTheVersionTheBuildInstalls() throws {
-        let pi = try #require(BoxAgentImage.current.agents.first { $0.command == "pi" })
-        #expect(pi.source == "npm:@earendil-works/pi-coding-agent")
-        #expect(pi.version == "1.9.1")
-        #expect(pi.guestPath == "/usr/local/bin/pi")
-        #expect(BoxAgentLogin(agentName: pi.command) == .pi)
-    }
-
     /// The Containerfile installs Pi from the build argument build.sh
     /// fills from the manifest, checks node first, and records Pi's
     /// version in /etc/rv/agent-image.

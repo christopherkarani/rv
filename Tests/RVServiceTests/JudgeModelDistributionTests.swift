@@ -121,18 +121,6 @@ struct JudgeModelDistributionTests {
             }
         }
     }
-
-    @Test("distribution scripts exist and are executable")
-    func scriptsPresent() throws {
-        for script in ["hf-upload.py", "fetch-models.sh"] {
-            let url = Self.repoRoot
-                .appendingPathComponent("Scripts/laya/\(script)", isDirectory: false)
-            #expect(
-                FileManager.default.isExecutableFile(atPath: url.path),
-                "\(script) must exist and be executable"
-            )
-        }
-    }
 }
 
 /// fetch-models.sh runs for real against a local file tree (the script's

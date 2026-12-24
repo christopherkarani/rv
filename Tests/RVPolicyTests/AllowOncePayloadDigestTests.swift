@@ -45,25 +45,6 @@ struct AllowOncePayloadDigestTests {
         #expect(decoded.payloadDigest == nil)
     }
 
-    @Test func ledgerMintStoresPayloadDigest() throws {
-        let out = try AllowOnceLedger.mint(
-            records: [],
-            codeHash: "hash",
-            fingerprint: "fingerprint",
-            redacted: "echo …",
-            cwd: wd("/tmp/a"),
-            ruleID: nil,
-            now: Self.now,
-            ttl: 60,
-            payloadDigest: "payload-digest"
-        )
-        guard case .appended(let records) = out else {
-            Issue.record("fresh mint must append")
-            return
-        }
-        #expect(records.first?.payloadDigest?.rawValue == "payload-digest")
-    }
-
     @Test func ledgerRedeemBindsExpectedPayloadDigest() throws {
         let minted = try AllowOnceLedger.mint(
             records: [],

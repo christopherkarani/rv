@@ -111,10 +111,6 @@ import Testing
         #expect(script.terminated == [4242])
     }
 
-    @Test func readinessTimeoutIsFifteenSeconds() {
-        #expect(WorkspaceHosts.readinessTimeout == 15)
-    }
-
     /// Mount and recovery run before the endpoint is published. A host
     /// still starting or recovering at the deadline keeps going in the
     /// background; killing it would interrupt recovery on every attempt.

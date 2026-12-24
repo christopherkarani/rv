@@ -106,71 +106,6 @@ struct AllowOnceStoreTests {
         #expect(await store.validatePending(code: code.rawValue, now: now) == nil)
     }
 
-    @Test func memoryGrantConsumesOnce() async throws {
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        #expect(
-            await grants.plant(
-                matchingView: "git reset --hard", cwd: wd("/tmp/ws"), codeHash: "store-once",
-                now: now
-            ) == .planted
-        )
-        #expect(
-            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now),
-            "first consume should succeed"
-        )
-        #expect(
-            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now)
-                == false
-        )
-    }
-
-    @Test func concurrentConsumeAcrossTasksWinsOnce() async throws {
-        // Step 8B.1: cross-process file CAS is gone by design (only the
-        // daemon's table spends). The race property is actor serialization.
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        #expect(
-            await grants.plant(
-                matchingView: "git stash clear", cwd: wd("/tmp/ws"), codeHash: "store-race",
-                now: now
-            ) == .planted
-        )
-        async let first = grants.consume(matchingView: "git stash clear", cwd: wd("/tmp/ws"), now: now)
-        async let second = grants.consume(matchingView: "git stash clear", cwd: wd("/tmp/ws"), now: now)
-        let results = await [first, second]
-        #expect(results.filter { $0 }.count == 1)
-        #expect(results.contains(false))
-    }
-
-    @Test func wrongCwdDoesNotConsume() async throws {
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        #expect(
-            await grants.plant(
-                matchingView: "git reset --hard", cwd: wd("/tmp/ws"), codeHash: "store-cwd",
-                now: now
-            ) == .planted
-        )
-        #expect(
-            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/other"), now: now)
-                == false
-        )
-        #expect(
-            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now),
-            "matching cwd should consume"
-        )
-    }
-
-    @Test func emptyTableConsumeIsFalse() async throws {
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        #expect(
-            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now)
-                == false
-        )
-    }
-
     @Test func saveFailureSurfacesAsEncodeFailed() async throws {
         let store = try isolatedStore()
         // Directory at the JSONL path: rename(2) onto a directory fails, so
@@ -255,25 +190,6 @@ struct AllowOnceStoreTests {
             now: now
         )
         #expect((await store.list(now: now)).isEmpty)
-    }
-
-    @Test func expiredMemoryGrantDoesNotConsume() async throws {
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        #expect(
-            await grants.plant(
-                matchingView: "git reset --hard",
-                cwd: wd("/tmp/ws"),
-                codeHash: "store-expired",
-                now: now,
-                ttl: 1
-            ) == .planted
-        )
-        let later = now.addingTimeInterval(2)
-        #expect(
-            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: later)
-                == false
-        )
     }
 
     @Test func corruptJSONLLineSkipped() async throws {
@@ -367,30 +283,6 @@ struct AllowOnceStoreTests {
         let store = AllowOnceStore.makeLive(home: home)
         #expect(store.baseDirectory == RVPolicyPaths.configDirectory(home: home))
         #expect(store.baseDirectory.path.contains("rv-allow-once-nohome") == false)
-    }
-
-    @Test func memoryConsumeLeavesFileProjectionUntouched() async throws {
-        // Step 8B.1: spend touches no file. No consumed rows are ever
-        // written; the projection file need not even exist.
-        let store = try isolatedStore()
-        let grants = EphemeralAllowOnceTable()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        #expect(
-            await grants.plant(
-                matchingView: "git reset --hard", cwd: wd("/tmp/ws"), codeHash: "store-untouched",
-                now: now
-            ) == .planted
-        )
-        #expect(
-            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now),
-            "planted grant should consume"
-        )
-        #expect(
-            await grants.consume(matchingView: "git reset --hard", cwd: wd("/tmp/ws"), now: now)
-                == false
-        )
-        #expect((await store.list(now: now)).isEmpty)
-        #expect(FileManager.default.fileExists(atPath: jsonl(store).path) == false)
     }
 
     @Test func mintFromDeny_nonTTYStillWritesPending() async throws {

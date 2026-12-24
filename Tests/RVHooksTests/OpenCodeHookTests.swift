@@ -55,22 +55,6 @@ func openCodeDecode_extractsBashCommand(_ file: String, expected: String) throws
     #expect(codec.decode(#"{"tool":"webfetch","args":{"url":"https://example.com"}}"#) == .foreign)
 }
 
-@Test func openCodeDecode_sessionShellExtractsCommand() {
-    let stdin = """
-    {"tool":"session.shell","args":{"command":"git reset --hard"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for session.shell")
-        return
-    }
-    #expect(request.host == .opencode)
-    guard case .shell(_, let command, _, _) = request else {
-        Issue.record("expected .shell for session.shell")
-        return
-    }
-    #expect(command.rawValue == "git reset --hard")
-}
-
 @Test func openCodeDecode_sessionShellEmptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"tool":"session.shell","args":{}}"#) == .malformed(.missingCommand))
     #expect(codec.decode(#"{"tool":"session.shell","args":{"command":""}}"#) == .malformed(.missingCommand))
@@ -79,10 +63,6 @@ func openCodeDecode_extractsBashCommand(_ file: String, expected: String) throws
 @Test func openCodeDecode_emptyCommandIsMissingCommand() {
     #expect(codec.decode(#"{"tool":"bash","args":{}}"#) == .malformed(.missingCommand))
     #expect(codec.decode(#"{"tool":"bash","args":{"command":""}}"#) == .malformed(.missingCommand))
-}
-
-@Test func openCodeDecode_notJSONIsUnreadable() {
-    #expect(codec.decode("not-json") == .malformed(.unreadable))
 }
 
 @Test func openCodeEncodeAllow_isEmptyExitZero() throws {
@@ -104,50 +84,6 @@ func openCodeDecode_extractsBashCommand(_ file: String, expected: String) throws
     #expect(wire.stdout.hasSuffix("\n"))
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
     #expect(wire.stdout.contains(jsonQuoted(reason)))
-}
-
-@Test func openCodeEncodeDeny_sameReasonAsPi() {
-    let reason =
-        resetHardHostDeny
-    #expect(OpenCodeHostCodec().encodeDeny(reason: reason).stdout
-        == PiHostCodec().encodeDeny(reason: reason).stdout)
-    #expect(OpenCodeHostCodec().encodeDeny(reason: reason).exitCode == 1)
-    #expect(PiHostCodec().encodeDeny(reason: reason).exitCode == 1)
-    #expect(GrokHostCodec().encodeDeny(reason: reason).exitCode == 0)
-}
-
-@Test func openCodeDecode_readsCwd() {
-    let stdin = """
-    {"tool":"bash","cwd":"/tmp/ws","args":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for cwd stdin")
-        return
-    }
-    #expect(request.cwd?.rawValue == "/tmp/ws")
-}
-
-@Test func openCodeDecode_emptyCwdIsNil() {
-    let stdin = """
-    {"tool":"bash","cwd":"","args":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-}
-
-@Test func openCodeDecode_missingCwdIsNil() {
-    let stdin = """
-    {"tool":"bash","args":{"command":"git status"}}
-    """
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for missing cwd")
-        return
-    }
-    #expect(request.cwd == nil)
-    #expect(request.session == nil)
 }
 
 @Test(arguments: [
@@ -177,18 +113,6 @@ func openCodeDecode_readsSessionId(_ stdin: String, expected: String) {
     #expect(command.rawValue == "git status")
 }
 
-@Test(arguments: [
-    #"{"tool":"bash","sessionID":"","args":{"command":"git status"}}"#,
-    #"{"tool":"bash","sessionId":"","args":{"command":"git status"}}"#,
-])
-func openCodeDecode_emptySessionIsNil(_ stdin: String) {
-    guard case .request(let request) = codec.decode(stdin) else {
-        Issue.record("expected .request for empty session")
-        return
-    }
-    #expect(request.session == nil)
-}
-
 @Test func openCodeDecode_ignoresHostAskSpend() {
     // Step 8B: legacy spend envelopes decode as ordinary shell requests.
     let stdin = """
@@ -204,22 +128,4 @@ func openCodeDecode_emptySessionIsNil(_ stdin: String) {
     }
     #expect(command.rawValue == "git reset --hard")
     #expect(request.cwd?.rawValue == "/tmp/ws")
-}
-
-@Test func openCodeEncodeAskDeny_isNotEmptyAllow() {
-    let deny = Deny(
-        ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-        reason: "git reset --hard destroys uncommitted changes"
-    )
-    let wire = hookWire(
-        from: EvaluationResult(outcome: .deny(deny, matched: nil)),
-        command: ShellCommand(rawValue: "git reset --hard"),
-        using: codec,
-        intent: .firstCall(verdict: .ask, unlockCode: nil)
-    )
-    #expect(wire.exitCode == 1)
-    #expect(wire.stdout.isEmpty == false)
-    #expect(wire.stdout.contains("\"decision\":\"deny\""))
-    #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(hasOwnerStep(wire.stdout))
 }

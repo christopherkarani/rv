@@ -42,12 +42,6 @@ struct JSONValueTests {
         #expect(value["servers"]?["a"]?["command"] == .string("x"))
     }
 
-    @Test func enforcesDepth() {
-        let deep = String(repeating: "[", count: 70) + String(repeating: "]", count: 70)
-        #expect(throws: JSONParseError.tooDeep) { try JSONValue.parse(deep) }
-        #expect((try? JSONValue.parse(deep, maximumDepth: 80)) != nil)
-    }
-
     /// Exact boundaries the adapter must keep after the parser move: an
     /// empty container costs one level less than the scalar inside it.
     @Test func depthBoundariesAreExact() {

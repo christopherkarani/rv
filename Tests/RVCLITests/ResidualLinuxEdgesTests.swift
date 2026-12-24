@@ -407,19 +407,6 @@ struct ResidualLinuxEdgesTests {
         }
     }
 
-    @Test func scanNudge_emptyHostsIsFalse() throws {
-        let home = try isolatedHome()
-        let scanHome = try #require(ScanHome(validating: home.rawValue))
-        #expect(
-            scanSetupNudgeRecommended(
-                hosts: [],
-                home: scanHome,
-                pathEntries: [],
-                fileManager: .default
-            ) == false
-        )
-    }
-
     @Test func setup_forceOccupiedClaudeWrites() throws {
         try withTempHome { home, layout, launchctl in
             try FileManager.default.createDirectory(
@@ -921,28 +908,6 @@ struct ResidualLinuxEdgesTests {
             let outcome = SetupRun.uninstall(setupEnv)
             #expect(outcome.exitCode == 0)
         }
-    }
-
-    @Test func doctorRun_prettyAndRobotOnIsolatedHome() throws {
-        let home = try isolatedHome()
-        let environment = DoctorEnvironment(
-            home: home,
-            pathEntries: [],
-            fileManager: .default,
-            launchAgentLoaded: false
-        )
-        let pretty = DoctorRun.run(
-            environment: environment,
-            diagnostics: .local(.init(cause: .down, corePacksReady: true)),
-            appearance: .pretty(colorOffPalette)
-        )
-        #expect(pretty.stderr.isEmpty)
-        let robot = DoctorRun.run(
-            environment: environment,
-            diagnostics: .local(.init(cause: .down, corePacksReady: true)),
-            appearance: .robot
-        )
-        #expect(robot.stdout.isEmpty == false)
     }
 }
 

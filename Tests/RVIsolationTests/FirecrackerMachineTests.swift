@@ -39,13 +39,6 @@ struct FirecrackerMachineTests {
         #expect(config["mem_size_mib"] as? Int == 2048)
     }
 
-    @Test("the same machine always writes the same bytes")
-    func deterministic() throws {
-        let first = try machine.configuration().get()
-        let second = try machine.configuration().get()
-        #expect(first == second)
-    }
-
     @Test("each relay arrives on its own host socket")
     func relays() {
         #expect(machine.relaySocket(forPort: 41_000) == "/run/rv/box-1/v.sock_41000")

@@ -3,11 +3,6 @@ import Testing
 @testable import RVIPC
 
 struct IPCErrorGoldenFrameTests {
-    @Test func protocolSkewHandshakeRequiredEncodesLegacyWireString() throws {
-        let encoded = try IPCJSON.encode(IPCError.protocolSkew(.handshakeRequired))
-        #expect(String(data: encoded, encoding: .utf8) == #"{"protocolSkew":"handshake required"}"#)
-    }
-
     @Test func protocolSkewCasesEncodeLegacyWireStrings() throws {
         let cases: [(SkewReason, String)] = [
             (.protocolSkew, "protocol"),

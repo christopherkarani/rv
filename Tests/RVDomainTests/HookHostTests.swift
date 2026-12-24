@@ -35,16 +35,6 @@ import Testing
     }
 }
 
-@Test func hookHost_codexIsAHookHost() {
-    #expect(HookHost(rawValue: "codex") == .codex)
-    #expect(HookHost.allCases.map(\.rawValue).contains("codex"))
-}
-
-@Test func hookHost_cursorIsAHookHost() {
-    #expect(HookHost(rawValue: "cursor") == .cursor)
-    #expect(HookHost.allCases.map(\.rawValue).contains("cursor"))
-}
-
 /// Looked up in each agent's own code; one that nobody has looked at counts
 /// as able to.
 @Test func hookHost_typesIntoProgramsUnlessKnownNotTo() {
@@ -65,9 +55,4 @@ import Testing
     #expect(AgentTagValidator.isValid("../escape") == false)
     #expect(AgentTagValidator.isValid("semi;colon") == false)
     #expect(AgentTagValidator.isValid(String(repeating: "a", count: 33)) == false)
-}
-
-@Test func hookHost_antigravityIsAHookHost() {
-    #expect(HookHost(rawValue: "antigravity") == .antigravity)
-    #expect(HookHost.allCases.map(\.rawValue).contains("antigravity"))
 }

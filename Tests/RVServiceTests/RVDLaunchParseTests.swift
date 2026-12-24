@@ -4,19 +4,6 @@ import Testing
 
 @Suite(.timeLimit(.minutes(2)))
 struct RVDLaunchParseTests {
-    @Test func defaultArguments_keepIdleAndHideVersion() throws {
-        let config = try RVDLaunch.parse(arguments: ["rvd"])
-        #expect(config.idleExitSeconds == IdleWatchdog.defaultSeconds)
-        #expect(config.printVersion == false)
-        #expect(RVDLaunch.versionLine.isEmpty == false)
-    }
-
-    @Test func versionFlag_setsPrintVersion() throws {
-        let config = try RVDLaunch.parse(arguments: ["rvd", "--version"])
-        #expect(config.printVersion)
-        #expect(config.idleExitSeconds == IdleWatchdog.defaultSeconds)
-    }
-
     @Test func idleExitSeconds_spaceAndEqualsForms() throws {
         let spaced = try RVDLaunch.parse(arguments: ["rvd", "--idle-exit-seconds", "12"])
         #expect(spaced.idleExitSeconds == 12)

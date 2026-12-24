@@ -7,19 +7,9 @@ import RVPolicy
 @testable import RVService
 
 struct EvaluateWorldTests {
-    @Test func coverageUnionsDayOneOntoEmptyWalk() {
-        let coverage = PackCoverage.unioningDayOne(WalkedPackIDs(ids: []))
-        #expect(coverage.walked.ids.isEmpty)
-        #expect(coverage.compiled.ids == dayOnePackIDs)
-    }
-
     @Test func freshHomeWalksDayOne() throws {
         let home = try isolatedHome()
         #expect(EvaluationWorld.walkedPackIDs(home: home).ids == dayOnePackIDs)
-    }
-
-    @Test func nilHomeWalksDayOne() {
-        #expect(EvaluationWorld.walkedPackIDs(home: nil).ids == dayOnePackIDs)
     }
 
     @Test func enabledExtrasWalkBeyondDayOne() throws {

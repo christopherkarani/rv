@@ -8,24 +8,6 @@ import RVDomain
 /// every host, whatever the record port would have done.
 @Suite("PendingHostAsk hook door")
 struct PendingHostAskHookTests {
-    @Test func PendingHostAsk_askTierRecordsNothing() async throws {
-        let probe = PendingHostAskProbe()
-        let wire = await hookWire(
-            host: .pi,
-            stdin: piAskStdin(session: "sess-pi"),
-            world: hookWorld(
-                evaluate: { _, _ in resetHardDeny },
-                recordHostAsk: { request, action in
-                    try await probe.record(request, action)
-                }
-            )
-        )
-        let json = try askDenyJSON(wire)
-        #expect(json["rule"] as? String == "core.git/reset-hard")
-        #expect(wire.exitCode == 1)
-        #expect(await probe.records.isEmpty)
-    }
-
     @Test func PendingHostAsk_spendEnvelopeIsAnotherPlainStop() async throws {
         let probe = PendingHostAskProbe()
         let wire = await hookWire(

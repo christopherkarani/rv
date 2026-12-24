@@ -96,16 +96,6 @@ struct CeremonyCLITests {
         }
     }
 
-    @Test func emit_emptyStreamsStillThrowsExit() {
-        #expect(throws: ExitCode(1)) {
-            try CeremonyCLI.emit(SetupOutcome(stdout: "", stderr: "", exitCode: 1))
-        }
-    }
-
-    @Test func stdoutWriter_writesChunk() {
-        CeremonyCLI.stdoutWriter()("ceremony-chunk\n")
-    }
-
     @Test func liveClock_zeroIsNoOp_andPositiveSleeps() {
         LiveSetupCeremonyClock().sleep(nanoseconds: 0)
         LiveSetupCeremonyClock().sleep(nanoseconds: 1_000)

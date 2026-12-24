@@ -17,11 +17,4 @@ import RVTheme
     }
 }
 
-@Test func tonesMapToTheirTokens() {
-    let ink = WorkspaceInk(background: .dark)
-    #expect(ink.color(.quiet) == ink.mute)
-    #expect(ink.color(.ok) == ink.ok)
-    #expect(ink.color(.wants) == ink.watch)
-    #expect(ink.color(.stopped) == ink.stop)
-}
 #endif

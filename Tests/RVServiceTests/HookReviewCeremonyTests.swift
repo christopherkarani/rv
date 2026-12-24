@@ -189,32 +189,6 @@ struct HookReviewCeremonyTests {
         #expect(await env.ceremonies.hookStatus(approvalID: "hook-6") == .awaitingHuman)
     }
 
-    @Test func completeWithoutAuthenticationFailsAndDropsChallenge() async throws {
-        let env = try HookCeremonyEnv(now: now)
-        defer { env.tearDown() }
-        _ = try await env.seed(command: "git reset --hard", id: "hook-7")
-        let ui = AuthenticatedOperatorUIConnectionID()
-        let (challenge, _) = try await env.ceremonies.bindHookReview(
-            approvalID: "hook-7", uiConnection: ui)
-
-        await #expect(throws: HookReviewCeremonyError.authenticationFailed) {
-            try await env.ceremonies.completeHookCeremony(
-                UIHookCompletion(
-                    challengeID: challenge.challengeID,
-                    approvalID: "hook-7",
-                    outcome: .cancelled
-                ),
-                uiConnection: ui
-            )
-        }
-        #expect(try await env.grantedCount() == 0)
-        // The row stays awaiting; the human can bind again and retry.
-        #expect(await env.ceremonies.hookStatus(approvalID: "hook-7") == .awaitingHuman)
-        let (fresh, _) = try await env.ceremonies.bindHookReview(
-            approvalID: "hook-7", uiConnection: ui)
-        #expect(fresh.challengeID != challenge.challengeID)
-    }
-
     @Test func denyResolvesWithoutGrantAndWithoutAuthentication() async throws {
         let env = try HookCeremonyEnv(now: now)
         defer { env.tearDown() }

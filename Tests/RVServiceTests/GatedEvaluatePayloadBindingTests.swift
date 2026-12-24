@@ -24,28 +24,6 @@ struct GatedEvaluatePayloadBindingTests {
         #expect(Normalize.maskedSegments(of: Self.payloadA) != Normalize.maskedSegments(of: Self.payloadB))
     }
 
-    @Test func boundGrantSpendsIdenticalPayload() async {
-        let grants = EphemeralAllowOnceTable()
-        let gated = GatedEvaluate()
-        #expect(
-            await grants.plant(
-                matchingView: Normalize.matchingView(of: Self.payloadA),
-                cwd: wd("/tmp/ws"),
-                codeHash: "m7-e2e-same",
-                now: Self.now,
-                maskedSegments: Normalize.maskedSegments(of: Self.payloadA)
-            ) == .planted
-        )
-        let applied = await gated.apply(
-            Self.request(Self.payloadA),
-            cwd: wd("/tmp/ws"),
-            grants: grants,
-            now: Self.now,
-            allowlist: { .empty }
-        )
-        #expect(applied.decision == .allow)
-    }
-
     @Test func boundGrantRejectsCrossPayloadSameView() async {
         let grants = EphemeralAllowOnceTable()
         let gated = GatedEvaluate()

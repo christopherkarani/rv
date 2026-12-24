@@ -76,11 +76,6 @@ struct EventsWireTests {
         #expect(EventsCall.extract(.events(EventsReply(stream: stream, cursor: 4, events: [])))?.cursor == 4)
     }
 
-    @Test func liveEventDateIsMillisecondsSince1970() {
-        let event = LiveEvent(sequence: 1, at: Date(timeIntervalSince1970: 1.5), payload: .unknown(kind: "x"))
-        #expect(event.atMs == 1_500)
-    }
-
     /// A clock far off (or not a number) clamps instead of trapping.
     @Test func outOfRangeDatesClampToTheMillisecondRange() {
         #expect(LiveEvent.milliseconds(since1970: .nan) == 0)

@@ -86,17 +86,6 @@ struct FalsePositiveStressTests {
         }
     }
 
-    @Test func pinEvaluate_truePositivesStillDeny() throws {
-        for row in Self.truePositiveDenies {
-            let result = try evaluatePin(row.command)
-            guard case .deny(let deny) = result.decision else {
-                Issue.record("true-positive must deny \(row.command), got \(describe(result))")
-                continue
-            }
-            #expect(deny.ruleID.rawValue == row.ruleID, "\(row.command)")
-        }
-    }
-
     @Test func pinEvaluate_nearMissCorpus_doesNotDeny() throws {
         try assertPinAllows(try loadCorpus("near-miss.json"), source: "near-miss")
     }

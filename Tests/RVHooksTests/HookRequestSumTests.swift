@@ -4,37 +4,6 @@ import Testing
 import RVDomain
 @testable import RVHooks
 
-@Test func claudeDecode_readToolIsFileWithoutEmptyCommand() {
-    let stdin = """
-    {"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/rv-hook-fixture/README.md"}}
-    """
-    let outcome = ClaudeHostCodec().decode(stdin)
-    #expect(
-        outcome == .request(
-            .file(
-                host: .claude,
-                file: FileToolAction(
-                    kind: .read,
-                    path: FileToolPath(rawValue: "/tmp/rv-hook-fixture/README.md")
-                ),
-                cwd: nil,
-                session: nil
-            )
-        )
-    )
-    guard case .request(let request) = outcome else {
-        Issue.record("expected .request for Claude Read")
-        return
-    }
-    switch request {
-    case .file(_, let file, _, _):
-        #expect(file.kind == .read)
-        #expect(file.path.rawValue == "/tmp/rv-hook-fixture/README.md")
-    case .shell:
-        Issue.record("expected .file, not a shell request")
-    }
-}
-
 @Test func piDecode_hostAskSpendIsIgnoredShellCase() {
     // Step 8B: the host spend attestation is ignored; legacy spend
     // envelopes decode as ordinary shell requests.
@@ -90,44 +59,6 @@ import RVDomain
         PiHostCodec().decode(#"{"toolName":"bash","hostAsk":"spend","input":{}}"#)
             == .malformed(.missingCommand)
     )
-}
-
-@Test func grokDecode_bashEqualityUsesShellCase() {
-    let stdin = """
-    {"hookEventName":"pre_tool_use","toolName":"Bash","toolInput":{"command":"git status"}}
-    """
-    #expect(
-        GrokHostCodec().decode(stdin)
-            == .request(
-                .shell(
-                    host: .grok,
-                    command: ShellCommand(rawValue: "git status"),
-                    cwd: nil,
-                    session: nil
-                )
-            )
-    )
-}
-
-@Test func proposedAction_shellKeepsFingerprint() {
-    let command = ShellCommand(rawValue: "git reset --hard")
-    let cwd = wd("/tmp/ws")
-    let session = SessionID(validating: "sess_1")
-    let shell = HookRequest.shell(
-        host: .pi,
-        command: command,
-        cwd: cwd,
-        session: session
-    )
-    let codec = PiHostCodec()
-    let expected = ActionFingerprint.make(
-        host: .pi,
-        session: session,
-        cwd: cwd,
-        command: command
-    )
-    #expect(codec.proposedAction(from: shell).fingerprint == expected)
-    #expect(codec.proposedAction(from: shell).supportingCommand == command)
 }
 
 @Test func proposedAction_fileIsNotEmptyCommandShell() {

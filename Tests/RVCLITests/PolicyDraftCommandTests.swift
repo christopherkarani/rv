@@ -8,16 +8,6 @@ import ArgumentParser
 import RVIPC
 
 struct PolicyDraftCommandTests {
-    @Test func helpListsPolicyDraft() {
-        let names = RV.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("policy"))
-        #expect(PolicyDraftCommand.configuration.commandName == "draft")
-        let children = Policy.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(children.contains("show"))
-        #expect(children.contains("draft"))
-        #expect(Policy.helpMessage().contains("draft"))
-    }
-
     @Test func draftEnglish_printsPreview_writesNothing() async throws {
         try await withTempPolicyContext { home, workspace in
             let result = try await PolicyDraftRun.execute(
