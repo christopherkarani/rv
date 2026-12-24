@@ -19,6 +19,7 @@ anstream.workspace = true
 anstyle.workspace = true
 clap.workspace = true
 cliclack.workspace = true
+console.workspace = true
 jiff.workspace = true
 rv-box.workspace = true
 rv-core.workspace = true

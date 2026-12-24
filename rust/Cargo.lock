@@ -2495,6 +2495,7 @@ dependencies = [
  "anstyle",
  "clap",
  "cliclack",
+ "console",
  "jiff",
  "rv-box",
  "rv-core",
