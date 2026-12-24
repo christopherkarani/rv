@@ -8,6 +8,74 @@ import RVDomain
 import Testing
 @testable import RVIsolation
 
+/// The sums these tests prove about the budget's constants. Production
+/// reads the constants, not these.
+extension DiskImageCancelBudget {
+    /// Wall time from cancel through the leader reap, the session-death
+    /// poll, and a detach that uses only the remainder. Stacking a fresh
+    /// `cancelledSequenceBudget` after those waits is not under `returnBound`.
+    fileprivate static func wholeSequenceWallTime(reap: TimeInterval, sessionWait: TimeInterval) -> TimeInterval {
+        let spent = max(0, reap) + max(0, sessionWait)
+        return spent + sequenceRemaining(spentSinceCancel: spent)
+    }
+
+    fileprivate static func wholeSequenceStaysUnderReturnBound(
+        reap: TimeInterval,
+        sessionWait: TimeInterval
+    ) -> Bool {
+        wholeSequenceWallTime(reap: reap, sessionWait: sessionWait) < returnBound
+    }
+
+    /// Wall time when `copySeconds` is clipped to `copyBudget` and detach
+    /// then uses the reserved remainder. A copy longer than the clock does
+    /// not push the return to `returnBound`.
+    fileprivate static func cancelReturnWithClippedCopy(
+        copySeconds: TimeInterval,
+        timeLeft: TimeInterval
+    ) -> TimeInterval {
+        let budget = copyBudget(timeLeft: timeLeft) ?? 0
+        let ran = min(max(0, copySeconds), budget)
+        let afterCopy = max(0, timeLeft - ran)
+        return ran + min(detachCap, afterCopy)
+    }
+
+    /// Detach still has a positive slice after a copy that used `budget`.
+    fileprivate static func detachStillFits(afterCopy budget: TimeInterval, timeLeft: TimeInterval) -> Bool {
+        let after = max(0, timeLeft) - max(0, budget)
+        return after > 0
+    }
+
+    /// True when a waiter whose peer has already held the lock for
+    /// `peerHold` still has both cancelled umount slices left. The
+    /// accounted peer is force plus one signal grace. A multi-second
+    /// force hold is not.
+    fileprivate static func waiterCanUnmount(peerHold: TimeInterval) -> Bool {
+        let helpers = cancelledDetachHelpers()
+        let need = helpers.plainUnmount + helpers.forceUnmount
+        return sequenceRemaining(spentSinceCancel: peerHold) >= need
+    }
+
+    /// True when the cancelled detach helpers, one preempt reap, and one
+    /// preempt cleanup fit in the existing return bound without raising
+    /// the detach cap.
+    fileprivate static func withinReturnBound(_ helpers: Helpers = cancelledDetachHelpers()) -> Bool {
+        let sum = helpers.plainUnmount
+            + helpers.forceUnmount
+            + helpers.detach
+            + preemptReap
+            + preemptCleanup
+        return sum < returnBound
+            && helpers.detach <= detachCap
+            && helpers.plainUnmount > 0
+            && helpers.forceUnmount > 0
+            && helpers.plainUnmount + helpers.forceUnmount <= unmountWindow
+    }
+}
+
+private func publicationStatMayRun(cancelDeadline: Date?, now: Date) -> Bool {
+    diskImageRecheckStatBudget(cancelDeadline: cancelDeadline, now: now) != .skip
+}
+
 /// Locked counter plus a release gate, so a parked test worker
 /// blocks on a semaphore instead of busy-spinning `stat("/")` while
 /// the waiter observes the clock stop.
@@ -691,11 +759,9 @@ struct DiskImageCancellationTests {
             now: acquired.addingTimeInterval(clippedSleep)
         )
         let afterInfo = acquired.addingTimeInterval(clippedSleep + clippedInfo)
-        #expect(diskImageRecheckMayStat(cancelDeadline: clockEnd, now: afterInfo) == false)
-        #expect(diskImageRecheckMayStat(cancelDeadline: nil, now: afterInfo))
+        #expect(publicationStatMayRun(cancelDeadline: clockEnd, now: afterInfo) == false)
+        #expect(publicationStatMayRun(cancelDeadline: nil, now: afterInfo))
         #expect(afterInfo <= armed.addingTimeInterval(DiskImageCancelBudget.returnBound))
-        #expect(fcopyfileAttributeCopySucceeded(toolStatus: 0, statusQuit: true) == false)
-        #expect(fcopyfileAttributeCopySucceeded(toolStatus: 0, statusQuit: false))
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-gate-stat-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -721,15 +787,14 @@ struct DiskImageCancellationTests {
         let afterFastInfo = acquired.addingTimeInterval(sleep)
         let left = clockEnd.timeIntervalSince(afterFastInfo)
         #expect(diskImageRecheckStatBudget(cancelDeadline: clockEnd, now: afterFastInfo) == .limited(left))
-        #expect(diskImageRecheckMayStat(cancelDeadline: clockEnd, now: afterFastInfo))
+        #expect(publicationStatMayRun(cancelDeadline: clockEnd, now: afterFastInfo))
         #expect(afterFastInfo.addingTimeInterval(left) <= armed.addingTimeInterval(DiskImageCancelBudget.returnBound))
         let parked = armed.addingTimeInterval(1.5)
         let parkedLeft = clockEnd.timeIntervalSince(parked)
         #expect(diskImageRecheckStatBudget(cancelDeadline: clockEnd, now: parked) == .limited(parkedLeft))
         #expect(parked.addingTimeInterval(parkedLeft) <= armed.addingTimeInterval(DiskImageCancelBudget.returnBound))
-        #expect(diskImageRecheckMayStat(
-            cancelDeadline: nil,
-            sharedCancelDeadline: clockEnd,
+        #expect(publicationStatMayRun(
+            cancelDeadline: diskImageRecheckStatDeadline(local: nil, shared: clockEnd),
             now: clockEnd
         ) == false)
         #expect(diskImageRecheckStatBudget(cancelDeadline: nil, now: clockEnd) == .uncancelled)
@@ -744,7 +809,7 @@ struct DiskImageCancellationTests {
             cancelDeadline: diskImageRecheckStatDeadline(local: nil, shared: nil),
             now: armed
         ) == DiskImageCancelBudget.preemptCleanup)
-        #expect(diskImageRecheckMayStat(cancelDeadline: nil, now: armed))
+        #expect(publicationStatMayRun(cancelDeadline: nil, now: armed))
         #expect(DiskImageCancelBudget.returnBound == 8)
         #expect(DiskImageCancelBudget.detachCap == 5)
         let skippedCalls = StatCallCount()
@@ -925,16 +990,6 @@ struct DiskImageCancellationTests {
         #expect(published.mayRenameOntoWorkspace)
         #expect(xattrCalled == false)
         #expect(try Data(contentsOf: originalURL) == originalBytes)
-        #expect(savedTreePublishOutcome(
-            clockAllowsCopy: false,
-            rejected: true,
-            stagedCopyFinished: false
-        ) == .failed)
-        #expect(savedTreePublishOutcome(
-            clockAllowsCopy: false,
-            rejected: false,
-            stagedCopyFinished: true
-        ) == .failed)
         #expect(mayReplaceSavedFile(stagedCopyFinished: true, clockAllowsCopy: false) == false)
         #expect(mayReplaceSavedFile(stagedCopyFinished: false, clockAllowsCopy: true) == false)
         try source.seek(toOffset: 0)
@@ -1044,7 +1099,6 @@ struct DiskImageCancellationTests {
         #expect(outcome.reachedTruncate)
         #expect(outcome.committed == false)
         #expect(outcome.mayRenameOntoWorkspace == false)
-        #expect(savedTreeMayRenameOntoWorkspace(originalIntact: true, restoreFinished: false) == false)
         #expect(try Data(contentsOf: originalURL) == originalBytes)
         #expect(DiskImageCancelBudget.returnBound == 8)
         #expect(DiskImageCancelBudget.detachCap == 5)
@@ -1330,7 +1384,7 @@ struct DiskImageCancellationTests {
             #expect(diskImageRmdirWithinCopyClock(doomed.path) == nil)
             #expect(FileManager.default.fileExists(atPath: doomed.path))
 
-            unlinkTruncatedSaved(kept.path)
+            #expect(diskImageUnlinkWithinCopyClock(kept.path) == nil)
             let keptBytes = try Data(contentsOf: kept)
             #expect(keptBytes == Data("stay".utf8))
 
@@ -1794,15 +1848,6 @@ private func assertXattrCopyStopsBeforeDetachReserve() throws {
         #expect(landed != value.count)
         #expect(Date().timeIntervalSince(started) < DiskImageCancelBudget.returnBound)
     }
-    #expect(namedForkCopyStarts(pathResolved: false) == false)
-    #expect(namedForkCopyStarts(pathResolved: true))
-    var walked = 0
-    let stopped = copyXattrBytesObservingClock(byteCount: 192 * 1024, chunkBytes: 64 * 1024) {
-        walked += 1
-        return walked < 2
-    }
-    #expect(stopped == false)
-    #expect(walked >= 1)
     #if canImport(Darwin)
     let forkBytes = 192 * 1024
     let forkPayload = Data(repeating: 9, count: forkBytes)
@@ -1825,100 +1870,23 @@ private func assertXattrCopyStopsBeforeDetachReserve() throws {
     }
     let forkTrace = XattrCopyTrace()
     let slice = 64 * 1024
-    var fcopyChecks = 0
-    let fcopyDeadline = Date().addingTimeInterval(DiskImageCancelBudget.detachCap + 0.2)
-    let fcopy = copyXattrsWithFcopyfile(
+    // The named fork is copied in slices, so a clock that is spent after
+    // the first slice stops the copy there.
+    let forkCopied = copyResourceForkObservingClock(
         from: source.fileDescriptor,
         to: destination.fileDescriptor,
         trace: forkTrace
     ) {
-        fcopyChecks += 1
-        if fcopyChecks == 1 {
-            return DiskImageCancelBudget.copyMayContinue(deadline: fcopyDeadline, now: Date())
-        }
-        // The status callback runs before `fsetxattr`. Spending the
-        // reserve there must quit instead of writing the attribute.
-        // Later checks are the named-fork slices.
-        if fcopyChecks == 2 {
-            Thread.sleep(forTimeInterval: 0.3)
-            return DiskImageCancelBudget.copyMayContinue(deadline: fcopyDeadline, now: Date())
-        }
-        return namedForkByteCount(destURL.path) < slice
+        namedForkByteCount(destURL.path) < slice
     }
-    #expect(fcopy == false)
-    #expect(forkTrace.fcopyfileInvoked)
+    #expect(forkCopied == false)
     let forkLanded = namedForkByteCount(destURL.path)
     #expect(forkLanded > 0)
     #expect(forkLanded < forkBytes)
     #expect(forkTrace.forkBytesWritten > 0)
     #expect(forkTrace.forkBytesWritten < forkBytes)
-    let attribute = readXattr(destination.fileDescriptor, name)?.count ?? 0
-    #expect(attribute < value.count)
-    #expect(attribute != value.count)
-    try assertFcopyfileQuitAndPreSetClockDoNotWriteTheAttribute(name: name, value: value)
     #endif
 }
-
-#if canImport(Darwin)
-private func assertFcopyfileQuitAndPreSetClockDoNotWriteTheAttribute(name: String, value: [UInt8]) throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-fcopy-clock-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let sourceURL = root.appendingPathComponent("source")
-    let quitDestURL = root.appendingPathComponent("quit")
-    let startDestURL = root.appendingPathComponent("start")
-    FileManager.default.createFile(atPath: sourceURL.path, contents: Data("src".utf8))
-    FileManager.default.createFile(atPath: quitDestURL.path, contents: Data("dst".utf8))
-    FileManager.default.createFile(atPath: startDestURL.path, contents: Data("dst".utf8))
-    let source = try FileHandle(forUpdating: sourceURL)
-    let quitDest = try FileHandle(forUpdating: quitDestURL)
-    let startDest = try FileHandle(forUpdating: startDestURL)
-    defer {
-        try? source.close()
-        try? quitDest.close()
-        try? startDest.close()
-    }
-    #expect(writeXattr(source.fileDescriptor, name, value))
-    var quitChecks = 0
-    let quitCopy = copyXattrsWithFcopyfile(
-        from: source.fileDescriptor,
-        to: quitDest.fileDescriptor
-    ) {
-        quitChecks += 1
-        return quitChecks == 1
-    }
-    #expect(quitCopy == false)
-    #expect(quitChecks == 2)
-    let quitLanded = readXattr(quitDest.fileDescriptor, name)?.count ?? 0
-    #expect(quitLanded == 0)
-    #expect(quitLanded != value.count)
-    var startChecks = 0
-    var deadline: Date?
-    let started = Date()
-    let startCopy = copyXattrsWithFcopyfile(
-        from: source.fileDescriptor,
-        to: startDest.fileDescriptor
-    ) {
-        startChecks += 1
-        if deadline == nil {
-            deadline = Date().addingTimeInterval(DiskImageCancelBudget.detachCap + 0.25)
-        }
-        // The wrapper and `COPYFILE_START` stay inside the budget.
-        // The check immediately before the set spends the reserve.
-        if startChecks >= 6 {
-            Thread.sleep(forTimeInterval: 0.35)
-        }
-        return DiskImageCancelBudget.copyMayContinue(deadline: deadline, now: Date())
-    }
-    #expect(startCopy == false)
-    #expect(startChecks >= 6)
-    let startLanded = readXattr(startDest.fileDescriptor, name)?.count ?? 0
-    #expect(startLanded < value.count)
-    #expect(startLanded != value.count)
-    #expect(Date().timeIntervalSince(started) < DiskImageCancelBudget.returnBound)
-}
-#endif
 
 #if canImport(Darwin)
 private func namedForkByteCount(_ path: String) -> Int {

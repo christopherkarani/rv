@@ -75,7 +75,7 @@ struct ProposalsCommandTests {
         var config: URL { RVPolicyPaths.configDirectory(home: home) }
     }
 
-    static func fixture(approve: Bool = true) throws -> Fixture {
+    static func fixture(approve: Bool = true, presence: OwnerPresence? = nil) throws -> Fixture {
         let home = try isolatedHome()
         let prompt = Prompt(approve: approve)
         let allowOnce = FileManager.default.temporaryDirectory.appendingPathComponent("rv-ao-\(UUID().uuidString)")
@@ -84,7 +84,7 @@ struct ProposalsCommandTests {
             snapshots: nil, catalog: nil, home: home, allowOnce: nil, allowOnceDirectory: allowOnce,
             idleExitSeconds: IdleWatchdog.defaultSeconds, log: nil, analytics: nil, clock: { now },
             pendingApprovals: .automatic, ceremonies: WorkspaceOperatorCeremonyService(),
-            ownerPresence: OwnerPresence(checker: NoPassword(), authenticator: prompt))
+            ownerPresence: presence ?? OwnerPresence(checker: NoPassword(), authenticator: prompt))
         return Fixture(home: home, now: now, rvd: Rvd(runtime: runtime), prompt: prompt)
     }
 
@@ -92,13 +92,13 @@ struct ProposalsCommandTests {
     /// The owner seam is never set: only rvd's check can approve.
     static func run(
         _ fixture: Fixture, terminal: Bool, environment: [String: String] = ["CLAUDECODE": "1"],
-        _ body: () async throws -> Void
+        service: (any ProposalServicing)? = nil, _ body: () async throws -> Void
     ) async throws -> (stdout: String, stderr: String, exit: Int32) {
         let out = CLIOutputCapture()
         var context = CLIProcess.Context(
             home: fixture.home, environment: environment, stdinIsTTY: terminal, stdoutIsTTY: terminal,
             workspacePath: fixture.home.rawValue + "/code/app", output: out.sink)
-        context.proposalService = fixture.rvd
+        context.proposalService = service ?? fixture.rvd
         let now = fixture.now
         context.now = { now }
         var exit: Int32 = 0
@@ -414,5 +414,91 @@ struct ProposalsCommandTests {
             try await command.run()
         }
         #expect(result.stdout == "◆ rv  no proposals wait for you\n")
+    }
+
+    // MARK: what goes wrong
+
+    /// rvd as it is, except for how one call ends.
+    struct Failing: ProposalServicing {
+        let rvd: Rvd
+        var file: ServiceClient.ServiceCommandError?
+        var list: ServiceClient.ServiceCommandError?
+        /// The answer to a decision; rvd acts on it first when `actsFirst`.
+        var decide: Result<DecideProposalReply, ServiceClient.ServiceCommandError>?
+        var actsFirst = false
+
+        func proposeLoosen(_ params: ProposeLoosenParams) async -> Result<ProposeLoosenReply, ServiceClient.ServiceCommandError> {
+            if let file { return .failure(file) }
+            return await rvd.proposeLoosen(params)
+        }
+        func listProposals(_ params: ListProposalsParams) async -> Result<ListProposalsReply, ServiceClient.ServiceCommandError> {
+            if let list { return .failure(list) }
+            return await rvd.listProposals(params)
+        }
+        func decideProposal(_ params: DecideProposalParams) async -> Result<DecideProposalReply, ServiceClient.ServiceCommandError> {
+            if actsFirst { _ = await rvd.decideProposal(params) }
+            if let decide { return decide }
+            return await rvd.decideProposal(params)
+        }
+    }
+
+    @Test(arguments: [
+        (ServiceClient.ServiceCommandError.noTransport, "rvd is not reachable"),
+        (.service("busy"), "rvd is running but would not"),
+        (.transport("identityMismatch"), "rvd gave no answer rv could read"),
+    ])
+    func eachFailureSaysWhatHappened(error: ServiceClient.ServiceCommandError, says: String) async throws {
+        let fixture = try Self.fixture()
+        let filed = try await Self.run(fixture, terminal: false, service: Failing(rvd: fixture.rvd, file: error)) {
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "r"])
+            try await command.run()
+        }
+        #expect(filed.exit == 77)
+        #expect(filed.stderr.contains(says))
+        let listed = try await Self.run(fixture, terminal: false, service: Failing(rvd: fixture.rvd, list: error)) {
+            let command = try ProposalsList.parse([])
+            try await command.run()
+        }
+        #expect(listed.exit == 1)
+        #expect(listed.stderr.contains(says))
+        for output in [filed.stderr, listed.stderr] {
+            #expect(output.contains("busy") == false && output.contains("identityMismatch") == false)
+        }
+    }
+
+    /// rvd applied the approval and its answer got lost: rv must not say
+    /// that nothing changed.
+    @Test func aLostAnswerIsNotNothingChanged() async throws {
+        let fixture = try Self.fixture()
+        _ = try await Self.run(fixture, terminal: false) {
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "r"])
+            try await command.run()
+        }
+        let lost = Failing(rvd: fixture.rvd, decide: .failure(.transport("interrupted")), actsFirst: true)
+        let result = try await Self.run(fixture, terminal: true, service: lost) {
+            let command = try ProposalsApprove.parse(["p-1"])
+            try await command.run()
+        }
+        #expect(Self.allowlist(fixture) != .missing)
+        #expect(result.exit == 1)
+        #expect(result.stderr.hasSuffix(
+            "✕ rvd gave no answer rv could read, so p-1 may or may not be approved.\n\n  See which:\n    rv proposals p-1\n"))
+    }
+
+    @Test func aWrongPasswordWhileDecliningIsCalledThat() async throws {
+        let fixture = try Self.fixture()
+        _ = try await Self.run(fixture, terminal: false) {
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "r"])
+            try await command.run()
+        }
+        let refused = DecideProposalReply(
+            outcome: .ownerRefused, proposal: nil, owner: ConfirmOwnerActionReply(outcome: .wrongPassword))
+        let result = try await Self.run(
+            fixture, terminal: true, service: Failing(rvd: fixture.rvd, decide: .success(refused))) {
+            let command = try ProposalsReject.parse(["p-1"])
+            try await command.run()
+        }
+        #expect(result.exit == 77)
+        #expect(result.stderr == "✕ Wrong password; declining p-1 was not done.\n")
     }
 }

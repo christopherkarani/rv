@@ -91,24 +91,6 @@ func copyFileLeavingDetachReserve(
     ) == .finished
 }
 
-/// A clock stop is not a successful publish, including when a row was
-/// already rejected or a staged copy wrote only part of a file.
-enum SavedTreePublish: Equatable, Sendable {
-    case success
-    case failed
-}
-
-func savedTreePublishOutcome(
-    clockAllowsCopy: Bool,
-    rejected: Bool,
-    stagedCopyFinished: Bool
-) -> SavedTreePublish {
-    if clockAllowsCopy == false || rejected || stagedCopyFinished == false {
-        return .failed
-    }
-    return .success
-}
-
 /// The original inode is replaced only after the staged copy finished and
 /// the clock still leaves the detach reserve. Otherwise the original stays.
 func mayReplaceSavedFile(stagedCopyFinished: Bool, clockAllowsCopy: Bool) -> Bool {
@@ -130,10 +112,6 @@ struct SavedReplaceOutcome: Equatable, Sendable {
     /// With `retainBackup`, the host path of the pre-commit bytes after a
     /// commit. The caller owns and unlinks it.
     var retainedBackup: String? = nil
-}
-
-func savedTreeMayRenameOntoWorkspace(originalIntact: Bool, restoreFinished: Bool) -> Bool {
-    originalIntact && restoreFinished
 }
 
 /// Stage `source` onto a temp file. `ftruncate` of `original` runs only
@@ -443,8 +421,4 @@ private func preserveTruncatedSaved(_ path: String, backupURL: URL) -> BackupIns
         _ = diskImageWriteWithinCopyClock(markerFile.raw, bytes: text, offset: 0, count: text.count)
     }
     return .preservedBackup
-}
-
-func unlinkTruncatedSaved(_ path: String) {
-    _ = diskImageUnlinkWithinCopyClock(path)
 }

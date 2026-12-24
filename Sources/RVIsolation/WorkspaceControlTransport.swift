@@ -14,13 +14,6 @@ enum WorkspaceSocketError: Error, Equatable {
     case permission
 }
 
-/// Same-account authorization. This is not organization or user RBAC.
-enum WorkspacePeerPolicy {
-    static func decide(peerUID: uid_t, ownerUID: uid_t) -> WorkspaceControlCode? {
-        peerUID == ownerUID ? nil : .unauthorizedClient
-    }
-}
-
 enum WorkspaceAcceptAction: Equatable {
     /// `EINTR` and `ECONNABORTED` are normal. Call `accept` again.
     case retryImmediately

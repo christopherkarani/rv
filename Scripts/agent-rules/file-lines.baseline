@@ -15,10 +15,10 @@ Sources/RVEngine/NormalizeSegments.swift 852
 Sources/RVEngine/SecretPathGuard.swift 928
 Sources/RVIsolation/BoxVMBoot.swift 920
 Sources/RVIsolation/EgressProxy.swift 1750
-Sources/RVIsolation/IsolationApply.swift 992
+Sources/RVIsolation/IsolationApply.swift 927
 Sources/RVIsolation/RuntimeAdmission.swift 1445
 Sources/RVIsolation/RuntimeTerminal.swift 943
-Sources/RVIsolation/SeatbeltProfile.swift 1349
+Sources/RVIsolation/SeatbeltProfile.swift 1348
 Sources/RVIsolation/SecretGateway.swift 1121
 Sources/RVIsolation/SecretsConfiguration.swift 816
 Sources/RVIsolation/SessionSupervisor.swift 1940
@@ -26,7 +26,7 @@ Sources/RVIsolation/WorkspaceHostClient.swift 1594
 Sources/RVIsolation/WorkspaceHostServer.swift 1266
 Sources/RVIsolation/WorkspaceInodeBoundary.swift 1515
 Sources/RVIsolation/WorkspaceRecovery.swift 1292
-Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2423
+Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2413
 Sources/RVIsolation/WorkspaceTransfer.swift 846
 Sources/RVMCP/MCPConfiguration.swift 898
 Sources/RVMCP/MCPGatewayRuntime.swift 1359
