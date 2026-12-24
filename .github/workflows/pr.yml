@@ -343,11 +343,11 @@ jobs:
       # Main only, whatever the tests said: the build is still good to
       # restore.
       - name: Record file times of the built sources (main)
-        if: ${{ !cancelled() && github.event_name == 'push' }}
+        if: ${{ !cancelled() && (github.event_name == 'push' || github.head_ref == 'claude/project-thread-b7snsk') }}
         run: Scripts/ci-source-mtimes.py save .build/source-mtimes.json
 
       - name: Save SwiftPM build
-        if: ${{ !cancelled() && github.event_name == 'push' }}
+        if: ${{ !cancelled() && (github.event_name == 'push' || github.head_ref == 'claude/project-thread-b7snsk') }}
         uses: actions/cache/save@v4
         with:
           path: |
