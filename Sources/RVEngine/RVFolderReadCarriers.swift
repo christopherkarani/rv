@@ -194,20 +194,28 @@ extension RVFolderReadGate {
     private static func rvVerdictReachesOtherProgram(_ commands: [RVFolderReadLexer.SimpleCommand]) -> Bool {
         var inVerdictPipe = false
         for simple in commands {
-            let words = simple.words.drop(while: { assignment($0) != nil })
+            // An array, not a slice: Swift 6.4.4 crashes optimizing the slice.
+            let words = Array(simple.words.drop(while: { assignment($0) != nil }))
             if simple.piped == false { inVerdictPipe = false }
             if inVerdictPipe {
-                guard let head = words.first, let program = programName(head), pipeReaders.contains(program),
-                      operandsPass(program, words.dropFirst().map(\.text))
-                else { return true }
-            } else if let head = words.first, isRVHead(head), let verb = words.dropFirst().first,
-                      rvVerdictVerbs.contains(verb.text)
-            {
-                inVerdictPipe = true
+                if onlyPrints(words) == false { return true }
+            } else {
+                inVerdictPipe = startsVerdict(words)
             }
             if inVerdictPipe, simple.redirects.contains(where: writesAFile) { return true }
         }
         return false
+    }
+
+    /// A reader from the list, in a form that only prints.
+    private static func onlyPrints(_ words: [RVFolderReadLexer.Word]) -> Bool {
+        guard let head = words.first, let program = programName(head), pipeReaders.contains(program) else { return false }
+        return operandsPass(program, words.dropFirst().map(\.text))
+    }
+
+    private static func startsVerdict(_ words: [RVFolderReadLexer.Word]) -> Bool {
+        guard words.count > 1 else { return false }
+        return isRVHead(words[0]) && rvVerdictVerbs.contains(words[1].text)
     }
 
     /// A head that may be rv: named rv or rv-cli at any path, or expanded.
